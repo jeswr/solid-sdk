@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 
 # @jeswr/agent-reference
 
@@ -218,6 +219,12 @@ rule's output; cycles fail at load, and derivations have a maximum depth of thre
 inputs from its own task memory. `by-source` additionally requires a host-installed
 `sourceKey` pinned to the source party, and every input must be that source's own claim.
 `proved`, `joint` and `attested` scenario assurances remain blocked.
+
+Joint sessions fixed before signed questions were added must be restarted after upgrade.
+A changed session binding returns `replay-conflict`. Previously admitted outputs keep
+their stored evidence. Presenting a legacy joint result again requires a fresh computation
+with a signed question and one identity-signed input attestation per holder.
+
 
 Profiles can declare agreement-bound `assessments`, `personDecisions`, claim-level
 `corroboration`, and own-list-only `trust`. Assessment discard removes payloads and accepted

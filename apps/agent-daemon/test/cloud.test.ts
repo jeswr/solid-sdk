@@ -1,6 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import { CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
 import { A2A_BINDING, a2aRequest, a2aResponse, readA2a } from "@jeswr/agent-reference/bindings/a2a";
 import { type ByteMessage, envelopeJson } from "@jeswr/agent-reference/bindings/bytes";
@@ -152,6 +153,13 @@ it.each([
     "cloud-capable",
   );
   expect(host.daemon.run).not.toHaveBeenCalled();
+  expect(host.close).toHaveBeenCalledOnce();
+});
+it("accepts the remote MCP send carriage binding while local MCP stays refused", async () => {
+  const { env } = await setup();
+  const host = { ...composition(), bindings: ["a2a", "mcp-http"] };
+  await runCloud(async () => host, new AbortController().signal, env);
+  expect(host.daemon.run).toHaveBeenCalledOnce();
   expect(host.close).toHaveBeenCalledOnce();
 });
 it("requires an A2A receiver and refuses a missing A2A binding", async () => {

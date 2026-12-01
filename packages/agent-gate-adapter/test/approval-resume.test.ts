@@ -3,6 +3,7 @@
 
 import { digestOf } from "@jeswr/agent-reference/core/canonical";
 import type { ActionIntent } from "@jeswr/agent-reference/core/types";
+import { signCompact } from "@jeswr/agent-reference/mechanisms/jws";
 import { actionDigest } from "@jeswr/agent-reference/mechanisms/mandate";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
@@ -12,12 +13,12 @@ import { Cast, mandateOf, permit } from "@jeswr/agent-reference/scenarios/common
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { snapshotApprovalRelease } from "@jeswr/agent-reference/wire/approval-release";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, test, vi } from "vitest";
 import { paymentFixture } from "../../agent-reference/test/helpers/payment.js";
-import { Adapter } from "../src/adapter.js";
+import { Adapter, trackCheckpoint } from "../src/adapter.js";
 import * as requests from "../src/approvals.js";
 import { answerRequest, approvalCli } from "../src/approve.js";
 import { ledgerFile, ledgerStatus, stateFile } from "../src/setup.js";
@@ -30,6 +31,11 @@ const sender = {
   actor: "urn:fictional:sender-agent",
   party: "urn:fictional:sender",
 };
+function queuedAnswer(directory: string, id: string) {
+  const path = requests.answerPath(directory, id);
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
 const handler: OperationHandler = {
   requiresRepresentation: true,
   contentProfile: { vocabulary: { "terms.amount": { type: "number", values: [10] } } },
@@ -69,10 +75,17 @@ async function fixture(directory: string) {
   const trust = await TrustStore.load(cast.trust.get(sender.name));
   const approvals = join(directory, "approvals");
   mkdirSync(approvals, { mode: 0o700 });
+  const { kid, alg, publicJwk } = agent.actorKey;
+  const gateKeyPath = join(directory, "gate.public.json");
+  writeFileSync(gateKeyPath, JSON.stringify({ kid, alg, publicJwk }), { mode: 0o600 });
+  const request = (id: string) => requests.approvalRequest(approvals, id, agent.actorKey);
+  const list = async () =>
+    (await requests.listRequests(approvals, agent.actorKey)).requests.map(({ request }) => request);
   const carry = vi.fn(async () => []);
   const ledgerPath = ledgerFile(directory);
   const open = async () => {
     const store = new FileStateStore(stateFile(directory));
+    const tracked = trackCheckpoint(store);
     try {
       const ledger = new FileLedger(ledgerPath);
       const runtime = await AgentRuntime.create({
@@ -83,7 +96,7 @@ async function fixture(directory: string) {
         handlers: [handler],
         accepted: [CONFIG_ED25519],
         trust,
-        store,
+        store: tracked.store,
         ledger,
         now,
         retainApprovalPrompts: true,
@@ -104,6 +117,10 @@ async function fixture(directory: string) {
         approvals,
         stateDir: directory,
         carry,
+        requestKey: agent.actorKey,
+        ledger,
+        checkpoint: tracked.checkpoint,
+        now,
         operations: new Map([
           [
             "offer",
@@ -120,6 +137,7 @@ async function fixture(directory: string) {
           ],
         ]),
       });
+      await adapter.ready;
       return { adapter, runtime, ledger, store };
     } catch (error) {
       store.close();
@@ -130,12 +148,16 @@ async function fixture(directory: string) {
     open,
     carry,
     approvals,
+    gateKeyPath,
+    request,
+    list,
+    gateKey: agent.actorKey,
     ownerKey: agent.ownerKey,
     now,
     async answer(id: string, expiresOnResume = false) {
-      const request = requests.approvalRequest(approvals, id);
-      if (!request) throw new Error("Missing approval request");
-      await answerRequest(approvals, request, agent.ownerKey, "approve", now());
+      const verified = await request(id);
+      if (!verified) throw new Error("Missing approval request");
+      await answerRequest(approvals, verified, agent.ownerKey, "approve", now());
       expireAnswer = expiresOnResume;
     },
   };
@@ -176,7 +198,7 @@ test.each([
     const released = await gate.adapter.status(held.id);
     expect(released.outcome, JSON.stringify(released)).toBe("go");
     expect(f.carry).toHaveBeenCalledOnce();
-    expect(requests.listRequests(f.approvals)).toEqual([]);
+    expect(await f.list()).toEqual([]);
   } finally {
     gate.runtime.close();
     rmSync(directory, { recursive: true, force: true });
@@ -190,12 +212,12 @@ test("reopens a pending approval captured without a prompt directory", async () 
   try {
     const held = await gate.adapter.propose("offer", {});
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
-    const original = requests.approvalRequest(f.approvals, held.requestId);
-    expect(original?.text).toBeTruthy();
+    const original = await f.request(held.requestId);
+    expect(original?.request.text).toBeTruthy();
     gate.runtime.close();
 
     gate = await f.open();
-    expect(requests.approvalRequest(f.approvals, held.requestId)).toEqual(original);
+    expect(await f.request(held.requestId)).toEqual(original);
     await f.answer(held.requestId);
     expect(await gate.adapter.status(held.id)).toMatchObject({ outcome: "go" });
     expect(f.carry).toHaveBeenCalledOnce();
@@ -232,6 +254,7 @@ function writeLegacyCheckpoint(
 test.each([
   "queued",
   "later",
+  "before request hashes",
 ] as const)("resumes a legacy disk-backed request with a %s answer after upgrading", async (when) => {
   const directory = mkdtempSync(join(tmpdir(), "gate-adapter-upgrade-"));
   const f = await fixture(directory);
@@ -240,19 +263,40 @@ test.each([
     const held = await gate.adapter.propose("offer", {});
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
     const id = held.requestId;
-    const original = requests.approvalRequest(f.approvals, id);
-    if (!original?.text) throw new Error("Missing approval request");
+    const original = await f.request(id);
+    if (!original?.request.text) throw new Error("Missing approval request");
     if (when === "queued") await f.answer(id);
-    const answer = requests.readAnswer(f.approvals, id);
-    if (when === "queued") expect(answer).toBeTruthy();
+    if (when === "before request hashes") {
+      const { occurrence, issuance, issuedAt, ...legacy } = original.request;
+      writeFileSync(requests.requestPath(f.approvals, id), JSON.stringify(legacy));
+      await answerRequest(
+        f.approvals,
+        original,
+        f.ownerKey,
+        "approve",
+        f.now(),
+        "urn:fictional:pre-hash-answer",
+      );
+      rmSync(join(directory, "presented", id));
+    }
+    const answer = queuedAnswer(f.approvals, id);
+    if (when !== "later") expect(answer).toBeTruthy();
     writeLegacyCheckpoint(gate.store, directory, id, "saved");
     gate.runtime.close();
 
     gate = await f.open();
-    expect(requests.approvalRequest(f.approvals, id)).toEqual(original);
-    expect(requests.readAnswer(f.approvals, id)).toBe(answer);
-    if (when === "later") {
+    const reopened = await f.request(id);
+    if (when === "before request hashes") {
+      expect(reopened?.request).toMatchObject({ id, text: original.request.text });
+      expect(reopened?.requestHash).not.toBe(original.requestHash);
+    } else {
+      expect(reopened).toEqual(original);
+    }
+    expect(queuedAnswer(f.approvals, id)).toBe(answer);
+    if (when !== "queued") {
       expect(await gate.adapter.status(held.id)).toEqual(held);
+      expect(queuedAnswer(f.approvals, id)).toBeUndefined();
+      expect(f.carry).not.toHaveBeenCalled();
       await f.answer(id);
     }
     expect(await gate.adapter.status(held.id)).toMatchObject({ outcome: "go" });
@@ -276,14 +320,20 @@ test.each([
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
     const id = held.requestId;
     await f.answer(id);
-    const answer = requests.readAnswer(f.approvals, id);
-    const original = requests.approvalRequest(f.approvals, id);
+    const answer = queuedAnswer(f.approvals, id);
+    const original = await f.request(id);
     if (!answer || !original) throw new Error("Missing approval files");
     const request =
       mismatch === "different scope"
-        ? { ...original, conversation: "urn:fictional:other" }
-        : original;
-    if (request !== original) requests.writeRequest(f.approvals, request, true);
+        ? { ...original.request, conversation: "urn:fictional:other" }
+        : original.request;
+    if (request !== original.request)
+      requests.writeRequest(
+        f.approvals,
+        id,
+        await signCompact(f.gateKey, requests.REQUEST_TYP, request),
+        true,
+      );
     writeLegacyCheckpoint(gate.store, directory, id, sidecar);
     gate.runtime.close();
 
@@ -293,9 +343,9 @@ test.each([
       outcome: "stop",
       reason: "approval-required",
     });
-    expect(requests.listRequests(f.approvals)).toEqual([]);
-    expect(requests.approvalRequest(f.approvals, id)).toEqual(request);
-    expect(requests.readAnswer(f.approvals, id)).toBe(answer);
+    expect(await f.list()).toEqual([]);
+    expect((await f.request(id))?.request).toEqual(request);
+    expect(queuedAnswer(f.approvals, id)).toBe(answer);
     expect(gate.runtime.pendingApprovals()).toHaveLength(1);
     expect(f.carry).not.toHaveBeenCalled();
   } finally {
@@ -325,7 +375,7 @@ test("reopens and processes other holds with a truncated legacy request", async 
       outcome: "stop",
       reason: "approval-required",
     });
-    expect(requests.listRequests(f.approvals).map(({ id }) => id)).toEqual([current.requestId]);
+    expect((await f.list()).map(({ id }) => id)).toEqual([current.requestId]);
     expect(readFileSync(path, "utf8")).toBe(truncated);
     await f.answer(current.requestId);
     expect(await gate.adapter.status(current.id)).toMatchObject({ outcome: "go" });
@@ -345,7 +395,7 @@ test("the principal CLI hides and refuses a legacy request withheld on restart",
   try {
     const held = await gate.adapter.propose("offer", {});
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
-    const original = requests.approvalRequest(f.approvals, held.requestId);
+    const original = await f.request(held.requestId);
     if (!original) throw new Error("Missing approval request");
     writeLegacyCheckpoint(gate.store, directory, held.requestId, "missing");
     gate.runtime.close();
@@ -355,24 +405,25 @@ test("the principal CLI hides and refuses a legacy request withheld on restart",
     const key = join(directory, "principal.jwk.json");
     const jwk = await crypto.subtle.exportKey("jwk", f.ownerKey.privateKey);
     writeFileSync(key, JSON.stringify({ jwk, alg: f.ownerKey.alg }), { mode: 0o600 });
-    const args = ["--approvals", f.approvals];
+    const args = ["--approvals", f.approvals, "--gate-key", f.gateKeyPath];
     await approvalCli([...args, "list"]);
     expect.soft(log).not.toHaveBeenCalled();
     for (const decision of ["approve", "deny"]) {
       await expect
         .soft(approvalCli([...args, "--key", key, decision, held.requestId]))
         .rejects.toThrow(/approval request .*withheld/i);
-      expect.soft(requests.readAnswer(f.approvals, held.requestId)).toBeUndefined();
-      requests.removeAnswer(f.approvals, held.requestId);
+      expect.soft(queuedAnswer(f.approvals, held.requestId)).toBeUndefined();
     }
     expect(f.carry).not.toHaveBeenCalled();
 
     const sidecars = join(directory, "gate-prompts");
     mkdirSync(sidecars, { mode: 0o700 });
-    writeFileSync(join(sidecars, held.requestId), original.text, { mode: 0o600 });
+    writeFileSync(join(sidecars, held.requestId), original.request.text, { mode: 0o600 });
     expect(await gate.adapter.status(held.id)).toEqual(held);
     await approvalCli([...args, "list"]);
-    expect(log).toHaveBeenCalledExactlyOnceWith(JSON.stringify(original));
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ ...original.request, requestHash: original.requestHash }),
+    );
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(f.now());
     await approvalCli([...args, "--key", key, "approve", held.requestId]);
@@ -394,6 +445,8 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
   let store = new FileStateStore(stateFile(directory));
   try {
     let prompt: string | undefined;
+    let ledger = new FileLedger(ledgerFile(directory));
+    let tracked = trackCheckpoint(store);
     const f = await paymentFixture(
       "pay",
       true,
@@ -409,7 +462,7 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
       false,
       ["urn:payee"],
       { maxActionsPerTaskWindow: 3 },
-      { store, ledger: new FileLedger(ledgerFile(directory)), retainApprovalPrompts: true },
+      { store: tracked.store, ledger, retainApprovalPrompts: true },
     );
     await f.pay(f.rt, "waiting", 600);
     const pending = f.rt.pendingApprovals()[0];
@@ -418,16 +471,22 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
     const payment = f.rt.paymentApprovalBinding(id);
     if (!payment || !prompt) throw new Error("Missing initial payment scope or prompt");
     expect(payment.taskBudget).toBeUndefined();
-    const original = {
-      id,
-      actor: f.payer.identity.actor,
-      issuer: f.payer.identity.party,
-      conversation: pending.conversation,
-      text: prompt,
-      payment,
-    };
-    expect(original.text).not.toContain("task budget");
-    requests.writeRequest(approvals, original);
+    const adapter = new Adapter({
+      // The shared test fixture loads AgentRuntime from source; the adapter uses its build.
+      runtime: f.rt as unknown as AgentRuntime,
+      approvals,
+      stateDir: directory,
+      operations: new Map(),
+      carry: vi.fn(async () => []),
+      requestKey: f.payer.actorKey,
+      ledger,
+      checkpoint: tracked.checkpoint,
+    });
+    await adapter.ready;
+    const requestForPayment = () => requests.approvalRequest(approvals, id, f.payer.actorKey);
+    const original = await requestForPayment();
+    expect(original?.request).toMatchObject({ id, text: prompt, payment });
+    expect(original?.request.text).not.toContain("task budget");
     await f.pay(f.rt, "fills-budget");
     expect(f.effects()).toBe(1);
     const signed = await f.cast.approval("payer", id, pending.conversation, "approve", "", payment);
@@ -444,11 +503,13 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
     await expect(f.rt.submitApproval(signed)).rejects.toThrow("Crash before save");
     expect(crash).toHaveBeenCalled();
     expect(f.rt.approvalPrompt(id)).toBeUndefined();
-    expect(requests.approvalRequest(approvals, id)).toEqual(original);
+    expect(await requestForPayment()).toEqual(original);
     expect(readFileSync(stateFile(directory))).toEqual(saved);
     store.close();
 
     store = new FileStateStore(stateFile(directory));
+    ledger = new FileLedger(ledgerFile(directory));
+    tracked = trackCheckpoint(store);
     const runtime = await AgentRuntime.create({
       identity: f.payer.identity,
       actorKeys: [f.payer.actorKey],
@@ -457,25 +518,29 @@ test("keeps a payment prompt and signing scope paired when renewal crashes befor
       accepted: [CONFIG_ED25519],
       trust: await TrustStore.load(f.cast.trust.get("payer")),
       handlers: [],
-      ledger: new FileLedger(ledgerFile(directory)),
-      store,
+      ledger,
+      store: tracked.store,
       retainApprovalPrompts: true,
       now: () => new Date("2026-11-13T09:00:00.000Z"),
     });
-    new Adapter({
+    const restarted = new Adapter({
       runtime,
       approvals,
       stateDir: directory,
       operations: new Map(),
       carry: vi.fn(async () => []),
+      requestKey: f.payer.actorKey,
+      ledger,
+      checkpoint: tracked.checkpoint,
     });
-    const request = requests.approvalRequest(approvals, id);
+    await restarted.ready;
+    const request = await requestForPayment();
     if (!request) throw new Error("Missing reopened payment request");
     await answerRequest(approvals, request, f.payer.ownerKey, "approve");
-    const payload = requests.readAnswer(approvals, id)?.split(".")[1];
+    const payload = queuedAnswer(approvals, id)?.split(".")[1];
     if (!payload) throw new Error("Missing signed answer");
     const answer = JSON.parse(Buffer.from(payload, "base64url").toString());
-    expect(answer.payment).toEqual(original.payment);
+    expect(answer.payment).toEqual(original?.request.payment);
     expect(request).toEqual(original);
   } finally {
     store.close();
@@ -528,15 +593,22 @@ test("refreshes a payment request with the saved task-budget scope on restart", 
     };
     const state = gate.store.load();
     state.pending[id] = pending;
+    gate.runtime.recordObservation({
+      type: "approval-requested",
+      actionDigest: id,
+      conversation,
+      observedBy: sender.actor,
+    });
+    state.ledgerAuditHead = gate.ledger.head();
     gate.store.save(state);
     gate.runtime.close();
 
     gate = await f.open();
     await gate.adapter.pollApprovals();
-    const original = requests.approvalRequest(approvals, id);
-    if (!original?.payment) throw new Error("Missing payment request");
-    expect(original.payment).not.toHaveProperty("taskBudget");
-    const sign = (request: requests.ApprovalRequest) =>
+    const original = await f.request(id);
+    if (!original?.request.payment) throw new Error("Missing payment request");
+    expect(original.request.payment).not.toHaveProperty("taskBudget");
+    const sign = (request: requests.VerifiedRequest) =>
       answerRequest(approvals, request, f.ownerKey, "approve", f.now());
     await sign(original);
 
@@ -554,13 +626,13 @@ test("refreshes a payment request with the saved task-budget scope on restart", 
       prompt: "May I pay the fictional invoice and extend the task budget?",
     };
     gate.store.save(renewed);
-    expect(requests.approvalRequest(approvals, id)).toEqual(original);
+    expect(await f.request(id)).toEqual(original);
     gate.runtime.close();
 
     gate = await f.open();
-    expect(requests.approvalRequest(approvals, id)).toMatchObject({
+    expect((await f.request(id))?.request).toMatchObject({
       id,
-      payment: { ...original.payment, taskBudget },
+      payment: { ...original.request.payment, taskBudget },
       text: expect.stringContaining("task budget"),
     });
     const submit = vi.spyOn(gate.runtime, "submitApproval");
@@ -573,22 +645,41 @@ test("refreshes a payment request with the saved task-budget scope on restart", 
         outbound: [],
       });
       expect(gate.runtime.pendingApprovals()).toHaveLength(1);
-      expect(requests.readAnswer(approvals, id)).toBeUndefined();
+      expect(queuedAnswer(approvals, id)).toBeUndefined();
     };
-    await rejectStaleScope();
-    const refreshed = requests.approvalRequest(approvals, id);
+    const rejectStaleIssuance = async () => {
+      expect(await gate.adapter.pollApprovals()).toContain(
+        `${id}.answer.jws: removed an answer to another issuance of the request`,
+      );
+      expect(submit).not.toHaveBeenCalled();
+      expect(gate.runtime.pendingApprovals()).toHaveLength(1);
+      expect(queuedAnswer(approvals, id)).toBeUndefined();
+    };
+    await rejectStaleIssuance();
+    const refreshed = await f.request(id);
     if (!refreshed) throw new Error("Missing refreshed request");
     for (const stale of [
-      { ...refreshed, text: original.text },
-      { ...refreshed, payment: original.payment },
+      { ...refreshed.request, text: original.request.text },
+      { ...refreshed.request, payment: original.request.payment },
     ]) {
-      requests.writeRequest(approvals, stale, true);
+      requests.writeRequest(
+        approvals,
+        id,
+        await signCompact(f.gateKey, requests.REQUEST_TYP, stale),
+        true,
+      );
       await gate.adapter.pollApprovals();
-      expect(requests.approvalRequest(approvals, id)).toEqual(refreshed);
+      expect(await f.request(id)).toEqual(refreshed);
     }
 
     // A fresh signature on the old scope is refused as well.
     await sign(original);
+    await rejectStaleIssuance();
+    // Binding the answer to the new request still cannot override the runtime's payment scope.
+    await sign({
+      ...refreshed,
+      request: { ...refreshed.request, payment: original.request.payment },
+    });
     await rejectStaleScope();
     await sign(refreshed);
     await gate.adapter.pollApprovals();
@@ -598,7 +689,7 @@ test("refreshes a payment request with the saved task-budget scope on restart", 
       }),
     );
     expect(gate.runtime.pendingApprovals()).toEqual([]);
-    expect(requests.listRequests(approvals)).toEqual([]);
+    expect(await f.list()).toEqual([]);
     expect(f.carry).not.toHaveBeenCalled();
   } finally {
     gate.runtime.close();
@@ -614,19 +705,28 @@ test("keeps an identical renewed request answerable when an answer expires durin
   try {
     const held = await gate.adapter.propose("offer", {});
     if (held.outcome !== "ask-principal") throw new Error(JSON.stringify(held));
-    const before = requests.approvalRequest(f.approvals, held.requestId);
+    const before = await f.request(held.requestId);
+    if (!before) throw new Error("Missing initial request");
     publish.mockClear();
     await f.answer(held.requestId, true);
+    const oldAnswer = queuedAnswer(f.approvals, held.requestId);
+    if (!oldAnswer) throw new Error("Missing initial answer");
     expect(await gate.adapter.status(held.id)).toEqual(held);
     expect(f.carry).not.toHaveBeenCalled();
-    expect(publish).not.toHaveBeenCalled();
-    expect(requests.approvalRequest(f.approvals, held.requestId)).toEqual(before);
-    expect(requests.readAnswer(f.approvals, held.requestId)).toBeUndefined();
+    expect(publish).toHaveBeenCalledOnce();
+    const after = await f.request(held.requestId);
+    expect(after?.request.text).toEqual(before.request.text);
+    expect(after?.request.occurrence).toBeGreaterThan(before.request.occurrence);
+    expect(after?.requestHash).not.toBe(before.requestHash);
+    expect(queuedAnswer(f.approvals, held.requestId)).toBeUndefined();
+    requests.writeAnswer(f.approvals, held.requestId, oldAnswer);
+    expect(await gate.adapter.status(held.id)).toEqual(held);
+    expect(f.carry).not.toHaveBeenCalled();
     await f.answer(held.requestId);
     const released = await gate.adapter.status(held.id);
     expect(released.outcome, JSON.stringify(released)).toBe("go");
     expect(f.carry).toHaveBeenCalledOnce();
-    expect(requests.listRequests(f.approvals)).toEqual([]);
+    expect(await f.list()).toEqual([]);
   } finally {
     publish.mockRestore();
     gate.runtime.close();

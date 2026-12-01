@@ -10,13 +10,17 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -58,7 +62,7 @@ import {
   resolveLimits,
   withinWindow,
 } from "../core/limits.js";
-import { instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
@@ -75,6 +79,7 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
+  SourceAuthorityAssessment,
   VerificationResult,
 } from "../core/types.js";
 import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
@@ -116,6 +121,16 @@ import {
 } from "../mechanisms/forum.js";
 import { verifiedImplementationRecord } from "../mechanisms/implementation-record.js";
 import { jointPayloadSchema } from "../mechanisms/joint.js";
+import {
+  attestedQuality,
+  JOINT_INPUT_ATTESTATION,
+  type JointQuestion,
+  jointInputFailure,
+  jointMethodOrder,
+  jointPolicy,
+  jointQuestionSchema,
+  type UnsignedJointAttestation,
+} from "../mechanisms/joint-attestation.js";
 import { jointLogView } from "../mechanisms/joint-privacy.js";
 import {
   generateSigningKey,
@@ -633,6 +648,7 @@ export class AgentRuntime {
   private readonly seenByWireDigest = new Map<string, Iri>();
   private readonly approvalQuestions = new Map<string, string>();
   private savedPending: Readonly<Record<string, PendingAction>> | undefined;
+  private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
@@ -749,7 +765,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
-    if (options.retainApprovalPrompts) this.savedPending = { ...this.state.pending };
+    this.captureSavedApprovals();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
@@ -798,7 +814,12 @@ export class AgentRuntime {
         if (options.retainApprovalPrompts && event.actionDigest) {
           if (event.part === "outbound-gate" && event.kind === "decision")
             this.approvalQuestions.delete(event.actionDigest);
-          if (event.part === "principal" && event.kind === "ask-principal" && event.chat?.text)
+          if (
+            event.part === "principal" &&
+            event.kind === "ask-principal" &&
+            event.chat?.who === "agent" &&
+            event.chat.text
+          )
             this.approvalQuestions.set(event.actionDigest, event.chat.text);
         }
         if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
@@ -2450,6 +2471,8 @@ export class AgentRuntime {
   approvalPrompt(digest: string, legacy?: () => string | undefined): string | undefined {
     const pending = this.state.pending[digest];
     if (pending && pending === this.savedPending?.[digest]) return pending.prompt ?? legacy?.();
+    const hold = this.state.configurationHolds?.[digest];
+    if (hold && hold === this.savedConfigurationHolds?.[digest]) return hold.prompt ?? legacy?.();
   }
 
   domainState(key: string): Json | undefined {
@@ -3290,6 +3313,33 @@ export class AgentRuntime {
     );
   }
 
+  /**
+   * CORE-K-3: the own-list block of a signed message's sender. The claimed party, the actor and
+   * the verified binding of the key that verified the message (its subject and party, also for
+   * a discovered key the local store does not hold) are each checked exactly. No other party
+   * that merely shares the actor is consulted.
+   */
+  private senderBlock(
+    message: AnyMessage,
+    signedBy: { readonly subject: Iri; readonly party?: Iri },
+    at: string,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const resolver = this.options.gates?.resolver;
+    if (!resolver) return undefined;
+    const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
+    for (const party of new Set([
+      message.from.onBehalfOf,
+      message.from.actor,
+      signedBy.subject,
+      signedBy.party,
+    ])) {
+      if (!party) continue;
+      const blocked = resolver.resolveBlock({ party, at, question });
+      if (blocked) return blocked;
+    }
+    return undefined;
+  }
+
   private acceptRegisteredSender(
     message: AnyMessage,
     party: Iri,
@@ -3475,6 +3525,58 @@ export class AgentRuntime {
     };
     return { statement, jws: await signCompact(this.options.sourceKey, TYP.statement, statement) };
   }
+  acceptedJointPolicy(fixed: FixedJointSession) {
+    return jointPolicy(this.options.gates ?? {}, fixed);
+  }
+  jointMethodOrder(fixed: FixedJointSession) {
+    return jointMethodOrder(this.options.gates?.reliance, fixed.question.item);
+  }
+  /** The holder's check of its own facts against the question, expiry included (DA-9). */
+  jointInputFailure(facts: readonly unknown[], question: JointQuestion) {
+    return jointInputFailure(facts, question, this.now());
+  }
+  /**
+   * The holder's freshest completeness statement for the item, only when it is fit now: within the
+   * question's floor and expiry, and fit under this agent's reliance profile for its kind, so
+   * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
+   * for the kind nothing is fit, and the holder attests no reference.
+   */
+  jointCompleteness(fixed: FixedJointSession, kind: string) {
+    const at = this.now();
+    let freshest: JsonObject | undefined;
+    for (const fact of this.admittedStatements()) {
+      if (
+        fact.issuer === this.identity.party &&
+        fact.subject === fixed.question.subject &&
+        fact.claimType === kind &&
+        fact.complete === true &&
+        fact.forClaim === fixed.question.item &&
+        !jointInputFailure([fact], fixed.question, at) &&
+        fitnessOf(
+          StatementQualityNode.from(fact as unknown as import("../gates/quality.js").QualityClaim),
+          this.options.gates?.reliance,
+          at,
+        ).verdict === "pass" &&
+        (!freshest || instantBefore(freshest.asOf, fact.asOf))
+      )
+        freshest = fact;
+    }
+    return freshest;
+  }
+  async signJointInputAttestation(statement: UnsignedJointAttestation) {
+    const key = this.options.sourceKey;
+    if (
+      !key ||
+      this.trust.resolver("party")(key.kid)?.subject !== this.identity.party ||
+      statement.issuer !== this.identity.party ||
+      statement.claimType !== JOINT_INPUT_ATTESTATION
+    )
+      throw new Error("unknown-key");
+    return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
+  }
+  verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
+    return this.inbound.checkInputAttestations(...args);
+  }
   async newJointSession(
     method: string,
     params: Omit<import("../derive/verifiers.js").SessionParams, "sessionId">,
@@ -3500,6 +3602,12 @@ export class AgentRuntime {
     return true;
   }
   fixJointSession(fixed: FixedJointSession): void {
+    if (
+      !jointQuestionSchema.safeParse(fixed.question).success ||
+      fixed.question.rule !== fixed.rule ||
+      fixed.question.purpose !== fixed.purpose
+    )
+      throw new Error("rule-not-accepted");
     const sessions = this.state.domain.fixedJointSessions as unknown as Record<
       string,
       FixedJointSession
@@ -3513,12 +3621,20 @@ export class AgentRuntime {
   async jointResult(ruleId: string, joint: JsonObject) {
     const rule = this.options.gates?.rules?.find((r) => r.id === ruleId);
     const protocol = this.options.gates?.jointProtocols?.get(String(joint.method));
-    const session = joint.session as JsonObject,
+    const session = joint.session as JsonObject | undefined,
       outcome = joint.outcome as unknown as import("../derive/verifiers.js").JointOutcome;
     const fixed = (
       this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
-    )[String(session.sessionId)];
-    if (!rule || !protocol || !fixed || digestOf(session) !== digestOf(fixed.session))
+    )[String(session?.sessionId)];
+    if (
+      !rule ||
+      !protocol ||
+      !fixed ||
+      !session ||
+      fixed.rule !== ruleId ||
+      fixed.method !== protocol.method ||
+      digestOf(session) !== digestOf(fixed.session)
+    )
       return { ok: false as const, reason: "derivation-not-verified" };
     const checked = await protocol.verifyOutcome({
       session,
@@ -3527,6 +3643,14 @@ export class AgentRuntime {
     });
     if (!checked.ok || !["release", "threshold-verdict"].includes(outcome.type))
       return { ok: false as const, reason: "derivation-not-verified" };
+    const verified = await this.verifyInputAttestations(
+      fixed,
+      joint.contributions as JsonObject[],
+      joint.attestations,
+    );
+    if (!verified.ok) return { ok: false as const, reason: "derivation-not-verified" };
+    const quality = attestedQuality(verified.attestations, this.jointMethodOrder(fixed));
+    if (!quality) return { ok: false as const, reason: "derivation-not-verified" };
     const value =
       outcome.type === "threshold-verdict"
         ? outcome.verdict
@@ -3542,10 +3666,13 @@ export class AgentRuntime {
     const statement: JsonObject = {
       id: this.newId(),
       issuer,
-      subject: String(session.sessionId),
+      subject: fixed.question.subject,
       claimType: rule.output,
       method: "derived",
-      asOf: this.now(),
+      asOf: quality.asOf,
+      ...(quality.validUntil ? { validUntil: quality.validUntil } : {}),
+      ...(quality.currency === null ? {} : { currency: quality.currency }),
+      terms: quality.terms,
       value: value as Json,
       derivation: {
         rule: rule.id,
@@ -3554,13 +3681,21 @@ export class AgentRuntime {
         deriver: issuer,
         outputDigest: digestOf(value),
         at: this.now(),
-        joint,
-        inputs: [],
+        joint: { ...joint, question: fixed.question },
+        inputs: quality.inputs,
+        basis: quality.basis,
+        completeness: quality.completeness,
       },
     };
     if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
     const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
-    this.record({ type: "joint-derivation", statement });
+    this.record({
+      type: "joint-derivation",
+      statement: jointLogView(statement, {
+        acceptedJoint: this.options.gates?.acceptedJoint,
+        fixedJointSessions: { [String(session.sessionId)]: fixed },
+      }),
+    });
     this.persist();
     return { ok: true as const, statement, jws };
   }
@@ -6128,19 +6263,51 @@ export class AgentRuntime {
     }
     this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
     this.pruneSeen(now);
+    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
+    // registration, register answer and unknown-sender prompt, in every configuration, and is
+    // read before a redelivery is answered from the record.
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(msg, checked.signedBy, at)
+      : undefined;
+    const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
+      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+        ...resolutionTrace(blocked, this.options.gates ?? {}),
+        reason: "not-authorised",
+      });
+      this.inbound.decisionEvent(
+        "refuse",
+        "The principal blocked this sender; the message remains outside the core.",
+        "not-authorised",
+      );
+      return this.result("rejected", { reason: "not-authorised", outbound: [] });
+    };
+    if (seen && senderBlocked) {
+      this.admission = undefined;
+      this.persist();
+      return refuseBlockedSender(senderBlocked);
+    }
     if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e))
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
+      // Each cached response is a new handoff and must pass the current recipient block check.
+      this.admission = undefined;
+      for (const response of responses) {
+        const blocked = this.recipientBlocked(response.message);
+        if (!blocked) continue;
+        const detail = blocked.path[0]?.says ?? blocked.answer;
+        this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
+      }
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
       // durable); recover() completes the recorded work, and the responses recorded so far
       // are returned here.
       const interrupted = seen.disposition === "processing" || seen.disposition === "interrupted";
       // A redelivery is answered from the record, not admitted again.
-      this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted, at });
       this.persist();
       return this.result("duplicate", {
@@ -6158,6 +6325,7 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
+    if (senderBlocked) return refuseBlockedSender(senderBlocked);
     if (this.options.gates?.trust && checked.signedBy) {
       const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
       const purpose =
@@ -6730,7 +6898,7 @@ export class AgentRuntime {
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
       )
         return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
-      holds[digest] = {
+      const hold: ConfigurationHold = {
         intent,
         messageId: msg.id,
         wire: copyData(wire),
@@ -6739,7 +6907,11 @@ export class AgentRuntime {
         ...(ingress.settlement ? { settlement: true } : {}),
         expiresAt: msg.expiresAt,
       };
+      holds[digest] = hold;
       gate.askConfigurationDecision(intent, digest);
+      const prompt = this.approvalQuestions.get(digest);
+      this.approvalQuestions.delete(digest);
+      if (prompt) holds[digest] = { ...hold, prompt };
       this.record({
         type: "configuration-approval-requested",
         actionDigest: digest,
@@ -8831,6 +9003,8 @@ export class AgentRuntime {
         if (previous) {
           if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
+          // CORE-K-3: a stored duty message is not handed off again to a blocked recipient.
+          if (message && this.recipientBlocked(message)) continue;
           if (message) {
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
             outbound.push(this.outboundFromEntry(previous, message));
@@ -9685,13 +9859,30 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- hand-off & retention
 
-  /** Outbox entries a binding has not yet confirmed taking (hand-off tracking only). */
+  /**
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only). An entry
+   * whose recipient the principal now blocks is withheld (CORE-K-3).
+   */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e));
+      .map((e) => this.outboundFromEntry(e))
+      .filter((out) => !this.recipientBlocked(out.message));
+  }
+
+  /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
+  private recipientBlocked(
+    message: AnyMessage,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    const to = message.to;
+    if (!to?.party && !to?.actor) return undefined;
+    return this.options.gates?.resolver?.resolveAddressBlock({
+      ...(to.party ? { party: to.party } : {}),
+      ...(to.actor ? { actor: to.actor } : {}),
+      at: this.now(),
+    });
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -10129,6 +10320,10 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
+    // CORE-K-3: every handoff or resend rechecks the stored envelope's recipient against the
+    // blocks in force now, also when no saved intent exists.
+    const blocked = this.recipientBlocked(message);
+    if (blocked) return ["not-authorised", blocked.path[0]?.says ?? blocked.answer];
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
@@ -10691,21 +10886,25 @@ export class AgentRuntime {
         !expected ||
         a.payment?.termsDigest !== expected.termsDigest ||
         a.payment?.orderDigest !== expected.orderDigest
-      )
+      ) {
+        this.persist();
         return this.result("rejected", {
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
           outbound: [],
         });
+      }
       if (
         a.decision === "approve" &&
         digestOf(a.payment.taskBudget ?? null) !== digestOf(expected.taskBudget ?? null)
-      )
+      ) {
+        this.persist();
         return this.result("rejected", {
           reason: "approval-denied",
           detail: "Payment approval must match the task budget scope shown in the request.",
           outbound: [],
         });
+      }
     }
     this.state.approvals[a.actionDigest] = {
       id: a.id,
@@ -11494,16 +11693,9 @@ export class AgentRuntime {
           this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
         )[parsed.data.sessionId];
         const protocol = fixed && this.options.gates?.jointProtocols?.get(fixed.method);
-        const entry =
-          fixed &&
-          this.options.gates?.acceptedJoint?.find(
-            (a) =>
-              a.rule === fixed.rule &&
-              a.method === fixed.method &&
-              a.purposes.includes(fixed.purpose),
-          );
-        ok = !!fixed && !!protocol && !!entry;
-        if (fixed && protocol && entry) {
+        const entry = fixed && this.acceptedJointPolicy(fixed);
+        ok = !!fixed && !!protocol && !!entry && conv.peer.party === fixed.question.receiver;
+        if (ok && fixed && protocol && entry) {
           try {
             const checked = await protocol.verifyOutcome({
               session: fixed.session,
@@ -11513,8 +11705,16 @@ export class AgentRuntime {
             const suppressed = ["below-minimum-group", "too-few-contributors"].includes(
               parsed.data.outcome.type,
             );
+            const attestations = checked.ok
+              ? await this.verifyInputAttestations(
+                  fixed,
+                  parsed.data.contributions,
+                  parsed.data.attestations,
+                )
+              : undefined;
             ok =
               checked.ok &&
+              attestations?.ok === true &&
               (suppressed ||
                 contributorUpperBound(fixed, checked.contributors) >= entry.minimumContributors);
             if (!checked.ok) {
@@ -12438,13 +12638,30 @@ export class AgentRuntime {
         return check;
       },
       assessSource: (input) => {
-        const a = this.trust.assessSource({
-          evaluator: this.identity.actor,
-          at: this.now(),
-          ...input,
+        const query = { evaluator: this.identity.actor, at: this.now(), ...input };
+        // CORE-K-3: a handler's source question also meets the principal's block first.
+        const blocked = this.options.gates?.resolver?.resolveBlock({
+          party: query.source,
+          at: query.at,
+          question: `Is ${query.source} an authority for ${query.claimType} claims?`,
         });
+        const a: SourceAuthorityAssessment = blocked
+          ? {
+              type: "source-authority",
+              evaluator: query.evaluator,
+              source: query.source,
+              claimType: query.claimType,
+              ...(query.subject ? { subject: query.subject } : {}),
+              at: query.at,
+              outcome: "not-accepted",
+              reason: "the principal blocked this source",
+            }
+          : this.trust.assessSource(query);
         this.record(a);
-        this.admission?.sourceAssessed(a);
+        this.admission?.sourceAssessed(
+          a,
+          blocked && resolutionTrace(blocked, this.options.gates ?? {}),
+        );
         return a;
       },
     };
@@ -12666,8 +12883,14 @@ export class AgentRuntime {
       this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
-    if (this.options.retainApprovalPrompts) this.savedPending = { ...this.state.pending };
+    this.captureSavedApprovals();
     this.inboundCheckpointPending = false;
+  }
+
+  private captureSavedApprovals() {
+    if (!this.options.retainApprovalPrompts) return;
+    this.savedPending = { ...this.state.pending };
+    this.savedConfigurationHolds = { ...this.state.configurationHolds };
   }
 
   private result(

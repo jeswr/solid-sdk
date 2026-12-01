@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
   "schema": "agent-outline/0.1",
   "entries": [
     {
@@ -127,6 +127,52 @@
       "verdict": "pass"
     },
     {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
       "agent": "lantern-agent",
       "part": "inbound-gate",
       "kind": "check",
@@ -219,6 +265,52 @@
       "verdict": "pass"
     },
     {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "not-applicable",
+      "reason": "no-action"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
       "agent": "north-agent",
       "part": "outbound-gate",
       "kind": "check",
@@ -297,6 +389,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "harbour-agent",
@@ -444,6 +544,14 @@
       "agent": "lantern-agent",
       "part": "inbound-gate",
       "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "lantern-agent",
+      "part": "inbound-gate",
+      "kind": "check",
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid"
@@ -549,6 +657,14 @@
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
     },
     {
       "agent": "north-compute-agent",
@@ -640,6 +756,14 @@
       "agent": "harbour-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "harbour-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -908,6 +1032,14 @@
       "agent": "north-compute-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -1163,6 +1295,14 @@
       "part": "inbound-gate",
       "kind": "decision",
       "verdict": "pass"
+    },
+    {
+      "agent": "north-compute-agent",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "fail",
+      "reason": "derivation-not-verified"
     },
     {
       "agent": "north-compute-agent",

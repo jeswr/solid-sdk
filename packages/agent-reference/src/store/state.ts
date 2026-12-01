@@ -198,6 +198,7 @@ export interface ConfigurationMemoryEviction {
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
   readonly intent: ActionIntent;
+  readonly prompt?: string;
   readonly wire: WireMessage;
   readonly binding?: string;
   readonly admissionReceipt?: string;

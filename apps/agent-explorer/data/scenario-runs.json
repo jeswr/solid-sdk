@@ -358,7 +358,7 @@
    },
    "consequences": [],
    "trace": "cohort-count--baseline.json",
-   "traceSha256": "9b2978b643f3f8ed3eb16bb77ee6a676284db80a052e12db307414e62471aecc",
+   "traceSha256": "3724e57c8c4c6cb514db438827960946b81e5b6274c669b5b4b73e686d5fb227",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -385,18 +385,18 @@
    },
    "consequences": [
     {
-     "seq": 932,
+     "seq": 952,
      "agent": "computer-agent",
      "outcome": "go"
     },
     {
-     "seq": 942,
+     "seq": 963,
      "agent": "requester-agent",
      "outcome": "admit"
     }
    ],
    "trace": "cohort-count--branch-1--baseline.json",
-   "traceSha256": "bf19f264fbf6b0f2e453c45489a5d7db1d1eb54e2d65c1b50dc41e500af5bc26",
+   "traceSha256": "8d3a17e1411e4e8930307ec20d1835899ac31949e4c55c38e1ef856dafc86a82",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -423,7 +423,7 @@
    },
    "consequences": [],
    "trace": "cohort-count--branch-2--baseline.json",
-   "traceSha256": "0f82b5466e6042488b15aa6c92c281e4f06adfec3ff9cfd8bf7b59194a335452",
+   "traceSha256": "d05d164ad506ab912f18ad45d7a016292907a8c851b1a39549b324f188f672da",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -15697,7 +15697,7 @@
    },
    "consequences": [],
    "trace": "platform-income--baseline.json",
-   "traceSha256": "0cfd3a39045db749362b162b90e3ec784cc608bc8dac91cb18a11c8eb7f64ca5",
+   "traceSha256": "e5c2134165002a6a36bbf35d19c3df827167668f7f21cfc940f7d6f223e81469",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -16520,7 +16520,7 @@
    },
    "consequences": [],
    "trace": "salary-benchmark--baseline.json",
-   "traceSha256": "299b1e5e31a0a2925b58a4b05f16ae6051a3d78885d4cd0b9796cc90af4574eb",
+   "traceSha256": "f52c4cb4513a6fca12268061cc4767ccc39ab38252ecdab03628eaba7969c6b0",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -16547,14 +16547,14 @@
    },
    "consequences": [
     {
-     "seq": 139,
+     "seq": 145,
      "agent": "contributor-2-agent",
      "outcome": "stop",
      "reason": "prohibited"
     }
    ],
    "trace": "salary-benchmark--branch-1--baseline.json",
-   "traceSha256": "2d03855c3aeb73614b02a33a9fa3a14f827e5abd309728885daf6b26935a0f60",
+   "traceSha256": "a4eaf8a7a374492f93b08665a4b2d4c00e4547ee73a5abf26b1c22a14cf49ca2",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -17327,7 +17327,7 @@
    },
    "consequences": [],
    "trace": "mortgage-deposit--baseline.json",
-   "traceSha256": "4fe3ea98bf4009143fd3704e9adba6f1fe20c7be4389a16fd3df67a9de5b8ab4",
+   "traceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
@@ -17353,7 +17353,216 @@
    },
    "consequences": [],
    "trace": "mortgage-deposit-missing-attestation--baseline.json",
-   "traceSha256": "e8ae8e089c6f451b77d753eba28965726894c497528100fbbee641ce6acf72ec",
+   "traceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
+   "recordedWith": {
+    "method": "sparq-aggregate/1",
+    "package": "sparq-verifiable-aggregate",
+    "commit": "61989f5",
+    "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+    "notice": "Research-grade and unaudited."
+   }
+  },
+  {
+   "scenario": "mortgage-deposit",
+   "useCase": "mortgage",
+   "path": "wrong-subject",
+   "settlement": "rdf-order",
+   "what": "The signed opening asks about a different applicant",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "rule-not-accepted",
+    "check": "source"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "rule-not-accepted"
+   },
+   "consequences": [
+    {
+     "seq": 68,
+     "agent": "harbour-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 78,
+     "agent": "north-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 84,
+     "agent": "lantern-agent",
+     "outcome": "refuse",
+     "reason": "rule-not-accepted"
+    },
+    {
+     "seq": 91,
+     "agent": "lantern-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-deposit--wrong-subject--baseline.json",
+   "traceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
+   "recordedWith": {
+    "method": "sparq-aggregate/1",
+    "package": "sparq-verifiable-aggregate",
+    "commit": "61989f5",
+    "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+    "notice": "Research-grade and unaudited."
+   }
+  },
+  {
+   "scenario": "mortgage-deposit",
+   "useCase": "mortgage",
+   "path": "missing-completeness",
+   "settlement": "rdf-order",
+   "what": "Lantern Bank has no accounts.complete statement",
+   "status": "runs",
+   "actual": {
+    "outcome": "refuse",
+    "reason": "completeness-not-established",
+    "check": "source"
+   },
+   "expected": {
+    "outcome": "refuse",
+    "reason": "completeness-not-established"
+   },
+   "consequences": [
+    {
+     "seq": 317,
+     "agent": "north-agent",
+     "outcome": "go"
+    }
+   ],
+   "setup": [
+    {
+     "seq": 10,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 17,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 24,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 31,
+     "agent": "lantern-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 38,
+     "agent": "lantern-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 58,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 78,
+     "agent": "lantern-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 98,
+     "agent": "north-compute-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 115,
+     "agent": "harbour-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 124,
+     "agent": "lantern-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 134,
+     "agent": "harbour-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 143,
+     "agent": "north-compute-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 160,
+     "agent": "lantern-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 169,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 179,
+     "agent": "lantern-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 188,
+     "agent": "north-compute-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 201,
+     "agent": "north-compute-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 210,
+     "agent": "harbour-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 220,
+     "agent": "north-compute-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 229,
+     "agent": "lantern-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 246,
+     "agent": "harbour-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 255,
+     "agent": "north-compute-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 272,
+     "agent": "lantern-agent",
+     "outcome": "go"
+    },
+    {
+     "seq": 281,
+     "agent": "north-compute-agent",
+     "outcome": "admit"
+    },
+    {
+     "seq": 299,
+     "agent": "north-compute-agent",
+     "outcome": "go"
+    }
+   ],
+   "trace": "mortgage-deposit--missing-completeness--baseline.json",
+   "traceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
    "recordedWith": {
     "method": "sparq-aggregate/1",
     "package": "sparq-verifiable-aggregate",
