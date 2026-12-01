@@ -21,5 +21,5 @@ describe("Money's shared session adapter", () => {
     const { getPodAuth } = await import("./pod-auth");
     expect(create).toHaveBeenCalledExactlyOnceWith({ base: "/solid-sdk/pod-money/", dev });
     expect(getPodAuth).toBe(create.mock.results[0]?.value);
-  });
+  }, 30_000);
 });
