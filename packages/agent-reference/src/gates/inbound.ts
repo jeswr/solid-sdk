@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
@@ -273,6 +274,40 @@ export const claimSchema = z
   })
   .passthrough();
 type Claim = z.infer<typeof claimSchema>;
+
+type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };
+
+/** The checks a fact must pass for use, independent of its task coverage or precedence hold. */
+function assessFactUse(
+  { gate, identity }: Pick<InboundDeps, "gate" | "identity">,
+  fact: AdmittedFact,
+  purpose: string | undefined,
+  at: string,
+  fresh = false,
+): FactUse {
+  if (!fact.statement || fact.digest !== digestOf(fact.statement)) return { usable: false };
+  const quality = StatementQualityNode.from({
+    ...fact.statement,
+    method: fact.method ?? fact.statement.method,
+  } as Claim);
+  if (fitnessOf(quality, gate.reliance, at).verdict !== "pass") return { usable: false };
+  if (
+    evaluateItemTerms(fact.terms, {
+      agent: identity.actor,
+      action: "use",
+      target: fact.id,
+      purpose,
+      at,
+    }).verdict !== "pass"
+  )
+    return { usable: false };
+
+  const authorities = factAuthorities(fact);
+  // The current admission checked the source trust store even when no resolver was installed.
+  if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
+  const authorityRefusal = recheckRetainedAuthorities(gate.resolver, authorities, at);
+  return authorityRefusal ? { usable: false, authorityRefusal } : { usable: true };
+}
 
 type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
 
@@ -1276,45 +1311,29 @@ export class InboundGate {
     purpose: string | undefined,
     task = this.deps.gate.taskId ?? "*",
     fresh: ReadonlySet<string> = new Set(),
+    at = this.deps.now(),
   ): string | undefined {
-    const { reliance, resolver } = this.deps.gate;
+    const { reliance } = this.deps.gate;
     const { memory } = this.deps;
-    const at = this.deps.now();
     for (const rule of reliance?.rules ?? []) {
       if (!rule.precedence) continue;
       const inScope = (fact: AdmittedFact) =>
-        fact.claimType === rule.claimType && fact.admittedPurpose === purpose && !!fact.statement;
-      const fit = (fact: AdmittedFact) =>
-        fitnessOf(
-          StatementQualityNode.from({
-            ...fact.statement,
-            method: fact.method ?? fact.statement?.method,
-          } as Claim),
-          reliance,
-          at,
-        ).verdict === "pass";
+        fact.claimType === rule.claimType && fact.admittedPurpose === purpose;
       const reopened = new Set<string>();
-      const recheckAuthority = (fact: AdmittedFact) => {
-        const refusal = recheckRetainedAuthorities(resolver, factAuthorities(fact), at);
-        if (refusal?.block?.outcome === "blocked") reopened.add(fact.id);
-        return refusal;
-      };
-      const facts = [...memory.facts.values()].filter((fact) => {
-        if (!inScope(fact)) return false;
-        const refusal = recheckAuthority(fact);
-        if (!fit(fact)) {
-          reopened.add(fact.id);
-          return false;
-        }
-        // Fresh admissions can still use the source trust store when there is no resolver.
-        return !refusal || (!resolver && fresh.has(fact.id));
-      });
-      const held = Object.values(memory.precedenceHolds).filter(
-        (fact) => inScope(fact) && !memory.facts.has(fact.id),
-      );
-      const eligibleHolds = held.filter((fact) => !recheckAuthority(fact));
+      const facts: AdmittedFact[] = [];
+      for (const fact of memory.facts.values()) {
+        if (!inScope(fact)) continue;
+        const use = assessFactUse(this.deps, fact, purpose, at, fresh.has(fact.id));
+        if (use.usable) facts.push(fact);
+        else reopened.add(fact.id);
+      }
+      const eligibleHolds: AdmittedFact[] = [];
       const heldBy = new Map<string, string[]>();
-      for (const fact of held) {
+      for (const fact of Object.values(memory.precedenceHolds)) {
+        if (!inScope(fact) || memory.facts.has(fact.id)) continue;
+        const use = assessFactUse(this.deps, fact, purpose, at);
+        if (use.usable) eligibleHolds.push(fact);
+        else if (use.authorityRefusal?.block || fact.disputedWith?.length) reopened.add(fact.id);
         const dependencies = [...(fact.disputedWith ?? [])];
         if (fact.supersededBy) dependencies.push(fact.supersededBy);
         for (const id of dependencies) {
@@ -1327,20 +1346,7 @@ export class InboundGate {
       for (const id of reopened) {
         for (const dependent of heldBy.get(id) ?? []) reopened.add(dependent);
       }
-      const alternatives = new Set(
-        eligibleHolds.filter(
-          (fact) =>
-            reopened.has(fact.id) &&
-            fit(fact) &&
-            evaluateItemTerms(fact.terms, {
-              agent: this.deps.identity.actor,
-              action: "use",
-              target: fact.id,
-              purpose,
-              at,
-            }).verdict === "pass",
-        ),
-      );
+      const alternatives = new Set(eligibleHolds.filter((fact) => reopened.has(fact.id)));
       facts.push(...alternatives);
       const groups = new Map<string, AdmittedFact[]>();
       for (const fact of facts) {
@@ -3467,6 +3473,7 @@ export class Admission {
     task: string,
     subject: string | undefined,
     purpose?: string,
+    at = this.deps.now(),
   ): { missing: string[]; blocked: ReadonlyMap<string, AuthorityRefusal> } {
     const covered = new Set(
       this.admittedClaims
@@ -3480,38 +3487,15 @@ export class Admission {
         !subject ||
         item.subject !== subject ||
         !item.accepted ||
-        !fact?.statement ||
+        !fact ||
         fact.supersededBy ||
         fact.disputedWith?.length ||
-        item.digest !== fact.digest ||
-        fact.digest !== digestOf(fact.statement)
+        item.digest !== fact.digest
       )
         continue;
-      const quality = StatementQualityNode.from({
-        ...fact.statement,
-        method: fact.method ?? fact.statement.method,
-      } as Claim);
-      if (fitnessOf(quality, this.deps.gate.reliance, this.deps.now()).verdict !== "pass") continue;
-      if (
-        evaluateItemTerms(fact.terms, {
-          agent: this.deps.identity.actor,
-          action: "use",
-          target: fact.id,
-          purpose,
-          at: this.deps.now(),
-        }).verdict !== "pass"
-      )
-        continue;
-      const block = recheckRetainedAuthorities(
-        this.deps.gate.resolver,
-        factAuthorities(fact),
-        this.deps.now(),
-      );
-      if (block) {
-        blocked.set(fact.claimType, block);
-        continue;
-      }
-      covered.add(fact.claimType);
+      const use = assessFactUse(this.deps, fact, purpose, at);
+      if (use.usable) covered.add(fact.claimType);
+      else if (use.authorityRefusal) blocked.set(fact.claimType, use.authorityRefusal);
     }
     const missing = required.filter((kind) => !covered.has(kind));
     for (const kind of missing) {
@@ -4114,10 +4098,12 @@ export class Admission {
         };
       }
     }
+    const at = this.deps.now();
     const conflict = this.gate.resolvePrecedence(
       need.purpose,
       task,
       new Set(this.admittedClaims.map((c) => c.id ?? digestOf(c))),
+      at,
     );
     if (conflict) {
       this.outcome = "ask-more";
@@ -4128,7 +4114,7 @@ export class Admission {
       this.deps.memory.facts.has(c.id ?? digestOf(c)),
     );
     if (required.length > 0) {
-      const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose);
+      const { missing, blocked } = this.missingClaims(required, task, subject, need.purpose, at);
       const sources = this.deps.gate.claimSources;
       const content = new Map(
         missing.flatMap((kind) => {

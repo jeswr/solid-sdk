@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -62,6 +63,7 @@ import {
   type AdmissionBasis,
   admissionBases,
   type LookupLimits,
+  OWN_LIST,
   type RegisterFetch,
   RegisterLookups,
   readTrustRegisters,
@@ -426,7 +428,11 @@ function refused(reason: string, detail?: string): Extract<Decision, { outcome: 
 
 function savedRefusal(previous: StoredVerdict | undefined) {
   if (previous?.outcome === "checking") return refused("result-uncertain");
-  if (previous?.outcome === "refused") return refused(previous.reason, previous.detail);
+  if (previous?.outcome === "refused") {
+    // Round 6 could save the own-list sentinel as a party name.
+    const detail = previous.detail === `${OWN_LIST} is blocked.` ? undefined : previous.detail;
+    return refused(previous.reason, detail);
+  }
 }
 
 // Only the daemon's named own-list refusals carry detail into the content-free verdict.
@@ -1405,7 +1411,9 @@ function registerRuntime(
         await runtime.commitBindingEvent({ type: TRUST_LOOKUP_EVENT, binding, ...lookup });
       if (basis)
         await runtime.commitBindingEvent({ binding, ...basis, type: TRUST_ADMISSION_EVENT });
-      return block ? { ...result, detail: `${block} is blocked.`, ownListBlocked: true } : result;
+      return block && block !== OWN_LIST
+        ? { ...result, detail: `${block} is blocked.`, ownListBlocked: true }
+        : result;
     },
     commitBindingEvent: (record) => runtime.commitBindingEvent(record),
     admittedFacts: (options) => runtime.admittedFacts(options),

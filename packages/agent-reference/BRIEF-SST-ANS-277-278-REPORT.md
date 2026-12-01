@@ -190,3 +190,20 @@ The working-tree files are free of conflict markers and `git diff --check` passe
 - All 113 tests across the six targeted agent-reference files passed, including the oracle.
 - All 64 daemon trust-register tests passed. All three focused claim cases passed with `AWP_STORE_RDF=1`.
 - Both trace comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.
+
+## Fix round 7
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7) -->
+
+Precedence and retained claim coverage now use the same request timestamp and share the checks for statement integrity, fitness and freshness, current use terms, authority provenance and own-list policy. When an active winner becomes unusable, precedence follows its holds and compares the usable alternatives in the existing order. After RDF snapshot restore, the fallback covers the request whether the agreeing assessment's terms expire before or after the top assessment goes stale. In the latter case, the middle assessment continues to hold the fallback until its terms expire.
+
+The daemon names the party when a refusal identifies an excluded party. A fail-closed refusal without a party returns the original `source-not-authoritative` reason with no detail, including when replaying a verdict saved with the round 6 sentinel detail. The signed-document key seam sees only the key thumbprint. The daemon's post-receive check uses the digest of the exact compact envelope to identify its verification record. For a signed document that linkage is unavailable, so an active exclusion triggers the existing fail-closed branch and records the own-list sentinel when no party matches. The same pinned-sender fixture against `origin/main` (`77c56003d`) returned the same reason-only refusal and admitted the unrelated compact message. The regression on this branch was the added sentinel detail.
+
+The outbound terms test fixture now supplies current provenance so that it reaches the policy check for an unsupported prohibition.
+
+### Verification
+
+- Both precedence cases and both daemon refusal-detail cases reproduced against the round 6 code.
+- Node 24 compilation and generated-file copying passed. Both projects passed typecheck. Agent-reference lint reported 0 RDF-pipeline failures with the existing allowlist.
+- All 84 tests passed across the six targeted agent-reference files, including the oracle with SHA-verified aggregate recordings. The three precedence and claim files passed all 77 tests with `AWP_STORE_RDF=1`. The daemon passed all 65 trust-register tests.
+- Both trace comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
@@ -1174,6 +1175,85 @@ it.each([
   expect(f.memory.facts.get("urn:test:low")?.source).toBe(lower);
   expect(f.memory.precedenceHolds["urn:test:low"]).toBeUndefined();
   expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe("urn:test:high");
+});
+
+it.each([
+  { order: "before", termsUntil: "2026-11-16T09:00:00Z", checkMiddle: false },
+  { order: "after", termsUntil: "2026-11-18T09:00:00Z", checkMiddle: true },
+])("restores a fallback when the agreeing assessment's terms expire $order the top assessment goes stale", async ({
+  termsUntil,
+  checkMiddle,
+}) => {
+  const lower = "urn:test:lowest";
+  const top = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const topKey = await testKey(top);
+  const f = await fixture(
+    ["assessment"],
+    true,
+    [],
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: top, key: topKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, top);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, {
+    sources: [top, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const lowId = "urn:test:low";
+  const highId = "urn:test:high";
+  const low = await signClaim(lowerKey, { ...f.claim, id: lowId, issuer: lower });
+  const high = await signClaim(topKey, {
+    ...f.claim,
+    id: highId,
+    issuer: top,
+    value: "preferred",
+    asOf: "2026-10-16T09:00:00Z",
+  });
+  const middle = await signClaim(f.key, {
+    ...f.claim,
+    value: "preferred",
+    terms: {
+      policy: {
+        id: "urn:test:expiring-terms",
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            target: f.claim.id,
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: termsUntil }],
+          },
+        ],
+      },
+    },
+  });
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [middle])).toMatchObject({ ok: true });
+  expect([...f.memory.facts.keys()]).toEqual([highId, f.claim.id]);
+  expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(highId);
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  f.setNow("2026-11-17T09:00:00Z");
+  if (checkMiddle) {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(f.claim.id);
+    f.setNow("2026-11-19T09:00:00Z");
+  }
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(lowId)?.source).toBe(lower);
+  expect(f.memory.precedenceHolds[lowId]).toBeUndefined();
 });
 
 it.each([

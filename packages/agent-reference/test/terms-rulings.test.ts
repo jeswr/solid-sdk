@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -6,7 +7,7 @@ import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
-import { GateMemory, type ItemTerms } from "../src/gates/common.js";
+import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { acceptsOfferedTerms, evaluateItemTerms } from "../src/gates/quality.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -146,8 +147,7 @@ it("does not let issuer-authored terms text hide an unknown prohibition on a rel
     id: need.target,
     label: "article",
     claimType: "article",
-    source: "urn:test:publisher",
-    authorities: [],
+    ...factProvenance("urn:test:publisher", []),
     terms,
   };
   memory.facts.set(fact.id, fact);
