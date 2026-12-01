@@ -456,13 +456,16 @@ current segment until its normal rotation. The configured file name can keep
 its `.jsonl` suffix. Use `readLedgerSegment(path)` for one file or
 `FileLedger.entries()` for the retained ledger. The `segmentFormat: "jsonl"`
 constructor option creates legacy segments for compatibility tests and hosts
-holding a rollout. An incomplete append in the active segment stays out of
-`FileLedger.entries()` until a writer recovers against the saved checkpoint. This
-includes N-Quads blocks interrupted at a quad newline before the final hash line.
-Malformed complete rows and incomplete archived segments still fail parsing. A
-terminated quad with the entry's own hash and a damaged terminator is corruption.
-Integrity inspectors can use `FileLedger.entries({ allowIncompleteTail: false })`
-to require a complete active segment as well.
+holding a rollout. By default, opening or reading a ledger rejects an incomplete
+append. A writer with a separately saved checkpoint can open
+`new FileLedger(path, { allowIncompleteTail: true })` to read through the last
+complete entry of the active segment. Appends are blocked until recovery verifies
+the saved checkpoint and removes the tail. This covers N-Quads blocks interrupted
+at a quad newline before the final hash line. Malformed complete rows and
+incomplete archived segments still fail parsing. A terminated quad with the
+entry's own hash and a damaged terminator is corruption. Use
+`FileLedger.entries({ allowIncompleteTail: false })` to require a complete active
+segment when reading an instance opened for recovery.
 
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned

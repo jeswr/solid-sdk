@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import {
@@ -249,7 +250,7 @@ test("refuses to verify a damaged append after the saved ledger head", () => {
 
     const torn = complete.slice(0, complete.lastIndexOf("\n", complete.length - 2) + 1);
     writeFileSync(path, torn);
-    expect(new FileLedger(path).hasIncompleteTail).toBe(true);
+    expect(new FileLedger(path, { allowIncompleteTail: true }).hasIncompleteTail).toBe(true);
     expect(() => ledgerStatus(directory)).toThrow(/incomplete record block/i);
     expect(readFileSync(path, "utf8")).toBe(torn);
   } finally {

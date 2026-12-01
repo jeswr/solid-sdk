@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { PREQUAL_OP } from "@jeswr/agent-reference/domains/mortgage";
@@ -167,7 +168,7 @@ export async function adapterCli(args: string[]) {
         maxRetentionDays: 180,
         allowedOnward: values["allow-onward"] ?? [],
       });
-      const ledger = new FileLedger(ledgerFile(dir));
+      const ledger = new FileLedger(ledgerFile(dir), { allowIncompleteTail: true });
       runtime = await AgentRuntime.create({
         identity: stored.identity,
         actorKeys: [stored.actorKey],

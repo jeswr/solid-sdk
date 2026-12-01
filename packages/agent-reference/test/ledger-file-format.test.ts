@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 import {
   appendFileSync,
   cpSync,
@@ -311,7 +312,9 @@ it("rejects malformed and truncated final blocks", () =>
     expect(() => readLedgerSegment(path)).toThrow(/incomplete/i);
     expect(() => new FileLedger(path)).toThrow();
     writeFileSync(path, complete + "invalid quad\n<urn:interrupted");
-    expect(() => new FileLedger(path)).toThrow(/invalid N-Quads block/i);
+    expect(() => new FileLedger(path, { allowIncompleteTail: true })).toThrow(
+      /invalid N-Quads block/i,
+    );
   }));
 
 it.each([
@@ -331,11 +334,18 @@ it.each([
     const torn = complete.subarray(0, cut);
     writeFileSync(path, torn);
 
-    const reopened = new FileLedger(path);
+    expect(() => new FileLedger(path)).toThrow(/utf-8/i);
+    expect(() => ledger.entries()).toThrow(/utf-8/i);
+    expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow(/utf-8/i);
+    const reopened = new FileLedger(path, { allowIncompleteTail: true });
     expect(reopened.head()).toEqual(saved);
     expect(reopened.entries()).toEqual([first]);
+    expect(() => reopened.entries({ allowIncompleteTail: false })).toThrow(/utf-8/i);
     expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
     expect(() => reopened.recoverUncommittedSuffix(unsaved)).toThrow(/invalid saved head/);
+    expect(() => reopened.recoverUncommittedSuffix({ seq: saved.seq, hash: unsaved.hash })).toThrow(
+      /invalid saved head/,
+    );
     expect(readFileSync(path)).toEqual(torn);
 
     reopened.recoverUncommittedSuffix(saved);
@@ -368,7 +378,8 @@ it("recovers active N-Quads appends cut at a quad newline only against the saved
     for (let end = firstNewline; end >= 0 && end < full.length - 1; ) {
       const cut = full.subarray(0, end + 1);
       writeFileSync(path, cut);
-      const reopened = new FileLedger(path);
+      expect(() => new FileLedger(path)).toThrow(/incomplete/i);
+      const reopened = new FileLedger(path, { allowIncompleteTail: true });
       expect(reopened.hasIncompleteTail).toBe(true);
       expect(reopened.entries()).toEqual([first]);
       expect(() => reopened.append({ type: "unsafe" }, now)).toThrow(/incomplete/i);
@@ -401,7 +412,7 @@ it("refuses an incomplete terminator, a malformed quad and a foreign graph", () 
 
 it("refuses to recover a complete append with a damaged entry hash predicate", () =>
   temp((path) => {
-    const ledger = new FileLedger(path);
+    const ledger = new FileLedger(path, { allowIncompleteTail: true });
     ledger.append({ type: "retained" }, now);
     const saved = ledger.head();
     ledger.append({ type: "next" }, now);
@@ -410,7 +421,7 @@ it("refuses to recover a complete append with a damaged entry hash predicate", (
     expect(damaged).not.toBe(complete);
     writeFileSync(path, damaged);
 
-    expect(() => new FileLedger(path)).toThrow(/record block/i);
+    expect(() => new FileLedger(path, { allowIncompleteTail: true })).toThrow(/record block/i);
     expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow(/record block/i);
     expect(readFileSync(path, "utf8")).toBe(damaged);
   }));

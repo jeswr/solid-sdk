@@ -316,3 +316,52 @@ The full adapter suite passed 88 of 90 tests. The pinned-key test hit `EINVAL` c
 ownership to unmapped UID 4242. The CLI binary test hit `EPERM` in `spawnSync` with empty
 output. Direct execution passed the help, missing-directory and missing-flag checks.
 The resolution and this report are in the worktree. The index was left untouched.
+
+## Review fixes (round 7)
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+Commit `b8b5eba8a` changed the `FileLedger` constructor to call
+`readSegment(path, true)`, which let it open a torn active segment at the last
+complete row. Commit `334d6836e` extended that parsing to N-Quads blocks cut at a
+quad newline. The daemon's `openGateLedger` catches a `TypeError` from the
+constructor to invoke `repairTornGateSegment`. When the constructor accepted the
+torn segment, a mismatched saved hash reached the general ledger check and
+produced “Inbound gate ledger failed verification.”
+
+`FileLedger` opens and reads strictly by default. The adapter's `serve` command
+opens with `allowIncompleteTail: true` and uses the runtime's existing recovery.
+For a torn tail, the ledger blocks appends and verifies the retained chain against
+the separately saved sequence and hash before discarding any bytes. Archived
+segments are always read strictly. The daemon keeps its own startup repair and
+backup-restore error, including its refusal to repair torn legacy JSONL.
+
+The existing daemon tests assert byte-for-byte preservation and temporary-file
+cleanup when the saved hash differs. The adapter restart
+fixture opts into recovery like the `serve` command, and the status fixture
+opts in only to confirm that the reader recognizes an incomplete tail before
+checking that status refuses it. The file-format tests exercise strict and opt-in
+opens, strict reads, refusal when the saved checkpoint includes the torn row or
+has the wrong hash, and refusal of malformed records in recovery mode.
+
+### Validation
+
+The direct agent-reference and agent-gate-adapter builds passed. The first full
+daemon run exposed stale agent-channels and agent-executor builds and missing
+daemon build output. Direct TypeScript builds refreshed those artifacts. The
+full daemon rerun passed 488 of 549 tests, including the entire gate-setup
+suite and all four reported regressions. Loopback listener `EPERM` caused
+58 failures, including timeouts, and 18 unhandled errors. The launchd fixture
+hit `spawnSync python3 EPERM`. The packaged CLI and production packaging
+fixtures received empty stdout from Node subprocesses. Direct shell
+invocations printed CLI help and returned the dependency graph as JSON.
+
+All 172 targeted agent-reference tests passed across five files. The adapter
+passed 88 of 90 tests, including the complete and torn restart cases. Its
+pinned-key fixture hit `EINVAL` changing ownership to unmapped UID 4242.
+The approval binary printed help when invoked directly. Calling it via
+`spawnSync` reproduced `EPERM` and empty stdout.
+
+Biome passed on the changed files with three existing warnings and seven
+informational diagnostics. Vitest ran one suite at a time on Node 24 with two
+workers and the requested heap limit.

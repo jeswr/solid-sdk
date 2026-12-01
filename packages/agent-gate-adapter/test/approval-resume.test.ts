@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80i)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
 import { digestOf } from "@jeswr/agent-reference/core/canonical";
@@ -87,7 +88,7 @@ async function fixture(directory: string) {
     const store = new FileStateStore(stateFile(directory));
     const tracked = trackCheckpoint(store);
     try {
-      const ledger = new FileLedger(ledgerPath);
+      const ledger = new FileLedger(ledgerPath, { allowIncompleteTail: true });
       const runtime = await AgentRuntime.create({
         identity: agent.identity,
         actorKeys: [agent.actorKey],

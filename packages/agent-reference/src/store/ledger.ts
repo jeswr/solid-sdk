@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Codex GPT-6 (Review round 7)
 /**
  * The evidence ledger: an append-only, hash-chained log of the separate records
  * (verification, representation, source authority, authorisation, agreement, grant,
@@ -281,6 +282,8 @@ export const DEFAULT_LEDGER_BOUNDS: LedgerBounds = { segmentMaxEntries: 5_000, m
 export interface FileLedgerOptions extends Partial<LedgerBounds> {
   /** Format for segments created by this writer. Existing segments keep their format. */
   readonly segmentFormat?: "nquads" | "jsonl";
+  /** Open a torn active segment for recovery against a separately saved head. Defaults to false. */
+  readonly allowIncompleteTail?: boolean;
 }
 
 type SegmentFormat = NonNullable<FileLedgerOptions["segmentFormat"]>;
@@ -525,6 +528,7 @@ export class FileLedger implements EvidenceLedger {
   private pruningDeferred = false;
   private readonly bounds: LedgerBounds;
   private readonly segmentFormat: SegmentFormat;
+  private readonly allowIncompleteTail: boolean;
   private currentFormat?: SegmentFormat;
   private incompleteTail: boolean;
 
@@ -534,7 +538,8 @@ export class FileLedger implements EvidenceLedger {
   ) {
     this.bounds = { ...DEFAULT_LEDGER_BOUNDS, ...bounds };
     this.segmentFormat = bounds.segmentFormat ?? "nquads";
-    const current = readSegment(path, true);
+    this.allowIncompleteTail = bounds.allowIncompleteTail ?? false;
+    const current = readSegment(path, this.allowIncompleteTail);
     this.incompleteTail = current.incompleteTail;
     this.currentFormat = current.format;
     this.currentCount = current.rows.length;
@@ -564,7 +569,7 @@ export class FileLedger implements EvidenceLedger {
   recoverUncommittedSuffix(head: LedgerHead): void {
     const paths = [...this.segments(), this.path];
     const segments = paths.map((path) => {
-      const segment = readSegment(path, path === this.path);
+      const segment = readSegment(path, this.allowIncompleteTail && path === this.path);
       const kept = segment.rows.filter(({ entry }) => entry.seq <= head.seq);
       return { path, ...segment, kept };
     });
@@ -728,11 +733,13 @@ export class FileLedger implements EvidenceLedger {
     };
   }
 
-  /** All retained entries, oldest first. Use a strict read for integrity inspection. */
+  /** All retained entries, oldest first. By default, use the constructor's read mode. */
   entries(options?: { allowIncompleteTail?: boolean }): readonly LedgerEntry[] {
     return [
       ...this.segments().flatMap(readLedgerSegment),
-      ...segmentEntries(readSegment(this.path, options?.allowIncompleteTail ?? true)),
+      ...segmentEntries(
+        readSegment(this.path, options?.allowIncompleteTail ?? this.allowIncompleteTail),
+      ),
     ];
   }
 }
