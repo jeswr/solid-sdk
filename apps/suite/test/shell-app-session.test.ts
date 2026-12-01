@@ -160,3 +160,31 @@ it("blocks old handles when a session provider unmounts during sign-out", async 
   await expect(pod.fetch(alice.storageUrl)).rejects.toThrow("Sign in to continue");
   expect(value.fetch).not.toHaveBeenCalled();
 });
+
+it("offers the extension only where the shell registers its backend, and signs in through it", async () => {
+  const stub = { requestAccess: vi.fn(), disconnect: vi.fn() };
+  Object.defineProperty(window, "solid", { value: stub, configurable: true });
+  document.documentElement.setAttribute("data-solid-extension", "1");
+  try {
+    await mount(tree(accounts()));
+    expect(state.extension.present).toBe(false);
+    const value = { ...accounts(), backendKinds: ["solid", "extension"] as const };
+    const mounted = await mount(tree(value));
+    expect(state.extension).toEqual({ present: true, granted: false, webId: null });
+    expect(state.extensionError).toBeUndefined();
+    await act(() => state.connectExtension());
+    expect(value.signInWith).toHaveBeenCalledExactlyOnceWith("extension", { webId: "" });
+    expect(state.extensionError).toBeUndefined();
+    const failure = new Error("declined");
+    vi.mocked(value.signInWith).mockRejectedValue(failure);
+    await act(() => state.connectExtension());
+    expect(state.extensionError).toBe(failure);
+    vi.mocked(value.signInWith).mockResolvedValue(alice);
+    await act(() => state.connectExtension());
+    expect(state.extensionError).toBeUndefined();
+    await mounted.unmount();
+  } finally {
+    document.documentElement.removeAttribute("data-solid-extension");
+    Reflect.deleteProperty(window, "solid");
+  }
+});

@@ -26,6 +26,11 @@ export interface SignOutNotice {
 export type SignOutResult = void | SignOutNotice;
 export interface SessionBackend {
   kind: SuiteAccount["kind"];
+  /**
+   * "remove": this backend's sessions cannot be renewed from the suite, so an account whose
+   * session is lost or not restored is signed out and removed instead of shown as expired.
+   */
+  readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
