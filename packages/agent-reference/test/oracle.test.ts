@@ -74,7 +74,7 @@ it("preserves every recorded decision, reason and check position in every execut
       }
     }
   }
-  expect(Object.keys(actual)).toHaveLength(189);
+  expect(Object.keys(actual)).toHaveLength(200);
   expect(recordings).toBe(aggregate ? 0 : 10);
   expect(actual).toEqual(saved);
 }, 900_000);
