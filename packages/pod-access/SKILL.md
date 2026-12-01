@@ -496,8 +496,8 @@ check for the isolated demo backend, and `ensurePrivateContainerAccess(session, 
 Provisioning (owner manager grants for resource and members, `setGrants` with `ownOnly`) runs
 only when `created` is true for a container the caller just made; never pass `created` for an
 adopted container, because `ownOnly` replaces every existing grant. A WAC seal keeps only the
-selected principals in every rule (public/authenticated Append included) and drops rules left
-without one, so the result verifies owner-only; conditional or conjoined rules are refused unchanged.
+selected principals in every rule (public/authenticated Append included) and drops untyped rules and rules left
+without one; an ACP seal drops policies that match nobody. A seal never narrows `commentsContainer`. Conditional or conjoined rules are refused unchanged.
 Every call then returns
 `checkOwnerOnly`'s verdict on the effective policy, so inherited owner-only ACP member policies
 pass and any other grant, untyped rule or unknown model refuses. Existing members keep their

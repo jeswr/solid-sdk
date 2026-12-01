@@ -74,6 +74,12 @@ function clone(term: Term, from: DatasetCore, to: DatasetCore, exclude: string[]
       for (const object of original.terms(predicate)) result.terms(predicate).add(object);
   return result;
 }
+/** Remove every statement about a node, so a discarded rule or clone leaves nothing behind. */
+function erase(term: Term, dataset: DatasetCore): void {
+  const node = properties(term, dataset);
+  for (const predicate of new Set([...dataset.match(term)].map((q) => q.predicate.value)))
+    node.terms(predicate).clear();
+}
 export function agentSubject(agent: AgentRef): Subject {
   switch (agent.type) {
     case "webid":
@@ -403,6 +409,10 @@ export function replaceWac(
  * Keep only the listed principals in a WAC access document: remove every other agent, group
  * and agent class from every rule (whatever its targets or scope), then remove every rule left
  * with no principal, which would otherwise be an inert rule that verifiers cannot place.
+ * A subject that uses WAC terms without the `acl:Authorization` type is removed whole, whoever
+ * it names: the role reader never counted it, so the kept principals' typed rules already carry
+ * the selection, and a strict verifier refuses the document while it remains. A principal that
+ * is not an IRI is never a kept principal.
  * Returns whether anything changed. It never adds a principal or a mode.
  */
 export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): boolean {
@@ -417,8 +427,8 @@ export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): 
     ],
   ];
   const rules = new Map<string, BlankNode | NamedNode>();
-  for (const name of ["agent", "agentGroup", "agentClass", "accessTo", "default", "mode"])
-    for (const quad of dataset.match(null, DataFactory.namedNode(ACL + name)))
+  for (const quad of dataset)
+    if (quad.predicate.value.startsWith(ACL))
       rules.set(
         JSON.stringify([quad.subject.termType, quad.subject.value]),
         quad.subject as BlankNode | NamedNode,
@@ -427,17 +437,20 @@ export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): 
   for (const term of rules.values()) {
     const rule = properties(term, dataset);
     let principals = 0;
-    for (const [name, identify] of selectors)
-      for (const value of [...rule.terms(ACL + name)]) {
-        if (keys.has(agentKey(identify(value)))) principals++;
-        else {
-          rule.terms(ACL + name).delete(value);
-          changed = true;
+    const typed = [...rule.terms(`${RDF}type`)].some(
+      (type) => type.termType === "NamedNode" && type.value === `${ACL}Authorization`,
+    );
+    if (typed)
+      for (const [name, identify] of selectors)
+        for (const value of [...rule.terms(ACL + name)]) {
+          if (value.termType === "NamedNode" && keys.has(agentKey(identify(value)))) principals++;
+          else {
+            rule.terms(ACL + name).delete(value);
+            changed = true;
+          }
         }
-      }
     if (principals) continue;
-    for (const predicate of new Set([...dataset.match(term)].map((q) => q.predicate.value)))
-      rule.terms(predicate).clear();
+    erase(term, dataset);
     changed = true;
   }
   return changed;
@@ -481,6 +494,8 @@ export function removeAcpAgent(
     )
       return term;
     const copy = clone(term, dataset, dataset, [`${ACP}allOf`, `${ACP}anyOf`]);
+    // Clones made for this policy. A dropped policy must not leave them behind as orphans.
+    const made: Term[] = [copy as Term];
     let never = false;
     for (const name of ["allOf", "anyOf"]) {
       const matchers = properties(term, dataset).nodes(ACP + name);
@@ -501,17 +516,23 @@ export function removeAcpAgent(
           // PublicAgent behind as an unconditional public authorization.
           if (subject.kind === "client" && !split.values(selector).size)
             split.values(`${ACP}agent`).clear();
-          if (emptied(split)) {
-            if (name === "allOf") never = true;
-            continue;
-          }
+          made.push(split as Term);
           next = split as Term;
+        }
+        // An emptied matcher never matches, whether this edit emptied it or it was stored so.
+        if (emptied(properties(next, dataset))) {
+          if (name === "allOf") never = true;
+          continue;
         }
         copy.terms(ACP + name).add(next);
         kept++;
       }
       if (name === "anyOf" && matchers.length && !kept) never = true;
     }
+    if (never) for (const node of made) erase(node, dataset);
+    else
+      for (const node of made.slice(1))
+        if (emptied(properties(node, dataset))) erase(node, dataset);
     return never ? undefined : (copy as Term);
   }
   for (const root of roots(dataset)) {
@@ -534,8 +555,51 @@ export function removeAcpAgent(
         node.terms(ACP + name).delete(control as Term);
         // A control left with no policy grants nothing; drop it rather than leave it inert.
         if (split.terms(`${ACP}apply`).size) node.terms(ACP + name).add(split as Term);
+        else erase(split as Term, dataset);
       }
   }
+}
+/**
+ * Unlink, from this resource's controls, every allow policy that can match nobody: one with no
+ * matcher, or whose matchers name no one. Such a policy grants nothing, so removing it changes
+ * no access, but a strict verifier refuses a document that holds one. `members` also covers the
+ * member controls. Returns whether anything changed. Callers prune the detached nodes.
+ */
+export function dropInertAcp(
+  dataset: Store,
+  resource: string,
+  url: string,
+  implementation: PodImplementation,
+  members = false,
+): boolean {
+  let changed = false;
+  const inert = (policy: Term) =>
+    !policySubjects(new Policy(policy, dataset, DataFactory), implementation).length;
+  for (const root of roots(dataset)) {
+    const node = properties(root as Term, dataset);
+    const target = node.iris(`${ACP}resource`)[0] ?? resource;
+    if (!ownAcpTarget(target, resource, url, implementation)) continue;
+    for (const name of ["access", ...(members ? ["memberAccess"] : [])])
+      for (const policy of node.nodes(ACP + name))
+        if (inert(policy as Term)) {
+          node.terms(ACP + name).delete(policy as Term);
+          changed = true;
+        }
+    for (const name of ["accessControl", ...(members ? ["memberAccessControl"] : [])])
+      for (const control of node.nodes(ACP + name)) {
+        const applied = properties(control as Term, dataset);
+        for (const policy of applied.nodes(`${ACP}apply`))
+          if (inert(policy as Term)) {
+            applied.terms(`${ACP}apply`).delete(policy as Term);
+            changed = true;
+          }
+        if (!applied.terms(`${ACP}apply`).size) {
+          node.terms(ACP + name).delete(control as Term);
+          changed = true;
+        }
+      }
+  }
+  return changed;
 }
 /**
  * Choose the subject that anchors this resource's controls. ESS resolves an ACR by its canonical
@@ -587,9 +651,33 @@ export function appendAcp(
 ): void {
   if (members === "only" && implementation === "ess")
     throw roleError("unsupported", url, "ESS management has no members-only form");
-  const root = acpResourceRoot(dataset, resource, url, implementation);
-  root.add(`${RDF}type`, `${ACP}AccessControlResource`);
-  root.add(`${ACP}resource`, resource);
+  const entries = [...rows];
+  // With nothing to add, an existing root for this resource already anchors the document; a
+  // further blank root would be an empty orphan added on every such write. ESS always resolves
+  // (or refuses) its canonical root, which is never a fresh node.
+  const anchored =
+    implementation !== "ess" &&
+    roots(dataset).some((existing) =>
+      properties(existing as Term, dataset)
+        .iris(`${ACP}resource`)
+        .includes(resource),
+    );
+  if (entries.length || !anchored) {
+    const root = acpResourceRoot(dataset, resource, url, implementation);
+    root.add(`${RDF}type`, `${ACP}AccessControlResource`);
+    root.add(`${ACP}resource`, resource);
+    appendAcpRows(dataset, root, entries, url, implementation, members);
+  }
+  pruneAcp(dataset);
+}
+function appendAcpRows(
+  dataset: Store,
+  root: Properties,
+  rows: { agent: AgentRef; modes: Set<Mode> }[],
+  url: string,
+  implementation: PodImplementation,
+  members: boolean | "only",
+): void {
   const vocabulary = implementation === "ess" ? ACP : ACL;
   for (const row of rows) {
     const matcher = properties(DataFactory.blankNode(), dataset);
@@ -622,7 +710,6 @@ export function appendAcp(
       root.terms(`${ACP}access`).add(management as Term);
     }
   }
-  pruneAcp(dataset);
 }
 /**
  * Detached policy/matcher RDF must not acquire meaning on a later read. Keep annotations, and

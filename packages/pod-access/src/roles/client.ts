@@ -16,6 +16,7 @@ import {
   agentKey,
   appendAcp,
   detachAcp,
+  dropInertAcp,
   MATERIALIZED_FROM,
   materialize,
   properties,
@@ -293,13 +294,22 @@ async function plan(
   );
   // A WAC seal must also drop principal-less or scope-less rules that earlier edits (or other
   // tools) left behind, even when no row changes, or the document never verifies as owner-only.
-  const sealed = options.ownOnly && snapshot.model === "wac" && snapshot.own;
+  // An ACP seal likewise drops allow policies that can match nobody.
+  const sealed = options.ownOnly && snapshot.own;
   const residue =
     sealed &&
-    retainWacPrincipals(
-      new Store([...sealed.dataset]),
-      [...desired.values()].map((row) => row.agent),
-    );
+    (snapshot.model === "wac"
+      ? retainWacPrincipals(
+          new Store([...sealed.dataset]),
+          [...desired.values()].map((row) => row.agent),
+        )
+      : dropInertAcp(
+          new Store([...sealed.dataset]),
+          snapshot.resource,
+          snapshot.ownUrl,
+          options.implementation ?? "css",
+          folderScope(snapshot, options),
+        ));
   // Moves must also preserve an existing empty own ACR. An empty ACP selection still
   // inherits controls; WAC's empty selection is refused by the lockout check below.
   if (!changes.length && !residue && !(options.ownOnly && !snapshot.own)) return undefined;
@@ -375,6 +385,15 @@ async function plan(
           folderScope(snapshot, options),
         );
     else detachAcp(dataset, snapshot.resource, snapshot.ownUrl, options.implementation ?? "css");
+    // The folder path edits changed principals only; a seal also drops inert policies.
+    if (options.ownOnly)
+      dropInertAcp(
+        dataset,
+        snapshot.resource,
+        snapshot.ownUrl,
+        options.implementation ?? "css",
+        folderScope(snapshot, options),
+      );
     appendAcp(
       dataset,
       snapshot.resource,
@@ -585,7 +604,9 @@ async function prepare(
       else row.modes.delete("append");
       next.set(key, row);
     }
-    const commentWrite = await plan(comments, next, options);
+    // A seal covers the selected resource only. The comments container keeps every principal
+    // this selection does not name; only the commenter rows computed above change there.
+    const commentWrite = await plan(comments, next, { ...options, ownOnly: false });
     if (commentWrite) writes.push(commentWrite);
   }
   return writes;

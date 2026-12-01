@@ -100,7 +100,12 @@ export interface GrantMutationOptions extends RolesOptions {
 /** Optional read-modify-write baseline; a version map must cover every selected URL. */
 export interface SetGrantsOptions extends GrantMutationOptions {
   expected?: GrantSnapshot | Readonly<Record<string, GrantSnapshot["version"]>>;
-  /** Replace/create own access, including empty ACP selections, without copying WAC defaults. */
+  /**
+   * Replace/create own access, including empty ACP selections, without copying WAC defaults.
+   * Also removes inert residue (WAC rules with no principal or no `acl:Authorization` type, ACP
+   * policies that match nobody). It seals the selected URL only: a `commentsContainer` keeps
+   * every principal the selection does not name.
+   */
   ownOnly?: boolean;
 }
 /** A batch is not atomic. A failed URL may have earlier successful auxiliary writes. */

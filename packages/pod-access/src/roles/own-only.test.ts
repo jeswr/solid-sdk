@@ -1,10 +1,20 @@
 // AUTHORED-BY Claude Sonnet 5.5
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
+import { Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
+import {
+  fixture,
+  manager,
+  memoryAccess,
+  resource,
+  owner as roleOwner,
+} from "../../test/roles-helpers.js";
 import { checkOwnerOnly } from "../owner-only.js";
 import { readWac } from "../systems/wac.js";
 import { setGrants } from "./client.js";
+import { dropInertAcp, retainWacPrincipals } from "./rdf.js";
 
 const root = "https://pod.example/";
 const folder = `${root}journal/`;
@@ -75,6 +85,10 @@ const ACP_POLICIES: Record<string, string> = {
   anyOf: `<#p-any> acp:allow acl:Read; acp:anyOf <#m-a1>, <#m-a2>. <#m-a1> acp:agent <${bob}>. <#m-a2> acp:agent <${carol}>.`,
   allOf: `<#p-all> acp:allow acl:Read; acp:allOf <#m-b1>, <#m-b2>. <#m-b1> acp:agent <${bob}>. <#m-b2> acp:agent <${carol}>.`,
   twoAgents: `<#p-two> acp:allow acl:Read; acp:allOf <#m-two>. <#m-two> acp:agent <${bob}>, <${carol}>.`,
+  noMatcher: "<#p-inert> acp:allow acl:Read.",
+  emptyMatcher: "<#p-empty> acp:allow acl:Read; acp:allOf <#m-empty>. <#m-empty> a acp:Matcher.",
+  anyOfEmpty: `<#p-anyempty> acp:allow acl:Read; acp:anyOf <#m-e1>, <#m-e2>. <#m-e1> acp:agent <${bob}>. <#m-e2> a acp:Matcher.`,
+  typed: `<#p-typed> a acp:Policy; acp:allow acl:Read; acp:anyOf <#m-t1>, <#m-t2>. <#m-t1> a acp:Matcher; acp:agent <${bob}>. <#m-t2> a acp:Matcher; acp:agent <${bob}>, <${owner}>.`,
 };
 const acr = (
   target: string,
@@ -94,6 +108,10 @@ const ACP_POLICY_IDS: Record<string, string> = {
   anyOf: "any",
   allOf: "all",
   twoAgents: "two",
+  noMatcher: "inert",
+  emptyMatcher: "empty",
+  anyOfEmpty: "anyempty",
+  typed: "typed",
 };
 const rule = (principal: string, modes: string, extra = "") =>
   `[] a acl:Authorization; acl:accessTo <${folder}>; acl:default <${folder}>; ${principal}; acl:mode ${modes}${extra}.\n`;
@@ -128,6 +146,8 @@ const pieces: Record<string, string> = {
   "principal-less rule": inert,
   "scope-less rule": noScope,
   "untyped rule": untyped,
+  "untyped rule naming the owner": `[] acl:accessTo <${folder}>; acl:default <${folder}>; acl:agent <${owner}>, <${bob}>; acl:mode acl:Read.\n`,
+  "untyped rule naming only the owner": `[] acl:accessTo <${folder}>; acl:default <${folder}>; acl:agent <${owner}>; acl:mode acl:Append.\n`,
   "other agent Control": rule(`acl:agent <${carol}>`, "acl:Control"),
 };
 const owners = {
@@ -216,6 +236,52 @@ describe("ownOnly on WAC produces an owner-only document", () => {
       await checkOwnerOnly({ storage: p.storage, url: folder, ownerWebId: owner }),
     ).toMatchObject({ private: false });
   });
+  it("does not turn an untyped owner rule into a grant", async () => {
+    const r = await seal(ownerRule + pieces["untyped rule naming only the owner"]);
+    expect(r.writes).toHaveLength(1);
+    expect(r.body()).not.toContain("Append");
+  });
+  it("removes untyped subjects, wrongly typed rules and non-IRI principals", async () => {
+    const dataset = new Store([
+      ...(await parseRdf(
+        `${PREFIX}<#keep> a acl:Authorization; acl:accessTo <${folder}>; acl:agent <${owner}>, "${owner}"; acl:mode acl:Read.
+<#literal> a acl:Authorization; acl:accessTo <${folder}>; acl:agent "${owner}"; acl:mode acl:Read.
+<#origin> acl:origin <https://app.example>.
+<#mistyped> a "http://www.w3.org/ns/auth/acl#Authorization", foaf:Document; acl:accessTo <${folder}>; acl:agent <${owner}>; acl:mode acl:Read.`,
+        "text/turtle",
+        { baseIRI: acl },
+      )),
+    ]);
+    expect(retainWacPrincipals(dataset, [{ type: "webid", id: owner }])).toBe(true);
+    expect(new Set([...dataset].map((q) => q.subject.value))).toEqual(new Set([`${acl}#keep`]));
+    expect([...dataset].every((q) => q.object.termType === "NamedNode")).toBe(true);
+    expect(retainWacPrincipals(dataset, [{ type: "webid", id: owner }])).toBe(false);
+  });
+  it("leaves the comments container's other principals alone", async () => {
+    const mem = memoryAccess();
+    const comments = `${root}comments/`;
+    const before =
+      (await fixture("wac", comments, [manager])) +
+      `\n[] a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#default> <${comments}>; <http://www.w3.org/ns/auth/acl#agent> <${bob}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>.\n`;
+    mem.attach(
+      resource,
+      await fixture("wac", resource, [
+        manager,
+        { ...manager, agent: { type: "public" }, role: "viewer" },
+      ]),
+    );
+    mem.attach(comments, before);
+    const result = await setGrants([resource], [manager], {
+      ...mem.options,
+      webId: roleOwner,
+      kind: "document",
+      commentsContainer: comments,
+      ownOnly: true,
+    });
+    expect(result.failed).toEqual([]);
+    expect(mem.writes().map((call) => call.url)).toEqual([`${resource}.acl`]);
+    expect(mem.docs.get(`${comments}.acl`)?.body).toBe(before);
+  });
   it("never widens: the sealed document grants nothing the original did not", async () => {
     const r = await seal(ownerRule + pieces["public Read"] + pieces["separate per-agent rules"]);
     const policy = readWac((await r.storage.readRdf(acl)).dataset, folder, acl, "css", true);
@@ -256,6 +322,83 @@ describe("ownOnly on ACP produces an owner-only document", () => {
       expect(r.verdict, chosen.join()).toEqual({ private: true });
     }
   }, 30_000);
+  it("leaves no orphan blank node behind", async () => {
+    for (const extra of [["typed"], ["bob", "anyOfEmpty", "typed", "twoAgents"]]) {
+      const r = await seal(extra);
+      expect(r.verdict).toEqual({ private: true });
+      const dataset = await parseRdf(r.body(), "text/turtle", { baseIRI: `${folder}.acr` });
+      for (const quad of dataset)
+        if (quad.subject.termType === "BlankNode")
+          expect(dataset.match(null, null, quad.subject).size, extra.join()).toBeGreaterThan(0);
+    }
+  });
+  it.each([
+    "folder",
+    "resource",
+  ] as const)("rewrites an owner-only looking %s that holds inert policies and controls", async (kind) => {
+    const body = `${acr(folder, ["noMatcher", "emptyMatcher"])}
+<> acp:accessControl <#hollow>; acp:memberAccessControl <#hollow>.
+<#hollow> acp:apply <#p-hollow>. <#p-hollow> acp:allow acl:Write.`;
+    const p = pod(body, "acp");
+    const result = await setGrants(
+      [folder],
+      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
+      { fetch: p.fetch, root, kind, webId: owner, ownOnly: true, implementation: "css" },
+    );
+    expect(result.failed).toEqual([]);
+    expect(p.writes).toHaveLength(1);
+    if (kind === "folder")
+      expect(
+        await checkOwnerOnly({
+          storage: p.storage,
+          url: folder,
+          ownerWebId: owner,
+          acpDialect: "css",
+        }),
+      ).toEqual({ private: true });
+  });
+  it("drops inert ESS management policies", async () => {
+    const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<> a acp:AccessControlResource; acp:resource <${folder}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
+  acp:access <#own-mgmt>, <#inert-mgmt>; acp:memberAccess <#inert-mgmt>.
+<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#own-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.
+<#inert-mgmt> acp:allow acp:Read, acp:Write.`;
+    const essRoot = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<> a acp:AccessControlResource; acp:resource <${root}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
+  acp:access <#m-mgmt>.
+<#c> acp:apply <#p>. <#p> acp:allow acp:Read, acp:Write; acp:allOf <#m>. <#m> acp:agent <${owner}>.
+<#m-mgmt> acp:allow acp:Read, acp:Write; acp:allOf <#m>.`;
+    const p = pod(ess, "acp", essRoot);
+    const result = await setGrants(
+      [folder],
+      [{ agent: { type: "webid", id: owner }, role: "manager", inherited: false, source: "" }],
+      { fetch: p.fetch, root, kind: "folder", webId: owner, ownOnly: true, implementation: "ess" },
+    );
+    expect(result.failed).toEqual([]);
+    expect(p.writes).toHaveLength(1);
+    const dataset = await parseRdf(p.body(), "text/turtle", { baseIRI: `${folder}.acr` });
+    expect([...dataset].some((q) => q.object.value.endsWith("#inert-mgmt"))).toBe(false);
+  });
+  it("drops inert policies only from this resource's own controls", async () => {
+    const url = `${folder}.acr`;
+    const dataset = new Store([
+      ...(await parseRdf(
+        `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<> a acp:AccessControlResource; acp:accessControl <#c>.
+<#c> acp:apply <#inert>. <#inert> acp:allow acp:Read.
+<#other> a acp:AccessControlResource; acp:resource <${root}elsewhere>; acp:accessControl <#oc>.
+<#oc> acp:apply <#other-inert>. <#other-inert> acp:allow acp:Read.`,
+        "text/turtle",
+        { baseIRI: url },
+      )),
+    ]);
+    expect(dropInertAcp(dataset, folder, url, "ess")).toBe(true);
+    const objects = new Set([...dataset].map((q) => q.object.value));
+    expect(objects.has(`${url}#c`)).toBe(false);
+    expect(objects.has(`${url}#other-inert`)).toBe(true);
+    expect(dropInertAcp(dataset, folder, url, "ess")).toBe(false);
+  });
   it("drops an ESS management policy of a removed agent", async () => {
     const ess = `@prefix acp: <http://www.w3.org/ns/solid/acp#>.
 <> a acp:AccessControlResource; acp:resource <${folder}>; acp:accessControl <#c>; acp:memberAccessControl <#c>;
