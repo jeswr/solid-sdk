@@ -50,14 +50,19 @@ export async function pruneFullPayloads(exportDir) {
     if ((await readFile(path, "utf8")).includes('"/_full"'))
       throw new Error(`Client requests the /_full segment: ${path}`);
   }
-  let bytes = 0;
+  // Check every copy before deleting any, so a refusal leaves the export untouched.
+  const pruned = [];
   for (const path of files) {
     if (basename(path) !== "__next._full.txt") continue;
     const full = await readFile(path);
     const index = await readFile(join(dirname(path), "index.txt")).catch(() => null);
     if (!index?.equals(full)) throw new Error(`Full payload differs from index.txt: ${path}`);
+    pruned.push([path, full.length]);
+  }
+  let bytes = 0;
+  for (const [path, size] of pruned) {
     await rm(path);
-    bytes += full.length;
+    bytes += size;
   }
   return bytes;
 }

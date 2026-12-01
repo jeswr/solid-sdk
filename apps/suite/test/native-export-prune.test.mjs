@@ -32,6 +32,8 @@ it("drops each full payload that duplicates index.txt and keeps the segment file
 it("refuses to drop a full payload that differs from index.txt", async () => {
   await writeFile(join(root, "drive/my/__next._full.txt"), "something else");
   await expect(pruneFullPayloads(root)).rejects.toThrow("Full payload differs from index.txt");
+  // A refusal deletes nothing, including the root copy checked before the mismatch.
+  expect(await readdir(root)).toContain("__next._full.txt");
   await rm(join(root, "drive/my/index.txt"));
   await expect(pruneFullPayloads(root)).rejects.toThrow("Full payload differs from index.txt");
 });
