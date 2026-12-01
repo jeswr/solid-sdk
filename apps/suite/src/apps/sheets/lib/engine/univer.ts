@@ -54,6 +54,7 @@ import {
 import { type AnchorDeletions, WorkbookCommentAnchors } from "../comments/anchors";
 import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comments/selector";
 import type { MountEngine, Snapshot } from "../contract";
+import { readDelimited, tableCells } from "../csv/import";
 import {
   presetLinkTarget,
   sanitizeCellLinks,
@@ -63,7 +64,6 @@ import {
 import { serializeSnapshot } from "../model/snapshot";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
-import { parseCsv } from "../univer-spike/csv";
 import { workbookToCsv } from "../univer-spike/workbook";
 
 /**
@@ -878,7 +878,8 @@ export const mountUniver: MountEngine = async (container, options) => {
     importCsv(csv, config) {
       if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
       if (readOnly) return { status: "blocked", reason: "read-only" };
-      const rows = parseCsv(csv);
+      const table = readDelimited(csv, { delimiter: config.delimiter });
+      const rows = table.rows;
       const data = snapshot() as unknown as IWorkbookData;
       const active = workbook.getActiveSheet().getSheetId();
       const id = config.mode === "new-sheet" ? crypto.randomUUID() : active;
@@ -895,10 +896,8 @@ export const mountUniver: MountEngine = async (container, options) => {
         id,
         name: existing?.name ?? name,
         rowCount: Math.max(existing?.rowCount ?? 1000, rows.length),
-        columnCount: Math.max(existing?.columnCount ?? 26, ...rows.map((row) => row.length)),
-        cellData: Object.fromEntries(
-          rows.map((row, r) => [r, Object.fromEntries(row.map((v, c) => [c, { v, t: 1 }]))]),
-        ),
+        columnCount: Math.max(existing?.columnCount ?? 26, rows[0]?.length ?? 0),
+        cellData: tableCells(table),
       };
       // CSV import replaces canvas state, but unseen selectors still refer to
       // the mounted snapshot. Only an external snapshot reload resets the log.
@@ -908,6 +907,51 @@ export const mountUniver: MountEngine = async (container, options) => {
       editedSinceLoad = true;
       notify();
       return { status: "imported" };
+    },
+    importSheets(source) {
+      if (commentsLoading) return { status: "blocked", reason: "comments-loading" };
+      if (readOnly) return { status: "blocked", reason: "read-only" };
+      const incoming = source as unknown as IWorkbookData;
+      const data = snapshot() as unknown as IWorkbookData;
+      // Excel compares sheet names without case, so two names differing only by case clash.
+      const names = new Set(Object.values(data.sheets).map((sheet) => sheet.name?.toLowerCase()));
+      const added: string[] = [];
+      for (const sourceId of incoming.sheetOrder) {
+        const sheet = incoming.sheets[sourceId];
+        if (!sheet) continue;
+        const id = crypto.randomUUID();
+        const base = sheet.name?.trim() || "Imported sheet";
+        let name = base;
+        for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} (${n})`;
+        names.add(name.toLowerCase());
+        // Shared-formula ids are only unique within the imported file.
+        const cellData: Record<number, Record<number, ICellData>> = {};
+        for (const [r, row] of Object.entries(sheet.cellData ?? {})) {
+          const cells: Record<number, ICellData> = {};
+          for (const [c, cell] of Object.entries(row as Record<number, ICellData>))
+            cells[Number(c)] = cell.si ? { ...cell, si: `${id}-${cell.si}` } : cell;
+          cellData[Number(r)] = cells;
+        }
+        data.sheetOrder.push(id);
+        data.sheets[id] = {
+          ...sheet,
+          id,
+          name,
+          rowCount: Math.max(1000, sheet.rowCount ?? 0),
+          columnCount: Math.max(26, sheet.columnCount ?? 0),
+          cellData,
+        };
+        added.push(id);
+      }
+      const first = added[0];
+      if (first === undefined) return { status: "imported", sheets: 0 };
+      // Like CSV import, this replaces canvas state and keeps the structural log.
+      load(data as unknown as Snapshot, false);
+      for (const id of added) collaboration?.importSheet(data as unknown as Snapshot, id);
+      workbook.setActiveSheet(first);
+      editedSinceLoad = true;
+      notify();
+      return { status: "imported", sheets: added.length };
     },
     setDark(dark) {
       univerAPI.toggleDarkMode(dark);

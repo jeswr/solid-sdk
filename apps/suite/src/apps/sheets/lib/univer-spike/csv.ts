@@ -38,11 +38,15 @@ export class CsvLimitError extends RangeError {
 const count = (value: number) => value.toLocaleString("en-US");
 
 /**
- * RFC 4180 text fields. Import never evaluates formulas or coerces identifiers.
+ * RFC 4180 text fields (comma by default; imports may pass semicolon or tab). Import never evaluates formulas or coerces identifiers.
  * Rows, columns, cells and text are counted while parsing, so an oversized file
  * stops at the limit instead of building the whole grid first.
  */
-export function parseCsv(csv: string, limits: CsvImportLimits = CSV_IMPORT_LIMITS): string[][] {
+export function parseCsv(
+  csv: string,
+  limits: CsvImportLimits = CSV_IMPORT_LIMITS,
+  delimiter: "," | ";" | "\t" = ",",
+): string[][] {
   const text = csv.replace(/^\uFEFF/, "");
   if (text === "") return [];
   const rows: string[][] = [];
@@ -83,10 +87,10 @@ export function parseCsv(csv: string, limits: CsvImportLimits = CSV_IMPORT_LIMIT
           closed = true;
         }
       } else field += char;
-    } else if (char === "," || char === "\r" || char === "\n") {
+    } else if (char === delimiter || char === "\r" || char === "\n") {
       endField();
       closed = false;
-      if (char !== ",") {
+      if (char !== delimiter) {
         endRow();
         if (char === "\r" && text[i + 1] === "\n") i++;
       }

@@ -928,3 +928,53 @@ it("does not capture the destination side of a move into a sheet the log has not
     a.destroy();
   }
 });
+
+// AUTHORED-BY Claude Fable 5.2
+it("imports workbook sheets into the real engine and seeds their collaborative state", async () => {
+  const p = await pair();
+  try {
+    const source = {
+      id: "new",
+      name: "Excel",
+      sheetOrder: ["sheet1", "sheet2"],
+      sheets: {
+        sheet1: {
+          id: "sheet1",
+          name: "Data",
+          rowCount: 2,
+          columnCount: 2,
+          cellData: {
+            0: {
+              0: { v: "Styled", t: 1, s: { bl: 1, bg: { rgb: "#ffff00" } } },
+              1: { v: 2, t: 2 },
+            },
+            1: { 0: { v: 3, t: 2, f: "=B1+1" } },
+          },
+        },
+        sheet2: { id: "sheet2", name: "Notes", rowCount: 1, columnCount: 1, cellData: {} },
+      },
+    } as unknown as Snapshot;
+    expect(p.left.engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2 });
+    const saved = p.left.engine.snapshot() as unknown as IWorkbookData;
+    expect(saved.sheetOrder).toHaveLength(3);
+    const [, first, second] = saved.sheetOrder as [string, string, string];
+    expect(p.left.engine.activeSheet()).toEqual({ id: first, name: "Data (2)" });
+    expect(saved.sheets[second]?.name).toBe("Notes");
+    const cells = saved.sheets[first]?.cellData;
+    expect(cells?.[0]?.[0]?.v).toBe("Styled");
+    expect(cells?.[1]?.[0]?.f).toBe("=B1+1");
+    const style = cells?.[0]?.[0]?.s;
+    expect(typeof style === "string" ? saved.styles?.[style] : style).toMatchObject({
+      bl: 1,
+      bg: { rgb: "#ffff00" },
+    });
+    expect([...sheetStates(p.left.doc).keys()].sort()).toEqual(["data", first, second].sort());
+    // Sheet-list edits stay on snapshot history: the other editor keeps its own sheet list.
+    p.sync();
+    expect(p.right.engine.snapshot().sheetOrder as string[]).toEqual(["data"]);
+    p.left.engine.load(saved as unknown as Snapshot);
+    expect(p.left.engine.snapshot().sheets).toEqual(saved.sheets);
+  } finally {
+    p.dispose();
+  }
+});

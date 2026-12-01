@@ -34,8 +34,8 @@ credentials or embedded controls are allowed. Links open in a new tab with
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
 as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
-save, reload and copy. CSV exports use link URL text instead of its label; CSV imports keep
-all fields as text, including formula-looking fields. XLSX import/export keeps visible
+save, reload and copy. CSV exports use link URL text instead of its label; CSV imports never
+evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps visible
 labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
 
 The editor and list menu open the shell's sharing dialog for the workbook container.
@@ -282,9 +282,42 @@ snapshot aborts the workbook write. Public shared history uses the same anonymou
 transport as the shared workbook. Author metadata is a claim, not verified provenance.
 
 Drive’s **Open with Sheets** creates a new workbook from a pod CSV through
-`WorkbookService.createFromCsv`, the same parser used by Sheets’ CSV import.
+`WorkbookService.createFromCsv`, the same reader used by Sheets’ CSV import.
 The source file stays untouched; its filename without `.csv` supplies the title.
 Drive bounds downloads to 50 MB and refuses redirects and URLs outside the active pod.
 In Drive, a workbook container appears as one Spreadsheet using its metadata title
 and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
 because those operations cannot safely preserve the workbook’s title and editor scope.
+
+## Import, export and offline copies
+
+CSV import (the editor's File → Import CSV, the sidebar's Import file and
+`WorkbookService.createFromCsv`) reads comma, semicolon and tab separated text through
+`lib/csv` (`readDelimited` in `lib/csv/import.ts`). The delimiter is sniffed from the whole
+file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict reader refuses
+(ragged rows, an ambiguous delimiter, bare CR line endings) fall back to the tolerant reader
+with the delimiter used most in the first record, and are padded to a rectangle. A column
+whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
+`true`/`false` becomes number or boolean cells; a text header above such a column stays text.
+Everything else stays text, including dates, formula-looking fields, leading-zero identifiers
+and decimals with trailing zeroes. Imports are limited to 100,000 cells and 10 million
+characters (`CSV_LIMITS`) and report "This file is too large to import…" beyond that.
+The canonical per-sheet CSV projections and CSV export are unchanged. Drive's Open with
+Sheets passes no delimiter, so it sniffs.
+
+File → Import Excel sheets (.xlsx) appends every worksheet of a file to the open workbook
+as new sheets (`SheetEngine.importSheets`), with names made unique without regard to case
+and shared-formula groups re-identified. Like CSV import it replaces canvas state and has
+no undo step; formulas that name a sheet which had to be renamed are not rewritten.
+
+File → Download all sheets as CSV (.zip) writes one CSV per sheet (`lib/csv/archive.ts`),
+named after the sheet with characters and device names that file systems refuse replaced,
+and de-duplicated without regard to case.
+
+The workbook last opened or saved in this browser is kept in IndexedDB
+(`lib/collaboration/offline-copy.ts`), one database per WebID and workbook URL, removed when
+the workbook is deleted. When an own workbook can't be read while the browser is offline, the
+editor opens that copy view only, labelled "Offline copy" with the time it was stored, without
+opening the collaboration log or comments, and shows edits still queued from an earlier visit.
+It reloads from the pod when the connection returns. Shared workbooks are not stored. As with
+the collaborative mirror, copies are not cleared on sign-out.

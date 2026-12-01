@@ -843,3 +843,127 @@ it("restores authoritative filter resources if a view-only engine omits them", a
   expect(engine.snapshot().resources).toEqual(resources);
   engine.dispose();
 });
+
+// AUTHORED-BY Claude Fable 5.2
+describe("importing delimited files and workbook sheets", () => {
+  it("imports semicolon and tab files with typed number and boolean cells", async () => {
+    const engine = await mount();
+    engine.importCsv("Item;Count;Paid\nPen;3;true\nInk;1.50;false", { mode: "replace-active" });
+    const cells = () =>
+      (engine.snapshot().sheets as Record<string, { cellData: unknown }>).data?.cellData;
+    expect(cells()).toEqual({
+      0: { 0: { v: "Item", t: 1 }, 1: { v: "Count", t: 1 }, 2: { v: "Paid", t: 1 } },
+      1: { 0: { v: "Pen", t: 1 }, 1: { v: "3", t: 1 }, 2: { v: 1, t: 3 } },
+      2: { 0: { v: "Ink", t: 1 }, 1: { v: "1.50", t: 1 }, 2: { v: 0, t: 3 } },
+    });
+    engine.importCsv("a,b\tc\n1,5\t2", { mode: "replace-active", delimiter: "\t" });
+    expect(cells()).toEqual({
+      0: { 0: { v: "a,b", t: 1 }, 1: { v: "c", t: 1 } },
+      1: { 0: { v: "1,5", t: 1 }, 1: { v: 2, t: 2 } },
+    });
+    expect(engine.exportCsv()).toBe('"a,b",c\r\n"1,5",2\r\n');
+    // An empty file clears the sheet and keeps its dimensions.
+    engine.importCsv("", { mode: "replace-active" });
+    expect(cells()).toEqual({});
+    expect((engine.snapshot().sheets as Record<string, unknown>).data).toMatchObject({
+      rowCount: 5,
+      columnCount: 4,
+    });
+    engine.dispose();
+  });
+
+  it("appends workbook sheets with unique names, own formula groups and one change", async () => {
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    const source = {
+      id: "new",
+      name: "Imported",
+      sheetOrder: ["sheet1", "gone", "sheet2", "sheet3", "sheet4"],
+      sheets: {
+        sheet1: {
+          id: "sheet1",
+          name: "DATA",
+          rowCount: 2000,
+          columnCount: 40,
+          cellData: {
+            0: { 0: { v: 1, t: 2, f: "=1", si: "sheet1-f0" }, 1: { v: 1, t: 2, si: "sheet1-f0" } },
+            1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+          },
+          mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+        },
+        sheet2: { id: "sheet2", name: "data", cellData: {} },
+        sheet3: { id: "sheet3", name: "  " },
+        sheet4: { id: "sheet4" },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 4 });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, Record<string, unknown>>;
+    };
+    const [existing, first, second, third, fourth] = saved.sheetOrder as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    expect(saved.sheetOrder).toHaveLength(5);
+    expect(existing).toBe("data");
+    expect(new Set(saved.sheetOrder).size).toBe(5);
+    expect(saved.sheetOrder.map((id) => saved.sheets[id]?.name)).toEqual([
+      "Data",
+      "DATA (2)",
+      "data (3)",
+      "Imported sheet",
+      "Imported sheet (2)",
+    ]);
+    expect(saved.sheets[first]).toEqual({
+      id: first,
+      name: "DATA (2)",
+      rowCount: 2000,
+      columnCount: 40,
+      cellData: {
+        0: {
+          0: { v: 1, t: 2, f: "=1", si: `${first}-sheet1-f0` },
+          1: { v: 1, t: 2, si: `${first}-sheet1-f0` },
+        },
+        1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+      },
+      mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+    });
+    expect(saved.sheets[second]).toMatchObject({ rowCount: 1000, columnCount: 26, cellData: {} });
+    expect(saved.sheets[third]).toMatchObject({ id: third, cellData: {} });
+    expect(saved.sheets[fourth]).toMatchObject({ id: fourth, rowCount: 1000 });
+    // The source workbook is left as it was read.
+    expect((source.sheets as Record<string, { id: string }>).sheet1?.id).toBe("sheet1");
+    expect(engine.activeSheet()).toEqual({ id: first, name: "DATA (2)" });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    expect(
+      engine.importSheets?.({ sheetOrder: ["gone"], sheets: {} } as unknown as Snapshot),
+    ).toEqual({ status: "imported", sheets: 0 });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    engine.dispose();
+  });
+
+  it("refuses workbook sheets while view-only or while comments load", async () => {
+    const source = { sheetOrder: ["a"], sheets: { a: { id: "a", name: "A" } } } as Snapshot;
+    for (const [option, reason] of [
+      [{ readOnly: true }, "read-only"],
+      [{ commentsLoading: true }, "comments-loading"],
+    ] as const) {
+      const engine = await (await loadEngine())({} as HTMLElement, {
+        snapshot: initial(),
+        dark: false,
+        compact: true,
+        ...option,
+      });
+      expect(engine.importSheets?.(source)).toEqual({ status: "blocked", reason });
+      expect(engine.snapshot()).toEqual(initial());
+      engine.dispose();
+    }
+  });
+});

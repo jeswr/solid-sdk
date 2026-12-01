@@ -49,12 +49,33 @@ export function SheetNotFound() {
   );
 }
 
-export function SheetsAccessNotice({ offline, readOnly }: { offline: boolean; readOnly: boolean }) {
-  if (!offline && !readOnly) return null;
+export function SheetsAccessNotice({
+  offline,
+  readOnly,
+  offlineCopy,
+}: {
+  offline: boolean;
+  readOnly: boolean;
+  /** When this device stored the copy on screen; set only while showing that copy. */
+  offlineCopy?: Date | undefined;
+}) {
+  if (!offline && !readOnly && !offlineCopy) return null;
   return (
     <div className="sht-access-notice" role="status">
-      {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
-      {readOnly && <p>View only. Download a copy or ask the owner for Write access to edit.</p>}
+      {offlineCopy ? (
+        <p>
+          Offline copy. You're viewing the version saved on this device on{" "}
+          <time dateTime={offlineCopy.toISOString()}>
+            {offlineCopy.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+          . Reconnect to edit or to see newer changes.
+        </p>
+      ) : (
+        <>
+          {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
+          {readOnly && <p>View only. Download a copy or ask the owner for Write access to edit.</p>}
+        </>
+      )}
     </div>
   );
 }

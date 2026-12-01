@@ -128,6 +128,8 @@ export interface CreateFromCsvInput {
   readonly title: string;
   readonly csv: string;
   readonly sheetName?: string;
+  /** Comma, semicolon or tab; omitted means the content decides (pass tab for `.tsv`). */
+  readonly delimiter?: "," | ";" | "\t" | undefined;
 }
 
 export interface WorkbookService {
@@ -141,11 +143,17 @@ export interface WorkbookService {
   ): Promise<WorkbookCollaboration>;
   /** `<storage>/sheets/` */
   readonly root: string;
+  /** The signed-in account, which scopes this browser's offline copies. */
+  readonly webId?: string;
   /** Workbooks in `root` (direct child containers with a readable index), newest first. */
   list(): Promise<WorkbookSummary[]>;
   /** Create-only: allocates `<slug>/`, `<slug>-2/`, … and registers the class in the Type Index once. */
   create(input: CreateWorkbookInput): Promise<OpenedWorkbook>;
-  /** Imports every CSV field as text into a one-sheet workbook (formulas are not executed). */
+  /**
+   * Imports comma, semicolon or tab separated text into a one-sheet workbook. Canonically
+   * written number and boolean columns become typed cells; everything else, including
+   * formula-looking fields and leading-zero identifiers, stays text. Formulas are not executed.
+   */
   createFromCsv(input: CreateFromCsvInput): Promise<OpenedWorkbook>;
   /** Imports a browser-read Excel workbook, preserving supported formats and formulas. */
   createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
@@ -249,11 +257,25 @@ export interface SheetEngine {
   /** CSV of one sheet (default: the active sheet), cached formula results as values. */
   exportCsv(sheetId?: string): string;
   activeSheet(): ActiveSheet;
-  /** Adds text cells or explicitly reports a loading/access lock so the caller can retry. */
+  /**
+   * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or
+   * explicitly reports a loading/access lock so the caller can retry.
+   */
   importCsv(
     csv: string,
-    options: { mode: "new-sheet" | "replace-active"; name?: string },
+    options: {
+      mode: "new-sheet" | "replace-active";
+      name?: string;
+      delimiter?: "," | ";" | "\t" | undefined;
+    },
   ): CsvImportResult;
+  /**
+   * Appends every sheet of a parsed workbook (e.g. `readXlsx` output) as new sheets with
+   * unique names and activates the first. Like CSV import, it has no native undo step.
+   */
+  importSheets?(
+    workbook: Snapshot,
+  ): { status: "imported"; sheets: number } | Extract<CsvImportResult, { status: "blocked" }>;
   setDark(dark: boolean): void;
   /**
    * Locks editing. `collaborationReadOnly` is the workbook's real access (default: `readOnly`);

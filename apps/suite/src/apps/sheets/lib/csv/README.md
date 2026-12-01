@@ -49,3 +49,10 @@ serialised output counts escaping, delimiters and terminators too. Sniffing exam
 bounded input in three linear passes. Row count is inherently bounded by the cell count while
 parsing. No partial results are returned on failure. `CsvError` codes are `syntax`, `delimiter`,
 `shape`, `limit` and `invalid-input`; messages do not echo input contents.
+
+## Import glue
+
+`import.ts` is what the app's CSV/TSV import calls: `readDelimited` (strict parse with a
+tolerant fallback and user-facing `CsvLimitError`/`CsvSyntaxError`), `tableCells` (typed
+engine cells), `fileDelimiter` and `importTitle`. `archive.ts` zips one CSV per sheet with
+safe, unique file names. See the app README for the behaviour.

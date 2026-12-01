@@ -412,6 +412,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     await descend(container);
     const { clearWorkbookMirrors } = await import("../collaboration/persistence");
     await clearWorkbookMirrors(options.webId, container);
+    const { clearOfflineCopy } = await import("../collaboration/offline-copy");
+    await clearOfflineCopy(options.webId, container);
   }
 
   async function list(): Promise<WorkbookSummary[]> {
@@ -451,6 +453,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
 
   return {
     root,
+    webId: options.webId,
     versions,
     async collaborate(container, snapshot, readOnly) {
       const own = container.startsWith(root) && directChild(root, container);
@@ -495,14 +498,17 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     },
     list,
     create,
-    async createFromCsv({ title, csv, sheetName = "Sheet1" }) {
+    async createFromCsv({ title, csv, sheetName = "Sheet1", delimiter }) {
       const { csvToWorkbook } = await import("../univer-spike");
-      return create({
-        title,
-        snapshot: csvToWorkbook("new", title, [
-          { id: "sheet1", name: sheetName, csv },
-        ]) as unknown as Snapshot,
+      const { readDelimited, tableCells } = await import("../csv/import");
+      const table = readDelimited(csv, { delimiter });
+      const workbook = csvToWorkbook("new", title, [{ id: "sheet1", name: sheetName, csv: "" }]);
+      Object.assign(workbook.sheets.sheet1 as object, {
+        rowCount: Math.max(1, table.rows.length),
+        columnCount: Math.max(1, table.rows[0]?.length ?? 0),
+        cellData: tableCells(table),
       });
+      return create({ title, snapshot: workbook as unknown as Snapshot });
     },
     async createFromXlsx({ title, data }) {
       const { readXlsx } = await import("../xlsx");
