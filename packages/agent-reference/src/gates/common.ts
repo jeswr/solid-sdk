@@ -163,6 +163,8 @@ export interface AdmittedFact {
     readonly evidence: import("../core/types.js").EvidenceItem;
   };
   readonly supersededBy?: string;
+  /** Gate-local revision and delivery selected by the precedence check. */
+  readonly supersedingRevision?: { readonly digest: string; readonly receipt?: string };
   readonly disputedWith?: readonly string[];
   readonly id: string;
   readonly label: string;
@@ -218,11 +220,13 @@ export const CURABLE_CLAIM_FAILURES = new Set([
   "representation-out-of-scope",
 ]);
 
-/** Every item actually shown to the core, with labels retained across restarts. */
+/** Core context or gate-only precedence history, retained across restarts. */
 export interface ContextItem extends AdmittedFact {
-  readonly kind: "statement" | "memory" | "message" | "reading" | "content";
+  readonly kind: "statement" | "memory" | "message" | "reading" | "content" | "precedence-hold";
   readonly accepted?: boolean;
   readonly digest: string;
+  /** A describe hook saw this held revision, so its terms apply to outbound context. */
+  readonly exposedToCore?: boolean;
   /** Admission sequence, independent of where a revision first appears in the context. */
   readonly admissionOrder?: number;
 }
@@ -253,19 +257,68 @@ export class GateMemory {
     for (const item of Object.values(this.contexts).flat()) {
       const { id, kind, accepted, admissionOrder } = item;
       this.admissionOrder = Math.max(this.admissionOrder, admissionOrder ?? 0);
-      if (
-        !(kind === "statement" && accepted !== false) &&
-        !(kind === "reading" && accepted === true)
-      )
-        continue;
+      const statement = kind === "statement" && accepted !== false;
+      const held =
+        (kind === "statement" || kind === "precedence-hold") &&
+        admissionOrder !== undefined &&
+        item.statement &&
+        (item.supersededBy || item.disputedWith?.length);
+      if (!statement && !held && !(kind === "reading" && accepted === true)) continue;
       const priorOrder = revisions.get(id)?.admissionOrder;
       if (priorOrder !== undefined && admissionOrder !== undefined && priorOrder > admissionOrder)
         continue;
       // Preserve the first position of each ID for precedence ties, even across task contexts.
       revisions.set(id, item);
     }
-    for (const { admissionOrder: _order, ...item } of revisions.values()) {
-      this.facts.set(item.id, item);
+    for (const { admissionOrder: _order, kind, accepted, ...fact } of revisions.values()) {
+      if (accepted !== false && kind !== "precedence-hold") this.facts.set(fact.id, fact);
+    }
+  }
+  holdForPrecedence(
+    fact: AdmittedFact,
+    decision: Pick<AdmittedFact, "supersededBy" | "supersedingRevision" | "disputedWith">,
+    task: string,
+  ): void {
+    const { id, digest, admittingDelivery, admittedPurpose } = fact;
+    this.facts.delete(id);
+    const held = { ...fact, ...decision };
+    this.precedenceHolds[id] = held;
+    const holdTask = admittingDelivery?.task ?? task;
+    let retained = false;
+    // A receipt-free delivery can repeat an old digest before it gets a new context entry.
+    const order = admittingDelivery ? undefined : ++this.admissionOrder;
+    for (const [scope, items] of Object.entries(this.contexts)) {
+      this.contexts[scope] = items.map((item) => {
+        if (
+          (item.kind !== "statement" &&
+            item.kind !== "reading" &&
+            item.kind !== "precedence-hold") ||
+          !item.statement ||
+          item.id !== id ||
+          item.digest !== digest ||
+          item.admittingDelivery?.receipt !== admittingDelivery?.receipt ||
+          item.admittedPurpose !== admittedPurpose
+        )
+          return item;
+        retained ||= admittingDelivery === undefined || scope === holdTask;
+        return {
+          ...item,
+          ...decision,
+          accepted: false,
+          ...(order !== undefined && { admissionOrder: order }),
+        };
+      });
+    }
+    // A delivery can lose precedence before the core's ordinary context entry is made.
+    if (!retained && digest !== undefined) {
+      this.contexts[holdTask] ??= [];
+      this.contexts[holdTask].push({
+        ...held,
+        digest,
+        kind: "precedence-hold",
+        accepted: false,
+        admissionOrder: order ?? ++this.admissionOrder,
+      });
     }
   }
   rememberIdentifiers(scope: string, value: unknown): void {
@@ -285,6 +338,12 @@ export class GateMemory {
     return known;
   }
   context(task: string): readonly ContextItem[] {
+    return this.history(task).filter(
+      (item) =>
+        item.kind !== "precedence-hold" || (item.exposedToCore === true && item.accepted !== true),
+    );
+  }
+  history(task: string): readonly ContextItem[] {
     return [...(this.contexts["*"] ?? []), ...(this.contexts[task] ?? [])];
   }
   enter(task: string, item: ContextItem): void {

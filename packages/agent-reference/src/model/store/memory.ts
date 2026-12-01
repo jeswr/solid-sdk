@@ -48,6 +48,7 @@ const factFields = {
   admittedPurpose: field("iri", "admittedPurpose", true),
   contentAdmission: field("open", "contentAdmission", true),
   supersededBy: field("iri", "supersededBy", true),
+  supersedingRevision: field("open", "supersedingRevision", true),
   disputedWith: field("strings", "disputedWith", true),
   admittingDelivery: field("open", "admittingDelivery", true),
   original: link("node", "original", "OriginalStatement", true),
@@ -62,8 +63,10 @@ storeModel("MemoryItem", {
     "message",
     "reading",
     "content",
+    "precedence-hold",
   ]),
   accepted: field("boolean", "accepted", true),
+  exposedToCore: field("boolean", "exposedToCore", true),
   admissionOrder: field("integer", "admissionOrder", true),
 });
 storeModel("PrecedenceHold", factFields, "MemoryItem");

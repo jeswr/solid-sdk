@@ -899,6 +899,10 @@ awp:supersededBy a rdf:Property; rdfs:label "superseded by";
     rdfs:comment "Records the superseded by in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
 
+awp:supersedingRevision a rdf:Property; rdfs:label "superseding revision";
+    rdfs:comment "Records the winning statement digest and the local delivery receipt when available.";
+    rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
+
 awp:disputedWith a rdf:Property; rdfs:label "disputed with";
     rdfs:comment "Records the disputed with in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
@@ -917,6 +921,10 @@ awp:itemKind a rdf:Property; rdfs:label "item kind";
 
 awp:accepted a rdf:Property; rdfs:label "accepted";
     rdfs:comment "Records the accepted in a durable store projection.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
+
+awp:exposedToCore a rdf:Property; rdfs:label "exposed to core";
+    rdfs:comment "Records that a describe hook saw a held revision and its terms apply to outbound context.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
 
 awp:admissionOrder a rdf:Property; rdfs:label "admission order";
@@ -1100,6 +1108,9 @@ awp:credentialsAdmitted a rdf:Property; rdfs:label "credentials admitted";
 
 <https://w3id.org/jeswr/awp#item-kind/content> a owl:NamedIndividual; rdfs:label "content";
     rdfs:comment "An item admitted under the content memory kind." .
+
+<https://w3id.org/jeswr/awp#item-kind/precedence-hold> a owl:NamedIndividual; rdfs:label "precedence hold";
+    rdfs:comment "A statement revision held by precedence before it entered core context." .
 
 awp:RememberedConfiguration a owl:Class;
     rdfs:label "Remembered configuration";

@@ -1466,6 +1466,17 @@ export class AgentRuntime {
           remember();
         }
       }
+      if (record.direction === "in" && read.message.kind === "describe") {
+        const task = options.gates?.taskId ?? record.conversation;
+        // A persisted describe context entry means the runtime passed the request to a hook.
+        if (
+          rt.gateMemory.contexts[task]?.some(
+            ({ kind, id, digest }) =>
+              kind === "message" && id === read.message.id && digest === record.digest,
+          )
+        )
+          rt.trackDescribeEvidence(task, read.message.evidence ?? []);
+      }
     }
     if (!deferRecords) {
       rt.notificationDuties();
@@ -4454,69 +4465,124 @@ export class AgentRuntime {
     includeSuperseded?: boolean;
     isAdmittedReceipt?: (receipt: string) => boolean;
   } = {}): readonly AdmittedFact[] {
+    if (isAdmittedReceipt) return this.confirmedFacts(isAdmittedReceipt, includeSuperseded);
     const task = this.options.gates?.taskId ?? "*";
-    const context = this.gateMemory.context(task);
     const facts = new Map<string, AdmittedFact>();
-    const confirmed = (fact: AdmittedFact) =>
-      fact.admittingDelivery !== undefined &&
-      isAdmittedReceipt?.(fact.admittingDelivery.receipt) === true;
-    const items = this.admittedStatementItems(isAdmittedReceipt ? confirmed : undefined);
-    const ordered = [...items].sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const ordered = [...this.admittedStatementItems()].sort(
+      (a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0),
+    );
     for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of ordered) {
       facts.set(fact.id, fact);
     }
-    if (includeSuperseded || isAdmittedReceipt) {
+    if (includeSuperseded) {
+      const history = this.gateMemory.history(task);
       for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
         if (
           fact.supersededBy &&
-          (isAdmittedReceipt
-            ? !facts.has(fact.id) && confirmed(fact)
-            : !this.gateMemory.facts.has(fact.id)) &&
+          !this.gateMemory.facts.has(fact.id) &&
           (fact.admittingDelivery?.task === task ||
-            context.some(
+            history.some(
               (item) => item.id === fact.id && item.digest === fact.digest && item.supersededBy,
             ))
         )
           facts.set(fact.id, fact);
       }
     }
+    return [...facts.values()].map(({ supersedingRevision: _revision, ...fact }) => copyData(fact));
+  }
+
+  private confirmedFacts(
+    isAdmittedReceipt: (receipt: string) => boolean,
+    includeSuperseded: boolean,
+  ): readonly AdmittedFact[] {
+    const task = this.options.gates?.taskId ?? "*";
+    const history = this.gateMemory.history(task);
+    const confirmed = (fact: AdmittedFact) =>
+      fact.admittingDelivery !== undefined &&
+      isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
+    const isAdmission = (item: ContextItem) =>
+      !!item.statement &&
+      (((item.kind === "statement" || item.kind === "reading") && item.accepted === true) ||
+        ((item.kind === "statement" || item.kind === "precedence-hold") &&
+          item.admissionOrder !== undefined &&
+          (item.supersededBy || item.disputedWith?.length)));
+    const isTombstone = (item: ContextItem) =>
+      (item.kind === "memory" || item.kind === "precedence-hold") &&
+      item.admissionOrder !== undefined &&
+      !item.statement;
+    const confirmedHistory = new Map<string, ContextItem[]>();
+    const items: ContextItem[] = [];
+    for (const item of history) {
+      const admission = isAdmission(item);
+      if ((!admission && !isTombstone(item)) || !confirmed(item)) continue;
+      if (admission) items.push(item);
+      const revisions = confirmedHistory.get(item.id);
+      if (revisions) revisions.push(item);
+      else confirmedHistory.set(item.id, [item]);
+    }
+    // Receipt verdicts select the history for recall. The gate's current facts can include a
+    // newer unconfirmed revision or omit a revision provisionally held by precedence.
+    items.sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const facts = new Map<string, AdmittedFact>();
+    for (const {
+      kind: _kind,
+      accepted: _accepted,
+      exposedToCore: _exposure,
+      admissionOrder: _order,
+      ...fact
+    } of items) {
+      facts.set(fact.id, fact);
+    }
+    // Older snapshots could store a same-delivery loser solely in the precedence holds.
+    for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
+      if (
+        fact.statement &&
+        fact.supersededBy &&
+        fact.admittingDelivery?.task === task &&
+        !facts.has(fact.id) &&
+        confirmed(fact)
+      )
+        facts.set(fact.id, fact);
+    }
     const recalled: AdmittedFact[] = [];
-    for (const fact of facts.values()) {
-      const { supersededBy, ...prior } = fact;
-      if (isAdmittedReceipt && supersededBy !== undefined) {
-        // Check the gate's successor revision. A different revision selected for recall
-        // under the same statement ID cannot confirm this precedence decision.
-        const successor =
-          this.gateMemory.facts.get(supersededBy) ?? this.gateMemory.precedenceHolds[supersededBy];
-        if (
-          !successor ||
-          !confirmed(successor) ||
-          successor.admittedPurpose !== fact.admittedPurpose ||
-          successor.claimType !== fact.claimType ||
-          successor.subject !== fact.subject ||
-          digestOf(successor.statement?.period ?? null) !== digestOf(fact.statement?.period ?? null)
-        ) {
-          recalled.push(copyData(prior));
-          continue;
-        }
-        if (!includeSuperseded) continue;
+    for (const held of facts.values()) {
+      const { supersededBy, supersedingRevision, disputedWith: _dispute, ...fact } = held;
+      // An ID-only hold cannot establish the winning revision. An exact winning digest
+      // also identifies a confirmed retry after erasure removes its statement payload.
+      const superseded =
+        supersededBy &&
+        (supersedingRevision === undefined ||
+          (supersedingRevision.receipt !== undefined &&
+            isAdmittedReceipt(supersedingRevision.receipt) === true) ||
+          confirmedHistory
+            .get(supersededBy)
+            ?.some(
+              (item) =>
+                item.digest === supersedingRevision.digest &&
+                item.admittingDelivery?.task === fact.admittingDelivery?.task &&
+                item.admittedPurpose === fact.admittedPurpose,
+            ));
+      if (superseded) {
+        if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
+      } else {
+        // A tie refuses the incoming delivery. An already confirmed fact remains recallable.
+        recalled.push(copyData(fact));
       }
-      recalled.push(copyData(fact));
     }
     return recalled;
   }
 
-  private admittedStatementItems(
-    matchesRevision: (item: ContextItem, current: AdmittedFact) => boolean = (item, current) =>
-      current.digest === item.digest &&
-      current.admittingDelivery?.receipt === item.admittingDelivery?.receipt,
-  ): readonly (ContextItem & Required<Pick<ContextItem, "statement">>)[] {
+  private admittedStatementItems(): readonly (ContextItem &
+    Required<Pick<ContextItem, "statement">>)[] {
     return this.gateMemory
       .context(this.options.gates?.taskId ?? "*")
       .filter((item): item is ContextItem & Required<Pick<ContextItem, "statement">> => {
         const current = this.gateMemory.facts.get(item.id);
         return (
-          item.accepted === true && !!item.statement && !!current && matchesRevision(item, current)
+          item.accepted === true &&
+          !!item.statement &&
+          current?.digest === item.digest &&
+          current.admittingDelivery?.receipt === item.admittingDelivery?.receipt
         );
       });
   }
@@ -7263,6 +7329,25 @@ export class AgentRuntime {
     return { disposition: "accepted" as const, outbound: [out] };
   }
 
+  /** The describe hook reads carried evidence directly, including precedence losers. */
+  private trackDescribeEvidence(task: string, evidence: readonly EvidenceItem[]): void {
+    const items = this.gateMemory.contexts[task];
+    if (!items?.some((item) => item.kind === "precedence-hold" && item.statement)) return;
+    const digests = new Set<string>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        digests.add(digestOf(unverifiedEvidenceClaim(item)));
+      } catch {
+        /* This evidence does not identify a statement revision. */
+      }
+    }
+    for (const [index, item] of items.entries()) {
+      if (item.kind === "precedence-hold" && item.statement && digests.has(item.digest))
+        items[index] = { ...item, exposedToCore: true };
+    }
+  }
+
   private async onDescription(conv: ConversationState, msg: Message<"description">) {
     const startPlan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
     const readsDescription =
@@ -7761,6 +7846,7 @@ export class AgentRuntime {
     }
     this.recordItemTransfer(msg, conv, true);
     const task = this.options.gates?.taskId ?? conv.id;
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, msg.evidence ?? []);
     if (msg.kind === "invoke")
       this.setDomain(
         `_standing-request:${conv.id}`,
@@ -8817,7 +8903,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory" as const,
+          kind: item.kind === "precedence-hold" ? item.kind : ("memory" as const),
           label: `Discarded input: ${item.label}`,
         };
       });
@@ -8865,7 +8951,7 @@ export class AgentRuntime {
         return {
           ...tombstone,
           accepted: false,
-          kind: "memory",
+          kind: fact.kind === "precedence-hold" ? fact.kind : "memory",
           label: `Discarded input: ${fact.label}`,
         };
       });
