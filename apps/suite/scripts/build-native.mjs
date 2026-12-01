@@ -9,7 +9,12 @@ import { checkNative } from "./check-native.mjs";
 import { writeCsp } from "./csp-hashes.mjs";
 import { nativeSettings } from "./native-settings.mjs";
 import { checkServerFeatures, filesUnder, writeManifest } from "./route-manifest.mjs";
-import { includeNativeSource, pruneFullPayloads, stageCalendarRoutes } from "./stage-native.mjs";
+import {
+  clearStage,
+  includeNativeSource,
+  pruneFullPayloads,
+  stageCalendarRoutes,
+} from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // Browser instrumentation and its in-memory session never enter the distributable export.
@@ -29,7 +34,8 @@ const adaptations = [
   "Univer hyphenation patterns for languages other than en-us are excluded (auto-hyphenation is never enabled)",
   "__next._full.txt RSC payloads excluded; static-export navigation reads the identical index.txt",
 ];
-await rm(stage, { recursive: true, force: true });
+// Keeps Next's upgrade-reminder retry receipt, so a build it stopped once continues on retry.
+await clearStage(stage);
 await rm(www, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
 await cp(join(root, "src"), join(stage, "src"), {

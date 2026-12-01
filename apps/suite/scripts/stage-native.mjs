@@ -1,8 +1,38 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { filesUnder } from "./route-manifest.mjs";
+
+/**
+ * Next stops an agent-run build once to show an upgrade reminder, and lets the retry through only
+ * if the receipt it left under the build directory's cache is still there. Staging rebuilds the
+ * stage from scratch, so these are the paths it must leave in place for the retry to continue.
+ */
+const retryReceipts = [".next", "cache", "next-agentic-upgrade-retries"];
+export const stageKeep = [retryReceipts, ["browser", ...retryReceipts]];
+
+/** Empties a stage directory, leaving only the given paths (each a list of path segments). */
+export async function clearStage(stage, keep = stageKeep) {
+  let entries;
+  try {
+    entries = await readdir(stage, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  for (const entry of entries) {
+    const path = join(stage, entry.name);
+    const kept = keep.filter((segments) => segments[0] === entry.name);
+    // A kept path is only ever a real directory; anything else in its place is removed.
+    if (kept.length === 0 || !entry.isDirectory()) await rm(path, { recursive: true, force: true });
+    else if (kept.every((segments) => segments.length > 1))
+      await clearStage(
+        path,
+        kept.map((segments) => segments.slice(1)),
+      );
+  }
+}
 
 /** Web server routes never enter the static native build graph. */
 export function includeNativeSource(path, root) {
