@@ -318,10 +318,24 @@ Each executable main path passes confinement and has a configuration-only failur
 | Configuration | Execution | Failure |
 |---|---|---|
 | `transport-solid-inbox` | Receiver-description discovery, authenticated POST, receiver listing and read of the original signed bytes. | Changed stored signature: `integrity` / `bad-signature`. |
-| `accountability-pod-mirror` | Sam's signed ledger entries reach independent, principal-controlled storage before release. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
+| `accountability-pod-mirror` | Sam's signed release evidence reaches independent, principal-controlled storage before outbox publication. | Provider unavailable: `evidence` / `record-unavailable`; release waits until recovery. |
 | `identity-webid` | Safely fetched Controlled Identifier Multikey profiles, bound to independently signed register thumbprints and key lifetimes. | Changed profile key: `integrity` / `sender-key-mismatch`. |
 | `data-access-by-reference-solid` | Sam grants Read on the balance statement and releases a signed pointer. The lender admits the delivery, then reads and checks the statement. | Folder grant: `disclosure` / `excessive-scope`. Read after withdrawal: `source` / `not-authorised`. |
 | `usage-control-solid-access-control` | Builds on reference access. The signed evidence terms and agreement govern the translated WAC grant, which records its permission provenance. | Write mode in the translation: `data-terms` / `prohibited`. |
+
+Hosts can read `runtime.hasRecordMirror` to check whether a mirror is configured.
+For a non-pointer release with a mirror, the gate flushes `message-release-intended`
+and other staged evidence before inserting the outbox entry and recording `message-out`.
+The runtime removes the queued entry if the release decision fails to record. The
+ledger can retain attempt evidence, including a `message-out` row from a failed
+decision. Once `go` is recorded, the outbox entry and response link survive a
+presentation error. The error still reaches the caller.
+Recovery during the final flush keeps the same gate run open for mandate audit.
+The audit counts `go` as the release decision and reports releases with no action
+or ambiguous message evidence as unjudged. This includes releases with another
+authorisation recorded between `message-out` and `go`.
+If recovery fails, the gate closes the run with `ask-more` and withholds the message.
+The local release record reaches the mirror on a subsequent flush.
 
 The shared storage is a fictional provider with its own signing key, WAC on each supported
 HTTP operation, guarded in-process fetches and an operator-visible read log. Its request

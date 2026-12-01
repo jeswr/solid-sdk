@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
@@ -144,6 +146,26 @@ it.each([
   { description: "term approvals at a blocked platform", approvals: true, blocked: true },
   { description: "term approvals at an accepted platform", approvals: true, blocked: false },
   { description: "valid term approvals without a block policy", approvals: true, noPolicy: true },
+  {
+    description: "valid term approvals with no platform identity",
+    approvals: true,
+    invalidPlatform: "missing",
+  },
+  {
+    description: "valid term approvals with a relative platform identity",
+    approvals: true,
+    invalidPlatform: "unknown",
+  },
+  {
+    description: "valid term approvals with a malformed platform identity",
+    approvals: true,
+    invalidPlatform: "https://",
+  },
+  {
+    description: "valid term approvals with an invalid percent escape in the platform identity",
+    approvals: true,
+    invalidPlatform: "https://platform.example/%GG",
+  },
 ])("checks $description before accepting a term or disclosing data", async (test) => {
   const f = await fixture();
   await f.service.record(f.signed, f.accepted, test.approvals ? f.approvals : []);
@@ -161,6 +183,19 @@ it.each([
   const owner = "urn:sam";
   const at = "2026-11-13T09:00:00Z";
   const events: TraceEventInput[] = [];
+  const negotiatedMeaning = {
+    operation,
+    term: f.proposal.term,
+    platform: test.invalidPlatform ?? platform,
+    approved: (
+      exchange: string,
+      principal: string | undefined,
+      peer: string | undefined,
+      at: string,
+    ) => f.service.approved(exchange, principal, peer, at, f.trust, actor),
+  };
+  // JavaScript hosts upgrading from the previous shape can omit the required field.
+  if (test.invalidPlatform === "missing") Reflect.deleteProperty(negotiatedMeaning, "platform");
   const gate = new OutboundGate({
     identity: { actor, party: owner },
     now: () => at,
@@ -179,13 +214,7 @@ it.each([
           }
         : {}),
       sink: { agent: owner, emit: (event) => events.push(event) },
-      negotiatedMeaning: {
-        operation,
-        term: f.proposal.term,
-        platform,
-        approved: (exchange, principal, peer, at) =>
-          f.service.approved(exchange, principal, peer, at, f.trust, actor),
-      },
+      negotiatedMeaning,
     },
     memory: new GateMemory(),
     isReplyTo: () => true,
@@ -245,14 +274,16 @@ it.each([
           },
         }),
       );
-    } else if (test.noPolicy) {
+    } else if (test.noPolicy || test.invalidPlatform) {
       expect(result.outcome).toBe("stop");
       expect(events).toContainEqual(
         expect.objectContaining({
           check: "disclosure",
           verdict: "fail",
           reason: "source-not-authoritative",
-          caption: expect.stringContaining("own-list policy is unavailable"),
+          caption: expect.stringContaining(
+            test.noPolicy ? "own-list policy is unavailable" : "absolute IRI",
+          ),
         }),
       );
     } else if (test.approvals) {

@@ -7,6 +7,7 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
 /**
  * What both gates share: the verdict record every check returns, the context a runtime hands
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
@@ -523,7 +524,7 @@ export interface GateContext {
     commitment: string;
   }[];
   /** Runtime-owned durable requests, never populated from received evidence. */
-  readonly derivedRequests?: Record<string, import("../derive/verifiers.js").DerivedRequest>;
+  readonly derivedRequests?: Record<string, import("../derive/verifiers.js").StoredDerivedRequest>;
   readonly fixedJointSessions?: Record<string, import("../derive/verifiers.js").FixedJointSession>;
   readonly saveDerivationState?: () => void;
   readonly attestedDerivers?: readonly {

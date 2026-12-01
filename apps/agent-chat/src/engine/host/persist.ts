@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { createDeviceKey, type DeviceKey } from "@jeswr/agent-consent";
 import {
   AgentRuntime,
@@ -14,6 +15,7 @@ import {
   MemoryLedger,
   MemoryStateStore,
   type PaymentLedger,
+  type RecordedMessageRestore,
   type RuntimeState,
   type SigningKey,
   type TraceEvent,
@@ -927,9 +929,12 @@ export class RuntimeCursor {
     this.#evidence = evidence;
   }
 
-  async createRuntime(
-    options: Omit<AgentRuntimeOptions, "ledger" | "store">,
-  ): Promise<AgentRuntime> {
+  async createRuntime({
+    recordedMessages,
+    ...options
+  }: Omit<AgentRuntimeOptions, "ledger" | "store"> & {
+    recordedMessages?: RecordedMessageRestore;
+  }): Promise<AgentRuntime> {
     const { state, ledger } = this;
     const store: AgentRuntimeOptions["store"] = {
       load: () => {
@@ -945,7 +950,7 @@ export class RuntimeCursor {
       close: () => state.close(),
     };
     let evidence = this.#startupEvidence(options.mandateJws, options.mandateRepresentationJws);
-    if (!evidence) return AgentRuntime.create({ ...options, store, ledger });
+    if (!evidence) return AgentRuntime.create({ ...options, store, ledger }, recordedMessages);
     const startupLedger: AgentRuntimeOptions["ledger"] = {
       reloaded: ledger.reloaded,
       head: () => ledger.head(),
@@ -970,7 +975,10 @@ export class RuntimeCursor {
       },
     };
     try {
-      return await AgentRuntime.create({ ...options, store, ledger: startupLedger });
+      return await AgentRuntime.create(
+        { ...options, store, ledger: startupLedger },
+        recordedMessages,
+      );
     } finally {
       evidence = undefined;
     }

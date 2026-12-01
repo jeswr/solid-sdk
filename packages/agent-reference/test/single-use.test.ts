@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 4)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -11,13 +14,17 @@ import { expect, it, vi } from "vitest";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { LocalSingleUseRegister } from "../src/mechanisms/single-use.js";
-import { signStatement } from "../src/mechanisms/statements.js";
+import * as statements from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
+import type { EffectAdapter } from "../src/runtime/operations.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
-import { TrustResolver } from "../src/trust/resolver.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
+import * as jws from "../src/wire/jws-compact.js";
+import { deferred } from "./helpers/deferred.js";
 
 async function fixture(store: StateStore = new MemoryStateStore()) {
   const keys = await Promise.all(["register", "a", "b"].map((x) => testKey(`once/${x}`)));
@@ -57,7 +64,7 @@ async function fixture(store: StateStore = new MemoryStateStore()) {
   };
   const service = new LocalSingleUseRegister(options);
   async function request(actor = 1, operation = "redeem", until?: string) {
-    return signStatement(required(keys[actor]), "awp-single-use-request+jws", {
+    return statements.signStatement(required(keys[actor]), "awp-single-use-request+jws", {
       type: "SingleUseRequest",
       id: `urn:request:${++requestId}`,
       actor: `urn:actor:${actor}`,
@@ -184,21 +191,34 @@ it("stops before querying or redeeming at a blocked escrow register", async () =
   }
 });
 
-it("stops before querying or redeeming when the runtime has no block policy", async () => {
+it.each([
+  "no block policy",
+  "a malformed register IRI",
+])("stops before querying or redeeming with %s", async (condition) => {
   const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
   scenario.branches = [];
   scenario.expect = [];
   const actor = required(scenario.parties.find(({ id }) => id === "owner-agent")?.actor);
   const create = AgentRuntime.create.bind(AgentRuntime);
-  const missingPolicy = vi
-    .spyOn(AgentRuntime, "create")
-    .mockImplementation((options) =>
-      create(
-        options.identity.actor === actor && options.gates?.singleUse
-          ? { ...options, gates: { ...options.gates, resolver: undefined } }
-          : options,
-      ),
-    );
+  const alteredPolicy = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
+    const gates = options.gates;
+    if (options.identity.actor !== actor || !gates?.singleUse) return create(options);
+    if (condition === "no block policy")
+      return create({ ...options, gates: { ...gates, resolver: undefined } });
+    return create({
+      ...options,
+      gates: {
+        ...gates,
+        singleUse: {
+          ...gates.singleUse,
+          actions: gates.singleUse.actions.map((rule) => ({
+            ...rule,
+            register: "urn:register:%GG",
+          })),
+        },
+      },
+    });
+  });
   const requests = vi.spyOn(LocalSingleUseRegister.prototype, "request");
   try {
     const [result] = await runScenario(profile, scenario, { compare: false });
@@ -213,7 +233,7 @@ it("stops before querying or redeeming when the runtime has no block policy", as
     expect(requests).not.toHaveBeenCalled();
   } finally {
     requests.mockRestore();
-    missingPolicy.mockRestore();
+    alteredPolicy.mockRestore();
   }
 });
 
@@ -308,6 +328,160 @@ it.each([
   }
 }, 60_000);
 
+it.each([
+  "signing",
+  "positive reply",
+  "negative reply",
+  "invalid reply verification",
+  "first flush",
+  "second flush",
+] as const)("stops the first escrow effect when its register is blocked during %s", async (pendingStep) => {
+  const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+  scenario.branches = [];
+  scenario.expect = [];
+  const owner = required(scenario.parties.find(({ id }) => id === "owner-agent"));
+  const rule = required(profile.singleUse[0]);
+  const ownList: OwnListEntry[] = [...required(scenario.trust.ownLists["owner-agent"])];
+  const started = deferred();
+  const resume = deferred();
+  const pause = () => {
+    started.resolve();
+    return resume.promise;
+  };
+  const execute = vi.fn<EffectAdapter["execute"]>().mockResolvedValue({
+    conclusion: "completed",
+    observed: {},
+  });
+  let redeemed = false;
+  let flushesAfterRedemption = 0;
+  const flush = async () => {
+    if (redeemed) {
+      flushesAfterRedemption++;
+      if (
+        (pendingStep === "first flush" && flushesAfterRedemption === 1) ||
+        (pendingStep === "second flush" && flushesAfterRedemption === 2)
+      )
+        await pause();
+    }
+    return true;
+  };
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const runtime = vi.spyOn(AgentRuntime, "create").mockImplementation((options) => {
+    const gates = options.gates;
+    if (options.identity.actor !== owner.actor || !gates?.singleUse) return create(options);
+    return create({
+      ...options,
+      effects: options.effects?.map((effect) =>
+        effect.id === "urn:scenario:effect" ? { ...effect, execute } : effect,
+      ),
+      gates: {
+        ...gates,
+        resolver: new TrustResolver({
+          principal: owner.name,
+          trust: options.trust,
+          name: gates.name ?? String,
+          ownList,
+        }),
+        recordMirror: { flush },
+      },
+    });
+  });
+  const sign = jws.signCompact;
+  const signing = vi.spyOn(jws, "signCompact").mockImplementation(async (key, typ, payload) => {
+    if (
+      pendingStep === "signing" &&
+      typ === "awp-single-use-request+jws" &&
+      (payload as { operation?: string }).operation === rule.operation
+    )
+      await pause();
+    return sign(key, typ, payload);
+  });
+  const request = LocalSingleUseRegister.prototype.request;
+  const pendingReply = pendingStep === "positive reply" || pendingStep === "negative reply";
+  const pendingVerification = pendingStep === "invalid reply verification";
+  let statusJws: string | undefined;
+  let invalidSignature = false;
+  const verifyStatement = statements.verifyStatement;
+  const verification = vi
+    .spyOn(statements, "verifyStatement")
+    .mockImplementation(async (token, options) => {
+      if (!pendingVerification || token !== statusJws) return verifyStatement(token, options);
+      await pause();
+      const checked = await verifyStatement(token, options);
+      invalidSignature =
+        checked.verification.outcome === "invalid" && checked.error === "bad-signature";
+      return checked;
+    });
+  const requests = vi
+    .spyOn(LocalSingleUseRegister.prototype, "request")
+    .mockImplementation(async function (this: LocalSingleUseRegister, token) {
+      const { operation } = decodeCompactPayload(token);
+      const answer = await request.call(this, token);
+      if (answer.ok && operation === rule.operation) redeemed = true;
+      if (pendingReply && operation === "status") {
+        if (answer.ok) statusJws = answer.jws;
+        await pause();
+        if (pendingStep === "negative reply") return { ok: false, reason: "status-withdrawn" };
+      }
+      if (pendingVerification && answer.ok && operation === "status") {
+        const [header, payload, signature] = answer.jws.split(".");
+        const original = required(signature);
+        const first = original.startsWith("A") ? "B" : "A";
+        statusJws = `${header}.${payload}.${first}${original.slice(1)}`;
+        return { ...answer, jws: statusJws };
+      }
+      return answer;
+    });
+  try {
+    const running = runScenario(profile, scenario, { compare: false });
+    await Promise.race([
+      started.promise,
+      running.then(() => {
+        throw new Error(`Escrow run ended before ${pendingStep}`);
+      }),
+    ]);
+    ownList.push({ party: rule.register, tasks: [], block: true });
+    resume.resolve();
+    const [result] = await running;
+    expect(result?.actual).toMatchObject({ outcome: "stop", reason: "source-not-authoritative" });
+    expect(result?.trace?.events).toContainEqual(
+      expect.objectContaining({
+        check: "evidence",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        resolution: expect.objectContaining({
+          path: [
+            expect.objectContaining({
+              at: `${owner.name}'s own list`,
+              kind: "own-list",
+              says: "The escrow register is blocked.",
+            }),
+          ],
+        }),
+      }),
+    );
+    const operations = requests.mock.calls.map(([token]) => decodeCompactPayload(token).operation);
+    expect(operations).toEqual(
+      pendingStep === "signing" || pendingReply || pendingVerification
+        ? ["status"]
+        : ["status", rule.operation],
+    );
+    if (pendingStep === "positive reply") {
+      expect(statusJws).toBeDefined();
+      expect(verification.mock.calls.some(([token]) => token === statusJws)).toBe(false);
+    }
+    if (pendingVerification) expect(invalidSignature).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    if (pendingStep === "first flush") expect(flushesAfterRedemption).toBe(1);
+  } finally {
+    resume.resolve();
+    verification.mockRestore();
+    requests.mockRestore();
+    signing.mockRestore();
+    runtime.mockRestore();
+  }
+});
+
 it("checks all escrow conditions, both acceptances, exact effect parameters and current issuer standing", async () => {
   for (const attack of [
     "none",
@@ -367,13 +541,17 @@ it("checks all escrow conditions, both acceptances, exact effect parameters and 
 it("an issuer can withdraw a reserved item through the register gate without erasing a redemption", async () => {
   const f = await fixture();
   await f.service.request(await f.request(1, "reserve", "2026-11-13T09:01:00.000Z"));
-  const withdrawal = await signStatement(f.options.key, "awp-single-use-withdrawal+jws", {
-    type: "SingleUseWithdrawal",
-    id: "urn:withdrawal",
-    issuer: "urn:register",
-    item: "urn:item",
-    at: "2026-11-13T09:00:00.000Z",
-  });
+  const withdrawal = await statements.signStatement(
+    f.options.key,
+    "awp-single-use-withdrawal+jws",
+    {
+      type: "SingleUseWithdrawal",
+      id: "urn:withdrawal",
+      issuer: "urn:register",
+      item: "urn:item",
+      at: "2026-11-13T09:00:00.000Z",
+    },
+  );
   expect(await f.service.withdraw(withdrawal)).toMatchObject({ ok: true });
   expect(await f.service.request(await f.request(1))).toMatchObject({ reason: "status-withdrawn" });
   const redeemed = await fixture();

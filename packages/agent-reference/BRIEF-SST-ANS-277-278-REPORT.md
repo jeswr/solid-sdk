@@ -31,3 +31,11 @@ Commands ran from `packages/agent-reference` with `PATH=/opt/node24/bin:$PATH`.
 | `git diff --check` and Git status for the protected artifacts | Clean. |
 
 The test selection excluded `test/state-file-format.test.ts` as requested.
+
+## Merge with PR #762
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+
+First execution and recovery share the same own-list check. The runtime checks the action's supporting authorities and required registers before register requests, after register waits, and after both record flushes. Recovery also checks the first attempt's saved authorities. Missing resolvers and malformed authority IRIs stop reliance, and block refusals carry the named own-list entry. Successful term approval checks save the deliberation platform for queued hand-off.
+
+The merged package passed TypeScript compilation, typecheck, and lint on Node 24. The requested Vitest run passed 177 tests across 13 files, with 10 skips. Sixteen focused cases passed with RDF-backed state enabled, including restart recovery and queued hand-off. Both trace comparisons reported `322 runs, 0 disagree, 5 blocked` and preserved the traces, outlines, and manifest rows.

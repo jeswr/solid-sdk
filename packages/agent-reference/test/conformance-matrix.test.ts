@@ -170,10 +170,7 @@ it("accounts for every core reason code", () => {
   );
 });
 
-// Brief 60-36 part B publishes these refusals in committed outlines. The branches for
-// approval-mismatch, terms-digest-mismatch, missing-context, budget-exceeded,
-// execution-failed, conversation-closed, protocol-violation and unsupported-operation were
-// left out (see BRIEF-60-36-PART-B.md), so those codes are not listed here.
+// Refusal reasons published in Briefs 60-36 and 60-36d.
 const published = [
   "wrong-audience",
   "expired",
@@ -184,6 +181,12 @@ const published = [
   "representation-expired",
   "mandate-invalid",
   "receipt-mismatch",
+  "conversation-closed",
+  "protocol-violation",
+  "unsupported-operation",
+  "terms-digest-mismatch",
+  "unknown-key",
+  "budget-exceeded",
 ];
 
 it("shows each published refusal code in at least one committed outline", () => {

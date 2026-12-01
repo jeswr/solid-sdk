@@ -3,8 +3,9 @@
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Codex GPT-6
 import type { OdrlRule } from "@jeswr/solid-odrl";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
@@ -794,11 +795,8 @@ it.each([
       personDecisions: [{ action: "use", decider: "principal" as const }],
       recordMirror: {
         flush: async () => {
-          // Fail the 60-35d barrier, before the release is staged.
-          if (
-            armed &&
-            controls.ledger.entries().some(({ record }) => record.type === "message-out")
-          ) {
+          // Fail the write-ahead flush, before the release effects are staged.
+          if (armed && ledgerTypes(controls).includes("message-release-intended")) {
             armed = false;
             if (failure === "unavailable") return false;
             if (failure === "rejected flush") throw new Error("mirror unavailable");
@@ -827,7 +825,8 @@ it.each([
   refused(await f.runtime.submitApproval(approval), reason, f.runtime);
   expect(armed).toBe(false);
   const types = ledgerTypes(f);
-  expect(types).toContain("message-out");
+  expect(types).toContain("message-release-intended");
+  expect(types).not.toContain("message-out");
   expect(records(f)).toContainEqual(
     expect.objectContaining({ type: "message-release-aborted", reason }),
   );
@@ -859,7 +858,7 @@ it("audits a relayed release after the final record flush recovers", async () =>
     gates: (controls) => ({
       recordMirror: {
         flush: async () => {
-          if (!ledgerTypes(controls).includes("message-out")) return true;
+          if (!ledgerTypes(controls).includes("message-release-intended")) return true;
           if (ledgerTypes(controls).includes("item-released")) return true;
           finalFlushes++;
           return finalFlushes > 1;
@@ -899,6 +898,142 @@ it("audits a relayed release after the final record flush recovers", async () =>
   });
 });
 
+function catalogueRecordMirror(
+  controls: Controls,
+  providerKey: Awaited<ReturnType<typeof testKey>>,
+): PodRecordMirror {
+  const origin = "https://record-provider.example";
+  const storage = new FictionalSolidStorage(origin, `${origin}/#provider`, providerKey, () =>
+    controls.now().toISOString(),
+  );
+  return new PodRecordMirror(
+    storage,
+    "https://operator.example/agent",
+    "https://principal.example/#me",
+    controls.receiver.actorKey,
+    controls.receiver.ownerKey,
+    () => controls.ledger,
+  );
+}
+
+it("refuses relayed carriage if the mirror goes offline after accepting the staged records", async () => {
+  let mirror: PodRecordMirror | undefined;
+  let stagedHead: number | undefined;
+  const providerKey = await testKey("outbound-content-binding/mirror-provider");
+  const f = await fixture({
+    gates: (controls) => {
+      const pod = catalogueRecordMirror(controls, providerKey);
+      mirror = pod;
+      const setup = pod.setup();
+      return {
+        recordMirror: {
+          flush: async () => {
+            await setup;
+            const ready = await pod.flush();
+            if (
+              ready &&
+              stagedHead === undefined &&
+              ledgerTypes(controls).includes("item-released")
+            ) {
+              stagedHead = pod.count;
+              pod.storage.available = false;
+            }
+            return ready;
+          },
+        },
+      };
+    },
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const result = await f.send(evidence);
+  expect(result.disposition).toBe("rejected");
+  refused(result, "record-unavailable", f.runtime);
+  const pod = required(mirror);
+  expect(pod.count).toBe(required(stagedHead));
+  const delivery = required(f.ledger.entries().find(({ record }) => record.type === "message-out"));
+  expect(delivery.seq).toBeGreaterThan(pod.count);
+  expect(records(f)).toContainEqual(
+    expect.objectContaining({
+      type: "message-release-aborted",
+      id: delivery.record.id,
+      reason: "record-unavailable",
+    }),
+  );
+  expect(f.trace.events()).not.toContainEqual(
+    expect.objectContaining({ part: "transport", kind: "message-out" }),
+  );
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, judged: 0, unjudged: 0 });
+});
+
+it("rolls back a paid relay whose message-out append fails after staging", async () => {
+  let stagedFlushes = 0;
+  const f = await fixture({
+    payment: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          if (ledgerTypes(controls).includes("payment-reserved")) stagedFlushes++;
+          return true;
+        },
+      },
+    }),
+  });
+  const item = "urn:statement:catalogue";
+  const evidence = await f.admit(item, { subject });
+  const before = f.store.load();
+  const ledgerFailure = new Error("Fictional relay delivery append failure");
+  const append = f.ledger.append.bind(f.ledger);
+  const fault = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
+    if (
+      record.type === "message-out" &&
+      "conversation" in record &&
+      record.conversation === releaseConversation
+    ) {
+      expect(stagedFlushes).toBe(1);
+      throw ledgerFailure;
+    }
+    return append(record, ...args);
+  });
+  await expect(f.send(evidence)).rejects.toBe(ledgerFailure);
+  fault.mockRestore();
+  await f.runtime.checkpoint();
+  const after = f.store.load();
+  const task = `task:${releaseConversation}`;
+  expect.soft(after.conversations[releaseConversation]?.phase).toBe("open");
+  expect
+    .soft(after.taskBudgets?.[task]?.actions)
+    .toEqual(before.taskBudgets?.[task]?.actions ?? []);
+  expect.soft(after.outbox).toEqual(before.outbox);
+  expect.soft(after.recordMessages).toEqual(before.recordMessages);
+  expect.soft(after.domain[`_purpose:${releaseConversation}`]).toBeUndefined();
+  expect.soft(after.duties.transfers).toEqual(before.duties.transfers);
+  expect.soft(after.paymentTotals).toEqual(before.paymentTotals);
+  expect.soft(after.paymentOrders).toEqual(before.paymentOrders);
+  expect.soft(after.paymentOrderKeys).toEqual(before.paymentOrderKeys);
+  expect.soft(after.paymentReleases).toEqual(before.paymentReleases);
+  expect.soft(after.paymentReservations).toEqual(before.paymentReservations);
+  const id = required(
+    records(f).find(
+      (row) => row.type === "message-release-intended" && row.conversation === releaseConversation,
+    )?.id,
+  );
+  expect(records(f)).toEqual(
+    expect.arrayContaining(
+      [
+        { type: "payment-reservation-released", releaseId: id, amountMinor: 500, totalMinor: 0 },
+        { type: "item-release-aborted", message: id, item },
+        { type: "message-release-aborted", id },
+      ].map((record) => expect.objectContaining({ ...record, reason: "execution-failed" })),
+    ),
+  );
+  expect(records(f)).not.toContainEqual(
+    expect.objectContaining({ type: "message-out", conversation: releaseConversation }),
+  );
+  expect(f.trace.events()).not.toContainEqual(
+    expect.objectContaining({ part: "transport", kind: "message-out", messageId: id }),
+  );
+});
+
 it.each([
   false,
   true,
@@ -912,18 +1047,7 @@ it.each([
   const f = await fixture({
     payment: true,
     gates: (controls) => {
-      const origin = "https://record-provider.example";
-      const storage = new FictionalSolidStorage(origin, `${origin}/#provider`, providerKey, () =>
-        controls.now().toISOString(),
-      );
-      const pod = new PodRecordMirror(
-        storage,
-        "https://operator.example/agent",
-        "https://principal.example/#me",
-        controls.receiver.actorKey,
-        controls.receiver.ownerKey,
-        () => controls.ledger,
-      );
+      const pod = catalogueRecordMirror(controls, providerKey);
       mirror = pod;
       const setup = pod.setup();
       const sink = controls.trace.sink("receiver");
@@ -941,22 +1065,26 @@ it.each([
             await setup;
             const rows = records(controls);
             const writeAhead = rows.find(
-              (row) => row.type === "message-out" && row.conversation === releaseConversation,
+              (row) =>
+                row.type === "message-release-intended" && row.conversation === releaseConversation,
             );
             if (writeAhead && !message) {
               expect(rows.some((row) => row.type === "payment-reserved")).toBe(false);
               expect(await pod.flush()).toBe(true);
               message = writeAhead.id as string;
-              storage.available = false;
+              pod.storage.available = false;
               return true;
             }
-            if (rows.some((row) => row.type === "payment-reserved" && row.releaseId === message))
+            if (
+              rows.some((row) => row.type === "payment-reserved" && row.releaseId === message) &&
+              !rows.some((row) => row.type === "message-out" && row.id === message)
+            )
               flushesAfterReservation++;
             return pod.flush();
           },
           recover: async () => {
             recoveries++;
-            if (recovers) storage.available = true;
+            if (recovers) pod.storage.available = true;
           },
         },
       };
@@ -966,12 +1094,26 @@ it.each([
   const item = "urn:statement:catalogue";
   const evidence = await f.admit(item, { subject });
   const before = f.store.load();
+  const queuedAtDelivery: boolean[] = [];
+  const append = f.ledger.append.bind(f.ledger);
+  f.ledger.append = (record, ...args) => {
+    if (
+      record.type === "message-out" &&
+      "conversation" in record &&
+      record.conversation === releaseConversation &&
+      "id" in record
+    ) {
+      const deliveryId = record.id;
+      queuedAtDelivery.push(f.runtime.undeliveredOutbound().some(({ id }) => id === deliveryId));
+    }
+    return append(record, ...args);
+  };
   const result = await f.send(evidence);
   expect(message, result.reason ?? result.decisions.at(-1)?.reason).toBeDefined();
   const id = required(message);
   const entries = f.ledger.entries();
   const writeAhead = required(
-    entries.find(({ record }) => record.type === "message-out" && record.id === id),
+    entries.find(({ record }) => record.type === "message-release-intended" && record.id === id),
   );
   const signing = required(
     entries.find(
@@ -996,13 +1138,21 @@ it.each([
   });
   const after = f.store.load();
   const expectedMirrorEntries = [writeAhead, signing, reserved, transfer];
+  const delivery = entries.find(({ record }) => record.type === "message-out" && record.id === id);
   if (recovers) {
     released(result, evidence);
+    const delivered = required(delivery);
     expect(flushesAfterReservation).toBe(2);
     expect(recoveries).toBe(1);
     expect(carriage).toHaveLength(1);
     expect(carriage[0]).toMatchObject({ message: id });
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(transfer.seq);
+    expect(delivered.seq).toBeGreaterThan(transfer.seq);
+    expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(delivered.seq);
+    expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
+    expect(queuedAtDelivery).toEqual([false]);
+    expect(await pod.flush()).toBe(true);
+    expectedMirrorEntries.push(delivered);
     expect(Object.keys(after.paymentReservations)).toEqual([id]);
     expect(after.conversations[releaseConversation]?.phase).toBe("invoked");
     expect(f.runtime.undeliveredOutbound().filter((outbound) => outbound.id === id)).toHaveLength(
@@ -1015,6 +1165,8 @@ it.each([
       outbound: [],
     });
     expect(carriage).toEqual([]);
+    expect(delivery).toBeUndefined();
+    expect(queuedAtDelivery).toEqual([]);
     expect(f.trace.events()).not.toContainEqual(
       expect.objectContaining({ kind: "decision", outcome: "go", messageId: id }),
     );
