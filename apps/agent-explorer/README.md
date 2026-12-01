@@ -39,6 +39,6 @@ The explorer includes **278 recorded runs**. The hosted artifact build is
 **301,561,481 bytes (301.56 MB) across 415 files**. The public build is
 **301,705,219 bytes (301.71 MB) across 419 files** with the optional matrices
 and Errand app absent. The largest file in both builds is
-`media/answerable-walkthrough.mp4` at **13,691,855 bytes (13.69 MB)**.
+`media/answerable-walkthrough.mp4` at **13,757,538 bytes (13.76 MB)**.
 Both build scripts print the total bytes, file count and largest file.
 Run regression checks with `pnpm test` (Node 24 and Python 3).
