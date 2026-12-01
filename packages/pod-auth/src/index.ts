@@ -40,7 +40,7 @@ export type {
   PodAuth,
   PodAuthOptions,
   StorageDiscovery,
-  StorageDiscoveryRefused,
+  StorageDiscoveryRejected,
 } from "./types.js";
 export { AmbiguousIssuerError, OwnershipChangedError };
 

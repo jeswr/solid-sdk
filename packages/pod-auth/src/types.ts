@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
 /** Structural key-value seam; values must support structured cloning, including CryptoKeys. */
 export interface KvStore<T extends {} = {}> {
   getItem(key: string): Promise<T | null>;
@@ -95,10 +96,11 @@ export interface Identity {
  * document was reached through any redirect, same-origin included, or one the platform hid),
  * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
  * profile response carries several or a cross-origin storage description link, a claimed
- * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a transient failure: 5xx,
- * 429, or a probe that timed out or was aborted by the platform; the next login or restore tries
- * again), `fetch-refused` (the host fetch rejected a probe: see {@link StorageDiscoveryRefused};
- * show `origin` and ask the person to admit it, or add `pim:storage` / `boundary.roots`), `storage-ineligible` (declared storages failed
+ * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a
+ * transient failure: 5xx, 429, or a probe whose fetch rejected with an error named `AbortError` or
+ * `TimeoutError`; `logout()` then `login()` re-runs discovery), `fetch-rejected` (the host fetch rejected a
+ * probe: see {@link StorageDiscoveryRejected}; `logout()` then `login()` re-runs discovery),
+ * `storage-ineligible` (declared storages failed
  * the scheme or `boundary.eligible` policy; `declaredBy` says whether the profile or the server
  * declared them). `none` means no automatic root: requests outside the configured
  * `boundary.roots` go out anonymous. Absent when no WebID was learned or `boundary.automatic` is
@@ -116,24 +118,33 @@ export type StorageDiscovery =
         | "discovery-failed";
     }
   | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" }
-  | StorageDiscoveryRefused;
+  | StorageDiscoveryRejected;
 
 /**
  * Discovery learned nothing because the host `fetch` itself rejected a credential-free probe
- * (the storage description GET, or a HEAD of an ancestor container) instead of answering. A host
- * that admits origins (a Tauri app, an extension) refuses requests to origins it has not
- * admitted this way; an unreachable server also rejects, and the platform cannot tell them apart.
- * `url` is the probed URL, `origin` its origin (what a host would admit), and `cause` the host's
- * own thrown value, untouched (any type, possibly `undefined`; it is never logged by pod-auth).
+ * (the storage description GET, or a HEAD of an ancestor container) instead of answering.
+ * The platform cannot tell a host-policy refusal (a Tauri or extension host that has not admitted
+ * the origin) from being offline, a DNS or TLS failure, a CORS failure, a connect or headers
+ * timeout (`TypeError: fetch failed`) or a redirect refused by `redirect: "error"`: all reject.
+ * Apps should word it as "could not reach `origin`", inspect `cause` (host-specific) to recognise
+ * their own host's refusal before offering to admit the origin. After the person admits it, call
+ * `logout()` then `login()`: `login()` or `restore()` on a live session returns the existing identity
+ * without probing, while `logout()` clears the learned discovery so the next login discovers afresh.
+ *
+ * `origin` is the origin of the probed URL, always the WebID document's own, and is the unit to
+ * present as a trust decision. `url` is the probed URL without its fragment; its path and query
+ * can be text chosen by the WebID's server, so treat it as diagnostic only. `cause` is the host's
+ * own thrown value (any type, possibly `undefined`), shared by reference with every holder of the
+ * Identity and kept for the session: it may not be structured-cloneable or JSON-serialisable, so
+ * do not post an Identity across a messaging boundary without dropping it. pod-auth never logs it.
  * No root was learned, so pod requests go out anonymous as for any `source: "none"`; sign-in is
- * unaffected and the probe is not retried until the next login or restore. HTTP error statuses
- * are never refusals (`discovery-failed`/`storage-unconfirmed`), nor are caller aborts, which
- * reject the sign-in as before, nor an `AbortError` or `TimeoutError` rejection
- * (`discovery-failed`).
+ * unaffected. HTTP error statuses are never rejections (`discovery-failed`/`storage-unconfirmed`),
+ * nor are caller aborts, which reject the sign-in as before, nor a rejection named `AbortError` or
+ * `TimeoutError` (`discovery-failed`).
  */
-export interface StorageDiscoveryRefused {
+export interface StorageDiscoveryRejected {
   source: "none";
-  reason: "fetch-refused";
+  reason: "fetch-rejected";
   url: string;
   origin: string;
   cause: unknown;

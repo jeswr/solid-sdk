@@ -218,28 +218,36 @@ configuration, which can nest storages (CSS `default.json` does): hence the near
 stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
 `{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
 `{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
-`"storage-unconfirmed"`, `"discovery-failed"` (a 5xx or 429, or a platform `AbortError`/`TimeoutError`
-rejection; the next login or restore tries again), `"fetch-refused"` (the host `fetch` itself rejected
-a probe, see below) or `"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
+`"storage-unconfirmed"`, `"discovery-failed"` (a 5xx or 429, or a rejection named `AbortError` or
+`TimeoutError`; a `logout()` then `login()` re-runs discovery), `"fetch-rejected"` (the host `fetch` itself
+rejected a probe, see below; a `logout()` then `login()` re-runs discovery) or `"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
 value also has `declaredBy: "profile" | "server"`). It is absent without a WebID or with
 `automatic: false`. `source: "none"` means no automatic root: requests outside configured
 `boundary.roots` go out anonymous, so a private pod looks unreadable. Tell the user to add
 `pim:storage` to their profile, or configure `boundary.roots`.
 
-**Host fetch refusals.** A host that admits origins (a Tauri app, an extension) rejects `fetch` for
-an origin it has not admitted instead of answering. When that happens to the storage description
-GET or to an ancestor container HEAD, discovery learns nothing and reports
-`{ source: "none", reason: "fetch-refused", url, origin, cause }`: `url` is the probed URL, `origin`
-the origin to admit, and `cause` the host's own thrown value, by identity (any type, even
-`undefined`). Sign-in still resolves, no root is learned, pod requests go out anonymous, and the
-probe is not retried until the next login or restore. An app should tell the person that the app
-blocked the request to `origin` and offer to admit it (then sign in again), or add `pim:storage`
-to the profile / configure `boundary.roots`. The platform cannot tell a refused origin from an
-unreachable server (both reject, usually with a `TypeError`), nor from a redirect refused by
-`redirect: "error"`, so word it as "could not reach". HTTP statuses are never refusals (5xx/429 are
-`discovery-failed`, 404 `storage-unconfirmed`); neither are a caller abort (the login rejects as
-before) or an `AbortError`/`TimeoutError` rejection (`discovery-failed`). The WebID document fetch
-is not part of this: its failure already rejects the login.
+**Host fetch rejections.** When the storage description GET or an ancestor container HEAD is
+rejected by the host `fetch` itself (instead of answering with a status), discovery learns nothing
+and reports `{ source: "none", reason: "fetch-rejected", url, origin, cause }`. `origin` is the
+WebID's own origin and the unit to present as a trust decision; `url` is the probed URL without its
+fragment and is diagnostic only (its path and query can be chosen by the WebID's server); `cause` is
+the host's own thrown value, by identity (any type, even `undefined`), shared by reference with every
+holder of the Identity and possibly not structured-cloneable or JSON-serialisable (drop it before
+posting an Identity across a messaging boundary). Sign-in still resolves, no root is learned and pod
+requests go out anonymous. The platform cannot tell a host-policy refusal (a Tauri app or extension
+that has not admitted the origin) from being offline, a DNS or TLS failure, a CORS failure, a
+connect or headers timeout (`TypeError: fetch failed`) or a redirect refused by `redirect: "error"`:
+all reject. So word it as "could not reach `origin`", inspect `cause` to recognise your own host's
+refusal before offering to admit the origin. After the person admits it, call `logout()` and then
+`login()` again: `login()` on a live session returns the existing identity without probing (and so does
+`restore()`), whereas `logout()` clears the learned discovery so the next login discovers afresh (a
+fresh discovery that replaces the stale one; it cannot widen anything beyond a first login). The
+same-WebID re-run inside `learn()` after `fetch-rejected` or `discovery-failed` only matters when an
+earlier login failed after discovery had published. Alternatively add `pim:storage` to the profile or configure
+`boundary.roots`. HTTP statuses are never rejections (5xx/429 are `discovery-failed`, 404
+`storage-unconfirmed`); neither are a caller abort (the login rejects as before) or a rejection named
+`AbortError`/`TimeoutError` (`discovery-failed`). The WebID document fetch is not part of this: its
+failure already rejects the login.
 
 Apart from that login-time WebID-document fallback, a target's `Link` headers, `pim:Storage` type,
 ancestor responses, storage description, or `WWW-Authenticate` challenge never adds a credential root. UMA authorization servers must be on the
