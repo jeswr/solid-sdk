@@ -31,7 +31,7 @@ import {
 
 it("rechecks the retained account registry at P4 independently of the bank", async () => {
   const registry = "urn:account-registry";
-  const f = await paymentFixture("pay", false, {}, false, [], undefined, registry);
+  const f = await paymentFixture("pay", false, {}, false, [], undefined, undefined, registry);
   expect((await f.pay(f.rt, "allowed")).effect?.conclusion).toBe("completed");
   const firstAuthorities = f.store.load().effects["urn:effect:allowed"]?.authorities;
 
@@ -69,6 +69,7 @@ it("releases the payment reservation if a block lands during the final effect fl
     },
     false,
     [],
+    undefined,
     undefined,
     registry,
   );

@@ -402,6 +402,8 @@ export interface AgentRuntimeOptions {
    */
   readonly trackHandOff?: boolean;
   readonly retention?: Partial<RetentionPolicy>;
+  /** Keep the principal's question in the private checkpoint with the held action. */
+  readonly retainApprovalPrompts?: boolean;
   /**
    * The declared policy module deciding each mandate policy (default `@jeswr/solid-odrl`;
    * `sparqPolicyEngine` for the Rust sparq-policy evaluator). Explicitly selected; a failing
@@ -476,7 +478,7 @@ type ApprovalCheck =
   | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
   | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
   | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
-  | { ok: false; reason: "approval-denied"; detail?: string };
+  | { ok: false; reason: "approval-denied"; detail?: string; persistVerification?: true };
 
 export interface StepResult {
   readonly malformedCarriage?: true;
@@ -686,6 +688,9 @@ export class AgentRuntime {
   private retrying = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
   private readonly seenByWireDigest = new Map<string, Iri>();
+  private readonly approvalQuestions = new Map<string, string>();
+  private savedPending: Readonly<Record<string, PendingAction>> | undefined;
+  private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
   private pendingRateRefusals = 0;
   private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
@@ -802,6 +807,7 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    this.captureSavedApprovals();
     const head = this.ledger.head?.();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
@@ -830,6 +836,7 @@ export class AgentRuntime {
       (!this.ledger.requiresTrustedCheckpoint ||
         (head.seq === checkpoint.seq &&
           head.hash === checkpoint.hash &&
+          !this.ledger.hasIncompleteTail &&
           verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
     this.state.domain.derivedRequests ??= {};
     this.state.domain.fixedJointSessions ??= {};
@@ -847,6 +854,17 @@ export class AgentRuntime {
       ) => {
         const publication = this.releasePublication;
         let entry: LedgerEntry | undefined;
+        if (options.retainApprovalPrompts && event.actionDigest) {
+          if (event.part === "outbound-gate" && event.kind === "decision")
+            this.approvalQuestions.delete(event.actionDigest);
+          if (
+            event.part === "principal" &&
+            event.kind === "ask-principal" &&
+            event.chat?.who === "agent" &&
+            event.chat.text
+          )
+            this.approvalQuestions.set(event.actionDigest, event.chat.text);
+        }
         if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
           entry = this.record({
             type: "usage-model-opinion",
@@ -1578,6 +1596,7 @@ export class AgentRuntime {
     const run = () =>
       this.inside.run(true, () => {
         this.decisions = [];
+        this.approvalQuestions.clear();
         this.current = undefined;
         this.carriage = undefined;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
@@ -2551,6 +2570,14 @@ export class AgentRuntime {
           conversation: intent.conversation,
         })),
     ];
+  }
+
+  /** The saved question, or a host-verified legacy question for the same saved hold. */
+  approvalPrompt(digest: string, legacy?: () => string | undefined): string | undefined {
+    const pending = this.state.pending[digest];
+    if (pending && pending === this.savedPending?.[digest]) return pending.prompt ?? legacy?.();
+    const hold = this.state.configurationHolds?.[digest];
+    if (hold && hold === this.savedConfigurationHolds?.[digest]) return hold.prompt ?? legacy?.();
   }
 
   domainState(key: string): Json | undefined {
@@ -7066,7 +7093,7 @@ export class AgentRuntime {
         Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
       )
         return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
-      holds[digest] = {
+      const hold: ConfigurationHold = {
         intent,
         messageId: msg.id,
         wire: copyData(wire),
@@ -7075,7 +7102,11 @@ export class AgentRuntime {
         ...(ingress.settlement ? { settlement: true } : {}),
         expiresAt: msg.expiresAt,
       };
+      holds[digest] = hold;
       gate.askConfigurationDecision(intent, digest);
+      const prompt = this.approvalQuestions.get(digest);
+      this.approvalQuestions.delete(digest);
+      if (prompt) holds[digest] = { ...hold, prompt };
       this.record({
         type: "configuration-approval-requested",
         actionDigest: digest,
@@ -10835,12 +10866,15 @@ export class AgentRuntime {
         : undefined,
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
+    const prompt = this.approvalQuestions.get(digest);
+    this.approvalQuestions.delete(digest);
     this.state.pending[digest] = {
       actionDigest: digest,
       intent: copyData(intent),
       conversation: ownerId,
       continuation: copyData(continuation) as unknown as Json,
       releaseBinding,
+      ...(prompt ? { prompt } : {}),
       createdAt: this.now(),
     };
     if (continuation.type === "effect")
@@ -11171,6 +11205,7 @@ export class AgentRuntime {
           ok: false,
           reason: "approval-denied",
           detail: "Payment approval must cover the agreed terms and exact order.",
+          persistVerification: true,
         };
       if (
         a.decision === "approve" &&
@@ -11180,6 +11215,7 @@ export class AgentRuntime {
           ok: false,
           reason: "approval-denied",
           detail: "Payment approval must match the task budget scope shown in the request.",
+          persistVerification: true,
         };
     }
     return { ok: true, approval: a, conv };
@@ -11196,7 +11232,7 @@ export class AgentRuntime {
       const { reason } = check;
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
       if (reason === "approval-denied") {
-        if (!verified.ok) this.persist();
+        if (!verified.ok || check.persistVerification) this.persist();
         return this.result("rejected", {
           reason,
           ...(check.detail !== undefined ? { detail: check.detail } : {}),
@@ -11476,6 +11512,7 @@ export class AgentRuntime {
     }
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
     let outbound: OutboundMessage[] = [];
+    let pendingApproval: StepResult["pendingApproval"];
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -11503,7 +11540,11 @@ export class AgentRuntime {
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed, "refused", "owner declined");
-      else outbound = (await this.continueStart(resumed.id)).messages;
+      else {
+        const next = await this.continueStart(resumed.id);
+        outbound = next.messages;
+        pendingApproval = next.pending;
+      }
     } else if (cont.type === "message") {
       if (a.decision !== "deny") outbound = await this.performPlanMessage(resumed.id, cont.plan);
     } else if (cont.type === "effect") {
@@ -11525,9 +11566,10 @@ export class AgentRuntime {
     }
     this.persist();
     const after = this.state.conversations[resumed.id];
-    return this.result("accepted", {
+    return this.result(pendingApproval ? "pending-approval" : "accepted", {
       conversation: resumed.id,
       ...(after ? { phase: after.phase } : {}),
+      ...(pendingApproval ? { pendingApproval } : {}),
       outbound,
     });
   }
@@ -13385,15 +13427,29 @@ export class AgentRuntime {
     this.#implementationPending = false;
   }
 
+  /**
+   * Perform the ledger recovery normally done on the first record write. Writer hosts
+   * can call this after opening the runtime to settle the ledger before accepting work.
+   * Recovery verifies the saved prefix before removing the uncommitted suffix. It throws
+   * if the prefix cannot be recovered and leaves startup records for the next write.
+   */
+  recoverRecord(): void {
+    if (this.ledgerAuditTrusted || !this.ledger.recoverUncommittedSuffix) return;
+    const head = this.ledger.head?.();
+    const saved = this.state.ledgerAuditHead;
+    if (
+      !saved ||
+      !head ||
+      head.seq < saved.seq ||
+      (head.seq === saved.seq && !this.ledger.hasIncompleteTail)
+    )
+      throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
+    this.ledger.recoverUncommittedSuffix(saved);
+    this.ledgerAuditTrusted = true;
+  }
+
   private ensureRecordWritable(): void {
-    if (!this.ledgerAuditTrusted && this.ledger.recoverUncommittedSuffix) {
-      const head = this.ledger.head?.();
-      const saved = this.state.ledgerAuditHead;
-      if (!saved || !head || head.seq <= saved.seq)
-        throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
-      this.ledger.recoverUncommittedSuffix(saved);
-      this.ledgerAuditTrusted = true;
-    }
+    this.recoverRecord();
     this.writeImplementation();
     for (
       let pending = this.deferredMandateRecords[0];
@@ -13461,7 +13517,14 @@ export class AgentRuntime {
       this.state.ledgerAuditHead = this.ledger.head?.();
     }
     this.store.save(copyData(this.state));
+    this.captureSavedApprovals();
     this.inboundCheckpointPending = false;
+  }
+
+  private captureSavedApprovals() {
+    if (!this.options.retainApprovalPrompts) return;
+    this.savedPending = { ...this.state.pending };
+    this.savedConfigurationHolds = { ...this.state.configurationHolds };
   }
 
   private result(

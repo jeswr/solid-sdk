@@ -21,6 +21,10 @@ let { stdout: html } = await conversion;
 // Tables scroll sideways on a phone instead of widening the page; table 1's dots are centred.
 html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>');
 html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td>');
+// Table 1 (the failure-by-property matrix) sets its property headers sideways so that eleven
+// columns fit the page width; its cells hold only OWASP risk numbers.
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>[\s\S]*?<\/colgroup>\s*)?(<thead>\s*<tr class="header">\s*<th>Failure<\/th>)([\s\S]*?)<\/thead>/, (_, head, rest) =>
+  `<div class="table-wrap"><table class="matrix">${head}${rest.replace(/<th>([^<]*)<\/th>/g, '<th class="rot"><span>$1</span></th>')}</thead>`);
 
 // Number the references and link each in-text citation such as [21, 26] to its entry. Web
 // sources sit in an optional "## Online supplement" after the references, as paragraphs that

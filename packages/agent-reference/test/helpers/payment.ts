@@ -13,7 +13,7 @@ import { testKey } from "../../src/reference/keys.js";
 import { AgentRuntime } from "../../src/runtime/agent.js";
 import type { OperationHandler } from "../../src/runtime/operations.js";
 import { Cast, mandateOf, signClaim } from "../../src/scenarios/common.js";
-import { MemoryLedger } from "../../src/store/ledger.js";
+import { type EvidenceLedger, MemoryLedger } from "../../src/store/ledger.js";
 import { MemoryStateStore, type StateStore } from "../../src/store/state.js";
 import { BASELINE } from "../../src/suites/baseline.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
@@ -35,6 +35,11 @@ export async function paymentFixture(
   uncertain = false,
   recipients: string[] = [],
   limits?: Partial<PilotLimits>,
+  persistence?: {
+    store: StateStore;
+    ledger: EvidenceLedger & Required<Pick<EvidenceLedger, "head">>;
+    retainApprovalPrompts?: boolean;
+  },
   accountIssuer = "urn:bank",
 ) {
   let time = new Date("2026-11-13T09:00:00.000Z");
@@ -181,8 +186,8 @@ export async function paymentFixture(
     subjects: "any",
   });
   const initialStore = new MemoryStateStore();
-  let store: StateStore = initialStore;
-  let ledger = new MemoryLedger();
+  let store = persistence?.store ?? initialStore;
+  let ledger = persistence?.ledger ?? new MemoryLedger();
   const recorder = new TraceRecorder();
   const ownList: OwnListEntry[] = [
     { party: "urn:bank", tasks: [op] },
@@ -238,6 +243,7 @@ export async function paymentFixture(
       handlers: action === "pay" ? [serviceHandler] : [],
       store,
       ledger,
+      retainApprovalPrompts: persistence?.retainApprovalPrompts,
       now,
       gates,
       limits: currentLimits,

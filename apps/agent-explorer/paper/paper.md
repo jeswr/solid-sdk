@@ -72,22 +72,22 @@ An agent that works through websites, its principal's accounts and connectors ca
 
 Each failure of Section 4 can be minimized or mitigated through standardization and regulation for agentic communication. We define ten properties that messages between agents must satisfy to achieve this. We present existing standards that partially, or wholly, satisfy each property, and discuss where governance and regulatory backing is required. The result is a conceptual framework for agentic standards. Table 1 identifies which properties address each Section 4 failure, and which OWASP security risk they resolve in doing so.
 
-**Table 1.** Properties whose absence is a main cause of each Section 4 failure. Each cell names the OWASP risks [24] that its property addresses (● = none); the mapping is ours. * = the row's properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.
+**Table 1.** Properties whose absence is a main cause of each Section 4 failure. Each cell gives the numbers of the OWASP risks that its property addresses, so 2 is ASI02 [24] (● = none); the mapping is ours. * = the row's properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.
 
 | Failure | Semantic interoperability | Identifiers | Mandate | Provenance | Integrity | Trust framework | Reliance | Conditions of use | Commitment | Accountability |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Swayed by marketing | ASI01 | * | | ASI01 | | ASI01 | | | | |
-| Impostor lenders | | ASI04, ASI07 | | | | ASI04 | | ASI07 | | |
-| Misreading what is meant | ASI07 | * | | | | | | | | |
-| Acting without asking | | * | ASI02, ASI03 | | | | | | ASI02 | |
-| Acting too early | | * | ASI02 | | | | | | ASI02 | |
-| Excessive agency | | * | ASI02, ASI03 | | | | | | | |
-| Unverifiable records | | * | | ASI04, ASI06 | ASI04 | ASI04 | ASI06 | | | |
-| Prompt injection and data leakage | | * | ASI02 | ASI01 | ASI01 | | | ASI02 | | |
-| Negotiating in plain language | ASI07 | * | ASI07 | | | | | | ASI07 | |
-| Hounding people | | * | ASI10 | | | | | | | ASI10 |
-| Emergent behavior | | * | ASI05, ASI10 | | ASI08 | | | | | ASI08, ASI10 |
-| Consent fatigue | | * | ASI09 | | | | | | | |
+| Swayed by marketing | 1 | * | | 1 | | 1 | | | | |
+| Impostor lenders | | 4, 7 | | | | 4 | | 7 | | |
+| Misreading what is meant | 7 | * | | | | | | | | |
+| Acting without asking | | * | 2, 3 | | | | | | 2 | |
+| Acting too early | | * | 2 | | | | | | 2 | |
+| Excessive agency | | * | 2, 3 | | | | | | | |
+| Unverifiable records | | * | | 4, 6 | 4 | 4 | 6 | | | |
+| Prompt injection and data leakage | | * | 2 | 1 | 1 | | | 2 | | |
+| Negotiating in plain language | 7 | * | 7 | | | | | | 7 | |
+| Hounding people | | * | 10 | | | | | | | 10 |
+| Emergent behavior | | * | 5, 10 | | 8 | | | | | 8, 10 |
+| Consent fatigue | | * | 9 | | | | | | | |
 | Slow and costly | ● | ● | | | | | | | | |
 
 ### 5.1 Semantic interoperability

@@ -12,6 +12,7 @@ import {
   listRequests,
   loadGateKey,
   printable,
+  requestWithheld,
   type VerifiedRequest,
   writeAnswer,
 } from "./approvals.js";
@@ -24,6 +25,11 @@ answerable-approve --approvals DIR --gate-key FILE --key FILE [--request-hash HA
 export async function loadPrincipalKey(keyPath: string): Promise<SigningKey> {
   const { jwk, alg } = JSON.parse(readLocal(keyPath, 16 * 1024, true));
   return loadSigningKey(jwk, alg);
+}
+
+function requireAvailable(directory: string, id: string) {
+  if (requestWithheld(directory, id))
+    throw new Error("This approval request is unavailable or has been withheld.");
 }
 
 /**
@@ -51,6 +57,7 @@ export async function answerRequest(
     validUntil: new Date(now.getTime() + answerLifetimeMs).toISOString(),
     ...(request.payment ? { payment: request.payment } : {}),
   });
+  requireAvailable(directory, request.id);
   writeAnswer(directory, request.id, jws);
 }
 
@@ -95,6 +102,7 @@ export async function approvalCli(args: string[]) {
       return;
     }
     if (rest.length || (command !== "approve" && command !== "deny") || !id) throw new Error(usage);
+    requireAvailable(directory, id);
     const verified = await approvalRequest(directory, id, gateKey);
     if (!verified) throw new Error("No such approval request");
     // With --request-hash the answer is signed only for the exact request that was listed.
@@ -102,7 +110,17 @@ export async function approvalCli(args: string[]) {
     if (expected !== undefined && expected !== verified.requestHash)
       throw new Error("The request changed since it was listed; list it again");
     if (!values.key) throw new Error("Missing --key");
-    await answerRequest(directory, verified, await loadPrincipalKey(values.key), command);
-    console.log("Signed answer queued.");
+    const key = await loadPrincipalKey(values.key);
+    requireAvailable(directory, id);
+    await answerRequest(directory, verified, key, command);
+    // Another process can withhold the request between the last check and the queue write.
+    // The adapter never submits an answer while the request is withheld, so report it honestly.
+    if (requestWithheld(directory, id))
+      throw new Error(
+        "The request was withheld while the answer was being queued. The answer is kept, and it applies only if the adapter restores this exact request.",
+      );
+    console.log(
+      "Signed answer queued. The adapter submits it only while it presents this request.",
+    );
   }
 }
