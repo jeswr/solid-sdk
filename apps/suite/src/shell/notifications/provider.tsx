@@ -261,6 +261,11 @@ export function useNotifications() {
     refresh: controller.refresh,
     markAllRead: () => controller.markAllRead(undo?.pushShell),
     markRead: controller.markRead,
+    /**
+     * Marks the listed notifications read as one undoable action. Only ids that are in the
+     * current snapshot and still unread take part; any other id is ignored without notice.
+     * Use `markRead` for a single id that may not be listed yet.
+     */
     markManyRead: (ids: readonly string[]) => controller.markAllRead(undo?.pushShell, ids),
     dismiss: (id: string) => {
       const entry = controller.dismiss(id);

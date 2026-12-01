@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 /**
  * Registers the offline worker from `/service-worker` in production builds only: a development server's
@@ -28,9 +29,26 @@ export function registerServiceWorker(): void {
     });
 }
 
+/** The owner token this tab last reconciled for its own account; undefined before the first check. */
+let tabOwner: string | undefined;
+
+/**
+ * False when another tab has since made a different account the owner. This tab may still hold
+ * its account in memory, and its visited paths must not join the other account's pages.
+ */
+function ownsRememberedPages(): boolean {
+  if (tabOwner === undefined) return true;
+  try {
+    const recorded = localStorage.getItem(PAGES_OWNER_KEY);
+    return recorded === null || recorded === tabOwner;
+  } catch {
+    return true;
+  }
+}
+
 /** Ask the worker to keep a copy of this page (its HTML and assets) for offline use. */
 export function rememberPage(path: string): void {
-  if (!enabled()) return;
+  if (!enabled() || !ownsRememberedPages()) return;
   void navigator.serviceWorker.ready.then((registration) =>
     registration.active?.postMessage({ type: REMEMBER_PAGE, path }),
   );
@@ -120,6 +138,7 @@ export async function reconcileRememberedPages(
     /* Treated as unknown owner: clear to be safe. */
   }
   const owner = await ownerToken(activeId, storage);
+  tabOwner = owner;
   if (previous === owner) return false;
   await clearRememberedPages(cacheStorage);
   try {
