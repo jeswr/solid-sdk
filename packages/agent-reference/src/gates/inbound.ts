@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
@@ -1292,28 +1293,44 @@ export class InboundGate {
           reliance,
           at,
         ).verdict === "pass";
-      const authorityRefusals = new Map<string, AuthorityRefusal>();
+      const reopened = new Set<string>();
+      const recheckAuthority = (fact: AdmittedFact) => {
+        const refusal = recheckRetainedAuthorities(resolver, factAuthorities(fact), at);
+        if (refusal?.block?.outcome === "blocked") reopened.add(fact.id);
+        return refusal;
+      };
       const facts = [...memory.facts.values()].filter((fact) => {
         if (!inScope(fact)) return false;
-        const refusal = recheckRetainedAuthorities(resolver, factAuthorities(fact), at);
-        if (refusal) authorityRefusals.set(fact.id, refusal);
+        const refusal = recheckAuthority(fact);
+        if (!fit(fact)) {
+          reopened.add(fact.id);
+          return false;
+        }
         // Fresh admissions can still use the source trust store when there is no resolver.
-        return fit(fact) && (!refusal || (!resolver && fresh.has(fact.id)));
+        return !refusal || (!resolver && fresh.has(fact.id));
       });
       const held = Object.values(memory.precedenceHolds).filter(
         (fact) => inScope(fact) && !memory.facts.has(fact.id),
       );
+      const eligibleHolds = held.filter((fact) => !recheckAuthority(fact));
+      const heldBy = new Map<string, string[]>();
       for (const fact of held) {
-        const refusal = recheckRetainedAuthorities(resolver, factAuthorities(fact), at);
-        if (refusal) authorityRefusals.set(fact.id, refusal);
+        const dependencies = [...(fact.disputedWith ?? [])];
+        if (fact.supersededBy) dependencies.push(fact.supersededBy);
+        for (const id of dependencies) {
+          const dependents = heldBy.get(id) ?? [];
+          dependents.push(fact.id);
+          heldBy.set(id, dependents);
+        }
       }
-      const excluded = (id: string) => authorityRefusals.get(id)?.block?.outcome === "blocked";
+      // Follow the holds even through ineligible intermediates. The set visits each ID once.
+      for (const id of reopened) {
+        for (const dependent of heldBy.get(id) ?? []) reopened.add(dependent);
+      }
       const alternatives = new Set(
-        held.filter(
+        eligibleHolds.filter(
           (fact) =>
-            !authorityRefusals.has(fact.id) &&
-            ((fact.supersededBy && excluded(fact.supersededBy)) ||
-              fact.disputedWith?.some(excluded)) &&
+            reopened.has(fact.id) &&
             fit(fact) &&
             evaluateItemTerms(fact.terms, {
               agent: this.deps.identity.actor,

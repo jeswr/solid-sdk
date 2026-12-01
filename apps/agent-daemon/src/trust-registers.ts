@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Review round 5)
@@ -253,6 +254,7 @@ export interface ReceiveScope {
   refusal?: {
     readonly seam: "unknown-key" | "lookup-failed" | "not-authorised";
     readonly decision: LookupReason;
+    readonly block?: string;
   };
   /** Digests of compact proofs the key seam saw in this receive, including credentials. */
   readonly envelopes: Set<string>;
@@ -665,10 +667,10 @@ export class RegisterLookups {
   };
 
   /** Refuse through the seam, and keep the reason the gate decides for the receive. */
-  private refuse(scope: ReceiveScope | undefined, decision: LookupReason) {
+  private refuse(scope: ReceiveScope | undefined, decision: LookupReason, block?: string) {
     const reason: "unknown-key" | "lookup-failed" =
       decision === "lookup-failed" ? "lookup-failed" : "unknown-key";
-    if (scope) scope.refusal = { seam: reason, decision };
+    if (scope) scope.refusal = { seam: reason, decision, ...(block !== undefined && { block }) };
     return { ok: false as const, reason };
   }
 
@@ -697,7 +699,7 @@ export class RegisterLookups {
           path: [step(OWN_LIST, "own-list", "blocked")],
         });
       // The seam has no block reason: the own list withdraws acceptance of this key.
-      return this.refuse(scope, "source-not-authoritative");
+      return this.refuse(scope, "source-not-authoritative", block);
     }
     return pinned ? "pinned" : undefined;
   }
@@ -1035,7 +1037,11 @@ class RegisterTrustResolver extends TrustResolver {
     if (blocked && scope) {
       const record = this.lookups.blockedRecord(blocked.party, input.signedBy.kid);
       if (record) scope.records.push(record);
-      scope.refusal = { seam: "not-authorised", decision: "source-not-authoritative" };
+      scope.refusal = {
+        seam: "not-authorised",
+        decision: "source-not-authoritative",
+        block: blocked.party,
+      };
     }
     return blocked;
   }

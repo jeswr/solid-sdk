@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
@@ -48,7 +49,7 @@ async function fixture(
   precedence = false,
   ownList: OwnListEntry[] = [],
   root?: TrustRoot,
-  supportingIssuer?: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim?: string },
+  ...supportingIssuers: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim?: string }[]
 ) {
   let now = AT;
   const cast = new Cast(() => new Date(AT));
@@ -67,11 +68,11 @@ async function fixture(
       claimTypes: [...new Set(["assessment", "unstructured-content", ...claims])],
       subjects: "any",
     });
-  if (supportingIssuer) {
+  for (const supportingIssuer of supportingIssuers) {
     cast.pinIssuer("receiver", supportingIssuer.id, supportingIssuer.key);
     if (supportingIssuer.claim)
       cast.rule("receiver", {
-        id: "urn:test:supporting-source-rule",
+        id: `${supportingIssuer.id}:source-rule`,
         version: "1",
         source: supportingIssuer.id,
         claimTypes: [supportingIssuer.claim],
@@ -548,6 +549,71 @@ it("rechecks the issuer of the completeness statement used to admit a retained a
 });
 
 const corroboratingIssuer = "urn:test:corroborator";
+
+it("uses the re-admitted fact's current corroborator when reusing it in an earlier task", async () => {
+  const newer = "urn:test:new-corroborator";
+  const originalKey = await testKey(corroboratingIssuer);
+  const newerKey = await testKey(newer);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    false,
+    ownList,
+    undefined,
+    { id: corroboratingIssuer, key: originalKey, claim: "assessment" },
+    { id: newer, key: newerKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(corroboratingIssuer, newer);
+  Object.assign(f.gate.reliance!.rules[0]!, { corroboration: { sources: 2, independent: false } });
+  const assessment = await signClaim(f.key, f.claim);
+  const original = await signClaim(originalKey, {
+    ...f.claim,
+    id: "urn:test:original-corroboration",
+    issuer: corroboratingIssuer,
+    asOf: "2026-10-15T09:00:00Z",
+  });
+  const replacement = await signClaim(newerKey, {
+    ...f.claim,
+    id: "urn:test:new-corroboration",
+    issuer: newer,
+  });
+  const id = String(f.claim.id);
+  const earlierTask = f.gate.taskId!;
+  expect(await messageAdmission(f, [assessment, original])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(id)?.authorities).toEqual([corroboratingIssuer]);
+  ownList.push({ party: corroboratingIssuer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: false });
+
+  Object.assign(f.gate, { taskId: "urn:test:new-task" });
+  expect(await messageAdmission(f, [assessment, replacement])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(id)?.authorities).toEqual([newer]);
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  Object.assign(f.gate, { taskId: earlierTask });
+  f.setNow("2026-11-17T09:00:00Z");
+  expect(f.memory.facts.get(id)?.authorities).toEqual([newer]);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const release = releaseWithRetainedClaims(f);
+  expect(release.outcome).toBe("go");
+  expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([ISSUER, newer]);
+
+  ownList.push({ party: newer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${newer} is blocked.`),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+});
 
 it.each([
   { admission: "message", direction: "inbound", party: corroboratingIssuer },
@@ -1049,6 +1115,65 @@ it("a resolver with no own list admits fresh claims and accepts retained coverag
   const fresh = await signClaim(f.key, { ...f.claim, id: "urn:test:fresh-assessment" });
   expect(await messageAdmission(f, [fresh])).toMatchObject({ ok: true });
   expect(f.memory.facts.has("urn:test:fresh-assessment")).toBe(true);
+});
+
+it.each([
+  "excluded",
+  "stale",
+])("restores held facts through a stale intermediate when the winner is %s", async (condition) => {
+  const lower = "urn:test:lowest";
+  const top = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const topKey = await testKey(top);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    true,
+    ownList,
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: top, key: topKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, top);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, {
+    sources: [top, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const low = await signClaim(lowerKey, { ...f.claim, id: "urn:test:low", issuer: lower });
+  const mid = await signClaim(f.key, { ...f.claim, value: "mid", asOf: "2026-10-15T09:00:00Z" });
+  const high = await signClaim(topKey, {
+    ...f.claim,
+    id: "urn:test:high",
+    issuer: top,
+    value: "high",
+    ...(condition === "stale" && { asOf: "2026-10-16T09:00:00Z" }),
+  });
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [mid])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe(f.claim.id);
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe("urn:test:high");
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+  f.setNow("2026-11-17T09:00:00Z");
+  if (condition === "excluded") {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe(f.claim.id);
+    ownList.push({ party: top, tasks: [], block: true });
+  }
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get("urn:test:low")?.source).toBe(lower);
+  expect(f.memory.precedenceHolds["urn:test:low"]).toBeUndefined();
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe("urn:test:high");
 });
 
 it.each([

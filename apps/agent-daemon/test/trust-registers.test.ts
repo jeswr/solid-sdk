@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Codex GPT-6 (Review round 5)
 import { MemoryLedger } from "@jeswr/agent-audit";
@@ -1395,7 +1396,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 0 });
   });
 
-  it("refuses a signed document whose declared party is blocked", async () => {
+  it("names the blocked declared party of a signed document and still admits unrelated pinned messages", async () => {
     const o = options();
     await configure(o);
     await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
@@ -1412,6 +1413,9 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     };
     let gate = await daemon.openGate(o);
     try {
+      expect(await deliveries["direct-http"](gate, o, {})).toMatchObject({
+        outcome: "admitted",
+      });
       expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
         outcome: "admitted",
       });
@@ -1421,16 +1425,26 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     await daemon.blockParty({ directory: o.directory, party: declared, confirm: approve });
     gate = await daemon.openGate(o);
     try {
-      expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
+      expect(await deliveries["direct-http"](gate, o, {})).toMatchObject({
+        outcome: "admitted",
+      });
+      const blocked = await document();
+      const refusal = {
         outcome: "refused",
         reason: "source-not-authoritative",
-      });
+        detail: `${declared} is blocked.`,
+      };
+      expect(await gate.receiveCarriage(blocked, signal())).toMatchObject(refusal);
       expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
         outcome: "blocked",
         block: declared,
         kid: peer.actorKey.kid,
         decision: { outcome: "refuse", reason: "source-not-authoritative" },
       });
+      expect(await gate.receiveCarriage(blocked, signal())).toMatchObject(refusal);
+      expect(await deliveries["direct-http"](gate, o, { onBehalfOf: declared })).toMatchObject(
+        refusal,
+      );
       expect(gate.facts()).toEqual([]);
     } finally {
       await gate.close();

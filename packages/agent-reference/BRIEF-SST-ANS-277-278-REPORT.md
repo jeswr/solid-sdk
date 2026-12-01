@@ -172,3 +172,21 @@ The merged Turtle and SHACL were regenerated with `pnpm run codegen`, and `node 
 - Agent-daemon's suite run passed 487 tests. The follow-up run passed all 195 trust-register, outbound, prose-reply and gate-setup tests after restoring the signed-document refusal record. The other 60 failures reproduced on `origin/main` here, including loopback listening, launchd validation, and CLI subprocess output. The production packaging test was excluded from the suite rerun because it invokes Turbo.
 
 The working-tree files are free of conflict markers and `git diff --check` passed. The merge is left in progress with the conflict paths unstaged.
+
+## Fix round 6
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6) -->
+
+| Review item | Change and regression |
+| --- | --- |
+| 1 | Precedence follows the full chain of holds from an excluded or stale winner, including through intermediates that can no longer be used. Fit alternatives that pass the current authority and terms checks enter the existing precedence comparison in the same order. After an RDF snapshot restore, the low assessment covers the request when the middle assessment is stale and the top assessment is either excluded or stale. The test also checks that the live top assessment keeps its precedence before exclusion. |
+| 2 | The daemon's `source-not-authoritative` verdict names the operator's matching own-list entry. The detail survives a retry, and the lookup record stays content-free. The test uses the public receive path for both signed documents and compact messages, and confirms that the pinned peer is still admitted when it sends without the excluded declaration, with and without the exclusion configured. |
+| 3 | The current fact record describes the current admission. The second task independently meets the two-source corroboration requirement and records the new corroborator as the assessment's supporting authority. After an RDF snapshot restore, the earlier task can use the same statement bytes while that authority passes the own-list check. Blocking the new corroborator stops both inbound coverage and outbound reliance. The regression checks that the outbound release uses the new authority. |
+
+### Verification
+
+- Both precedence cases and the daemon detail check failed before the fixes. The cross-task corroboration case passed before the fixes.
+- Node 24 compilation and generated-file copying passed. Both projects passed typecheck, and agent-reference lint reported 0 RDF pipeline failures with the allowlist unchanged.
+- All 113 tests across the six targeted agent-reference files passed, including the oracle.
+- All 64 daemon trust-register tests passed. All three focused claim cases passed with `AWP_STORE_RDF=1`.
+- Both trace comparisons reported `333 runs, 0 disagree, 5 blocked` and preserved the traces, outlines and manifest rows.
