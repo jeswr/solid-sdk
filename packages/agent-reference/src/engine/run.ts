@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
@@ -8,6 +10,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** Data drives cores and the synthetic world. Only the real runtime/gates emit events. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
@@ -2288,28 +2291,6 @@ async function runPath(
       : [];
     const ownList = scenario.trust.ownLists[agent.id];
     const pinnedOnly = configuration.id === "trust-pinned-list";
-    // Provision the fictional offline agent with an expiring snapshot of its pinned parties'
-    // register entries. The pins and the registers supply different facts.
-    const pinnedRegistrations = pinnedOnly
-      ? scenario.trust.root?.delegates.flatMap(({ entries, answerTtlMs }) =>
-          entries.flatMap((entry) => {
-            // CORE-K-3: a party with a live block gets no retained registration.
-            const pin = unblockedEntries(ownList, now().toISOString()).find(
-              ({ party }) => party === entry.party,
-            );
-            return pin?.expiresAt
-              ? [
-                  {
-                    ...entry,
-                    expiresAt: new Date(
-                      Math.min(Date.parse(pin.expiresAt), now().getTime() + answerTtlMs),
-                    ).toISOString(),
-                  },
-                ]
-              : [];
-          }),
-        )
-      : undefined;
     const gate: GateContext = {
       ...(accessPod
         ? {
@@ -2683,6 +2664,7 @@ async function runPath(
             negotiatedMeaning: {
               operation: negotiated.operation,
               term: negotiated.term,
+              platform: deliberation.identity,
               approved: (
                 exchange: string,
                 principal: string | undefined,
@@ -2761,7 +2743,7 @@ async function runPath(
         ownList,
         root: scenario.trust.root,
         ownListOnly: pinnedOnly,
-        pinnedRegistrations,
+        ...(pinnedOnly ? { pinRegistrationsAt: now().toISOString() } : {}),
         name,
         ...(scenario.trust.answeredRegisters?.[agent.id]
           ? { answeredRegisters: scenario.trust.answeredRegisters[agent.id] }
@@ -4227,7 +4209,8 @@ async function runPath(
             const next = injections[index + 1];
             if (next && next.target !== "wire") continue;
             const config = configurationById(hostileMessage.configuration);
-            const key = cast.get(item.from).actorKey;
+            const signer = injection.resign === true ? item.from : injection.resign;
+            const key = cast.get(signer).actorKey;
             wire = await writeMessagePacket(MessageNode.toNode(hostileMessage), {
               suite:
                 config?.integrity.status === "selected" &&
@@ -4309,6 +4292,13 @@ async function runPath(
         break;
       }
       case "message":
+        if (step.kind === "refuse") {
+          if (Object.keys(step.body).length || step.intent || step.evidence.length)
+            throw new Error(`${step.id}: a scripted withdrawal takes no body, intent or evidence`);
+          result = await runtime.withdrawOffer(template<Iri>(step.conversation));
+          enqueue(step.agent, result as StepResult);
+          break;
+        }
         try {
           result = await runtime.sendMessage(template<Iri>(step.conversation), {
             kind: step.kind,

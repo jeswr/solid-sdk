@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** The registry suite interprets one qualified field; the signed payroll claim stays intact. */
 import { z } from "zod";
 import type { JsonObject } from "../core/types.js";
-import { mapCodeClaim, mappingPolicySchema } from "../mechanisms/code-mapping.js";
+import {
+  mapCodeClaim,
+  mappingPolicySchema,
+  type PublisherBlockCheck,
+} from "../mechanisms/code-mapping.js";
 import type { DocumentResolver } from "../mechanisms/organizations.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
@@ -22,6 +27,7 @@ async function checkEmployment(
     seenVersions: Map<string, string>;
     resolver: DocumentResolver;
     trust: TrustStore;
+    publisherBlock?: PublisherBlockCheck;
     at: string;
     verifier: string;
     record: <T extends { type: string }>(record: T) => void;
@@ -62,7 +68,7 @@ async function checkEmployment(
   const mapped = await mapCodeClaim(input, { ...options, policy: options.settings.policy });
   if (!mapped.ok) {
     // An authentic but unaccepted publisher cannot establish what the term means (SM-3).
-    return mapped.reason === "source-not-authoritative"
+    return mapped.reason === "source-not-authoritative" && !mapped.publisherBlocked
       ? { ok: false as const, reason: "unsupported-term" as const, outcome: "ask-more" as const }
       : mapped;
   }

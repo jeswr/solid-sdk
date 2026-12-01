@@ -3,6 +3,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "types": ["node"],
+    "rootDir": "..",
     "outDir": "dist",
     "verbatimModuleSyntax": true
   },

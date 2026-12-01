@@ -26,6 +26,8 @@ function fixture(protocol: "solid" | "lws" = "solid") {
     register: vi.fn(async () => undefined),
     find: vi.fn(),
     findAll: vi.fn(),
+    findRegistrations: vi.fn(),
+    findAllRegistrations: vi.fn(),
     unregister: vi.fn(),
     listClasses: vi.fn(),
   };

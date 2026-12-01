@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { canonicalNQuads } from "@jeswr/solid-vc";
 import { describe, expect, it, vi } from "vitest";
+import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -185,14 +187,17 @@ describe.each<Authenticity>(["jws", "data-integrity"])("%s authenticity", (suite
   });
 });
 
-it("shares checked restore proofs only for the same actor key and isolates their datasets", async () => {
+it("shares checked restore proofs only for an actor key valid at receipt and isolates datasets", async () => {
   const { key } = await generateSigningKey();
   const document = message();
+  const receivedAt = String(document.createdAt);
+  const revokedAt = "2026-11-13T10:30:00.000Z";
+  const restoredAt = "2026-11-13T11:00:00.000Z";
   const signed = await sign(document, {
     suite: "jws",
     key,
     verificationMethod: `urn:awp:key:${key.kid}`,
-    created: String(document.createdAt),
+    created: receivedAt,
   });
   const packet = {
     format: "awp-jsonld/0.1" as const,
@@ -200,12 +205,14 @@ it("shares checked restore proofs only for the same actor key and isolates their
     attachments: [],
   };
   const original = encodeMessageProof(packet);
+  const proofDigest = digestBytes(original);
   const pin = {
     kid: key.kid,
     alg: key.alg,
     publicJwk: key.publicJwk,
     role: "actor",
     subject: "urn:awp:test:sender-actor",
+    validUntil: revokedAt,
   };
   const trust = (owner: string, role = "actor") =>
     TrustStore.load({ version: 1, owner, keys: [{ ...pin, role }], sourceAuthority: [] });
@@ -217,8 +224,12 @@ it("shares checked restore proofs only for the same actor key and isolates their
   const restore = new RecordedMessageRestore();
   const verifySignature = vi.spyOn(crypto.subtle, "verify");
   const [first, next] = await Promise.all([
-    restore.read(original, firstTrust),
-    restore.read(original, nextTrust),
+    restore.read(original, firstTrust, receivedAt),
+    restore.read(
+      original,
+      nextTrust.withReceipts((digest) => (digest === proofDigest ? receivedAt : undefined)),
+      restoredAt,
+    ),
   ]).finally(() => {
     const calls = verifySignature.mock.calls.length;
     verifySignature.mockRestore();
@@ -228,8 +239,16 @@ it("shares checked restore proofs only for the same actor key and isolates their
   if (!(first?.message instanceof MessageNode)) throw new Error("Missing verified message");
   first.message.dataset.removeQuads([...first.message.dataset]);
   expect(next?.message).toMatchObject({ id: document.id, kind: "describe" });
-  expect(next?.pinned).toBe(nextTrust.resolver("actor")(key.kid));
-  expect(await restore.read(original, wrongRole)).toBeUndefined();
+  expect(next?.pinned).toBe(nextTrust.actorResolver(receivedAt)(key.kid));
+  expect(await restore.read(original, wrongRole, receivedAt)).toBeUndefined();
+  expect(await restore.read(original, firstTrust, restoredAt)).toBeUndefined();
+  expect(
+    await restore.read(
+      original,
+      nextTrust.withReceipts((digest) => (digest === proofDigest ? revokedAt : undefined)),
+      restoredAt,
+    ),
+  ).toBeUndefined();
   expect(
     await restore.read(
       encodeMessageProof({
@@ -237,9 +256,10 @@ it("shares checked restore proofs only for the same actor key and isolates their
         jsonld: JSON.stringify({ ...signed, conversation: "urn:other" }),
       }),
       firstTrust,
+      receivedAt,
     ),
   ).toBeUndefined();
-  expect(await restore.inspectOutgoing(packet, original, firstTrust)).toMatchObject({
+  expect(await restore.inspectOutgoing(packet, original, firstTrust, receivedAt)).toMatchObject({
     id: document.id,
     kind: "describe",
   });
@@ -258,11 +278,13 @@ it("shares checked restore proofs only for the same actor key and isolates their
       },
       original,
       firstTrust,
+      receivedAt,
     ),
   ).toBeUndefined();
 });
 
 it("verifies large decoded records even when their shared restore cache is full", async () => {
+  const at = "2026-11-13T10:00:00Z";
   const { key } = await generateSigningKey();
   const trust = await TrustStore.load({
     version: 1,
@@ -317,7 +339,9 @@ it("verifies large decoded records even when their shared restore cache is full"
   const verifySignature = vi.spyOn(crypto.subtle, "verify");
   try {
     const read = async ({ id, proof }: (typeof records)[number]) => {
-      expect(await restore.read(proof, trust)).toMatchObject({ message: { id, kind: "invoke" } });
+      expect(await restore.read(proof, trust, at)).toMatchObject({
+        message: { id, kind: "invoke" },
+      });
     };
     for (const record of records.slice(0, -2)) await read(record);
     // Both reads start before either verification finishes. Pending entries
