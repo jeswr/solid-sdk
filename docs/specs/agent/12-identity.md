@@ -1,4 +1,8 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 # Identity
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -23,9 +27,10 @@ acts for, and the operator that runs it. A suite says how each is named.
   trusts in doing so.
 - **ID-3. Control.** What shows that a party controls a name, and what control does not show.
 - **ID-4. Change.** How keys are rotated, how long a key may live, and how a lost or stolen
-  key is replaced. Keys MUST have a stated lifetime.
-- **ID-5. Past signatures.** Which key applied at the time a past message was signed. Today's
-  key for a name is not evidence about last year's.
+  key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.
+- **ID-5. Past signatures.** Which key was valid when the verifier first received or recorded
+  the exact item. The verifier uses its own record of that instant and uses the current time
+  for a new item.
 - **ID-6. Linkability.** Whether the same name is seen by every party the holder deals with,
   and whether per-relationship names are possible.
 - **ID-7. Who must be named.** Whether a requester must be named at all.
@@ -58,7 +63,33 @@ baseline configuration, the register answer that says "North Bank is an authoriz
 also carries North Bank's key, so one lookup serves both purposes.
 
 Keys are rotated by publishing a new register entry or a new signed entry for the
-principal's list. The old key stays valid for messages signed before the change.
+principal's list. The old entry's end and the new entry's start are the same instant. The
+start is inclusive and the end exclusive (ID-4). The verifier judges a key against the
+first receipt or recording of the exact item in its own ledger or local record. It uses
+the current time for a new item (ID-5). A signer's `issuedAt` or `createdAt` cannot
+backdate a receipt or make a key valid before the start of its window. Fitness and age
+checks still apply. The principal records lost or stolen keys in its block list. A
+blocked key MUST fail every verification, including verification of previously admitted
+items and verification with keys fetched from identity documents. A local pin's window
+and block take precedence when the same key is fetched through WebID or DID.
+
+When the principal approves a held message verified with a WebID or DID key, the
+verifier MUST bind the approval to the exact key fingerprint, sender, purpose and expiry.
+The pin's validity begins at local receipt of the held message.
+Only the purpose check and the retry of the held message may use the approval pin.
+The pin expires at the earlier of the expiry shown to the principal and the expiry of
+the signed approval. The retry MUST try the saved key before consulting discovery and
+MUST consume the approval and hold only once it accepts the message. A rejected retry
+leaves both available while they remain valid. Record anchors, agreements, payments and
+other verifiers use the general trust store, which contains only independently installed keys.
+
+The verifier MUST keep the local provisioning time with each record-key delegation
+and check the signer’s key window at that time on subsequent loads. A delegation
+provisioned while its signer’s key was valid survives that key’s retirement. The
+signer’s block status and the delegation’s own validity and claim scope still apply.
+Existing Turtle and JSON trust stores may contain undated delegations. The verifier checks
+their signers at local load time and logs a setup warning. Newly written trust files MUST
+include the provisioning time.
 
 ### `webid`
 

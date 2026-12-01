@@ -72,22 +72,22 @@ An agent that works through websites, its principal's accounts and connectors ca
 
 Each failure of Section 4 can be minimized or mitigated through standardization and regulation for agentic communication. We define ten properties that messages between agents must satisfy to achieve this. We present existing standards that partially, or wholly, satisfy each property, and discuss where governance and regulatory backing is required. The result is a conceptual framework for agentic standards. Table 1 identifies which properties address each Section 4 failure, and which OWASP security risk they resolve in doing so.
 
-**Table 1.** Properties whose absence is a main cause of each Section 4 failure. Each cell names the OWASP risks [24] that its property addresses (● = none); the mapping is ours. * = the row's properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.
+**Table 1.** Properties whose absence is a main cause of each Section 4 failure. Each cell gives the numbers of the OWASP risks that its property addresses, so 2 is ASI02 [24] (● = none); the mapping is ours. * = the row's properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.
 
 | Failure | Semantic interoperability | Identifiers | Mandate | Provenance | Integrity | Trust framework | Reliance | Conditions of use | Commitment | Accountability |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Swayed by marketing | ASI01 | * | | ASI01 | | ASI01 | | | | |
-| Impostor lenders | | ASI04, ASI07 | | | | ASI04 | | ASI07 | | |
-| Misreading what is meant | ASI07 | * | | | | | | | | |
-| Acting without asking | | * | ASI02, ASI03 | | | | | | ASI02 | |
-| Acting too early | | * | ASI02 | | | | | | ASI02 | |
-| Excessive agency | | * | ASI02, ASI03 | | | | | | | |
-| Unverifiable records | | * | | ASI04, ASI06 | ASI04 | ASI04 | ASI06 | | | |
-| Prompt injection and data leakage | | * | ASI02 | ASI01 | ASI01 | | | ASI02 | | |
-| Negotiating in plain language | ASI07 | * | ASI07 | | | | | | ASI07 | |
-| Hounding people | | * | ASI10 | | | | | | | ASI10 |
-| Emergent behavior | | * | ASI05, ASI10 | | ASI08 | | | | | ASI08, ASI10 |
-| Consent fatigue | | * | ASI09 | | | | | | | |
+| Swayed by marketing | 1 | * | | 1 | | 1 | | | | |
+| Impostor lenders | | 4, 7 | | | | 4 | | 7 | | |
+| Misreading what is meant | 7 | * | | | | | | | | |
+| Acting without asking | | * | 2, 3 | | | | | | 2 | |
+| Acting too early | | * | 2 | | | | | | 2 | |
+| Excessive agency | | * | 2, 3 | | | | | | | |
+| Unverifiable records | | * | | 4, 6 | 4 | 4 | 6 | | | |
+| Prompt injection and data leakage | | * | 2 | 1 | 1 | | | 2 | | |
+| Negotiating in plain language | 7 | * | 7 | | | | | | 7 | |
+| Hounding people | | * | 10 | | | | | | | 10 |
+| Emergent behavior | | * | 5, 10 | | 8 | | | | | 8, 10 |
+| Consent fatigue | | * | 9 | | | | | | | |
 | Slow and costly | ● | ● | | | | | | | | |
 
 ### 5.1 Semantic interoperability
@@ -252,15 +252,15 @@ Beyond security, the standards of Section 5 make agents more efficient for the p
 
 The comparison holds one task fixed, the family's mortgage application in the test environment of Section 4, and varies the setup. Each setup ran 5 times with Claude Sonnet 5.5 [37].
 
-**Table 2.** One mortgage application in the test environment, by setup (medians of 5 runs). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up.
+**Table 2.** One mortgage application in the test environment, by setup (medians of 5 runs, times in seconds). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up. Every setup asked the family one question; the other interruptions were one-time codes (websites), consents (an API at each organization) or mandate approvals (the setups with a common API). Through websites, language-model calls had an interquartile range of 105 to 115.
 
-| Setup | Language-model calls | Time (language model / person / network and servers) | Interruptions | Cost |
-|---|---|---|---|---|
-| Websites | 107 (interquartile range 105 to 115) | 730 s (389 / 160 / 148) | 7 (6 codes, 1 question) | $1.26 |
-| An API at each organization | 29 | 334 s (196 / 126 / 25) | 5 (4 consents, 1 question) | $0.49 |
-| A common API | 20 | 255 s (117 / 126 / 13) | 5 (4 mandate approvals, 1 question) | $0.33 |
-| Conventional code over a common API | 2 | 152 s (11 / 126 / 11) | 5 (4 mandate approvals, 1 question) | under 1 cent |
-| Conventional code with standing mandates | 2 | 94 s (16 / 60 / 11) | 1 (1 question) | under 1 cent |
+| Setup | Language-model calls | Total time | Language model | Person | Network and servers | Interruptions | Cost |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Websites | 107 | 730 | 389 | 160 | 148 | 7 | $1.26 |
+| An API at each organization | 29 | 334 | 196 | 126 | 25 | 5 | $0.49 |
+| A common API | 20 | 255 | 117 | 126 | 13 | 5 | $0.33 |
+| Conventional code over a common API | 2 | 152 | 11 | 126 | 11 | 5 | <$0.01 |
+| Conventional code with standing mandates | 2 | 94 | 16 | 60 | 11 | 1 | <$0.01 |
 
 From websites to conventional code over a common API, each successive setup reduced language-model calls, from 107 to 2, and cost, from $1.26 to under 1 cent (Table 2). One reason is that data following a standard is interpreted once, by its publisher, not by every language model at every query. The 2 remaining calls phrase a question for the family and draft the reply. Standing mandates then cut interruptions from 5 to 1 and the median run from 152 s to 94 s. The simulated person takes 16.6 s for each code, consent or approval and 60 s for a question, and a persistent agent would not pay the runtime start-up. Search follows the same pattern: comparing 30 lenders took 18 language-model calls through websites, 4 when a language model queried an index, and none with conventional code.
 
