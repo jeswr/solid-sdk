@@ -1,0 +1,19 @@
+// AUTHORED-BY Claude Fable 5.2
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // Regenerating every trace runs all scenarios on one thread and takes many minutes.
+    // It is its own task so that packages depending on this one wait only for `build`
+    // (the compiler); this package's tests still run after it.
+    "traces": {
+      "dependsOn": ["build"],
+      // The traces are committed (about 900 MB), so a cache hit keeps the checked-out
+      // copies instead of storing a second set in the Turbo cache.
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["typecheck", "traces"]
+    }
+  }
+}
