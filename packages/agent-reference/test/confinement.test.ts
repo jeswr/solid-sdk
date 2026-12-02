@@ -15,6 +15,7 @@ import { loadCase } from "../src/engine/load.js";
 import { matrixWorld } from "../src/engine/matrix.js";
 import { patch, runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
+import { alternativeWireId, configurationById } from "../src/profile/configurations.js";
 import type { LayerId } from "../src/suites/registry.js";
 import { OUTBOUND_CHECKS, type TraceEvent, type TraceFile } from "../src/trace/types.js";
 import { CONFINEMENT_PARTS, confinementPart, matrixCells } from "./helpers/confinement-matrix.js";
@@ -34,7 +35,12 @@ it("splits every configuration cell across the confinement parts exactly once", 
   const key = ({ file, configuration }: { file: string; configuration: string }) =>
     `${file}/${configuration}`;
   expect(parts.flat().map(key).sort()).toEqual(matrixCells().map(key).sort());
-  expect(new Set(matrixCells().map(({ file }) => file)).size).toBeGreaterThanOrEqual(3);
+  // The whole matrix must keep at least three executable (not unresolved) cells.
+  const executable = matrixCells().filter(
+    ({ configuration }) =>
+      configurationById(alternativeWireId(configuration))?.status !== "unresolved",
+  );
+  expect(executable.length).toBeGreaterThanOrEqual(3);
 });
 
 it("confines the withdrawn mandate's authenticity configuration", async () => {

@@ -6,5 +6,6 @@ import { confineCells, confinementPart } from "./helpers/confinement-matrix.js";
 it("confines every scenario configuration (brief 31 C1 to C5) and preserves the final outcome, part 1", async () => {
   const cells = confinementPart(0);
   expect(cells.length).toBeGreaterThan(0);
-  expect(await confineCells(cells)).toBeLessThanOrEqual(cells.length);
+  // Each part holds executable cells, so a part that tests none fails (brief 31).
+  expect(await confineCells(cells)).toBeGreaterThan(0);
 }, 1_800_000);
