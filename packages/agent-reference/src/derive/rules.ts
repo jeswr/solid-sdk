@@ -1,3 +1,8 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 /** A closed, deterministic template set. These rules contain data, never executable text. */
 import { z } from "zod";
@@ -179,6 +184,94 @@ function monthIndex(value: string): number {
   return Number(value.slice(0, 4)) * 12 + Number(value.slice(5)) - 1;
 }
 
+function inputRow(row: unknown): Readonly<Record<string, unknown>> {
+  return row && typeof row === "object" && !Array.isArray(row)
+    ? (row as Record<string, unknown>)
+    : {};
+}
+
+const timeOf = (row: unknown) => {
+  const { month, date, asOf } = inputRow(row);
+  return String(month ?? date ?? asOf ?? "");
+};
+
+/** Read the operand selected by an aggregate rule. */
+export function ruleInputValue(input: unknown, field: string): unknown {
+  return inputRow(input)[field];
+}
+
+const periodTime = (value: string, end = false) =>
+  month.safeParse(value).success
+    ? Date.UTC(
+        Number(value.slice(0, 4)),
+        Number(value.slice(5)) - (end ? 0 : 1),
+        end ? 0 : 1,
+        end ? 23 : 0,
+        end ? 59 : 0,
+        end ? 59 : 0,
+        end ? 999 : 0,
+      )
+    : Date.parse(value) + (end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? 86_399_999 : 0);
+
+function inRulePeriod(row: unknown, period: { start: string; end: string }): boolean {
+  const when = periodTime(timeOf(row));
+  return when >= periodTime(period.start) && when <= periodTime(period.end, true);
+}
+
+export function ruleInputRows(statement: Readonly<Record<string, unknown>>): unknown[] {
+  return Array.isArray(statement.monthly) ? statement.monthly : [statement];
+}
+
+export function currentRuleInput(
+  statement: Readonly<Record<string, unknown>>,
+  at: string,
+): boolean {
+  return !statement.validUntil || Date.parse(String(statement.validUntil)) > Date.parse(at);
+}
+
+/** The records a statement supplies to this rule's calculation. */
+export function ruleInputRecords(
+  statement: Readonly<Record<string, unknown>>,
+  rule: DerivationRule,
+) {
+  const p = rule.params;
+  if (!("field" in p)) return [statement];
+  const rows = ruleInputRows(statement);
+  return "months" in p ? rows : rows.filter((row) => inRulePeriod(row, p.period));
+}
+
+/** Whether a dated input supplies any rows to this rule's calculation. */
+export function contributesRuleInput(
+  statement: Readonly<Record<string, unknown>>,
+  rule: DerivationRule,
+): boolean {
+  return ruleInputRecords(statement, rule).length > 0;
+}
+
+/** Add binary64 values in units of the smallest subnormal, then round once. */
+function exactSum(values: number[]): number {
+  const bits = new DataView(new ArrayBuffer(8));
+  const hiddenBit = 1n << 52n;
+  let total = 0n;
+  for (const value of values) {
+    bits.setFloat64(0, value);
+    const binary = bits.getBigUint64(0);
+    const exponent = (binary >> 52n) & 0x7ffn;
+    const fraction = binary & (hiddenBit - 1n);
+    const units = exponent ? (hiddenBit | fraction) << (exponent - 1n) : fraction;
+    total += binary >> 63n ? -units : units;
+  }
+  const magnitude = total < 0n ? -total : total;
+  const shift = BigInt(Math.max(0, magnitude.toString(2).length - 53));
+  let rounded = magnitude >> shift;
+  if (shift > 0n) {
+    const remainder = magnitude - (rounded << shift);
+    const half = 1n << (shift - 1n);
+    if (remainder > half || (remainder === half && (rounded & 1n) !== 0n)) rounded++;
+  }
+  return (total < 0n ? -1 : 1) * Number(rounded) * 2 ** (Number(shift) - 1074);
+}
+
 /** Called only with the runtime's memory. Unadmitted or foreign-task items are never inputs. */
 export function evaluateRule(options: {
   rules: readonly DerivationRule[];
@@ -190,6 +283,7 @@ export function evaluateRule(options: {
   at: string;
   purpose: string;
   assurance?: "recomputed" | "by-source" | "attested";
+  sumContributionsExactly?: boolean;
   recordAt?: string;
   attestedDerivers?: readonly { deriver: string; rule: string; purposes: readonly string[] }[];
   sources?: Readonly<Record<string, string>>;
@@ -197,6 +291,12 @@ export function evaluateRule(options: {
 }): DerivedResult {
   const { rules, memory, task, subject, deriver, at, purpose } = options;
   validateRules(rules);
+  // Dataset answers must depend on the contribution multiset, even when
+  // floating-point rounding would make summation depend on statement order.
+  const sum = (numbers: number[]) =>
+    options.sumContributionsExactly && numbers.every(Number.isFinite)
+      ? exactSum(numbers)
+      : numbers.reduce((total, value) => total + value, 0);
   const seen = new Set<string>();
   const evaluate = (id: string, depth: number): DerivedResult => {
     const r = rules.find((candidate) => candidate.id === id || candidate.output === id);
@@ -225,7 +325,7 @@ export function evaluateRule(options: {
             options.reliance,
             at,
           ).verdict === "pass") &&
-        (!i.statement.validUntil || Date.parse(String(i.statement.validUntil)) > Date.parse(at)),
+        currentRuleInput(i.statement, at),
     );
     const get = (kind: string): JsonObject[] | undefined => {
       const dependency = rules.find((rule) => rule.output === kind || rule.id === kind);
@@ -295,7 +395,7 @@ export function evaluateRule(options: {
             ? p.aggregate === "count"
               ? numbers.length
               : p.aggregate === "sum"
-                ? numbers.reduce((a, b) => a + b, 0)
+                ? sum(numbers)
                 : p.aggregate === "min"
                   ? Math.min(...numbers)
                   : Math.max(...numbers)
@@ -305,41 +405,18 @@ export function evaluateRule(options: {
         value = { lt: a < b, lte: a <= b, eq: a === b, gte: a >= b, gt: a > b }[p.operator];
     } else {
       const statements = get(p.input);
-      const allRows = statements?.flatMap((s) => (Array.isArray(s.monthly) ? s.monthly : [s]));
-      const timeOf = (row: unknown) =>
-        row && typeof row === "object" && !Array.isArray(row)
-          ? String(
-              (row as JsonObject).month ??
-                (row as JsonObject).date ??
-                (row as JsonObject).asOf ??
-                "",
-            )
-          : "";
-      const periodTime = (value: string, end = false) =>
-        month.safeParse(value).success
-          ? Date.UTC(
-              Number(value.slice(0, 4)),
-              Number(value.slice(5)) - (end ? 0 : 1),
-              end ? 0 : 1,
-              end ? 23 : 0,
-              end ? 59 : 0,
-              end ? 59 : 0,
-              end ? 999 : 0,
-            )
-          : Date.parse(value) + (end && /^\d{4}-\d{2}-\d{2}$/.test(value) ? 86_399_999 : 0);
+      const allRows = statements?.flatMap(ruleInputRows);
       const rows =
-        "months" in p || !p.period
+        "months" in p
           ? allRows
-          : allRows?.filter((row) => {
-              const when = periodTime(timeOf(row));
-              return when >= periodTime(p.period.start) && when <= periodTime(p.period.end, true);
-            });
-      const numeric = rows?.map((row) =>
-        row && typeof row === "object" && !Array.isArray(row) ? row[p.field] : undefined,
-      );
+          : statements?.flatMap((statement) => ruleInputRecords(statement, r));
+      const numeric =
+        r.template === "count" ? undefined : rows?.map((row) => ruleInputValue(row, p.field));
       const currency = new Set(statements?.map((s) => s.currency).filter((c) => c !== undefined));
       const dates = rows?.map((row) =>
-        row && typeof row === "object" && !Array.isArray(row) ? String(row.month) : "",
+        row && typeof row === "object" && !Array.isArray(row)
+          ? String((row as Record<string, unknown>).month)
+          : "",
       );
       const ordered = dates?.map(monthIndex).sort((a, b) => a - b);
       const consecutive = ordered?.every(
@@ -367,15 +444,15 @@ export function evaluateRule(options: {
       if (
         complete &&
         currency.size <= 1 &&
-        numeric !== undefined &&
-        (r.template === "count" ||
-          numeric.every((v) => typeof v === "number" && Number.isFinite(v)))
+        (r.template === "count"
+          ? rows !== undefined
+          : numeric?.every((v) => typeof v === "number" && Number.isFinite(v)))
       ) {
         const ns = numeric as number[];
-        if (r.template === "count") value = ns.length;
+        if (r.template === "count") value = rows?.length;
         else if (r.template === "min") value = Math.min(...ns);
         else if (r.template === "max") value = Math.max(...ns);
-        else value = ns.reduce((a, b) => a + b, 0) * ("months" in p ? 12 / p.months : 1);
+        else value = sum(ns) * ("months" in p ? 12 / p.months : 1);
       }
     }
     seen.delete(r.id);

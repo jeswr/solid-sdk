@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
@@ -39,6 +41,8 @@ const factFields = {
   label: field("text", RDFS + "label"),
   claimType: field("text", "claimType"),
   source: field("value", PROV + "wasAttributedTo"),
+  authorities: field("strings", "supportingAuthorities", true),
+  provenanceVersion: field("integer", "provenanceVersion", true),
   digest: field("text", "digest", true),
   compactProofDigest: field("text", "compactProofDigest", true),
   subject: field("value", "subject", true),

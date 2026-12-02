@@ -132,7 +132,8 @@
     "@jeswr/pod-ask",
     "@jeswr/suite-i18n",
     "@jeswr/solid-mail",
-    "@jeswr/solid-photos"
+    "@jeswr/solid-photos",
+    "@jeswr/pod-media-store"
   ],
   "applications": [
     {

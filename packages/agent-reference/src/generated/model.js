@@ -404,6 +404,54 @@ const manifest = {
       ]
     },
     {
+      "name": "SubjectQueryRecord",
+      "typeIris": [
+        "https://w3id.org/jeswr/awp#SubjectQueryRecord"
+      ],
+      "subject": {
+        "convention": "self"
+      },
+      "fields": [
+        {
+          "name": "grant",
+          "predicate": "https://w3id.org/jeswr/awp#queryGrantDigest",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        },
+        {
+          "name": "reason",
+          "predicate": "https://w3id.org/jeswr/awp#reason",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "approvalLevel",
+          "predicate": "https://w3id.org/jeswr/awp#subjectConsentApprovalLevel",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "consent",
+          "predicate": "https://w3id.org/jeswr/awp#subjectConsentDigest",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "minCount": 1,
+          "maxCount": 1,
+          "guards": {
+            "requiredFailClosed": true
+          }
+        }
+      ]
+    },
+    {
       "name": "TrustPin",
       "typeIris": [
         "https://w3id.org/jeswr/awp#TrustPin"

@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Trust framework
 
 Draft 0.5, 13 November 2026. Layer 4 of the paper's seven gaps.
@@ -12,13 +14,14 @@ real lender, a certified identity provider, or the bank it claims to be. A trust
 suite says how an agent finds that out: who it asks, in what order, what an answer looks
 like, and how far an answer reaches.
 
-No agent holds one list of everyone it trusts. A person trusts a handful of people and
-services directly, each for particular things. For everyone else they rely on institutions:
-a business register to say a company exists, a regulator to say it may lend, a certification
-scheme to say an identity provider meets a standard. Those institutions are themselves
-arranged in chains, and the chains have roots, usually national. So a lookup works the way a
-name lookup works in the domain name system: start local, then start at a root and follow
-delegations until someone can answer.
+The trust anchor store holds the principal's own list with pinned keys, the roots the
+principal accepts, and lookup answers until they expire. A person trusts a handful of
+people and services directly, each for particular things. For everyone else they rely on
+institutions: a business register to say a company exists, a regulator to say it may lend,
+a certification scheme to say an identity provider meets a standard. Those institutions are
+themselves arranged in chains, and the chains have roots, usually national. So a lookup works
+the way a name lookup works in the domain name system: start local, then start at a root and
+follow delegations until someone can answer.
 
 An answer is always scoped. "Accepted" on its own means nothing. The answer is "accepted as
 a mortgage lender", "accepted as an authority for balances of its own accounts", "accepted
@@ -55,8 +58,8 @@ to attest face checks at this level".
 
 ## Which checks draw on it
 
-Inbound source and authority. Outbound recipient. The identity layer, for keys carried in
-answers.
+Inbound trust framework and mandate. Outbound recipient. The identity layer uses keys
+carried in answers.
 
 ## Suites
 
@@ -80,10 +83,10 @@ A lookup runs in this order and stops at the first source that answers.
    under TF-5. A register may delegate once more, for instance from a national regulator to
    a sector body; the suite parameter caps the number of hops, and the default is three.
 
-Each reply passes the inbound checks: integrity with the key of the party that sent it, and
-source against the delegation above it. The agent keeps the answer, with its path, until it
-expires. Lookups use the public read configuration: the asker gives no name, and a question
-about an organization carries no personal data.
+Each reply passes the inbound checks. The integrity check verifies it with the sending party's
+key, and the trust framework check evaluates it against the delegation above it. The agent
+keeps the answer and its path until it expires. Lookups use the public read configuration:
+the asker gives no name, and a question about an organization carries no personal data.
 
 Across borders, a root can delegate to another country's root for parties established
 there, or a higher root can link national ones. The suite does not assume such a root

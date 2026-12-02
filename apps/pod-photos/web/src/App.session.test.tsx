@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// (multi-root discovery cases added by Claude Opus 5.5)
 import type { Profile } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
@@ -18,7 +19,7 @@ vi.mock("@jeswr/pod-photos/ui", () => ({
     return <div data-testid="photo-gallery">{props.rootUrl}</div>;
   },
 }));
-vi.mock("./photos-root", () => ({ resolvePhotosRoot: seams.discover }));
+vi.mock("./photos-root", () => ({ resolvePhotosRoots: seams.discover }));
 vi.mock("@jeswr/solid-elements/react", () => ({
   Loading: ({ label }: { label: string }) => <span role="status">{label}</span>,
 }));
@@ -57,7 +58,9 @@ beforeEach(() => {
   seams.gallery.mockReset();
   seams.discover
     .mockReset()
-    .mockResolvedValue({ rootUrl: `${POD_ROOT}photos/`, isFallback: false });
+    .mockResolvedValue([
+      { rootUrl: `${POD_ROOT}photos/`, isFallback: false, aggregateShards: false },
+    ]);
 });
 afterEach(() => {
   cleanup();
@@ -163,7 +166,7 @@ it("keeps Photos' storage and Type Index fallback notices", async () => {
   const fake = fakePodAuth();
   fake.auth.restore.mockResolvedValue(identity);
   const rootUrl = "https://alice.example/photos/";
-  seams.discover.mockResolvedValue({ rootUrl, isFallback: true });
+  seams.discover.mockResolvedValue([{ rootUrl, isFallback: true, aggregateShards: false }]);
   mount(fake, []);
   await screen.findByTestId("photo-gallery");
   const notes = screen.getAllByRole("note");
@@ -177,7 +180,7 @@ it("keeps Photos' storage and Type Index fallback notices", async () => {
 });
 
 it("discards pending Photos discovery when the shared session logs out", async () => {
-  const pending = deferred<PhotosRoot>();
+  const pending = deferred<PhotosRoot[]>();
   seams.discover.mockReturnValue(pending.promise);
   const fake = fakePodAuth();
   fake.auth.restore.mockResolvedValue(identity);
@@ -185,7 +188,11 @@ it("discards pending Photos discovery when the shared session logs out", async (
   await screen.findByText("Finding your photos…");
   await act(async () => emit("logout", null));
   await screen.findByRole("heading", { name: "Sign in" });
-  await act(async () => pending.resolve({ rootUrl: `${POD_ROOT}private/`, isFallback: false }));
+  await act(async () =>
+    pending.resolve([
+      { rootUrl: `${POD_ROOT}private/`, isFallback: false, aggregateShards: false },
+    ]),
+  );
   expect(screen.queryByTestId("photo-gallery")).toBeNull();
   expect(seams.gallery).not.toHaveBeenCalled();
 });
@@ -199,6 +206,24 @@ it("still opens the gallery fallback if Photos discovery rejects", async () => {
     expect(screen.getByTestId("photo-gallery")).toHaveTextContent(`${POD_ROOT}photos/`),
   );
   expect(screen.getByRole("note")).toHaveTextContent(
-    "No schema:Photograph container is registered",
+    "No schema:Photograph or schema:ImageObject container is registered",
   );
+});
+
+it("shows one gallery per discovered root, aggregating media-store shards only where flagged", async () => {
+  const photos = `${POD_ROOT}photos/`;
+  const library = `${POD_ROOT}media/`;
+  seams.discover.mockResolvedValue([
+    { rootUrl: photos, isFallback: false, aggregateShards: false },
+    { rootUrl: library, isFallback: false, aggregateShards: true },
+  ]);
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  mount(fake);
+  await waitFor(() => expect(screen.getAllByTestId("photo-gallery")).toHaveLength(2));
+  const calls = seams.gallery.mock.calls.map(([props]) => props as PhotoGalleryProps);
+  const last = new Map(calls.map((props) => [props.rootUrl, props]));
+  expect(last.get(photos)).toMatchObject({ aggregateShards: false, fetch: fake.auth.fetch });
+  expect(last.get(library)).toMatchObject({ aggregateShards: true, fetch: fake.auth.fetch });
+  expect(last.get(library)?.title).toBe(library);
 });

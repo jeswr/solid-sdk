@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -5,7 +6,7 @@
 import { z } from "zod";
 import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
-import type { GateMemory } from "./common.js";
+import type { AdmittedFact, GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
 export const paymentSchema = z.strictObject({
   payee: z.string(),
@@ -45,6 +46,7 @@ export function paymentBinding(
   at: string,
   actor: string,
   recipientAllowed?: (task: string) => boolean,
+  relyOnBinding?: (fact: AdmittedFact) => string | undefined,
 ): string | undefined {
   const payment = paymentSchema.safeParse(intent.parameters);
   if (!payment.success) return "structured-form-required";
@@ -83,6 +85,10 @@ export function paymentBinding(
     (p.account !== undefined && bindings[0]?.statement?.account !== p.account)
   )
     return "not-authorised";
+  for (const binding of bindings) {
+    const refusal = relyOnBinding?.(binding);
+    if (refusal) return refusal;
+  }
   return undefined;
 }
 export function periodKey(rule: string, currency: string, at: string): string {

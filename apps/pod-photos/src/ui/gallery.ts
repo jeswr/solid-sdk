@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// (newest-first bounded shard walk + truncation flag by Claude Opus 5.5)
 //
 // The photo-gallery READ facade — the single place the gallery view enters the
 // data layer. It composes the EXISTING data-layer primitives (`listContainer`
@@ -24,7 +25,7 @@
 import { RdfFetchError } from '@jeswr/fetch-rdf';
 import { ContainerDataset } from '@solid/object';
 import { DataFactory } from 'n3';
-import { type Photo, parsePhoto } from '../photos/photograph.js';
+import { type Photo, parsePhoto, thumbnailDocuments } from '../photos/photograph.js';
 import { freshRdf } from '../pod/rdf.js';
 
 /** A sub-folder to navigate into (an LDP sub-container of the current view). */
@@ -53,10 +54,48 @@ export interface GalleryListing {
   folders: FolderEntry[];
   /** Photos in this container, sorted by name — the thumbnail grid. */
   photos: PhotoEntry[];
+  /**
+   * True when an {@link ListGalleryOptions.aggregateShards} walk stopped at one of
+   * its bounds, so older photos in the library are not in {@link photos}.
+   */
+  truncated: boolean;
+}
+
+/**
+ * Bounds for {@link ListGalleryOptions.aggregateShards}: `@jeswr/pod-media-store` writes
+ * `<library>/<yyyy>/<mm>/<document>`, so a library root holds year containers that hold
+ * month containers. Two levels, a bounded number of containers and of documents read.
+ */
+export const SHARD_MAX_DEPTH = 2;
+export const SHARD_MAX_CONTAINERS = 120;
+/** At most this many photos are shown (binaries and thumbnail documents do not count). */
+export const SHARD_MAX_DOCUMENTS = 1000;
+/** At most this many documents are read, whatever they turn out to be. */
+export const SHARD_MAX_READS = 3 * SHARD_MAX_DOCUMENTS;
+const SHARD_NAME = [/\/\d{4}\/$/, /\/\d{2}\/$/] as const;
+
+/** Listed media types that are never an RDF photo document (binaries). */
+const BINARY_MEDIA_TYPE = /^(?:image|video|audio|model|font)\/|^application\/octet-stream$/;
+/** `@solid/object` 0.6 returns the whole IANA type IRI as `mimeType`; take the type from it. */
+const IANA_MEDIA_TYPE_IRI = /^http:\/\/www\.w3\.org\/ns\/iana\/media-types\/(.+)#Resource$/;
+
+/** The media type a container listing advertises for a member, lower-cased, if any. */
+function listedMediaType(advertised: string | undefined): string | undefined {
+  if (advertised === undefined) return undefined;
+  return (IANA_MEDIA_TYPE_IRI.exec(advertised)?.[1] ?? advertised).toLowerCase();
 }
 
 /** Options for {@link listGallery}. */
 export interface ListGalleryOptions {
+  /**
+   * List a media-store library root: follow `ldp:contains` from the listing into
+   * `<yyyy>/` then `<yyyy>/<mm>/` containers (no URL is constructed) and show their
+   * photos in one grid, newest month first. Those shard containers are not shown as
+   * folders. The walk is bounded ({@link SHARD_MAX_CONTAINERS},
+   * {@link SHARD_MAX_DOCUMENTS}, {@link SHARD_MAX_READS}); when a bound cuts it short
+   * the listing says so in {@link GalleryListing.truncated}.
+   */
+  aggregateShards?: boolean;
   /** Authenticated transport for pod reads; defaults to unauthenticated global fetch. */
   fetch?: typeof fetch;
   /**
@@ -89,6 +128,47 @@ export class GalleryAccessError extends Error {
     this.status = status;
     this.cause = cause;
     this.url = url;
+  }
+}
+
+interface Members {
+  folders: FolderEntry[];
+  documents: string[];
+}
+
+/** Split a container listing into sub-containers and documents (containment only). */
+function readMembers(dataset: import('@rdfjs/types').DatasetCore, url: string): Members {
+  const container = new ContainerDataset(dataset, DataFactory).container;
+  const members: Members = { folders: [], documents: [] };
+  for (const child of container?.contains ?? []) {
+    if (child.id === url) continue; // the container's self-description
+    if (!child.id.startsWith(url)) continue; // never leave the container we listed
+    if (child.isContainer) {
+      members.folders.push({ url: child.id, name: child.name });
+      continue;
+    }
+    // The listing may advertise a member's media type (e.g. CSS's
+    // `iana/media-types/image/png#Resource`); a binary is never a photo document.
+    const mediaType = listedMediaType(child.mimeType);
+    if (mediaType !== undefined && BINARY_MEDIA_TYPE.test(mediaType)) continue;
+    members.documents.push(child.id);
+  }
+  return members;
+}
+
+/** One shard container's listing; an unreadable shard is skipped, a cancel is not. */
+async function readShard(
+  shardUrl: string,
+  authedFetch: typeof fetch | undefined,
+  signal: AbortSignal | undefined,
+): Promise<Members | undefined> {
+  try {
+    const { dataset } = await freshRdf(shardUrl, authedFetch);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return readMembers(dataset, shardUrl);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    return undefined;
   }
 }
 
@@ -136,24 +216,57 @@ export async function listGallery(
     throw error;
   }
 
-  const container = new ContainerDataset(containerDataset, DataFactory).container;
+  const root = readMembers(containerDataset, url);
   const folders: FolderEntry[] = [];
   const photoUrls: string[] = [];
-  for (const child of container?.contains ?? []) {
-    if (child.id === url) continue; // the container's self-description
-    if (child.isContainer) {
-      folders.push({ url: child.id, name: child.name });
-    } else {
-      photoUrls.push(child.id);
+  let truncated = false;
+  // Containers still to read, with their depth below the root. Shards are queued
+  // newest first (`<yyyy>/` and `<mm>/` names sort as numbers), so the bounds below
+  // cut off the OLDEST photos rather than whichever the server listed last.
+  const pending: { depth: number; members: Members }[] = [{ depth: 0, members: root }];
+  let visited = 0;
+  for (const next of pending) {
+    photoUrls.push(...next.members.documents);
+    const shards: FolderEntry[] = [];
+    for (const folder of next.members.folders) {
+      const isShard =
+        options.aggregateShards === true &&
+        next.depth < SHARD_MAX_DEPTH &&
+        SHARD_NAME[next.depth]?.test(folder.url) === true;
+      if (isShard) shards.push(folder);
+      else if (next.depth === 0) folders.push(folder);
+    }
+    shards.sort((a, b) => (a.url < b.url ? 1 : a.url > b.url ? -1 : 0));
+    for (const shard of shards) {
+      if (visited >= SHARD_MAX_CONTAINERS) {
+        truncated = true;
+        break;
+      }
+      visited++;
+      const members = await readShard(shard.url, authedFetch, signal);
+      if (members) pending.push({ depth: next.depth + 1, members });
     }
   }
 
   // Read each photo document for its contentUrl/name/keywords. A per-item
   // failure (vanished, forbidden, not-a-photo, unparseable) is skipped so a
   // single bad resource never blanks the whole gallery — the same resilience
-  // the data layer's PodStore.list() applies.
+  // the data layer's PodStore.list() applies. An aggregated walk stops once it
+  // has SHARD_MAX_DOCUMENTS photos to show, or after SHARD_MAX_READS reads.
   const photos: PhotoEntry[] = [];
+  const parsed = new Set<string>();
+  const thumbnails = new Set<string>();
+  let shownCount = 0;
+  let reads = 0;
   for (const photoUrl of photoUrls) {
+    if (
+      options.aggregateShards === true &&
+      (shownCount >= SHARD_MAX_DOCUMENTS || reads >= SHARD_MAX_READS)
+    ) {
+      truncated = true;
+      break;
+    }
+    reads++;
     try {
       const { dataset, etag } = await freshRdf(photoUrl, authedFetch);
       // Abort cooperatively between reads (freshRdf doesn't take a signal; this
@@ -161,9 +274,17 @@ export async function listGallery(
       if (signal?.aborted) {
         throw new DOMException('Aborted', 'AbortError');
       }
+      for (const thumb of thumbnailDocuments(photoUrl, dataset)) {
+        if (thumbnails.has(thumb)) continue;
+        thumbnails.add(thumb);
+        // A thumbnail document read earlier was counted as a photo; uncount it.
+        if (parsed.has(thumb)) shownCount--;
+      }
       const photo = parsePhoto(photoUrl, dataset);
       if (photo !== undefined) {
         photos.push({ url: photoUrl, etag, photo });
+        parsed.add(photoUrl);
+        if (!thumbnails.has(photoUrl)) shownCount++;
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -172,8 +293,10 @@ export async function listGallery(
       // otherwise skip this one photo and keep loading the rest
     }
   }
+  // A thumbnail kept in its own document is the same asset as the image naming it.
+  const shown = photos.filter((entry) => !thumbnails.has(entry.url));
 
   folders.sort(byName);
-  photos.sort((a, b) => byName({ name: a.photo.name }, { name: b.photo.name }));
-  return { url, folders, photos };
+  shown.sort((a, b) => byName({ name: a.photo.name }, { name: b.photo.name }));
+  return { url, folders, photos: shown, truncated };
 }

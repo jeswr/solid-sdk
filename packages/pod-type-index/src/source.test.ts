@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import type { Features } from "@jeswr/storage-capabilities";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -367,5 +368,128 @@ describe("registration source (LWS)", () => {
       { location: `${LwsRoot}a`, source: "lws-search" },
       { location: `${LwsRoot}b`, source: "lws-search" },
     ]);
+  });
+});
+
+describe("sources combined with signal", () => {
+  async function aborted(promise: Promise<unknown>, reason: unknown) {
+    const error = await promise.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(error).toBeInstanceOf(StorageError);
+    expect((error as StorageError).code).toBe("network");
+    expect((error as StorageError).retryable).toBe(false);
+    expect((error as StorageError).cause).toBe(reason);
+  }
+
+  it("a live signal is accepted beside sources and reaches only the selected reads", async () => {
+    const { storage, index } = await setup(reg("p", PRIVATE_DIR), reg("pub", HOSTILE_DIR));
+    const read = vi.spyOn(storage, "readRdf");
+    const { signal } = new AbortController();
+    expect(await index.findRegistrations(CLASS, { sources: ["private"], signal })).toEqual([
+      { location: PRIVATE_DIR, source: "private" },
+    ]);
+    expect(requested(read)).toEqual([CARD, PREFS, PRIVATE]);
+    // Every read carries a signal derived from the caller's (combined with the 30 s ceiling).
+    for (const [, opts] of read.mock.calls) expect(opts?.signal).toBeInstanceOf(AbortSignal);
+    read.mockClear();
+    expect(await index.find(CLASS, { sources: ["public"], signal })).toEqual([HOSTILE_DIR]);
+    expect(
+      await index.findAllRegistrations([CLASS], { sources: ["public"], signal: undefined }),
+    ).toEqual(new Map([[CLASS, [{ location: HOSTILE_DIR, source: "public" }]]]));
+    expect(await index.findAll([CLASS], { signal })).toEqual(
+      new Map([[CLASS, [PRIVATE_DIR, HOSTILE_DIR]]]),
+    );
+    expect(requested(read)).toEqual([CARD, PUBLIC, CARD, PUBLIC, CARD, PREFS, PRIVATE, PUBLIC]);
+  });
+
+  it("an aborted signal rejects every find method before I/O, whatever the sources", async () => {
+    const { storage, index } = await setup(reg("p", PRIVATE_DIR), reg("pub", HOSTILE_DIR));
+    const read = vi.spyOn(storage, "readRdf");
+    const reason = new Error("stop");
+    const signal = AbortSignal.abort(reason);
+    for (const sources of [["private"], ["public"], []] as const) {
+      await aborted(index.find(CLASS, { sources, signal }), reason);
+      await aborted(index.findAll([CLASS], { sources, signal }), reason);
+      await aborted(index.findRegistrations(CLASS, { sources, signal }), reason);
+      await aborted(index.findAllRegistrations([CLASS], { sources, signal }), reason);
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("findRegistrations stops between source documents once the caller aborts", async () => {
+    const { storage, index } = await setup(reg("p", PRIVATE_DIR), reg("pub", HOSTILE_DIR));
+    const controller = new AbortController();
+    const reason = new Error("between documents");
+    const original = storage.readRdf.bind(storage);
+    const read = vi.spyOn(storage, "readRdf").mockImplementation(async (url, opts) => {
+      const result = await original(url, opts);
+      // Abort right after the private index is read, before the public one is requested.
+      if (url === PRIVATE) controller.abort(reason);
+      return result;
+    });
+    await aborted(
+      index.findRegistrations(CLASS, { sources: ["private", "public"], signal: controller.signal }),
+      reason,
+    );
+    expect(requested(read)).not.toContain(PUBLIC);
+  });
+
+  it.each([
+    ["a string", "stop"],
+    ["null", null],
+    ["a signal-like object", { aborted: false }],
+  ])("rejects a signal that is %s before any I/O", async (_name, signal) => {
+    const { storage, index } = await setup(reg("p", PRIVATE_DIR), "");
+    const read = vi.spyOn(storage, "readRdf");
+    const options = { sources: ["private"], signal } as never;
+    await expect(index.find(CLASS, options)).rejects.toThrow("Invalid type index signal");
+    await expect(index.findAllRegistrations([CLASS], options)).rejects.toThrow(TypeError);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("LWS: excluded search sends nothing with a live signal; an aborted one rejects first", async () => {
+    const storage = createMemoryStorage({ protocol: "lws", root: "https://lws.example/a/" });
+    const features: Features = {
+      ...storage.features,
+      typeIndex: {
+        state: "available",
+        evidence: "fixture",
+        detail: {
+          mode: "server",
+          searchEndpoint: "https://lws.example/a/search",
+          indexEndpoint: "https://lws.example/a/types",
+        },
+      },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            type: "ContainerPage",
+            items: [{ id: "https://lws.example/a/x", type: CLASS }],
+          }),
+          { headers: { "content-type": "application/lws+json" } },
+        ),
+    );
+    const index = createTypeIndex({ storage, features, profile: "https://id.example/#me", fetch });
+    const { signal } = new AbortController();
+    expect(await index.findRegistrations(CLASS, { sources: ["private"], signal })).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await index.findRegistrations(CLASS, { sources: ["lws-search"], signal })).toEqual([
+      { location: "https://lws.example/a/x", source: "lws-search" },
+    ]);
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    fetch.mockClear();
+    const reason = new Error("stop");
+    await aborted(
+      index.findAllRegistrations([CLASS], {
+        sources: ["lws-search"],
+        signal: AbortSignal.abort(reason),
+      }),
+      reason,
+    );
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

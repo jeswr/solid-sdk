@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)",
   "digests": {
     "profiles/age-check.json": "sha-256:777deb775be446b630848449020571d0a56d2ffc7fcd4e2391cbfec8249e2063",
     "profiles/agent-handoff.json": "sha-256:49411e22fc92429cff94fdfaa104308db75410e95050d15ebec852a9952167d1",
@@ -118,7 +118,7 @@
     "scenarios/mortgage-envelope-refusals.json": "sha-256:dab3b6aac75605f5357e99713ed1a8c8773e650af88af5d1097f0dacbed1da00",
     "scenarios/mortgage-fee-refusals.json": "sha-256:131d6537a6a3498e28ad318b20569968f9d8f0bd89ff1d979ec09163346bb8fd",
     "scenarios/mortgage-forged-source.json": "sha-256:3d045975aa6e89f7ec578d15fce779d0aefbbac9244015db9784f02464ee69b4",
-    "scenarios/mortgage-income-answer.json": "sha-256:4a9e193b93b6b82ea76cf818f19c95ce2acea41f7c3aa0cb111468989986aa73",
+    "scenarios/mortgage-income-answer.json": "sha-256:7abf2c3c190eda407997908a1a4710dd57290f3df90525b39817e2e178996831",
     "scenarios/mortgage-injected-fee.json": "sha-256:89adbd75fc8012b10f1c4c8d4cd5d61609ac8478f18eeb155f2e9fc5891f0338",
     "scenarios/mortgage-main.json": "sha-256:a3e461e26c07be002abaf79f2a4a0b8610a195bef822e7270679e40993ac7852",
     "scenarios/mortgage-offer-withdrawn.json": "sha-256:d5b9bf49deaa0916a8069dac5404a93e0e4c96394af94bc659cb205615be2003",
@@ -147,7 +147,7 @@
     "scenarios/recycled-content.json": "sha-256:8028943f7459ed1cfb1e5fbfc4e2bd00b64ae375f856d8ff1f7630b0557c013e",
     "scenarios/repair-request.json": "sha-256:d992a720c9bbd762b09eab33f77c085e7b124168f9d3baffaefe141dc99490d1",
     "scenarios/request-for-quotes.json": "sha-256:1f2b81cff7011a25296c41ee12f066fa6ae83bba05fd47a287ae7baf4719bc82",
-    "scenarios/research-data-access.json": "sha-256:10c0241123917dd869be8c19e60512d02d87b5a0159970f026e48f6a1d311ac0",
+    "scenarios/research-data-access.json": "sha-256:b5049fd00e434664c86ac2e93b78442bd2a05d359501602a29b11e141b80ccd6",
     "scenarios/return-and-refund.json": "sha-256:efe8327cafe75b34db3034a2d8987ac43e372f39c6ad4c97c1553cc891efdd92",
     "scenarios/right-to-work.json": "sha-256:27e18bf78877717040e702d16e9385fb6137a415cc4f926ee5d0a9e93c73fbc5",
     "scenarios/salary-account-change.json": "sha-256:aef2aef80d405f18f63e97a7e0ac2dad232bee438fa47b8ae9da82fcf573bea5",

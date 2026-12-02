@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// (multi-root discovery ported onto app-session/app-shell by Claude Opus 5.5)
 //
 // App — the router-free host over the LOCAL @jeswr/pod-photos <PhotoGallery>.
 // Both Type Index discovery and the gallery receive pod-auth's fetch explicitly;
@@ -8,9 +9,10 @@
 // The gallery's `rootUrl` is the PHOTOS container. The host derives the pod root
 // from the session (deriveSession — storages[0], else WebID origin) and then
 // resolves the photos container under it via the library's read-only Type-Index
-// discovery (resolvePhotosRoot — schema:Photograph instanceContainer, else
-// ${podRoot}photos/). Discovery is async, so we show a brief "finding your
-// photos…" state and surface a banner when either fallback is used.
+// discovery (resolvePhotosRoots — every schema:Photograph and schema:ImageObject
+// instanceContainer, else ${podRoot}photos/), rendering one gallery per root.
+// Discovery is async, so we show a brief "finding your photos…" state and surface
+// a banner when the fallback is used.
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { PhotoGallery } from "@jeswr/pod-photos/ui";
@@ -25,17 +27,17 @@ import { PhotoGallery } from "@jeswr/pod-photos/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
-import { type PhotosRoot, resolvePhotosRoot } from "./photos-root";
+import { type PhotosRoot, resolvePhotosRoots } from "./photos-root";
 
 export function App() {
   const { session, fetch, logout } = useSession();
   // Resolve the photos container under the derived pod root once a session exists. A
   // logout/identity change resets it to null so a stale discovery can't render; the
   // fallback is the conventional container, never stranding the gallery on an error.
-  const photosRoot: PhotosRoot | null = useSessionResource(
+  const photosRoots: PhotosRoot[] | null = useSessionResource(
     session,
-    (s) => resolvePhotosRoot({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch }),
-    (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true }),
+    (s) => resolvePhotosRoots({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch }),
+    (s) => [{ rootUrl: `${s.podRoot}photos/`, isFallback: true, aggregateShards: false }],
     [fetch],
   );
 
@@ -53,19 +55,23 @@ export function App() {
           onSignOut={logout}
           storageNote={{ product: "Photos", kind: "photos" }}
         >
+          {/* One gallery per discovered container, so every registered library is shown. */}
           <AppMain
-            value={photosRoot}
+            value={photosRoots}
             loading={<Loading label="Finding your photos…" />}
-            notice={<FallbackNote photosRoot={photosRoot} />}
+            notice={<FallbackNote photosRoots={photosRoots} />}
           >
-            {(photosRoot) => (
-              <PhotoGallery
-                key={JSON.stringify([session.webId, photosRoot.rootUrl])}
-                rootUrl={photosRoot.rootUrl}
-                fetch={fetch}
-                title="Your photos"
-              />
-            )}
+            {(roots) =>
+              roots.map((root) => (
+                <PhotoGallery
+                  key={JSON.stringify([session.webId, root.rootUrl])}
+                  rootUrl={root.rootUrl}
+                  fetch={fetch}
+                  aggregateShards={root.aggregateShards}
+                  title={roots.length > 1 ? root.rootUrl : "Your photos"}
+                />
+              ))
+            }
           </AppMain>
         </AppFrame>
       )}
@@ -73,11 +79,12 @@ export function App() {
   );
 }
 
-function FallbackNote({ photosRoot }: { photosRoot: PhotosRoot | null }) {
-  return photosRoot?.isFallback ? (
+function FallbackNote({ photosRoots }: { photosRoots: PhotosRoot[] | null }) {
+  const fallback = photosRoots?.find((root) => root.isFallback);
+  return fallback ? (
     <p className="app-note" role="note">
-      No <code>schema:Photograph</code> container is registered in your Type Index; browsing the
-      conventional <code>{photosRoot.rootUrl}</code> container.
+      No <code>schema:Photograph</code> or <code>schema:ImageObject</code> container is registered
+      in your Type Index; browsing the conventional <code>{fallback.rootUrl}</code> container.
     </p>
   ) : null;
 }
