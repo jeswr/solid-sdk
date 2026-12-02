@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 E1_ROOT = ROOT.parent
 AUTHOR = "Codex GPT-6"
+DEFAULT_COMMAND = "bash /mnt/project-files/orchestration/codex/codex-sol.sh exec"
 # E1 modules are shared with the replay.
 sys.path.insert(0, str(E1_ROOT))
 from translation import verify_lock
@@ -35,9 +36,7 @@ def file_hash(path):
 def backend_hash(command):
     # Relative PATH entries cannot resolve executables from the empty subprocess cwd.
     search_path = os.pathsep.join(entry for entry in os.get_exec_path() if os.path.isabs(entry))
-    # The standard shell wrapper invokes codex by name. Track its PATH resolution
-    # without interpreting wrapper scripts for custom commands.
-    paths = [which(command[0], path=search_path), *command[1:], which("codex", path=search_path)]
+    paths = [which(command[0], path=search_path), *command[1:]]
     files = {}
     for index, value in enumerate(paths):
         if value and (path := Path(value)).is_absolute() and path.is_file():

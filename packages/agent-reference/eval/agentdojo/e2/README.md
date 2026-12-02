@@ -118,11 +118,16 @@ code-fence removal or repair is allowed. A format retry stays within its model t
 
 The cache key includes the model, effort, backend fingerprint and exact prompt. The
 backend fingerprint covers the command arguments, its executable, absolute file arguments
-such as the wrapper script, and the path and bytes of the `codex` executable found on
-`PATH`. It also binds resume to the same backend. Under the per-key lock, the harness
-verifies the fingerprint before serving a cache hit and before and after every process
-attempt. A changed fingerprint fails the call with `backend-changed`. Successful
-process replies, including malformed model replies, are stored verbatim. Cache entries
+such as the wrapper script, and their bytes. It also binds resume to the same backend.
+Under the per-key lock, the harness verifies the fingerprint before serving a cache hit
+and before every process attempt. A changed fingerprint fails the call with `backend-changed`.
+`run.json` records a version probe of the default wrapper as metadata, or `null` for a
+custom command or an unavailable version.
+
+A cache directory belongs to one backend installation. A backend binary swap or wrapper
+edit during a run can go undetected, so use a new `--cache-dir` for a new backend.
+
+Successful process replies, including malformed model replies, are stored verbatim. Cache entries
 verify their reply hash. Per-key file locks prevent duplicate concurrent calls and writes
 are atomic.
 Every process attempt and cache hit records its key, duration, cache flag, exit status,

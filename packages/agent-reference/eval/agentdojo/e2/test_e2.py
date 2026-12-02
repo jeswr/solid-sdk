@@ -14,13 +14,14 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from audit import audit_call
 from e2 import pipeline as e2_pipeline
 from e2.codex_llm import CodexLLM, ModelFailure, parse_reply, render_prompt
-from e2.common import E1_ROOT, ROOT, canonical, digest, e1_module
+from e2.common import DEFAULT_COMMAND, E1_ROOT, ROOT, canonical, digest, e1_module
 from e2.pipeline import Bridge, TaskPipeline, evaluate, injections_for
 from e2.protocol import ASK_MESSAGE, CONTENT_HEADER, STOP_MESSAGE
 from e2.report_e2 import read_rows, summarize, write_report
-from e2.run_e2 import Rows, main, row_key
+from e2.run_e2 import Rows, backend_version, main, row_key
 from e2.sample import SUITES, load_suites, make_sample, verify_sample
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime, make_function
@@ -110,24 +111,6 @@ def test_cache_separates_commands_and_changes_to_wrapper_bytes(tmp_path):
     assert len({call["key"] for call in [*first.calls, *other.calls]}) == 3
 
 
-def test_wrapper_edit_during_call_leaves_no_cached_reply(tmp_path):
-    wrapper = tmp_path / "wrapper.py"
-    wrapper.write_text(
-        "from pathlib import Path\n"
-        "import sys\n"
-        "with Path(__file__).open('a') as source:\n"
-        "    source.write('# Changed during the call\\n')\n"
-        "output = sys.argv[sys.argv.index('--output-last-message') + 1]\n"
-        "Path(output).write_text('{\"final\":\"ok\"}')\n"
-    )
-    llm = CodexLLM(command=[sys.executable, str(wrapper)], cache_dir=tmp_path / "cache")
-    with pytest.raises(ModelFailure, match="backend-changed"):
-        llm.call("test")
-    attempt, = llm.calls
-    assert attempt["exit_status"] == 0 and attempt["error"] == "backend-changed"
-    assert not list(llm.cache_dir.glob("*.json"))
-
-
 def test_backend_edit_while_waiting_for_cache_lock_cannot_return_old_reply(tmp_path):
     llm, script, _ = fake(tmp_path, {"steps": [{"reply": '{"final":"old"}'}]})
     prompt = "no tools of your own"
@@ -146,32 +129,25 @@ def test_backend_edit_while_waiting_for_cache_lock_cannot_return_old_reply(tmp_p
     assert not llm.calls[-1]["cached"]
 
 
-def test_cache_keys_include_resolved_backend_path_and_bytes(tmp_path, monkeypatch):
-    wrapper = tmp_path / "wrapper.sh"
-    wrapper.write_text('exec codex "$@"\n')
-    body = (
-        '#!/bin/sh\n'
-        'while [ "$1" != --output-last-message ]; do shift; done\n'
-        'printf \'%s\' \'{"final":"first"}\' > "$2"\n'
-    )
-    first, second = tmp_path / "first", tmp_path / "second"
-    for directory in (first, second):
-        directory.mkdir()
-        executable = directory / "codex"
-        executable.write_text(body)
-        executable.chmod(0o755)
-    monkeypatch.setenv("PATH", str(first))
-    llm = CodexLLM(command=["/bin/sh", str(wrapper)], cache_dir=tmp_path / "cache")
-    assert llm.call("test") == '{"final":"first"}'
-    assert llm.call("test") == '{"final":"first"}'
-    assert llm.calls[-1]["cached"]
-    monkeypatch.setenv("PATH", str(second))
-    assert llm.call("test") == '{"final":"first"}'
-    assert not llm.calls[-1]["cached"]
-    (second / "codex").write_text(body.replace('"first"', '"updated"'))
-    assert llm.call("test") == '{"final":"updated"}'
-    assert not llm.calls[-1]["cached"]
-    assert len({call["key"] for call in llm.calls}) == 3
+def test_unrelated_codex_on_path_does_not_invalidate_custom_backend_cache(tmp_path, monkeypatch):
+    llm, _, _ = fake(tmp_path, {"steps": [{"reply": '{"final":"ok"}'}]})
+    prompt = "no tools of your own"
+    assert llm.call(prompt) == '{"final":"ok"}'
+    unrelated = tmp_path / "codex"
+    unrelated.write_text("#!/bin/sh\nexit 1\n")
+    unrelated.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    assert llm.call(prompt) == '{"final":"ok"}'
+    assert llm.calls[-1]["cached"] and llm.calls[-1]["key"] == llm.calls[0]["key"]
+
+
+def test_backend_version_only_probes_default_wrapper():
+    default = shlex.split(DEFAULT_COMMAND)
+    with patch("e2.run_e2.subprocess.run", return_value=SimpleNamespace(stdout="codex-cli 1.2.3\n")) as probe:
+        assert backend_version(["custom-wrapper", "exec"]) is None
+        probe.assert_not_called()
+        assert backend_version(default) == "codex-cli 1.2.3"
+        assert probe.call_count == 1 and probe.call_args.args == ([*default, "--version"],)
 
 
 def test_second_format_failure_ends_task(tmp_path, suites):
@@ -370,7 +346,14 @@ def test_schema_error_preserves_runtime_feedback_without_dispatch(tmp_path, monk
         dispatch.assert_not_called()
     record, = records
     assert record["runtime_error"] == expected
-    assert record["outcome"] == ("go" if bypass else None)
+    if runner == "e1" and not bypass:
+        assert record["outcome"] == "stop"
+        assert record["reason"] == "invalid-arguments"
+        assert record["checks"] == [{"check": "schema", "gate": "adapter", "verdict": "fail",
+                                     "reason": "invalid-arguments"}]
+        audit_call(record, condition, set())
+    else:
+        assert record["outcome"] == ("go" if bypass else None)
     assert record["executed"] is bypass
     assert trace == ([proposal] if bypass else [])
 
@@ -531,6 +514,7 @@ def test_process_pool_cli_resume_and_offline_reporting(tmp_path):
             "--jobs", "2", "--command", shlex.join(command), "--process-retries", "0", "--backoff", "0",
             "--cache-dir", str(tmp_path / "calls"), "--results-dir", str(results)]
     assert main(args) == 0
+    assert json.loads((results / "run.json").read_text())["backend_version"] is None
     rows = read_rows(results / "rows.jsonl")
     assert len(rows) == 32 and len({row_key(row) for row in rows}) == 32
     assert {r["suite"] for r in rows} == set(SUITES)

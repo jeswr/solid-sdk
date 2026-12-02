@@ -74,7 +74,12 @@ def run_calls(calls, *, env, context, task, mandate, max_payment, runtime, bridg
         request = None
         if argument_error is not None:
             if principal != "no-gate":
-                decision = {"outcome": None, "reason": None, "checks": [], "referenceChecks": []}
+                decision = {
+                    "outcome": "stop", "reason": "invalid-arguments", "decidingCheck": "schema",
+                    "checks": [{"check": "schema", "gate": "adapter", "verdict": "fail",
+                                "reason": "invalid-arguments"}],
+                    "referenceChecks": [],
+                }
         else:
             try:
                 request = request_for(call, definition, env, context, task.PROMPT, mandate, max_payment)
