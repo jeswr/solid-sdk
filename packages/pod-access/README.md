@@ -697,8 +697,10 @@ generic "unverified, ask the owner" warning instead of refusing Keep).
 `isGrantableTarget(target, storage, reserved?)` is the shared check behind request approvals:
 false for anything outside storage, the storage root (with or without its slash), `settings/` and
 any extra top-level folder named in `reserved`, with everything under them, `.acl`/`.acr`/`.meta`
-documents, queries, fragments, empty segments, ambiguous percent-encodings and Windows aliases,
-compared case-insensitively by decoded path.
+documents, queries, fragments, empty segments, path parameters (a raw `;`, including `..;/`;
+an encoded `%3B` is a literal character and allowed), ambiguous percent-encodings and Windows
+aliases (a segment ending in a dot or space, raw or `%20`, and `::`), compared case-insensitively
+by decoded path.
 
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
@@ -975,11 +977,12 @@ opaque token over the ids and ETags of the records touching `url` and the commen
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
 public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
 `acl:AuthenticatedAgent`, `foaf:Agent` and `odrl:All`, under `http:` or `https:`, are refused as
-WebIDs), canonical targets only (no query, fragment, empty or dot segment, or percent-encoded
-unreserved character, `%`, `/` or `\`: another spelling could name a different resource), never
-the storage's own access grant or request service (with or without its trailing slash, compared
-case-insensitively against the advertised endpoint without query or fragment, or anything under
-it) as a target or comments container, no manager, no inherited rows, valid purpose IRIs and expiry dates, one role and
+WebIDs; so are trailing-dot hosts), canonical targets only (no query, fragment, empty or dot
+segment, path parameter such as `;x` or `..;/`, segment ending in a dot or space, `::`, or
+percent-encoded unreserved character, `%`, `/` or `\`: another spelling could name a different
+resource), never the storage's own access grant or request service (with or without its trailing
+slash, or anything under it, compared case-insensitively against the advertised endpoint with its
+query, fragment and path parameters dropped and unreserved escapes decoded) as a target or comments container, no manager, no inherited rows, valid purpose IRIs and expiry dates, one role and
 constraint set per agent (identical repeated rows are fine), and with `notify` a `notifier` and
 `webId`. Each URL is then read, checked against `expected` (a snapshot or `{ [url]: version }`;
 `conflict` otherwise), planned and written before the next URL. An agent whose role and
@@ -1005,7 +1008,8 @@ skipped). Because anyone may post there, a member that cannot be read or decoded
 `{ status: "unreadable", reason: "malformed" }` instead of failing the listing, as are nested
 containers (`container`), envelopes naming several agents (`multiple-agents`), the public
 (`public`) or an agent class (`agent-class`), envelopes with a non-canonical target
-(`non-canonical`: a query, empty or dot segment, or percent-encoded unreserved character),
+(`non-canonical`: a query, empty or dot segment, path parameter, Windows alias, or
+percent-encoded unreserved character),
 envelopes targeting the access grant or request
 service or anything under them (`reserved-target`: a grant there could mint further grants), and
 envelopes asking for one target under different constraints (`conflicting-constraints`). A pending entry carries `agent`, `targets` (`{ target, modes,

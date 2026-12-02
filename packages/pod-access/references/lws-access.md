@@ -34,7 +34,8 @@ the selection also loses its Append-only comments grants, but comments-only agen
 the resource) are kept and reported, and only changing agents are examined (an unchanged role
 reports extra comments access in `kept`, never replans it). Never grant on the storage's own
 access services (`reserved-target`, slash and slashless), on non-canonical targets
-(`isCanonicalTarget`, `non-canonical`), or to agent classes (reuse `agentUrl`, http and https).
+(`isCanonicalTarget`, `non-canonical`: also path parameters and Windows aliases; endpoints are
+compared via `endpointPrefix`), or to agent classes (reuse `agentUrl`, http and https).
 `listLwsRequests` is tolerant and capped (the request service is attacker-writable: bad records
 and containers are `unreadable`, never a thrown listing; `truncated` past MAX_LWS_REQUESTS);
 `decideLwsRequest(entry, …)` reads only that record and must re-check the listed `version` and refuse `conflict` on any change, never
