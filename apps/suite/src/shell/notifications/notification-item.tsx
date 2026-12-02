@@ -221,7 +221,11 @@ export function NotificationItem({
             rel="noopener noreferrer"
             onClick={markRead}
           >
-            {item.kind === "storage" ? "Manage storage" : "Open"}
+            {item.kind === "storage"
+              ? "Manage storage"
+              : item.kind === "access-request"
+                ? "Review request"
+                : "Open"}
             <span className="suite-sr-only"> {item.request?.resourceName ?? item.title}</span>
           </a>
         )}

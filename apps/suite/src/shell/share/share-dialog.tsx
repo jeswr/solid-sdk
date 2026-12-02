@@ -44,6 +44,7 @@ import {
   shareSubtitle,
 } from "../lib/share-options";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
+import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
   type ShareCapabilities,
@@ -363,6 +364,13 @@ function SharingContent({
               <p role="status">You can't change who has access to this</p>
             )
           )}
+          {online &&
+            state.readOnly === "forbidden" &&
+            caps.accessRequests &&
+            adapter.requestAccess && (
+              // §6: someone who can't change sharing can ask the owner for (more) access.
+              <RequestAccess url={url} adapter={adapter} caps={caps} />
+            )}
           {state.grantDisabledReason && <p role="status">{state.grantDisabledReason}</p>}
           <section aria-label="Add people" className={styles.section}>
             <fieldset disabled={grantsDisabled} className={styles.section}>

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-/** Solid request inbox and forward-only, conditional WAC/CSS ACP approval pipeline. */
+/** Solid request sending (requestAccess), inbox and forward-only, conditional WAC/CSS ACP approval pipeline. */
 export { accessModel, roleFor, UnsupportedAccessModelError } from "./acl.js";
 export type {
   DecideOptions,
@@ -28,4 +28,10 @@ export type {
   RequestStatus,
 } from "./inbox.js";
 export { listRequests } from "./listing.js";
+export type {
+  AccessRequestErrorCode,
+  RequestAccessOptions,
+  RequestAccessResult,
+} from "./request-access.js";
+export { AccessRequestError, MAX_REQUEST_TEXT, requestAccess } from "./request-access.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";

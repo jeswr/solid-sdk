@@ -30,6 +30,8 @@ export type AccessRequestEntry =
       /** Notification-local name only; listing never dereferences the requester. */
       requesterName?: string;
       purpose?: string;
+      /** The requester's note to the owner (dct:description), notification-local text. */
+      message?: string;
       dataTypes: string[];
       /** Every requested mode, across all data types. */
       modes: RequestMode[];
@@ -147,6 +149,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
       values(dataset, requester, "http://www.w3.org/2006/vcard/ns#fn")[0];
     purpose ??= values(dataset, id, DPV.hasPurpose)[0];
     expiresAt ??= values(dataset, id, DPV.hasExpiryTime)[0];
+    const message = values(dataset, id, DCT.description)[0];
     const dataTypes = [...new Set(explicit.length ? explicit : targets)];
     const modesByType: Record<string, RequestMode[]> = {};
     for (const type of dataTypes) {
@@ -166,6 +169,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
       modesByType,
       ...(requesterName !== undefined && { requesterName }),
       ...(purpose !== undefined && { purpose }),
+      ...(message !== undefined && { message }),
       ...(expiresAt !== undefined && { expiresAt }),
       ...(requestedDuration !== undefined && { requestedDuration }),
       ...(values(dataset, id, DCT.created)[0] !== undefined && {
