@@ -6,6 +6,7 @@ import {
   archivedParent,
   archivedProjects,
 } from "../../src/apps/tasks/lib/views/archived";
+import { filterTasks } from "../../src/apps/tasks/lib/views/filter-query";
 import { productivityStats } from "../../src/apps/tasks/lib/views/productivity";
 import { matchesText, searchTasks, searchTerms } from "../../src/apps/tasks/lib/views/search";
 import { now, storage, webId } from "./pod";
@@ -30,6 +31,17 @@ describe("in-view search", () => {
     expect(searchTasks(tasks, "flights")).toHaveLength(1);
     expect(searchTasks(tasks, "nothing")).toEqual([]);
     expect(searchTasks(tasks, "  ")).toBe(tasks);
+  });
+});
+
+describe("saved filter text (behaviour change, see README)", () => {
+  it("matches every word in any order, ignoring case and accents, not one phrase", () => {
+    const rows = [view("Rent: pay later"), view("Café run"), view("Pay bills")];
+    const titles = (text: string) =>
+      filterTasks(rows, { v: 1, text }, [], now, webId).map((task) => task.title);
+    expect(titles("pay rent")).toEqual(["Rent: pay later"]);
+    expect(titles("CAFE")).toEqual(["Café run"]);
+    expect(titles("pay")).toEqual(["Rent: pay later", "Pay bills"]);
   });
 });
 
