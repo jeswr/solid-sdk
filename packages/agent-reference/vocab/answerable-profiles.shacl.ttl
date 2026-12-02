@@ -1,0 +1,349 @@
+# AUTHORED-BY Claude Fable 5.2 (Brief 60-46)
+# Shapes for answerable-profiles.ttl. The data graph must hold the descriptions of the
+# profiles, profile versions, vocabulary versions and specification versions a configuration
+# names, because their layer and what they are a version of are read from those descriptions.
+#
+# Three rules are outside what SHACL Core can state, and this package's validator has no
+# SHACL-SPARQL. CORE-L-15: the IRI of a version is the IRI of what it is a version of, then a
+# slash and its version. CORE-L-16: no vocabulary is fixed at two versions, for vocabularies
+# other than the ones listed here. CORE-L-16 again: each parameter that a selected profile
+# version leaves open has exactly one value, and the parameter allows it. The shapes state
+# that last rule for the signature algorithm only, because SHACL Core cannot follow a
+# parameter it is not told by name. test/registries-profiles.test.ts checks all three for
+# every configuration, and a description that fails any of them MUST NOT be used.
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix prof: <http://www.w3.org/ns/dx/prof/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix schema: <https://schema.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:LayerProfileShape a sh:NodeShape ;
+    rdfs:label "Layer profile" ;
+    sh:targetClass ans:LayerProfile ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[a-z0-9]+(-[a-z0-9]+)*$" ] ;
+    sh:property [ sh:path ans:layer ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( <https://answerableagents.org/ns/layer/identity> <https://answerableagents.org/ns/layer/meaning> <https://answerableagents.org/ns/layer/authority> <https://answerableagents.org/ns/layer/authenticity> <https://answerableagents.org/ns/layer/trust> <https://answerableagents.org/ns/layer/reliance> <https://answerableagents.org/ns/layer/usage-control> <https://answerableagents.org/ns/layer/commitments> <https://answerableagents.org/ns/layer/accountability> <https://answerableagents.org/ns/layer/transport> <https://answerableagents.org/ns/layer/data-access> <https://answerableagents.org/ns/layer/settlement> ) ;
+        sh:message "A profile belongs to exactly one layer, and it is one of the eleven or settlement (CORE-L-1)." ] ;
+    sh:property [ sh:path ans:status ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ( <https://answerableagents.org/ns/profile-status/baseline> <https://answerableagents.org/ns/profile-status/defined> <https://answerableagents.org/ns/profile-status/sketch> ) ] ;
+    sh:property [ sh:path dcterms:hasVersion ; sh:minCount 1 ; sh:class ans:ProfileVersion ;
+        sh:message "A profile has at least one version, and each is described (CORE-L-1, CORE-L-15)." ] ;
+    sh:property [ sh:path prof:isProfileOf ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path prof:hasResource ; sh:minCount 1 ; sh:node ans:ResourceShape ] ;
+    sh:property [ sh:path prof:hasResource ;
+        sh:qualifiedValueShape [ sh:property [ sh:path prof:hasRole ; sh:hasValue <http://www.w3.org/ns/dx/prof/role/specification> ] ] ;
+        sh:qualifiedMinCount 1 ;
+        sh:message "A profile names the section that specifies it (CORE-L-14)." ] .
+
+ans:ProfileVersionShape a sh:NodeShape ;
+    rdfs:label "Version of a layer profile" ;
+    sh:targetClass ans:ProfileVersion ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "/[0-9]+(\\.[0-9]+)*$" ;
+    sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:LayerProfile ] ;
+    sh:property [ sh:path [ sh:inversePath dcterms:hasVersion ] ; sh:minCount 1 ; sh:maxCount 1 ; sh:equals dcterms:isVersionOf ;
+        sh:message "A version is listed by the one profile it is a version of (CORE-L-15)." ] ;
+    sh:property [ sh:path ans:definedAt ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:leavesOpen ; sh:class ans:Parameter ] ;
+    sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9]+(\\.[0-9]+)*$" ] .
+
+ans:VocabularyVersionShape a sh:NodeShape ;
+    rdfs:label "Version of a vocabulary" ;
+    sh:targetClass ans:VocabularyVersion ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:definedAt ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:sha256 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9a-f]{64}$" ] ;
+    sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
+
+ans:ParameterShape a sh:NodeShape ;
+    rdfs:label "Parameter" ;
+    sh:targetClass ans:Parameter ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path ans:allowedValue ; sh:minCount 1 ] .
+
+ans:ResourceShape a sh:NodeShape ;
+    rdfs:label "Profile resource" ;
+    sh:targetClass prof:ResourceDescriptor ;
+    sh:property [ sh:path prof:hasRole ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path prof:hasArtifact ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .
+
+ans:LayerNotApplicableShape a sh:NodeShape ;
+    rdfs:label "Layer not applicable" ;
+    sh:targetClass ans:LayerNotApplicable ;
+    sh:property [ sh:path ans:layer ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ( <https://answerableagents.org/ns/layer/identity> <https://answerableagents.org/ns/layer/meaning> <https://answerableagents.org/ns/layer/authority> <https://answerableagents.org/ns/layer/authenticity> <https://answerableagents.org/ns/layer/trust> <https://answerableagents.org/ns/layer/reliance> <https://answerableagents.org/ns/layer/usage-control> <https://answerableagents.org/ns/layer/commitments> <https://answerableagents.org/ns/layer/accountability> <https://answerableagents.org/ns/layer/transport> <https://answerableagents.org/ns/layer/data-access> <https://answerableagents.org/ns/layer/settlement> ) ] ;
+    sh:property [ sh:path dcterms:description ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ;
+        sh:message "A layer marked not applicable states the reason (CORE-L-6)." ] .
+
+ans:AgentDescriptionShape a sh:NodeShape ;
+    rdfs:label "Description of an agent" ;
+    sh:targetClass awp:ImplementationDescription ;
+    sh:targetSubjectsOf ans:implements, ans:accepts ;
+    sh:property [ sh:path ans:implements ; sh:minCount 1 ; sh:class awp:Configuration ;
+        sh:message "A description names at least one configuration the agent implements, and each is described (CORE-L-9)." ] ;
+    sh:property [ sh:path ans:accepts ; sh:class awp:Configuration ] ;
+    sh:property [ sh:path [ sh:alternativePath ( ans:implements ans:accepts ) ] ; sh:equals ans:implements ;
+        sh:message "An agent accepts only configurations it implements (CORE-L-9)." ] ;
+    sh:property [ sh:path dcterms:conformsTo ; sh:nodeKind sh:IRI ; sh:class dcterms:Standard ] ;
+    sh:property [ sh:path dcterms:conformsTo ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/spec/core> ] ] ;
+        sh:qualifiedMinCount 1 ;
+        sh:message "A description names the version of Answerable Core the agent claims (CORE-L-18)." ] .
+
+ans:ConfigurationShape a sh:NodeShape ;
+    rdfs:label "Configuration" ;
+    sh:targetClass awp:Configuration ;
+    sh:nodeKind sh:IRI ;
+    sh:pattern "/[0-9]+(\\.[0-9]+)*$" ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
+        sh:message "A configuration has exactly one identifier (CORE-L-7)." ] ;
+    sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9]+(\\.[0-9]+)*$" ] ;
+    sh:property [ sh:path dcterms:conformsTo ; sh:nodeKind sh:IRI ; sh:class dcterms:Standard ;
+        sh:message "A configuration names versions of specifications that are described, by IRI." ] ;
+    sh:property [ sh:path dcterms:conformsTo ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/spec/core> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration names exactly one version of Answerable Core." ] ;
+    sh:property [ sh:path dcterms:conformsTo ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/spec/decision-semantics> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration names at most one version of Answerable Decision Semantics." ] ;
+    sh:property [ sh:path ans:selects ; sh:nodeKind sh:IRI ; sh:class ans:ProfileVersion ;
+        sh:message "A configuration selects versions of profiles, and each is described (CORE-L-16)." ] ;
+    sh:property [ sh:path ( ans:selects dcterms:isVersionOf ans:layer ) ; sh:in ( <https://answerableagents.org/ns/layer/identity> <https://answerableagents.org/ns/layer/meaning> <https://answerableagents.org/ns/layer/authority> <https://answerableagents.org/ns/layer/authenticity> <https://answerableagents.org/ns/layer/trust> <https://answerableagents.org/ns/layer/reliance> <https://answerableagents.org/ns/layer/usage-control> <https://answerableagents.org/ns/layer/commitments> <https://answerableagents.org/ns/layer/accountability> <https://answerableagents.org/ns/layer/transport> <https://answerableagents.org/ns/layer/data-access> <https://answerableagents.org/ns/layer/settlement> ) ;
+        sh:message "A configuration selects profiles only for the eleven layers and settlement." ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:class ans:LayerNotApplicable ; sh:node ans:LayerNotApplicableShape ] ;
+    sh:property [ sh:path ans:vocabulary ; sh:minCount 1 ; sh:nodeKind sh:IRI ; sh:class ans:VocabularyVersion ;
+        sh:message "A configuration names the versions of the vocabularies it fixes, and each is described (CORE-L-6)." ] ;
+    sh:property [ sh:path ans:parameter ; sh:nodeKind sh:IRI ; sh:node ans:ParameterValueShape ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://w3id.org/jeswr/awp> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the message context (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/reason-codes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the reason codes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/results> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the results of a question (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/outcomes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the outcomes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/message-kinds> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the kinds of message (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/assurances> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the ways of assuring a derived statement (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/methods> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the methods of production (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/uses> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the actions in terms of use (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/purposes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the purposes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/reason-codes/reference> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the reason codes added by profiles (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/verdicts> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the verdicts (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/checks> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the checks (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/layers> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the layers (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/profile-statuses> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the profile statuses (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/purposes/mortgage> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the mortgage purposes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:parameter ;
+        sh:qualifiedValueShape [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one signature algorithm (CORE-L-6)." ] ;
+    sh:or ( ans:NoOpenSignatureAlgorithm ans:FixesSignatureAlgorithm ) ;
+    sh:xone ( ans:Selects-settlement ans:NotApplicable-settlement ans:NoSettlement ) ;
+    sh:xone ( ans:Selects-identity ans:NotApplicable-identity ) ;
+    sh:xone ( ans:Selects-meaning ans:NotApplicable-meaning ) ;
+    sh:xone ( ans:Selects-authority ans:NotApplicable-authority ) ;
+    sh:xone ( ans:Selects-authenticity ans:NotApplicable-authenticity ) ;
+    sh:xone ( ans:Selects-trust ans:NotApplicable-trust ) ;
+    sh:xone ( ans:Selects-reliance ans:NotApplicable-reliance ) ;
+    sh:xone ( ans:Selects-usage-control ans:NotApplicable-usage-control ) ;
+    sh:xone ( ans:Selects-commitments ans:NotApplicable-commitments ) ;
+    sh:xone ( ans:Selects-accountability ans:NotApplicable-accountability ) ;
+    sh:xone ( ans:Selects-transport ans:NotApplicable-transport ) ;
+    sh:xone ( ans:Selects-data-access ans:NotApplicable-data-access ) .
+
+ans:ParameterValueShape a sh:NodeShape ;
+    rdfs:label "Value of a parameter" ;
+    sh:property [ sh:path schema:propertyID ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Parameter ;
+        sh:message "A fixed parameter names a parameter that is described." ] ;
+    sh:property [ sh:path schema:value ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:or ( [ sh:not [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ]
+            [ sh:property [ sh:path schema:value ; sh:in ( "EdDSA" "ES256" ) ] ] ) .
+
+ans:NoOpenSignatureAlgorithm a sh:NodeShape ;
+    rdfs:label "No selected profile leaves the signature algorithm open" ;
+    sh:property [ sh:path ans:selects ;
+        sh:qualifiedValueShape [ sh:property [ sh:path ans:leavesOpen ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMaxCount 0 ] .
+
+ans:FixesSignatureAlgorithm a sh:NodeShape ;
+    rdfs:label "The configuration fixes the signature algorithm" ;
+    rdfs:comment "A configuration that selects a profile version which leaves the signature algorithm open fixes exactly one value for it (CORE-L-6)." ;
+    sh:property [ sh:path ans:parameter ;
+        sh:qualifiedValueShape [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-identity a sh:NodeShape ;
+    rdfs:label "Exactly one identity profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-identity a sh:NodeShape ;
+    rdfs:label "The identity layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-meaning a sh:NodeShape ;
+    rdfs:label "Exactly one shared meaning profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-meaning a sh:NodeShape ;
+    rdfs:label "The shared meaning layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-authority a sh:NodeShape ;
+    rdfs:label "Exactly one delegated authority profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-authority a sh:NodeShape ;
+    rdfs:label "The delegated authority layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-authenticity a sh:NodeShape ;
+    rdfs:label "Exactly one authenticity profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-authenticity a sh:NodeShape ;
+    rdfs:label "The authenticity layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-trust a sh:NodeShape ;
+    rdfs:label "Exactly one trust framework profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-trust a sh:NodeShape ;
+    rdfs:label "The trust framework layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-reliance a sh:NodeShape ;
+    rdfs:label "Exactly one reliance profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-reliance a sh:NodeShape ;
+    rdfs:label "The reliance layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-usage-control a sh:NodeShape ;
+    rdfs:label "Exactly one usage control profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-usage-control a sh:NodeShape ;
+    rdfs:label "The usage control layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-commitments a sh:NodeShape ;
+    rdfs:label "Exactly one commitments profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-commitments a sh:NodeShape ;
+    rdfs:label "The commitments layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-accountability a sh:NodeShape ;
+    rdfs:label "Exactly one accountability and redress profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-accountability a sh:NodeShape ;
+    rdfs:label "The accountability and redress layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-transport a sh:NodeShape ;
+    rdfs:label "Exactly one transport profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-transport a sh:NodeShape ;
+    rdfs:label "The transport layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-data-access a sh:NodeShape ;
+    rdfs:label "Exactly one data access profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-data-access a sh:NodeShape ;
+    rdfs:label "The data access layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-settlement a sh:NodeShape ;
+    rdfs:label "Exactly one settlement profile" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-settlement a sh:NodeShape ;
+    rdfs:label "The settlement layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:NoSettlement a sh:NodeShape ;
+    rdfs:label "No settlement profile" ;
+    rdfs:comment "Settlement is not one of the eleven layers. A configuration may name no settlement profile and say nothing about it." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ( dcterms:isVersionOf ans:layer ) ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ; sh:qualifiedMaxCount 0 ] .

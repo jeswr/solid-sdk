@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # Transport
@@ -52,13 +53,13 @@ reads anything from the carriage.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `direct-http` | Direct HTTP | Baseline | HTTP | Standard |
-| `a2a` | A2A | Defined | A2A 1.0 data parts | Industry specification |
-| `mcp` | MCP | Defined | Model Context Protocol tool calls | Industry specification |
-| `email` | Email | Defined | Internet mail, MIME | Standard |
-| `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `direct-http` | Direct HTTP | Baseline | HTTP | Standard | `https://answerableagents.org/ns/profile/transport/direct-http` |
+| `a2a` | A2A | Defined | A2A 1.0 data parts | Industry specification | `https://answerableagents.org/ns/profile/transport/a2a` |
+| `mcp` | MCP | Defined | Model Context Protocol tool calls | Industry specification | `https://answerableagents.org/ns/profile/transport/mcp` |
+| `email` | Email | Defined | Internet mail, MIME | Standard | `https://answerableagents.org/ns/profile/transport/email` |
+| `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/transport/solid-inbox` |
 
 ### `direct-http`
 

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "17-usage-control.md",
   "requirements": [
@@ -87,6 +87,24 @@
       "traces": ["mortgage-main--supplier-terms-hold--usage-control-human-approval.json"],
       "reasons": [],
       "note": "The profile describes how supplier restrictions and receiver rules combine without weakening either."
+    },
+    {
+      "id": "UC-10",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The supported actions are a concept scheme mapped to ODRL, with share under use for prohibitions and marked as needing a permission of its own; the engine does not read the scheme, apply inheritance from it, or read prohibitions through broader actions."
+    },
+    {
+      "id": "UC-11",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The common and mortgage purposes are concept schemes mapped to the Data Privacy Vocabulary; the engine does not read the schemes or check every broader purpose of a purpose."
     }
   ]
 }

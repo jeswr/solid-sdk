@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
@@ -138,7 +139,9 @@ A verifiable message has one outer part and six signed parts.
 | Terms | What the receiver may do with the content, and what it must do |
 | Provenance and quality | Where each item came from, what was done to it, how old it is, how it was produced, and how sure its source is |
 
-The authenticity profile specifies field names and serialization.
+The authenticity profile specifies field names and serialization. Provenance is written with
+PROV-O terms. The [reliance document](16b-reliance.md#how-provenance-and-quality-are-written)
+gives the mapping.
 
 - **CORE-M-1.** The proof MUST cover the header and every other signed part that is present,
   so that no part can be swapped for another or removed without detection.
@@ -160,6 +163,9 @@ The authenticity profile specifies field names and serialization.
 ### 4.2 Kinds of message
 
 Every message has one kind. The kinds below are the common set. A domain profile MAY add kinds.
+The common set is the concept scheme `https://answerableagents.org/ns/message-kinds`. A
+receiver that does not implement a kind answers `unsupported-kind`. It does not fall back to
+a broader kind, because a kind says what the message does.
 
 | Kind | Meaning |
 |---|---|
@@ -366,7 +372,7 @@ missing.
   approval, the agent asks for more: it names what it would accept and gives the reason.
   When nothing the sender could supply would cure it, the agent refuses. A failed statement
   is answered under this clause, and an absent one under CORE-E-10. Each reply carries a
-  reason code from section 9. The code MUST be one for a question that this agent, in this
+  reason code from section 9, or one that the message context in force lists (CORE-X-2). The code MUST be one for a question that this agent, in this
   run, found not established or not decided, and its record MUST show that finding. When
   there are several such questions, the agent MAY give the code for any one of them, except
   that a code CORE-X-1 rules out for this party is not sent. The same holds for the reason
@@ -443,19 +449,22 @@ Semantics writes one entry per check, and that meets CORE-R-1.
 
 ### 8.1 The eleven layers
 
-| Layer | Question |
-|---|---|
-| Identity | What names a party, and how is its key found? |
-| Shared meaning | Do both sides read the terms the same way? |
-| Delegated authority | May this agent do this for this person? |
-| Authenticity | Is this statement really from its source? |
-| Trust framework | Why should I accept this party or source at all? |
-| Reliance | How far should I rely on this, for this task? |
-| Usage control | What may be done with the data, and who enforces it? |
-| Commitments | What was agreed, and is it binding? |
-| Accountability and redress | What happens when something goes wrong? |
-| Transport | How does a message get there? |
-| Data access | How does the content get there? |
+| Layer | Identifier | Question |
+|---|---|---|
+| Identity | `identity` | What names a party, and how is its key found? |
+| Shared meaning | `meaning` | Do both sides read the terms the same way? |
+| Delegated authority | `authority` | May this agent do this for this person? |
+| Authenticity | `authenticity` | Is this statement really from its source? |
+| Trust framework | `trust` | Why should I accept this party or source at all? |
+| Reliance | `reliance` | How far should I rely on this, for this task? |
+| Usage control | `usage-control` | What may be done with the data, and who enforces it? |
+| Commitments | `commitments` | What was agreed, and is it binding? |
+| Accountability and redress | `accountability` | What happens when something goes wrong? |
+| Transport | `transport` | How does a message get there? |
+| Data access | `data-access` | How does the content get there? |
+
+The identifier is the one a trace uses for the layer. Each layer has the IRI
+`https://answerableagents.org/ns/layer/<identifier>`.
 
 ### 8.2 Profiles
 
@@ -476,7 +485,10 @@ Semantics writes one entry per check, and that meets CORE-R-1.
 
 - **CORE-L-6.** A configuration names exactly one profile for each of the eleven layers, or marks a
   layer "not applicable" with a reason, and fixes any parameters the profiles leave open. A
-  configuration with any layer unresolved MUST NOT be used.
+  configuration with any layer unresolved MUST NOT be used. The description of CORE-L-16
+  carries what a configuration fixes in three ways: the version of each profile, the version
+  of each vocabulary, and a value for each parameter that a selected profile version leaves
+  to the configuration. Everything else about a profile is fixed by its version.
 - **CORE-L-7.** A configuration has an identifier. Messages name it (CORE-M-3).
 - **CORE-L-8.** Changing the transport profile or the data access profile MUST NOT change the
   verdict of any check other than through the data actually disclosed. A transport is
@@ -486,7 +498,8 @@ Semantics writes one entry per check, and that meets CORE-R-1.
 
 - **CORE-L-9.** An agent MUST be able to describe itself: the configurations it implements,
   the ones it accepts, and the operations it offers. Implementing a configuration and
-  accepting it are different; an agent MAY accept fewer than it implements.
+  accepting it are different; an agent MAY accept fewer than it implements. Section 8.5 says
+  how a description names configurations.
 - **CORE-L-10.** A description is a claim. It MUST be verified like any other message before
   it is relied on, and it grants nothing.
 - **CORE-L-11.** Two agents choose a configuration both accept. Each side's acceptance policy
@@ -502,11 +515,129 @@ Semantics writes one entry per check, and that meets CORE-R-1.
   It does not show that the statement was signed or is true; the accountability layer says
   what a reader of the record may conclude (AC-10 to AC-16).
 
+### 8.5 Identifiers and descriptions in RDF
+
+A layer, a profile and a configuration are each named by an IRI and described in RDF, so
+that what an agent supports and what two agents chose can be read by a program in the same
+way as the content of a message.
+
+| Thing | IRI | Example |
+|---|---|---|
+| Layer | `https://answerableagents.org/ns/layer/<layer>` | `https://answerableagents.org/ns/layer/identity` |
+| Profile | `https://answerableagents.org/ns/profile/<layer>/<profile>` | `https://answerableagents.org/ns/profile/identity/pinned-key` |
+| One version of a profile | The profile's IRI, then `/<version>` | `https://answerableagents.org/ns/profile/identity/pinned-key/0.1` |
+| One version of a vocabulary | `https://answerableagents.org/ns/vocab/<list>/<version>` | `https://answerableagents.org/ns/vocab/reason-codes/0.1` |
+| Configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` | `https://answerableagents.org/ns/config/baseline/0.1` |
+| A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` | `https://answerableagents.org/ns/spec/core/0.7` |
+
+The descriptions of the profiles in the layer documents, and of the baseline, public read
+and entry configurations, are published as
+[`answerable-profiles.ttl`](../../../packages/agent-reference/vocab/answerable-profiles.ttl),
+with shapes in
+[`answerable-profiles.shacl.ttl`](../../../packages/agent-reference/vocab/answerable-profiles.shacl.ttl).
+
+- **CORE-L-14.** A profile MUST have an IRI. The identifier of CORE-L-1 is the last part of
+  that IRI. The profile is described as a `prof:Profile` of the W3C Profiles Vocabulary. The
+  description states its layer, its status, its versions, the standards it selects
+  (`prof:isProfileOf`, by their own IRIs where they have one), and its resources with their
+  roles (`prof:hasResource`): at least the section that specifies it.
+- **CORE-L-15.** A profile's IRI does not change. A change to what the profile requires is a
+  new version. The IRI of one version is the profile's IRI followed by `/` and the version,
+  and a description whose version IRI and stated version disagree MUST NOT be used. A
+  published version MUST NOT change. The description of a version names its fixed text
+  (`ans:definedAt`): the specifying section, or the defining file, at the commit that
+  publishes the version. That commit does not exist until the version is published, so a
+  description written before then does not carry the statement yet. A vocabulary that is a
+  file of its own also states that file's SHA-256 digest (`ans:sha256`). Vocabularies that
+  share a file do not, because the digest would change with any one of them.
+- **CORE-L-16.** A configuration MUST have an IRI that ends with its version, and a
+  description in RDF. The description is one instantiation of this specification. It names:
+  the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version
+  of Answerable Decision Semantics when its outlines are compared check by check; exactly
+  one version of a profile for each of the eleven layers, by the IRI of that version
+  (`ans:selects`), or the layer marked not applicable with a reason (`ans:notApplicable`),
+  as CORE-L-6 requires; the version of each vocabulary it fixes (`ans:vocabulary`): exactly
+  one version of the message context, of the reason codes, results, outcomes, kinds of
+  message, ways of assuring, methods, actions and purposes, and at most one version of any
+  other vocabulary; and exactly one value for each parameter a selected profile version
+  leaves open (`ans:parameter`), taken from the values the parameter allows. A
+  configuration that fixes two versions of one vocabulary, two values of one parameter, or
+  no value for a parameter left open is unresolved and MUST NOT be used. A configuration
+  names at most one settlement profile beside its commitments profile. A profile IRI
+  without a version MUST NOT be selected. A description that does not meet the
+  configuration shape MUST NOT be used. The shape cannot compare the text of an IRI with a
+  stated version, count the versions of a vocabulary it does not list, or follow a
+  parameter it is not told by name. So three rules are checked apart from the shape, for
+  every configuration, and bind all the same: each selected version has the IRI that
+  CORE-L-15 gives it; no vocabulary is fixed at two versions; and every parameter that any
+  selected profile version leaves open (`ans:leavesOpen`) has exactly one value, one the
+  parameter allows (`ans:allowedValue`).
+- **CORE-L-17.** A published version of a configuration MUST NOT change. A different choice
+  in any layer, a different version of a profile or of a vocabulary, or a different value
+  of a parameter is a different configuration or a new version. Two agents that name the
+  same configuration therefore apply the same profile versions and read the same
+  vocabulary versions (CORE-L-11).
+- **CORE-L-18.** An agent's description (CORE-L-9) names each configuration it implements
+  (`ans:implements`) and each it accepts (`ans:accepts`) by IRI, and names the versions of
+  the specifications it claims (`dcterms:conformsTo`), including one version of Answerable
+  Core. Every configuration it accepts is one it implements. A message names the
+  configuration chosen (CORE-M-3, CORE-L-11) by its identifier. A description in RDF grants
+  nothing more than any other description does (CORE-L-10).
+
+Here `ans:` is `https://answerableagents.org/ns#`. A description of an agent, in Turtle:
+
+```turtle
+<https://sam.example/agent#description> a awp:ImplementationDescription ;
+    ans:implements <https://answerableagents.org/ns/config/baseline/0.1>,
+        <https://answerableagents.org/ns/config/entry-email/0.1> ;
+    ans:accepts <https://answerableagents.org/ns/config/baseline/0.1> ;
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7> .
+```
+
+The baseline configuration, in part:
+
+```turtle
+<https://answerableagents.org/ns/config/baseline/0.1> a awp:Configuration, prof:Profile ;
+    dcterms:identifier "baseline/0.1" ;
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7> ;
+    ans:selects <https://answerableagents.org/ns/profile/identity/pinned-key/0.1>,
+        <https://answerableagents.org/ns/profile/authenticity/jws/0.1>,
+        <https://answerableagents.org/ns/profile/transport/direct-http/0.1> ;
+    ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/0.1>,
+        <https://answerableagents.org/ns/vocab/uses/0.1> ;
+    ans:parameter <https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm>
+    a schema:PropertyValue ;
+    schema:propertyID <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    schema:value "EdDSA" .
+```
+
+The RDF carries one parameter for the baseline: the signature algorithm, which the `jws`
+profile leaves to the configuration. The baseline's other choices are fixed by the versions
+of its profiles and vocabularies.
+
+The reference implementation writes configuration identifiers in the older form
+`https://w3id.org/jeswr/awp#config/<name>/<version>` in the message header. The description
+of a configuration links the two with `ans:carriedAs`. The identifiers under
+`https://w3id.org/jeswr/awp#` are not renamed in this draft.
+
 ## 9. Reason codes
 
 A reason code explains a verdict. It never grants anything. Reason codes are a shared
 vocabulary: they appear in refusals and other replies on the wire (CORE-E-9) and in the
-record (CORE-R-2). The Answerable Core registry follows. A domain profile MAY add codes.
+record (CORE-R-2). The Answerable Core registry follows.
+
+The registry is a SKOS concept scheme, `https://answerableagents.org/ns/reason-codes`. Each
+group in the table is a top concept of the scheme. Each code is a concept that is
+`skos:broader` its group, with the code as its `skos:notation`, a label and a definition. It
+is published as
+[`answerable-registries.ttl`](../../../packages/agent-reference/vocab/answerable-registries.ttl).
+The IRI of a code is the one the message context already gives it,
+`https://w3id.org/jeswr/awp#reason/<code>`, or `https://w3id.org/jeswr/awp#result/<code>`
+for a code in the last two groups. Those IRIs are the members of the scheme. They are not
+renamed. A code listed in two groups is one concept with two broader groups.
 
 | Group | Codes |
 |---|---|
@@ -535,6 +666,47 @@ which group (CORE-C-4, CORE-C-5).
 
 - **CORE-X-1.** A reason code sent to another party MUST NOT reveal more than that party needs
   to act on it. The full reason stays in the sender's record.
+- **CORE-X-2.** A reason code names a concept. A layer profile or a domain profile MAY add
+  a reason code. So may two agents, through the shared meaning profile in force (SM-7). An
+  added code is a concept in a scheme of its own. It MUST be `skos:broader` at least one
+  concept of the registry, directly or through other added codes. A group is not a code and
+  cannot be sent. So an added code that can be a reason for refusing MUST have, among its
+  broader concepts, a registry code outside the Pass and Not applicable groups, unless the
+  message context in force lists the added code itself. An existing registry concept MUST
+  NOT be changed. A broader concept is added to the registry only by a new version of this
+  document.
+- **CORE-X-2a.** On the wire, the `reason` of a reply is a short code that the message
+  context in force defines. Context version 1 is fixed and is not edited. It defines every
+  registry code that can be a reason for refusing, and the codes of the reference scheme
+  below except `amount-differs`, `payee-differs` and `receipt-mismatch`. Its shape admits
+  no other value. A code the context does not define is not sent. The sender sends, of the
+  code's broader concepts, the nearest that is a code the context defines and that is
+  outside the Pass and Not applicable groups, and keeps the added code in its own record
+  beside the code it sent. A group is skipped: the search goes on to codes further away,
+  and CORE-X-2 makes sure one exists. So `amount-differs` and `payee-differs` are sent as
+  `no-agreement`, and `receipt-mismatch` as `evidence-invalid`. An added code whose only
+  registry parent is a group, such as `capacity` under Interaction, is sent as itself,
+  because CORE-X-2 lets it be added only where the context defines it. When several codes
+  are equally near, the sender picks one, as CORE-E-9 allows for several questions. That is
+  what "a reason code from section 9" means in CORE-E-9 and in CORE-C-5: the code sent, and
+  the code a verdict is compared by, is one the context defines; an added code refines it
+  in the record. A later context version MAY define more codes.
+- **CORE-X-3.** An agent can still meet a code it does not know: in a record or a trace it
+  is given, or under a context version that lists codes its engine does not implement. It
+  reads the code as its nearest broader concepts that it does know and that are outside the
+  Pass and Not applicable groups. It learns them from the scheme of the profile that added
+  the code, at the version the configuration fixes, or through the shared meaning profile
+  in force. When several are equally near, it acts on all of them, as if each had been
+  given. An agent MUST NOT treat a code it does not know as a code from the Pass or Not
+  applicable group, whatever the code's broader concepts say. When every broader concept
+  it knows is in one of those two groups, or it knows none, the code is a term it does not
+  understand: the result is not decided (`unsupported-term`, SM-3).
+- **CORE-X-4.** A refusal MUST still be a refusal when read as CORE-X-2a and CORE-X-3 say.
+  A code that can only be read as a pass is not a reason for refusing anything.
+
+The reason codes that the layer profiles and the reference implementation add, such as
+`capacity` (broader: Interaction) and `receipt-mismatch` (broader: `evidence-invalid`), are
+the scheme `https://answerableagents.org/ns/reason-codes/reference` in the same file.
 
 ## 10. Security and privacy considerations
 

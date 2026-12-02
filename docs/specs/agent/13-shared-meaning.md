@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -17,6 +18,10 @@ it understands, and what happens when it does not understand one.
 This layer is about the content part of a message and the vocabulary used in the terms of
 use. It does not decide whether a statement is true or whether its source is accepted.
 
+The same rules cover the vocabularies this family uses to talk about itself: reason codes,
+purposes, the actions in terms of use and methods of production (SM-7). Agents agree and
+add terms there by the route they use for content. There is no second mechanism.
+
 ## What a shared meaning profile must define
 
 - **SM-1. Where terms are defined.** Who publishes the definitions, where, and under what
@@ -34,6 +39,20 @@ use. It does not decide whether a statement is true or whether its source is acc
   is MUST be explicit in the data, not assumed from context.
 - **SM-6. Who approves new terms.** When terms can be added during an exchange, who approves
   them and how that approval is recorded.
+- **SM-7. Control vocabularies.** SM-1 to SM-6 apply to the family's own lists that are open
+  to additions: reason codes (CORE-X-2), purposes (UC-11), actions in terms of use (UC-10)
+  and methods of production (RL-9). Each list is a SKOS concept scheme (MW-5a). A term is
+  added as a concept that is `skos:broader` a concept already in the scheme, with a label
+  and a definition, in a scheme whose publisher is known. A profile MUST treat such an
+  addition as it treats a new term for content: `fixed-vocabulary` takes it only from a
+  version the configuration lists, `registry-lookup` takes it as a signed mapping from an
+  accepted publisher, and `negotiated` takes it once the approver each side's mandate
+  authorizes has approved it. A receiver that does not know an added term reads it through
+  its broader concepts only where the list's own rule says so, and only to refuse, to
+  prohibit or to ask. A broader concept never makes an unknown term permit, pass or
+  establish anything. A term with several broader concepts is read through all of them,
+  and when the receiver cannot establish them all the result is not decided. Otherwise
+  SM-3 applies.
 
 ## Which checks draw on it
 
@@ -42,17 +61,18 @@ Outbound disclosure (am I sending what was asked for, in the form asked for).
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `fixed-vocabulary` | Fixed vocabulary | Baseline | Versioned RDF vocabularies | Standard |
-| `registry-lookup` | Registry lookup | Sketch | A term and mapping registry | This work |
-| `negotiated` | Negotiated | Sketch | A deliberation platform for standards | Research |
-| `plain-language-upgrade` | Plain language, then upgrade | Sketch | | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `fixed-vocabulary` | Fixed vocabulary | Baseline | Versioned RDF vocabularies | Standard | `https://answerableagents.org/ns/profile/meaning/fixed-vocabulary` |
+| `registry-lookup` | Registry lookup | Sketch | A term and mapping registry | This work | `https://answerableagents.org/ns/profile/meaning/registry-lookup` |
+| `negotiated` | Negotiated | Sketch | A deliberation platform for standards | Research | `https://answerableagents.org/ns/profile/meaning/negotiated` |
+| `plain-language-upgrade` | Plain language, then upgrade | Sketch | | Research | `https://answerableagents.org/ns/profile/meaning/plain-language-upgrade` |
 
 ### `fixed-vocabulary`
 
 Both sides use vocabularies published by one body, each at a named version, and listed in
-the configuration. A domain profile names the vocabulary for its claims; the mortgage domain profile
+the configuration (`ans:vocabulary`, CORE-L-16), so that two agents that name the same
+configuration read the same versions. A domain profile names the vocabulary for its claims; the mortgage domain profile
 does this for income, balances and offers. Terms of use are written in ODRL with a stated
 set of actions and constraints. An agent's description lists the exact versions it
 implements. A message that uses a term outside those versions is `indeterminate` at the
@@ -96,7 +116,9 @@ with the email transport, lets people start with what they already have.
 
 ## Open questions
 
-- A register of terms for this family itself (the checks, verdicts and reason codes) as an
-  ontology, with its governance. Planned on a deliberation platform.
+- The terms of this family itself (the checks, verdicts, reason codes and the other closed
+  lists) are now concept schemes (MW-5a), and SM-7 says how terms are added. Their
+  governance is not decided: who may publish a new version of a registry scheme, and where.
+  Planned on a deliberation platform.
 - How much of a domain's meaning can be validated by machine. Structural validation shows a
   message is well formed. It does not show that both sides mean the same thing by it.

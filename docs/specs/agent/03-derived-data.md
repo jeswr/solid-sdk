@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
@@ -94,7 +95,10 @@ fields.
   item MUST refer to it (CORE-M-5).
 - **DER-8.** The record is written with PROV-O: the output `wasGeneratedBy` an activity that
   `used` each input, with the rule as its plan and the deriver as its agent. No new
-  provenance vocabulary is defined.
+  provenance vocabulary is defined. The
+  [reliance document](16b-reliance.md#how-provenance-and-quality-are-written) gives the full
+  mapping. The five ways of assuring a derivation are the concept scheme
+  `https://answerableagents.org/ns/assurances`.
 - **DER-9. Chains.** An input MAY itself be a derived statement. Its record then travels
   with it, so the receiver sees the whole chain down to original statements. A profile sets a
   maximum depth; the default is 3.

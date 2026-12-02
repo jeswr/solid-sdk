@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
@@ -123,6 +124,13 @@ Each check gives one verdict.
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
+The verdicts are the concept scheme `https://answerableagents.org/ns/verdicts`. Each is
+`skos:broader` one result of Answerable Core in `https://answerableagents.org/ns/results`,
+as the table in section 4 shows. The checks are the scheme
+`https://answerableagents.org/ns/checks`. Neither list is open to additions: an engine that
+claims this document runs these checks and gives these verdicts. Another engine MAY define
+its own verdicts, each narrower than one result of Answerable Core.
+
 A run of inbound checks ends in one of three outcomes: **admit**, **ask for more**, or
 **refuse**. A run of outbound checks ends in one of three outcomes: **go**, **step-up
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
@@ -141,7 +149,9 @@ the principal, or a designated approver, to approve that exact action.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
-  Answerable Core and MUST identify the rule that decided it, when a rule did.
+  Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
+  a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
+  context lists, and the record MAY carry the added code beside it.
 
 ### 5.2 Inbound checks
 

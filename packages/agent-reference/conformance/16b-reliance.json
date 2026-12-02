@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "16b-reliance.md",
   "requirements": [
@@ -78,6 +78,15 @@
       "traces": ["introduction--branch-1--baseline.json"],
       "reasons": ["method-not-accepted"],
       "note": "A rejected self-statement stays outside core context and the gate offers scoped one-action human review only where the domain profile allows it."
+    },
+    {
+      "id": "RL-9",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The methods are a concept scheme with their PROV-O reading; the engine does not read the scheme or apply exclusions through broader methods."
     }
   ]
 }

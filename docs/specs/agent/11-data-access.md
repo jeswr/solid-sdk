@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
@@ -59,12 +60,12 @@ conveyed.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `by-value` | By value | Baseline | | This work |
-| `by-reference-solid` | By reference on Solid | Defined | Solid access grants, Linked Web Storage | Community draft, working draft |
-| `by-query` | By query | Defined | SPARQL, DCAT catalog records | Standard |
-| `aggregate-mpc` | Joint computation | Defined | Additive secret sharing, signed input attestations | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `by-value` | By value | Baseline | | This work | `https://answerableagents.org/ns/profile/data-access/by-value` |
+| `by-reference-solid` | By reference on Solid | Defined | Solid access grants, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/data-access/by-reference-solid` |
+| `by-query` | By query | Defined | SPARQL, DCAT catalog records | Standard | `https://answerableagents.org/ns/profile/data-access/by-query` |
+| `aggregate-mpc` | Joint computation | Defined | Additive secret sharing, signed input attestations | Research | `https://answerableagents.org/ns/profile/data-access/aggregate-mpc` |
 
 ### `by-value`
 

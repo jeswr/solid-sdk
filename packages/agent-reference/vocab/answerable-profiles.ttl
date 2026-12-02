@@ -1,0 +1,1819 @@
+# AUTHORED-BY Claude Fable 5.2 (Brief 60-46)
+# Layers, profiles and configurations of the Answerable specifications, described in RDF with
+# W3C PROF. A configuration here is one instantiation of the specification: one profile for
+# each layer. answerable-profiles.shacl.ttl checks it.
+# New identifiers are under https://answerableagents.org/ns/. Terms that answerable.ttl
+# already defines keep their https://w3id.org/jeswr/awp# IRIs.
+# A version does not yet name its defining text (ans:definedAt). Each version will name it at
+# the commit that publishes it (CORE-L-15). Only a vocabulary that is a file of its own
+# states a digest (ans:sha256): the message context. The concept schemes share one file, so
+# a digest of that file would change whenever any one of them did.
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix prof: <http://www.w3.org/ns/dx/prof/> .
+@prefix role: <http://www.w3.org/ns/dx/prof/role/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix schema: <https://schema.org/> .
+
+# ---- Terms ----
+
+<https://answerableagents.org/ns> a owl:Ontology ;
+    rdfs:label "Answerable layers, profiles and configurations" ;
+    rdfs:comment "Terms for describing the layers, the profiles and the configurations of the Answerable specifications, and what an agent implements and accepts." ;
+    owl:versionInfo "0.1" .
+
+ans:Layer a owl:Class ;
+    rdfs:label "Layer" ;
+    rdfs:comment "One of the separable concerns of Answerable Core, each answering one question." ;
+    rdfs:subClassOf skos:Concept .
+
+ans:LayerProfile a owl:Class ;
+    rdfs:label "Layer profile" ;
+    rdfs:comment "A named, versioned choice of standards that supplies one layer (CORE-L-1)." ;
+    rdfs:subClassOf prof:Profile .
+
+ans:LayerNotApplicable a owl:Class ;
+    rdfs:label "Layer not applicable" ;
+    rdfs:comment "A statement in a configuration that one layer does not apply, with the reason (CORE-L-6)." .
+
+ans:layer a rdf:Property ;
+    rdfs:label "Layer" ;
+    rdfs:comment "The layer a profile belongs to, or the layer a configuration marks not applicable." ;
+    rdfs:domain rdfs:Resource ;
+    rdfs:range ans:Layer .
+
+ans:status a rdf:Property ;
+    rdfs:label "Status" ;
+    rdfs:comment "How far a profile has got: baseline, defined or sketch." ;
+    rdfs:domain ans:LayerProfile ;
+    rdfs:range skos:Concept .
+
+ans:selects a rdf:Property ;
+    rdfs:label "Selects" ;
+    rdfs:comment "A version of a profile that a configuration puts in force. A configuration selects exactly one for each layer it does not mark not applicable." ;
+    rdfs:domain awp:Configuration ;
+    rdfs:range ans:ProfileVersion .
+
+ans:notApplicable a rdf:Property ;
+    rdfs:label "Not applicable" ;
+    rdfs:comment "A layer a configuration marks not applicable, with the reason." ;
+    rdfs:domain awp:Configuration ;
+    rdfs:range ans:LayerNotApplicable .
+
+ans:ProfileVersion a owl:Class ;
+    rdfs:label "Version of a layer profile" ;
+    rdfs:comment "One published version of a layer profile. Its IRI is the profile's IRI followed by a slash and the version (CORE-L-15). A configuration selects versions, not profiles." .
+
+ans:VocabularyVersion a owl:Class ;
+    rdfs:label "Version of a vocabulary" ;
+    rdfs:comment "One published version of a concept scheme or of the message context. A configuration names the versions it fixes, so that both sides read every term the same way." .
+
+ans:Parameter a owl:Class ;
+    rdfs:label "Parameter" ;
+    rdfs:comment "Something a profile leaves open and a configuration fixes (CORE-L-6)." .
+
+ans:vocabulary a rdf:Property ;
+    rdfs:label "Fixes vocabulary" ;
+    rdfs:comment "A version of a vocabulary that a configuration fixes. Inheritance between broader and narrower terms is read from these versions and from no other (UC-10, UC-11)." ;
+    rdfs:domain awp:Configuration ;
+    rdfs:range ans:VocabularyVersion .
+
+ans:parameter a rdf:Property ;
+    rdfs:label "Fixes parameter" ;
+    rdfs:comment "A value a configuration fixes for a parameter that a selected profile leaves open: a schema:PropertyValue whose schema:propertyID is the parameter." ;
+    rdfs:domain awp:Configuration ;
+    rdfs:range schema:PropertyValue .
+
+ans:leavesOpen a rdf:Property ;
+    rdfs:label "Leaves open" ;
+    rdfs:comment "A parameter that a version of a profile leaves to the configuration. A configuration that selects the version fixes exactly one value for it (CORE-L-6)." ;
+    rdfs:domain ans:ProfileVersion ;
+    rdfs:range ans:Parameter .
+
+ans:allowedValue a rdf:Property ;
+    rdfs:label "Allowed value" ;
+    rdfs:comment "A value a configuration may fix for a parameter." ;
+    rdfs:domain ans:Parameter ;
+    rdfs:range rdfs:Literal .
+
+ans:definedAt a rdf:Property ;
+    rdfs:label "Defined at" ;
+    rdfs:comment "Where the fixed text of one version is: a file at a named commit, which cannot change. A version gets this statement at the commit that publishes it; no version in this file has one yet." ;
+    rdfs:domain rdfs:Resource ;
+    rdfs:range rdfs:Resource .
+
+ans:sha256 a rdf:Property ;
+    rdfs:label "SHA-256 digest" ;
+    rdfs:comment "The SHA-256 digest, in hexadecimal, of the bytes of the file that defines a version of a vocabulary, when that file defines this vocabulary and no other. A file with another digest is not that version." ;
+    rdfs:domain ans:VocabularyVersion ;
+    rdfs:range xsd:string .
+
+ans:carriedAs a rdf:Property ;
+    rdfs:label "Carried as" ;
+    rdfs:comment "The configuration identifier the reference implementation writes in the message header for this configuration. It predates the identifiers under https://answerableagents.org/ns/." ;
+    rdfs:domain awp:Configuration ;
+    rdfs:range rdfs:Resource .
+
+ans:implements a rdf:Property ;
+    rdfs:label "Implements" ;
+    rdfs:comment "A configuration an agent's description says the agent implements (CORE-L-9)." ;
+    rdfs:domain awp:ImplementationDescription ;
+    rdfs:range awp:Configuration .
+
+ans:accepts a rdf:Property ;
+    rdfs:label "Accepts" ;
+    rdfs:comment "A configuration an agent's description says the agent accepts for an interaction. An agent may accept fewer than it implements (CORE-L-9)." ;
+    rdfs:domain awp:ImplementationDescription ;
+    rdfs:range awp:Configuration .
+
+# ---- The specifications ----
+
+<https://answerableagents.org/ns/spec/core> a dcterms:Standard ;
+    rdfs:label "Answerable Core" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/core/0.7> .
+
+<https://answerableagents.org/ns/spec/core/0.7> a dcterms:Standard ;
+    rdfs:label "Answerable Core, draft 0.7" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/core> ;
+    owl:versionInfo "0.7" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md> .
+
+<https://answerableagents.org/ns/spec/decision-semantics> a dcterms:Standard ;
+    rdfs:label "Answerable Decision Semantics" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/decision-semantics/0.1> .
+
+<https://answerableagents.org/ns/spec/decision-semantics/0.1> a dcterms:Standard ;
+    rdfs:label "Answerable Decision Semantics, draft 0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/decision-semantics> ;
+    owl:versionInfo "0.1" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/06-decision-semantics.md> .
+
+<https://answerableagents.org/ns/spec/layer/identity> a dcterms:Standard ;
+    rdfs:label "Identity" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/identity/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/identity/0.5> a dcterms:Standard ;
+    rdfs:label "Identity, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/identity> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md> .
+
+<https://answerableagents.org/ns/spec/layer/meaning> a dcterms:Standard ;
+    rdfs:label "Shared meaning" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/meaning/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/meaning/0.5> a dcterms:Standard ;
+    rdfs:label "Shared meaning, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/meaning> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/13-shared-meaning.md> .
+
+<https://answerableagents.org/ns/spec/layer/authority> a dcterms:Standard ;
+    rdfs:label "Delegated authority" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/authority/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/authority/0.5> a dcterms:Standard ;
+    rdfs:label "Delegated authority, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/authority> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/14-delegated-authority.md> .
+
+<https://answerableagents.org/ns/spec/layer/authenticity> a dcterms:Standard ;
+    rdfs:label "Authenticity" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/authenticity/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/authenticity/0.5> a dcterms:Standard ;
+    rdfs:label "Authenticity, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/authenticity> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md> .
+
+<https://answerableagents.org/ns/spec/layer/trust> a dcterms:Standard ;
+    rdfs:label "Trust framework" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/trust/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/trust/0.5> a dcterms:Standard ;
+    rdfs:label "Trust framework, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/trust> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md> .
+
+<https://answerableagents.org/ns/spec/layer/reliance> a dcterms:Standard ;
+    rdfs:label "Reliance" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/reliance/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/reliance/0.5> a dcterms:Standard ;
+    rdfs:label "Reliance, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/reliance> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md> .
+
+<https://answerableagents.org/ns/spec/layer/usage-control> a dcterms:Standard ;
+    rdfs:label "Usage control" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/usage-control/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/usage-control/0.5> a dcterms:Standard ;
+    rdfs:label "Usage control, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/usage-control> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md> .
+
+<https://answerableagents.org/ns/spec/layer/commitments> a dcterms:Standard ;
+    rdfs:label "Commitments" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/commitments/0.6> .
+
+<https://answerableagents.org/ns/spec/layer/commitments/0.6> a dcterms:Standard ;
+    rdfs:label "Commitments, draft 0.6" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/commitments> ;
+    owl:versionInfo "0.6" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md> .
+
+<https://answerableagents.org/ns/spec/layer/accountability> a dcterms:Standard ;
+    rdfs:label "Accountability and redress" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/accountability/0.6> .
+
+<https://answerableagents.org/ns/spec/layer/accountability/0.6> a dcterms:Standard ;
+    rdfs:label "Accountability and redress, draft 0.6" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/accountability> ;
+    owl:versionInfo "0.6" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md> .
+
+<https://answerableagents.org/ns/spec/layer/transport> a dcterms:Standard ;
+    rdfs:label "Transport" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/transport/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/transport/0.5> a dcterms:Standard ;
+    rdfs:label "Transport, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/transport> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md> .
+
+<https://answerableagents.org/ns/spec/layer/data-access> a dcterms:Standard ;
+    rdfs:label "Data access" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/layer/data-access/0.5> .
+
+<https://answerableagents.org/ns/spec/layer/data-access/0.5> a dcterms:Standard ;
+    rdfs:label "Data access, draft 0.5" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/layer/data-access> ;
+    owl:versionInfo "0.5" ;
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/11-data-access.md> .
+
+# ---- Layers (Answerable Core, section 8.1) ----
+
+<https://answerableagents.org/ns/layers> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/layers/0.1> ;
+    skos:prefLabel "Layers of Answerable Core"@en ;
+    skos:definition "The eleven layers of Answerable Core, and settlement, which a configuration names beside its commitments profile."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#81-the-eleven-layers> .
+
+<https://answerableagents.org/ns/layer/identity> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "identity" ;
+    skos:prefLabel "Identity"@en ;
+    skos:definition "What names a party, and how is its key found?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/identity/0.5> .
+
+<https://answerableagents.org/ns/layer/meaning> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "meaning" ;
+    skos:prefLabel "Shared meaning"@en ;
+    skos:definition "Do both sides read the terms the same way?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/meaning/0.5> .
+
+<https://answerableagents.org/ns/layer/authority> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "authority" ;
+    skos:prefLabel "Delegated authority"@en ;
+    skos:definition "May this agent do this for this person?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/authority/0.5> .
+
+<https://answerableagents.org/ns/layer/authenticity> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "authenticity" ;
+    skos:prefLabel "Authenticity"@en ;
+    skos:definition "Is this statement really from its source?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/authenticity/0.5> .
+
+<https://answerableagents.org/ns/layer/trust> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "trust" ;
+    skos:prefLabel "Trust framework"@en ;
+    skos:definition "Why should I accept this party or source at all?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/trust/0.5> .
+
+<https://answerableagents.org/ns/layer/reliance> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "reliance" ;
+    skos:prefLabel "Reliance"@en ;
+    skos:definition "How far should I rely on this, for this task?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/reliance/0.5> .
+
+<https://answerableagents.org/ns/layer/usage-control> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "usage-control" ;
+    skos:prefLabel "Usage control"@en ;
+    skos:definition "What may be done with the data, and who enforces it?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/usage-control/0.5> .
+
+<https://answerableagents.org/ns/layer/commitments> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "commitments" ;
+    skos:prefLabel "Commitments"@en ;
+    skos:definition "What was agreed, and is it binding?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/commitments/0.6> .
+
+<https://answerableagents.org/ns/layer/accountability> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "accountability" ;
+    skos:prefLabel "Accountability and redress"@en ;
+    skos:definition "What happens when something goes wrong?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/accountability/0.6> .
+
+<https://answerableagents.org/ns/layer/transport> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "transport" ;
+    skos:prefLabel "Transport"@en ;
+    skos:definition "How does a message get there?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/transport/0.5> .
+
+<https://answerableagents.org/ns/layer/data-access> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:topConceptOf <https://answerableagents.org/ns/layers> ;
+    skos:notation "data-access" ;
+    skos:prefLabel "Data access"@en ;
+    skos:definition "How does the content get there?"@en ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/data-access/0.5> .
+
+<https://answerableagents.org/ns/layer/settlement> a ans:Layer, skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/layers> ;
+    skos:notation "settlement" ;
+    skos:prefLabel "Settlement"@en ;
+    skos:definition "How a payment is expressed and carried. Part of the commitments layer, chosen at the point of payment."@en ;
+    skos:broader <https://answerableagents.org/ns/layer/commitments> ;
+    dcterms:source <https://answerableagents.org/ns/spec/layer/commitments/0.6> .
+
+# ---- Profile status ----
+
+<https://answerableagents.org/ns/profile-statuses> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/profile-statuses/0.1> ;
+    skos:prefLabel "Profile status"@en ;
+    skos:definition "How far a profile has got."@en .
+
+<https://answerableagents.org/ns/profile-status/baseline> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/profile-statuses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/profile-statuses> ;
+    skos:notation "baseline" ;
+    skos:prefLabel "Baseline"@en ;
+    skos:definition "Defined, and part of the baseline configuration."@en .
+
+<https://answerableagents.org/ns/profile-status/defined> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/profile-statuses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/profile-statuses> ;
+    skos:notation "defined" ;
+    skos:prefLabel "Defined"@en ;
+    skos:definition "Specified in full in its layer document."@en .
+
+<https://answerableagents.org/ns/profile-status/sketch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/profile-statuses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/profile-statuses> ;
+    skos:notation "sketch" ;
+    skos:prefLabel "Sketch"@en ;
+    skos:definition "Outlined only. Not yet enough to build from."@en .
+
+# ---- Profiles ----
+
+<https://answerableagents.org/ns/profile/identity/pinned-key> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Web address with a pinned key" ;
+    dcterms:identifier "pinned-key" ;
+    ans:layer <https://answerableagents.org/ns/layer/identity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/identity/pinned-key/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/identity/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc7638> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/identity/pinned-key/resource/specification> .
+
+<https://answerableagents.org/ns/profile/identity/pinned-key/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of pinned-key" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/pinned-key> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/identity/pinned-key/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of pinned-key" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md#pinned-key> .
+
+<https://answerableagents.org/ns/profile/identity/webid> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "WebID" ;
+    dcterms:identifier "webid" ;
+    ans:layer <https://answerableagents.org/ns/layer/identity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/identity/webid/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/identity/0.5>,
+        <https://www.w3.org/2005/Incubator/webid/spec/identity/>,
+        <https://www.w3.org/TR/cid-1.0/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/identity/webid/resource/specification> .
+
+<https://answerableagents.org/ns/profile/identity/webid/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of webid" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/webid> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/identity/webid/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of webid" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md#webid> .
+
+<https://answerableagents.org/ns/profile/identity/did> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Decentralized identifier" ;
+    dcterms:identifier "did" ;
+    ans:layer <https://answerableagents.org/ns/layer/identity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/identity/did/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/identity/0.5>,
+        <https://www.w3.org/TR/did-1.0/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/identity/did/resource/specification> .
+
+<https://answerableagents.org/ns/profile/identity/did/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of did" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/did> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/identity/did/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of did" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md#did> .
+
+<https://answerableagents.org/ns/profile/identity/email-endpoint> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Email address as an endpoint" ;
+    dcterms:identifier "email-endpoint" ;
+    ans:layer <https://answerableagents.org/ns/layer/identity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/identity/email-endpoint/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/identity/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc6068> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/identity/email-endpoint/resource/specification> .
+
+<https://answerableagents.org/ns/profile/identity/email-endpoint/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of email-endpoint" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/email-endpoint> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/identity/email-endpoint/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of email-endpoint" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md#email-endpoint> .
+
+<https://answerableagents.org/ns/profile/identity/anonymous> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "No identifier" ;
+    dcterms:identifier "anonymous" ;
+    ans:layer <https://answerableagents.org/ns/layer/identity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/identity/anonymous/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/identity/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/identity/anonymous/resource/specification> .
+
+<https://answerableagents.org/ns/profile/identity/anonymous/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of anonymous" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/anonymous> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/identity/anonymous/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of anonymous" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/12-identity.md#anonymous> .
+
+<https://answerableagents.org/ns/profile/meaning/fixed-vocabulary> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Fixed vocabulary" ;
+    dcterms:identifier "fixed-vocabulary" ;
+    ans:layer <https://answerableagents.org/ns/layer/meaning> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/meaning/0.5>,
+        <https://www.w3.org/TR/rdf11-concepts/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/resource/specification> .
+
+<https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of fixed-vocabulary" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of fixed-vocabulary" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/13-shared-meaning.md#fixed-vocabulary> .
+
+<https://answerableagents.org/ns/profile/meaning/registry-lookup> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Registry lookup" ;
+    dcterms:identifier "registry-lookup" ;
+    ans:layer <https://answerableagents.org/ns/layer/meaning> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/meaning/registry-lookup/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/meaning/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/meaning/registry-lookup/resource/specification> .
+
+<https://answerableagents.org/ns/profile/meaning/registry-lookup/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of registry-lookup" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/registry-lookup> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/meaning/registry-lookup/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of registry-lookup" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/13-shared-meaning.md#registry-lookup> .
+
+<https://answerableagents.org/ns/profile/meaning/negotiated> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Negotiated" ;
+    dcterms:identifier "negotiated" ;
+    ans:layer <https://answerableagents.org/ns/layer/meaning> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/meaning/negotiated/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/meaning/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/meaning/negotiated/resource/specification> .
+
+<https://answerableagents.org/ns/profile/meaning/negotiated/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of negotiated" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/negotiated> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/meaning/negotiated/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of negotiated" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/13-shared-meaning.md#negotiated> .
+
+<https://answerableagents.org/ns/profile/meaning/plain-language-upgrade> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Plain language, then upgrade" ;
+    dcterms:identifier "plain-language-upgrade" ;
+    ans:layer <https://answerableagents.org/ns/layer/meaning> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/meaning/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/resource/specification> .
+
+<https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of plain-language-upgrade" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of plain-language-upgrade" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/13-shared-meaning.md#plain-language-upgrade> .
+
+<https://answerableagents.org/ns/profile/authority/mandate-signed> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Signed mandate, stronger approval on request" ;
+    dcterms:identifier "mandate-signed" ;
+    ans:layer <https://answerableagents.org/ns/layer/authority> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authority/0.5>,
+        <https://www.w3.org/TR/odrl-model/>,
+        <https://www.rfc-editor.org/rfc/rfc7515>,
+        <https://www.rfc-editor.org/rfc/rfc9470>,
+        <https://www.w3.org/TR/webauthn-2/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authority/mandate-signed/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authority/mandate-signed/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of mandate-signed" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/mandate-signed> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authority/mandate-signed/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of mandate-signed" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/14-delegated-authority.md#mandate-signed> .
+
+<https://answerableagents.org/ns/profile/authority/mandate-credential> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Mandate as a verifiable credential" ;
+    dcterms:identifier "mandate-credential" ;
+    ans:layer <https://answerableagents.org/ns/layer/authority> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authority/mandate-credential/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authority/0.5>,
+        <https://www.w3.org/TR/vc-data-model-2.0/>,
+        <https://www.w3.org/TR/vc-bitstring-status-list/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authority/mandate-credential/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authority/mandate-credential/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of mandate-credential" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/mandate-credential> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authority/mandate-credential/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of mandate-credential" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/14-delegated-authority.md#mandate-credential> .
+
+<https://answerableagents.org/ns/profile/authority/authorization-server> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Grant from an authorization server" ;
+    dcterms:identifier "authorization-server" ;
+    ans:layer <https://answerableagents.org/ns/layer/authority> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authority/authorization-server/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authority/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc9396>,
+        <https://www.rfc-editor.org/rfc/rfc8693>,
+        <https://www.rfc-editor.org/rfc/rfc9635> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authority/authorization-server/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authority/authorization-server/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of authorization-server" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/authorization-server> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authority/authorization-server/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of authorization-server" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/14-delegated-authority.md#authorization-server> .
+
+<https://answerableagents.org/ns/profile/authority/agent-registry> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Agent registry" ;
+    dcterms:identifier "agent-registry" ;
+    ans:layer <https://answerableagents.org/ns/layer/authority> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authority/agent-registry/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authority/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authority/agent-registry/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authority/agent-registry/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of agent-registry" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/agent-registry> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authority/agent-registry/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of agent-registry" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/14-delegated-authority.md#agent-registry> .
+
+<https://answerableagents.org/ns/profile/authenticity/jws> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Signed statement (JWS)" ;
+    dcterms:identifier "jws" ;
+    ans:layer <https://answerableagents.org/ns/layer/authenticity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authenticity/jws/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc7515>,
+        <https://www.rfc-editor.org/rfc/rfc8785> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authenticity/jws/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authenticity/jws/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of jws" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/jws> ;
+    ans:leavesOpen <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authenticity/jws/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of jws" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md#jws> .
+
+<https://answerableagents.org/ns/profile/authenticity/data-integrity> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Data Integrity proof" ;
+    dcterms:identifier "data-integrity" ;
+    ans:layer <https://answerableagents.org/ns/layer/authenticity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authenticity/data-integrity/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>,
+        <https://www.w3.org/TR/vc-data-integrity/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authenticity/data-integrity/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authenticity/data-integrity/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of data-integrity" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/data-integrity> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authenticity/data-integrity/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of data-integrity" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md#data-integrity> .
+
+<https://answerableagents.org/ns/profile/authenticity/origin-hosted> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Served from the source's domain" ;
+    dcterms:identifier "origin-hosted" ;
+    ans:layer <https://answerableagents.org/ns/layer/authenticity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authenticity/origin-hosted/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc9110> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authenticity/origin-hosted/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authenticity/origin-hosted/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of origin-hosted" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/origin-hosted> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authenticity/origin-hosted/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of origin-hosted" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md#origin-hosted> .
+
+<https://answerableagents.org/ns/profile/authenticity/selective-disclosure> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Selective disclosure" ;
+    dcterms:identifier "selective-disclosure" ;
+    ans:layer <https://answerableagents.org/ns/layer/authenticity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authenticity/selective-disclosure/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>,
+        <https://www.w3.org/TR/vc-di-ecdsa/>,
+        <https://www.w3.org/TR/vc-di-bbs/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authenticity/selective-disclosure/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authenticity/selective-disclosure/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of selective-disclosure" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/selective-disclosure> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authenticity/selective-disclosure/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of selective-disclosure" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md#selective-disclosure> .
+
+<https://answerableagents.org/ns/profile/authenticity/zk-query-proof> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Zero-knowledge proof of a query" ;
+    dcterms:identifier "zk-query-proof" ;
+    ans:layer <https://answerableagents.org/ns/layer/authenticity> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/authenticity/zk-query-proof/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/authenticity/zk-query-proof/resource/specification> .
+
+<https://answerableagents.org/ns/profile/authenticity/zk-query-proof/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of zk-query-proof" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/zk-query-proof> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/authenticity/zk-query-proof/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of zk-query-proof" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md#zk-query-proof> .
+
+<https://answerableagents.org/ns/profile/trust/register-chain> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Own list, then a chain of registers" ;
+    dcterms:identifier "register-chain" ;
+    ans:layer <https://answerableagents.org/ns/layer/trust> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/trust/register-chain/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/trust/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/trust/register-chain/resource/specification> .
+
+<https://answerableagents.org/ns/profile/trust/register-chain/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of register-chain" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/register-chain> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/trust/register-chain/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of register-chain" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md#register-chain> .
+
+<https://answerableagents.org/ns/profile/trust/pinned-list> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Own list only" ;
+    dcterms:identifier "pinned-list" ;
+    ans:layer <https://answerableagents.org/ns/layer/trust> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/trust/pinned-list/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/trust/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/trust/pinned-list/resource/specification> .
+
+<https://answerableagents.org/ns/profile/trust/pinned-list/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of pinned-list" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/pinned-list> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/trust/pinned-list/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of pinned-list" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md#pinned-list> .
+
+<https://answerableagents.org/ns/profile/trust/federation> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Federation membership" ;
+    dcterms:identifier "federation" ;
+    ans:layer <https://answerableagents.org/ns/layer/trust> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/trust/federation/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/trust/0.5>,
+        <https://openid.net/specs/openid-federation-1_0.html> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/trust/federation/resource/specification> .
+
+<https://answerableagents.org/ns/profile/trust/federation/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of federation" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/federation> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/trust/federation/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of federation" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md#federation> .
+
+<https://answerableagents.org/ns/profile/trust/trusted-index> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Trusted index" ;
+    dcterms:identifier "trusted-index" ;
+    ans:layer <https://answerableagents.org/ns/layer/trust> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/trust/trusted-index/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/trust/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc9943>,
+        <https://www.w3.org/TR/vocab-dcat-3/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/trust/trusted-index/resource/specification> .
+
+<https://answerableagents.org/ns/profile/trust/trusted-index/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of trusted-index" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/trusted-index> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/trust/trusted-index/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of trusted-index" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md#trusted-index> .
+
+<https://answerableagents.org/ns/profile/trust/reputation> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Reputation" ;
+    dcterms:identifier "reputation" ;
+    ans:layer <https://answerableagents.org/ns/layer/trust> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/trust/reputation/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/trust/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/trust/reputation/resource/specification> .
+
+<https://answerableagents.org/ns/profile/trust/reputation/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of reputation" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/reputation> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/trust/reputation/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of reputation" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16-trust-framework.md#reputation> .
+
+<https://answerableagents.org/ns/profile/reliance/precedence-rules> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Precedence and freshness rules" ;
+    dcterms:identifier "precedence-rules" ;
+    ans:layer <https://answerableagents.org/ns/layer/reliance> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>,
+        <https://www.w3.org/TR/prov-o/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/reliance/precedence-rules/resource/specification> .
+
+<https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of precedence-rules" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/precedence-rules> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/reliance/precedence-rules/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of precedence-rules" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md#precedence-rules> .
+
+<https://answerableagents.org/ns/profile/reliance/stated-confidence> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Stated confidence" ;
+    dcterms:identifier "stated-confidence" ;
+    ans:layer <https://answerableagents.org/ns/layer/reliance> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>,
+        <https://www.w3.org/TR/vocab-dqv/>,
+        <https://www.w3.org/TR/rdf12-concepts/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/reliance/stated-confidence/resource/specification> .
+
+<https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of stated-confidence" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/stated-confidence> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/reliance/stated-confidence/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of stated-confidence" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md#stated-confidence> .
+
+<https://answerableagents.org/ns/profile/reliance/corroboration> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Two sources must agree" ;
+    dcterms:identifier "corroboration" ;
+    ans:layer <https://answerableagents.org/ns/layer/reliance> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/reliance/corroboration/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/reliance/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/reliance/corroboration/resource/specification> .
+
+<https://answerableagents.org/ns/profile/reliance/corroboration/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of corroboration" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/corroboration> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/reliance/corroboration/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of corroboration" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md#corroboration> .
+
+<https://answerableagents.org/ns/profile/reliance/quality-certificate> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Certified quality" ;
+    dcterms:identifier "quality-certificate" ;
+    ans:layer <https://answerableagents.org/ns/layer/reliance> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>,
+        <https://www.w3.org/TR/vocab-dqv/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/reliance/quality-certificate/resource/specification> .
+
+<https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of quality-certificate" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/quality-certificate> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/reliance/quality-certificate/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of quality-certificate" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md#quality-certificate> .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-rules> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "ODRL terms, rules only" ;
+    dcterms:identifier "odrl-rules" ;
+    ans:layer <https://answerableagents.org/ns/layer/usage-control> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>,
+        <https://www.w3.org/TR/odrl-model/>,
+        <https://www.w3.org/TR/odrl-vocab/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/usage-control/odrl-rules/resource/specification> .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of odrl-rules" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/odrl-rules> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-rules/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of odrl-rules" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Rules, and a model that may tighten" ;
+    dcterms:identifier "odrl-model-tighten" ;
+    ans:layer <https://answerableagents.org/ns/layer/usage-control> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>,
+        <https://www.w3.org/TR/odrl-model/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/resource/specification> .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of odrl-model-tighten" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of odrl-model-tighten" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-model-tighten> .
+
+<https://answerableagents.org/ns/profile/usage-control/human-approval> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Human approval" ;
+    dcterms:identifier "human-approval" ;
+    ans:layer <https://answerableagents.org/ns/layer/usage-control> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/usage-control/human-approval/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>,
+        <https://www.w3.org/TR/odrl-model/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/usage-control/human-approval/resource/specification> .
+
+<https://answerableagents.org/ns/profile/usage-control/human-approval/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of human-approval" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/human-approval> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/usage-control/human-approval/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of human-approval" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#human-approval> .
+
+<https://answerableagents.org/ns/profile/usage-control/solid-access-control> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Solid access control" ;
+    dcterms:identifier "solid-access-control" ;
+    ans:layer <https://answerableagents.org/ns/layer/usage-control> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/usage-control/solid-access-control/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>,
+        <https://solidproject.org/TR/wac>,
+        <https://solidproject.org/TR/acp> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/usage-control/solid-access-control/resource/specification> .
+
+<https://answerableagents.org/ns/profile/usage-control/solid-access-control/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of solid-access-control" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/solid-access-control> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/usage-control/solid-access-control/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of solid-access-control" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#solid-access-control> .
+
+<https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Signed offer and acceptance" ;
+    dcterms:identifier "signed-offer-acceptance" ;
+    ans:layer <https://answerableagents.org/ns/layer/commitments> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://www.w3.org/TR/odrl-model/>,
+        <https://www.rfc-editor.org/rfc/rfc7515> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/resource/specification> .
+
+<https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of signed-offer-acceptance" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of signed-offer-acceptance" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#signed-offer-acceptance> .
+
+<https://answerableagents.org/ns/profile/commitments/agreement-credential> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Agreement credential" ;
+    dcterms:identifier "agreement-credential" ;
+    ans:layer <https://answerableagents.org/ns/layer/commitments> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/commitments/agreement-credential/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://www.w3.org/TR/vc-data-model-2.0/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/commitments/agreement-credential/resource/specification> .
+
+<https://answerableagents.org/ns/profile/commitments/agreement-credential/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of agreement-credential" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/commitments/agreement-credential> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/commitments/agreement-credential/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of agreement-credential" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#agreement-credential> .
+
+<https://answerableagents.org/ns/profile/accountability/local-ledger> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Signed ledger on each side" ;
+    dcterms:identifier "local-ledger" ;
+    ans:layer <https://answerableagents.org/ns/layer/accountability> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/accountability/0.6> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/accountability/local-ledger/resource/specification> .
+
+<https://answerableagents.org/ns/profile/accountability/local-ledger/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of local-ledger" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/local-ledger> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/accountability/local-ledger/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of local-ledger" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md#local-ledger> .
+
+<https://answerableagents.org/ns/profile/accountability/pod-mirror> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Record mirrored to a pod" ;
+    dcterms:identifier "pod-mirror" ;
+    ans:layer <https://answerableagents.org/ns/layer/accountability> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/accountability/pod-mirror/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>,
+        <https://solidproject.org/TR/protocol> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/accountability/pod-mirror/resource/specification> .
+
+<https://answerableagents.org/ns/profile/accountability/pod-mirror/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of pod-mirror" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/pod-mirror> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/accountability/pod-mirror/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of pod-mirror" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md#pod-mirror> .
+
+<https://answerableagents.org/ns/profile/accountability/regulator-claim> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Claim to a regulator" ;
+    dcterms:identifier "regulator-claim" ;
+    ans:layer <https://answerableagents.org/ns/layer/accountability> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/accountability/regulator-claim/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/accountability/0.6> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/accountability/regulator-claim/resource/specification> .
+
+<https://answerableagents.org/ns/profile/accountability/regulator-claim/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of regulator-claim" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/regulator-claim> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/accountability/regulator-claim/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of regulator-claim" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md#regulator-claim> .
+
+<https://answerableagents.org/ns/profile/accountability/vendor-fault> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Fault passed to the vendor" ;
+    dcterms:identifier "vendor-fault" ;
+    ans:layer <https://answerableagents.org/ns/layer/accountability> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/accountability/vendor-fault/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/accountability/0.6> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/accountability/vendor-fault/resource/specification> .
+
+<https://answerableagents.org/ns/profile/accountability/vendor-fault/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of vendor-fault" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/vendor-fault> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/accountability/vendor-fault/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of vendor-fault" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md#vendor-fault> .
+
+<https://answerableagents.org/ns/profile/accountability/reputation-post> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Public reputation" ;
+    dcterms:identifier "reputation-post" ;
+    ans:layer <https://answerableagents.org/ns/layer/accountability> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/accountability/reputation-post/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/accountability/0.6> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/accountability/reputation-post/resource/specification> .
+
+<https://answerableagents.org/ns/profile/accountability/reputation-post/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of reputation-post" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/reputation-post> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/accountability/reputation-post/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of reputation-post" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/19-accountability.md#reputation-post> .
+
+<https://answerableagents.org/ns/profile/transport/direct-http> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Direct HTTP" ;
+    dcterms:identifier "direct-http" ;
+    ans:layer <https://answerableagents.org/ns/layer/transport> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/transport/direct-http/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/transport/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc9110> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/transport/direct-http/resource/specification> .
+
+<https://answerableagents.org/ns/profile/transport/direct-http/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of direct-http" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/direct-http> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/transport/direct-http/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of direct-http" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md#direct-http> .
+
+<https://answerableagents.org/ns/profile/transport/a2a> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "A2A" ;
+    dcterms:identifier "a2a" ;
+    ans:layer <https://answerableagents.org/ns/layer/transport> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/transport/a2a/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/transport/0.5>,
+        <https://a2a-protocol.org/latest/specification/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/transport/a2a/resource/specification> .
+
+<https://answerableagents.org/ns/profile/transport/a2a/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of a2a" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/a2a> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/transport/a2a/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of a2a" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md#a2a> .
+
+<https://answerableagents.org/ns/profile/transport/mcp> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "MCP" ;
+    dcterms:identifier "mcp" ;
+    ans:layer <https://answerableagents.org/ns/layer/transport> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/transport/mcp/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/transport/0.5>,
+        <https://modelcontextprotocol.io/specification> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/transport/mcp/resource/specification> .
+
+<https://answerableagents.org/ns/profile/transport/mcp/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of mcp" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/mcp> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/transport/mcp/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of mcp" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md#mcp> .
+
+<https://answerableagents.org/ns/profile/transport/email> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Email" ;
+    dcterms:identifier "email" ;
+    ans:layer <https://answerableagents.org/ns/layer/transport> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/transport/email/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/transport/0.5>,
+        <https://www.rfc-editor.org/rfc/rfc5322>,
+        <https://www.rfc-editor.org/rfc/rfc2045> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/transport/email/resource/specification> .
+
+<https://answerableagents.org/ns/profile/transport/email/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of email" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/email> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/transport/email/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of email" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md#email> .
+
+<https://answerableagents.org/ns/profile/transport/solid-inbox> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Solid inbox" ;
+    dcterms:identifier "solid-inbox" ;
+    ans:layer <https://answerableagents.org/ns/layer/transport> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/transport/solid-inbox/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/transport/0.5>,
+        <https://solidproject.org/TR/protocol> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/transport/solid-inbox/resource/specification> .
+
+<https://answerableagents.org/ns/profile/transport/solid-inbox/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of solid-inbox" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/solid-inbox> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/transport/solid-inbox/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of solid-inbox" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md#solid-inbox> .
+
+<https://answerableagents.org/ns/profile/data-access/by-value> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "By value" ;
+    dcterms:identifier "by-value" ;
+    ans:layer <https://answerableagents.org/ns/layer/data-access> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/data-access/by-value/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/data-access/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/data-access/by-value/resource/specification> .
+
+<https://answerableagents.org/ns/profile/data-access/by-value/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of by-value" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-value> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/data-access/by-value/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of by-value" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/11-data-access.md#by-value> .
+
+<https://answerableagents.org/ns/profile/data-access/by-reference-solid> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "By reference on Solid" ;
+    dcterms:identifier "by-reference-solid" ;
+    ans:layer <https://answerableagents.org/ns/layer/data-access> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/data-access/by-reference-solid/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/data-access/0.5>,
+        <https://solidproject.org/TR/protocol> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/data-access/by-reference-solid/resource/specification> .
+
+<https://answerableagents.org/ns/profile/data-access/by-reference-solid/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of by-reference-solid" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-reference-solid> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/data-access/by-reference-solid/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of by-reference-solid" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/11-data-access.md#by-reference-solid> .
+
+<https://answerableagents.org/ns/profile/data-access/by-query> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "By query" ;
+    dcterms:identifier "by-query" ;
+    ans:layer <https://answerableagents.org/ns/layer/data-access> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/data-access/by-query/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/data-access/0.5>,
+        <https://www.w3.org/TR/sparql11-query/>,
+        <https://www.w3.org/TR/vocab-dcat-3/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/data-access/by-query/resource/specification> .
+
+<https://answerableagents.org/ns/profile/data-access/by-query/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of by-query" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-query> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/data-access/by-query/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of by-query" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/11-data-access.md#by-query> .
+
+<https://answerableagents.org/ns/profile/data-access/aggregate-mpc> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Joint computation" ;
+    dcterms:identifier "aggregate-mpc" ;
+    ans:layer <https://answerableagents.org/ns/layer/data-access> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/data-access/aggregate-mpc/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/data-access/0.5> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/data-access/aggregate-mpc/resource/specification> .
+
+<https://answerableagents.org/ns/profile/data-access/aggregate-mpc/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of aggregate-mpc" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/aggregate-mpc> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/data-access/aggregate-mpc/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of aggregate-mpc" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/11-data-access.md#aggregate-mpc> .
+
+<https://answerableagents.org/ns/profile/settlement/rdf-order> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Described in RDF" ;
+    dcterms:identifier "rdf-order" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/baseline> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://www.w3.org/TR/odrl-vocab/>,
+        <https://schema.org/Invoice>,
+        <https://schema.org/PayAction> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/rdf-order/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of rdf-order" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/rdf-order> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/rdf-order/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of rdf-order" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#rdf-order> .
+
+<https://answerableagents.org/ns/profile/settlement/x402> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "x402" ;
+    dcterms:identifier "x402" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/x402/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://www.x402.org/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/x402/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/x402/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of x402" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/x402> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/x402/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of x402" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#x402> .
+
+<https://answerableagents.org/ns/profile/settlement/mpp> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Machine Payments Protocol" ;
+    dcterms:identifier "mpp" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/mpp/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://datatracker.ietf.org/doc/draft-httpauth-payment/01/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/mpp/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/mpp/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of mpp" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/mpp> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/mpp/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of mpp" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#mpp> .
+
+<https://answerableagents.org/ns/profile/settlement/ap2> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Agent Payments Protocol" ;
+    dcterms:identifier "ap2" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/ap2/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://ap2-protocol.org/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/ap2/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/ap2/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of ap2" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/ap2> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/ap2/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of ap2" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#ap2> .
+
+<https://answerableagents.org/ns/profile/settlement/acp> a ans:LayerProfile, prof:Profile ;
+    rdfs:label "Agentic Commerce Protocol" ;
+    dcterms:identifier "acp" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/defined> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/acp/0.1> ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>,
+        <https://www.agenticcommerce.dev/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/acp/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/acp/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of acp" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/acp> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/acp/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of acp" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#acp> .
+
+# ---- Parameters, and the versions of the vocabularies a configuration can fix ----
+
+<https://answerableagents.org/ns/parameter/signature-algorithm> a ans:Parameter ;
+    rdfs:label "Signature algorithm" ;
+    rdfs:comment "The JWS algorithm a message is signed with. The jws profile allows EdDSA or ES256 and leaves the choice to the configuration." ;
+    ans:allowedValue "EdDSA", "ES256" ;
+    dcterms:source <https://answerableagents.org/ns/profile/authenticity/jws> .
+
+<https://w3id.org/jeswr/awp/context/v1> a ans:VocabularyVersion ;
+    rdfs:label "The Answerable message context, version 1" ;
+    ans:sha256 "bc4bb3c6de47fca53d11eee1d4a718edff26be2524b5e48284ac6d5ef6cc4596" ;
+    owl:versionInfo "1" ;
+    dcterms:isVersionOf <https://w3id.org/jeswr/awp> .
+
+<https://answerableagents.org/ns/vocab/reason-codes/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Answerable Core reason codes, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/reason-codes> .
+
+<https://answerableagents.org/ns/vocab/reason-codes/reference/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Reason codes added by profiles, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/reason-codes/reference> .
+
+<https://answerableagents.org/ns/vocab/results/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Results of a question, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/results> .
+
+<https://answerableagents.org/ns/vocab/verdicts/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Verdicts of Answerable Decision Semantics, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/verdicts> .
+
+<https://answerableagents.org/ns/vocab/outcomes/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Outcomes, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/outcomes> .
+
+<https://answerableagents.org/ns/vocab/message-kinds/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Kinds of message, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/message-kinds> .
+
+<https://answerableagents.org/ns/vocab/checks/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Checks of the standard engine, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/checks> .
+
+<https://answerableagents.org/ns/vocab/assurances/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Ways of assuring a derived statement, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/assurances> .
+
+<https://answerableagents.org/ns/vocab/methods/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Methods of production, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/methods> .
+
+<https://answerableagents.org/ns/vocab/uses/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Uses of data, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/uses> .
+
+<https://answerableagents.org/ns/vocab/purposes/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Purposes, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/purposes> .
+
+<https://answerableagents.org/ns/vocab/purposes/mortgage/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Purposes of the mortgage domain profile, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/purposes/mortgage> .
+
+<https://answerableagents.org/ns/vocab/layers/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Layers of Answerable Core, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/layers> .
+
+<https://answerableagents.org/ns/vocab/profile-statuses/0.1> a ans:VocabularyVersion ;
+    rdfs:label "Profile status, version 0.1" ;
+    owl:versionInfo "0.1" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile-statuses> .
+
+# ---- Configurations ----
+# Each configuration is one instantiation of the specification: one profile for each layer.
+
+<https://answerableagents.org/ns/config/baseline/0.1> a awp:Configuration, prof:Profile ;
+    rdfs:label "The Answerable baseline" ;
+    rdfs:comment "The configuration every implementation is asked to support (CORE-L-12)." ;
+    dcterms:identifier "baseline/0.1" ;
+    owl:versionInfo "0.1" ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/core/0.7> ;
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7>,
+        <https://answerableagents.org/ns/spec/decision-semantics/0.1> ;
+    ans:selects <https://answerableagents.org/ns/profile/identity/pinned-key/0.1>,
+        <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1>,
+        <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>,
+        <https://answerableagents.org/ns/profile/authenticity/jws/0.1>,
+        <https://answerableagents.org/ns/profile/trust/register-chain/0.1>,
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>,
+        <https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1>,
+        <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1>,
+        <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1>,
+        <https://answerableagents.org/ns/profile/transport/direct-http/0.1>,
+        <https://answerableagents.org/ns/profile/data-access/by-value/0.1>,
+        <https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> ;
+    ans:carriedAs <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1> ;
+    ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/0.1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1>,
+        <https://answerableagents.org/ns/vocab/results/0.1>,
+        <https://answerableagents.org/ns/vocab/verdicts/0.1>,
+        <https://answerableagents.org/ns/vocab/outcomes/0.1>,
+        <https://answerableagents.org/ns/vocab/message-kinds/0.1>,
+        <https://answerableagents.org/ns/vocab/checks/0.1>,
+        <https://answerableagents.org/ns/vocab/assurances/0.1>,
+        <https://answerableagents.org/ns/vocab/methods/0.1>,
+        <https://answerableagents.org/ns/vocab/uses/0.1>,
+        <https://answerableagents.org/ns/vocab/purposes/0.1>,
+        <https://answerableagents.org/ns/vocab/layers/0.1>,
+        <https://answerableagents.org/ns/vocab/profile-statuses/0.1> ;
+    ans:parameter <https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm> ;
+    prof:hasResource <https://answerableagents.org/ns/config/baseline/0.1/resource/specification>,
+        <https://answerableagents.org/ns/config/baseline/0.1/resource/vocabulary>,
+        <https://answerableagents.org/ns/config/baseline/0.1/resource/shapes>,
+        <https://answerableagents.org/ns/config/baseline/0.1/resource/context>,
+        <https://answerableagents.org/ns/config/baseline/0.1/resource/configuration-shapes> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm> a schema:PropertyValue ;
+    rdfs:label "Signature algorithm" ;
+    schema:propertyID <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    schema:value "EdDSA" .
+
+<https://answerableagents.org/ns/config/baseline/0.1/resource/configuration-shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a description of a configuration meets" ;
+    prof:hasRole role:constraints ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable-profiles.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of baseline/0.1" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/20-baseline.md#the-answerable-baseline-baseline01> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/resource/vocabulary> a prof:ResourceDescriptor ;
+    rdfs:label "The message model as an ontology" ;
+    prof:hasRole role:vocabulary ;
+    dcterms:format "text/turtle" ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.ttl> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/resource/shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a well-formed message meets" ;
+    prof:hasRole role:validation ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/resource/context> a prof:ResourceDescriptor ;
+    rdfs:label "The JSON-LD context a message carries" ;
+    prof:hasRole role:schema ;
+    dcterms:format "application/ld+json" ;
+    prof:hasArtifact <https://w3id.org/jeswr/awp/context/v1> .
+
+<https://answerableagents.org/ns/config/public-read/0.1> a awp:Configuration, prof:Profile ;
+    rdfs:label "Public read" ;
+    rdfs:comment "Lookups against public services: the baseline with no identifier for the asker and data access by query. No mandate is presented, because the request is made on no one's behalf." ;
+    dcterms:identifier "public-read/0.1" ;
+    owl:versionInfo "0.1" ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/core/0.7> ;
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7>,
+        <https://answerableagents.org/ns/spec/decision-semantics/0.1> ;
+    ans:selects <https://answerableagents.org/ns/profile/identity/anonymous/0.1>,
+        <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1>,
+        <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>,
+        <https://answerableagents.org/ns/profile/authenticity/jws/0.1>,
+        <https://answerableagents.org/ns/profile/trust/register-chain/0.1>,
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>,
+        <https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1>,
+        <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1>,
+        <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1>,
+        <https://answerableagents.org/ns/profile/transport/direct-http/0.1>,
+        <https://answerableagents.org/ns/profile/data-access/by-query/0.1>,
+        <https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> ;
+    ans:carriedAs <https://w3id.org/jeswr/awp#config/public-readonly-ed25519/0.1> ;
+    ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/0.1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1>,
+        <https://answerableagents.org/ns/vocab/results/0.1>,
+        <https://answerableagents.org/ns/vocab/verdicts/0.1>,
+        <https://answerableagents.org/ns/vocab/outcomes/0.1>,
+        <https://answerableagents.org/ns/vocab/message-kinds/0.1>,
+        <https://answerableagents.org/ns/vocab/checks/0.1>,
+        <https://answerableagents.org/ns/vocab/assurances/0.1>,
+        <https://answerableagents.org/ns/vocab/methods/0.1>,
+        <https://answerableagents.org/ns/vocab/uses/0.1>,
+        <https://answerableagents.org/ns/vocab/purposes/0.1>,
+        <https://answerableagents.org/ns/vocab/layers/0.1>,
+        <https://answerableagents.org/ns/vocab/profile-statuses/0.1> ;
+    ans:parameter <https://answerableagents.org/ns/config/public-read/0.1/parameter/signature-algorithm> ;
+    prof:hasResource <https://answerableagents.org/ns/config/public-read/0.1/resource/specification>,
+        <https://answerableagents.org/ns/config/public-read/0.1/resource/vocabulary>,
+        <https://answerableagents.org/ns/config/public-read/0.1/resource/shapes>,
+        <https://answerableagents.org/ns/config/public-read/0.1/resource/context>,
+        <https://answerableagents.org/ns/config/public-read/0.1/resource/configuration-shapes> .
+
+<https://answerableagents.org/ns/config/public-read/0.1/parameter/signature-algorithm> a schema:PropertyValue ;
+    rdfs:label "Signature algorithm" ;
+    schema:propertyID <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    schema:value "EdDSA" .
+
+<https://answerableagents.org/ns/config/public-read/0.1/resource/configuration-shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a description of a configuration meets" ;
+    prof:hasRole role:constraints ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable-profiles.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/public-read/0.1/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of public-read/0.1" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/20-baseline.md#the-answerable-baseline-baseline01> .
+
+<https://answerableagents.org/ns/config/public-read/0.1/resource/vocabulary> a prof:ResourceDescriptor ;
+    rdfs:label "The message model as an ontology" ;
+    prof:hasRole role:vocabulary ;
+    dcterms:format "text/turtle" ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.ttl> .
+
+<https://answerableagents.org/ns/config/public-read/0.1/resource/shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a well-formed message meets" ;
+    prof:hasRole role:validation ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/public-read/0.1/resource/context> a prof:ResourceDescriptor ;
+    rdfs:label "The JSON-LD context a message carries" ;
+    prof:hasRole role:schema ;
+    dcterms:format "application/ld+json" ;
+    prof:hasArtifact <https://w3id.org/jeswr/awp/context/v1> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1> a awp:Configuration, prof:Profile ;
+    rdfs:label "Entry by email" ;
+    rdfs:comment "The entry configuration: it works over ordinary email, for a person with no agent." ;
+    dcterms:identifier "entry-email/0.1" ;
+    owl:versionInfo "0.1" ;
+    prof:isProfileOf <https://answerableagents.org/ns/spec/core/0.7> ;
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7>,
+        <https://answerableagents.org/ns/spec/decision-semantics/0.1> ;
+    ans:selects <https://answerableagents.org/ns/profile/identity/email-endpoint/0.1>,
+        <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/0.1>,
+        <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1>,
+        <https://answerableagents.org/ns/profile/authenticity/jws/0.1>,
+        <https://answerableagents.org/ns/profile/trust/pinned-list/0.1>,
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>,
+        <https://answerableagents.org/ns/profile/usage-control/human-approval/0.1>,
+        <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1>,
+        <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1>,
+        <https://answerableagents.org/ns/profile/transport/email/0.1>,
+        <https://answerableagents.org/ns/profile/data-access/by-value/0.1>,
+        <https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> ;
+    ans:carriedAs <https://w3id.org/jeswr/awp#config/entry-email/0.1> ;
+    ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/0.1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1>,
+        <https://answerableagents.org/ns/vocab/results/0.1>,
+        <https://answerableagents.org/ns/vocab/verdicts/0.1>,
+        <https://answerableagents.org/ns/vocab/outcomes/0.1>,
+        <https://answerableagents.org/ns/vocab/message-kinds/0.1>,
+        <https://answerableagents.org/ns/vocab/checks/0.1>,
+        <https://answerableagents.org/ns/vocab/assurances/0.1>,
+        <https://answerableagents.org/ns/vocab/methods/0.1>,
+        <https://answerableagents.org/ns/vocab/uses/0.1>,
+        <https://answerableagents.org/ns/vocab/purposes/0.1>,
+        <https://answerableagents.org/ns/vocab/layers/0.1>,
+        <https://answerableagents.org/ns/vocab/profile-statuses/0.1> ;
+    ans:parameter <https://answerableagents.org/ns/config/entry-email/0.1/parameter/signature-algorithm> ;
+    prof:hasResource <https://answerableagents.org/ns/config/entry-email/0.1/resource/specification>,
+        <https://answerableagents.org/ns/config/entry-email/0.1/resource/vocabulary>,
+        <https://answerableagents.org/ns/config/entry-email/0.1/resource/shapes>,
+        <https://answerableagents.org/ns/config/entry-email/0.1/resource/context>,
+        <https://answerableagents.org/ns/config/entry-email/0.1/resource/configuration-shapes> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/parameter/signature-algorithm> a schema:PropertyValue ;
+    rdfs:label "Signature algorithm" ;
+    schema:propertyID <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    schema:value "EdDSA" .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/resource/configuration-shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a description of a configuration meets" ;
+    prof:hasRole role:constraints ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable-profiles.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of entry-email/0.1" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/20-baseline.md#the-entry-configuration-entry-email01> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/resource/vocabulary> a prof:ResourceDescriptor ;
+    rdfs:label "The message model as an ontology" ;
+    prof:hasRole role:vocabulary ;
+    dcterms:format "text/turtle" ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.ttl> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/resource/shapes> a prof:ResourceDescriptor ;
+    rdfs:label "The shapes a well-formed message meets" ;
+    prof:hasRole role:validation ;
+    dcterms:format "text/turtle" ;
+    dcterms:conformsTo <http://www.w3.org/ns/shacl#> ;
+    prof:hasArtifact <https://raw.githubusercontent.com/jeswr/solid-sdk/main/packages/agent-reference/vocab/answerable.shacl.ttl> .
+
+<https://answerableagents.org/ns/config/entry-email/0.1/resource/context> a prof:ResourceDescriptor ;
+    rdfs:label "The JSON-LD context a message carries" ;
+    prof:hasRole role:schema ;
+    dcterms:format "application/ld+json" ;
+    prof:hasArtifact <https://w3id.org/jeswr/awp/context/v1> .

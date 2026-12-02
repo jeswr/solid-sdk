@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -46,13 +47,13 @@ disclosure, which chooses how little to show. Outbound accountability, which att
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `jws` | Signed statement (JWS) | Baseline | JWS (RFC 7515), EdDSA or ES256, JCS (RFC 8785) | Standard |
-| `data-integrity` | Data Integrity proof | Defined | W3C Data Integrity 1.0, EdDSA and ECDSA cryptosuites | Standard |
-| `origin-hosted` | Served from the source's domain | Defined | HTTPS, a register that anchors sources to addresses | Standard |
-| `selective-disclosure` | Selective disclosure | Sketch | SD-JWT VC, `ecdsa-sd-2023`; BBS | Standard; BBS is a candidate |
-| `zk-query-proof` | Zero-knowledge proof of a query | Sketch | Proofs of query results over signed credentials | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `jws` | Signed statement (JWS) | Baseline | JWS (RFC 7515), EdDSA or ES256, JCS (RFC 8785) | Standard | `https://answerableagents.org/ns/profile/authenticity/jws` |
+| `data-integrity` | Data Integrity proof | Defined | W3C Data Integrity 1.0, EdDSA and ECDSA cryptosuites | Standard | `https://answerableagents.org/ns/profile/authenticity/data-integrity` |
+| `origin-hosted` | Served from the source's domain | Defined | HTTPS, a register that anchors sources to addresses | Standard | `https://answerableagents.org/ns/profile/authenticity/origin-hosted` |
+| `selective-disclosure` | Selective disclosure | Sketch | SD-JWT VC, `ecdsa-sd-2023`; BBS | Standard; BBS is a candidate | `https://answerableagents.org/ns/profile/authenticity/selective-disclosure` |
+| `zk-query-proof` | Zero-knowledge proof of a query | Sketch | Proofs of query results over signed credentials | Research | `https://answerableagents.org/ns/profile/authenticity/zk-query-proof` |
 
 ### `jws`
 
