@@ -285,7 +285,7 @@ it("falls back to the room link when a result identifier cannot be encoded", asy
 it("keeps server pages independent of search params for native static export", async () => {
   const [search, room] = await Promise.all([
     readFile(new URL("../src/app/(suite)/chat/search/page.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../src/app/(suite)/chat/r/[ref]/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/(suite)/chat/r/[ref]/layout.tsx", import.meta.url), "utf8"),
   ]);
   expect(search).not.toContain("searchParams");
   expect(search).toContain("<Suspense>");

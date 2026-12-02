@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { notifySavedText } from "@jeswr/suite-sdk/chips";
 import { Button, IconButton, toast } from "@jeswr/suite-ui";
@@ -16,6 +17,8 @@ export function Composer({
   onEdit,
   lastOwn,
   disabledReason,
+  draftKey = url,
+  label = "Message",
 }: {
   url: string;
   send: (text: string) => void;
@@ -23,10 +26,14 @@ export function Composer({
   onEdit: (message: Message | undefined) => void;
   lastOwn: Message | undefined;
   disabledReason?: string | undefined;
+  /** Where the unsent draft is kept; a thread keeps its own draft apart from the room's. */
+  draftKey?: string;
+  /** The field's accessible name and placeholder stem, such as "Reply". */
+  label?: string;
 }) {
   const actions = useChatActions();
   const sessionState = usePodSessionState();
-  const [storedDraft, setStoredDraft] = useDraft(url);
+  const [storedDraft, setStoredDraft] = useDraft(draftKey);
   const [editDraft, setEditDraft] = useState("");
   const draft = editing ? editDraft : storedDraft;
   const setDraft = editing ? setEditDraft : setStoredDraft;
@@ -89,14 +96,14 @@ export function Composer({
         </div>
       )}
       <label className="sr-only" htmlFor={id}>
-        {editing ? "Edit message" : "Message"}
+        {editing ? "Edit message" : label}
       </label>
       <div className="chat-compose-row">
         <ChipTextarea
           id={id}
           ref={field}
           rows={2}
-          placeholder="Write a message…"
+          placeholder={label === "Message" ? "Write a message…" : `${label}…`}
           value={draft}
           disabled={!!disabledReason || saving}
           aria-describedby={`${id}-hint`}

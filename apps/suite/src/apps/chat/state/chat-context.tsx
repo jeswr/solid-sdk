@@ -49,7 +49,7 @@ interface ChatContextValue {
   invalidate: () => void;
   trackRooms: (rooms: JoinedRoom[]) => void;
   outbox: Outgoing[];
-  send: (room: string, text: string) => void;
+  send: (room: string, text: string, inReplyTo?: string) => void;
   retrySend: (id: string) => void;
   discard: (id: string) => void;
   acknowledge: (ids: ReadonlySet<string>) => void;
@@ -334,7 +334,7 @@ export function useSend(url: string) {
     error: undefined,
     retry: chat.retrySend,
     discard: chat.discard,
-    send: (text: string) => chat.send(url, text),
+    send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
   };
 }
 export function useUnread() {

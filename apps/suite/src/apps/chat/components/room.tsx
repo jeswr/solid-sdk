@@ -25,23 +25,26 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { Copy, Info, MessageSquare } from "lucide-react";
-import { useSearchParams } from "next/navigation";
+import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
-import { decodeIdentifierRef, decodeRef } from "@/lib/refs";
-import { usePageRouteParams } from "@/lib/route-params";
+import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
+import { useRouteParams } from "@/lib/route-params";
 import { AppHeading, useAppShell } from "@/shell/app-frame";
 import type { Message } from "../lib/client";
-import { roomContainer } from "../lib/model";
+import { messageResource, roomContainer } from "../lib/model";
+import { threadRoots } from "../lib/timeline";
 import {
   useChat,
   useChatActions,
   useMessages,
+  useReadPreferences,
   useRoom,
   useRooms,
   useSend,
 } from "../state/chat-context";
 import { ChatFailure, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
+import { ThreadPane } from "./thread";
 import { Timeline } from "./timeline";
 
 function TaskDialog({
@@ -137,7 +140,22 @@ function MemberAvatar({ webId }: { webId: string }) {
     </li>
   );
 }
-export function RoomView({ url, messageId }: { url: string; messageId?: string | undefined }) {
+/** The route of a room, or of one of its threads. */
+export function roomHref(url: string, thread?: string): string {
+  const room = `/chat/r/${encodeRef(url)}`;
+  return thread === undefined ? room : `${room}/t/${encodeIdentifierRef(thread)}`;
+}
+export function RoomView({
+  url,
+  messageId,
+  thread,
+}: {
+  url: string;
+  messageId?: string | undefined;
+  /** The open thread's first message; null when the thread link was not valid. */
+  thread?: string | null | undefined;
+}) {
+  const router = useRouter();
   const room = useRoom(url);
   const joined = useRooms();
   const messages = useMessages(url, room.data?.created);
@@ -155,25 +173,38 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
   const [renderedAt, setRenderedAt] = useState(0);
   const [messageNotice, setMessageNotice] = useState("");
   const historyRequest = useRef(false);
-  const jump = useRef({ messageId, pages: 0, cursor: "" });
+  // A linked message or thread that isn't loaded yet is looked for in older pages.
+  const seek = messageId ?? thread ?? undefined;
+  const jump = useRef({ seek, pages: 0, cursor: "" });
+  const [exhausted, setExhausted] = useState<string>();
+  // The read position when the room opened, kept while it stays open so the "New messages"
+  // line does not vanish as soon as the room is marked read.
+  const preferences = useReadPreferences();
+  const [openedRead, setOpenedRead] = useState<number | null>();
+  useEffect(() => {
+    if (openedRead === undefined && preferences.data)
+      setOpenedRead(preferences.data.find((marker) => marker.roomId === url)?.lastRead ?? null);
+  }, [openedRead, preferences.data, url]);
+  const readKnown = openedRead !== undefined || preferences.status === "error";
   const member = room.data?.members.includes(session.webId);
   const isJoined = joined.data?.some((room) => room.url === url);
   useEffect(() => {
     setCurrentRoom(url);
   }, [url, setCurrentRoom]);
   useEffect(() => {
-    if (jump.current.messageId !== messageId) {
-      jump.current = { messageId, pages: 0, cursor: "" };
+    if (jump.current.seek !== seek) {
+      jump.current = { seek, pages: 0, cursor: "" };
       setMessageNotice("");
     }
-    if (!messageId || !messages.data || messages.status !== "ready") return;
-    if (messages.data.messages.some((message) => message.id === messageId)) {
+    if (!seek || !messages.data || messages.status !== "ready") return;
+    if (messages.data.messages.some((message) => message.id === seek)) {
       setMessageNotice("");
       return;
     }
     const cursor = messages.data.next?.toISOString();
     if (!cursor || jump.current.pages >= 4) {
-      setMessageNotice("This message couldn't be found in the loaded history.");
+      setExhausted(seek);
+      if (messageId) setMessageNotice("This message couldn't be found in the loaded history.");
       return;
     }
     // A paging render can still expose the previous snapshot. Consume each cursor once.
@@ -182,7 +213,7 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
     jump.current.pages++;
     historyRequest.current = true;
     messages.loadOlder();
-  }, [messageId, messages.data, messages.status, messages.loadOlder]);
+  }, [seek, messageId, messages.data, messages.status, messages.loadOlder]);
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
@@ -192,7 +223,8 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
         !document.hasFocus() ||
         !isJoined ||
         !messages.data ||
-        !room.data
+        !room.data ||
+        !readKnown
       )
         return;
       const at = renderedAt;
@@ -210,7 +242,7 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       removeEventListener("focus", mark);
       document.removeEventListener("visibilitychange", mark);
     };
-  }, [actions, url, isJoined, messages.data, room.data, renderedAt]);
+  }, [actions, url, isJoined, messages.data, room.data, renderedAt, readKnown]);
   const copy = () => {
     void navigator.clipboard.writeText(client.inviteLink(url, location.origin)).then(
       () => toast.success("Invite link copied"),
@@ -265,7 +297,23 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
     )
     .at(-1);
-  return (
+  const confirmDelete = (message: Message) => {
+    setDeleteError("");
+    setDeleteModeration(message.author !== session.webId);
+    setDeleting(message);
+  };
+  const threadRoot =
+    typeof thread === "string" ? (threadRoots(list).get(thread) ?? thread) : undefined;
+  const rootMessage = list.find((message) => message.id === threadRoot);
+  const threadState =
+    thread === null
+      ? "invalid"
+      : rootMessage && rootMessage.inReplyTo === undefined
+        ? "ready"
+        : rootMessage || exhausted === thread || messages.status === "error"
+          ? "missing"
+          : "loading";
+  const roomPane = (
     <div className="chat-room">
       <header className="chat-room-header">
         <span className="chat-room-symbol" aria-hidden="true">
@@ -334,14 +382,12 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
           onRendered={setRenderedAt}
           loadOlder={messages.loadOlder}
           onEdit={setEditing}
-          onDelete={(message) => {
-            setDeleteError("");
-            setDeleteModeration(message.author !== session.webId);
-            setDeleting(message);
-          }}
+          onDelete={confirmDelete}
           onTask={setTask}
           retry={send.retry}
           discard={send.discard}
+          onThread={(root) => router.push(roomHref(url, root))}
+          lastRead={isJoined ? openedRead : undefined}
         />
       )}
       {joined.status === "error" && joined.data && (
@@ -431,26 +477,70 @@ export function RoomView({ url, messageId }: { url: string; messageId?: string |
       {task && <TaskDialog message={task} url={url} onClose={() => setTask(undefined)} />}
     </div>
   );
+  if (thread === undefined) return roomPane;
+  return (
+    <div className="chat-room-split">
+      {roomPane}
+      <ThreadPane
+        key={threadRoot ?? ""}
+        url={url}
+        root={threadRoot ?? ""}
+        messages={list}
+        outgoing={send.data}
+        state={threadState}
+        canRewrite={canRewrite}
+        canModerate={canModerate}
+        disabledReason={
+          !isJoined || !member
+            ? "Join this room to reply."
+            : messages.status === "error"
+              ? "Messages couldn't be loaded. Retry to send a message."
+              : undefined
+        }
+        send={send.send}
+        onDelete={confirmDelete}
+        onTask={setTask}
+        retry={send.retry}
+        discard={send.discard}
+        onClose={() => router.push(roomHref(url))}
+      />
+    </div>
+  );
 }
-/** Reads the room ref on the client so the native export's placeholder page works too. */
+/**
+ * Reads the room (and thread) refs on the client so the native export's placeholder pages work
+ * too. It renders in the room's layout, so opening or closing a thread keeps the room mounted.
+ */
 export function RoomPageRoute() {
-  const params = usePageRouteParams<{ ref: string }>("/chat/r/[ref]");
-  if (!params)
-    return (
-      <div className="chat-state" role="status">
-        Opening this conversation…
-      </div>
-    );
-  return <RoomRoute reference={params.ref} />;
+  const threadParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]/t/[msgRef]");
+  const roomParams = useRouteParams<{ ref: string; msgRef?: string }>("/chat/r/[ref]");
+  const pathname = usePathname();
+  const params = threadParams?.msgRef !== undefined ? threadParams : roomParams;
+  if (!params) {
+    if (!pathname || pathname.split("/").includes("__"))
+      return (
+        <div className="chat-state" role="status">
+          Opening this conversation…
+        </div>
+      );
+    notFound();
+  }
+  return <RoomRoute reference={params.ref} thread={params.msgRef} />;
 }
-export function RoomRoute({ reference }: { reference: string }) {
+export function RoomRoute({ reference, thread }: { reference: string; thread?: string }) {
   return (
     <Suspense>
-      <RoomRouteContent reference={reference} />
+      <RoomRouteContent reference={reference} thread={thread} />
     </Suspense>
   );
 }
-function RoomRouteContent({ reference }: { reference: string }) {
+function RoomRouteContent({
+  reference,
+  thread: threadReference,
+}: {
+  reference: string;
+  thread?: string | undefined;
+}) {
   const messageReference = useSearchParams().get("message");
   const { client } = useChat();
   let url: string;
@@ -474,6 +564,16 @@ function RoomRouteContent({ reference }: { reference: string }) {
   } catch {
     messageId = undefined;
   }
+  // A thread names a message of this room; any other link opens the room with a notice.
+  let thread: string | null | undefined;
+  if (threadReference !== undefined) {
+    try {
+      thread = decodeIdentifierRef(threadReference);
+      messageResource(url, thread);
+    } catch {
+      thread = null;
+    }
+  }
   if (!client.canOpen(url))
     return (
       <div className="chat-state" role="alert">
@@ -485,5 +585,5 @@ function RoomRouteContent({ reference }: { reference: string }) {
         <a href="/chat">Back to Chat</a>
       </div>
     );
-  return <RoomView key={url} url={url} messageId={messageId} />;
+  return <RoomView key={url} url={url} messageId={messageId} thread={thread} />;
 }

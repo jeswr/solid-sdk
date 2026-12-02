@@ -426,6 +426,10 @@ export class ChatClient {
             message.id.length > MAX_MESSAGE_ID_LENGTH ||
             room.url.length > MAX_MESSAGE_ID_LENGTH ||
             !message.id.isWellFormed() ||
+            (message.inReplyTo !== undefined &&
+              (message.inReplyTo.length > MAX_MESSAGE_ID_LENGTH ||
+                !message.inReplyTo.trim() ||
+                !message.inReplyTo.isWellFormed())) ||
             !room.url.isWellFormed() ||
             !isWithinPodScope(room.url, httpIri(message.id)) ||
             message.content.length > MAX_MESSAGE_TEXT_LENGTH ||
@@ -457,7 +461,7 @@ export class ChatClient {
           text: message.content.toWellFormed(),
           createdAt,
           hasAttachment: false,
-          inReplyTo: null,
+          inReplyTo: message.inReplyTo ?? null,
         };
         snapshot.set(message.id, { room: summary, message, record });
       }
@@ -481,9 +485,21 @@ export class ChatClient {
   async send(
     room: string,
     text: string,
-    { id = crypto.randomUUID(), at = new Date() }: { id?: string; at?: Date } = {},
+    {
+      id = crypto.randomUUID(),
+      at = new Date(),
+      inReplyTo,
+    }: { id?: string; at?: Date; inReplyTo?: string | undefined } = {},
   ): Promise<Message> {
-    const input = { id, at, author: this.webId, content: text };
+    // A reply names a message of this room, never an arbitrary IRI.
+    if (inReplyTo !== undefined) messageResource(room, inReplyTo);
+    const input = {
+      id,
+      at,
+      author: this.webId,
+      content: text,
+      ...(inReplyTo !== undefined ? { inReplyTo } : {}),
+    };
     const send = () => sendMessage(this.fetch, room, input);
     let document: Awaited<ReturnType<typeof sendMessage>>;
     try {
