@@ -34,6 +34,14 @@ it("recognises files inside the room, never containers, chat data, ACLs or other
     `${ROOM}index.ttl`,
     `${ROOM}.acl`,
     `${ROOM}x.META`,
+    `${ROOM}x.acr`,
+    `${ROOM}x.jsonld`,
+    `${ROOM}x.nt`,
+    `${ROOM}x.n3`,
+    `${ROOM}x.rdf`,
+    `${ROOM}x.trig`,
+    `${ROOM}x.nq`,
+    `${ROOM}x.owl`,
     `${ROOM}a.pdf?x=1`,
     `${ROOM}a.pdf#x`,
     `${ROOT}chat/rooms/ab/c.pdf`,
@@ -64,6 +72,8 @@ it("makes attachment names safe path segments that are never chat data", () => {
   expect(attachmentName("index.ttl")).toBe("index.ttl.txt");
   expect(attachmentName(".acl")).toBe("acl");
   expect(attachmentName("x.meta")).toBe("x.meta.txt");
+  for (const extension of ["acr", "jsonld", "nt", "nq", "n3", "rdf", "owl", "trig"])
+    expect(attachmentName(`data.${extension}`)).toBe(`data.${extension}.txt`);
   expect(attachmentName("a".repeat(300))).toHaveLength(100);
 });
 
@@ -80,14 +90,33 @@ it("uploads into the sender's own container, lists the file and refuses unsafe u
   const put = fetch.mock.calls.find(([, init]) => init?.method === "PUT" && String(init.body));
   expect(put).toBeDefined();
   expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("if-none-match")).toBe("*");
+  expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("content-type")).toBe("text/plain");
   expect(await client.files(room.url)).toContain(url);
   expect(await (await pod.fetch(url)).text()).toBe("hello");
-  // RDF and malformed media types are stored as plain bytes.
-  for (const type of ["text/turtle", "application/ld+json", "bad type"]) {
+  // RDF, pages, SVG, XML, script and malformed media types are stored as plain bytes.
+  for (const type of [
+    "text/turtle",
+    "application/ld+json",
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "text/xml",
+    "text/javascript",
+    "application/atom+xml",
+    "bad type",
+  ]) {
     await client.attach(room.url, new File(["x"], "data", { type }));
     expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("content-type")).toBe(
       "application/octet-stream",
     );
+  }
+  // Office documents and other ordinary types keep their type.
+  for (const type of [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/pdf",
+  ]) {
+    await client.attach(room.url, new File(["x"], "doc", { type }));
+    expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("content-type")).toBe(type);
   }
   fetch.mockClear();
   const big = new File(["x"], "big.bin");

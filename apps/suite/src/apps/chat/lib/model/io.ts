@@ -223,6 +223,11 @@ async function roomLayout(
 }
 /** Largest attachment Chat uploads; bigger files belong in Drive. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Names a pod may treat as RDF, an ACL or ACR, or its metadata. */
+const DATA_EXTENSION = /\.(?:ttl|acl|acr|meta|jsonld|nt|nq|n3|rdf|owl|trig)$/i;
+/** Media types a pod could parse as data or a browser could run as a page or script. */
+const ACTIVE_TYPE =
+  /^(?:text\/(?:html|xml|javascript|ecmascript|turtle|n3)|application\/(?:xhtml\+xml|xml|javascript|ecmascript|ld\+json|n-triples|n-quads|trig|rdf\+xml|x-turtle)|image\/svg\+xml)$|\+xml$/i;
 /** A file name that is safe as one path segment and never mistaken for chat data or an ACL. */
 export function attachmentName(name: string): string {
   const clean = name
@@ -231,7 +236,7 @@ export function attachmentName(name: string): string {
     .replace(/^[-.]+|[-.]+$/g, "")
     .slice(0, 100);
   const safe = clean || "file";
-  return /\.(?:ttl|acl|meta)$/i.test(safe) ? `${safe}.txt` : safe;
+  return DATA_EXTENSION.test(safe) ? `${safe}.txt` : safe;
 }
 /**
  * Upload a file into the room: the sender's own member container in a v2 room (where they have
@@ -252,10 +257,10 @@ export async function uploadAttachment(
     container,
     `${crypto.randomUUID().slice(0, 8)}-${attachmentName(file.name)}`,
   );
-  // A plain file, never RDF: the pod must not parse it as room data.
+  // Plain bytes, never data or a page: the pod must not parse it as room data, and opening its
+  // raw address must not run HTML, SVG or script on the pod's origin.
   const type =
-    /^[\w.+-]+\/[\w.+-]+$/.test(file.type) &&
-    !/turtle|rdf|ld\+json|n3|n-triples|n-quads|trig/i.test(file.type)
+    /^[\w.+-]+\/[\w.+-]+$/.test(file.type) && !ACTIVE_TYPE.test(file.type)
       ? file.type
       : "application/octet-stream";
   checked(
@@ -724,11 +729,28 @@ async function replaceAcl(
   const { condition } = await optionalCondition(fetch, base, acl);
   await saveChat(fetch, base, acl, build(acl), condition);
 }
+/** The most people one call may add, so a single request cannot fan out without bound. */
+export const MAX_PEOPLE_PER_ADD = 50;
+/** Attempts when a concurrent change wins a conditional write (HTTP 412). */
+const ADD_ATTEMPTS = 3;
+/** Passes of the reconcile sweep while the descriptor keeps changing underneath it. */
+const RECONCILE_PASSES = 3;
+/**
+ * The ACLs an add rewrote, across every attempt: member container or room URL to the owner of
+ * the member container (undefined for the room).
+ */
+type Granted = Map<string, string | undefined>;
 /**
  * Add people to a member-container (v2) room the actor created. Access comes first: each new
  * member gets their own container (Write for them, Read for everyone), every existing member
  * container and the room grant Read to the full list, and only then does the descriptor list
- * them, so a listed member can always read and post. Rerunning after a failure completes it.
+ * them, so a listed member can always read and post.
+ *
+ * Every write is conditional. When a concurrent change wins one (412), the whole add reruns from
+ * a fresh descriptor. A rerun that finds nobody left to add (another tab listed them) repairs the
+ * ACLs that earlier attempts wrote from a stale list. Any other failure, or running out of
+ * attempts, reconciles every ACL any attempt rewrote to the people the descriptor lists then,
+ * best effort, so a failed add leaves no reader or writer who is not listed.
  */
 export async function addRoomMembers(
   fetch: typeof globalThis.fetch,
@@ -737,8 +759,33 @@ export async function addRoomMembers(
   actor: string,
   people: readonly string[],
 ): Promise<{ document: ChatDocument; added: string[] }> {
+  if (people.length > MAX_PEOPLE_PER_ADD) throw new ChatModelError("too-many");
+  const wanted = [...new Set(people.map(httpIri))];
   const base = roomContainer(storage);
   const container = assertWithinPodScope(base, roomContainer(room));
+  const granted: Granted = new Map();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const result = await addOnce(fetch, base, container, actor, wanted, granted);
+      if (!result.added.length && granted.size)
+        await reconcile(fetch, base, container, actor, granted);
+      return result;
+    } catch (error) {
+      const conflict = error instanceof ChatIoError && error.status === 412;
+      if (conflict && attempt < ADD_ATTEMPTS) continue;
+      if (granted.size) await reconcile(fetch, base, container, actor, granted);
+      throw error;
+    }
+  }
+}
+async function addOnce(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  actor: string,
+  wanted: readonly string[],
+  granted: Granted,
+): Promise<{ document: ChatDocument; added: string[] }> {
   const index = await loadChat(fetch, base, roomIndex(container));
   const layout = await readRoomLayout(container, index.dataset);
   // Direct messages (unnamed rooms) stay between their two people.
@@ -746,27 +793,83 @@ export async function addRoomMembers(
     throw new ChatModelError("invalid-input");
   if (layout.creator !== actor) throw new ChatModelError("not-author");
   const listed = new Set([actor, ...layout.members]);
-  const added = [...new Set(people.map(httpIri))].filter((person) => !listed.has(person));
+  const added = wanted.filter((person) => !listed.has(person));
   if (!added.length) return { document: index, added };
+  // The descriptor is written last and conditionally: refuse before any grant if it cannot be.
+  const ifMatch = strongEtag(index.etag);
   const members = [...listed, ...added].filter((member) => member !== actor);
   for (const member of added) {
     const own = await memberContainer(container, member);
     await ensureContainer(fetch, base, own);
+    granted.set(own, member);
     await replaceAcl(fetch, base, own, (acl) =>
       buildRoomAcl(own, acl, actor, members, "v2", member),
     );
   }
-  for (const { url, owner } of layout.memberContainers)
+  for (const { url, owner } of layout.memberContainers) {
+    granted.set(url, owner);
     await replaceAcl(fetch, base, url, (acl) =>
       buildRoomAcl(url, acl, actor, members, "v2", owner),
     );
+  }
+  granted.set(container, undefined);
   await replaceAcl(fetch, base, container, (acl) =>
     buildRoomAcl(container, acl, actor, members, "v2"),
   );
   const dataset = new Store([...index.dataset]);
   await listMembers(dataset, container, added);
-  const etag = await saveChat(fetch, base, index.url, dataset, {
-    ifMatch: strongEtag(index.etag),
-  });
+  const etag = await saveChat(fetch, base, index.url, dataset, { ifMatch });
   return { document: { url: index.url, dataset, etag }, added };
+}
+/**
+ * Rewrite the given ACLs, the room's and every listed member container's to the people the
+ * descriptor lists now (read afresh, so a concurrent add that succeeded keeps its grants). A
+ * member container's owner keeps Write only while listed. When the descriptor changed during
+ * the sweep, it runs again with the new list (bounded). Best effort: when the descriptor cannot
+ * be read nothing is rewritten, since guessing the list could remove a listed member's access.
+ */
+async function reconcile(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  actor: string,
+  granted: Granted,
+): Promise<void> {
+  const described = async () => {
+    try {
+      const index = await loadChat(fetch, base, roomIndex(container));
+      const layout = await readRoomLayout(container, index.dataset);
+      const containers = layout?.memberContainers;
+      return layout && containers ? { etag: index.etag, layout, containers } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  let current = await described();
+  for (let pass = 0; current && pass < RECONCILE_PASSES; pass++) {
+    const listed = new Set(current.layout.members);
+    const members = [...listed].filter((member) => member !== actor);
+    const targets: Granted = new Map(granted);
+    targets.set(container, undefined);
+    for (const { url, owner } of current.containers) targets.set(url, owner);
+    for (const [url, writer] of targets) {
+      try {
+        await replaceAcl(fetch, base, url, (acl) =>
+          buildRoomAcl(
+            url,
+            acl,
+            actor,
+            members,
+            "v2",
+            writer !== undefined && listed.has(writer) ? writer : undefined,
+          ),
+        );
+      } catch {
+        // Best effort: the remaining ACLs are still reconciled.
+      }
+    }
+    const next = await described();
+    if (next?.etag === current.etag) return;
+    current = next;
+  }
 }
