@@ -140,7 +140,9 @@ describe("request-service robustness (M3, probe P4)", () => {
     await decideLwsRequest(entry, { approve: false }, s.options);
     expect(s.storage.read.mock.calls.map(([url]) => url)).toEqual([entry.id]);
     s.storage.read.mockClear();
-    expect(await dismissLwsRequest(ids.at(-1) as string, s.options)).toBe(true);
+    // Any other record (listing order is the server's, so the denied one may be the last posted).
+    const other = ids.find((id) => id !== entry.id) as string;
+    expect(await dismissLwsRequest(other, s.options)).toBe(true);
     expect(s.storage.read).toHaveBeenCalledTimes(1);
   });
 

@@ -14,6 +14,7 @@ import {
   lwsModes,
   reservedTargets,
 } from "./lws.js";
+import { isCanonicalTarget } from "./targets.js";
 import type { ResourceKind, Role, RoleError } from "./types.js";
 
 /** Most request records one listing reads; more are reported as `truncated`. */
@@ -52,6 +53,7 @@ export type LwsRequestEntry =
         | "public"
         | "agent-class"
         | "conflicting-constraints"
+        | "non-canonical"
         | "reserved-target";
       version: string;
     };
@@ -121,6 +123,8 @@ function entry(record: ListedRecord, reserved: readonly string[]): LwsRequestEnt
   } catch {
     return unreadable("agent-class");
   }
+  // Another spelling of a target (query, `//`, dot segment, `%67`) could name an access service.
+  if (record.grants.some((g) => !isCanonicalTarget(g.target))) return unreadable("non-canonical");
   // The access services themselves are never grantable: a grant there could mint more grants.
   if (record.grants.some((g) => isReservedTarget(g.target, reserved)))
     return unreadable("reserved-target");
@@ -159,14 +163,28 @@ function entry(record: ListedRecord, reserved: readonly string[]): LwsRequestEnt
 /**
  * List the LWS access request service, reading at most MAX_LWS_REQUESTS members. A member that
  * is a container, cannot be read or decoded, names several agents, the public or an agent class,
- * targets an access service, or asks for one target under different constraints is listed as
- * `unreadable` instead of failing the listing: anyone may write to the request service.
+ * spells a target non-canonically, targets an access service, or asks for one target under
+ * different constraints is listed as `unreadable` instead of failing the listing: anyone may
+ * write to the request service. When `truncated`, reach a known request with `readLwsRequest`.
  */
 export async function listLwsRequests(options: LwsRolesOptions): Promise<LwsRequestListing> {
   const c = core(options);
   const { records, truncated } = await c.listRequestRecords(MAX_LWS_REQUESTS);
   const reserved = reservedTargets(options.storage);
   return { requests: records.map((r) => entry(r, reserved)), truncated };
+}
+
+/**
+ * Read one request record by URL (for example from an LDN notification), however far into the
+ * listing it is. Only members the advertised request service lists are read; anything else
+ * returns undefined. The entry is classified exactly as `listLwsRequests` would list it.
+ */
+export async function readLwsRequest(
+  id: string,
+  options: LwsRolesOptions,
+): Promise<LwsRequestEntry | undefined> {
+  const record = await core(options).findRequestRecord(id);
+  return record === undefined ? undefined : entry(record, reservedTargets(options.storage));
 }
 
 async function remove(options: LwsRolesOptions, record: ListedRecord): Promise<void> {
