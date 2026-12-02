@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Authenticity
 
 Draft 0.5, 13 November 2026. Layer 3 of the paper's seven gaps.
@@ -39,8 +40,8 @@ framework's question. How much weight the statement gets is the reliance layer's
 
 ## Which checks draw on it
 
-Inbound integrity, for the message proof. Inbound source and fitness, for evidence. Outbound
-disclosure, which chooses how little to show. Outbound evidence, which attaches the proofs.
+Inbound integrity, for the message proof. Inbound trust framework and reliance, for evidence. Outbound
+disclosure, which chooses how little to show. Outbound accountability, which attaches the proofs.
 
 ## Suites
 

@@ -20,8 +20,10 @@ Read this repository's `AGENTS.md` and the package README before edits.
 ## Sharing client
 
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
-Use root `checkOwnerOnly({ storage, url, ownerWebId, acpDialect? })` before storing sensitive
-data. It returns the discriminated `OwnerOnlyResult`: `{ private: true }` or
+Before storing sensitive data use root `checkOwnerOnly({ storage, url, ownerWebId, accessModel?,
+acpDialect? })` (conflict: `isOwnerOnlyConflictError`) or `checkOwnerOnlyAuto`. WAC `private: true`
+needs non-null `head.allow` (else `no-wac-evidence`; non-owner grants still reported; README).
+`checkOwnerOnly` returns the discriminated `OwnerOnlyResult`: `{ private: true }` or
 `{ private: false, reasons: OwnerOnlyReason[] }`, with subject kind, modes and refusal code,
 never raw policies, identifiers or error text. Never build a privacy assertion on `readGrants`,
 `grantsWithRoles`, or caller-only `effective()`: roles omit odd/partial grants.
@@ -59,11 +61,11 @@ Use the public StorageClient interface. Never fetch directly or reach into backe
 comes from available `features.accessControl`; Solid methods use HEAD's advertised ACL/ACR
 link, readRdf, then writeRdf with the access document's non-wildcard ETag. No automatic retries,
 suffix guesses, ancestor resolution or creation of missing access documents. Preserve unrelated
-RDF. Do not refuse on `head.allow`/WAC-Allow: with reactive (anonymous-first)
-auth it describes the anonymous caller on any publicly readable resource, so it would block the
-owner from revoking exactly when a resource is public. The server authorises the ACL read and
-the If-Match write; propagate its 401/403 as `forbidden`. Do not trust `allow` as the signed-in
-user's permissions (`effective()` and the move guard still do; see the README known limitation).
+RDF. share/revoke refuse early (`forbidden`, no ACL read) only on a non-null `head.allow`
+without Control: storage-client reports the anonymous view of a publicly readable resource
+under reactive (anonymous-first) auth as `allow: null`, so non-null is the identified requester's
+own modes. Never refuse on `null` or on the `public` group; the server authorises the ACL read and
+the If-Match write, and its 401/403 propagates as `forbidden` (see the README known limitation).
 
 Read and author access graphs using `@solid/object` AclResource/Authorization and
 AccessControlResource/AccessControl/Policy/Matcher, with typed `@rdfjs/wrapper` accessors for
@@ -211,46 +213,42 @@ deadline plus caller lifetime; use it rather than copying transport wrappers) ar
 README. With `createInboxReader`, discovery failures read as no inbox (empty); listing 404 is empty;
 listing 401/403, 5xx and network failures reject. Fence every await; reuse the reader.
 
-For `./requests-solid`, preserve resolve-once target pinning before the Approving CAS, deterministic
-grant IDs, create-only records/receipts, ACL writes after the CAS, and forward-only snapshot recovery.
-On 412 re-read and observe the winner. Require strong ETags for request updates; grant through
-`./roles` `addGrant` (roles, additive, conditional) and rethrow its refusals unretried. Reject off-storage targets and credentialed discovery links.
-Keep parsing lenient, byte/member work bounded, and requester metadata notification-local.
-Approvals grant Viewer or Editor only (append-only requests are refused). Accept WAC and the
-roles layer's CSS ACP subset, requiring the storage root, records folder and targets to agree.
-Detect models from the advertised documents, never from `rel="acl"` alone (ESS uses it too).
-Pin each grant to its detected model; refuse changed/mixed/unknown models with
-`UnsupportedAccessModelError`. CSS ACP uses `acl:*` modes and resource Control. The request API
-keeps the roles layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs,
-`acp:*` modes and `access`/`memberAccess` management are unsupported and must refuse before grants.
-WAC/ACP expiry is receipt metadata only: report `expiryEnforced: false`, never imply revocation.
-Delivery through unauthenticated `publicFetch` is best effort and cannot roll back committed decisions;
-it never falls back to global fetch, and requester URLs must be public HTTPS (a URL check only: in
-Node pass a DNS-checking `publicFetch`, e.g. `createGuardedFetch()` from `@jeswr/guarded-fetch`).
-Records live in an owner-only `settings/access-records/` folder (created or verified before any
-write); resume only from the owner's pinned decision there, never from the requester's notification.
-Sealing the folder stores a random records key on its ACL/ACR document subject (minted only after
-the folder is shown private; a key found next to the unverified mark is replaced; a private folder
-with no key is given one only while it holds nothing but its access document, and otherwise
-refused so its records are never silently orphaned). Decision records are named from that key, the request URL, the requester, what was asked and a generation number, and say `approving`,
-`approved` or `denied`; a finished record only matches a request in the same state, so a new request
-at a reused URL starts a new generation. Grant and denial-receipt IDs derive from the record URL, so
-they are bound to the requester. Never grant the storage root (slashless form included) or anything
-under `<storage>settings/`, whether discovered or pinned; compare the decoded path
-case-insensitively, never raw strings, and refuse any target with a query, fragment, empty segment
-or an ambiguous percent-encoding (unreserved characters, `%`, `/`, `\`, controls, invalid UTF-8),
-and segments ending in a dot or space or containing `::`; ordinary encoded names (spaces, non-ASCII)
-stay shareable; access-control and metadata documents (`.acl`, `.acr`, `.meta`) are never targets. A
-resumed approval (pending or Approving) compares role and expiry including their absence; only
-`dataTypes` may be omitted to keep the pinned subset. Legacy records with only `chosen.viewer` infer
-their role from pinned modes; omit `role` or repeat that role to resume, preserving the older API's
-default. New records distinguish an omitted role explicitly. Explicitly different legacy roles
-refuse with the inferred role in the error, in both `decide` and `previewDecision`. Different
-choices refuse. Approval results include `choices` with the actual granted types, strongest applied
-`role`, exact roles per target URL in
-`targetRoles`, and recorded expiry (`Date`), including on
-completed replays that ignore new choices. A lost pin or CAS reports the request's re-read status
-in `RequestConflictError`.
+For `./requests-solid`, preserve resolve-once target pinning before the Approving CAS, deterministic grant IDs,
+create-only records/receipts, ACL writes after the CAS, and forward-only snapshot recovery. On 412 re-read and
+observe the winner. Require strong ETags for request updates; grant through `./roles` `addGrant` (roles, additive,
+conditional) and rethrow its refusals unretried. Reject off-storage targets and credentialed discovery links. Keep
+parsing lenient, byte/member work bounded, and requester metadata notification-local. Approvals grant Viewer or
+Editor only (append-only requests are refused). Accept WAC and the roles layer's CSS ACP subset, requiring the
+storage root, records folder and targets to agree. Detect models from the advertised documents, never from
+`rel="acl"` alone (ESS uses it too). Pin each grant to its detected model; refuse changed/mixed/unknown models with
+`UnsupportedAccessModelError`. CSS ACP uses `acl:*` modes and resource Control. The request API keeps the roles
+layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs, `acp:*` modes and
+`access`/`memberAccess` management are unsupported and must refuse before grants. WAC/ACP expiry is receipt metadata
+only: report `expiryEnforced: false`, never imply revocation. Delivery through unauthenticated `publicFetch` is best
+effort and cannot roll back committed decisions; it never falls back to global fetch, and requester URLs must be
+public HTTPS (a URL check only: in Node pass a DNS-checking `publicFetch`, e.g. `createGuardedFetch()` from
+`@jeswr/guarded-fetch`). Records live in an owner-only `settings/access-records/` folder (created or verified before
+any write); resume only from the owner's pinned decision there, never from the requester's notification. Sealing the
+folder stores a random records key on its ACL/ACR document subject (minted only after the folder is shown private; a
+key found next to the unverified mark is replaced; a private folder with no key is given one only while it holds
+nothing but its access document, and otherwise refused so its records are never silently orphaned). Decision records
+are named from that key, the request URL, the requester, what was asked and a generation number, and say
+`approving`, `approved` or `denied`; a finished record only matches a request in the same state, so a new request at
+a reused URL starts a new generation. Grant and denial-receipt IDs derive from the record URL, so they are bound to
+the requester. Never grant the storage root (slashless form included) or anything under `<storage>settings/`,
+whether discovered or pinned; compare the decoded path case-insensitively, never raw strings, and refuse any target
+with a query, fragment, empty segment or an ambiguous percent-encoding (unreserved characters, `%`, `/`, `\`,
+controls, invalid UTF-8), and segments ending in a dot or space or containing `::`; ordinary encoded names (spaces,
+non-ASCII) stay shareable; access-control and metadata documents (`.acl`, `.acr`, `.meta`) are never targets. A
+resumed approval (pending or Approving) compares role and expiry including their absence; only `dataTypes` may be
+omitted to keep the pinned subset. Legacy records with only `chosen.viewer` infer their role from pinned modes; omit
+`role` or repeat that role to resume, preserving the older API's default. New records distinguish an omitted role
+explicitly. Explicitly different legacy roles refuse with the inferred role in the error, in both `decide` and
+`previewDecision`. Different choices refuse. Approval results include `choices` with the actual granted types,
+strongest applied `role`, exact roles per target URL in `targetRoles` (plus `targetDataTypes` when recorded), and
+recorded expiry (`Date`), including on completed replays that ignore new choices. `listRequests` attaches the
+fail-closed `recorded` pin to pending entries (README "Listing"). A lost pin or CAS reports the request's re-read
+status in `RequestConflictError`.
 
 For ACP records, use the roles layer's raw bounded ACR discovery, preserving all triples rather than
 projecting conditions to role rows. Verify every reachable local control/policy/matcher and all
@@ -352,19 +350,18 @@ mixed-model refusals, which requests-solid reports as `UnsupportedAccessModelErr
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 
-`readAccessModes` returns the raw per-principal modes (`resource`, and `members` for containers)
-with `readGrants`' version token; it keeps principals that map to no role and is the API for
-owner-only/no-other-writer checks; its `governedBy` says whose WAC document applies (own vs
-inherited). `isGrantableTarget(target, storage, reserved?)` is the one target check for approvals
-and other grant callers (root, `settings/`, reserved folders, access documents, ambiguous
-encodings); requests-solid approval uses it. `sealAccess`/`isSealed`/`unsealAccess` keep an
-owner's seal in a resource's own access document (only Control can write it): seal last, after
-verifying what it governs, and trust contents only while sealed; `sealDataset` seals an offline
-document. Limits: anyone who held Control on the resource before it was secured can forge the
-owner's seal and then drop their own access (inherent to seals), and the owner widening then
-narrowing a sealed resource elsewhere keeps the seal. A seal can be dropped by any editor that
-rewrites the document without unknown statements, so treat "unsealed" as "ask the owner", never
-as "delete". Keep all of these documented in README.
+`readAccessModes` returns the raw per-principal modes (`resource`, and `members` for containers) with `readGrants`'
+version token; it keeps principals that map to no role and is the API for owner-only/no-other-writer checks; its
+`governedBy` says whose WAC document applies (own vs inherited). `isGrantableTarget(target, storage, reserved?)` is
+the one target check for approvals and other grant callers (root, `settings/`, reserved folders, access documents,
+ambiguous encodings); requests-solid approval uses it. `sealAccess`/`isSealed`/`unsealAccess` keep an owner's seal
+in a resource's own access document (only Control can write it): seal last, after verifying what it governs, and
+trust contents only while sealed; `sealDataset` seals an offline document. `setGrants` `securing: true` writes a
+securing mark that `isSecuring` reads (README). Limits: anyone who held Control on the resource before it was
+secured can forge the owner's seal and then drop their own access (inherent to seals), and the owner widening then
+narrowing a sealed resource elsewhere keeps the seal. A seal can be dropped by any editor that rewrites the document
+without unknown statements, so treat "unsealed" as "ask the owner", never as "delete"; likewise "unmarked" never
+proves a resource was not being secured. Keep all of these documented in README.
 
 `readGrants` returns `{ url, grants, version }` as an opaque JSON-serialisable `GrantSnapshot`;
 `grantsWithRoles` remains `(await readGrants(url, options)).grants`. Preserve the version token
@@ -443,11 +440,12 @@ the same opaque version as `readGrants`. Writes need the folder's own document (
 folder is `unsupported`), the caller's Control on both scopes (or inherited ACP Control), valid
 ETags, and pass `expected` from `readScopedGrants` for a conflict check. Equal per-principal modes
 share one rule (WAC `accessTo`+`default`, ACP `accessControl`+`memberAccessControl`); different modes
-get a resource-only and a members-only rule (`replaceWac(..., memberModes)`,
-`appendAcp(..., "only")`). Generated RDF is re-read per scope before the PUT; ACP removals run
-`pruneAcp`. Unrelated principals, unprojectable rules and inherited rows keep the same rules as
-`setGrants`. Malformed selections (metadata, duplicates, Commenter) throw before any request. A
-split folder stays `partial-scope` for every other role operation, moves and request approvals.
+get a resource-only and a members-only rule (`replaceWac(..., memberModes)`, `appendAcp(...,
+"only")`). Generated RDF is re-read per scope before the PUT; ACP removals run `pruneAcp`. Unrelated
+principals, unprojectable rules and inherited rows keep the same rules as `setGrants`; scoped edits
+never mark or unseal (`securing`/`ownOnly` throw). Malformed selections (metadata, duplicates,
+Commenter) throw before any request. A split folder stays `partial-scope` for every other role
+operation, moves and request approvals.
 
 `movePreservingAccess(storage, from, destinationContainer, options)` extends the role mutation
 options with `name?`, `acceptReset?`, and `signal?`. Native moves bypass access. Emulated Solid

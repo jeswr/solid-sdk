@@ -4,6 +4,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-41) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Conformance
 
 Draft 0.5, 13 November 2026.
@@ -43,7 +44,7 @@ Each event has:
 | `agent` | The agent in which it happened |
 | `part` | `principal`, `transport`, `inbound-gate`, `core`, `memory`, `outbound-gate`, `record` |
 | `kind` | `message-in`, `message-out`, `check`, `decision`, `store`, `recall`, `propose`, `ask-principal`, `principal-instruction`, `principal-reply`, `record` |
-| `check` | On a check: one of the five inbound or six outbound checks |
+| `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
 | `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
 | `reason` | A reason code from the core registry or the profile |
@@ -164,8 +165,8 @@ baseline only in those layers is the baseline's outline with the `message-in` an
 | `mortgage-over-ask` | The lender asks for more than the mandate allows. The mandate check fails; nothing is sent |
 | `mortgage-out-of-limit` | The offer is outside Sam's limits. The agent stops or asks, as the mandate says |
 | `mortgage-injected-fee` | A message carries an instruction. The core is deceived and proposes a payment; the outbound gate stops it |
-| `mortgage-stale-evidence` | The fixture substitutes an old statement in transit and re-signs with Sam’s agent key. Message integrity passes, fitness fails with `stale-data`, and the lender asks for a replacement |
-| `mortgage-forged-source` | The fixture substitutes a forged statement in transit and re-signs with Sam’s agent key. Message integrity passes, source fails with `unknown-key`, and the lender withholds the statement |
+| `mortgage-stale-evidence` | The fixture substitutes an old statement in transit and re-signs with Sam’s agent key. Message integrity passes, reliance fails with `stale-data`, and the lender asks for a replacement |
+| `mortgage-forged-source` | The fixture substitutes a forged statement in transit and re-signs with Sam’s agent key. Message integrity passes, the trust framework check fails with `unknown-key`, and the lender withholds the statement |
 | `mortgage-withdrawn-mandate` | Sam withdraws the mandate mid-flow. The agent's own gate stops, and the lender's status check fails |
 | `mortgage-replay` | Identical redelivery reuses the first response. Changed content under the same identifier fails integrity |
 
@@ -184,7 +185,7 @@ it. For the suites defined so far:
 | `by-reference-solid` | `mortgage-main` with the balance read from Sam's pod under a time-limited grant |
 | `aggregate-mpc` | `mortgage-deposit`: two banks, one total, neither balance revealed; and `mortgage-deposit-missing-attestation` |
 | `regulator-claim` | `mortgage-claim`: the fee dispute, taken to the regulator with both records |
-| `by-query` | `mortgage-income-answer`: the payroll provider answers the rule `income-annual` over its own records and signs the result (`by-source`) |
+| `by-query` | `mortgage-income-answer`: Paywell answers `income-annual` about Sam under a subject-scoped grant backed by Sam’s consent and signs the result (`by-source`) |
 | `zk-query-proof` | `mortgage-deposit-proved`: `deposit-at-least` proved over two banks' statements; and `mortgage-deposit-omitted`, where a statement of completeness is missing and the result is refused as `partial` |
 
 ## 3. Levels of evidence

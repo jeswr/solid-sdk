@@ -38,6 +38,7 @@ export function fakePodAuth() {
   const podFetch = vi.fn<typeof fetch>(async () => new Response("private files"));
   const auth = {
     fetch: podFetch,
+    nonInteractiveFetch: vi.fn<typeof fetch>(async () => new Response("private files")),
     // Account-pinned reads share the fetch mock so existing assertions keep covering them.
     fetchFor: vi.fn<PodAuth["fetchFor"]>(() => podFetch),
     restore: vi.fn<PodAuth["restore"]>(async () => null),

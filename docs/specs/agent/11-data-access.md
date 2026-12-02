@@ -1,6 +1,19 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -39,7 +52,7 @@ provenance parts always describe the thing actually conveyed (CORE-M-9).
 
 ## Which checks draw on it
 
-Outbound disclosure and data terms. Inbound source and fitness, for the evidence of what was
+Outbound disclosure and conditions of use. Inbound trust framework and reliance, for the evidence of what was
 conveyed.
 
 ## Suites
@@ -62,7 +75,7 @@ simplest form and the one that discloses most, which is why the other suites exi
 
 The data stays in a pod. The sender's outbound gate does two things as one action: it grants
 the receiver read access to the resource, and it sends a pointer with the terms of use. The
-six outbound checks run on "change who can read this" exactly as they run on "send this".
+five outbound checks run on "change who can read this" exactly as they run on "send this".
 
 - The grant MUST be no wider than the terms: same resource, same party, same period.
 - The receiver's read of the pod is an inbound message and passes its five checks.
@@ -85,6 +98,185 @@ derivation record. The rule is a query in the rule language of DER-5.
 - Asked of a pod or another agent that holds statements from others, the answer is
   `proved` when the configuration's authenticity suite can prove it, and `attested`
   otherwise.
+
+A holder answers a query only under a grant it has signed. There are two kinds, and a
+grant is one or the other. The holder MUST use `rule-not-accepted` on the wire for
+request-admission failures for either kind.
+
+- **DA-11. Population grant.** A population grant names the dataset, the reader, the
+  purpose, the rules, a way of selecting rows, a minimum number of people of at least
+  two, a cap on related queries and an expiry. The holder MUST refuse an answer that
+  covers fewer distinct people than the minimum. The holder MUST count only people
+  whose records contribute to the calculation after applying the rule's input-kind,
+  period and validity checks. A population grant MUST NOT name a subject, and its
+  minimum MUST NOT be set below two by any party. The holder MUST also apply the
+  DA-16 group check, which includes subject-scoped and co-consented releases. That
+  check can refuse either a population or a subject-scoped answer with
+  `rule-not-accepted`. The holder MUST recheck the population grant's expiry
+  immediately before recording a release.
+- **DA-12. Subject-scoped grant.** A subject-scoped grant lets a named reader ask a
+  source about one named subject whom the source holds records about. It names the
+  dataset, the reader, the purpose, the subject, the rules, a cap on related queries and
+  an expiry, and it carries the subject's consent (DA-14). It has no way of selecting
+  rows and no minimum. It is for represented source queries only: each rule MUST read
+  only the holder's own records and be answered `by-source`.
+- **DA-13. One subject, fixed by the holder and the subject.** Under a subject-scoped
+  grant: the request MUST name the subject and the holder MUST refuse when it differs
+  from the grant's; the request MUST NOT carry a selector, and the holder MUST refuse a
+  request or a grant with any field it does not know; the holder selects the rows that
+  its own records tie to the subject's identity, and no others; before release it MUST
+  check that every row read is about that subject; and the answer is a statement about
+  that subject which names the grant and the consent by digest. The reader's inbound
+  gate MUST compare the signed answer's issuer, subject, grant digest and consent digest
+  with a grant recorded in the reader's own state when it presented the grant to that
+  holder for the same task, and MUST refuse if there is no match. A holder with no rows
+  for the subject refuses. It never answers from other rows. On the wire, the holder
+  MUST use `rule-not-accepted` for every subject-scoped query refusal. If it shares refusal
+  events, it MUST use the same part, check and reason for every subject-scoped refusal,
+  without exposing the preceding checks. It records the specific reason in its own ledger.
+- **DA-14. Consent.** The subject's consent is a statement signed by the subject, or by
+  the subject's agent under a mandate that allows it, with a key the holder already
+  holds for that subject. It names the subject, the holder, the reader, the purpose, the
+  rules by digest, the terms the answer must carry, the most answers allowed and an
+  expiry. The holder MUST verify it when it signs the grant and again at each query, and
+  MUST refuse when it is expired, withdrawn, signed by a key the holder does not hold for
+  the subject, or names a different holder, reader, purpose or rule. The grant MUST NOT
+  outlast the consent or allow more answers than it. Answers are counted against the
+  consent, so two grants under one consent share one cap. The holder MUST key consent
+  caps and withdrawals by the digest of the verified consent payload and restore them
+  before accepting queries. The holder MUST spend the consent and grant caps only when
+  it releases a subject-scoped answer, and MUST spend a co-consent's cap only when it
+  relies on that co-consent to release the answer under DA-16.
+- **DA-15. Terms of the answer.** The answer carries the terms stated in the consent, or
+  stricter ones the holder adds. The holder MUST refuse a consent whose terms allow a use
+  outside the consent's own purpose or sharing beyond the reader. The source's signature
+  covers the terms (DER-22).
+- **DA-16. Mixing the two.** An *input record* is one occurrence read by a rule,
+  including through its dependencies. Every source record has exactly one input
+  kind. The holder's dataset schema MUST state a stable source identifier for each kind.
+  The holder MUST NOT expose a source record, or a copy or transformation of it,
+  as a record of a second input kind. Another view of the same records MUST be a
+  derived rule over that kind. Its dependencies carry the atoms of the underlying
+  kind. An *atom* identifies the record by the person, the input kind, its numeric
+  values for all fields of that kind that the holder's rule catalogue can
+  aggregate, and its position among that person's records of the same kind with
+  the same values in the evaluation.
+  Positions start at one and give each duplicate its own atom. Dates, validity,
+  units, strings and fields that no rule aggregates are outside the value vector.
+  Filters determine which records enter each evaluation. Count uses the same
+  atoms as the other aggregates and takes one from each. Sum, min, max and
+  scaled sums take the selected numeric value from the vector before any scaling.
+
+  For each reader across all its datasets, the holder MUST durably record the
+  population evaluations, their input atoms and their minimums. When releasing
+  a subject-scoped answer, it MUST record the person, the set of atoms and the
+  aggregate and its field, if any, for the released value. It MUST also record
+  the atoms covered by each co-consented release. For each input kind in a
+  release, the holder MUST record the catalogue's aggregable field set or its
+  digest with the reader's history. The holder MUST refuse population and
+  subject-scoped queries that read a kind whose field set differs from the set
+  in that reader's history.
+  The holder MUST treat release history recorded without source bindings like a
+  changed field set and refuse both population and subject-scoped queries.
+
+  A *group* is a largest set of atoms with the same membership pattern across
+  population evaluations, subject answers and co-consented releases to the
+  reader. A group read by no population evaluation has no minimum. Otherwise,
+  the group's minimum is the largest minimum of the population evaluations that
+  read it. A group belonging to one person is known only when, for every
+  population evaluation that reads it, a subject answer or an individual
+  release under co-consent covers exactly the person's atoms in the group with
+  the same aggregate and selected values. Two fields supply the same selected
+  values when they agree on each atom in the group. Scaling a sum uses the same
+  aggregate. A person is countable if their contribution is unknown and the
+  holder has not excluded them for this reader. The holder MUST check the
+  groups that would result from recording a population or subject-scoped
+  answer. Every group read by a population evaluation MUST be known or meet
+  its countable-person minimum,
+  subject to the co-consent procedure below. The holder MUST refuse with
+  `rule-not-accepted` when a group fails. A sum or count adds the contributions
+  from the groups it reads. A min or max takes the extreme of those
+  contributions. A scaled sum applies its factor to the sum.
+
+  A subject-scoped query MAY carry co-consents from up to 16 distinct people other than
+  the query's subject. Each co-consent is a consent statement as in DA-14 and requires
+  no separate grant. The holder MUST verify every co-consent as in DA-14, including that
+  it names the same holder, reader and purpose and includes the digest of every rule
+  the answer evaluates. It MUST refuse if any of these checks fails. If the group check
+  would otherwise refuse the answer, the holder MAY rely on co-consents that cover
+  every unknown record in each failing group. A co-consent covers the person's current
+  records of the input kinds read by the candidate's rules. The holder MUST refuse
+  if any relied-on co-consent's terms differ from the subject consent's terms.
+
+  When the unknown contribution in a failing group exposes one aggregate of a
+  single countable co-consenter, the holder MUST record that aggregate and its
+  exact set of atoms as a known release. For a joint value or a bound on an
+  individual contribution, the holder MUST record the set of atoms
+  in the co-consented release and exclude the relied-on co-consenters from the
+  reader's countable people for later releases.
+  The holder MUST apply these exclusions when checking the other groups for this
+  release as well. It MUST spend one answer from each relied-on co-consent's cap in
+  the same atomic step as the release check and record. The holder MUST recheck
+  withdrawals, expiry and caps in that step.
+
+  The holder MUST make this check and the record of the release in one atomic step. It
+  MUST NOT remove a release record, including after a grant expires, a cap is spent or a
+  consent is withdrawn.
+
+  A holder SHOULD offer population selectors only from a fixed list of cohorts that do
+  not overlap, and SHOULD change their membership only at stated times.
+
+  The holder MUST keep one registry for all its datasets, including issued subject
+  grants, caps, withdrawals and release records. All services for a holder party
+  in one process MUST use the same registry. Separate processes serving the same
+  holder MUST share one state file under the holder's file lock. The holder MUST
+  record each subject-scoped grant before issuing it and accept queries only under
+  grants it has recorded. It may prune expired grants when no release record depends
+  on them. It may bound population release history by refusing further population
+  releases when the bound is reached, while retaining the existing records.
+
+  On upgrade from a registry without release history, the holder MUST exclude every
+  person named in a recorded subject grant from every reader's population minimum.
+  It MUST likewise exclude people from a reader's minimum if the reader's legacy
+  subject release entries cannot identify individual input records. Exclusion establishes
+  no known record. The holder MUST refuse subject-scoped answers to a reader until it has
+  population release history for that reader if the old registry lacked release
+  history. If any earlier population release to a reader may be missing or lacks
+  recoverable input atoms, the holder MUST refuse both population and
+  subject-scoped answers to that reader.
+
+  Two readers who pool their answers can difference them. A value the reader learns
+  elsewhere is outside the history. A reader who knows an exact transformation the
+  holder applied to values between exports, such as adding one to every value, can
+  cancel it. Changing any aggregable value between exports creates a different
+  atom. The holder does not model the reader's external knowledge of how the
+  values were transformed. The group rule addresses isolation through differences
+  in which records the answers read. Aggregate values can still constrain individual values.
+  A sum and maximum can reveal that two values are equal and what that value is. A
+  maximum at a known domain's minimum fixes every value read by that rule. A refusal after
+  an earlier answer can signal a small change in membership. A subject query refusal can
+  reveal that the subject belongs to a cohort close to its minimum. A refused subject-scoped request costs the reader nothing, so
+  the reader can try different subsets of co-consents and infer which people share the
+  group. A co-consent refusal can signal that the co-consenter's records changed. A refusal
+  carries no value. The holder accepts these disclosures. A family of threshold rules can map
+  a distribution even when the input records stay the same.
+  The holder controls this through the rules it approves. Split registries and
+  undetected loss of release history defeat the history check.
+  The reader relies on the holder's schema for source identity. A holder that
+  gives one source two identifiers defeats the rule, just as it would by
+  misreporting a record.
+
+  Because release history persists, a small change in who contributes or in their
+  input records can keep a cohort unanswerable for that reader until the change reaches
+  the minimum.
+
+  For DA-16 conformance, check the source declarations in the schema and verify
+  that the holder refuses copies declared under the same source identifier for
+  two input kinds, including across its datasets. Check that both query scopes
+  are refused when release history has no source bindings and that a derived
+  view releases under the same atoms as its dependencies.
+  [Reference holder](../../../packages/agent-reference/src/mechanisms/dataset-query.ts) ·
+  [Regression tests](../../../packages/agent-reference/test/dataset-query.test.ts)
 
 The question itself can reveal things about the asker. A query to a public service MUST
 carry no personal data, and the asker filters on its own side. The holder's outbound gate

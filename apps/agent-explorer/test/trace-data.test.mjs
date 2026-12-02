@@ -949,7 +949,7 @@ test("Home shows the model layer count and seeks the current walkthrough chapter
   assert.match(page.innerHTML, new RegExp("The " + model.layers.length + " questions"));
   assert.match(page.innerHTML, /poster="media\/answerable-walkthrough-poster\.jpg"/);
   assert.match(page.innerHTML, /src="media\/answerable-walkthrough\.vtt"/);
-  assert.match(page.innerHTML, /Recorded 1 December 2026\. The voice is a synthetic stand-in\./);
+  assert.match(page.innerHTML, /Recorded 1 December 2026\. The narration is a synthetic copy of Jesse Wright’s voice\./);
   const chapters = Array.from(
     page.innerHTML.matchAll(/data-at="(\d+)"><span class="t">([^<]+)<\/span>([^<]+)<\/button>/g),
     (match) => match.slice(1),
