@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 /**
@@ -7,7 +8,7 @@
  * engine as mandates.
  */
 import { z } from "zod";
-import { instantClockTick } from "../core/schema.js";
+import { instantBefore, instantClockTick } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
@@ -93,7 +94,7 @@ export function fitnessOf(
   if (!c.method || !rule.methods.includes(c.method))
     return { verdict: "fail", reason: "method-not-accepted", rule: ruleRef };
   if (!qualityTimesWellFormed(c)) return { verdict: "fail", reason: "malformed", rule: ruleRef };
-  if (c.validUntil !== undefined && instantClockTick(c.validUntil) <= Date.parse(at))
+  if (c.validUntil !== undefined && !instantBefore(at, c.validUntil))
     return { verdict: "fail", reason: "stale-data", rule: ruleRef };
   const when = claimTime(c);
   if (!when) return { verdict: "indeterminate", reason: "missing-context", rule: ruleRef };

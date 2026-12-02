@@ -1,6 +1,8 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Brief 60-39 report
 
+This report’s approver wording is superseded by J46 (designated approver). Its trust-store wording is superseded by the J44 trust-roots draft.
+
 The spec and explorer now use the paper’s five inbound and five outbound check names. Outbound Mandate includes spending, rate and step limits. Step-up authorization holds the exact action for the principal to approve. The trust anchor store holds the principal’s own list with pinned keys, the roots they accept, and lookup answers the inbound gate caches until they expire.
 
 The reference architecture maps the ten named checks to all eleven trace IDs. The explorer shows the more severe recorded verdict from `mandate` and `limits-approval` on the Mandate row and lists both sub-results in its tooltip. The trace IDs and conformance clause IDs retain their original values.

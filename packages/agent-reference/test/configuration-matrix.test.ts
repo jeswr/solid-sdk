@@ -1,13 +1,18 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
 import { loadCase } from "../src/engine/load.js";
-import { matrixPrerequisite, matrixWorld } from "../src/engine/matrix.js";
 import { patch, runScenario } from "../src/engine/run.js";
 import { scenarioSchema } from "../src/engine/schema.js";
-import { alternativeWireId, configurationById } from "../src/profile/configurations.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import {
+  CONFIGURATION_MATRIX_PARTS,
+  configurationPart,
+  mortgage,
+  mortgageConfigurations,
+} from "./helpers/configuration-matrix.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -56,8 +61,6 @@ it("upserts world and branch lists by id while preserving existing literal-array
   expect(() => patch(original, JSON.parse('{"script":{"__proto__":{"value":2}}}'))).toThrow();
 });
 
-const mortgage = loadCase(root, "mortgage-main");
-
 it("runs the four unconfigured mortgage paths", async () => {
   const results = await runScenario(mortgage.profile, mortgage.scenario);
   expect(results.every((result) => result.configuration === undefined)).toBe(true);
@@ -69,60 +72,13 @@ it("runs the four unconfigured mortgage paths", async () => {
   ]);
 }, 180_000);
 
-it.each(
-  mortgage.scenario.configurations.map(({ id }) => id),
-)("runs scoped branches and the declared layer change in %s", async (configuration) => {
-  const { profile, scenario } = mortgage;
-  const entry = scenario.configurations.find(({ id }) => id === configuration);
-  if (!entry) throw new Error("Missing matrix entry");
-  const paths = await runScenario(profile, scenario, { configuration });
-  expect(paths.every((path) => path.configuration === entry.id)).toBe(true);
-  expect(paths.map((result) => result.path)).toEqual([
-    "main",
-    ...scenarioSchema
-      .parse(matrixWorld(scenario, entry))
-      .branches.filter(
-        (branch) => !("onlyUnder" in branch) || !branch.onlyUnder || branch.onlyUnder === entry.id,
-      )
-      .map((branch) => branch.id),
-  ]);
-  if (configurationById(alternativeWireId(entry.id))?.status === "unresolved") {
-    for (const path of paths) {
-      expect(path.trace).toBeUndefined();
-      expect(path.blocked).toMatch(
-        /no executable runtime configuration|registered suite constraint/,
-      );
-    }
-    return;
-  }
-  const header = paths[0]?.trace?.configuration;
-  expect(header?.id).toBe(entry.id);
-  for (const event of paths[0]?.trace?.events ?? []) {
-    expect(event.caption).not.toMatch(/https?:\/\/|urn:/);
-    expect(event.rule?.text ?? "").not.toMatch(/https?:\/\/|urn:/);
-    // Exact text under principal review keeps its bytes (brief 31 §2.4): the drafted email
-    // and the exact action parameters an approval binds to are shown as they are.
-    const reviewed =
-      event.part === "core" &&
-      event.caption === "Agent-written plain text for exact principal review.";
-    const chat = reviewed ? "" : (event.chat?.text ?? "").split(" Parameters: ")[0];
-    expect(chat).not.toMatch(/https?:\/\/|urn:/);
-  }
-  expect(Object.keys(header?.layers ?? {})).toEqual(Object.keys(BASELINE.layers));
-  expect(
-    Object.keys(BASELINE.layers).filter(
-      (layer) =>
-        header?.layers[layer as keyof typeof BASELINE.layers] !==
-        BASELINE.layers[layer as keyof typeof BASELINE.layers],
-    ),
-  ).toEqual(
-    // With `requires`, the prerequisite's layer change is part of the cell (brief 31 item 4).
-    Object.keys(BASELINE.layers).filter(
-      (layer) =>
-        layer in entry.change || layer in (matrixPrerequisite(scenario, entry)?.change ?? {}),
-    ),
+it("splits every mortgage configuration across the configuration matrix parts exactly once", () => {
+  const parts = Array.from({ length: CONFIGURATION_MATRIX_PARTS }, (_, part) =>
+    configurationPart(part),
   );
-}, 180_000);
+  expect(parts.flat().sort()).toEqual(mortgageConfigurations().sort());
+  for (const part of parts) expect(part.length).toBeGreaterThan(0);
+});
 
 it("refuses a signed opening under a configuration the receiver does not advertise", async () => {
   const { profile, scenario } = loadCase(root, "mortgage-core");

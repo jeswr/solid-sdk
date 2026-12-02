@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
@@ -65,6 +66,7 @@ export const GENERIC_SECTIONS = [
   "outbox",
   "effects",
   "pending",
+  "namedApprovalInbox",
   "domain",
   "tasks",
   "transmissions",
@@ -124,6 +126,7 @@ const arraySections: ReadonlySet<Section> = new Set([
 const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "principalControl"]);
 // Omit these sections entirely until used, so older canonical snapshots still round-trip.
 const omittedWhenAbsent: ReadonlySet<Section> = new Set([
+  "namedApprovalInbox",
   "principalControl",
   "senderWindows",
   "taskBudgets",

@@ -4,8 +4,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionResourceGrant } from "@/shell/session/types";
+import { loadOfflineCopy, saveOfflineCopy } from "../lib/collaboration/offline-copy";
 import type { OpenedWorkbook, Snapshot, SnapshotSaved, WorkbookService } from "../lib/contract";
-import { WorkbookNotFoundError } from "../lib/contract";
+import { WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
 import { pendingSaves } from "../lib/pending-saves";
 import { directChild } from "../lib/workbook/layout";
 import { useWorkbookService } from "../state/service";
@@ -16,6 +17,8 @@ export function useWorkbook(container: string) {
   const [error, setError] = useState<unknown>();
   const [status, setStatus] = useState<ReturnType<typeof pendingSaves.acquire>["status"]>("saved");
   const [attempt, setAttempt] = useState(0);
+  // Set while the workbook shown is this device's last stored copy, not the pod's.
+  const [offlineCopy, setOfflineCopy] = useState<Date>();
   const writer = useRef<ReturnType<typeof pendingSaves.acquire> | undefined>(undefined);
   const own = container.startsWith(service.root) && directChild(service.root, container);
   // Each service is bound to one shell account and session.
@@ -46,9 +49,13 @@ export function useWorkbook(container: string) {
   useEffect(() => {
     let live = true;
     let detach: (() => void) | undefined;
+    let detachSaved: (() => void) | undefined;
+    let reconnect: (() => void) | undefined;
+    const { webId } = service;
     writer.current = undefined;
     setWorkbook(null);
     setError(undefined);
+    setOfflineCopy(undefined);
     pendingSaves.connect(window, () => navigator.onLine);
     void open().then(
       ({ opened, shared }) => {
@@ -63,6 +70,13 @@ export function useWorkbook(container: string) {
         pending?.setReadOnly(opened.readOnly === true);
         const entry = pendingSaves.acquire(service, pending?.workbook ?? opened);
         writer.current = entry;
+        if (webId) {
+          // Keep what the pod holds, then each acknowledged save, for opening offline.
+          void saveOfflineCopy(webId, opened);
+          detachSaved = entry.onSaved(
+            (snapshot) => void saveOfflineCopy(webId, { ...entry.workbook, snapshot }),
+          );
+        }
         const update = () => {
           setWorkbook(entry.workbook);
           setStatus(entry.status);
@@ -70,11 +84,33 @@ export function useWorkbook(container: string) {
         detach = entry.subscribe(update);
         update();
       },
-      (failure: unknown) => {
+      async (failure: unknown) => {
         if (!live) return;
         if (failure instanceof WorkbookNotFoundError && failure.reason === "missing" && own)
           pendingSaves.drop(container);
-        setError(failure);
+        const unreachable =
+          !(failure instanceof WorkbookNotFoundError) && !(failure instanceof WorkbookLinkError);
+        const copy =
+          own && webId && unreachable && !navigator.onLine
+            ? await loadOfflineCopy(webId, container)
+            : undefined;
+        if (!live) return;
+        if (!copy) {
+          setError(failure);
+          return;
+        }
+        // Edits held from an earlier visit stay queued; show them rather than older cells.
+        const held = pendingSaves.get(container)?.workbook.snapshot;
+        setWorkbook(held ? { ...copy.workbook, snapshot: held } : copy.workbook);
+        setStatus("saved");
+        setOfflineCopy(copy.saved);
+        // The copy is view only: load the pod's workbook as soon as the connection returns.
+        const retry = () => setAttempt((value) => value + 1);
+        window.addEventListener("online", retry);
+        reconnect = () => window.removeEventListener("online", retry);
+        // The connection may have returned while the copy was being read, before this
+        // listener existed: then its `online` event has already fired.
+        if (navigator.onLine) retry();
       },
     );
     const flush = () => {
@@ -88,6 +124,8 @@ export function useWorkbook(container: string) {
     return () => {
       live = false;
       detach?.();
+      detachSaved?.();
+      reconnect?.();
       writer.current = undefined;
       pendingSaves.prune();
       document.removeEventListener("visibilitychange", visibility);
@@ -116,6 +154,8 @@ export function useWorkbook(container: string) {
   return {
     workbook,
     readOnly: workbook?.readOnly === true,
+    /** When the copy on screen was stored, while the pod's workbook can't be reached. */
+    offlineCopy,
     metadata: workbook?.metadata,
     version: workbook?.version,
     error,

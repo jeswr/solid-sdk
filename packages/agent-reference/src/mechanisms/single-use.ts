@@ -1,10 +1,11 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 /** A separately keyed local register. State is committed before any signed success leaves. */
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
-import { id, iso } from "../core/schema.js";
+import { id, instantBefore, iso } from "../core/schema.js";
 import type { Json, ReasonCode } from "../core/types.js";
 import type { ItemTerms } from "../gates/common.js";
 import { claimSchema } from "../gates/inbound.js";
@@ -261,7 +262,7 @@ export class LocalSingleUseRegister implements SingleUseRegister {
         role.claimType !== item.role.claimType
       )
         return fail("source-not-authoritative", "source");
-      if (role.validUntil && Date.parse(role.validUntil) <= Date.parse(at))
+      if (role.validUntil && !instantBefore(at, role.validUntil))
         return fail("status-withdrawn", "source");
       const status = role.status as { ref: string; id: string } | undefined;
       if (!status || typeof status.ref !== "string" || typeof status.id !== "string")

@@ -98,6 +98,17 @@ function byName(a: { name: string }, b: { name: string }): number {
 }
 
 /**
+ * True when `child` names a direct member of the slash-terminated `container`: the
+ * container URL plus exactly one path segment (optionally slash-terminated), with no
+ * dot segment, query, fragment or percent-encoded separator a server might decode.
+ */
+function isDirectChild(child: string, container: string): boolean {
+  if (!child.startsWith(container)) return false;
+  const segment = child.slice(container.length);
+  return /^(?!\.{1,2}\/?$)[^/?#]+\/?$/.test(segment) && !/%(2e|2f|5c)/i.test(segment);
+}
+
+/**
  * Build one gallery screen for `containerUrl`: its direct sub-folders plus every
  * `schema:Photograph` resource in it (with the image `contentUrl` for a
  * thumbnail). The container URL is normalised to a trailing slash (LDP
@@ -141,6 +152,10 @@ export async function listGallery(
   const photoUrls: string[] = [];
   for (const child of container?.contains ?? []) {
     if (child.id === url) continue; // the container's self-description
+    // The listing is pod data: a container the user can read but does not control could
+    // list any URL. Only its own direct children are read (with the session fetch) or
+    // offered as navigation targets.
+    if (!isDirectChild(child.id, url)) continue;
     if (child.isContainer) {
       folders.push({ url: child.id, name: child.name });
     } else {

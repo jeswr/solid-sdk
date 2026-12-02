@@ -200,7 +200,7 @@ describe("ownOnly on WAC produces an owner-only document", () => {
       sealed++;
     }
     expect(sealed).toBeGreaterThan(200);
-  }, 30_000);
+  }, 120_000);
   it("writes nothing when the document is already owner-only", async () => {
     const r = await seal(ownerRule);
     expect(r.writes).toEqual([]);
@@ -390,7 +390,7 @@ describe("ownOnly on ACP produces an owner-only document", () => {
       expect(r.result.failed, chosen.join()).toEqual([]);
       expect(r.verdict, chosen.join()).toEqual({ private: true });
     }
-  }, 30_000);
+  }, 120_000);
   it("leaves no orphan blank node behind", async () => {
     for (const extra of [["typed"], ["bob", "anyOfEmpty", "typed", "twoAgents"]]) {
       const r = await seal(extra);

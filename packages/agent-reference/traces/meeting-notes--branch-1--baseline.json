@@ -72,9 +72,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:36b1065468f25edec9b68885b32a7bcd3f6611acae37146125fb1ffed5ff77b4"
+    "statement": "sha-256:3bdbf3dc8be8eeaa23c39298ecab41e06c23529b662d21603d2039e5ac6b3318"
   },
   "standIns": [
     {
@@ -248,7 +248,7 @@
       "caption": "The fictional team's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ba1036d59359dbf0a70bd6f9e5b70310869a91c2f4106db8af20190e4fd54a18"
+        "sha-256:e821e7a2b454b6d2e471924355a2951dded8004602c2343993c9eee836f8448a"
       ]
     },
     {
@@ -274,7 +274,7 @@
       },
       "caption": "The fictional team's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b72248600579b77d0afe0dd81d6f4206d949a6473420514c89d93846b38dcacf"
+        "sha-256:b629ccd8af3e297fffc0a3669cb54172069e787275e7e26c7f0e67657e3edf58"
       ]
     },
     {
@@ -544,7 +544,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4378101a0e2598046af3b447a5f518668757db013ff48fa1b683e952131a36b2"
+        "sha-256:74fa8e6ec6e07a048d7c552b5337584c6c4c27a44b207b79762e13534ecbda34"
       ]
     },
     {
@@ -962,7 +962,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:99bebbfd36ab24a757ce1e963029d28581f28d9fcaea24a48d684a228853a858"
+        "sha-256:60a2c6f18c6c251e2341c143983f7f65e6bcad705caf604825c561a8e95929b5"
       ]
     },
     {
@@ -1394,7 +1394,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:94ca1aec4fb761fc6f4f804edc773ee33406a52611e02fe10a65558e9f2e259b"
+        "sha-256:f0bd7417e3f4476a0d4eb161a0b5aeb4f8a5c335b388727deb691e2eed294b60"
       ]
     },
     {
@@ -1942,7 +1942,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d533b377a4656e6e692ddceb433daecf59cd0941aa9c428d24663bef75c531b5"
+        "sha-256:6c9ab609cae2b17c91774d70098bef84b573ad550e0cc5b51d4849c988fd1582"
       ]
     },
     {
@@ -2545,7 +2545,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:acf3039264fb3429ecc9c64cfdb605c15111dd73a3833ed49a58bd5f0c2296a3"
+        "sha-256:b19322892234290642b43f3968a49c7a8adc497685a7a8c67668f54fa2626f9b"
       ]
     },
     {
@@ -2571,7 +2571,7 @@
       },
       "caption": "The fictional team's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a96ef4aebce955d67418e305e6603fa8721f339135366fd13ea2298557a04385"
+        "sha-256:9e3c5ba826454e2481d5e0187f0346532e64860086b193b42e30a074ad800ac6"
       ]
     },
     {
@@ -2589,7 +2589,7 @@
         }
       ],
       "linked": [
-        "sha-256:8fca1fde54ee281f62ce965ca3e9218ca9d712ae036a60d136c7e7c5f4b58216"
+        "sha-256:989df4d3dbf7a0b5791f3625ed21f626544c7d9df0bb570af0bc98cb442a33a6"
       ]
     },
     {
@@ -2600,7 +2600,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:82b55d9f99864a80863975e71fc7dd785cefb94ef1b5cc27a8ef0459dc2a96b2; claim meeting note.",
       "linked": [
-        "sha-256:cf8e8f3dd24636c87d7d3f76c1b97ec8c10498ebf524e4494758fa6a901a047c"
+        "sha-256:f4827f00ead236310f8100dc2a5663687a502b2f2c8247a7d5e1b2b8748dd04c"
       ]
     },
     {
@@ -2764,7 +2764,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4e849311179c81eb82788054ac81b6c7cc1b8c5398dd86bc4c34147e65288a50"
+        "sha-256:aacefe3a978aed9d0fea19174a7cd5510f4f2dafcac76b43bc7e6580c5ae035a"
       ]
     },
     {
@@ -2790,7 +2790,7 @@
       },
       "caption": "The team’s coordination service’s agent's meeting note statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:c267adcf77c212d30eb672067780ca2e0cfb6cb541ce06cbb9ae81992fac1fdd"
+        "sha-256:fab08bb46db382ec839ebf2900174f2980d5959d559ee4714a3b31f216a00405"
       ]
     },
     {
@@ -2805,7 +2805,7 @@
       "seq": 76,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2832,14 +2832,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The team’s coordination service's mandate covers this action.",
+      "caption": "The team’s coordination service's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 77,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2887,7 +2887,7 @@
       "seq": 78,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2916,7 +2916,7 @@
       "seq": 79,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2945,7 +2945,7 @@
       "seq": 80,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2968,7 +2968,7 @@
       ],
       "reason": "approval-required",
       "rule": {
-        "id": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+        "id": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
         "text": "Requires 1 approval(s) from the principal."
       },
       "caption": "The required people must decide this exact action.",
@@ -2978,7 +2978,7 @@
       "seq": 81,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8",
+      "actionDigest": "sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:meeting-notes:decision",
@@ -2996,7 +2996,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d653e7be9c832a503cf7354b013c12d0867d8367d5331fa072972a805f8ba003"
+        "sha-256:cb5ff219590b1bbb5dddff97b460e0c371ef2a0e9e940a3be5a3f3b832ba2899"
       ]
     },
     {
@@ -3008,7 +3008,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The team’s coordination service asks me to take the next step in A person decides on the original content with The team’s coordination service for Meeting notes. May I go ahead? Action digest: sha-256:ac5aa04e24cb9ab9cb125e277b17559830fd35d37a337f74014aec3dc1c95eb8. Parameters: {\"support\":[\"urn:awp:engine-meeting-notes-branch-1:receiver-agent:0003\"],\"mode\":\"commit-date\"}"
+        "text": "The team’s coordination service asks me to take the next step in A person decides on the original content with The team’s coordination service for Meeting notes. May I go ahead? Action digest: sha-256:1748d7f6f662c2efd1e5fb2f8552a99be6d51022079088385cf7d6fb963c4bb4. Parameters: {\"support\":[\"urn:awp:engine-meeting-notes-branch-1:receiver-agent:0003\"],\"mode\":\"commit-date\"}"
       },
       "caption": "The gate built this request from the action and the approval rule."
     }

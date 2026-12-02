@@ -73,3 +73,24 @@ it.each([
   if (!offline && !readOnly) expect(view.container.childElementCount).toBe(0);
   else expect(screen.getByRole("status")).toBeTruthy();
 });
+
+// AUTHORED-BY Claude Fable 5.2
+it("names an offline copy and when it was saved instead of asking to reconnect to load", () => {
+  const saved = new Date("2026-11-20T09:30:00Z");
+  render(<SheetsAccessNotice offline readOnly offlineCopy={saved} />);
+  const notice = screen.getByRole("status");
+  expect(notice.textContent).toMatch(
+    /^Offline copy\. You're viewing the version saved on this device on /,
+  );
+  expect(notice.textContent).toMatch(/Reconnect to edit or to see newer changes\.$/);
+  expect(notice.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-20T09:30:00.000Z");
+  expect(notice.querySelector("time")?.textContent).toBe(
+    saved.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+  );
+  expect(screen.queryByText(/Reconnect to load/)).toBeNull();
+  expect(screen.queryByText(/View only/)).toBeNull();
+  cleanup();
+  // The browser can report a connection while the pod is still unreachable.
+  render(<SheetsAccessNotice offline={false} readOnly={false} offlineCopy={saved} />);
+  expect(screen.getByRole("status").textContent).toContain("Offline copy");
+});

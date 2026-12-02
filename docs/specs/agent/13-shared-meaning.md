@@ -74,9 +74,10 @@ can take it into account.
 
 When no shared term exists, the agents propose one. The proposal goes to a deliberation
 platform where the bodies and people concerned can comment, and a person with the authority
-to do so approves the result. Until then the agents can proceed only on terms each side's
-principal has approved for this exchange. The suite fixes how a proposal is made, how its
-approval is evidenced, and how the approved term gets a stable identifier.
+to do so approves the result. Until then the agents can proceed only on terms that the
+approver each side's mandate authorizes has approved for this exchange. The suite fixes
+how a proposal is made, how its approval is evidenced, and how the approved term gets a
+stable identifier.
 
 This is the route by which a fixed vocabulary grows. It is slow by design: agreeing what a
 word means is a human decision.
