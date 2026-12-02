@@ -11,7 +11,8 @@ test("demo account changes shell language without reloading and supports Arabic 
   await expect(page).toHaveURL(/\/home$/);
   await page.goto("/settings/appearance");
   let navigations = 0;
-  page.on("framenavigated", () => {
+  // A document load is a reload; same-document history updates from the router are not.
+  page.on("load", () => {
     navigations++;
   });
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("es");
@@ -62,7 +63,9 @@ test("signed-out language choice applies on the sign-in page and survives reload
   await picker.selectOption("ar");
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await expect(page.getByRole("heading", { name: "تسجيل الدخول إلى Solid Suite" })).toBeAttached();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "تسجيل الدخول إلى Solid Suite" }),
+  ).toBeAttached();
   // Record every <html dir> change with the parser state: the inline head script runs while the
   // document is still loading, before any deferred Next.js chunk can hydrate.
   await page.addInitScript(() => {
