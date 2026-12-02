@@ -190,6 +190,17 @@ describe('navigation and asset handlers', () => {
     expect(bucket.store.size).toBe(0);
   });
 
+  it('never pairs an empty-path request with an unparseable configured entry', async () => {
+    const bucket = new Bucket(['/index.html']);
+    const result = await handleNavigation(new Request('foo:'), {
+      caches: storage({ [name('v1')]: bucket }),
+      fetch: async () => new Response('network', { status: 503 }),
+      isOnline: () => false,
+      config: config('v1', ['http://[bad'], '/index.html'),
+    });
+    expect(result.source).toBe('shell-cache-fallback');
+  });
+
   it('surfaces the network when offline with nothing cached', async () => {
     const result = await handleNavigation(new Request(`${ORIGIN}/index.html`), {
       caches: storage({ [name('v1')]: new Bucket() }),

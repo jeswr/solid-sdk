@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { createAccessClient } from "@jeswr/pod-access";
+import { createNotifications } from "@jeswr/pod-notifications";
 import { capabilities, resolveStorageDescription } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
@@ -10,7 +11,7 @@ import { authRoundtrip } from "./auth-cases.js";
 import { container, etag, text } from "./case-helpers.js";
 import { storageCases } from "./cases.js";
 import { ConformanceGap } from "./harness.js";
-import { live, nextEvent, notifyProbe } from "./notify-cases.js";
+import { live, type NotificationsFactory, nextEvent, notifyProbe } from "./notify-cases.js";
 import { serviceAbsent, sq8Cases } from "./optional-cases.js";
 import { realtimeProbe, syncCases } from "./sync-cases.js";
 import { podFetch } from "./targets/sparq-solid.js";
@@ -160,50 +161,62 @@ const advertisement: ConformanceCase = {
   },
 };
 
-const sseRevoke: ConformanceCase = {
-  id: "SQ-4a-sse-revoke",
-  tags: ["@sparq"],
-  requires: ["liveUpdates"],
-  checks: { liveUpdates: notifyProbe },
-  needs: ["secondIdentity"],
-  async run(target) {
-    const { createNotifications } = await import("@jeswr/pod-notifications");
-    const parent = await container(target, "sq4a-sse");
-    const bob = await second(target);
-    const owner = createAccessClient({
-      storage: target.storage,
-      storageId: target.root,
-      identity: () => target.webId,
-    });
-    const grant = await owner.share(parent, { agent: bob.webId, modes: ["read"] }, {});
-    const { storage } = await createPodClient({
-      fetch: bob.fetch,
-      storage: target.root,
-      capabilities: createMemoryCache(),
-    });
-    const client = createNotifications({ fetch: bob.fetch, storage, allowInsecureLoopback: true });
-    assert.equal(client.plan().channel, "sse");
-    const subscription = await client.subscribe([parent], { depth: "members", pollIntervalMs: 0 });
-    try {
-      await live(subscription, 10_000);
-      const event = nextEvent(subscription, (change) => change.object.startsWith(parent), 2_000);
-      await text(target.storage, parent);
-      await event;
-      const closed = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("Stream stayed open")), 30_000);
-        subscription.on("state", (state) => {
-          if (state !== "closed") return;
-          clearTimeout(timer);
-          resolve();
-        });
+/**
+ * SQ-4a: a grantee's SSE stream ends when its grant is revoked. The subscription must close
+ * with reason `forbidden`, and no change made after the revoke may reach the grantee.
+ */
+function sseRevokeCase(factory: NotificationsFactory): ConformanceCase {
+  return {
+    id: "SQ-4a-sse-revoke",
+    tags: ["@sparq"],
+    requires: ["liveUpdates"],
+    checks: { liveUpdates: notifyProbe },
+    needs: ["secondIdentity"],
+    async run(target) {
+      const parent = await container(target, "sq4a-sse");
+      const bob = await second(target);
+      const owner = createAccessClient({
+        storage: target.storage,
+        storageId: target.root,
+        identity: () => target.webId,
       });
-      await owner.revoke(parent, grant.id as string);
-      await closed;
-    } finally {
-      await subscription.close();
-    }
-  },
-};
+      const grant = await owner.share(parent, { agent: bob.webId, modes: ["read"] }, {});
+      const { storage } = await createPodClient({
+        fetch: bob.fetch,
+        storage: target.root,
+        capabilities: createMemoryCache(),
+      });
+      const client = factory({ fetch: bob.fetch, storage, allowInsecureLoopback: true });
+      assert.equal(client.plan().channel, "sse");
+      const subscription = await client.subscribe([parent], {
+        depth: "members",
+        pollIntervalMs: 0,
+      });
+      try {
+        await live(subscription, 10_000);
+        const event = nextEvent(subscription, (change) => change.object.startsWith(parent), 2_000);
+        await text(target.storage, parent);
+        await event;
+        const closed = new Promise<string | undefined>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Stream stayed open")), 30_000);
+          subscription.on("state", (state, reason) => {
+            if (state !== "closed") return;
+            clearTimeout(timer);
+            resolve(reason);
+          });
+        });
+        await owner.revoke(parent, grant.id as string);
+        const leaked: string[] = [];
+        subscription.on("change", (change) => leaked.push(change.object));
+        const after = await text(target.storage, parent, "after-revoke.txt");
+        assert.equal(await closed, "forbidden", "Revocation must close the stream as forbidden");
+        assert(!leaked.includes(after.url), "No change after the revoke may reach the grantee");
+      } finally {
+        await subscription.close();
+      }
+    },
+  };
+}
 
 const sparqlGrants: ConformanceCase = {
   id: "SQ-4b-sparql-grants",
@@ -237,9 +250,10 @@ const rfc9728: ConformanceCase = {
   tags: ["@sparq"],
   requires: [],
   needs: ["authentication"],
+  // RFC 9728 discovery is the LWS authorization surface; Solid mode uses Solid-OIDC.
+  appliesTo: ["lws"],
   async run(target) {
     const auth = target.auth as NonNullable<RunningTarget["auth"]>;
-    if (target.storage.protocol !== "lws") throw new ConformanceGap("sparq-gap:lws-mode-only");
     const challenge = await auth.anonymousFetch(target.root, { redirect: "manual" });
     await challenge.body?.cancel();
     assert.equal(challenge.status, 401);
@@ -315,6 +329,8 @@ const acp: ConformanceCase = {
   requires: ["accessControl"],
   checks: { accessControl: accessControlProbe },
   needs: ["secondIdentity"],
+  // ACP is a Solid access model; LWS servers use ODRL grants (SC-ACCESS covers those).
+  appliesTo: ["solid"],
   async run(target) {
     if (target.storage.features.accessControl.detail?.model !== "acp")
       throw new ConformanceGap("sparq-gap:acp-in-solid-mode");
@@ -330,20 +346,27 @@ const yjsLive = syncCases.find((scenario) => scenario.id === "SC-SYNC-live") as 
  * ADR-008 SQ-1..SQ-10 acceptance tests, tagged `@sparq` (ADR-009 D4): selected only for sparq
  * targets. Each declares the feature or facility its ask delivers, so until an ask lands the
  * case skips with `target-lacks:<x>` after an absence witness, or fails with its gap reason.
+ * `factory` is the notifications client SQ-4a uses (tests may script one).
  */
-export const sparqCases: readonly ConformanceCase[] = [
-  durable,
-  deployment,
-  advertisement,
-  sseRevoke,
-  sparqlGrants,
-  { ...yjsLive, id: "SQ-5-yjs-live", tags: ["@sparq"] },
-  rfc9728,
-  npmLwsFlag,
-  ...sq8Cases.map((scenario) => ({ ...scenario, tags: ["@sparq"] as const })),
-  cors,
-  acp,
-];
+export function sparqScenarios(
+  factory: NotificationsFactory = createNotifications,
+): readonly ConformanceCase[] {
+  return [
+    durable,
+    deployment,
+    advertisement,
+    sseRevokeCase(factory),
+    sparqlGrants,
+    { ...yjsLive, id: "SQ-5-yjs-live", tags: ["@sparq"] },
+    rfc9728,
+    npmLwsFlag,
+    ...sq8Cases.map((scenario) => ({ ...scenario, tags: ["@sparq"] as const })),
+    cors,
+    acp,
+  ];
+}
+
+export const sparqCases: readonly ConformanceCase[] = sparqScenarios();
 
 /** Every target runs the shared storage cases; `@sparq` cases run only on sparq targets. */
 export function casesFor(targetName: string): readonly ConformanceCase[] {

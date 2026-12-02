@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
+import { ConformanceGap } from "./harness.js";
 import type { ConformanceCase, TargetAuth } from "./types.js";
 
 /** One observed request: never its credential values, only whether credentials were present. */
@@ -43,8 +44,8 @@ async function assertLoggedOut(fetcher: typeof fetch, url: string): Promise<void
 }
 
 /**
- * SC-AUTH: anonymous challenge, login and authenticated retry, persisted-credential restore,
- * logout, and the credential boundary (no credentials on a foreign URL of the same server).
+ * SC-AUTH: anonymous challenge, login and authenticated retry, logout, and the credential
+ * boundary (no credentials on a foreign URL of the same server).
  */
 export async function authRoundtrip(
   root: string,
@@ -71,12 +72,33 @@ export async function authRoundtrip(
       wire.records.every((record) => record.url !== auth.foreignUrl || !record.credentialed),
       "Credentials must never leave the session boundary",
     );
+  } finally {
+    await session.logout();
+  }
+  await assertLoggedOut(session.fetch, root);
+}
 
-    const restoredWire = observedTransport(base);
-    const restored = await auth.restore(restoredWire.fetch);
+/**
+ * SC-AUTH restore: a session persisted by `login` is restored without a new login, reaches the
+ * private root with credentials, and is cleared by logout. A target whose SDK client cannot
+ * persist sessions declares no `restore` and fails with `sdk-gap:session-restore`.
+ */
+export async function restoreRoundtrip(
+  root: string,
+  auth: TargetAuth,
+  base: typeof fetch = (input, init) => fetch(input, init),
+): Promise<void> {
+  if (!auth.restore) throw new ConformanceGap("sdk-gap:session-restore");
+  const session = await auth.login(base);
+  try {
+    const wire = observedTransport(base);
+    const restored = await auth.restore(wire.fetch);
     try {
       assert.equal(await status(restored.fetch, root), 200);
-      assert(restoredWire.records.some((record) => record.url === root && record.credentialed));
+      assert(
+        wire.records.some((record) => record.url === root && record.credentialed),
+        "The restored session must carry credentials",
+      );
     } finally {
       await restored.logout();
     }
@@ -84,17 +106,25 @@ export async function authRoundtrip(
   } finally {
     await session.logout();
   }
-  await assertLoggedOut(session.fetch, root);
 }
 
 export const authCases: readonly ConformanceCase[] = [
   {
-    id: "SC-AUTH-login-restore-logout",
+    id: "SC-AUTH-login-logout",
     requires: [],
     needs: ["authentication"],
     async run(target) {
       assert(target.auth, "Authentication facility missing");
       await authRoundtrip(target.root, target.auth, target.auth.transport);
+    },
+  },
+  {
+    id: "SC-AUTH-restore",
+    requires: [],
+    needs: ["authentication"],
+    async run(target) {
+      assert(target.auth, "Authentication facility missing");
+      await restoreRoundtrip(target.root, target.auth, target.auth.transport);
     },
   },
 ];

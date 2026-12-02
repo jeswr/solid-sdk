@@ -6,8 +6,10 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | SC-ACCESS-share-revoke | pass | skip (target-lacks:secondIdentity) | skip (target-lacks:secondIdentity) | skip (target-lacks:secondIdentity) | not-run | not-run |
 | SC-ACCESS-share-revoke:absence:secondIdentity | not-run | pass | pass | pass | not-run | not-run |
-| SC-AUTH-login-restore-logout | pass | skip (target-lacks:authentication) | skip (target-lacks:authentication) | skip (target-lacks:authentication) | not-run | not-run |
-| SC-AUTH-login-restore-logout:absence:authentication | not-run | pass | pass | pass | not-run | not-run |
+| SC-AUTH-login-logout | pass | skip (target-lacks:authentication) | skip (target-lacks:authentication) | skip (target-lacks:authentication) | not-run | not-run |
+| SC-AUTH-login-logout:absence:authentication | not-run | pass | pass | pass | not-run | not-run |
+| SC-AUTH-restore | fail (sdk-gap:session-restore) | skip (target-lacks:authentication) | skip (target-lacks:authentication) | skip (target-lacks:authentication) | not-run | not-run |
+| SC-AUTH-restore:absence:authentication | not-run | pass | pass | pass | not-run | not-run |
 | SC-CAP-discovery-cache | pass | pass | pass | pass | not-run | not-run |
 | SC-DEL-conditional | pass | pass | pass | pass | not-run | not-run |
 | SC-DEL-nonempty-recursive | pass | pass | pass | pass | not-run | not-run |

@@ -166,21 +166,40 @@ an uncredentialed read of the private root succeeds (no authentication boundary 
 `authFetchFor` refuses another WebID with `unsupported`. A target that challenges, or serves a
 second WebID, without declaring the facility fails with `facility-undeclared:<facility>`.
 `restart` and `deployment` are declarations about the harness; no server witness exists.
+The authentication witness reads through the target's `anonymousFetch`, never the owner
+transport: a fixed-owner target (memory, sparq-solid) passes its own in-process transport, and
+HTTP targets pass plain `fetch`. The secondIdentity witness is weak by construction: a target
+that refuses `authFetchFor` with `unsupported` skips, and nothing on the wire can contradict it.
 
-- **SC-AUTH** (`needs: authentication`): the private root challenges anonymous reads; a fresh
-  login reads it with credentials on the wire; a request to a URL outside the credential
-  boundary carries no `Authorization`/`DPoP`; a session restored from persisted credential
-  material reads it; after logout the session is refused or challenged. The CSS and sparq-lws
-  targets hand out pod-auth's account-bound `fetchFor` handle, which expires on logout (plain
-  agent `fetch` would sign in again from its client credentials).
+A case can also name the protocols it is about (`appliesTo`). On any other protocol it skips
+with `not-applicable:<protocol>` before any check runs, for example SQ-6 (LWS only) on a Solid
+target and SQ-10 (ACP) on an LWS target.
+
+- **SC-AUTH-login-logout** (`needs: authentication`): the private root challenges anonymous
+  reads; a fresh login reads it with credentials on the wire; a request to a URL outside the
+  credential boundary carries no `Authorization`/`DPoP`; after logout the session is refused or
+  challenged. The CSS and sparq-lws targets hand out pod-auth's account-bound `fetchFor` handle,
+  which expires on logout (plain agent `fetch` would sign in again from its client credentials).
+- **SC-AUTH-restore** (`needs: authentication`): after a login, `auth.restore` must bring back
+  the persisted session without a second login, read the private root with credentials, and
+  be cleared by logout. A second login is never accepted as a restore. pod-auth's Node agents
+  (`forClientCredentials`, `forCid`) keep their tokens in memory only, so the CSS and sparq-lws
+  targets declare no `restore` and the case fails with `sdk-gap:session-restore`.
 - **SC-NOTIFY** (`requires: liveUpdates`): container (members) and resource (update, delete)
   events through `@jeswr/pod-notifications` with polling disabled, so a missing push channel
   cannot pass silently. The absence witness POSTs a real subscription to the target's trusted
-  `serviceEndpoints.notifications` route; only 404/405/410/501 prove absence.
+  `serviceEndpoints.notifications` route, in the target protocol's own format (a WebSocket
+  channel request as JSON-LD on Solid, an LWS `application/lws+json` SSE subscription on LWS).
+  A 400/415/422 refusal of that body still proves the route exists; only 404/405/410/501 prove
+  absence. A target whose only advertised channel is `webhook` fails with
+  `sdk-gap:notify-relay` until the harness runs a relay inbox.
 - **SC-ACCESS** (`needs: secondIdentity`): Solid grants viewer through the role API; the
   grantee is refused before, reads after (WAC-Allow user modes include read, not write), and is
   refused again after revocation, with the listing following. LWS: the grantee files an access
-  request, the owner sees it, grants, the grantee reads and sees `effective().me`, revoke.
+  request, the owner sees it, grants, the grantee reads and sees `effective().me`, revoke, and
+  the grantee is refused again. The LWS flow, SQ-4a and SQ-4b are exercised in the unit suite
+  against scripted targets (`lws-flows.test.ts`, `sparq-cases.test.ts`); no live LWS server
+  runs here.
 - **SC-SYNC**: y-solid update-log convergence of two clients with concurrent edits, and
   compaction (write-before-delete) with a later append, over a StorageClient-backed
   `SolidUpdateStore` (`StorageUpdateStore`, the ADR-006 §D1 encoding on every protocol). On a
@@ -190,19 +209,30 @@ second WebID, without declaring the facility fails with `facility-undeclared:<fa
 - **SQ-1..SQ-10** (`tags: ["@sparq"]`, only on `sparq-*` targets): each declares the feature or
   facility its ask delivers, so it skips with a witnessed `target-lacks:<x>` until the ask lands,
   or fails with a stable reason: `sparq-gap:npm-lws-flag` (SQ-7, pinned wasm server has no LWS
-  mode), `sparq-gap:cors` (SQ-9), `sparq-gap:lws-mode-only` (SQ-6 on Solid),
-  `sparq-gap:acp-in-solid-mode` (SQ-10 on WAC). SQ-8 shares the SC-TRASH/VERSIONS scenario
+  mode), `sparq-gap:cors` (SQ-9),
+  `sparq-gap:acp-in-solid-mode` (SQ-10 on WAC). SQ-4a requires the grantee's SSE stream to
+  close with reason `forbidden` on revocation and no later change to reach it. SQ-8 shares the SC-TRASH/VERSIONS scenario
   factories and absence checks with its own fixture folders.
 - **sparq-lws**: starts `$SPARQ_LWS_BIN` (an absolute path to a prebuilt `sparq-lws-core`) with
-  `SOLID_SERVER_PROTOCOL=lws`, `PSS_SPARQ_BACKEND=embedded`, `SOLID_SERVER_ALLOW_LOOPBACK=1`, a
-  free loopback port (`SOLID_SERVER_BASE_URL`, `SOLID_SERVER_PORT`, `PORT`), a disposable
-  `SOLID_SERVER_DATA_DIR` and only `PATH`/`RUST_LOG` from the caller's environment, then waits
-  for `/readyz`. Owner and second identity are self-issued CID subjects (`forCid`) whose
-  documents a loopback host serves. `SPARQ_LWS_ROOT` selects the storage root path. Without the
-  variable the target reports `skip (target-unavailable:SPARQ_LWS_BIN)` and starts nothing; the
-  Vitest suite skips it. No Rust toolchain exists in this checkout's environment, so the
-  target's server-facing behaviour (env names, readiness path, CID acceptance) is unverified
-  against a real binary; its lifecycle is tested with a stand-in process. `RECORD=1` records its
+  only `PATH`/`RUST_LOG` from the caller's environment plus the variables the
+  `@sparq-org/sparq` `solid-lws-server` skill documents: `SOLID_SERVER_PROTOCOL=lws`,
+  `PSS_SPARQ_BACKEND=embedded`, `SOLID_SERVER_BIND=127.0.0.1:<port>` (the listener is pinned to
+  the loopback interface), `SOLID_SERVER_BASE_URL`, `SOLID_SERVER_TRUSTED_ISSUER` (the base
+  origin, as DESIGN.md requires), `SOLID_SERVER_SPARQ_DIR`, `SOLID_SERVER_LWS_OWNER` (the owner's
+  CID), `SOLID_SERVER_LWS_ALLOW_INSECURE_FETCH=1` (the CID documents are served over loopback
+  HTTP) and the authorization-server and notification key files, all inside a disposable data
+  directory. It waits for `/readyz`. Owner and second identity are self-issued CID subjects
+  (`forCid`) whose documents a loopback host serves. Notifications use the server's
+  `/.lws/subscriptions/` service, and the credential boundary covers `/.lws/`.
+  `SPARQ_LWS_ROOT` selects the storage root and must be a path on the server (`/alice/`), not an
+  absolute or scheme-relative URL. A port is taken from the OS and then bound by the child, so
+  a launch that loses that race is retried on a fresh port (three attempts). The child is killed
+  and the data directory removed on `exit`, SIGINT, SIGTERM and SIGHUP as well as on `stop()`.
+  Without the variable the target reports `skip (target-unavailable:SPARQ_LWS_BIN)` and starts
+  nothing; the Vitest suite skips it. No Rust toolchain exists in this checkout's environment,
+  so the target's server-facing behaviour (the variables above, the readiness path, CID
+  acceptance, the subscription route) is unverified against a real binary; its lifecycle is
+  tested with a stand-in process. `RECORD=1` records its
   storage traffic under `packages/storage-client/testing/fixtures/sparq-lws/`.
 
 T-082 limitations observed here:
@@ -214,7 +244,8 @@ T-082 limitations observed here:
 - The CSS session boundary includes the server-root `/.notifications/` service: without it the
   subscription POST is sent without credentials and refused.
 - Socket-kill reconnect (SC-NOTIFY), the LWS webhook relay, and live SQ-4a/4b/5 behaviour need a
-  server offering them; none runs here.
+  server offering them; none runs here. A first real `sparq-lws-core` run must confirm the
+  variable names and routes above.
 
 
 `pnpm --filter @jeswr/storage-conformance run test:registration` runs the separate SDK-APP-05

@@ -53,6 +53,18 @@ export async function evaluateCase(
   target: RunningTarget,
   features: Features,
 ): Promise<ReportRow[]> {
+  const protocol = target.storage.protocol;
+  if (scenario.appliesTo && !scenario.appliesTo.includes(protocol)) {
+    // An ask defined for another protocol: never a failure, and never run.
+    return [
+      {
+        test: scenario.id,
+        status: "skip",
+        feature: scenario.requires[0] ?? null,
+        reason: `not-applicable:${protocol}`,
+      },
+    ];
+  }
   const rows: ReportRow[] = [];
   const absentFacilities: TargetFacility[] = [];
   for (const facility of new Set(scenario.needs ?? [])) {

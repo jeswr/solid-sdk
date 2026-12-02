@@ -25,8 +25,13 @@ export interface TargetAuth {
   anonymousFetch: typeof fetch;
   /** Log in afresh; `transport` is the wire the session must use, so scenarios can observe it. */
   login(transport: typeof fetch): Promise<AuthSessionHandle>;
-  /** Re-establish a session from persisted credential material, without user interaction. */
-  restore(transport: typeof fetch): Promise<AuthSessionHandle>;
+  /**
+   * Restore the session an earlier `login` persisted (for example a stored refresh token),
+   * without repeating the login grant or any user interaction. Omit it when the SDK cannot
+   * persist this target's sessions: SC-AUTH-restore then fails with `sdk-gap:session-restore`.
+   * Never implement it as a second login.
+   */
+  restore?(transport: typeof fetch): Promise<AuthSessionHandle>;
   /** A URL outside the session's credential boundary (on the same server where possible). */
   foreignUrl: string;
   /** The raw wire sessions are built on; defaults to the global fetch. */
@@ -38,6 +43,11 @@ export interface RunningTarget {
   root: string;
   webId: string;
   fetch: AuthFetch;
+  /**
+   * A transport that never carries credentials, used by absence witnesses. Fixed-owner
+   * in-process targets have no credentials to omit and pass their own transport.
+   */
+  anonymousFetch: typeof fetch;
   authFetchFor(webId: string): Promise<AuthFetch>;
   storage: StorageClient;
   /** Independent expectations; compare state and detail, ignoring explanatory evidence. */
@@ -99,6 +109,11 @@ export interface ConformanceCase {
   needs?: readonly TargetFacility[];
   /** `@sparq` scenarios run only on sparq targets (ADR-009 D4). */
   tags?: readonly "@sparq"[];
+  /**
+   * Protocols the ask is defined for. On another protocol the case can never apply, so it
+   * reports `skip (not-applicable:<protocol>)` without running, rather than a failure.
+   */
+  appliesTo?: readonly ("solid" | "lws")[];
 }
 
 /** Credential-free, stable report row. Reasons never include exception text or URLs. */

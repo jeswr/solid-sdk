@@ -2,30 +2,62 @@
 import assert from "node:assert/strict";
 import { type ChangeEvent, createNotifications, type Subscription } from "@jeswr/pod-notifications";
 import { container, etag, text } from "./case-helpers.js";
+import { ConformanceGap } from "./harness.js";
 import { serviceAbsent } from "./optional-cases.js";
 import type { ConformanceCase, RunningTarget, SupportProbe } from "./types.js";
 
 const SOLID_NOTIFICATIONS = "https://www.w3.org/ns/solid/notification/v1";
+const LWS_CONTEXT = "https://www.w3.org/ns/lws/v1";
+
+/** A minimal, protocol-appropriate subscription request for `topic`. */
+export function probeSubscription(
+  protocol: "solid" | "lws",
+  topic: string,
+): { contentType: string; body: string } {
+  return protocol === "lws"
+    ? {
+        // LWS's JSON subscription request, as `@jeswr/pod-notifications` sends it.
+        contentType: "application/lws+json",
+        body: JSON.stringify({
+          "@context": [LWS_CONTEXT],
+          type: "https://jeswr.org/ns/solid-sd#SseSubscription",
+          topic: [topic],
+          expires: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      }
+    : {
+        contentType: "application/ld+json",
+        body: JSON.stringify({
+          "@context": [SOLID_NOTIFICATIONS],
+          type: "WebSocketChannel2023",
+          topic,
+        }),
+      };
+}
+
+/** Statuses by which a subscription service rejects a request it parsed. */
+const REFUSED_BODY = [400, 415, 422];
 
 /**
- * Probe the target's trusted subscription route with a real subscription request, bypassing
- * the SDK's advertisement-driven plan. Only 404/405/410/501 establish absence.
+ * Probe the target's trusted subscription route with a real subscription request in the
+ * target's protocol, bypassing the SDK's advertisement-driven plan. 2xx and 400/415/422 show a
+ * service; only 404/405/410/501 establish absence.
  */
 export const notifyProbe: SupportProbe = async (target) => {
   const endpoint = target.serviceEndpoints?.notifications;
   assert(endpoint && target.storage.isWithinStorage(endpoint), "Missing notification probe route");
+  const request = probeSubscription(target.storage.protocol, target.root);
   const response = await target.fetch(endpoint, {
     method: "POST",
     redirect: "manual",
-    headers: { "Content-Type": "application/ld+json" },
-    body: JSON.stringify({
-      "@context": [SOLID_NOTIFICATIONS],
-      type: "WebSocketChannel2023",
-      topic: target.root,
-    }),
+    headers: { "Content-Type": request.contentType },
+    body: request.body,
   });
   await response.body?.cancel();
-  return response.ok ? true : serviceAbsent(response.status);
+  // A route that validates and refuses this request body (for example a webhook-only service
+  // asked for SSE) exists: that is presence, not a failed absence check.
+  if (response.ok || REFUSED_BODY.includes(response.status)) return true;
+  return serviceAbsent(response.status);
 };
 
 /** Resolve with the first event matching `predicate`, or reject after `timeoutMs`. */
@@ -76,6 +108,11 @@ export async function pushSubscription(
   depth: "resource" | "members",
   factory: NotificationsFactory = createNotifications,
 ): Promise<Subscription> {
+  const channels = target.storage.features.liveUpdates.detail?.channels ?? [];
+  // A webhook needs a relay inbox the harness does not run yet: a stable, named gap rather
+  // than a generic failure when it is the only channel the target offers.
+  if (channels.length > 0 && channels.every((channel) => channel === "webhook"))
+    throw new ConformanceGap("sdk-gap:notify-relay");
   const client = factory({
     fetch: target.fetch,
     storage: target.storage,

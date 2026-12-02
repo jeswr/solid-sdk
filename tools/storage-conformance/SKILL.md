@@ -14,7 +14,11 @@ SDK-APP-13 adds SC-ROLES/TRASH/VERSIONS/TYPEINDEX/PREFS and shared SQ-8 service 
 T-082 adds SC-AUTH/NOTIFY/ACCESS/SYNC, the `@sparq` SQ-1..SQ-10 cases (`sparqCases`,
 selected by `casesFor(targetName)`) and the `sparq-lws` target gated on `$SPARQ_LWS_BIN`.
 Harness facilities (`needs`: authentication, secondIdentity, restart, deployment) skip only
-after their witness (`facilities.ts`); undeclared facilities fail. Known gaps throw
+after their witness (`facilities.ts`); undeclared facilities fail. Witnesses read through the
+target's `anonymousFetch`, never the owner transport. `appliesTo` marks protocol-specific cases,
+which skip elsewhere with `not-applicable:<protocol>`. `SC-AUTH-restore` restores a persisted
+session through `auth.restore`; never implement restore as a second login (omit it and accept
+`sdk-gap:session-restore`). Absence probes use the protocol's own request format. Known gaps throw
 `ConformanceGap("<kind>-gap:<name>")` for a stable report reason; never use it to hide a
 regression. A target that cannot run here returns a reason from `unavailable()` and reports a
 visible skip. CSS NOTIFY passes offline because pod-notifications sends the

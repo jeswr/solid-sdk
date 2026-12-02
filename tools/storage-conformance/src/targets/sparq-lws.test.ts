@@ -1,16 +1,20 @@
 // AUTHORED-BY Claude Opus 5.5
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { runTarget } from "../harness.js";
 import { casesFor } from "../sparq-cases.js";
 import { selectTargets } from "./index.js";
 import {
+  cleanupOnExit,
   SPARQ_LWS_BIN,
   sparqLwsEnvironment,
   sparqLwsTarget,
+  storageRoot,
   terminate,
   waitReady,
 } from "./sparq-lws.js";
@@ -32,7 +36,7 @@ async function fakeBinary(readyStatus: number): Promise<{ bin: string; log: stri
 const http = require("node:http");
 require("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.env));
 http.createServer((req, res) => { res.writeHead(req.url === "/readyz" ? ${readyStatus} : 404); res.end(); })
-  .listen(Number(process.env.SOLID_SERVER_PORT), "127.0.0.1");
+  .listen(Number(process.env.SOLID_SERVER_BIND.split(":")[1]), process.env.SOLID_SERVER_BIND.split(":")[0]);
 `,
   );
   await chmod(bin, 0o755);
@@ -53,7 +57,7 @@ test("without $SPARQ_LWS_BIN the target skips cleanly and never starts", async (
 });
 
 test("the server environment selects LWS, embedded storage and loopback, and drops secrets", () => {
-  const env = sparqLwsEnvironment("http://127.0.0.1:9/", 9, "/data", {
+  const env = sparqLwsEnvironment("http://127.0.0.1:9/", 9, "/data", "http://127.0.0.1:8/alice", {
     PATH: "/bin",
     RUST_LOG: "info",
     AWS_SECRET_ACCESS_KEY: "secret",
@@ -63,14 +67,47 @@ test("the server environment selects LWS, embedded storage and loopback, and dro
     RUST_LOG: "info",
     SOLID_SERVER_PROTOCOL: "lws",
     PSS_SPARQ_BACKEND: "embedded",
-    SOLID_SERVER_ALLOW_LOOPBACK: "1",
+    SOLID_SERVER_BIND: "127.0.0.1:9",
     SOLID_SERVER_BASE_URL: "http://127.0.0.1:9/",
-    SOLID_SERVER_PORT: "9",
-    PORT: "9",
-    SOLID_SERVER_DATA_DIR: "/data",
-    SOLID_SERVER_SEED_CONFORMANCE: "1",
+    SOLID_SERVER_TRUSTED_ISSUER: "http://127.0.0.1:9",
+    SOLID_SERVER_SPARQ_DIR: "/data/graph",
+    SOLID_SERVER_LWS_OWNER: "http://127.0.0.1:8/alice",
+    SOLID_SERVER_LWS_ALLOW_INSECURE_FETCH: "1",
+    SOLID_SERVER_LWS_AS_KEY_FILE: "/data/as-key.json",
+    SOLID_SERVER_LWS_NOTIFY_KEY_FILE: "/data/notify-key.json",
   });
-  expect(sparqLwsEnvironment("http://127.0.0.1:9/", 9, "/d", {})).not.toHaveProperty("PATH");
+  expect(sparqLwsEnvironment("http://127.0.0.1:9/", 9, "/d", "o", {})).not.toHaveProperty("PATH");
+});
+
+test("SPARQ_LWS_ROOT must be a path on the spawned server", () => {
+  const base = "http://127.0.0.1:9/";
+  expect(storageRoot(base, undefined)).toBe(base);
+  expect(storageRoot(base, "/alice/")).toBe(`${base}alice/`);
+  for (const bad of ["https://elsewhere.example/", "//elsewhere.example/", "alice/", ""])
+    expect(() => storageRoot(base, bad)).toThrow("SPARQ_LWS_ROOT");
+});
+
+test("an interrupted run kills the server, removes its data and re-raises the signal", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "sparq-lws-exit-"));
+  cleanup.push(dataDir);
+  const host = new EventEmitter() as EventEmitter & { kill: ReturnType<typeof vi.fn>; pid: number };
+  host.kill = vi.fn();
+  host.pid = 42;
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const remove = cleanupOnExit(() => child, dataDir, host as never);
+  host.emit("SIGTERM", "SIGTERM");
+  await exited;
+  expect(child.signalCode).toBe("SIGKILL");
+  expect(existsSync(dataDir)).toBe(false);
+  expect(host.kill).toHaveBeenCalledWith(42, "SIGTERM");
+  expect(host.listenerCount("exit") + host.listenerCount("SIGINT")).toBe(0);
+  // Exit after a normal stop does nothing; removing twice is harmless.
+  const again = cleanupOnExit(() => undefined, dataDir, host as never);
+  host.emit("exit");
+  again();
+  remove();
+  expect(host.listenerCount("exit")).toBe(0);
 });
 
 test("start refuses a relative or non-executable binary", async () => {

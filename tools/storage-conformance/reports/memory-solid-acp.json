@@ -264,13 +264,25 @@
     "reason": null
   },
   {
-    "test": "SC-AUTH-login-restore-logout:absence:authentication",
+    "test": "SC-AUTH-login-logout:absence:authentication",
     "status": "pass",
     "feature": "authentication",
     "reason": null
   },
   {
-    "test": "SC-AUTH-login-restore-logout",
+    "test": "SC-AUTH-login-logout",
+    "status": "skip",
+    "feature": "authentication",
+    "reason": "target-lacks:authentication"
+  },
+  {
+    "test": "SC-AUTH-restore:absence:authentication",
+    "status": "pass",
+    "feature": "authentication",
+    "reason": null
+  },
+  {
+    "test": "SC-AUTH-restore",
     "status": "skip",
     "feature": "authentication",
     "reason": "target-lacks:authentication"

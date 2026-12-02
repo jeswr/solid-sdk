@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { constants } from "node:fs";
+import { constants, rmSync } from "node:fs";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -16,11 +16,29 @@ import { freePort } from "./css.js";
 /** The environment variable naming a prebuilt `sparq-lws-core` binary (ADR-009 D2). */
 export const SPARQ_LWS_BIN = "SPARQ_LWS_BIN";
 
-/** Server environment for one disposable LWS instance on loopback (ADR-009 D2). */
+/** Ports picked by `freePort()` can be taken before the server binds; try this many. */
+const LAUNCH_ATTEMPTS = 3;
+
+/**
+ * Server environment for one disposable LWS instance on loopback (ADR-009 D2).
+ *
+ * Variable names follow the `solid-lws-server` skill shipped with `@sparq-org/sparq` 0.1.5.
+ * Assumptions not yet checked against a real binary (no Rust toolchain here):
+ * - `SOLID_SERVER_BIND=127.0.0.1:<port>` pins the listening interface to loopback, so the
+ *   seeded pod and the loopback-fetching verifier are never reachable from the network.
+ * - `SOLID_SERVER_TRUSTED_ISSUER` is required at boot (specs/platform/DESIGN.md: the LWS image
+ *   is fail-closed). LWS mode authenticates CID subjects through its own authorization server,
+ *   so the trusted issuer is the server's own origin; no external issuer is involved.
+ * - `SOLID_SERVER_LWS_OWNER` names the owner's CID document, the only agent that may issue
+ *   grants. `SOLID_SERVER_LWS_ALLOW_INSECURE_FETCH=1` lets the server read that document over
+ *   loopback HTTP. Keys and the embedded graph live in `dataDir`, so tokens and RDF survive a
+ *   restart (resource bodies may not: the native blob backend is in memory).
+ */
 export function sparqLwsEnvironment(
   base: string,
   port: number,
   dataDir: string,
+  owner: string,
   inherited: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
   return {
@@ -29,13 +47,55 @@ export function sparqLwsEnvironment(
     ...(inherited.RUST_LOG === undefined ? {} : { RUST_LOG: inherited.RUST_LOG }),
     SOLID_SERVER_PROTOCOL: "lws",
     PSS_SPARQ_BACKEND: "embedded",
-    SOLID_SERVER_ALLOW_LOOPBACK: "1",
+    SOLID_SERVER_BIND: `127.0.0.1:${port}`,
     SOLID_SERVER_BASE_URL: base,
-    SOLID_SERVER_PORT: String(port),
-    PORT: String(port),
-    SOLID_SERVER_DATA_DIR: dataDir,
-    SOLID_SERVER_SEED_CONFORMANCE: "1",
+    SOLID_SERVER_TRUSTED_ISSUER: new URL(base).origin,
+    SOLID_SERVER_SPARQ_DIR: join(dataDir, "graph"),
+    SOLID_SERVER_LWS_OWNER: owner,
+    SOLID_SERVER_LWS_ALLOW_INSECURE_FETCH: "1",
+    SOLID_SERVER_LWS_AS_KEY_FILE: join(dataDir, "as-key.json"),
+    SOLID_SERVER_LWS_NOTIFY_KEY_FILE: join(dataDir, "notify-key.json"),
   };
+}
+
+/** `SPARQ_LWS_ROOT` must be a path on the spawned server, never another origin. */
+export function storageRoot(base: string, configured: string | undefined): string {
+  const value = configured ?? "/";
+  assert(value.startsWith("/") && !value.startsWith("//"), "SPARQ_LWS_ROOT must be a path");
+  const root = new URL(value, base);
+  assert.equal(root.origin, new URL(base).origin, "SPARQ_LWS_ROOT must stay on the server");
+  return root.href;
+}
+
+/**
+ * Kill `child` if this process exits or is interrupted first, and remove `dataDir`.
+ * Returns the function that removes the hooks once the target stops normally.
+ */
+export function cleanupOnExit(
+  child: () => ChildProcess | undefined,
+  dataDir: string,
+  host: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid"> = process,
+): () => void {
+  const cleanup = () => {
+    const running = child();
+    if (running && running.exitCode === null && running.signalCode === null)
+      running.kill("SIGKILL");
+    rmSync(dataDir, { recursive: true, force: true });
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const onSignal = (signal: NodeJS.Signals) => {
+    cleanup();
+    remove();
+    // Re-raise with the default action, so the interrupt still ends this process.
+    host.kill(host.pid, signal);
+  };
+  const remove = () => {
+    host.off("exit", cleanup);
+    for (const signal of signals) host.off(signal, onSignal);
+  };
+  host.on("exit", cleanup);
+  for (const signal of signals) host.on(signal, onSignal);
+  return remove;
 }
 
 /** Poll the ungated readiness endpoint until 200, the process exits, or the deadline passes. */
@@ -130,7 +190,8 @@ async function cidHost(): Promise<{
  * The native sparq LWS server (`$SPARQ_LWS_BIN`, built with `cargo build -p sparq-lws-core`).
  * Without the variable the target is unavailable and reports a clean skip; nothing is built or
  * downloaded. Authentication is the server's built-in AS with CID self-issued subject tokens.
- * `SPARQ_LWS_ROOT` (a path relative to the base URL) selects the storage root, default `/`.
+ * `SPARQ_LWS_ROOT` (an absolute path on the server, never a URL) selects the storage root,
+ * default `/`.
  */
 export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): ConformanceTarget {
   return {
@@ -142,16 +203,19 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
       const bin = env[SPARQ_LWS_BIN];
       assert(bin && isAbsolute(bin), "SPARQ_LWS_BIN must be an absolute path");
       await access(bin, constants.X_OK);
-      const port = await freePort();
-      const base = `http://127.0.0.1:${port}/`;
-      const root = new URL(env.SPARQ_LWS_ROOT ?? "/", base).href;
       const dataDir = await mkdtemp(join(tmpdir(), "storage-conformance-sparq-lws-"));
-      const serverEnv = sparqLwsEnvironment(base, port, dataDir, env);
       const sessions = new Set<PodAuth>();
       let child: ChildProcess | undefined;
       let host: Awaited<ReturnType<typeof cidHost>> | undefined;
-      const launch = async () => {
-        child = spawn(bin, [], { env: serverEnv, stdio: "ignore" });
+      let port = 0;
+      let base = "";
+      let root = "";
+      const removeHooks = cleanupOnExit(() => child, dataDir);
+      const launch = async (owner: string) => {
+        child = spawn(bin, [], {
+          env: sparqLwsEnvironment(base, port, dataDir, owner, env),
+          stdio: "ignore",
+        });
         await waitReady(`${base}readyz`, child);
       };
       const stop = async () => {
@@ -159,23 +223,42 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
         try {
           if (child) await terminate(child);
         } finally {
-          await host?.close();
-          await rm(dataDir, { recursive: true, force: true });
+          try {
+            await host?.close();
+          } finally {
+            removeHooks();
+            await rm(dataDir, { recursive: true, force: true });
+          }
         }
       };
       try {
-        await launch();
+        // The CID host comes first: the server is configured with the owner's document URL.
         host = await cidHost();
         const owner = await cidSubject(`${host.origin}/alice`);
         const friend = await cidSubject(`${host.origin}/bob`);
         host.serve("/alice", owner.document);
         host.serve("/bob", friend.document);
+        // freePort() can lose its port before the server binds it: retry on a fresh one.
+        for (let attempt = 1; ; attempt++) {
+          port = await freePort();
+          base = `http://127.0.0.1:${port}/`;
+          try {
+            await launch(owner.documentUrl);
+            break;
+          } catch (error) {
+            if (child) await terminate(child);
+            if (attempt >= LAUNCH_ATTEMPTS) throw error;
+          }
+        }
+        root = storageRoot(base, env.SPARQ_LWS_ROOT);
+        // Grants, access requests and subscriptions live under the server's `/.lws/` services.
+        const boundary = [root, `${base}.lws/`];
         const login = async (subject: typeof owner, transport?: typeof fetch) => {
           const auth = await forCid({
             documentUrl: subject.documentUrl,
             keyId: subject.keyId,
             privateKey: subject.privateKey,
-            boundary: [root],
+            boundary,
             allowInsecureLoopback: true,
             ...(transport ? { fetch: transport } : {}),
           });
@@ -210,16 +293,18 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
           serviceEndpoints: {
             trash: `${root}.trash/`,
             versioning: `${root}.versions/?resource={resource}`,
-            notifications: `${root}.notifications/`,
+            // LWS mode serves webhook subscriptions only (sparq-lws-core, `/.lws/subscriptions/`).
+            notifications: `${base}.lws/subscriptions/`,
             realtimeCollab: `${root}.sync/`,
             sparql: `${root}sparql`,
           },
           claims: { protocol: "lws" },
+          anonymousFetch: (input, init) => fetch(input, init),
           auth: {
             anonymousFetch: (input, init) => fetch(input, init),
             login: handle,
-            // A self-issued subject is restored from the persisted key, without interaction.
-            restore: handle,
+            // No `restore`: forCid holds its access token in memory only, and signing a fresh
+            // subject token is a new login, not a restored session (sdk-gap:session-restore).
             foreignUrl: `${host.origin}/elsewhere`,
           },
           async secondIdentity() {
@@ -227,8 +312,9 @@ export function sparqLwsTarget(env: NodeJS.ProcessEnv = process.env): Conformanc
             return { webId: friend.documentUrl, fetch: auth.fetch };
           },
           async restart() {
+            // Same port, so `root` and every session's boundary stay valid.
             if (child) await terminate(child);
-            await launch();
+            await launch(owner.documentUrl);
           },
           async authFetchFor(identity) {
             if (identity === owner.documentUrl) return session.fetch;

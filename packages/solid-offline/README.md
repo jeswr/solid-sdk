@@ -464,6 +464,9 @@ const { syncing, pending, online } = useOfflineStatus(offline.status);
 for the React hooks) and fails below 100% statement, branch, function or line coverage of `src/`.
 `worker.ts` and `index.ts` are excluded: they bind real ServiceWorker and page globals, and the
 decision logic they call is covered directly.
+Edge tests pin two behaviours: a navigation whose URL has an empty path (an opaque `foo:`
+request) never matches an unparseable configured shell entry, and `createWarmController`
+calls `onReconnect` as a method of its options, read when the `online` event fires.
 
 ## Links
 

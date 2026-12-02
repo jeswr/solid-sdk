@@ -2,8 +2,14 @@
 import { createAccessClient } from "@jeswr/pod-access";
 import { readGrants } from "@jeswr/pod-access/roles";
 import type { ChangeEvent, NotificationsClient, Subscription } from "@jeswr/pod-notifications";
+import {
+  fixtureFetch,
+  type StorageFixture,
+  storageFixtures,
+} from "@jeswr/storage-capabilities/testing";
 import type { StorageClient } from "@jeswr/storage-client";
 import { describe, expect, test } from "vitest";
+import { evaluateCase } from "./harness.js";
 import { notifyScenarios } from "./notify-cases.js";
 import {
   accessControlProbe,
@@ -125,9 +131,11 @@ describe("SQ scenarios on synthetic targets", () => {
       transport: server,
     };
     await sq("SQ-6-").run({ ...lws, auth });
-    await expect(sq("SQ-6-").run({ ...solid, auth })).rejects.toMatchObject({
-      reason: "sparq-gap:lws-mode-only",
-    });
+    // RFC 9728 is an LWS ask: a Solid target is not applicable, never a failure.
+    const features = await (solid.resolveFeatures as () => Promise<never>)();
+    expect(await evaluateCase(sq("SQ-6-"), { ...solid, auth }, features)).toEqual([
+      { test: "SQ-6-rfc9728", status: "skip", feature: null, reason: "not-applicable:solid" },
+    ]);
     const legacy = {
       ...auth,
       anonymousFetch: async () =>
@@ -230,6 +238,26 @@ describe("SQ scenarios on synthetic targets", () => {
     };
     await expect(sq("SQ-4b-").run(leaky)).rejects.toThrow("unshared graph");
   });
+
+  test("SQ-4b requires an endpoint on an available serverSearch feature", async () => {
+    const base = await memoryTarget("lws").start();
+    const target = withFeatures(base, {
+      serverSearch: { state: "available", evidence: "test", detail: {} },
+    } as Partial<StorageClient["features"]>);
+    await expect(sq("SQ-4b-").run(target)).rejects.toThrow("endpoint");
+  });
+
+  test("SQ-3 needs a probe-free description that advertises patch and move", async () => {
+    const base = await memoryTarget("lws").start();
+    const run = (name: string) => {
+      const fixture = storageFixtures.find((item) => item.name === name) as StorageFixture;
+      return sq("SQ-3-").run({ ...base, root: fixture.resource, fetch: fixtureFetch(fixture) });
+    };
+    // CSS advertises nothing, so discovery falls back to OPTIONS probes.
+    await expect(run("css")).rejects.toThrow("zero probes");
+    // The recorded sparq LWS description is read without probes but does not advertise move.
+    await expect(run("sparq-lws")).rejects.toThrow("strictly equal");
+  });
 });
 
 /** A scripted SDK client: events follow the storage operations the scenario performs. */
@@ -295,5 +323,21 @@ describe("SC-NOTIFY scenarios", () => {
     await expect(
       (notifyScenarios(polling.factory)[0] as ConformanceCase).run(polling.target),
     ).rejects.toThrow("push channel");
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("protocol applicability", () => {
+  test("SQ-10 (ACP) does not apply to an LWS target", async () => {
+    const lws = await memoryTarget("lws").start();
+    const features = await (lws.resolveFeatures as () => Promise<never>)();
+    expect(await evaluateCase(sq("SQ-10-"), lws, features)).toEqual([
+      {
+        test: "SQ-10-acp",
+        status: "skip",
+        feature: "accessControl",
+        reason: "not-applicable:lws",
+      },
+    ]);
   });
 });
