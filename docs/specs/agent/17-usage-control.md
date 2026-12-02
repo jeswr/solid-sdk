@@ -92,6 +92,11 @@ terms the output carries. A permission to `aggregate` MAY carry a count constrai
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
+A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`: the
+subject is the assigner, the reader the assignee, the holder's records about the subject
+the target, with the rule, the purpose, a count and an expiry as constraints, and the
+terms the output carries stated in it.
+
 Purposes are terms from the vocabulary named by the shared meaning suite. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
 resemblance.

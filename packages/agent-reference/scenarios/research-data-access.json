@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "Codex GPT-6",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
   "schema": "agent-scenario/0.2",
   "id": "research-data-access",
   "useCase": "research-data-access",
@@ -880,6 +880,9 @@
     {
       "holder": "party-2",
       "id": "urn:fictional:research-data-access:dataset",
+      "inputSources": {
+        "research.measurement": "urn:fictional:research-data-access:source:measurements"
+      },
       "rows": [
         {
           "person": "urn:fictional:research-data-access:person-0",

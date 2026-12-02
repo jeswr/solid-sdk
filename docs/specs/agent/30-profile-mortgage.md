@@ -180,6 +180,7 @@ in principle.
 |---|---|---|
 | Email, MCP or A2A transport | How messages travel | Every verdict |
 | Balance by reference | Harbour Bank writes the balance to Sam's pod; North Bank reads it under a grant that expires | Every check; the lender holds a pointer and a digest, not a copy |
+| Payroll answer by query (`mortgage-income-answer`) | North Bank asks Paywell for `income-annual` about Sam under a subject-scoped grant resting on Sam’s signed consent. Sam’s agent may also ask Paywell on Sam’s behalf under a grant naming Sam as reader | Paywell signs the annual answer and North Bank checks it against the requested subject and source |
 | Joint total (`mortgage-deposit`) | Harbour Bank and Canal Bank jointly compute Sam's total savings. North Bank learns the total and that each bank attested its input. Neither bank learns the other's figure | Trust framework for each bank; reliance for the total |
 | Claim to a regulator (`mortgage-claim`) | A fee appears that was not in the accepted terms. Sam's agent files a claim with both records | The record made in the main flow is the evidence |
 

@@ -1259,7 +1259,7 @@
         "mortgage-claim--baseline.json"
       ],
       "reasons": [],
-      "note": "The named mortgage aggregate and regulator claim paths run. The named income query runs as a plain invocation with a scripted source derivation, not the dataset-query capability, because that capability requires a cohort of at least two people (bead sst-ans.123). The two named zk-query-proof deposit scenarios still await sparq."
+      "note": "The named mortgage query, aggregate and regulator claim paths run. The two named zk-query-proof deposit scenarios still await sparq."
     },
     {
       "id": "CORE-L-6",
