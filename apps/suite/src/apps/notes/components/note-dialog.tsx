@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -49,6 +50,7 @@ import { getPendingDrafts } from "../state/draft-registry";
 import { useNotesContext } from "../state/notes-context";
 import { offerReminderPermission } from "../state/reminders";
 import { useNoteDraft } from "../state/use-note-draft";
+import { ChecklistActions } from "./checklist-actions";
 import { ColourPicker, LabelChips, LabelPicker } from "./controls";
 import { NoteDocsActions } from "./note-docs-actions";
 import { NotesAvailability } from "./notes-states";
@@ -627,6 +629,11 @@ export function NoteDialog({ note }: { note: StoredNote }) {
                     if (historyOpen) event.preventDefault();
                   }}
                 >
+                  <ChecklistActions
+                    editor={editor}
+                    disabled={busy}
+                    onDone={() => setMoreOpen(false)}
+                  />
                   {versionHistoryButton}
                 </NoteDocsActions>
                 {hasOpenItems(checklist) && (
