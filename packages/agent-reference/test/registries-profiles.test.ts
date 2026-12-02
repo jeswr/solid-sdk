@@ -1046,6 +1046,12 @@ describe("profiles and configurations in RDF", () => {
 
   /** The commits that have published versions. A pin names one of these and no other. */
   const Publishing = ["bb5b3766e003942b028640c4c4b5c66c4033e3ce"];
+  /**
+   * The commit that published each version, where it is not the first publishing commit.
+   * Every version in the frozen list below was published at the first one; a version
+   * published later gets an entry here, so a version cannot be repinned to a later commit.
+   */
+  const PublishedAt: Record<string, string> = {};
   const Docs = "docs/specs/agent/";
   const Vocab = "packages/agent-reference/vocab/";
   /**
@@ -1167,6 +1173,7 @@ describe("profiles and configurations in RDF", () => {
     turtle: string,
     present: (commit: string) => boolean = held,
     read: Show = show,
+    publishing: readonly string[] = Publishing,
   ): string[] {
     const data = parseRdfSync(turtle);
     const problems: string[] = [];
@@ -1181,11 +1188,12 @@ describe("profiles and configurations in RDF", () => {
           problems.push(`${version} has no single immutable link`);
           continue;
         }
-        if (!Publishing.includes(commit)) {
+        if (!publishing.includes(commit)) {
           problems.push(`${version} names a commit that published nothing`);
           continue;
         }
-        if (`${path}${anchor ? `#${anchor}` : ""}` !== Pinned[version])
+        const at = PublishedAt[version] ?? publishing[0];
+        if (`${commit}/${path}${anchor ? `#${anchor}` : ""}` !== `${at}/${Pinned[version]}`)
           problems.push(`${version} is not pinned where the frozen list says`);
         if (type === "ProfileVersion") {
           if (!path.startsWith(Docs) || !anchor) problems.push(`${version} names no section`);
@@ -1256,6 +1264,16 @@ describe("profiles and configurations in RDF", () => {
     expect(pinProblems(wrongSection, () => false)).toEqual([
       `${pinned} is not pinned where the frozen list says`,
     ]);
+    // A version repinned to a later publishing commit, at the same path and section.
+    const later = "fedcba9876543210fedcba9876543210fedcba98";
+    const repinned = profilesTtl.replace(
+      `${commit}/${Docs}12-identity.md#pinned-key>`,
+      `${later}/${Docs}12-identity.md#pinned-key>`,
+    );
+    expect(repinned).not.toBe(profilesTtl);
+    expect(pinProblems(repinned, () => false, show, [commit, later])).toEqual([
+      `${pinned} is not pinned where the frozen list says`,
+    ]);
   });
 
   it("reads the path, the heading and the digest from the pinned commit when it is held", () => {
@@ -1271,7 +1289,15 @@ describe("profiles and configurations in RDF", () => {
     ]);
     const pinned = `${NS}profile/identity/pinned-key/0.1`;
     const context = "https://w3id.org/jeswr/awp/context/v1";
-    const contextBytes = new TextEncoder().encode(vocab("context/v1.jsonld"));
+    // Bytes made up for the stand-in, with the stated digest changed to theirs, so nothing is
+    // read from the working tree.
+    const contextBytes = new TextEncoder().encode('{"@context": {}}\n');
+    const stated = objects(profiles, context, `${ANS}sha256`)[0] as string;
+    const described = profilesTtl.replace(
+      `"${stated}"`,
+      `"${digestBytes(contextBytes).replace("sha-256:", "")}"`,
+    );
+    expect(described).not.toBe(profilesTtl);
     const only = (version: string, problems: string[]) =>
       problems.filter((problem) => problem.startsWith(`${version} `));
     const reading =
@@ -1285,24 +1311,22 @@ describe("profiles and configurations in RDF", () => {
             ? bytes
             : new Uint8Array();
     const all = () => true;
-    expect(only(pinned, pinProblems(profilesTtl, all, reading(section, contextBytes)))).toEqual([]);
-    expect(only(context, pinProblems(profilesTtl, all, reading(section, contextBytes)))).toEqual(
-      [],
-    );
+    expect(only(pinned, pinProblems(described, all, reading(section, contextBytes)))).toEqual([]);
+    expect(only(context, pinProblems(described, all, reading(section, contextBytes)))).toEqual([]);
     // The slug in a table row, with no heading of that name.
-    expect(only(pinned, pinProblems(profilesTtl, all, reading(table, contextBytes)))).toEqual([
+    expect(only(pinned, pinProblems(described, all, reading(table, contextBytes)))).toEqual([
       `${pinned} names a section that is not a heading at its commit`,
     ]);
     // The path is not at the commit.
-    expect(only(pinned, pinProblems(profilesTtl, all, reading(undefined, contextBytes)))).toEqual([
+    expect(only(pinned, pinProblems(described, all, reading(undefined, contextBytes)))).toEqual([
       `${pinned} names a path that is not at its commit`,
     ]);
     // Other bytes than the digest states.
     expect(
-      only(context, pinProblems(profilesTtl, all, reading(section, new Uint8Array([1])))),
+      only(context, pinProblems(described, all, reading(section, new Uint8Array([1])))),
     ).toEqual([`${context} states a digest that is not of the bytes at its commit`]);
     // With the commit not held, none of the three is looked at.
-    expect(pinProblems(profilesTtl, () => false, reading(undefined, undefined))).toEqual([]);
+    expect(pinProblems(described, () => false, reading(undefined, undefined))).toEqual([]);
     // In a checkout that holds a publishing commit, the real blobs are read.
     const heldHere = Publishing.filter(held);
     if (heldHere.length)
