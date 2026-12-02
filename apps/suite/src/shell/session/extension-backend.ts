@@ -106,6 +106,13 @@ function readGrant(value: unknown): SolidExtensionGrant | undefined {
   }
 }
 
+/** True when the page shows a binding for a WebID this browser does not list. */
+function bindingMoved(win: BackendWindow, remembered: ReadonlySet<string>): boolean {
+  // readSolidExtension never throws: it reads the page-realm properties inside its own guard.
+  const { granted, webId } = readSolidExtension(win);
+  return granted && typeof webId === "string" && !remembered.has(webId);
+}
+
 export class ExtensionBackend implements SessionBackend {
   readonly kind = "extension";
   readonly whenExpired = "remove";
@@ -293,11 +300,13 @@ export class ExtensionBackend implements SessionBackend {
       // A slow or failed read keeps a session whose grant is unexpired: the worker still
       // gates every request, and the next state message, focus or timer checks again.
       if (!this.bound(held) || held.grant.expiresAt <= Date.now()) this.lose(held);
+      // Kept: re-arm, or a grant longer than one timer chunk is never checked again.
+      else if (this.held === held) this.arm(held);
       return;
     }
     if (this.held !== held) return;
     if (!grant || !this.bound(held)) return this.lose(held);
-    if (JSON.stringify(grant) === JSON.stringify(held.grant)) return;
+    if (JSON.stringify(grant) === JSON.stringify(held.grant)) return this.arm(held);
     // A renewed or replaced grant: keep the account only when it still names the same storage.
     const token = { live: true };
     let session: ExtensionPodSession;
@@ -374,7 +383,10 @@ export class ExtensionBackend implements SessionBackend {
   /**
    * Never opens a consent window. Only an extension account this browser already lists is
    * restored, and only for the same WebID with a live read+write storage grant that has a
-   * usable root; anything else returns null and the provider drops the remembered account.
+   * usable root. A definite answer that the account is gone (another WebID, no live storage
+   * grant) returns null and the provider drops the remembered account. Anything that may be
+   * transient (no extension or binding seen in time, a slow or failed read) throws instead,
+   * so the provider keeps the account as expired rather than wiping it.
    */
   async restore(): Promise<SuiteAccount | null> {
     const win = this.win();
@@ -383,7 +395,8 @@ export class ExtensionBackend implements SessionBackend {
     if (!remembered.size) return null;
     const token = { live: true };
     try {
-      if (!(await detectSolidExtension(500, win)) || !(await this.granted(win))) return null;
+      if (!(await detectSolidExtension(500, win)) || !(await this.granted(win)))
+        throw new ExtensionSessionError("unavailable");
       const api = win.solid as SolidExtensionApi;
       const webId = readSolidExtension(win).webId;
       if (!webId || !remembered.has(webId)) return null;
@@ -394,9 +407,16 @@ export class ExtensionBackend implements SessionBackend {
         return null;
       }
       return this.hold(win, api, grant, session, token);
-    } catch {
+    } catch (error) {
       token.live = false;
-      return null;
+      if (
+        error instanceof ExtensionSessionError &&
+        (error.code === "not-granted" || error.code === "no-storage")
+      )
+        return null;
+      // The extension moved to another WebID mid-restore: a definite answer, too.
+      if (bindingMoved(win, remembered)) return null;
+      throw error;
     }
   }
 

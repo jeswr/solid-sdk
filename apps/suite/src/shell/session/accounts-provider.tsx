@@ -180,7 +180,8 @@ export function AccountsProvider({
         try {
           return { backend, account: await backend.restore() };
         } catch {
-          return null;
+          // A backend that could not answer keeps its remembered accounts (as expired).
+          return { backend, account: null, failed: true };
         }
       }),
     ).then((restored) => {
@@ -195,6 +196,7 @@ export function AccountsProvider({
       const forgotten: SuiteAccount[] = [];
       for (const backend of backends) {
         if (backend.whenExpired !== "remove") continue;
+        if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
         for (const account of next.accounts) {
           if (account.kind !== backend.kind || sessions.current.has(account.id)) continue;
           forgotten.push(account);

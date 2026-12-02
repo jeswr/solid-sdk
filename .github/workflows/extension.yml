@@ -10,8 +10,7 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
-      - "apps/suite/src/shell/**"
-      - "apps/suite/src/lib/session/**"
+      - "apps/suite/**"
       - ".github/workflows/extension.yml"
       - "pnpm-lock.yaml"
   push:
@@ -19,8 +18,7 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
-      - "apps/suite/src/shell/**"
-      - "apps/suite/src/lib/session/**"
+      - "apps/suite/**"
       - ".github/workflows/extension.yml"
       - "pnpm-lock.yaml"
 

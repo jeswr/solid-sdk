@@ -438,6 +438,21 @@ it("forgets a remembered account that its unrenewable backend did not restore", 
   expect(gone.session.signOut).not.toHaveBeenCalled();
 });
 
+it("keeps a remembered account as expired when its unrenewable backend could not answer", async () => {
+  const unsure: SessionBackend = {
+    ...removable(two).session,
+    restore: async () => {
+      throw new Error("extension slow to answer");
+    },
+  };
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  localStorage.setItem("suite.recent.v1.two", "[]");
+  await mount(h(AccountsProvider, { backends: [unsure], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([two]);
+  expect(accounts.status).toBe("expired");
+  expect(localStorage.getItem("suite.recent.v1.two")).toBe("[]");
+});
+
 it("keeps a remembered account as expired when its backend can renew sessions", async () => {
   const renewable: SessionBackend = { ...backend(two), restore: async () => null };
   localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));

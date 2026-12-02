@@ -134,7 +134,9 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
 
   // --- Drive lists the seeded pod through window.solid.fetch ------------------------------
   await page.waitForURL(`${SUITE}/drive/**`);
-  await expect(page.getByRole('heading', { level: 2, name: 'My Drive', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 2, name: 'My Drive', exact: true }),
+  ).toBeVisible();
   const grid = page.getByRole('grid', { name: 'My Drive', exact: true });
   await expect(grid).toBeVisible();
   for (const seeded of ['profile', 'private', 'registries']) {
@@ -203,7 +205,9 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     await page.getByRole('button', { name: /^Account: / }).click();
     const menu = page.getByRole('dialog', { name: 'Account menu' });
     await expect(menu.getByText('Signed in through the Solid browser extension')).toBeVisible();
-    await expect(menu.getByRole('link', { name: 'Manage your account', exact: true })).toHaveCount(0);
+    await expect(menu.getByRole('link', { name: 'Manage your account', exact: true })).toHaveCount(
+      0,
+    );
     await expect(menu.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
   } finally {
@@ -231,7 +235,8 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
   await page.waitForURL(`${SUITE}/signin?next=*`);
   await expect(useExtension).toBeVisible();
   const after = await page.evaluate(() => ({
-    granted: typeof (window as unknown as { solid: { fetch?: unknown } }).solid.fetch === 'function',
+    granted:
+      typeof (window as unknown as { solid: { fetch?: unknown } }).solid.fetch === 'function',
     stored: localStorage.getItem('suite.accounts.v1'),
   }));
   expect(after.granted).toBe(false);

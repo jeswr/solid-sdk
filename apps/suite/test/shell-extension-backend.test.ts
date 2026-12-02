@@ -419,7 +419,8 @@ describe("sign-in", () => {
     const f = fixture({ granted: true });
     arrange(f);
     await expect(f.backend.signIn(hint)).rejects.toEqual(new ExtensionSessionError("unavailable"));
-    expect(await f.backend.restore()).toBeNull();
+    // Possibly transient: the provider keeps the remembered account as expired.
+    await expect(f.backend.restore()).rejects.toEqual(new ExtensionSessionError("unavailable"));
   });
 
   it("defaults to the browser window, its fetch and its storage", async () => {
@@ -474,12 +475,13 @@ describe("restore", () => {
     expect(await restored).toEqual(account);
   });
 
-  it("restores nothing when no binding appears in time", async () => {
+  it("fails, rather than forgetting the account, when no binding appears in time", async () => {
     vi.useFakeTimers();
     const f = fixture();
     const restored = f.backend.restore();
+    const outcome = expect(restored).rejects.toEqual(new ExtensionSessionError("unavailable"));
     await vi.advanceTimersByTimeAsync(1500);
-    expect(await restored).toBeNull();
+    await outcome;
     expect(f.listGrants).not.toHaveBeenCalled();
   });
 
@@ -529,11 +531,6 @@ describe("restore", () => {
         f.state.grants = [grantFor(["https://alice.example/x"])];
       },
     ],
-    [
-      "the grant list fails",
-      {},
-      (f: ReturnType<typeof fixture>) => void f.listGrants.mockRejectedValue(new Error("x")),
-    ],
   ])("restores nothing when %s", async (_name, options, arrange) => {
     const f = fixture({ granted: true, ...options });
     arrange(f);
@@ -541,6 +538,27 @@ describe("restore", () => {
     expect(f.stub.requestAccess).not.toHaveBeenCalled();
     expect(f.podFetch).not.toHaveBeenCalled();
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+  });
+
+  it("fails, rather than forgetting the account, when the grant list fails", async () => {
+    const f = fixture({ granted: true });
+    f.listGrants.mockRejectedValue(new Error("x"));
+    await expect(f.backend.restore()).rejects.toThrow("x");
+    expect(f.podFetch).not.toHaveBeenCalled();
+    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+  });
+
+  it("fails when the binding turns hostile during a failed read", async () => {
+    const f = fixture({ granted: true });
+    f.listGrants.mockImplementation(async () => {
+      Object.defineProperty(f.win, "solid", {
+        get() {
+          throw new Error("hostile getter");
+        },
+      });
+      throw new Error("x");
+    });
+    await expect(f.backend.restore()).rejects.toThrow("x");
   });
 
   it("restores nothing when the WebID changes while the session opens", async () => {
@@ -671,6 +689,34 @@ describe("a grant that goes away", () => {
     const spy = vi.spyOn(f.win, "setTimeout");
     await f.backend.signIn(hint);
     expect(spy.mock.calls.map(([, ms]) => ms)).toContain(2_147_483_647);
+    // The same grant on the first chunk re-arms the rest of the wait.
+    await vi.advanceTimersByTimeAsync(2_147_483_647);
+    expect(f.expired).not.toHaveBeenCalled();
+    expect(spy.mock.calls.at(-1)?.[1]).toBe(expiresAt - Date.now());
+    // A failed read that keeps the session re-arms too, and expiry is still reported.
+    f.listGrants.mockRejectedValue(new Error("worker asleep"));
+    await vi.advanceTimersByTimeAsync(expiresAt - Date.now() - 1000);
+    expect(f.expired).not.toHaveBeenCalled();
+    f.listGrants.mockResolvedValue([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.expired).toHaveBeenCalledOnce();
+  });
+
+  it("does not re-arm a session signed out during a failed grant read", async () => {
+    const f = await signedIn();
+    const spy = vi.spyOn(f.win, "setTimeout");
+    // The binding still shows when the read fails (the extension has not broadcast yet).
+    vi.mocked(f.stub.disconnect as () => Promise<void>).mockImplementationOnce(async () => {});
+    f.listGrants.mockImplementationOnce(async () => {
+      await f.backend.signOut(account);
+      throw new Error("worker asleep");
+    });
+    f.win.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(f.expired).not.toHaveBeenCalled();
+    // Only read deadlines and settling: no expiry timer for the signed-out session.
+    expect(spy.mock.calls.filter(([, ms]) => (ms ?? 0) > 5000)).toEqual([]);
+    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
   });
 
   it("keeps the session through a failed grant read while the grant is unexpired", async () => {
