@@ -159,8 +159,11 @@ async function fill(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-async function setup(count = 40) {
-  const files = await buildDemoSeed(1000);
+async function setup(
+  count = 40,
+  transform: (files: Awaited<ReturnType<typeof buildDemoSeed>>) => typeof files = (files) => files,
+) {
+  const files = transform(await buildDemoSeed(1000));
   const seed =
     count === 40
       ? files
@@ -186,6 +189,23 @@ async function setup(count = 40) {
   const view = await mount(h(ContactsApp, null, h(ContactRoute)));
   await settle(() => expect(view.host.querySelector("[data-collection-item]")).not.toBeNull());
   return { ...view, fetch };
+}
+// AUTHORED-BY Claude Opus 5.5
+/** The virtual list scrolls a re-ordered view through the jsdom window's own frame clock. */
+function withFrames() {
+  const view = self as unknown as {
+    requestAnimationFrame?: unknown;
+    cancelAnimationFrame?: unknown;
+  };
+  const had = "requestAnimationFrame" in view;
+  view.requestAnimationFrame ??= (callback: FrameRequestCallback) => setTimeout(callback, 0);
+  view.cancelAnimationFrame ??= (id: number) => clearTimeout(id);
+  return () => {
+    if (!had) {
+      delete view.requestAnimationFrame;
+      delete view.cancelAnimationFrame;
+    }
+  };
 }
 function findRow(host: HTMLElement, name: string) {
   const element = [...host.querySelectorAll<HTMLElement>("[data-collection-item]")].find(
@@ -554,6 +574,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
   // AUTHORED-BY Claude Opus 5.5
   it("lists contacts reached from their card under Frequently contacted, most used first", async () => {
     const view = await setup();
+    const restoreFrames = withFrames();
     // Contact links would navigate away; the test only needs their click handlers.
     const stay = (event: Event) => event.preventDefault();
     document.addEventListener("click", stay);
@@ -614,6 +635,7 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     } finally {
       document.removeEventListener("click", stay);
       await view.unmount();
+      restoreFrames();
     }
   });
 
@@ -621,9 +643,14 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const view = await setup();
     const stay = (event: Event) => event.preventDefault();
     document.addEventListener("click", stay);
-    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key) => {
-      if (String(key).includes(":usage:")) throw new Error("quota");
-    });
+    const save = localStorage.setItem.bind(localStorage);
+    // A Storage instance turns assigned properties into items: spy on its prototype.
+    const setItem = vi
+      .spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (key.includes(":usage:")) throw new Error("quota");
+        save(key, value);
+      });
     try {
       const row = findRow(view.host, "Ada Fern");
       row.focus();
@@ -649,11 +676,15 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     const remote = vi.fn(
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(
-          '<https://bob.demo.pod/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M." .',
+          `@prefix v: <http://www.w3.org/2006/vcard/ns#>.
+           <https://bob.demo.pod/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M.";
+             v:organization-name "Meadow Works"; v:role <https://example.org/not-text>;
+             v:hasEmail [ v:value <mailto:bob@meadow.example> ]; v:hasTelephone [ v:value "+1 555" ].`,
           { headers: { "content-type": "text/turtle" } },
         ),
     );
-    vi.stubGlobal("fetch", remote);
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = remote as typeof fetch;
     try {
       const bob = findRow(view.host, "Bob Meadow");
       bob.focus();
@@ -667,6 +698,12 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
         expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile: Bob M."),
       );
       expect(profile().querySelector("button")).toBeNull();
+      const card = profile().querySelector('[aria-label="Public profile of Bob Meadow"]');
+      expect(card?.textContent).toContain("Meadow Works");
+      expect(card?.textContent).toContain("bob@meadow.example");
+      // A role given as a link and a phone without tel: are left out.
+      expect(card?.textContent).not.toContain("Role");
+      expect(card?.textContent).not.toContain("555");
       expect(String(remote.mock.calls[0]?.[0])).toBe("https://bob.demo.pod/profile/card");
       expect(remote.mock.calls[0]?.[1]?.credentials).toBe("omit");
       expect(view.fetch.mock.calls.some((call) => String(call[0]).includes("bob.demo.pod"))).toBe(
@@ -688,12 +725,34 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       await settle(() => expect(profile()?.querySelector("button")).not.toBeNull());
       await click(button(profile(), "Look up public profile"));
       await settle(() =>
-        expect(profile().textContent).toContain("No public name found at bob.demo.pod."),
+        expect(profile().textContent).toContain("No public details found at bob.demo.pod."),
       );
       expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile");
     } finally {
-      vi.unstubAllGlobals();
+      globalThis.fetch = pageFetch;
       await view.unmount();
     }
+  });
+  it("reads a profile in the user's own storage automatically and shows its public details", async () => {
+    const view = await setup(40, (files) =>
+      files.map((file) =>
+        file.path.startsWith("contacts/") && typeof file.body === "string"
+          ? {
+              ...file,
+              body: file.body.replaceAll("https://bob.demo.pod/profile/card#me", DEMO_WEBID),
+            }
+          : file,
+      ),
+    );
+    const bob = findRow(view.host, "Bob Meadow");
+    bob.focus();
+    await key(bob, "Enter");
+    const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
+    await settle(() =>
+      expect(profile()?.querySelector("a")?.textContent).toMatch(/^Open Solid profile: \S/),
+    );
+    expect(profile().querySelector("button")).toBeNull();
+    expect(profile().querySelector(".suite-typed-view")).not.toBeNull();
+    await view.unmount();
   });
 });

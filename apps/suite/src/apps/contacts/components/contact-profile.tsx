@@ -1,19 +1,17 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { fetchRdf } from "@jeswr/fetch-rdf";
-import { createPodScopedFetch } from "@jeswr/guarded-fetch";
-import { Button } from "@jeswr/suite-ui";
-import { LiteralAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
+import { Button, TypedView, type TypedViewData } from "@jeswr/suite-ui";
+import { OptionalFrom, TermAs, type TermWrapper } from "@rdfjs/wrapper";
 import { ExternalLink, UserSearch } from "lucide-react";
-import { DataFactory } from "n3";
 import { useEffect, useState } from "react";
-import { loadDisplayName, shortWebId } from "@/lib/profile/display-name";
+import { cleanName, type Profile, readProfile, shortWebId } from "@/lib/profile/display-name";
 import { usePodSessionState } from "@/lib/session/pod-session";
 
+const VCARD = "http://www.w3.org/2006/vcard/ns#";
 type Lookup =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "found"; name: string }
+  | { status: "found"; profile: TypedViewData }
   | { status: "missing" };
 
 function insideStorage(webId: string, storageUrl: string) {
@@ -22,10 +20,64 @@ function insideStorage(webId: string, storageUrl: string) {
   return target.origin === root.origin && target.pathname.startsWith(root.pathname);
 }
 
+function read<T>(value: () => T): T | undefined {
+  try {
+    return value();
+  } catch {
+    // A profile value of an unexpected kind (a link for text, say) is left out.
+    return undefined;
+  }
+}
+
+/** The first literal of a predicate: a link where text belongs is left out. */
+function text(node: TermWrapper, predicate: string) {
+  const term = read(() => OptionalFrom.subjectPredicate(node, predicate, TermAs.term));
+  return term?.termType === "Literal" ? cleanName(term.value) : undefined;
+}
+
+/** An email or phone link stated directly, or as `vcard:value` / `vcard:hasValue` of a node. */
+function point(node: TermWrapper | undefined, scheme: string) {
+  if (!node) return undefined;
+  const terms = [
+    node,
+    ...[`${VCARD}value`, `${VCARD}hasValue`].map((predicate) =>
+      read(() => OptionalFrom.subjectPredicate(node, predicate, TermAs.term)),
+    ),
+  ];
+  const link = terms.find(
+    (term) => term?.termType === "NamedNode" && term.value.startsWith(scheme),
+  );
+  return link && read(() => cleanName(decodeURIComponent(link.value.slice(scheme.length))));
+}
+
+/** The public details a profile states about its owner, as plain bounded text. */
+export function profileSummary(profile: Profile): TypedViewData | undefined {
+  const values = {
+    organization: text(profile, `${VCARD}organization-name`),
+    role: text(profile, `${VCARD}role`) ?? text(profile, `${VCARD}title`),
+    email: point(
+      read(() => profile.hasEmail),
+      "mailto:",
+    ),
+    telephone: point(
+      read(() => profile.hasTelephone),
+      "tel:",
+    ),
+  };
+  const labels = { organization: "Organisation", role: "Role", email: "Email", telephone: "Phone" };
+  const title = read(() => profile.displayName);
+  const properties = (Object.keys(values) as (keyof typeof values)[]).flatMap((key) => {
+    const value = values[key];
+    return value ? [{ key, label: labels[key], values: [value] }] : [];
+  });
+  if (!title && !properties.length) return undefined;
+  return { types: [`${VCARD}Individual`], ...(title ? { title } : {}), properties };
+}
+
 /**
- * The contact's Solid account: a link to the profile, its name read automatically when the
- * profile lives in the user's own storage, and on request (never automatically, since that
- * contacts another site) without credentials when it lives elsewhere.
+ * The contact's Solid account: a link to the profile and what it says publicly. A profile in
+ * the user's own storage is read automatically; one on another site only on request, since
+ * reading it contacts that site, and then without credentials.
  */
 export function ContactProfile({
   webId,
@@ -37,56 +89,45 @@ export function ContactProfile({
   onOpen(): void;
 }) {
   const session = usePodSessionState();
-  const [ownName, setOwnName] = useState<string>();
   const [lookup, setLookup] = useState<Lookup>({ status: "idle" });
   const pod = session.status === "ready" ? session.session : undefined;
   const local = pod ? insideStorage(webId, pod.storageUrl) : false;
+  // Each press is a new request for this WebID; another contact's request never carries over.
+  const [request, setRequest] = useState<{ webId: string; count: number }>();
+  const requested = request?.webId === webId ? request.count : 0;
   useEffect(() => {
-    setOwnName(undefined);
     setLookup({ status: "idle" });
-    if (!pod || !local) return;
+    if (!pod || (!local && requested === 0)) return;
     let live = true;
-    const signal = new AbortController();
-    void fetchRdf(webId.split("#")[0] as string, {
-      fetch: createPodScopedFetch(pod.storageUrl, { fetch: pod.fetch, maxRedirects: 0 }),
-      signal: signal.signal,
-    })
-      .then(({ dataset }) => {
-        if (live)
-          setOwnName(
-            OptionalFrom.subjectPredicate(
-              new TermWrapper(webId, dataset, DataFactory),
-              "http://xmlns.com/foaf/0.1/name",
-              LiteralAs.string,
-            ),
-          );
-      })
-      .catch(() => {});
+    setLookup({ status: "loading" });
+    readProfile(pod, webId)
+      .then(profileSummary)
+      .catch(() => undefined)
+      .then((profile) => {
+        if (live) setLookup(profile ? { status: "found", profile } : { status: "missing" });
+      });
     return () => {
       live = false;
-      signal.abort();
     };
-  }, [webId, pod, local]);
-  const lookUp = () => {
-    if (!pod) return;
-    setLookup({ status: "loading" });
-    void loadDisplayName(pod, webId).then((name) => {
-      setLookup(name === shortWebId(webId) ? { status: "missing" } : { status: "found", name });
-    });
-  };
-  const name = local ? ownName : lookup.status === "found" ? lookup.name : undefined;
+  }, [webId, pod, local, requested]);
+  const found = lookup.status === "found" ? lookup.profile : undefined;
   return (
     <div className="con-profile">
       <a href={webId} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
         <ExternalLink size={18} aria-hidden="true" />
-        <span>Open Solid profile{name ? `: ${name}` : ""}</span>
+        <span>Open Solid profile{found?.title ? `: ${found.title}` : ""}</span>
       </a>
-      {pod && !local && lookup.status !== "found" && (
+      {found && (
+        <section className="con-profile-card" aria-label={`Public profile of ${contactName}`}>
+          <TypedView data={found} />
+        </section>
+      )}
+      {pod && !local && !found && (
         <div className="con-profile-lookup">
           <Button
             variant="ghost"
             disabled={lookup.status === "loading"}
-            onClick={lookUp}
+            onClick={() => setRequest({ webId, count: requested + 1 })}
             aria-label={`Look up ${contactName}'s public profile`}
           >
             <UserSearch size={16} aria-hidden="true" />
@@ -94,7 +135,7 @@ export function ContactProfile({
           </Button>
           <span role="status">
             {lookup.status === "missing"
-              ? `No public name found at ${shortWebId(webId)}.`
+              ? `No public details found at ${shortWebId(webId)}.`
               : lookup.status === "idle"
                 ? `This reads the profile from ${shortWebId(webId)}.`
                 : ""}

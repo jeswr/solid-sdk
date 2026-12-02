@@ -812,3 +812,6 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
+.con-profile-card {
+  padding: 8px 0 8px 30px;
+}

@@ -30,7 +30,7 @@ export function cleanName(value: string): string | undefined {
     ? `${characters.slice(0, MAX_NAME_LENGTH - 1).join("")}…`
     : name;
 }
-class Profile extends Agent {
+export class Profile extends Agent {
   get displayName(): string | undefined {
     for (const predicate of predicates)
       for (const term of SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself)) {
@@ -50,32 +50,39 @@ export function shortWebId(webId: string | undefined): string {
 }
 
 /**
- * Read a WebID's profile name, uncached: authenticated only inside the pod scope, otherwise
+ * Read a WebID's profile, uncached: authenticated only inside the pod scope, otherwise
  * through the credential-free page transport, never following redirects, with a body cap
- * and a timeout. Falls back to the WebID's host. Another person's profile cannot claim the
- * viewer's own label: "You" there gains its host.
+ * and a timeout. Rejects when the profile cannot be read.
+ */
+export async function readProfile(session: PodSession, webId: string): Promise<Profile> {
+  const url = new URL(webId);
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
+    throw new Error("Invalid profile URL");
+  url.hash = "";
+  let http: typeof fetch;
+  try {
+    assertWithinPodScope(session.storageUrl, url.href);
+    http = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
+  } catch {
+    // Foreign profiles use the existing credential-free page transport,
+    // never the authenticated session or extension bridge.
+    http = session.mode === "demo" ? globalThis.fetch : session.publicFetch;
+  }
+  const { dataset } = await fetchRdf(url.href, {
+    fetch: (input, init) => http(input, { ...init, credentials: "omit", redirect: "error" }),
+    signal: AbortSignal.timeout(5000),
+    maxBytes: 256 * 1024,
+  });
+  return new Profile(webId, dataset, DataFactory);
+}
+
+/**
+ * Read a WebID's profile name (see `readProfile`). Falls back to the WebID's host. Another
+ * person's profile cannot claim the viewer's own label: "You" there gains its host.
  */
 export async function loadDisplayName(session: PodSession, webId: string): Promise<string> {
   try {
-    const url = new URL(webId);
-    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
-      throw new Error("Invalid profile URL");
-    url.hash = "";
-    let http: typeof fetch;
-    try {
-      assertWithinPodScope(session.storageUrl, url.href);
-      http = createPodScopedFetch(session.storageUrl, { fetch: session.fetch });
-    } catch {
-      // Foreign profiles use the existing credential-free page transport,
-      // never the authenticated session or extension bridge.
-      http = session.mode === "demo" ? globalThis.fetch : session.publicFetch;
-    }
-    const { dataset } = await fetchRdf(url.href, {
-      fetch: (input, init) => http(input, { ...init, credentials: "omit", redirect: "error" }),
-      signal: AbortSignal.timeout(5000),
-      maxBytes: 256 * 1024,
-    });
-    const name = new Profile(webId, dataset, DataFactory).displayName;
+    const name = (await readProfile(session, webId)).displayName;
     if (!name) return shortWebId(webId);
     return webId !== session.webId && name.toLowerCase() === OWN_LABEL.toLowerCase()
       ? `${name} (${shortWebId(webId)})`
