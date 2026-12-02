@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -488,17 +489,17 @@ locally signed outgoing envelope in the saved state that names the party.
 
 | Layer | Question |
 |---|---|
+| Identity | What names a party, and how is its key found? |
+| Shared meaning | Do both sides read the terms the same way? |
+| Delegated authority | May this agent do this for this person? |
+| Authenticity | Is this statement really from its source? |
+| Trust framework | Why should I accept this party or source at all? |
+| Reliance | How far should I rely on this, for this task? |
+| Usage control | What may be done with the data, and who enforces it? |
+| Commitments | What was agreed, and is it binding? |
+| Accountability and redress | What happens when something goes wrong? |
 | Transport | How does a message get there? |
 | Data access | How does the content get there? |
-| Identity | What names a party, and how is its key found? |
-| 1. Shared meaning | Do both sides read the terms the same way? |
-| 2. Delegated authority | May this agent do this for this person? |
-| 3. Authenticity | Is this statement really from its source? |
-| 4. Trust framework | Why should I accept this party or source at all? |
-| 4b. Reliance | How far should I rely on this, for this task? |
-| 5. Usage control | What may be done with the data, and who enforces it? |
-| 6. Commitments | What was agreed, and is it binding? |
-| 7. Accountability and redress | What happens when something goes wrong? |
 
 ### 8.2 Suites
 

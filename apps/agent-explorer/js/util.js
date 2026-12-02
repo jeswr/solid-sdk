@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // Shared lookups, data indexes and helpers for the agent explorer. Classic script.
 (function () {
   "use strict";
@@ -125,17 +126,14 @@
     var segment = t.summary.segments[name];
     return segment ? segment.range : null;
   };
-  // Plumbing layers first, then the numbered ones.
-  Ax.orderedLayers = (M.layers || [])
-    .filter(function (l) {
-      return l.group === "plumbing";
-    })
-    .concat(
-      (M.layers || []).filter(function (l) {
-        return l.group !== "plumbing";
-      }),
-    );
-  // The badge a layer shows: its label from the model ("·" for plumbing, "1".."7", "4b").
+  Ax.orderedLayers = M.layers || [];
+  var layerPositions = new Map(Ax.orderedLayers.map((layer, index) => [layer.id, index]));
+  var paymentPosition = layerPositions.get(Ax.settlement?.partOf);
+  if (paymentPosition !== undefined) layerPositions.set(Ax.settlement.id, paymentPosition + 0.5);
+  Ax.layerRank = function (id) {
+    return layerPositions.get(id) ?? layerPositions.size;
+  };
+  // The badge gives the property's position in the paper, or a dot for a binding layer.
   Ax.layerLabel = function (l) {
     if (!l) return "";
     if (l.label != null) return String(l.label);
@@ -144,6 +142,32 @@
   Ax.layerTitle = function (l) {
     var b = Ax.layerLabel(l);
     return (b && b !== "·" ? b + " " : "") + l.name;
+  };
+
+  // The provenance document covers a message property shared across configuration layers.
+  var propertySpecs = {
+    identity: "12-identity",
+    meaning: "13-shared-meaning",
+    authority: "14-delegated-authority",
+    provenance: "03-derived-data",
+    authenticity: "15-authenticity",
+    trust: "16-trust-framework",
+    reliance: "16b-reliance",
+    "usage-control": "17-usage-control",
+    commitments: "18-commitments",
+    accountability: "19-accountability",
+  };
+  var specDocs = { ...propertySpecs, transport: "10-transport", "data-access": "11-data-access" };
+  var specOrder = Object.values(specDocs);
+  Ax.propertySpecDocs = Object.values(propertySpecs);
+  Ax.specDocumentRank = function (id) {
+    var index = specOrder.indexOf(id);
+    if (index >= 0) return index;
+    return id.startsWith("0") ? -1 : specOrder.length;
+  };
+  Ax.specDocFor = function (layerId) {
+    var id = specDocs[layerId];
+    return id && (D.specs || []).some(function (s) { return s.id === id; }) ? id : null;
   };
 
   Ax.verdicts = {

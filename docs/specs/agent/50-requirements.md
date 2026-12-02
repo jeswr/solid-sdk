@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Requirements and alignment
@@ -103,11 +104,11 @@ claims that are sent on (CORE-OUT-11).
 | Mandate | Delegation, "acting on behalf of" (OAuth); intent and payment mandates (payment protocols for agents) | |
 | Principal | Resource owner (OAuth); assigner (ODRL); controller (data protection law) | |
 | Issuer, holder, verifier | The same three roles in Verifiable Credentials | Used as defined there |
-| Terms of use | `termsOfUse` (Verifiable Credentials 2.0), written as an ODRL policy | |
 | Provenance | PROV-O: attributed to, derived from, generated at | |
-| Reliance | No standard term. Builds on the Data Quality Vocabulary and ranked statements | Split from the trust framework |
-| Inbound gate, outbound gate | Policy decision and enforcement points (zero-trust architecture); a security policy outside the model | |
 | Trust framework, register | Trust list, trust registry, federation | |
+| Reliance | No standard term. Builds on the Data Quality Vocabulary and ranked statements | Split from the trust framework |
+| Terms of use | `termsOfUse` (Verifiable Credentials 2.0), written as an ODRL policy | |
+| Inbound gate, outbound gate | Policy decision and enforcement points (zero-trust architecture); a security policy outside the model | |
 | Agent description | Agent card | Signed, and verified like any other claim |
 | Record | Audit log; signed statements and receipts (SCITT) | |
 
@@ -117,19 +118,20 @@ layer.
 
 ## 6. What each layer reuses
 
-| Layer | Reuses | Status of what is reused |
+| Layer or property | Reuses | Status of what is reused |
 |---|---|---|
-| Transport | HTTP; email (MIME); the A2A and MCP protocols; Solid notifications | Standards; A2A and MCP are industry specifications |
-| Data access | Solid Protocol, Linked Web Storage; SPARQL; secret sharing | Community draft and W3C work in progress; standard; textbook |
 | Identity | JWK thumbprints (RFC 7638); WebID; Decentralized Identifiers | Standards; WebID is a community draft |
 | Shared meaning | RDF vocabularies; SHACL | Standards |
 | Delegated authority | ODRL 2.2; Verifiable Credentials 2.0; Bitstring Status List; RFC 9396, RFC 8693, RFC 9470, GNAP (RFC 9635); WebAuthn | Standards |
+| Provenance | PROV-O | Recommendation |
 | Authenticity | JWS (RFC 7515), JCS (RFC 8785); Data Integrity; SD-JWT; BBS | Standards; BBS is a candidate |
 | Trust framework | Trusted lists; OpenID Federation; legal entity identifiers; SCITT; DCAT | Standards and operating schemes |
 | Reliance | PROV-O; Data Quality Vocabulary | Recommendation; Working Group Note |
 | Usage control | ODRL 2.2; Web Access Control, Access Control Policy | Recommendation; community drafts |
 | Commitments | ODRL Offer and Agreement; payment protocols for agents | Recommendation; industry specification |
 | Accountability | Hash chains; SCITT; sector complaint routes | Standard techniques; law |
+| Transport | HTTP; email (MIME); the A2A and MCP protocols; Solid notifications | Standards; A2A and MCP are industry specifications |
+| Data access | Solid Protocol, Linked Web Storage; SPARQL; secret sharing | Community draft and W3C work in progress; standard; textbook |
 
 ## 7. Where this could be taken
 

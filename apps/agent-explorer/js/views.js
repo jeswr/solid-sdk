@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // Reading views: Architecture, Message, Layers and suites, Tests, Roadmap. Classic script.
 (function () {
   'use strict';
@@ -253,15 +254,6 @@
   };
 
   // ================= Layers and suites =================
-  var SPEC_DOC = {
-    transport: '10-transport', 'data-access': '11-data-access', identity: '12-identity', meaning: '13-shared-meaning',
-    authority: '14-delegated-authority', authenticity: '15-authenticity', trust: '16-trust-framework', reliance: '16b-reliance',
-    'usage-control': '17-usage-control', commitments: '18-commitments', accountability: '19-accountability',
-  };
-  AX.specDocFor = function (layerId) {
-    var id = SPEC_DOC[layerId];
-    return id && (AX.data.specs || []).some(function (s) { return s.id === id; }) ? id : null;
-  };
   function suiteStatus(layerId, suiteId) {
     var users = AX.traces.filter(function (t) { return t.layersFull[layerId] === suiteId; });
     // A way of settling counts only where a payment is actually made.
@@ -281,6 +273,7 @@
     var h = '<div class="page">';
     h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one suite each</h1>';
     h += '<p class="lede">Each layer answers one question. A suite is one complete answer. A configuration picks one suite per layer, and the Explore view shows what changes when you switch one.</p></header>';
+    h += '<p class="small muted prose">The numbers give the order of the paper’s properties. Provenance (4) travels with the message and is shared across layers.</p>';
     h += '<p class="status-legend"><span><span class="suite runs" style="display:inline;padding:0 6px">Runs</span> a real trace uses it</span><span><span class="suite fixture" style="display:inline;padding:0 6px">Fixture only</span> only a development fixture uses it</span><span><span class="suite planned" style="display:inline;padding:0 6px">Planned</span> no trace yet</span></p>';
     if (M.maturityNote) h += '<p class="small muted prose">' + esc(M.maturityNote) + '</p>';
     h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Suites</th></tr></thead><tbody>';
