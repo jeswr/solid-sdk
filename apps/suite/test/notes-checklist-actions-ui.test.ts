@@ -109,3 +109,21 @@ it("applies each action through the editor and undoes it from the toast", async 
   editor.destroy();
   undo();
 });
+
+it("keeps text typed after the action when Undo is pressed", async () => {
+  const content = taskListHtml([
+    { text: "Milk", checked: true },
+    { text: "Bread", checked: false },
+  ]);
+  await mount(h(ChecklistActions, { editor: make(content), disabled: false, onDone: vi.fn() }));
+  await click(button("Delete ticked items"));
+  editor.commands.insertContentAt(editor.state.doc.content.size, "<p>Typed later</p>");
+  const typed = editor.getHTML();
+  undo();
+  expect(editor.getHTML()).toBe(typed);
+  expect(editor.getHTML()).toContain("Typed later");
+  expect(editor.getHTML()).not.toContain("Milk");
+  expect(mocks.toast.error).toHaveBeenCalledWith(
+    "The note changed since then. Use Ctrl+Z in the note to undo.",
+  );
+});

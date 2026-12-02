@@ -31,11 +31,19 @@ export function ChecklistActions({
     onDone();
     const previous = editor.getJSON();
     editor.commands.setContent(applyChecklistOperation(previous, operation));
+    // ProseMirror documents are immutable: any later edit replaces this object.
+    const applied = editor.state.doc;
     toast.success(checklistOperationLabels[operation].done, {
       action: {
         label: "Undo",
         onClick: () => {
-          if (!editor.isDestroyed && editor.isEditable) editor.commands.setContent(previous);
+          if (editor.isDestroyed || !editor.isEditable) return;
+          // Never overwrite typing that happened after the action.
+          if (editor.state.doc !== applied) {
+            toast.error("The note changed since then. Use Ctrl+Z in the note to undo.");
+            return;
+          }
+          editor.commands.setContent(previous);
         },
       },
     });
