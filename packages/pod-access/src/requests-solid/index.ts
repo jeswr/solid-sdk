@@ -34,4 +34,6 @@ export type {
   RequestAccessResult,
 } from "./request-access.js";
 export { AccessRequestError, MAX_REQUEST_TEXT, requestAccess } from "./request-access.js";
+export type { UnreadableDenial } from "./unreadable.js";
+export { denyUnreadable } from "./unreadable.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";

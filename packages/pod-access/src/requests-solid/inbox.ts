@@ -201,26 +201,39 @@ export function members(dataset: DatasetCore, container: string): string[] {
   return [...new Set(out)];
 }
 
-/** Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
-export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
-  const fetchFn = transport(options.fetch, options.signal);
+/** The owner's storage-scoped ldp:inbox (supplied, or from the profile), if there is one. */
+export async function discoverInbox(
+  options: ListRequestsOptions,
+  fetchFn: typeof fetch,
+): Promise<string | undefined> {
   let inbox = options.inbox;
   if (inbox === undefined) {
     const publicFetch = options.publicFetch && publicTransport(options.publicFetch, options.signal);
     const profile =
       options.profile ??
       (await readProfile(options.webId, options.storage, fetchFn, publicFetch))?.dataset;
-    if (!profile) return [];
+    if (!profile) return undefined;
     inbox = values(profile, options.webId, LDP.inbox)[0];
   }
+  return inbox === undefined ? undefined : scoped(options.storage, inbox);
+}
+
+/** Inbox members a listing visits: never nested containers or access documents. */
+export function isListedMember(member: string): boolean {
+  return !member.endsWith("/") && !member.endsWith(".acl");
+}
+
+/** Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
+export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
+  const fetchFn = transport(options.fetch, options.signal);
+  const inbox = await discoverInbox(options, fetchFn);
   if (inbox === undefined) return [];
-  inbox = scoped(options.storage, inbox);
   const listing = await read(inbox, fetchFn);
   if (!listing) return [];
   const out: AccessRequestEntry[] = [];
   for (const member of members(listing.dataset, inbox)) {
     options.signal?.throwIfAborted();
-    if (member.endsWith("/") || member.endsWith(".acl")) continue;
+    if (!isListedMember(member)) continue;
     try {
       const id = scoped(options.storage, member);
       const notification = await read(id, fetchFn);

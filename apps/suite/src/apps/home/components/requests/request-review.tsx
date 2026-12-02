@@ -47,6 +47,7 @@ import {
   headline,
   initialSelection,
   isShareable,
+  messageText,
   type ReadableRequest,
   type RequestCard,
   type ReviewError,
@@ -233,6 +234,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   const caps = useRequestCaps();
   const name = requesterName(entry);
   const host = requesterHost(entry);
+  const message = messageText(entry.message);
   // The request claims an interrupted approval: resume whatever the owner's records pinned.
   const finishing = entry.status === "approving";
   const cards = useMemo(() => requestCards(entry), [entry]);
@@ -457,6 +459,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           {host && host !== name && <p className="hm-request-muted">Request from {host}</p>}
+          {message && (
+            <p className="hm-request-message">
+              {name} wrote: “{message}”
+            </p>
+          )}
         </DialogHeader>
         {!unknownChoices && (
           <>

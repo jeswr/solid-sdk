@@ -14,6 +14,7 @@ import {
   type DecisionPreview,
   type DecisionResult,
   decide as decideRequest,
+  denyUnreadable as denyUnreadableRequest,
   previewDecision,
   type RequestDecision,
 } from "@jeswr/pod-access/requests-solid";
@@ -141,8 +142,9 @@ export interface RequestsBinding extends RequestLists {
   unreadableDismissed: boolean;
   dismissUnreadable(): void;
   /**
-   * Deny an inbox item that couldn't be read (§5.4). Absent: `@jeswr/pod-access/requests-solid`
-   * `decide()` refuses unreadable requests and offers no other way to deny one, so Deny explains.
+   * Deny an inbox item that couldn't be read (§5.4) through pod-access `denyUnreadable`, which
+   * records the owner's denial so later listings leave it out. Like `decide`, the item leaves the
+   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome.
    */
   denyUnreadable?: (entry: UnreadableRequest) => Promise<void>;
 }
@@ -199,6 +201,19 @@ export function useRequests(): RequestsBinding {
     [session],
   );
 
+  const denyUnreadable = useCallback(
+    async (entry: UnreadableRequest) => {
+      try {
+        await denyUnreadableRequest(entry, requestOptions(session));
+        store.answered.add(entry.id);
+        publish(store, { ...store.snapshot });
+      } finally {
+        void refresh();
+      }
+    },
+    [store, session, refresh],
+  );
+
   const dismissUnreadable = useCallback(() => {
     store.unreadableDismissed = true;
     publish(store, { ...store.snapshot });
@@ -212,6 +227,7 @@ export function useRequests(): RequestsBinding {
     preview,
     unreadableDismissed: store.unreadableDismissed,
     dismissUnreadable,
+    denyUnreadable,
   };
 }
 

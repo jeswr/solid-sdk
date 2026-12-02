@@ -89,7 +89,7 @@ describe("public export boundary", () => {
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
         "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "RequestConflictError",
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
-        "decide", "deriveGrantId", "listRequests", "previewDecision", "requestAccess",
+        "decide", "denyUnreadable", "deriveGrantId", "listRequests", "previewDecision", "requestAccess",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
       ].sort());
       for (const entry of entries) {

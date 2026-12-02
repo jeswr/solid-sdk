@@ -992,6 +992,14 @@ are automatic. Native moves retain the existing storage backend path unchanged.
 ### Solid access requests
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+Unreadable members: `denyUnreadable({ id }, listOptions)` records the owner's denial of an inbox
+member that `listRequests()` reports as `unreadable`, and later listings leave it out. It refuses
+before any write unless `id` is a listed member of the owner's inbox inside `storage` and still
+can't be read as a request (readable requests go through `decide()`). The denial is a create-only
+record in the sealed `settings/access-records/` folder, named from the records key and the member
+URL; the member is not changed, nobody is notified, and repeating the call returns the same
+`{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+
 Requester side: `requestAccess({ fetch, webId, target, modes, owner?, inbox?, publicFetch?,
 purpose?, message?, requesterName?, now?, signal? })` POSTs one ODRL Offer (Turtle, the request
 as the relative `<>`) to the owner's `ldp:inbox`, in the shape `listRequests()` lists. The inbox
