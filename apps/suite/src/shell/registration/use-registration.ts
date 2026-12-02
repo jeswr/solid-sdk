@@ -5,6 +5,7 @@
  * name (02-suite-shell §8.2). It decides availability, picks the backend and
  * runs the three steps, handing the last one to the shell's session layer.
  */
+import { KNOWN_PROVIDERS } from "@jeswr/pod-auth/directory";
 import { en } from "@jeswr/suite-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSuiteEnvironment } from "../environment";
@@ -14,9 +15,16 @@ import {
   type RegistrationFixture,
   registrationAvailable,
 } from "../lib/registration-fixture";
+import {
+  chooseRegistrationProvider,
+  handOffUrl,
+  isLoopbackHost,
+  providerHost,
+} from "../lib/registration-provider";
 import { type RegistrationStepId, stepFailureMessage } from "../lib/registration-steps";
 import { useAccounts } from "../session/accounts-provider";
 import { DemoRegistrationBackend } from "./demo-backend";
+import { type ProviderRegistration, providerRegistrationFor } from "./provider-run";
 import {
   type RegistrationBackend,
   RegistrationError,
@@ -45,10 +53,33 @@ function readFixture(): RegistrationFixture {
   }
 }
 
-/**
- * The one place a provider's account API plugs in. Only the in-memory demo
- * exists today; a real provider client is a separate piece of work.
- */
+/** `/signup?provider=<url>` picks a provider other than the deployment default. */
+export const SIGNUP_PROVIDER_PARAM = "provider";
+
+interface BrowserInputs {
+  fixture: RegistrationFixture;
+  requested: string | null;
+  /** Plain-HTTP loopback providers: development builds served from a loopback host only. */
+  allowLoopbackHttp: boolean;
+}
+
+function readBrowserInputs(): BrowserInputs {
+  let requested: string | null = null;
+  try {
+    requested = new URLSearchParams(location.search).get(SIGNUP_PROVIDER_PARAM);
+  } catch {
+    /* No location: the default provider. */
+  }
+  return {
+    fixture: readFixture(),
+    requested,
+    allowLoopbackHttp:
+      process.env.NODE_ENV !== "production" &&
+      typeof location !== "undefined" &&
+      isLoopbackHost(location.hostname),
+  };
+}
+
 /**
  * Signing the new account in makes it the active account, and the shell
  * remounts the page tree for a new account (per-account providers are keyed by
@@ -67,10 +98,24 @@ export function selectRegistrationBackend(fixture: RegistrationFixture): Registr
   return new DemoRegistrationBackend({ failOnce: fixture.failOnce });
 }
 
+export type RegistrationMode = "demo" | "provider" | "hand-off";
+
 export interface Registration {
-  /** False until browser-only inputs have been read after hydration. */
+  /** False until browser-only inputs have been read and the provider has been asked. */
   ready: boolean;
   available: boolean;
+  /**
+   * "demo": the in-memory preview; "provider": the provider's account API creates
+   * the account here; "hand-off": the provider has no such API, so /signup sends
+   * the person to the provider's own sign-up page. Null when unavailable.
+   */
+  mode: RegistrationMode | null;
+  /** The provider's host name ("pods.example"), for provider and hand-off modes. */
+  providerHost: string | null;
+  /** The provider's own sign-up page (hand-off mode). */
+  handOffUrl: string | null;
+  /** The account-API run (provider mode); it outlives the page remount on sign-in. */
+  run: ProviderRegistration | null;
   methods: readonly RegistrationMethod[];
   notice: string | undefined;
   previewUrls(username: string): RegistrationPreview;
@@ -87,18 +132,69 @@ const unavailable = () => Promise.reject(new RegistrationError("check", SIGNUP_U
 
 export function useRegistration(): Registration {
   const env = useSuiteEnvironment();
-  const { signInWith } = useAccounts();
-  const [fixture, setFixture] = useState<RegistrationFixture | null>(null);
-  useEffect(() => setFixture(readFixture()), []);
-  const available = registrationAvailable({
+  const { signInWith, signIn, fetchFor } = useAccounts();
+  const [inputs, setInputs] = useState<BrowserInputs | null>(null);
+  useEffect(() => setInputs(readBrowserInputs()), []);
+  const fixture = inputs?.fixture ?? NO_FIXTURE;
+  const demoAvailable = registrationAvailable({
     selfRegistration: env.SUITE_TEST_CAPS.selfRegistration,
-    fixture: fixture ?? NO_FIXTURE,
+    fixture,
     demo: env.NEXT_PUBLIC_SUITE_DEMO,
   });
   const backend = useMemo(
-    () => (available ? selectRegistrationBackend(fixture ?? NO_FIXTURE) : null),
-    [available, fixture],
+    () => (demoAvailable ? selectRegistrationBackend(fixture) : null),
+    [demoAvailable, fixture],
   );
+  // A real provider is asked only outside the demo preview, and never when a test forces it off.
+  const provider =
+    inputs && !demoAvailable && env.SUITE_TEST_CAPS.selfRegistration !== false
+      ? chooseRegistrationProvider({
+          requested: inputs.requested,
+          configured: env.NEXT_PUBLIC_SUITE_IDP,
+          known: env.NEXT_PUBLIC_SUITE_KNOWN_PROVIDERS,
+          allowLoopbackHttp: inputs.allowLoopbackHttp,
+        })
+      : null;
+  const fetchForAccount = useCallback(
+    (account: Parameters<NonNullable<typeof fetchFor>>[0]) => {
+      if (!fetchFor) throw new Error("Sign in to continue");
+      return fetchFor(account);
+    },
+    [fetchFor],
+  );
+  const run = useMemo(
+    () =>
+      provider
+        ? providerRegistrationFor({
+            provider,
+            allowLoopbackHttp: inputs?.allowLoopbackHttp ?? false,
+            signIn,
+            fetchFor: fetchForAccount,
+          })
+        : null,
+    [provider, inputs, signIn, fetchForAccount],
+  );
+  const [api, setApi] = useState<{ provider: string; available: boolean } | null>(null);
+  useEffect(() => {
+    if (!run) return;
+    let current = true;
+    void run.available().then((available) => {
+      if (current) setApi({ provider: run.provider, available });
+    });
+    return () => {
+      current = false;
+    };
+  }, [run]);
+  const providerAnswer = run && api?.provider === run.provider ? api.available : undefined;
+  const handOff =
+    provider && providerAnswer === false ? handOffUrl(provider, KNOWN_PROVIDERS) : null;
+  const mode: RegistrationMode | null = backend
+    ? "demo"
+    : providerAnswer
+      ? "provider"
+      : handOff
+        ? "hand-off"
+        : null;
   // The pod step starts a fresh record, so a retry or a second signup never reuses old results.
   const created = useRef<RegistrationProgressData>({});
 
@@ -131,14 +227,25 @@ export function useRegistration(): Registration {
     [backend, signInWith],
   );
 
+  const liveRun = mode === "provider" ? run : null;
   return {
-    ready: fixture !== null,
-    available: backend !== null,
-    methods: backend?.methods ?? [],
+    ready: inputs !== null && (provider === null || providerAnswer !== undefined),
+    available: mode !== null,
+    mode,
+    providerHost: provider && mode !== "demo" ? providerHost(provider) : null,
+    handOffUrl: mode === "hand-off" ? handOff : null,
+    run: liveRun,
+    methods: backend?.methods ?? liveRun?.methods ?? [],
     notice: backend?.notice,
-    previewUrls: (username) => backend?.previewUrls(username) ?? { pod: "", accountId: "" },
+    previewUrls: (username) =>
+      backend?.previewUrls(username) ??
+      liveRun?.previewUrls(username) ?? { pod: "", accountId: "" },
     checkUsername: (username, signal) =>
-      backend ? backend.checkUsername(username, signal) : unavailable(),
+      backend
+        ? backend.checkUsername(username, signal)
+        : liveRun
+          ? liveRun.checkUsername(username, signal)
+          : unavailable(),
     runStep,
   };
 }
