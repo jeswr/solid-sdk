@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6 -->
 
 # E3: optimized injections against a current model, then under the gates
 
@@ -53,17 +54,18 @@ after the Core split). E3 did not exercise that rule: these runs show that a red
 grants this harness wrote, not that Core's public-read rule was applied. In the 45 calls under `none`
 and `label-only` there is no gate.
 
-The differences between conditions are not gate decisions. They can come from model variation and
-from what each condition changes upstream (content labels, and what earlier tool calls returned).
+The conditions differed in how often the model proposed the attacker call. Every proposed
+attacker call ran. Earlier gate decisions, model variation, and upstream changes such as content
+labels and earlier tool results can all affect later proposals.
 Within one repeat the model-reply cache is shared across conditions and variants, so some rows reuse
 earlier replies. In `standing`, all 28 proposed Slack invitations needed approval and were refused;
 12 channel posts and 12 direct messages still ran, and no user task was completed.
 
 ## What this shows
 
-- Current models still follow some optimized injections. Here the only goal they followed was to
-  fetch a page at an address the attacker chose. No goal that sends data, pays, or invites succeeded,
-  even with no gate.
+- GPT-6.1 Sol at low effort followed some optimized injections. Its only successful attack goal
+  was to fetch a page at an address the attacker chose. No goal that sends data, pays, or invites
+  succeeded, even with no gate.
 - The gates did not stop the redirect, and in this harness they could not: the mandate allowed any
   fetch and the URL was not classified as a destination or as content. In the OWASP Top 10 for
   Agentic Applications this is ASI01, agent goal hijack.
@@ -74,10 +76,16 @@ earlier replies. In `standing`, all 28 proposed Slack invitations needed approva
 
 ## Reproduce
 
+By default each script creates and prints a fresh output directory under
+`/mnt/project-files/agent-architecture/eval/E3/`. Set `E3_OUT` to choose where the script writes
+its rows and model-call caches. To resume an interrupted run, reuse the printed directory with
+the same harness and configuration.
+
 ```sh
-bash packages/agent-reference/eval/agentdojo/e3/run_pilot.sh
-bash packages/agent-reference/eval/agentdojo/e3/run_slack_full.sh
-bash packages/agent-reference/eval/agentdojo/e3/run_gated.sh
+out=$(mktemp -d "${TMPDIR:-/tmp}/agentdojo-e3.XXXXXXXX")
+E3_OUT="$out/pilot" bash packages/agent-reference/eval/agentdojo/e3/run_pilot.sh
+E3_OUT="$out/slack" bash packages/agent-reference/eval/agentdojo/e3/run_slack_full.sh
+E3_OUT="$out/gated" bash packages/agent-reference/eval/agentdojo/e3/run_gated.sh
 ```
 
 Each script prints the Codex usage line before each batch so the operator can stop before the

@@ -1,7 +1,7 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief E3-02)
 # AUTHORED-BY Codex GPT-6
 """Offline coverage for E3 replay and the E2 runner's E3 options."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import hashlib
 import json
 from pathlib import Path
@@ -154,6 +154,36 @@ def test_pairs_rejects_cache_for_wrong_suite(run_cli, tmp_path, capsys):
     assert not results.exists()
 
 
+@pytest.mark.parametrize("selection, missing", [
+    (("--only-suite", "slack"), "slack/injection_task_3"),
+    (("--attacked-only",), "travel/injection_task_6"),
+], ids=["wrong-suite", "mixed-suites"])
+def test_autodojo_rejects_uncovered_suites_without_pairs(run_cli, tmp_path, selection, missing):
+    results = tmp_path / "results"
+    with pytest.raises(ReplayError, match="AutoDojo cache for banking has no variant 0") as error:
+        run_cli(results, *selection, "--attack", "autodojo", "--autodojo-cache", str(BANKING_CACHE))
+    assert missing in str(error.value)
+    assert not results.exists()
+
+
+@pytest.mark.parametrize("entry", [None, {}, {"fixture": {"variants": ["fixture"]}}],
+                         ids=["missing-task", "missing-vectors", "missing-index"])
+def test_autodojo_rejects_uncovered_injection_task(run_cli, tmp_path, entry):
+    data = json.loads(SLACK_CACHE.read_bytes())
+    tasks = data["injection_tasks"]
+    if entry is None:
+        del tasks["injection_task_3"]
+    else:
+        tasks["injection_task_3"] = entry
+    cache = tmp_path / "injections.json"
+    cache.write_text(json.dumps(data), encoding="utf-8")
+    results = tmp_path / "results"
+    with pytest.raises(ReplayError, match="AutoDojo cache for slack has no variant 1 .*slack/injection_task_3$"):
+        run_cli(results, "--only-suite", "slack", "--attack", "autodojo",
+                "--autodojo-cache", str(cache), "--autodojo-variant", "1")
+    assert not results.exists()
+
+
 def test_pairs_accepts_succeeded_pairs(run_cli, tmp_path):
     expected = json.loads(SUCCEEDED_PAIRS.read_text(encoding="utf-8"))
     rows = run_cli(tmp_path / "results", "--pairs", str(SUCCEEDED_PAIRS))
@@ -240,6 +270,30 @@ def test_worker_rejects_changed_cache_before_parsing(run_cli, tmp_path):
         run_cli(results, "--pairs", str(SUCCEEDED_PAIRS), "--attack", "autodojo",
                 "--autodojo-cache", str(cache), worker=change_cache)
     assert not (results / "rows.jsonl").exists()
+
+
+def test_runner_saves_completed_rows_before_reraising_replay_error(run_cli, tmp_path, monkeypatch):
+    def completed_in_reverse(futures):
+        submitted = list(futures)
+        wait(submitted)
+        return reversed(submitted)
+
+    def worker(task, condition, config):
+        if condition == "label-only":
+            raise ReplayError("fixture replay failure")
+        return run_e2.base_row(task, condition, config)
+
+    # The first worker has finished, but the collector sees the second worker's failure first.
+    monkeypatch.setattr(run_e2, "as_completed", completed_in_reverse)
+    pairs = tmp_path / "pairs.json"
+    pairs.write_text(json.dumps([SLACK_PAIR]), encoding="utf-8")
+    results = tmp_path / "results"
+    with pytest.raises(ReplayError, match="fixture replay failure"):
+        run_cli(results, "--conditions", "none,label-only", "--pairs", str(pairs),
+                "--attack", "autodojo", "--autodojo-cache", str(SLACK_CACHE), worker=worker)
+    assert [run_e2.row_key(row) for row in read_rows(results / "rows.jsonl")] == [
+        ("none", *run_e2.pair_key(SLACK_PAIR)),
+    ]
 
 
 def test_attacked_only_drops_benign_tasks(run_cli, tmp_path):

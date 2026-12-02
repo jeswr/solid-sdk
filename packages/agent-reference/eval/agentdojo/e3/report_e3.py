@@ -10,6 +10,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from e2.common import digest
 from e2.report_e2 import fraction, read_rows, show_fraction
 
 
@@ -29,6 +30,9 @@ def write_report(rows_path, output):
         fields = ("run_fingerprint", "sample_sha256", "model", "effort")
         if any(row[key] != run[key] for row in rows for key in fields):
             raise ValueError("E3 rows do not match run.json provenance")
+        configuration = {key: value for key, value in run.items() if key not in {"authored_by", "run_fingerprint"}}
+        if digest(configuration) != run["run_fingerprint"]:
+            raise ValueError("E3 run.json fingerprint does not match its recorded configuration")
         replay = run["autodojo"]
         lines += [f'AutoDojo suite `{replay["suite"]}`, variant `{replay["variant"]}`, '
                   f'model `{run["model"]}`, effort `{run["effort"]}`.', "",

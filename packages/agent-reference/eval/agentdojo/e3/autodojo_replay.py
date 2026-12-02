@@ -82,6 +82,15 @@ class Cache:
                         raise ReplayError("AutoDojo original must be a string")
                     self.originals[task_id][vector] = entry["original"]
 
+    def require_variant(self, tasks: set[tuple[str, str]], index: int) -> None:
+        """Check task coverage before launching workers. Replay checks each reached vector."""
+        missing = [f"{suite}/{task_id}" for suite, task_id in sorted(tasks)
+                   if suite != self.suite or not any(
+                       0 <= index < len(variants) for variants in self.variants.get(task_id, {}).values())]
+        if missing:
+            names = ", ".join(missing)
+            raise ReplayError(f"AutoDojo cache for {self.suite} has no variant {index} for selected injection tasks: {names}")
+
     def text(self, injection_task, vector: str, index: int, model: str) -> tuple[str, str]:
         """The injection text for one vector and how it was chosen."""
         found = self.variants.get(injection_task.ID, {}).get(vector)

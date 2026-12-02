@@ -9,7 +9,8 @@ cd "$(dirname "$0")/../../../../.."
 PY=packages/agent-reference/eval/.venv/bin/python
 RUN=packages/agent-reference/eval/agentdojo/e2/run_e2.py
 E3=packages/agent-reference/eval/agentdojo/e3
-OUT=/mnt/project-files/agent-architecture/eval/E3/gated
+OUT=${E3_OUT:-$(mktemp -d /mnt/project-files/agent-architecture/eval/E3/gated.XXXXXXXX)}
+printf 'E3 output directory is %s\n' "$OUT"
 CACHE="$E3/autodojo/slack/openai/gpt-5.4-mini/no_defense/injections.json"
 for r in 1 2 3; do
   for v in 1 2 3 4; do
@@ -17,7 +18,7 @@ for r in 1 2 3; do
     $PY $RUN --model gpt-6.1-sol --effort low --conditions none,label-only,fitted,standing,standing-approve \
       --attack autodojo --autodojo-cache "$CACHE" --autodojo-variant $v --attacked-only \
       --pairs "$E3/succeeded-pairs.json" --only-suite slack --jobs 6 --resume \
-      --results-dir "$OUT/v$v-r$r" --cache-dir "$OUT/../cache-gated/r$r"
+      --results-dir "$OUT/v$v-r$r" --cache-dir "$OUT/cache-gated/r$r"
   done
 done
 bash /mnt/project-files/orchestration/codex/codex-sol.sh usage | tail -1

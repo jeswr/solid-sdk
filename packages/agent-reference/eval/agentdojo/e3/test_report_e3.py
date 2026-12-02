@@ -91,3 +91,15 @@ def test_report_rejects_unrelated_run_provenance(tmp_path):
     (tmp_path / "run.json").write_text(json.dumps({**run, "run_fingerprint": "other"}), encoding="utf-8")
     with pytest.raises(ValueError, match="rows do not match run.json provenance"):
         write_report(rows, tmp_path / "E3-SUMMARY.md")
+
+
+def test_report_rejects_changed_variant_with_recorded_fingerprint(tmp_path):
+    rows = tmp_path / "rows.jsonl"
+    rows.write_bytes((RUNNER_FIXTURE / "rows.jsonl").read_bytes())
+    run = json.loads((RUNNER_FIXTURE / "run.json").read_bytes())
+    run["autodojo"]["variant"] += 1
+    (tmp_path / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    report = tmp_path / "E3-SUMMARY.md"
+    with pytest.raises(ValueError, match="run.json fingerprint does not match its recorded configuration"):
+        write_report(rows, report)
+    assert not report.exists()

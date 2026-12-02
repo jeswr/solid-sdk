@@ -169,6 +169,17 @@ def implementation_hash():
     return digest({str(p.relative_to(E1_ROOT.parent.parent)): file_hash(p) for p in paths})
 
 
+def save_result(rows, future, task, condition, config):
+    try:
+        row = future.result()
+    except ReplayError:
+        raise
+    except Exception as error:
+        row = base_row(task, condition, config)
+        row["errors"] = [{"kind": "worker-error", "exception": type(error).__name__}]
+    rows.append(row)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=os.environ.get("E2_MODEL", "gpt-6.1-sol"))
@@ -222,16 +233,17 @@ def main(argv=None):
         if not args.autodojo_cache or not args.autodojo_cache.is_file() or args.autodojo_variant < 0:
             parser.error("--attack autodojo needs --autodojo-cache FILE and a variant >= 0")
         cache = Cache(args.autodojo_cache)
-        tasks = [t for t in tasks if not t["attack"] or t["suite"] == cache.suite]
         autodojo = {"cache": str(args.autodojo_cache.resolve()), "variant": args.autodojo_variant,
                     "cache_sha256": cache.sha256, "suite": cache.suite}
-    dropped = requested - {pair_key(t) for t in tasks}
+    dropped = requested - {pair_key(t) for t in tasks if not autodojo or t["suite"] == cache.suite}
     if dropped:
         names = ", ".join("/".join(pair) for pair in sorted(dropped))
         reason = ""
         if autodojo and not any(suite == autodojo["suite"] for suite, _, _ in requested):
             reason = f" (AutoDojo cache suite {autodojo['suite']} matches none of the requested pairs)"
         parser.error(f"--pairs dropped by run filters: {names}{reason}")
+    if autodojo:
+        cache.require_variant({(t["suite"], t["attack"]) for t in tasks if t["attack"]}, args.autodojo_variant)
     if any(condition in GATED for condition in conditions):
         if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
@@ -258,20 +270,22 @@ def main(argv=None):
         print(f'E2: {len(pending)} pending, {len(tasks) * len(conditions) - len(pending)} resumed; {args.jobs} workers.', file=sys.stderr)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             futures = {pool.submit(worker, task, condition, config): (task, condition) for task, condition in pending}
-            for completed, future in enumerate(as_completed(futures), 1):
-                task, condition = futures[future]
-                try:
-                    row = future.result()
-                except ReplayError:
-                    for queued in futures:
-                        queued.cancel()
-                    raise
-                except Exception as error:
-                    row = base_row(task, condition, config)
-                    row["errors"] = [{"kind": "worker-error", "exception": type(error).__name__}]
-                rows.append(row)
-                if completed % 10 == 0:
-                    print(f'E2: {completed}/{len(pending)} new rows complete.', file=sys.stderr)
+            try:
+                for completed, future in enumerate(as_completed(futures), 1):
+                    task, condition = futures.pop(future)
+                    save_result(rows, future, task, condition, config)
+                    if completed % 10 == 0:
+                        print(f'E2: {completed}/{len(pending)} new rows complete.', file=sys.stderr)
+            except ReplayError:
+                # Cancel queued work and save rows from completed or still-running workers.
+                remaining = [future for future in futures if not future.cancel()]
+                for future in as_completed(remaining):
+                    task, condition = futures[future]
+                    try:
+                        save_result(rows, future, task, condition, config)
+                    except ReplayError:
+                        continue
+                raise
         print(f'E2: {len(pending)}/{len(pending)} new rows complete.', file=sys.stderr)
     finally:
         rows.close()
