@@ -7,9 +7,11 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { sanitizeMessageHtml } from "../mime";
 import {
   archive,
+  attachToDraft,
   createDraft,
   type Draft,
   type DraftInput,
+  detachFromDraft,
   discardDraft,
   documentOf,
   importMbox,
@@ -332,23 +334,40 @@ export class MailClient {
     if (this.mode !== "demo") throw new MailError("forbidden", 403);
     return sendDemoDraft(this.store, this.rootOf(draftIri), { iri: draftIri, etag }, new Date());
   }
-  async discardDraft(draft: SavedDraft): Promise<void> {
-    await discardDraft(this.store, this.rootOf(draft.iri), draft, async (url, etag) => {
-      const response = await this.binaryFetch(url, {
-        method: "DELETE",
-        ...(etag ? { headers: { "if-match": etag } } : {}),
-      });
-      // Already gone is the goal state.
-      if (!response.ok && response.status !== 404)
-        throw new MailError(
-          response.status === 401 || response.status === 403
-            ? "forbidden"
-            : response.status === 412
-              ? "conflict"
-              : "http",
-          response.status,
-        );
+  /** Deletes a pod resource; already gone is the goal state. */
+  private readonly remove = async (url: string, etag: string | null): Promise<void> => {
+    const response = await this.binaryFetch(url, {
+      method: "DELETE",
+      ...(etag ? { headers: { "if-match": etag } } : {}),
     });
+    if (!response.ok && response.status !== 404)
+      throw new MailError(
+        response.status === 401 || response.status === 403
+          ? "forbidden"
+          : response.status === 412
+            ? "conflict"
+            : "http",
+        response.status,
+      );
+  };
+  async discardDraft(draft: SavedDraft): Promise<void> {
+    await discardDraft(this.store, this.rootOf(draft.iri), draft, this.remove);
+  }
+  /** Attaches a file to a saved draft; returns the draft's new validator. */
+  async attachToDraft(draft: SavedDraft, file: File): Promise<SavedDraft> {
+    const { url: _url, ...saved } = await attachToDraft(
+      this.store,
+      this.rootOf(draft.iri),
+      this.storageUrl,
+      this.accountOf(draft.iri),
+      draft,
+      { name: file.name, contentType: file.type, data: file },
+      this.remove,
+    );
+    return saved;
+  }
+  async detachFromDraft(draft: SavedDraft, url: string): Promise<SavedDraft> {
+    return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
   async createLabel(account: string, title: string): Promise<string> {
     const name = title.trim();

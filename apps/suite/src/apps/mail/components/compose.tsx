@@ -2,7 +2,8 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
+import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
+import { Paperclip } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
@@ -16,7 +17,7 @@ import {
   recentCorrespondents,
   replyPrefill,
 } from "../lib/client";
-import type { SavedDraft } from "../lib/model";
+import type { DraftAttachment, SavedDraft } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { RecipientField } from "./recipient-field";
 
@@ -96,6 +97,8 @@ function ComposeForm({
   const [people, setPeople] = useState<readonly RecentRecipient[]>([]);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [savedFields, setSavedFields] = useState<Fields>(EMPTY);
+  const [files, setFiles] = useState<DraftAttachment[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "unanswerable">(
     editing || answering ? "loading" : requested ? "missing" : reply ? "unanswerable" : "ready",
   );
@@ -113,6 +116,7 @@ function ComposeForm({
     subject: useId(),
     text: useId(),
     note: useId(),
+    files: useId(),
     error: useId(),
   };
   const described = error ? ids.error : undefined;
@@ -159,6 +163,7 @@ function ComposeForm({
         if (!live) return;
         setTarget({ account: client.accountOf(draft.iri) });
         setSaved({ iri: draft.iri, etag: draft.etag });
+        setFiles(draft.attachments);
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
@@ -235,6 +240,49 @@ function ComposeForm({
       invalidate();
     } finally {
       sending.current = false;
+      setBusy(false);
+    }
+  };
+  /** Attaching saves a new message as a draft first: files live with a saved draft. */
+  const attach = async (list: File[]) => {
+    if (busy || sending.current || list.length === 0) return;
+    setBusy(true);
+    setError("");
+    let next = saved;
+    try {
+      next ??= await persist();
+      for (const file of list) {
+        next = await client.attachToDraft(next, file);
+        setSaved(next);
+      }
+      toast(list.length === 1 ? "File attached" : `${list.length} files attached`);
+    } catch (failure) {
+      setError(mailErrorMessage(failure));
+    } finally {
+      if (next) {
+        const current = next;
+        await client.draft(current.iri).then(
+          (draft) => setFiles(draft.attachments),
+          () => undefined,
+        );
+        invalidate();
+        // A new draft gets its own URL, which reloads exactly what was saved.
+        if (!saved) router.replace(`/mail/compose?draft=${encodeRef(current.iri)}`);
+      }
+      setBusy(false);
+    }
+  };
+  const detach = async (file: DraftAttachment) => {
+    if (busy || sending.current || !saved) return;
+    setBusy(true);
+    setError("");
+    try {
+      setSaved(await client.detachFromDraft(saved, file.url));
+      setFiles((current) => current.filter((item) => item.url !== file.url));
+      invalidate();
+    } catch (failure) {
+      setError(mailErrorMessage(failure));
+    } finally {
       setBusy(false);
     }
   };
@@ -337,6 +385,53 @@ function ComposeForm({
             value={fields.text}
             onChange={(event) => change("text")(event.target.value)}
           />
+          <section className="mail-compose-files" aria-label="Attachments">
+            {files.length > 0 && (
+              <ul>
+                {files.map((file) => (
+                  <li key={file.url}>
+                    <span>
+                      {file.name} <span className="mail-muted">· {formatBytes(file.size)}</span>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-disabled={busy}
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => void detach(file)}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label htmlFor={ids.files} className="mail-visually-hidden">
+              Files to attach
+            </label>
+            <input
+              id={ids.files}
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                const chosen = [...(event.target.files ?? [])];
+                event.target.value = "";
+                void attach(chosen);
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              aria-disabled={busy}
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip size={16} aria-hidden="true" />
+              Attach files
+            </Button>
+          </section>
           {error && (
             <p id={ids.error} ref={errorRef} className="mail-error" role="alert" tabIndex={-1}>
               {error}

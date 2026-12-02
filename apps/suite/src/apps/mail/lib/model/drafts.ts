@@ -1,10 +1,14 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mailtos } from "@jeswr/pod-connectors/mail";
+import { DataFactory } from "n3";
+import { Attachment } from "./attachment.js";
+import { attachmentViews } from "./client-support.js";
 import { MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
-import { mailDocument, systemFolderDocument } from "./paths.js";
+import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
+import { SCHEMA } from "./vocab.js";
 
 /** Plain-text draft fields; addresses are bare email addresses. */
 export interface DraftInput {
@@ -18,8 +22,16 @@ export interface DraftInput {
    */
   inReplyTo?: string;
 }
+export interface DraftAttachment {
+  url: string;
+  name: string;
+  contentType: string;
+  size: number;
+}
 export interface Draft extends DraftInput {
   iri: string;
+  /** Files attached to the draft, stored beside imported attachments in the pod. */
+  attachments: DraftAttachment[];
   thread: string;
   updated: Date;
   /** The validator of the version read; pass it back so a save never overwrites newer edits. */
@@ -213,6 +225,7 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     subject: message.subjectLine ?? "",
     text: message.body ?? "",
     ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
+    attachments: attachmentViews(message),
     updated: message.dateSent ?? new Date(0),
     etag: loaded.etag,
   };
@@ -310,6 +323,94 @@ export async function discardDraft(
   // A reply leaves the shared conversation before its document goes.
   if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
     await joinThread(store, thread, draft.iri, false);
+  const files = [...message.attachments];
   await remove(documentOf(draft.iri), loaded.etag);
+  for (const url of files) await remove(url, null);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
+}
+
+export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_DRAFT_ATTACHMENTS = 20;
+export interface DraftAttachmentInput {
+  name: string;
+  contentType: string;
+  data: Blob;
+}
+/**
+ * Stores a file and lists it on the draft, under the caller's ETag. The binary is written first
+ * (If-None-Match); if the draft changed meanwhile, the binary is removed again and the save fails
+ * with `conflict`, so a draft never lists a file that isn't there.
+ */
+export async function attachToDraft(
+  store: MailStore,
+  root: string,
+  storage: string,
+  account: string,
+  draft: SavedDraft,
+  file: DraftAttachmentInput,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<SavedDraft & { url: string }> {
+  if (file.data.size > MAX_DRAFT_ATTACHMENT_BYTES)
+    throw new TypeError("Attachments must be 25 MB or smaller");
+  const name =
+    String(file.name)
+      .replace(/[\p{Cc}/\\]+/gu, " ")
+      .trim() || "attachment";
+  const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(file.contentType)
+    ? file.contentType
+    : "application/octet-stream";
+  const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
+  const existing = new Set(message.attachments);
+  if (existing.size >= MAX_DRAFT_ATTACHMENTS)
+    throw new TypeError(`A draft can have at most ${MAX_DRAFT_ATTACHMENTS} attachments`);
+  const id = draft.iri.slice(`${root}messages/`.length, -".ttl#it".length);
+  let url = "";
+  for (let index = 0; ; index++) {
+    url = attachmentUrl(storage, account, id, index);
+    if (existing.has(url)) continue;
+    try {
+      await store.write(url, file.data, contentType, null, false);
+      break;
+    } catch (error) {
+      // An earlier failed attach can leave a file behind; use the next free name.
+      if (
+        !(error instanceof MailError && error.code === "conflict") ||
+        index > 2 * MAX_DRAFT_ATTACHMENTS
+      )
+        throw error;
+    }
+  }
+  message.attachments.add(url);
+  const metadata = new Attachment(url, loaded.mailbox, DataFactory);
+  metadata.types.add(`${SCHEMA}MediaObject`);
+  metadata.name = name;
+  metadata.contentType = contentType;
+  metadata.size = file.data.size;
+  try {
+    await store.save(loaded);
+  } catch (error) {
+    await remove(url, null).catch(() => undefined);
+    throw error;
+  }
+  return { iri: draft.iri, etag: loaded.etag, url };
+}
+/** Takes a file off the draft (under the caller's ETag), then deletes the stored file. */
+export async function detachFromDraft(
+  store: MailStore,
+  root: string,
+  draft: SavedDraft,
+  url: string,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<SavedDraft> {
+  const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
+  if (!message.attachments.has(url)) throw new MailError("not-found", 404);
+  message.attachments.delete(url);
+  const metadata = new Attachment(url, loaded.mailbox, DataFactory);
+  metadata.types.delete(`${SCHEMA}MediaObject`);
+  metadata.name = undefined;
+  metadata.contentType = undefined;
+  metadata.size = undefined;
+  await store.save(loaded);
+  await remove(url, null);
+  return { iri: draft.iri, etag: loaded.etag };
 }
