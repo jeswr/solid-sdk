@@ -44,7 +44,7 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   const root = {};
   AX.render.conformance(root);
   const html = root.innerHTML;
-  const required = markdown.split('### Required scenarios')[1].split('### Scenarios for other suites')[0];
+  const required = markdown.split('### Required scenarios')[1].split('### Scenarios for other profiles')[0];
   const ids = Array.from(required.matchAll(/^\| `([a-z-]+)` \|/gm), (match) => match[1]);
   assert.equal(ids.length, 9);
   for (const id of ids) assert.ok(html.includes(`<code>${id}</code>`), id);
@@ -56,10 +56,10 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   assert.match(html, /level 1[^<]*both sides of every exchange are run by the same code base/i);
 });
 
-test('Conformance reports each suite scenario under the configuration the spec calls for', () => {
+test('Conformance reports each profile scenario under the configuration the spec calls for', () => {
   const root = {};
   site().render.conformance(root);
-  const html = root.innerHTML.split('Scenarios for other suites')[1];
+  const html = root.innerHTML.split('Scenarios for other profiles')[1];
   for (const suite of ['email', 'mcp', 'a2a', 'by-reference-solid', 'aggregate-mpc', 'regulator-claim', 'by-query', 'zk-query-proof']) {
     assert.ok(html.includes(`<code>${suite}</code>`), suite);
   }

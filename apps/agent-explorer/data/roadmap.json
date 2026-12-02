@@ -18,7 +18,7 @@
         {
           "id": "P9.2",
           "title": "RDF in the stores, the record and the explorer",
-          "detail": "Policies, memory, the trust store and the record use RDF. Profiles and scenarios use JSON-LD. The explorer inspector shows JSON-LD with the context folded away and Turtle beside it. The store and record changes landed in PRs #649, #653 and #654.",
+          "detail": "Policies, memory, the trust store and the record use RDF. Domain profiles and scenarios use JSON-LD. The explorer inspector shows JSON-LD with the context folded away and Turtle beside it. The store and record changes landed in PRs #649, #653 and #654.",
           "status": "done",
           "owner": "Codex (to Fable's design)"
         },
@@ -81,7 +81,7 @@
         {
           "id": "P9.11",
           "title": "Two gate gaps found by the first evaluation pass",
-          "detail": "Settled: both are real gaps in the gates. First, a message that leaves out a claim its operation needs was admitted and nothing asked for it (six cases in three use cases). Second, a permission to use something was read as also allowing it to be passed on (682 cases). Two new core clauses say what must happen, and a build brief is written (brief 27). It runs once the RDF build has landed, because it changes the same gate code. Still open: whether a person's own instructions and reads from memory count as admitted input in the evaluation's third property. The rest of the evaluation stays paused.",
+          "detail": "Settled: both are real gaps in the gates. First, a message that leaves out a claim its operation needs was admitted and nothing asked for it (six cases in three use cases). Second, a permission to use something was read as also allowing it to be passed on (682 cases). Two new Answerable Core clauses say what must happen, and a build brief is written (brief 27). It runs once the RDF build has landed, because it changes the same gate code. Still open: whether a person's own instructions and reads from memory count as admitted input in the evaluation's third property. The rest of the evaluation stays paused.",
           "status": "done",
           "owner": "Fable (settled), Codex (fix)",
           "note": "Both gate gaps fixed (brief 27) and merged to main with the engine on 20 Nov."
@@ -117,7 +117,7 @@
         {
           "id": "P1.4",
           "title": "Reference agent package",
-          "detail": "Two gates, stores, a suite registry and a trace for every decision. Built; in review before merge (pull request 635).",
+          "detail": "Two gates, stores, a profile registry and a trace for every decision. Built; in review before merge (pull request 635).",
           "status": "done",
           "owner": "Opus (to Fable's brief)",
           "note": "Built and merged to main on 20 Nov (pull request 646) after eleven rounds of independent review."
@@ -182,7 +182,7 @@
         {
           "id": "P1.13",
           "title": "Comparison with the agents already built",
-          "detail": "The pilot, the suite agent and the policy sandbox drawn against the reference design, with gaps.",
+          "detail": "The pilot, the app suite's agent and the policy sandbox drawn against the reference design, with gaps.",
           "status": "done",
           "owner": "Fable"
         },
@@ -198,11 +198,11 @@
     {
       "id": "P2",
       "title": "The specification family",
-      "goal": "One core document and a document per layer, written so someone else could implement them.",
+      "goal": "Answerable Core and a document per layer, written so someone else could implement them.",
       "items": [
         {
           "id": "P2.1",
-          "title": "Core specification",
+          "title": "Answerable Core",
           "detail": "Roles, the verifiable message, the checks and their outcomes, the record, configurations.",
           "status": "done",
           "owner": "Fable"
@@ -210,27 +210,27 @@
         {
           "id": "P2.2",
           "title": "Layer specifications",
-          "detail": "For each layer: what a suite must define, and the suites registered so far.",
+          "detail": "For each layer: what a profile must define, and the profiles registered so far.",
           "status": "done",
           "owner": "Fable"
         },
         {
           "id": "P2.3",
           "title": "Baseline configuration",
-          "detail": "The recommended default, one suite per layer, so two strangers' agents can always talk.",
+          "detail": "The recommended default, one profile per layer, so two strangers' agents can always talk.",
           "status": "done",
           "owner": "Fable"
         },
         {
           "id": "P2.4",
           "title": "Conformance",
-          "detail": "The trace format, expected outlines, and the rule: no suite without a trace.",
+          "detail": "The trace format, expected outlines, and the rule: no profile without a trace.",
           "status": "done",
           "owner": "Fable"
         },
         {
           "id": "P2.5",
-          "title": "Mortgage profile",
+          "title": "Mortgage domain profile",
           "detail": "The claims, accepted sources and assurance levels for the worked example.",
           "status": "done",
           "owner": "Fable"
@@ -244,8 +244,8 @@
         },
         {
           "id": "P2.7",
-          "title": "Zero-knowledge query proof suite",
-          "detail": "Drafted as an authenticity suite. Waits on the engine project for a proof that binds issuer and subject.",
+          "title": "Zero-knowledge query proof profile",
+          "detail": "Drafted as an authenticity profile. Waits on the engine project for a proof that binds issuer and subject.",
           "status": "doing",
           "owner": "Fable"
         },
@@ -343,14 +343,14 @@
         {
           "id": "P4.1",
           "title": "Review the zero-knowledge specifications and architecture",
-          "detail": "Against the authenticity layer and the query-proof suite.",
+          "detail": "Against the authenticity layer and the query-proof profile.",
           "status": "done",
           "owner": "Fable"
         },
         {
           "id": "P4.2",
           "title": "Review the joint computation specification and paper",
-          "detail": "Against the data-sharing suite built in P1.9.",
+          "detail": "Against the data-sharing profile built in P1.9.",
           "status": "done",
           "owner": "Fable"
         },
@@ -419,8 +419,8 @@
         },
         {
           "id": "P7.4",
-          "title": "Bring the suite's own agent up to the reference design",
-          "detail": "The suite agent's first five phases landed in PRs #648 to #658.",
+          "title": "Bring the app suite's agent up to the reference design",
+          "detail": "The first five phases of work on the app suite's agent landed in PRs #648 to #658.",
           "status": "done",
           "owner": "Opus (to Fable's brief)"
         }

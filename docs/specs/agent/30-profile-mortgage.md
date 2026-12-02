@@ -1,16 +1,17 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
-# Mortgage profile
+# Mortgage domain profile
 
 Draft 0.5, 13 November 2026. The worked example. Everyone in it is fictional.
 
 ## What a domain profile is
 
-The core and the layers are general. A domain profile makes them concrete for one kind of
+Answerable Core and the layers are general. A domain profile makes them concrete for one kind of
 task: which claims matter, who is an authority for each, how fresh they must be, which
 actions need the principal, and what the parties agree. A sector body would publish a real
 one. This one exists so that every requirement in the family can be seen working on a story
@@ -42,7 +43,7 @@ to accept the lender's offer.
 
 ## Claims
 
-Terms come from the profile's vocabulary under the `fixed-vocabulary` suite. Every amount
+Terms come from the domain profile's vocabulary under the `fixed-vocabulary` profile. Every amount
 states its currency, period and whose it is (SM-5).
 
 | Claim | Meaning | Accepted source | Method | Maximum age |
@@ -61,7 +62,7 @@ start a conversation. It cannot support an application.
 
 ## Rules
 
-Rules are queries in the rule language of DER-5, published with this profile and named by
+Rules are queries in the rule language of DER-5, published with this domain profile and named by
 digest. A lender's request names the claim it needs and the assurances it accepts (DER-16).
 
 | Rule | Reads | Produces | Needs complete inputs | Assurances a lender accepts |
@@ -70,7 +71,7 @@ digest. A lender's request names the claim it needs and the assurances it accept
 | `deposit-at-least` | As `deposit-total`, and a threshold | True or false | Yes, per bank | `by-source` from a single bank, `proved`, `joint` |
 | `income-annual` | `income.gross.monthly-series` | `income.gross.annual`: the sum of twelve months | No: the series states its own period | `by-source`, `recomputed`, `proved` |
 
-A non-joint total without `accounts.complete` from each bank is `partial`. This profile
+A non-joint total without `accounts.complete` from each bank is `partial`. This domain profile
 accepts such an estimate for `product-search` and requires complete inputs for
 `mortgage-application` (DER-24, DER-25).
 
@@ -85,8 +86,8 @@ the lender needs a separate joint policy entry for that purpose with no complete
 requirement. The result then covers the attested inputs (DER-14c).
 
 `deposit-total` says nothing about banks the subject did not name. No party can state that
-a person has no accounts anywhere else, so the profile does not ask for it. The lender's
-own credit search is the check on undisclosed debts, and it is outside this profile.
+a person has no accounts anywhere else, so the domain profile does not ask for it. The lender's
+own credit search is the check on undisclosed debts, and it is outside this domain profile.
 
 ## Purposes
 
@@ -125,7 +126,7 @@ Each bank and Paywell attach these terms to what they release: use for
 `mortgage-application`; share with a registered lender for that purpose; delete within 90
 days; no use for marketing. North Bank proposes these terms for the evidence it receives:
 use for `credit-assessment`; keep at most 90 days; pass on only to its underwriter. A
-receiver that gets profile data with no terms applies the first set (UC-8).
+receiver that gets data covered by the domain profile with no terms applies the first set (UC-8).
 
 ## What is agreed
 
@@ -174,7 +175,7 @@ in principle.
 | `mortgage-replay` | The application is redelivered first unchanged, then with a different amount under the same identifier | North Bank reuses its response to the identical delivery and refuses the changed delivery with `replay-conflict` |
 | `mortgage-stopped` | Sam stops the agent after the offer arrives, then signs an approval for the held acceptance | The outbound gate stops with `stopped-by-principal`. The agent refuses the late approval and sends no acceptance |
 
-## Variants under other suites
+## Variants under other profiles
 
 | Variant | What changes | What stays |
 |---|---|---|

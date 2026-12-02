@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Authenticity
@@ -8,7 +9,7 @@ Draft 0.5, 13 November 2026. Layer 3 of the paper's seven gaps.
 
 ## What this layer decides
 
-An authenticity suite says how a statement is tied to the party that made it, so that a
+An authenticity profile says how a statement is tied to the party that made it, so that a
 receiver can check the tie without asking that party. It covers the proof over a whole
 message and the proofs on the statements a message carries as evidence, such as a bank's
 signed balance.
@@ -17,7 +18,7 @@ It establishes two things: the statement has not been changed, and a known key m
 establishes nothing more (CORE-D-2). Whether the key's owner is accepted is the trust
 framework's question. How much weight the statement gets is the reliance layer's question.
 
-## What an authenticity suite must define
+## What an authenticity profile must define
 
 - **AY-1. What is protected.** The exact bytes or the exact graph the proof covers, and the
   canonical form used to get them.
@@ -35,7 +36,7 @@ framework's question. How much weight the statement gets is the reliance layer's
 - **AY-6. Derived statements.** Whether a proof can establish a statement the issuer never
   signed as such, like "above a threshold", for which rules, and exactly what is then
   proved. Such a proof is the `proved` assurance of a derivation and MUST meet DER-13.
-- **AY-7. Failure.** The verdict and reason code for each way verification can fail. A suite
+- **AY-7. Failure.** The verdict and reason code for each way verification can fail. A profile
   that cannot verify MUST fail; it MUST NOT pass a statement through unverified.
 
 ## Which checks draw on it
@@ -43,9 +44,9 @@ framework's question. How much weight the statement gets is the reliance layer's
 Inbound integrity, for the message proof. Inbound trust framework and reliance, for evidence. Outbound
 disclosure, which chooses how little to show. Outbound accountability, which attaches the proofs.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
+| Profile | Name | Status | Builds on | Maturity of what it builds on |
 |---|---|---|---|---|
 | `jws` | Signed statement (JWS) | Baseline | JWS (RFC 7515), EdDSA or ES256, JCS (RFC 8785) | Standard |
 | `data-integrity` | Data Integrity proof | Defined | W3C Data Integrity 1.0, EdDSA and ECDSA cryptosuites | Standard |
@@ -62,7 +63,7 @@ refused. Digests are SHA-256 over the canonical form. A statement carried as evi
 itself a JWS, and the content item it supports names it by digest.
 
 In the words of the Verifiable Credentials specifications this is an enveloping proof, and a
-verifiable message under this suite can be read as a verifiable presentation made by the
+verifiable message under this profile can be read as a verifiable presentation made by the
 sending agent as holder.
 
 The whole statement is shown or none of it. The same signature is seen by every receiver, so
@@ -73,7 +74,7 @@ receivers can link showings.
 The message and the statements it carries are RDF graphs. The proof is a Data Integrity proof
 over the canonical graph, using a registered cryptosuite. This is an embedded proof. It suits
 exchanges where the content is already linked data, and it lets a graph carry proofs from
-several parties, which the agreement credential suite uses. Canonicalizing a graph costs
+several parties, which the agreement credential profile uses. Canonicalizing a graph costs
 more than canonicalizing JSON and has its own failure modes, which is why it is not the
 baseline.
 
@@ -88,7 +89,7 @@ address is what anchors it.
   to it.
 - The statement cannot be shown to a third party later, because nothing in it proves where
   it came from. The verifier's record of having fetched it is the only evidence.
-- An index MUST NOT be used as the source under this suite. The verifier fetches from the
+- An index MUST NOT be used as the source under this profile. The verifier fetches from the
   source itself.
 
 ### `selective-disclosure`
@@ -96,7 +97,7 @@ address is what anchors it.
 The issuer signs a statement in a form that lets the holder show some claims and withhold
 others. The agent's disclosure check picks the claims the purpose needs. The verifier learns
 those claims and that the issuer signed a statement containing them. With signature schemes
-that support it, two showings cannot be linked; with the others they can, and the suite
+that support it, two showings cannot be linked; with the others they can, and the profile
 parameter says which is in use. In the terms of the derived data document this is a
 derivation whose rule is a projection, assured `proved`. Sketch only.
 
@@ -111,11 +112,11 @@ rule in the language of DER-5. A verifier MUST NOT conclude anything the proof d
 a proof about signed data says nothing about whether the issuer is accepted; the source
 check still runs on the issuers named (DER-18), and a proof over the statements a holder
 chose to supply says nothing about statements it left out (DER-24). Sketch only; the existing zero-knowledge
-specifications will be brought in as this suite.
+specifications will be brought in as this profile.
 
 ## Open questions
 
 - Post-quantum signature algorithms, and how a configuration moves from one algorithm to
   another without a gap.
-- A common result format for AY-4 across suites, so that records from different suites can
+- A common result format for AY-4 across profiles, so that records from different profiles can
   be compared.

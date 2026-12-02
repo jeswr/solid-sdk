@@ -10,7 +10,7 @@
       "tests": ["test/quality-rdf.test.ts", "test/reliance-confidence.test.ts"],
       "traces": ["mortgage-main--reliance-stated-confidence.json"],
       "reasons": [],
-      "note": "The suite defines statement age, period, method and confidence metadata."
+      "note": "The profile defines statement age, period, method and confidence metadata."
     },
     {
       "id": "RL-2",
@@ -28,7 +28,7 @@
       "tests": ["test/quality-rdf.test.ts", "test/meaning-reliance-alternatives.test.ts"],
       "traces": ["mortgage-main--model-is-sure--reliance-stated-confidence.json"],
       "reasons": [],
-      "note": "The suite describes the profile's age, method and confidence thresholds."
+      "note": "The profile describes the domain profile's age, method and confidence thresholds."
     },
     {
       "id": "RL-4",
@@ -37,7 +37,7 @@
       "tests": ["test/precedence-originals.test.ts"],
       "traces": ["credit-file-dispute--baseline.json"],
       "reasons": [],
-      "note": "The suite states which evidence prevails and how the superseded evidence remains attached to the decision."
+      "note": "The profile states which evidence prevails and how the superseded evidence remains attached to the decision."
     },
     {
       "id": "RL-5",
@@ -46,7 +46,7 @@
       "tests": ["test/precedence-originals.test.ts", "test/reliance-confidence.test.ts"],
       "traces": ["credit-file-dispute--baseline.json"],
       "reasons": [],
-      "note": "The suite defines how a principal's own statements retain confidence and precedence metadata."
+      "note": "The profile defines how a principal's own statements retain confidence and precedence metadata."
     },
     {
       "id": "RL-6",
@@ -55,7 +55,7 @@
       "tests": ["test/derive.test.ts", "test/reliance-confidence.test.ts"],
       "traces": ["cohort-count--baseline.json"],
       "reasons": [],
-      "note": "The suite states how forwarding and derivation carry the quality of the supporting facts."
+      "note": "The profile states how forwarding and derivation carry the quality of the supporting facts."
     },
     {
       "id": "RL-7",
@@ -77,7 +77,7 @@
       "tests": ["test/person-reliance.test.ts"],
       "traces": ["introduction--branch-1--baseline.json"],
       "reasons": ["method-not-accepted"],
-      "note": "A rejected self-statement stays outside core context and the gate offers scoped one-action human review only for allowed profiles."
+      "note": "A rejected self-statement stays outside core context and the gate offers scoped one-action human review only where the domain profile allows it."
     }
   ]
 }

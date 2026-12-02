@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // AUTHORED-BY Codex GPT-6 (Brief 60-39c)
-// Reading views: Architecture, Message, Layers and suites, Tests, Roadmap. Classic script.
+// Reading views: Architecture, Message, Layers and profiles, Tests, Roadmap. Classic script.
 (function () {
   'use strict';
   var AX = window.AX;
@@ -254,7 +254,7 @@
     root.innerHTML = h;
   };
 
-  // ================= Layers and suites =================
+  // ================= Layers and profiles =================
   function suiteStatus(layerId, suiteId) {
     var users = AX.traces.filter(function (t) { return t.layersFull[layerId] === suiteId; });
     // A way of settling counts only where a payment is actually made.
@@ -272,12 +272,12 @@
   R.layers = function (root, p) {
     var sel = p.select || '';
     var h = '<div class="page">';
-    h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one suite each</h1>';
-    h += '<p class="lede">Each layer answers one question. A suite is one complete answer. A configuration picks one suite per layer, and the Explore view shows what changes when you switch one.</p></header>';
+    h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one profile each</h1>';
+    h += '<p class="lede">Each layer answers one question. A profile selects and constrains the standards for that layer. A configuration picks one profile per layer, and the Explore view shows what changes when you switch one.</p></header>';
     h += '<p class="small muted prose">The numbers give the order of the paper’s properties. Provenance (4) travels with the message and is shared across layers.</p>';
     h += '<p class="status-legend"><span><span class="suite runs" style="display:inline;padding:0 6px">Runs</span> a real trace uses it</span><span><span class="suite fixture" style="display:inline;padding:0 6px">Fixture only</span> only a development fixture uses it</span><span><span class="suite planned" style="display:inline;padding:0 6px">Planned</span> no trace yet</span></p>';
     if (M.maturityNote) h += '<p class="small muted prose">' + esc(M.maturityNote) + '</p>';
-    h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Suites</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Profiles</th></tr></thead><tbody>';
     var rows = [];
     AX.orderedLayers.forEach(function (l) {
       rows.push(l);

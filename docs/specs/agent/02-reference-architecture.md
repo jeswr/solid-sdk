@@ -1,11 +1,12 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
-Draft 0.5, 13 November 2026. Not normative, except where it cites a requirement of the
-core. This document describes one way to build an agent that meets the core, and the
-variants of it that fit different settings. An implementation may be built differently, as
+Draft 0.5, 13 November 2026. Not normative, except where it cites a requirement of
+Answerable Core. This document describes one way to build a conforming agent and the
+variants that fit different settings. An implementation may be built differently, as
 long as its traces conform.
 
 ## 1. The shape
@@ -190,7 +191,7 @@ Three agents built before this design were checked against it on 13 November 202
 their code. None was built to it, and the gaps are the reason for the design. Filled means
 present, partial means present in some paths, none means absent.
 
-| | Protocol pilot | Suite agent | Policy sandbox |
+| | Protocol pilot | App suite agent | Policy sandbox |
 |---|---|---|---|
 | What it is | Separate signed agents exchanging messages; scripted roles | Production packages and a daemon acting for a person | One organization's agent with a gate on every tool call |
 | Core | Scripted. No model | A model that reads with no tools and proposes; it cannot send | A model, plus code it writes, run in a locked box |
@@ -211,10 +212,10 @@ present, partial means present in some paths, none means absent.
 | Transports | In-process, HTTP, email, MCP, A2A | Email and direct channels | Tool calls |
 
 Read across, the three have complementary halves. The pilot has the strongest inbound side
-and message format and no model. The suite agent is strong on the way out and thin on the
+and message format and no model. The app suite's agent is strong on the way out and thin on the
 way in. The sandbox has the best treatment of conditions of use and of an organization's rules,
 and no signatures. The reference implementation that produces this family's traces starts from
-the pilot and adds what the other two show is needed. Bringing the suite agent up to the
+the pilot and adds what the other two show is needed. Bringing the app suite's agent up to the
 design is on the roadmap.
 
 ## 7. What the explorer shows

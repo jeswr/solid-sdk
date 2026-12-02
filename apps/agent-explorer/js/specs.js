@@ -7,11 +7,11 @@
   var esc = AX.esc;
   var R = (AX.render = AX.render || {});
   var GROUPS = [
-    ['0', 'Overview and core'],
+    ['0', 'Overview and Answerable Core'],
     ['properties', 'Properties'],
     ['1', 'Bindings'],
     ['2', 'Baseline'],
-    ['3', 'Profiles'],
+    ['3', 'Domain profiles and use cases'],
     ['4', 'Conformance'],
     ['5', 'Requirements'],
   ];
