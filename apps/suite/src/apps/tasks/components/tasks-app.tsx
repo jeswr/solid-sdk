@@ -45,7 +45,7 @@ const VIEW_NAMES: Readonly<Record<string, string>> = {
   "/tasks/today": "Today",
   "/tasks/upcoming": "Upcoming",
   "/tasks/completed": "Completed",
-  "/tasks/issues": "Issues",
+  "/tasks/issues": "Team",
   "/tasks/archived": "Archived projects",
   "/tasks/productivity": "Productivity",
 };
@@ -80,7 +80,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
           preferences.sharedProjects.find((shared) => encodeRef(shared.url) === ref)?.title ??
           "Project")
         : pathname.startsWith("/tasks/issues/")
-          ? "Issues"
+          ? "Team"
           : "Tasks");
   let projectUrl: string | undefined;
   try {

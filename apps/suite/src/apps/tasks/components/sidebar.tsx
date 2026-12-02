@@ -577,9 +577,9 @@ export function TasksSidebar() {
         )}
       </ul>
       {tasks.projects.some(isIssuesProject) && (
-        <section aria-label="Issues">
+        <section aria-label="Team">
           <h2 className="tsk-nav-heading">
-            <Link href="/tasks/issues">Issues</Link>
+            <Link href="/tasks/issues">Team</Link>
           </h2>
           <ul className="tsk-nav-list">
             {tasks.projects.filter(isIssuesProject).map((project) => {
