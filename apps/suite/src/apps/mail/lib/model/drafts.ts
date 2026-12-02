@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mailtos } from "@jeswr/pod-connectors/mail";
+import { hasStoredValue } from "./helpers.js";
 import { MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
 import { mailDocument, systemFolderDocument } from "./paths.js";
+import { Predicates } from "./vocab.js";
 
 /** Plain-text draft fields; addresses are bare email addresses. */
 export interface DraftInput {
@@ -228,7 +230,8 @@ export async function sendDemoDraft(
   const thread = threadDoc.mailbox.createThread(threadIri);
   const sentAt = resuming ? message.dateSent : now;
   thread.title = fields.subject || "(No subject)";
-  thread.created ??= sentAt;
+  // A creation time the model cannot read (an `xsd:date`, say) is kept, not replaced.
+  if (!hasStoredValue(thread, Predicates.created)) thread.created = sentAt;
   thread.modified = sentAt;
   thread.addMessage(draft.iri);
   if (!resuming) {

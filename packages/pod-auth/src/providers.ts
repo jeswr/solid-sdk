@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
 import {
   CachingAuthorizationServerProvider,
   CachingClientProvider,
@@ -35,6 +36,7 @@ import {
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
 import { ResourceGrantError } from "./grants.js";
+import { injectedFetchFailure, isPublicRequest, viaSupplied } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
 import { createLwsProvider } from "./lws-provider.js";
 import { namespaceFence } from "./namespace.js";
@@ -309,12 +311,15 @@ export function createProviders(
   const transport = nonReactiveFetch();
   const insecure = options.allowInsecureLoopback === true;
   // Enforce loopback on EVERY protocol hop, even after discovery. Never broaden the engine's HTTP flag.
+  const supplied = options.fetch;
   const http: HttpOptions = {
     allowInsecureRequests: insecure,
     fetch: (input, init) => {
       const request = new Request(input, init);
+      // The guard runs before, and independently of, whichever transport is chosen.
       secureUrl(request.url, insecure, "protocol endpoint");
-      return transport(request);
+      if (supplied === undefined || !isPublicRequest(request)) return transport(request);
+      return viaSupplied(supplied, request);
     },
   };
   const boundary = createBoundary(options, http);
@@ -970,6 +975,13 @@ export function createProviders(
         await persistence.exclusive(async () => await persistence.begin(ownership));
         await loginAttempt(value, signal, grant, ownership.reauthorize !== undefined);
       } catch (error) {
+        // A host refusal after the grant arrived (verification or storage discovery) fails the login
+        // with no pointer written: discard only this attempt's new grant rather than orphan it. A
+        // storage failure while discarding propagates, as storage failures do everywhere else.
+        if (obtained && !signal.aborted && injectedFetchFailure(error) !== undefined) {
+          boundary.clear();
+          await persistence.discard();
+        }
         // Nothing was granted, or the rejected grant was discarded: forget the attempt's account choice.
         if ((signal.aborted && !obtained) || error instanceof OwnershipChangedError) {
           hint = {};

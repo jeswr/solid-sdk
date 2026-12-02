@@ -83,7 +83,7 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
   await search.fill("Sage");
   await search.press("Enter");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText(
-    "1 contacts matching “Sage”",
+    "1 contact matching “Sage”",
   );
   await row(page, "Theodore Sage").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });

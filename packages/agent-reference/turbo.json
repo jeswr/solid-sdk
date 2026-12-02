@@ -1,0 +1,24 @@
+// AUTHORED-BY Claude Fable 5.2
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // The compiler reads none of the generated artefacts. Leaving them out of the hash
+    // keeps this build, and every dependant's, cached when only traces are regenerated.
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", "!traces/**", "!outlines/**", "!scenario-runs.json"]
+    },
+    // Regenerating every trace runs all scenarios on one thread and takes many minutes.
+    // It is its own task so that packages depending on this one wait only for `build`
+    // (the compiler); this package's tests still run after it.
+    "traces": {
+      "dependsOn": ["build"],
+      // The traces are committed (about 900 MB), so a cache hit keeps the checked-out
+      // copies instead of storing a second set in the Turbo cache.
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["typecheck", "traces"]
+    }
+  }
+}

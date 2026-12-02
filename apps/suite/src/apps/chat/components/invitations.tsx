@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -19,7 +20,9 @@ import {
 /** Unverified rows listed before "Show all"; verified rows are always listed. */
 const MAX_UNVERIFIED_SHOWN = 20;
 
-function senderHost(actor: string | undefined): string {
+function senderHost({ actor, senders }: Invitation): string {
+  // Several Offers name this room with different senders: none of the claims is singled out.
+  if (senders) return `Invitations claim ${senders} different senders`;
   try {
     const url = new URL(actor ?? "");
     return ["https:", "http:"].includes(url.protocol) && url.host
@@ -34,15 +37,16 @@ function roomLabel(room: string): string {
   const url = new URL(room);
   return `${url.host}/${url.pathname.split("/").at(-2)}`;
 }
+/** Checked rows only: the room exists in the user's pod and lists a claimed sender. */
 function InvitationRow({ invitation, dismiss }: { invitation: Invitation; dismiss(): void }) {
   const name =
     invitation.name || `Room invitation (${new URL(invitation.room).pathname.split("/").at(-2)})`;
   return (
-    <li className="chat-invitation" data-room={invitation.room}>
+    <li className="chat-invitation" data-room={invitation.room} data-verified="true">
       <Link href={`/chat/r/${encodeRef(invitation.room)}`} className="chat-room-link">
         {name}
       </Link>
-      <p className="chat-hint">{senderHost(invitation.actor)}</p>
+      <p className="chat-hint">{senderHost(invitation)}</p>
       <Button
         variant="ghost"
         size="sm"
@@ -54,18 +58,30 @@ function InvitationRow({ invitation, dismiss }: { invitation: Invitation; dismis
     </li>
   );
 }
-function ForeignInvitationRow({
+/**
+ * Rows Chat could not check: rooms in other pods, and own-pod claims whose room could not be
+ * read. They are never links, and print host and slug only, never the poster's whole URL.
+ */
+function UncheckedInvitationRow({
   invitation,
+  own,
   dismiss,
 }: {
   invitation: Invitation;
+  own: boolean;
   dismiss(): void;
 }) {
   return (
-    <li className="chat-invitation" data-room={invitation.room}>
-      <span>Room invitation ({invitation.room})</span>
-      <p className="chat-hint">{senderHost(invitation.actor)}</p>
-      <p className="chat-hint">Opens when Chat supports rooms in other pods</p>
+    <li className="chat-invitation" data-room={invitation.room} data-verified="false">
+      <span style={{ overflowWrap: "anywhere" }}>
+        Room invitation ({roomLabel(invitation.room)}), not checked
+      </span>
+      <p className="chat-hint">{senderHost(invitation)}</p>
+      <p className="chat-hint">
+        {own
+          ? "Opens once Chat can check this room in your pod"
+          : "Opens when Chat supports rooms in other pods"}
+      </p>
       <Button
         variant="ghost"
         size="sm"
@@ -101,7 +117,9 @@ export function Invitations() {
   const store = useMemo(() => invitationDismissals(session.webId), [session.webId]);
   const [dismissals, setDismissals] = useState(() => ({ store, rooms: store.load() }));
   const hidden = dismissals.store === store ? dismissals.rooms : store.load();
-  const [showAll, setShowAll] = useState(false);
+  // Held per account, so a revealed list never carries over to another account's rows.
+  const [revealed, setShowAll] = useState<string>();
+  const showAll = revealed === session.webId;
   const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const nextFocus = useRef<string | null | undefined>(undefined);
@@ -166,8 +184,10 @@ export function Invitations() {
   const overflow = unverified.slice(MAX_UNVERIFIED_SHOWN);
   const folded = new Set(overflow.map((invitation) => invitation.room));
   const visible = live.filter((invitation) => !folded.has(invitation.room));
-  const own = visible.filter((invitation) => client.canOpen(invitation.room));
-  const foreign = visible.filter((invitation) => !client.canOpen(invitation.room));
+  // Only checked rows are links. Unchecked own-pod claims are listed with the other unchecked
+  // rows, after every checked one.
+  const own = visible.filter((invitation) => invitation.verified);
+  const foreign = visible.filter((invitation) => !invitation.verified);
   const rest = showAll ? overflow : [];
   const dismiss = (rooms: string[]) => {
     const rows = Array.from(section.current?.querySelectorAll<HTMLElement>("[data-room]") ?? []);
@@ -210,7 +230,7 @@ export function Invitations() {
         <p className="chat-hint" role="status">
           {overflow.length} more unverified invitations are hidden.
         </p>
-        <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
+        <Button variant="ghost" size="sm" onClick={() => setShowAll(session.webId)}>
           Show all
         </Button>
       </div>
@@ -235,24 +255,16 @@ export function Invitations() {
         </Collapsed>
       )}
       {!!foreign.length && (
-        <Collapsed summary="invitations from other pods">
+        <Collapsed summary="invitations that could not be checked">
           {foreign.map((invitation) => (
-            <ForeignInvitationRow
+            <UncheckedInvitationRow
               key={invitation.room}
               invitation={invitation}
+              own={client.canOpen(invitation.room)}
               dismiss={() => dismiss([invitation.room])}
             />
           ))}
         </Collapsed>
-      )}
-      {visible.length + rest.length > 3 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => dismiss([...visible, ...rest].map((invitation) => invitation.room))}
-        >
-          Dismiss all {visible.length + rest.length} invitations
-        </Button>
       )}
       {!!rest.length && (
         <ul
@@ -261,22 +273,25 @@ export function Invitations() {
           aria-label="More unverified invitations"
           style={{ maxHeight: "24rem", overflowY: "auto" }}
         >
-          {rest.map((invitation) =>
-            client.canOpen(invitation.room) ? (
-              <InvitationRow
-                key={invitation.room}
-                invitation={invitation}
-                dismiss={() => dismiss([invitation.room])}
-              />
-            ) : (
-              <ForeignInvitationRow
-                key={invitation.room}
-                invitation={invitation}
-                dismiss={() => dismiss([invitation.room])}
-              />
-            ),
-          )}
+          {rest.map((invitation) => (
+            <UncheckedInvitationRow
+              key={invitation.room}
+              invitation={invitation}
+              own={client.canOpen(invitation.room)}
+              dismiss={() => dismiss([invitation.room])}
+            />
+          ))}
         </ul>
+      )}
+      {/* After every row it covers, the revealed ones included. */}
+      {visible.length + rest.length > 3 && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => dismiss([...visible, ...rest].map((invitation) => invitation.room))}
+        >
+          Dismiss all {visible.length + rest.length} invitations
+        </Button>
       )}
       {notices}
       {failure}

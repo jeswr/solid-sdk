@@ -259,8 +259,28 @@ describe("bidi isolation of interpolated values", () => {
       "Account: Ada Lovelace",
     );
     expect(formatMessage("{n} items", { n: 3 }, "ar")).toBe("3 items");
-    expect(formatMessage("{name}", { name: "1234 -" }, "ar")).toBe("1234 -");
+    expect(formatMessage("{name}", { name: "- /" }, "ar")).toBe("- /");
+    expect(formatMessage("{name}", { name: "1234 -" })).toBe("1234 -");
     expect(formatMessage("{name}", { name: "日本" }, "ja")).toBe("日本");
+  });
+  it("isolates digit-led values in a right-to-left locale, where they would be reordered", () => {
+    expect(formatMessage("الهاتف {phone}", { phone: "+44 20 7946 0000" }, "ar")).toBe(
+      `الهاتف ${Fsi}+44 20 7946 0000${Pdi}`,
+    );
+    expect(formatMessage("{host}", { host: "10.0.0.1 8080" }, "ar")).toBe(
+      `${Fsi}10.0.0.1 8080${Pdi}`,
+    );
+  });
+  it("isolates right-to-left values in a right-to-left locale too, and scripts not listed by name", () => {
+    expect(formatMessage("{name}", { name: "مريم" }, "ar")).toBe(`${Fsi}مريم${Pdi}`);
+    // Hanifi Rohingya (U+10D00) and Adlam (U+1E900) are astral right-to-left scripts.
+    for (const name of ["\u{10D00}\u{10D01}", "\u{1E900}\u{1E901}", "\uFB1D", "\uFE70"])
+      expect(formatMessage("Hi {name}", { name })).toBe(`Hi ${Fsi}${name}${Pdi}`);
+  });
+  it("strips implicit direction marks, which could otherwise flip neighbouring punctuation", () => {
+    expect(formatMessage("Hi {name}!", { name: "a\u200Eb\u200Fc\u061C" })).toBe(
+      `Hi ${Fsi}abc${Pdi}!`,
+    );
   });
   it("isolates a right-to-left value inside left-to-right text", () => {
     expect(formatMessage("Stored at {host}", { host: "مثال.com" })).toBe(
@@ -310,19 +330,39 @@ describe("missing parameters", () => {
     expect(log.mock.calls[0]?.[0]).toContain('"a"');
     log.mockRestore();
   });
-  it("is silent in production but still reports through the warn hook", () => {
+  it("logs each key once in production and still reports every call through the warn hook", () => {
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("NODE_ENV", "production");
     try {
       const warn = vi.fn();
-      const i18n = createI18n({ english: { a: "Hi {name}" }, warn });
-      expect((i18n.t as (key: string) => string)("a")).toBe(`Hi ${Fsi}${Pdi}`);
+      const i18n = createI18n({ english: { a: "Hi {name}", b: "Bye {name}" }, warn });
+      const t = i18n.t as (key: string) => string;
+      expect(t("a")).toBe(`Hi ${Fsi}${Pdi}`);
+      expect(t("a")).toBe(`Hi ${Fsi}${Pdi}`);
       expect(warn).toHaveBeenCalledWith({ key: "a", locale: "en", reason: "parameter" });
-      expect(log).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0]?.[0]).toContain('"a"');
+      t("b");
+      expect(log).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllEnvs();
       log.mockRestore();
     }
+  });
+  it("treats a runtime without process or process.env as development", () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = createI18n({ english: { a: "Hi {name}" } }).t as (key: string) => string;
+    const env = process.env;
+    try {
+      // @ts-expect-error a client shim may provide process without env
+      process.env = undefined;
+      expect(t("a")).toBe(`Hi ${Fsi}${Pdi}`);
+    } finally {
+      process.env = env;
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
   it("renders the other branch and no number for a missing plural or select parameter", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});

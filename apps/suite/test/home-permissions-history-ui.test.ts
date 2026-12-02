@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import type { ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { click, h, mount } from "./drive-ui-dom";
@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   session: undefined as unknown as PodSession,
   read: vi.fn(),
   revoke: vi.fn(),
+  trusted: vi.fn(),
   replace: vi.fn(),
   caps: {} as Record<string, boolean>,
   toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
@@ -17,6 +18,7 @@ vi.mock("../src/apps/home/lib/permissions/history", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   readAccessHistory: mocks.read,
   revokeHistoryGrant: mocks.revoke,
+  assertTrustedRecords: mocks.trusted,
 }));
 vi.mock("../src/shell/environment", () => ({
   useSuiteEnvironment: () => ({ SUITE_TEST_CAPS: mocks.caps }),
@@ -50,21 +52,31 @@ vi.mock("../src/apps/home/state/permissions", async (original) => ({
 }));
 
 import {
+  ACTIVE_NOTE,
   EMPTY_ACTIVE,
   EMPTY_HISTORY,
+  expiryText,
+  HISTORY_STALE,
   HistoryPage,
   PARTIAL_REVOKE,
   partialRevokeText,
+  RECORD_CHANGED,
+  RECORDS_UNTRUSTED,
   REVOKE_FAILED,
   REVOKE_SCOPE,
+  REVOKE_UNSUPPORTED,
 } from "../src/apps/home/components/permissions/history-page";
 import { HistoryRoute } from "../src/apps/home/components/permissions/history-route";
 import { PermissionsPage } from "../src/apps/home/components/permissions/permissions-page";
 import {
+  HistoryChangedError,
   type HistoryEntry,
   HistoryRevokeError,
+  HistoryUntrustedError,
   IncompleteFolderCheckError,
 } from "../src/apps/home/lib/permissions/history";
+import { UnsupportedAccessError } from "../src/apps/home/lib/permissions/vocab";
+import { type HistoryBinding, useAccessHistory } from "../src/apps/home/state/history";
 
 vi.stubGlobal("HTMLButtonElement", window.HTMLButtonElement);
 
@@ -115,6 +127,7 @@ beforeEach(() => {
     copiesRemoved: [],
     stillHeld: [],
   });
+  mocks.trusted.mockResolvedValue(undefined);
 });
 
 function button(root: ParentNode, name: string): HTMLButtonElement {
@@ -132,14 +145,19 @@ function confirmDialog(): HTMLElement {
 
 it("lists approvals still shared, with their places, and every answer", async () => {
   const view = await mount(h(HistoryPage));
-  expect(mocks.read).toHaveBeenCalledWith(mocks.session.fetch, ROOT);
+  expect(mocks.read).toHaveBeenCalledWith(mocks.session.fetch, ROOT, {
+    ownerOnly: expect.any(Function),
+  });
   const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
   expect(row?.textContent).toContain("Can see · 2 places");
   expect(row?.querySelector('[aria-label="Places shared"]')?.textContent).toBe(
     "activity/health/sleep/",
   );
   expect(row?.textContent).toContain("Provide the service");
-  expect(row?.textContent).toContain("Recorded until Dec 1, 2026");
+  // The date is what was asked for, not something that ends the access.
+  expect(row?.textContent).toContain(expiryText(active.expiresAt as string));
+  expect(row?.textContent).not.toContain("Recorded until");
+  expect(view.host.textContent).toContain(ACTIVE_NOTE);
   // Revoked and denied answers are history only: neither offers Remove access.
   expect(view.host.querySelectorAll('[aria-label^="Access shared with"]')).toHaveLength(1);
   expect(view.host.querySelector('[aria-label="Denied: adtracker.example"]')).not.toBeNull();
@@ -263,6 +281,160 @@ it("is reached from Permissions beside Requests, and only where access requests 
   await hidden.unmount();
   await mount(h(HistoryRoute));
   expect(mocks.replace).toHaveBeenCalledWith("/permissions");
+});
+
+it("says an expiry date is only what was asked for, and marks one that has passed", () => {
+  const at = Date.parse("2026-11-15T00:00:00.000Z");
+  expect(expiryText("2026-12-01T09:00:00.000Z", at)).toBe(
+    "Asked to end Dec 1, 2026; access stays until you remove it",
+  );
+  expect(expiryText("2026-11-01T09:00:00.000Z", at)).toBe(
+    "Asked to end Nov 1, 2026 (date passed); access stays until you remove it",
+  );
+});
+
+it("lists each place's own role when an approval gave different roles", async () => {
+  const grant = active.grant as NonNullable<HistoryEntry["grant"]>;
+  mocks.read.mockResolvedValue([
+    {
+      ...active,
+      grant: {
+        ...grant,
+        role: "editor",
+        targetRoles: { [`${ROOT}activity/`]: "editor", [`${ROOT}health/sleep/`]: "viewer" },
+      },
+    },
+  ]);
+  const view = await mount(h(HistoryPage));
+  expect(
+    [...view.host.querySelectorAll('[aria-label="Places shared"] li')].map(
+      (item) => item.textContent,
+    ),
+  ).toEqual(["activity/ · Can change", "health/sleep/ · Can see"]);
+});
+
+it("moves focus to the section heading once the removed row is gone", async () => {
+  const view = await mount(h(HistoryPage));
+  const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  mocks.read.mockResolvedValue([{ ...active, status: "revoked" }, denied]);
+  await click(button(row as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  expect(mocks.trusted).toHaveBeenCalledWith(active, ROOT, expect.any(Function));
+  expect(document.activeElement).toBe(view.host.querySelector("#hm-history-active"));
+});
+
+it("gives a refusal that retrying can't change its own copy, with no Try again", async () => {
+  const view = await mount(h(HistoryPage));
+  const row = () => view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  const alert = () => row()?.querySelector('[role="alert"]')?.textContent;
+  const attempt = async (error: Error) => {
+    mocks.revoke.mockRejectedValueOnce(error);
+    await click(button(row() as Element, "Remove access"));
+    await click(button(confirmDialog(), "Remove access"));
+  };
+  await attempt(new UnsupportedAccessError());
+  expect(alert()).toBe(REVOKE_UNSUPPORTED);
+  expect(alert()).not.toContain("Try again");
+  // The list was already read again, so the copy doesn't ask for a refresh.
+  await attempt(new HistoryChangedError());
+  expect(alert()).toBe(RECORD_CHANGED);
+  expect(alert()).not.toContain("refresh before");
+  await attempt(new HistoryChangedError("Their access was changed after this approval"));
+  expect(alert()).toBe("Their access was changed after this approval");
+  // A records folder that stopped being private refuses before anything is changed.
+  mocks.trusted.mockRejectedValueOnce(new HistoryUntrustedError());
+  await click(button(row() as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  expect(alert()).toBe(RECORDS_UNTRUSTED);
+  expect(mocks.revoke).toHaveBeenCalledTimes(3);
+});
+
+it("hides records from a folder that isn't proven private, and can check again", async () => {
+  mocks.read.mockRejectedValueOnce(new HistoryUntrustedError());
+  const view = await mount(h(HistoryPage));
+  expect(view.host.querySelector('[role="alert"]')?.textContent).toContain(RECORDS_UNTRUSTED);
+  expect(view.host.querySelectorAll(".hm-request-row")).toHaveLength(0);
+  await click(button(view.host, "Try again"));
+  expect(view.host.querySelectorAll('[aria-label^="Access shared with"]')).toHaveLength(1);
+});
+
+it("says the list may be out of date when it can't be read after a removal, and stops offering it", async () => {
+  const view = await mount(h(HistoryPage));
+  expect(view.host.querySelector('[role="status"]')?.textContent).toBe("");
+  const row = view.host.querySelector('[aria-label="Access shared with maracoach.example"]');
+  mocks.read.mockRejectedValueOnce(new Error("down"));
+  await click(button(row as Element, "Remove access"));
+  await click(button(confirmDialog(), "Remove access"));
+  expect(mocks.toast.success).toHaveBeenCalled();
+  expect(view.host.querySelector('[role="status"]')?.textContent).toContain(HISTORY_STALE);
+  // The access is gone, so the row no longer offers to remove it.
+  expect(view.host.querySelectorAll('[aria-label^="Access shared with"]')).toHaveLength(0);
+  expect(view.host.textContent).toContain(EMPTY_ACTIVE);
+  await click(button(view.host, "Refresh"));
+  expect(view.host.querySelector('[role="status"]')?.textContent).toBe("");
+});
+
+it("drops a slower, older read that lands after a newer one", async () => {
+  let finishFirst: (entries: HistoryEntry[]) => void = () => {};
+  mocks.read.mockReturnValueOnce(
+    new Promise<HistoryEntry[]>((resolve) => {
+      finishFirst = resolve;
+    }),
+  );
+  let binding: HistoryBinding | undefined;
+  function Probe() {
+    binding = useAccessHistory();
+    return null;
+  }
+  await mount(h(Probe));
+  expect(binding?.status).toBe("loading");
+  mocks.read.mockResolvedValueOnce([denied]);
+  await act(async () => binding?.refresh());
+  expect(binding?.entries).toEqual([denied]);
+  // The first read answers last: it must not replace what the newer one showed.
+  await act(async () => finishFirst([active, denied, removed]));
+  expect(binding?.entries).toEqual([denied]);
+  expect(binding?.status).toBe("ready");
+});
+
+it("looks up names only at public HTTPS WebIDs, without a referrer", async () => {
+  const plain = vi.fn<typeof fetch>(
+    async () =>
+      new Response(
+        '<https://maracoach.example/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Mara".',
+        { headers: { "content-type": "text/turtle" } },
+      ),
+  );
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", plain);
+  mocks.session = { ...mocks.session, mode: "solid" } as PodSession;
+  mocks.read.mockResolvedValue([
+    active,
+    { ...denied, recipient: "http://adtracker.example/#me" },
+    {
+      ...denied,
+      receipt: `${ROOT}settings/access-records/r5.ttl`,
+      recipient: "https://192.168.0.1/me",
+    },
+    {
+      ...denied,
+      receipt: `${ROOT}settings/access-records/r6.ttl`,
+      recipient: "https://router.local/me",
+    },
+  ]);
+  const view = await mount(h(HistoryPage));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Access shared with Mara"]')).not.toBeNull(),
+  );
+  expect(plain.mock.calls.map(([url]) => String(url))).toEqual([
+    "https://maracoach.example/profile/card",
+  ]);
+  expect(plain.mock.calls[0]?.[1]).toMatchObject({
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+  });
+  vi.stubGlobal("fetch", realFetch);
 });
 
 it("words a partial revoke without naming a place both removed and not removed", () => {

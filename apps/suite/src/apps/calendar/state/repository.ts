@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
@@ -161,7 +162,17 @@ export async function discoverCalendars(
   }
   const calendars: CalendarInfo[] = [];
   const warnings: CalendarWarning[] = [];
+  const held = unconfirmed.get(accountKey(account));
   for (const url of urls) {
+    if (held?.has(url)) {
+      // Not listed, so no event is written into a calendar that may be readable by others.
+      warnings.push({
+        calendarUrl: url,
+        title: "A calendar that could not be confirmed private is not shown",
+        error: new CalendarUnconfirmedError(),
+      });
+      continue;
+    }
     try {
       const item = await io.loadCalendar(url);
       if (item)
@@ -178,9 +189,25 @@ export async function discoverCalendars(
   }
   return { calendars, warnings };
 }
-// Only resume resources created by this account's own incomplete attempt.
-// Each attempt maps to the ETag of the document it created (null when the server sent none).
-const creations = new WeakMap<CalendarAccount, Map<string, string | null>>();
+/** What an incomplete attempt created: the document's ETag, and the events folder's if it made one. */
+interface Creation {
+  etag: string | null;
+  folder?: { etag: string | null };
+}
+// Only resume resources created by this account's own incomplete attempt, and only once the
+// document was confirmed owner-only.
+const creations = new WeakMap<CalendarAccount, Map<string, Creation>>();
+const accountKey = (account: CalendarAccount) =>
+  JSON.stringify([account.webId, account.storageUrl]);
+/**
+ * Calendar documents that could not be confirmed private and could not be removed, per pod
+ * account, for the life of the page: discovery keeps them out of the calendar list.
+ */
+const unconfirmed = new Map<string, Set<string>>();
+function holdUnconfirmed(account: CalendarAccount, url: string) {
+  const key = accountKey(account);
+  unconfirmed.set(key, (unconfirmed.get(key) ?? new Set<string>()).add(url));
+}
 export interface CreateCalendarOptions {
   /**
    * A fresh calendar that never adopts existing resources: a random slug, and an existing
@@ -191,14 +218,15 @@ export interface CreateCalendarOptions {
 /**
  * Deletes a resource this call created, only while it still has the ETag this call obtained.
  * Returns whether the resource is confirmed gone; a missing validator or a changed resource
- * is never deleted.
+ * is never deleted. A weak validator or `*` is no proof that the resource is the one this call
+ * wrote (a lenient server could delete on either), so neither is sent.
  */
 async function removeCreated(
   account: CalendarAccount,
   url: string,
   etag: string | null | undefined,
 ): Promise<boolean> {
-  if (!etag) return false;
+  if (!etag || etag === "*" || etag.startsWith("W/")) return false;
   try {
     const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(url, {
       method: "DELETE",
@@ -210,11 +238,14 @@ async function removeCreated(
     return false;
   }
 }
-/** The refusal, or the distinct unconfirmed state when the document could not be removed. */
-function refusal(error: unknown, removed: boolean): unknown {
-  return removed || !(error instanceof CalendarPrivacyError)
-    ? error
-    : new CalendarUnconfirmedError();
+/**
+ * The refusal, or the distinct unconfirmed state when the document could not be removed. The
+ * document that stays is remembered, so discovery does not list it as a usable calendar.
+ */
+function refusal(account: CalendarAccount, url: string, error: unknown, removed: boolean): unknown {
+  if (removed || !(error instanceof CalendarPrivacyError)) return error;
+  holdUnconfirmed(account, url);
+  return new CalendarUnconfirmedError();
 }
 /** Creates (or resumes creating) a calendar and returns its document URL. */
 export async function createCalendar(
@@ -237,7 +268,8 @@ export async function createCalendar(
   }
   const attempt = JSON.stringify([url, title.trim(), colour]);
   const privacy = privacyChecks(account);
-  if (!attempts.has(attempt)) {
+  let creation = attempts.get(attempt);
+  if (!creation) {
     // Prove the destination owner-only before any private byte is sent.
     await requirePrivate(() => privacy.verify(url));
     const etag = await io.saveCalendar(
@@ -245,49 +277,68 @@ export async function createCalendar(
       { title: title.trim(), color: colour },
       { create: true },
     );
-    attempts.set(attempt, etag ?? null);
     try {
       await requirePrivate(() => privacy.confirm(url, etag ? { etag } : {}));
     } catch (error) {
-      const removed = await removeCreated(account, url, etag);
-      attempts.delete(attempt);
-      throw refusal(error, removed);
+      throw refusal(account, url, error, await removeCreated(account, url, etag));
     }
+    // Recorded only once confirmed: an identical call made meanwhile (a double submit) takes
+    // the checks itself and stops at the conditional create, instead of skipping them.
+    creation = { etag: etag ?? null };
+    attempts.set(attempt, creation);
   }
-  // An empty LDP BasicContainer is represented by the request Link header, no invented RDF.
-  const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(
-    container,
-    {
-      method: "PUT",
-      headers: {
-        "If-None-Match": "*",
-        "Content-Type": "text/turtle",
-        Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+  const made = creation;
+  /** Remove what this attempt created; the folder only if this attempt made it. */
+  const undo = async () => {
+    if (made.folder) await removeCreated(account, container, made.folder.etag);
+    const removed = await removeCreated(account, url, made.etag);
+    attempts.delete(attempt);
+    return removed;
+  };
+  let indexUrl: string;
+  try {
+    // An empty LDP BasicContainer is represented by the request Link header, no invented RDF.
+    const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(
+      container,
+      {
+        method: "PUT",
+        headers: {
+          "If-None-Match": "*",
+          "Content-Type": "text/turtle",
+          Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+        },
+        body: "",
       },
-      body: "",
-    },
-  );
-  if (!response.ok && (options.exclusive || response.status !== 412))
-    throw new CalendarHttpError(response.status, response.headers.get("etag"));
-  // Only a folder this call created may be removed; a 412 adopted a pre-existing one.
-  const createdFolder = response.ok;
-  const folderEtag = response.headers.get("etag");
-  const { indexUrl } = await ensureTypeRegistrations({
-    webId: account.webId,
-    podRoot: account.storageUrl,
-    registrations: [],
-    fetchImpl: calendarFetch(account),
-  });
+    );
+    if (!response.ok && (options.exclusive || response.status !== 412))
+      throw new CalendarHttpError(response.status, response.headers.get("etag"));
+    // Only a folder this attempt created may be removed; a 412 adopted an existing one, unless
+    // an earlier call of this same attempt made it.
+    if (response.ok) made.folder = { etag: response.headers.get("etag") };
+    ({ indexUrl } = await ensureTypeRegistrations({
+      webId: account.webId,
+      podRoot: account.storageUrl,
+      registrations: [],
+      fetchImpl: calendarFetch(account),
+    }));
+  } catch (error) {
+    // An exclusive slug is never used again, so nothing could resume or remove this attempt:
+    // take back what it created. Other calendars keep the attempt, to be resumed by a retry.
+    if (options.exclusive) await undo();
+    throw error;
+  }
   // The events folder must also inherit owner-only access before events are stored in it.
   try {
     await requirePrivate(() => privacy.verify(new URL("events.ttl", container).href));
   } catch (error) {
-    if (createdFolder) await removeCreated(account, container, folderEtag);
-    const removed = await removeCreated(account, url, attempts.get(attempt));
-    attempts.delete(attempt);
-    throw refusal(error, removed);
+    throw refusal(account, url, error, await undo());
   }
-  await io.registerCalendar(indexUrl, url, container);
+  try {
+    await io.registerCalendar(indexUrl, url, container);
+  } catch (error) {
+    if (options.exclusive) await undo();
+    throw error;
+  }
   attempts.delete(attempt);
   return url;
 }

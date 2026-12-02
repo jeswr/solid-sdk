@@ -130,10 +130,18 @@ test("shows the Settings install row in both themes and handles dismissal", asyn
   await row.getByRole("button", { name: "Install", exact: true }).click();
   await expect(row.getByRole("status")).toContainText("Installation dismissed");
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
-  await expect(row).toHaveCount(0);
+  // The section stays mounted so the outcome is announced; only the Install action goes away.
+  await expect(row.getByRole("button", { name: "Install", exact: true })).toHaveCount(0);
+  await expect(row.getByRole("status")).toContainText("Installation dismissed");
 });
 
 const offlineHeading = /You're offline/;
+// Launch routes whose page redirects to the app's own landing page.
+const redirects: Record<string, string> = {
+  "/mail": "/mail/inbox",
+  "/calendar": "/calendar/week",
+  "/tasks": "/tasks/inbox",
+};
 
 test("opens the installed app's launch routes offline and falls back only for unvisited routes", async ({
   page,
@@ -161,9 +169,15 @@ test("opens the installed app's launch routes offline and falls back only for un
   for (const path of launchRoutes) {
     const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
-    await expect(page.locator(".suite-shell"), path).toBeVisible();
+    // Some launch routes redirect on the client; let that settle before leaving the page.
+    if (path in redirects) await expect(page).toHaveURL(new RegExp(`${redirects[path]}$`));
+    // Both shell frames (the suite shell and the interim app frame) render this main landmark.
+    await expect(page.locator("main#main-content"), path).toBeVisible();
     await expect(page.getByRole("heading", { name: offlineHeading }), path).toHaveCount(0);
     await expect(page.getByText("Application error", { exact: false })).toHaveCount(0);
+    // The error boundary and the public layout render the same landmark, so rule both out.
+    await expect(page.getByText("Something went wrong", { exact: false }), path).toHaveCount(0);
+    expect(new URL(page.url()).pathname, path).not.toBe("/signin");
   }
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();

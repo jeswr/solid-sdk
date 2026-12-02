@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Fixture assertions establish thread identities.
 import { expect, it, vi } from "vitest";
 import { folderIriFromKey, MailClient, type ThreadPage } from "../src/apps/mail/lib/client";
 import { documentOf, MailError } from "../src/apps/mail/lib/model";
 import {
   MailProvider,
+  mailAccountKey,
   useMail,
   useMailActions,
   useThreads,
@@ -15,9 +17,9 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { mailboxChunks } from "./fixtures/mail-mbox";
 
-const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn() }));
+const notices = vi.hoisted(() => ({ error: vi.fn(), toast: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({
-  toast: Object.assign(notices.toast, { error: notices.error }),
+  toast: Object.assign(notices.toast, { error: notices.error, dismiss: notices.dismiss }),
 }));
 let context: ReturnType<typeof useMail>;
 let threads: ReturnType<typeof useThreads>;
@@ -76,9 +78,51 @@ it("ignores stale folder responses after an account switch, and persists the cho
   expect(threads.data).toEqual(page);
   await act(() => first.resolve({ ...page, total: 99 }));
   expect(threads.data?.total).toBe(0);
-  expect(localStorage.getItem("suite.mail.account")).toBe("second");
+  // Scoped to the pod account; the old shared key is neither written nor read.
+  expect(localStorage.getItem(mailAccountKey("https://mail.example/profile/card#me"))).toBe(
+    "second",
+  );
+  expect(localStorage.getItem("suite.mail.account")).toBeNull();
   await view.unmount();
   vi.restoreAllMocks();
+});
+it("keeps the chosen mail account per pod account and dismisses toasts on a pod account switch", async () => {
+  const { view, pod } = await setup();
+  const writer = new MailClient(pod.fetch, pod.root);
+  await writer.importMailbox("work", mailboxChunks(1));
+  await act(() => context.setAccount("work"));
+  await view.unmount();
+  notices.dismiss.mockClear();
+  const session = (webId: string): PodSession => ({
+    mode: "demo",
+    webId,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  });
+  // The same pod account again: its choice is restored and its toasts stay.
+  const same = await mount(
+    h(MailProvider, { session: session(`${pod.root}profile/card#me`), children: h(Probe) }),
+  );
+  await settle(() => context.account === "work");
+  expect(notices.dismiss).not.toHaveBeenCalled();
+  await same.unmount();
+  // Another pod account with a mail account of the same id starts from its own first account.
+  const other = await mount(
+    h(MailProvider, { session: session(`${pod.root}other#me`), children: h(Probe) }),
+  );
+  await settle(() => threads.data !== undefined);
+  expect(context.account).toBe("imported");
+  expect(notices.dismiss).toHaveBeenCalledTimes(1);
+  expect(notices.dismiss).toHaveBeenCalledWith();
+  await other.unmount();
+  const back = await mount(
+    h(MailProvider, { session: session(`${pod.root}profile/card#me`), children: h(Probe) }),
+  );
+  await settle(() => context.account === "work");
+  await back.unmount();
 });
 it("keeps a newer star intention visible when an earlier conditional write fails", async () => {
   const { view } = await setup();

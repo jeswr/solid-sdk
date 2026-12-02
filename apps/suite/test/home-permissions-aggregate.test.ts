@@ -199,7 +199,12 @@ describe("Home permission holdings", () => {
       { webId: owner, classify },
     ).rows[0]!.lines;
     expect(lines).toHaveLength(2);
-    expect(lines.every((line) => !line.folderScope)).toBe(true);
+    // A grant on the folder alone says so (#521 F2); the ancestor's default is never relabelled.
+    expect(lines.find((line) => !line.inherited)?.folderScope).toBe("resource");
+    expect(lines.find((line) => line.inherited)?.folderScope).toBeUndefined();
+    // A folder-only grant with no members line beside it is labelled too.
+    const alone = aggregateHoldings([node([own])], { webId: owner, classify }).rows[0]!.lines;
+    expect(alone.map((line) => line.folderScope)).toEqual(["resource"]);
   });
   it("keeps different purposes, expiry and conditions apart across folder scopes", () => {
     for (const field of ["purpose", "expiresAt", "conditions"]) {
@@ -228,7 +233,8 @@ describe("Home permission holdings", () => {
       }).rows.find((row) => row.id === bob)!.lines;
       expect(lines).toHaveLength(2);
       expect(lines.find((line) => line.inherited)?.folderScope).toBe("members");
-      expect(lines.find((line) => !line.inherited)?.folderScope).toBeUndefined();
+      // Unmerged, the folder's own line is labelled as well as its members twin (#521 F2).
+      expect(lines.find((line) => !line.inherited)?.folderScope).toBe("resource");
     }
   });
   it("does not compact a shared ACL line that includes unrelated resources or ancestors", () => {

@@ -236,3 +236,22 @@ it("keeps the standalone window details shortcut and close control", async () =>
   await key(main, "]");
   expect(view.host.querySelector(".chat-details")).not.toBeNull();
 });
+
+// AUTHORED-BY Claude Fable 5.2 (the test below)
+it("dismisses toasts when Chat mounts for another pod account, and keeps them for the same one", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const dismiss = vi.spyOn(toast, "dismiss").mockReturnValue("");
+  setup();
+  const first = await mount(h(ChatApp, { children: h(ChatLanding) }));
+  await first.unmount();
+  dismiss.mockClear();
+  const same = await mount(h(ChatApp, { children: h(ChatLanding) }));
+  expect(dismiss).not.toHaveBeenCalled();
+  await same.unmount();
+  setup();
+  mocks.session = { ...(mocks.session as ChatSession), webId: `${ROOT}other#me` };
+  const other = await mount(h(ChatApp, { children: h(ChatLanding) }));
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(dismiss).toHaveBeenCalledWith();
+  await other.unmount();
+});

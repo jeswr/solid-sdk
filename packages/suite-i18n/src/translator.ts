@@ -42,6 +42,19 @@ export function validateCatalog(english: Catalog, translated: unknown): string[]
   return errors;
 }
 
+/**
+ * Written as the plain member expression, the only form a bundler's define replaces (an
+ * optional chain is left alone and then reads a client `process` shim). The catch covers a
+ * runtime with no `process` global or no `env` on it.
+ */
+function isProduction(): boolean {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return false;
+  }
+}
+
 export interface I18nWarning {
   key: string;
   locale: string;
@@ -68,6 +81,7 @@ export function createI18n<const C extends Catalog>({
   const locale = negotiateLocale(requested, [], ["en", ...Object.keys(catalogs)]);
   // Catalog strings are finite, so parse each one once per translator.
   const compiled = new Map<string, CompiledMessage>();
+  const reported = new Set<string>();
   // A caller's missing or mistyped parameter is not the catalog's fault and no language fixes
   // it, so render the message with empty isolated values rather than leaking a key or placeholder.
   const formatMessage = (
@@ -85,8 +99,13 @@ export function createI18n<const C extends Catalog>({
       return message(params, target);
     } catch {
       warn?.({ key, locale: target, reason: "parameter" });
-      if (typeof process !== "undefined" && process.env?.NODE_ENV !== "production")
+      const production = isProduction();
+      // Development logs every call. Production logs each key once, so text that ships with a
+      // gap leaves a signal without flooding the console.
+      if (!production || !reported.has(key)) {
+        reported.add(key);
         console.warn(`[suite-i18n] "${key}" was formatted with a missing or invalid parameter`);
+      }
       return message(params, target, true);
     }
   };
