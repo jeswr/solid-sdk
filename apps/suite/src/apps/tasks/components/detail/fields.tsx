@@ -303,6 +303,8 @@ function AssigneeField({
   const tasks = useTasks();
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  // The assignee a notice could not reach: they still see the task in the project.
+  const [undelivered, setUndelivered] = useState<string>();
   const members = project.tracker.groupMembers;
   if (!members.some((member) => member !== tasks.webId)) return null;
   return (
@@ -322,26 +324,31 @@ function AssigneeField({
               return;
             }
             setError("");
+            const previous = view.assignee;
             void tasks
               .updateTask(stored, (task) => {
                 task.assignee = assignee;
               })
-              .then((saved) => {
-                if (saved && tasks.groupSession)
-                  void announceAssignment(tasks.groupSession, {
-                    assignee,
-                    task: saved.task.id,
-                    tracker: project.tracker.id,
-                    title: saved.task.title ?? view.title,
-                  });
+              .then(async (saved) => {
+                // Re-picking the current assignee is not a new assignment.
+                if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
+                const delivered = await announceAssignment(tasks.groupSession, {
+                  assignee,
+                  task: saved.task.id,
+                  tracker: project.tracker.id,
+                  title: saved.task.title ?? view.title,
+                });
+                setUndelivered(delivered ? undefined : assignee);
               });
           }}
         />
-        {view.assignee && view.assignee !== tasks.webId && !canAnnounce(tasks.groupSession) && (
-          <p className="su-muted">
-            {memberName(view.assignee)} will see this when they open the project
-          </p>
-        )}
+        {view.assignee &&
+          view.assignee !== tasks.webId &&
+          (!canAnnounce(tasks.groupSession) || undelivered === view.assignee) && (
+            <p className="su-muted">
+              {memberName(view.assignee)} will see this when they open the project
+            </p>
+          )}
         {error && <p role="alert">{error}</p>}
         {members.includes(tasks.webId) && (
           <Button

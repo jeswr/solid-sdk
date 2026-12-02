@@ -4,15 +4,24 @@
  * (actor = the assigner, object = the task, target = the tracker, summary "{name} assigned you
  * '{title}'") through the SDK notify API. Delivery is best effort: the assignment itself is
  * already saved, and a recipient without an inbox simply is not notified.
+ *
+ * Inbox discovery and the POST go to the assignee's site, outside the user's pod, so they use
+ * the session's credential-free `publicFetch` (as profile reads do): LDN inboxes accept
+ * public appends, and no session token reaches another origin. Sessions without one never
+ * announce.
  */
 import { assignmentAnnounce, createNotify, type Notify } from "@jeswr/pod-access/notify";
 import type { PodSession } from "@/lib/session/types";
 
-export type AnnounceSession = Pick<PodSession, "webId" | "displayName" | "fetch" | "mode">;
+export type AnnounceSession = Pick<PodSession, "webId" | "displayName" | "mode"> & {
+  readonly publicFetch?: typeof fetch;
+};
 
 /** In-browser demo pods have no reachable inboxes (`caps.notifyAgents` false). */
-export function canAnnounce(session: Pick<PodSession, "mode"> | undefined): boolean {
-  return session !== undefined && session.mode !== "demo";
+export function canAnnounce(
+  session: Pick<AnnounceSession, "mode" | "publicFetch"> | undefined,
+): boolean {
+  return session !== undefined && session.mode !== "demo" && session.publicFetch !== undefined;
 }
 
 export async function announceAssignment(
@@ -21,9 +30,11 @@ export async function announceAssignment(
   notifier: (options: { webId: string; fetch: typeof fetch }) => Notify = createNotify,
 ): Promise<boolean> {
   const { assignee } = assignment;
-  if (!assignee || assignee === session.webId || !canAnnounce(session)) return false;
+  const { publicFetch } = session;
+  if (!assignee || assignee === session.webId || !publicFetch || !canAnnounce(session))
+    return false;
   try {
-    const notify = notifier({ webId: session.webId, fetch: session.fetch });
+    const notify = notifier({ webId: session.webId, fetch: publicFetch });
     const result = await notify(assignee, {
       ...assignmentAnnounce(
         assignment.task,
