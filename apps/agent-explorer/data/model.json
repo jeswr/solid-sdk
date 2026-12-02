@@ -123,7 +123,7 @@
       "name": "Mandate",
       "short": "Allowed and within limits?",
       "question": "Does the principal’s mandate allow this action, for this purpose and party, and is it within the spending, rate and step limits?",
-      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal to approve that exact action. A changed action needs fresh approval.",
+      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal, or a designated approver the mandate names, to approve that exact action. A changed action needs fresh approval.",
       "traceIds": [
         "mandate",
         "limits-approval"

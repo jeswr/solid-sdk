@@ -156,8 +156,8 @@ hotel", and the agent does.
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. For these the outcome is step-up authorization by the principal, or the named
-  role in an organization. The record keeps the digest of what the person was shown and what
+  meaning. For these the outcome is step-up authorization by the principal, or by a
+  designated approver (CORE-OUT-7). The record keeps the digest of what the person was shown and what
   they decided.
 - **UNS-15. Unknown is not yes.** A term, a purpose or a kind of claim the agent does not
   have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.

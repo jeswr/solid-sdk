@@ -71,9 +71,9 @@ than the sender needs.
 **Out.** The core proposes an action: send this, ask for that, accept an offer. The gate
 runs mandate, recipient, disclosure, conditions of use and accountability, in that order.
 The mandate check also covers spending, rate and step limits. That part runs after the
-conditions of use check and before accountability. If the mandate says the principal
-must approve, the gate holds the action for step-up authorization and asks the principal
-to approve that exact action. The gate builds the request from the action itself. If
+conditions of use check and before accountability. If the mandate says the action needs
+approval, the gate holds it for step-up authorization and asks the principal, or a
+designated approver the mandate names, to approve that exact action. The gate builds the request from the action itself. If
 everything passes, the gate writes the decision to the record, signs the message and hands
 it to the transport.
 
@@ -130,8 +130,9 @@ use a passkey or an identity provider. This is the variant the worked example sh
 
 The principal is an organization. Three things change. The mandate is issued under the
 organization's own governance, by an officer who can bind it; competence is established by
-a register (CORE-D-3). A step-up authorization request goes to a role or a queue, and the
-record names who answered. There are usually many agents under one organization: each
+a register (CORE-D-3). A step-up authorization request goes to a designated approver the
+mandate names. When that is a role, the gate resolves who holds it from the organization's
+records at the time of approval (CORE-OUT-7), and the record names who answered. There are usually many agents under one organization: each
 has its own key and its own mandate, narrower than the organization's authority (CORE-S-3).
 
 ### 4.3 A service with no core

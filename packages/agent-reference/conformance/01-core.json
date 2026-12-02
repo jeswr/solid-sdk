@@ -832,7 +832,7 @@
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception.",
+      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception. A designated approver named as a role resolves from admitted organization role statements; one named as a person in the mandate is not yet supported (sst-ans.335).",
       "bead": "sst-ans.326"
     },
     {

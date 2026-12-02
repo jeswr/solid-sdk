@@ -21,8 +21,9 @@ trust framework layer covers the third, and a domain profile states the fourth.
 ## What a delegated authority suite must define
 
 - **AU-1. The mandate.** What is signed: which actions, for which purposes, with which
-  parties or kinds of party, within which limits, from when until when, and which actions
-  need the principal's approval first. In ODRL's words the principal is the assigner and the
+  parties or kinds of party, within which limits, from when until when, which actions
+  need approval first, and who may give it: the principal, or a designated approver named
+  as a person or as a role in an organization. In ODRL's words the principal is the assigner and the
   agent is the assignee.
 - **AU-2. Who can grant.** Whose signature makes a mandate effective, and how the receiver
   ties that signature to the principal.
