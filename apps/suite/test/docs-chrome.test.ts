@@ -728,7 +728,9 @@ it("disables File > Share for read-only documents with an accessible explanation
 
 it("keeps one provenance marker on Drive's scoped sharing list styles", () => {
   const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
-  const start = css.indexOf("/* AUTHORED-BY Codex GPT-6.1: Drive's scope-aware sharing editor lists. */");
+  const start = css.indexOf(
+    "/* AUTHORED-BY Codex GPT-6.1: Drive's scope-aware sharing editor lists. */",
+  );
   expect(start).toBeGreaterThanOrEqual(0);
   const sharingStyles = css.slice(start, css.indexOf(".drv-share-person {", start));
   expect(sharingStyles.match(/AUTHORED-BY/g)).toHaveLength(1);
