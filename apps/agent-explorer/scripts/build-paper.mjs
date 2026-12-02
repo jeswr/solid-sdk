@@ -23,15 +23,34 @@ html = html.replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/t
 html = html.replace(/<td>●<\/td>/g, '<td class="mark" aria-label="yes">●</td>');
 // Table 1 (the failure-by-property matrix) sets its property headers sideways so that eleven
 // columns fit the page width; its cells hold only OWASP risk numbers.
-html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>[\s\S]*?<\/colgroup>\s*)?(<thead>\s*<tr class="header">\s*<th>Failure<\/th>)([\s\S]*?)<\/thead>/, (_, head, rest) =>
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>\s*)?(<thead>\s*<tr class="header">\s*<th>Failure<\/th>)([\s\S]*?)<\/thead>/, (_, head, rest) =>
   `<div class="table-wrap"><table class="matrix">${head}${rest.replace(/<th>([^<]*)<\/th>/g, '<th class="rot"><span>$1</span></th>').replace('<span>Semantic interoperability</span>', '<span>Semantic<br>interoperability</span>')}</thead>`);
-// Table 2 (the measured runs) drops pandoc's equal column widths so the setup names get room,
+// Table 4 (the measured runs) drops pandoc's equal column widths so the setup names get room,
 // and groups its four time columns under one "Time (s)" header.
-html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>[\s\S]*?<\/colgroup>\s*)?<thead>\s*<tr class="header">\s*<th>Setup<\/th>\s*(<th[^>]*>Language-model calls<\/th>)\s*<th[^>]*>Total time<\/th>\s*<th[^>]*>Language model<\/th>\s*<th[^>]*>Person<\/th>\s*<th[^>]*>Network and servers<\/th>\s*(<th[^>]*>Interruptions<\/th>)\s*(<th[^>]*>Cost<\/th>)\s*<\/tr>/, (_, calls, stops, cost) => {
+html = html.replace(/<div class="table-wrap"><table>\s*(?:<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>\s*)?<thead>\s*<tr class="header">\s*<th>Setup<\/th>\s*(<th[^>]*>Language-model calls<\/th>)\s*<th[^>]*>Total time<\/th>\s*<th[^>]*>Language model<\/th>\s*<th[^>]*>Person<\/th>\s*<th[^>]*>Network and servers<\/th>\s*(<th[^>]*>Interruptions<\/th>)\s*(<th[^>]*>Cost<\/th>)\s*<\/tr>/, (_, calls, stops, cost) => {
   const span = (th) => th.replace('<th', '<th rowspan="2"');
   const sub = ['Total', 'Language model', 'Person', 'Network and servers'].map((t) => `<th class="num">${t}</th>`).join('');
   return `<div class="table-wrap"><table class="results"><thead><tr class="header"><th rowspan="2">Setup</th>${span(calls)}<th class="group" colspan="4">Time (s)</th>${span(stops)}${span(cost)}</tr><tr class="header">${sub}</tr>`;
 });
+// A colgroup never spans a table boundary, so each pattern above matches only its own table.
+// Every other table (the parts of a verifiable message, the security principles) is an
+// ordinary table: drop pandoc's equal column widths so the browser sizes columns to the text.
+html = html.replace(/<div class="table-wrap"><table>\s*<colgroup>(?:(?!<\/colgroup>)[\s\S])*<\/colgroup>/g, '<div class="table-wrap"><table class="plain">')
+  .replace(/<div class="table-wrap"><table>/g, '<div class="table-wrap"><table class="plain">');
+
+// Footnotes (pandoc's [^a] notes) are lettered, as in CACM, so they never read as reference
+// numbers, and they sit in a "Notes" section just before the references instead of at the
+// end of the page after the supplement.
+const letter = (k) => String.fromCharCode(96 + Number(k));
+html = html.replace(/(<a href="#fn(\d+)" class="footnote-ref"[^>]*>)<sup>\d+<\/sup>/g, (_, a, k) => `${a}<sup>${letter(k)}</sup>`);
+const notes = /<(section|aside) id="footnotes"[^>]*>[\s\S]*?<\/\1>\n?/.exec(html);
+if (notes) {
+  html = html.replace(notes[0], '');
+  const section = notes[0].replace(/<hr \/>\s*/, '<h2 id="notes">Notes</h2>\n').replace('<ol>', '<ol type="a">');
+  const refAt = html.indexOf('<h2 id="references">');
+  if (refAt < 0) throw new Error('paper.md has no "## References" heading');
+  html = html.slice(0, refAt) + section + html.slice(refAt);
+}
 
 // Number the references and link each in-text citation such as [21, 26] to its entry. Web
 // sources sit in an optional "## Online supplement" after the references, as paragraphs that
