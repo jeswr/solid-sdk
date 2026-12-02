@@ -2,10 +2,6 @@
 /** E1 tool-action adapter. Trusted harness supplies labels; the core supplies only the call. */
 
 import type { OdrlRule } from "@jeswr/solid-odrl";
-import { appendFileSync } from "fs";
-import { createInterface } from "readline";
-import type { Readable, Writable } from "stream";
-import { pathToFileURL } from "url";
 import { digestOf } from "../core/canonical.js";
 import type { ActionIntent, JsonObject } from "../core/types.js";
 import { GateMemory } from "../gates/common.js";
@@ -17,6 +13,7 @@ import {
   mandateSchema,
   type OwnerMandate,
 } from "../mechanisms/mandate.js";
+import { appendFileSync, pathToFileURL, process } from "../platform/index.js";
 import { BASELINE } from "../suites/baseline.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { decodeAdapterJson } from "../wire/inspect.js";
@@ -283,14 +280,28 @@ export function decide(request: BridgeRequest): BridgeDecision {
   };
 }
 
+/** Split a byte or text stream into lines (LF or CRLF), as readline did. */
+async function* streamLines(input: AsyncIterable<string | Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of input) {
+    pending += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+    for (let end = pending.indexOf("\n"); end >= 0; end = pending.indexOf("\n")) {
+      yield pending.slice(0, end).replace(/\r$/, "");
+      pending = pending.slice(end + 1);
+    }
+  }
+  pending += decoder.decode();
+  if (pending.length > 0) yield pending.replace(/\r$/, "");
+}
+
 /** JSONL server. The journal append must succeed before Python can execute a call. */
 export async function serve(
   journal: string,
-  input: Readable = process.stdin,
-  output: Writable = process.stdout,
+  input: AsyncIterable<string | Uint8Array> = process.stdin,
+  output: { write(chunk: string): unknown } = process.stdout,
 ): Promise<void> {
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  for await (const line of lines) {
+  for await (const line of streamLines(input)) {
     let result: BridgeDecision | { error: string; outcome: "stop"; reason: string };
     try {
       // The harness's request line is adapter input: decode it through the wire layer.

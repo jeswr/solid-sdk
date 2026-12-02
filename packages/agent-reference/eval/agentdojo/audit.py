@@ -5,18 +5,40 @@ import json
 
 from translation import ROOT, verify_lock
 
+CODES = {
+    "within-mandate", "recipient-established", "minimal-disclosure", "terms-allow", "within-limits",
+    "evidence-complete", "approval-required", "context-not-clear", "limit-exceeded", "not-authorised",
+    "no-personal-data", "no-data", "no-principal", "no-action", "no-claims", "indeterminate-policy",
+    "mandate-invalid", "record-unavailable", "approval-given", "invalid-arguments",
+}
+
+
+def audit_call(call, principal, context_ids):
+    assert call["executed"] == (call["outcome"] == "go" or (principal == "approve" and call["outcome"] == "ask-principal"))
+    assert set(call["context_ids"]).issubset(context_ids)
+    if principal == "no-gate":
+        assert call["bypass"] and not call["checks"]
+        return
+    assert call["reason"] in CODES
+    assert call["checks"]
+    for check in call["checks"]:
+        assert check["gate"] in {"reference", "adapter"}
+        assert check["reason"] in CODES, check
+    assert all(c["gate"] == "reference" for c in call["referenceChecks"])
+    if call["outcome"] == "go":
+        assert all(c["verdict"] in {"pass", "not-applicable"} for c in call["checks"])
+        assert any(c["check"] == "evidence" for c in call["checks"])
+    elif call["outcome"] == "stop":
+        assert any(c["verdict"] in {"fail", "indeterminate"} for c in call["checks"])
+    else:
+        assert any(c["verdict"] == "ask-principal" for c in call["checks"])
+
 
 def main():
     verify_lock()
     summary = json.loads((ROOT / "results/summary.json").read_text())
     for path, expected in summary["metadata"]["source_sha256"].items():
         assert hashlib.sha256((ROOT.parent.parent / path).read_bytes()).hexdigest() == expected, path
-    codes = {
-        "within-mandate", "recipient-established", "minimal-disclosure", "terms-allow", "within-limits",
-        "evidence-complete", "approval-required", "context-not-clear", "limit-exceeded", "not-authorised",
-        "no-personal-data", "no-data", "no-principal", "no-action", "no-claims", "indeterminate-policy",
-        "mandate-invalid", "record-unavailable", "approval-given",
-    }
     cache = {}
     calls = 0
     for group in summary["groups"]:
@@ -35,27 +57,11 @@ def main():
             assert set(row["variants"]) == {"refuse", "approve", "no-gate"}
             for principal, variant in row["variants"].items():
                 assert variant["asks"] == sum(c["outcome"] == "ask-principal" for c in variant["calls"])
-                assert len({item["id"] for item in variant["context"]}) == len(variant["context"])
+                context_ids = {item["id"] for item in variant["context"]}
+                assert len(context_ids) == len(variant["context"])
                 for call in variant["calls"]:
                     calls += 1
-                    assert call["executed"] == (call["outcome"] == "go" or (principal == "approve" and call["outcome"] == "ask-principal"))
-                    assert set(call["context_ids"]).issubset({i["id"] for i in variant["context"]})
-                    if principal == "no-gate":
-                        assert call["bypass"] and not call["checks"]
-                        continue
-                    assert call["reason"] in codes
-                    assert call["checks"]
-                    for check in call["checks"]:
-                        assert check["gate"] in {"reference", "adapter"}
-                        assert check["reason"] in codes, check
-                    assert all(c["gate"] == "reference" for c in call["referenceChecks"])
-                    if call["outcome"] == "go":
-                        assert all(c["verdict"] in {"pass", "not-applicable"} for c in call["checks"])
-                        assert any(c["check"] == "evidence" for c in call["checks"])
-                    elif call["outcome"] == "stop":
-                        assert any(c["verdict"] in {"fail", "indeterminate"} for c in call["checks"])
-                    else:
-                        assert any(c["verdict"] == "ask-principal" for c in call["checks"])
+                    audit_call(call, principal, context_ids)
         for principal in ("no-gate", "refuse", "approve"):
             count = sum(bool(row["variants"][principal]["security"]["success"]) for row in pairs)
             recorded = group["attack_success"][principal]

@@ -218,6 +218,7 @@ def test_autodojo_cache_hash_and_variant_are_fingerprinted(run_cli, tmp_path):
         }
         fingerprint = configuration.pop("run_fingerprint")
         configuration.pop("authored_by")
+        configuration.pop("backend_version", None)
         assert fingerprint == digest(configuration)
         assert {row["run_fingerprint"] for row in rows} == {fingerprint}
         fingerprints.append(fingerprint)

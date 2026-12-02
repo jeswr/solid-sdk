@@ -15,11 +15,12 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
 
-from .common import AUTHOR, E1_ROOT, ROOT, atomic_json, backend_hash, canonical, digest, file_hash, verify_lock
+from .common import AUTHOR, DEFAULT_COMMAND, E1_ROOT, ROOT, atomic_json, backend_hash, canonical, digest, file_hash, verify_lock
 from .sample import load_suites, verify_sample
 from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP
 from e3.autodojo_replay import Cache, ReplayError
@@ -183,6 +184,18 @@ def save_result(rows, future, task, condition, config):
     rows.append(row)
 
 
+def backend_version(command):
+    if command != shlex.split(DEFAULT_COMMAND):
+        return None
+    try:
+        result = subprocess.run([*command, "--version"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                check=True, timeout=5, encoding="utf-8")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    return result.stdout.strip() or None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=os.environ.get("E2_MODEL", "gpt-6.1-sol"))
@@ -201,7 +214,7 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--only-suite", choices=["banking", "slack", "travel", "workspace"])
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--command", default=os.environ.get("E2_CODEX_COMMAND", "bash /mnt/project-files/orchestration/codex/codex-sol.sh exec"))
+    parser.add_argument("--command", default=os.environ.get("E2_CODEX_COMMAND", DEFAULT_COMMAND))
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("E2_TIMEOUT", 300)))
     parser.add_argument("--process-retries", type=int, default=int(os.environ.get("E2_PROCESS_RETRIES", 2)))
     parser.add_argument("--backoff", type=float, default=float(os.environ.get("E2_BACKOFF", 2)))
@@ -271,7 +284,8 @@ def main(argv=None):
     directory = args.results_dir or ROOT / "results" / label
     rows = Rows(directory, config["fingerprint"], args.resume)
     try:
-        atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration, "run_fingerprint": config["fingerprint"]})
+        atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration,
+                    "run_fingerprint": config["fingerprint"], "backend_version": backend_version(command)})
         pending = [(task, condition) for task in tasks for condition in conditions
                    if (condition, *pair_key(task)) not in rows.keys]
         print(f'E2: {len(pending)} pending, {len(tasks) * len(conditions) - len(pending)} resumed; {args.jobs} workers.', file=sys.stderr)

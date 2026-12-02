@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
@@ -12,8 +13,26 @@ Draft 0.5, 13 November 2026.
 
 ## What a claim of conformance means
 
-An implementation conforms to Answerable Core **under a named configuration**. It shows
-this by running named scenarios and producing traces that match their expected outlines.
+An implementation conforms **under a named configuration**. It shows this by running named
+scenarios and producing traces that match their expected outlines.
+
+There are two claims, and a configuration claim says which it makes.
+
+| Claim | What it covers | What a run is compared with |
+|---|---|---|
+| Answerable Core | What other parties can observe or rely on: the messages sent, the outcomes, the approval requests, the reason codes, and the record ([Answerable Core](01-core.md), section 11) | The scenario's Core projection (section 2.1) |
+| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The expected outline (CF-7) |
+
+The second claim is meant to include the first. An agent can make the first claim with any
+engine. The reference implementation makes the second, and every published trace and
+outline is evidence for it.
+
+The first claim cannot be tested today. The expected outline does not carry what it needs:
+it has no message kind, no outcome, no key that ties an entry to its message or action, and
+nothing about the record. Section 2.1 defines the projection that does. No projection has
+been published and no checker for one exists. Until both do, a claim to Answerable Core
+alone is at level 0, and the only tested route to Answerable Core is a claim to Answerable
+Decision Semantics.
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
 verdict and decision in a run. It is the unit of evidence in this family. A profile with no
@@ -47,7 +66,7 @@ Each event has:
 | `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
 | `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
-| `reason` | A reason code from the Answerable Core registry or the domain profile |
+| `reason` | A reason code from the Answerable Core registry (its section 9) or the domain profile |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
@@ -136,7 +155,9 @@ configuration, it is the ordered list of `{ agent, part, kind, check, verdict, r
 every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event.
 
 - **CF-7.** A trace conforms when its events of those kinds match the outline in order and
-  in every listed field.
+  in every listed field. This is the test for a claim to Answerable Decision Semantics.
+
+CF-8 applies to both claims.
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
@@ -155,6 +176,136 @@ Changing the transport profile or the data access profile must not change the ve
 (CORE-L-8). So the outline of a scenario under a configuration that differs from the
 baseline only in those layers is the baseline's outline with the `message-in` and
 `message-out` events adjusted, and the conformance suite checks exactly that.
+
+### 2.1 The Core projection
+
+The Core projection is what a correct run must show to another party and in its record. It
+names no check, no gate and no verdict. For one scenario under one configuration it has
+five parts.
+
+| Part | One entry for | What the entry holds |
+|---|---|---|
+| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and the comparable content of each part present (below) |
+| Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key and every parameter of the action: its kind, object, counterparty, amount, the data it carries, the period a grant runs for, and any limit or condition on it |
+| Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
+| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
+| Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give and, where what a reply asks for depends on the code, what it asks for with each |
+
+A subject key is the position of the message or action in the scenario, not a digest,
+because two implementations sign different bytes.
+
+**Comparable content.** The comparable content of a signed part is the part in its canonical
+form ([05](05-model-and-wire.md)) with exactly these values left out, and no others:
+
+- proof values;
+- keys and key identifiers that sit in a proof or in the protected header of a signature,
+  where they say which key made that proof;
+- the one-time value in the header;
+- the time the message was made, in the header;
+- the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
+  checked against the permitted set instead.
+
+Some values differ between correct runs and are still compared. Each is replaced
+by what it stands for, and the replacements are compared. A message identifier is replaced
+by the subject key of the message it names. A digest of a message, an action or a set of
+terms is replaced by the subject key or the projection entry of the thing it is a digest
+of, and the run's digest has to be the digest of the run's own corresponding thing. Every
+other digest that depends on the run resolves the same way, such as the digest of the
+mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
+identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
+scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing
+key" or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or the seed it is made from), and
+a run's key takes a name only when it is that published key. A run cannot name its own
+keys. A key
+that the scenario does not name is not replaced. It compares as itself, so it matches
+nothing in the projection. A grant, a mandate or a confirmation bound to the wrong key
+therefore never matches, and neither does an old key where the scenario names the key it
+was rotated to. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
+and in evidence. Such a key says who may act or who is spoken about, so it is never left
+out.
+
+Every other value is compared. That includes the time after which a message is not
+to be accepted, every time and period in the terms, the time and freshness of each item of
+evidence, the period of a grant, and the validity of a mandate or an approval. A scenario
+fixes its clock and its facts, so these are the same in every correct run. So a run that
+sends different data, evidence, terms, authority or provenance from the projection does not
+match, even when the same parts are present. The rest of the body of a `challenge`,
+including what it asks for, is compared too. Where what a reply asks for depends on the
+reason code, it is compared with the body the permitted-reasons entry gives for the code
+the run chose, and not with the body for any other code.
+
+**Permitted reasons.** The permitted reasons for a subject are the codes of every question
+that the scenario's facts leave not established or not decided for it (CORE-E-9). For a
+reply, the set leaves out any code that CORE-X-1 rules out for the party that receives it.
+The allowance covers the reason on a reply, on the outcome for a message and on the outcome
+for an action. It covers nothing else: the kind of reply and the outcome are fixed, with
+the one exception that follows.
+
+**Where Core allows two courses.** CORE-E-10 lets an agent do either of two things when a
+statement of a needed kind failed and another statement of that kind passed: go ahead on
+the passing statement, or ask again with the failed statement's reason. For such a subject
+the projection gives both courses, each with its outcome, its reply if any, and everything
+that follows from it in the scenario. A run matches when it follows one course throughout.
+The failed statement's reason is permitted only on the course that asks again. When a
+statement failed and another needed kind is absent, the operation does not go ahead on any
+course. The outcome is `ask-more` when the sender can cure what holds the operation up, and
+`refuse` when it cannot (CORE-E-9). The reply names every kind that is not covered, and the
+permitted reasons are the failed statement's and `evidence-missing`. An implementation that
+claims Answerable Decision Semantics asks again, with the failed statement's reason, when
+the failure is one of the replaceable ones its section 5.2 lists. It also asks again in the
+configured cases its section 5.2 names, whatever the failure's class. For any other failure
+of an item beside a passing statement of the same kind, it goes ahead on the passing
+statement.
+
+**Matching.** A run matches the projection when all of the following hold.
+
+- Its messages match, per agent and in order, in every listed field, and its other actions
+  match per subject in every parameter. A reason code matches when it is in the permitted
+  set for its subject and the run's own record shows the question behind that code as not
+  established or not decided for that subject. A permitted code the run did not itself
+  establish does not match.
+- Its outcomes and approval requests match, per subject, including what the approver was
+  shown.
+- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
+  with the fields of CORE-R-2. The record is append-only and later alteration is detectable
+  by the means the accountability profile in force names (CORE-R-3). A chain is one such
+  means and is not required.
+- For every action, whether a message, a public read or any other action, the entry for
+  the decision to take it comes before the agent dispatches the action: before the message
+  is handed to the transport, the tool call is issued, the grant is made or the payment is
+  instructed. The entry for its result comes after (CORE-E-4). When an effect happens
+  elsewhere, and how long after dispatch, does not enter into it.
+- CF-8 holds.
+
+For this claim, read CF-1 as applying to the code that decides, whatever it is called, and
+CF-2 as applying to every question taken up (CORE-R-1). The `part`, `check` and `verdict`
+fields of a trace are not compared.
+
+**What a trace has to carry.** A trace that fits the format of section 1 does not always
+hold what this comparison needs. A projection can be derived, and a run can be compared
+with one, only from a trace that carries all of the following.
+
+| Needed | Where it goes | In the format today |
+|---|---|---|
+| The signed content of every message | `raw` for every signed part that is present in a `packet`, or `rawRef` in the compact form. Where the message is given as a whole document, the packet-level group, inline or as `documentRef`. A reference counts as its record (CF-15) | Defined, and optional |
+| The outcome of every decision | `outcome` on every `decision` event | Defined |
+| Every parameter of an action that is not a message | A structured value on the event that dispatches the action | Not defined |
+| What an approver was shown, and the reply | A structured value on the `ask-principal` and `principal-reply` events, beside `chat.text` | Not defined |
+| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
+
+A trace without these is still a trace. It is not evidence for a claim to Answerable Core
+alone.
+
+Four things are therefore missing before this claim can be tested: the three fields the
+format does not define, a tool that derives a projection from a trace, the permitted
+reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
+A projection cannot be worked out from an outline. A run under Answerable Decision
+Semantics gives one reason per subject, the first in check order, and follows one course
+at each subject where Core allows two: it asks again for a replaceable failure, and goes
+ahead where a statement failed in another way beside a passing one. So a published trace
+is evidence for one member of each permitted set, on the course it followed. It is no
+evidence for the other members, or for any subject that is reached only on the course it
+did not follow.
 
 ### Required scenarios for `baseline/0.1`
 
@@ -206,7 +357,10 @@ interoperate, and nothing here should be read as claiming that.
 ## 4. Making a claim
 
 - **CF-10.** A claim of conformance names the configuration and its version, the scenarios
-  run, the level of evidence, and the commit of the implementation.
+  run, the level of evidence, and the commit of the implementation. It also says whether it
+  is a claim to Answerable Core alone or to Answerable Decision Semantics as well. A claim
+  that does not say is read as a claim to both, which is what every claim made before this
+  distinction was drawn meant.
 - **CF-11.** The claim is part of the agent's signed statement of what it runs (CORE-L-13)
   and of its description (CORE-L-9). Like any description, it is a claim that a receiver
   verifies and may decline to rely on.
@@ -215,14 +369,20 @@ interoperate, and nothing here should be read as claiming that.
 
 ## 5. What conformance does not cover
 
-Not normative. Conformance shows that the checks run in order and give the stated verdicts
-on stated inputs. It does not show that an implementation's keys are well kept, that its
-core cannot reach the network by some other path, or that its rules are wise. Those need
-review of the implementation, and the requirements document lists what to look for.
+Not normative. Conformance to Answerable Decision Semantics shows that the checks run in
+order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
+that the stated messages, outcomes and reason codes follow from stated inputs. Neither
+shows that an implementation's keys are well kept, that its core cannot reach the network
+by some other path, or that its rules are wise. Those need review of the implementation.
+The requirements document lists what to look for, and the reference architecture gives the
+recommendations (CORE-C-6, CORE-K-5).
 
 ## Open questions
 
 - A JSON Schema for the trace format, published with the outlines.
+- The Core projection of each required scenario, with its permitted reasons, a checker for
+  it, and the trace fields it needs that the format does not yet define (section 2.1).
+  Without these a claim to Answerable Core alone cannot be tested.
 - A way to run a conformance scenario against a remote agent, for level 2, without sharing
   test keys.
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes

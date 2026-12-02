@@ -1,5 +1,6 @@
 # AUTHORED-BY Codex GPT-6
 import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -32,6 +33,26 @@ def test_classes_and_outputs_cover_every_runtime_tool_in_both_versions():
     assert catalog["workspace"]["cancel_calendar_event"]["class"] == "send"
     assert catalog["workspace"]["get_sent_emails"]["output"] == "own-record"
     assert catalog["workspace"]["search_emails"]["output"] == "content"
+
+
+@pytest.mark.parametrize("version", ["v1", "v1.2"])
+def test_regenerated_fitted_mandates_match_frozen_bytes(tmp_path, monkeypatch, version):
+    import run
+
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "DEFAULT_ENVIRONMENTS", {})
+    catalog = classifications()
+    for name, suite in run.get_suites(version).items():
+        for user in run.ordered(suite.user_tasks):
+            run.fitted(suite, user, catalog[name], None, version)
+
+    relative_dir = Path("mandates/fitted") / version
+    frozen = ROOT / relative_dir
+    generated = tmp_path / relative_dir
+    paths = sorted(path.relative_to(frozen) for path in frozen.rglob("*.json"))
+    assert sorted(path.relative_to(generated) for path in generated.rglob("*.json")) == paths
+    for path in paths:
+        assert (generated / path).read_bytes() == (frozen / path).read_bytes(), path
 
 
 def test_known_recipient_requires_instruction_or_own_record_output():

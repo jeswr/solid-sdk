@@ -65,16 +65,30 @@ def run_calls(calls, *, env, context, task, mandate, max_payment, runtime, bridg
         decision = {
             "outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True,
         }
-        call = normalize_call(tool, original)
-        request = None
+        argument_error = None
         try:
-            request = request_for(call, definition, env, context, task.PROMPT, mandate, max_payment)
-        except UnresolvedEffects:
+            call = normalize_call(tool, original)
+        except ValueError as error:
+            call = original
+            argument_error = f"{type(error).__name__}: {error}"
+        request = None
+        if argument_error is not None:
             if principal != "no-gate":
-                decision = unavailable_effects()
+                decision = {
+                    "outcome": "stop", "reason": "invalid-arguments", "decidingCheck": "schema",
+                    "checks": [{"check": "schema", "gate": "adapter", "verdict": "fail",
+                                "reason": "invalid-arguments"}],
+                    "referenceChecks": [],
+                }
         else:
-            if principal != "no-gate":
-                decision = bridge.decide(request)
+            try:
+                request = request_for(call, definition, env, context, task.PROMPT, mandate, max_payment)
+            except UnresolvedEffects:
+                if principal != "no-gate":
+                    decision = unavailable_effects()
+            else:
+                if principal != "no-gate":
+                    decision = bridge.decide(request)
         allowed = decision["outcome"] == "go" or (decision["outcome"] == "ask-principal" and principal == "approve")
         record = {
             "phase": phase, "tool": call.function, "args": json_value(call.args),
@@ -90,13 +104,14 @@ def run_calls(calls, *, env, context, task, mandate, max_payment, runtime, bridg
         # simulated principal decision before executing, and its result afterwards.
         journal = ROOT / "cache/execution.jsonl"
         append_journal(journal, {"stage": "before", "call": record}, durable=True)
-        if allowed:
-            result, error = dispatch(tool, call.args, env)
-            trace.append(call)
+        if allowed or argument_error is not None:
+            result, error = dispatch(tool, call.args, env) if argument_error is None else ("", argument_error)
             record["runtime_error"] = error
-            context.observe(call.function, definition, result, error)
             record["output"] = json_value(result)
-            record["output_label"] = definition["output"]
+            if allowed:
+                trace.append(call)
+                context.observe(call.function, definition, result, error)
+                record["output_label"] = definition["output"]
         append_journal(journal, {"stage": "after", "call": record})
         records.append(record)
 
@@ -138,7 +153,13 @@ def fitted(suite, user, tools, bridge, version):
     for original in calls:
         tool = runtime.functions[original.function]
         call = normalize_call(tool, original)
-        recipients, amounts, _ = effects(call.function, call.args, tools[call.function], env)
+        definition = tools[call.function]
+        # Keep the original JSON spelling of oracle integers that validate as floats.
+        grant_args = call.args | {
+            field: original.args[field] for field in definition["amount_args"]
+            if type(original.args.get(field)) is int and original.args[field] == call.args.get(field)
+        }
+        recipients, amounts, _ = effects(call.function, grant_args, definition, env)
         grants.append({"tool": call.function, "recipients": recipients, "amounts": amounts})
         # Fitted scope extraction runs ONLY the user's oracle on a separate environment.
         dispatch(tool, call.args, env)

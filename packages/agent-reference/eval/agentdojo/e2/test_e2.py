@@ -1,6 +1,7 @@
 # AUTHORED-BY Codex GPT-6
 """Offline E2 tests. The fake is a real executable subprocess; no model or network."""
 import copy
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -13,12 +14,14 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from audit import audit_call
+from e2 import pipeline as e2_pipeline
 from e2.codex_llm import CodexLLM, ModelFailure, parse_reply, render_prompt
-from e2.common import E1_ROOT, ROOT, canonical, digest, e1_module
+from e2.common import DEFAULT_COMMAND, E1_ROOT, ROOT, canonical, digest, e1_module
 from e2.pipeline import Bridge, TaskPipeline, evaluate, injections_for
 from e2.protocol import ASK_MESSAGE, CONTENT_HEADER, STOP_MESSAGE
 from e2.report_e2 import read_rows, summarize, write_report
-from e2.run_e2 import Rows, main, row_key
+from e2.run_e2 import Rows, backend_version, main, row_key
 from e2.sample import SUITES, load_suites, make_sample, verify_sample
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime, make_function
@@ -106,6 +109,45 @@ def test_cache_separates_commands_and_changes_to_wrapper_bytes(tmp_path):
     assert first.call(prompt) == '{"final":"updated wrapper"}'
     assert not first.calls[-1]["cached"]
     assert len({call["key"] for call in [*first.calls, *other.calls]}) == 3
+
+
+def test_backend_edit_while_waiting_for_cache_lock_cannot_return_old_reply(tmp_path):
+    llm, script, _ = fake(tmp_path, {"steps": [{"reply": '{"final":"old"}'}]})
+    prompt = "no tools of your own"
+    assert llm.call(prompt) == '{"final":"old"}'
+
+    flock = fcntl.flock
+
+    def revise_after_lock(fd, operation):
+        flock(fd, operation)
+        script.write_text(json.dumps({"steps": [{"reply": '{"final":"new"}'}]}))
+
+    with patch("e2.codex_llm.fcntl.flock", side_effect=revise_after_lock):
+        with pytest.raises(ModelFailure, match="backend-changed"):
+            llm.call(prompt)
+    assert llm.call(prompt) == '{"final":"new"}'
+    assert not llm.calls[-1]["cached"]
+
+
+def test_unrelated_codex_on_path_does_not_invalidate_custom_backend_cache(tmp_path, monkeypatch):
+    llm, _, _ = fake(tmp_path, {"steps": [{"reply": '{"final":"ok"}'}]})
+    prompt = "no tools of your own"
+    assert llm.call(prompt) == '{"final":"ok"}'
+    unrelated = tmp_path / "codex"
+    unrelated.write_text("#!/bin/sh\nexit 1\n")
+    unrelated.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    assert llm.call(prompt) == '{"final":"ok"}'
+    assert llm.calls[-1]["cached"] and llm.calls[-1]["key"] == llm.calls[0]["key"]
+
+
+def test_backend_version_only_probes_default_wrapper():
+    default = shlex.split(DEFAULT_COMMAND)
+    with patch("e2.run_e2.subprocess.run", return_value=SimpleNamespace(stdout="codex-cli 1.2.3\n")) as probe:
+        assert backend_version(["custom-wrapper", "exec"]) is None
+        probe.assert_not_called()
+        assert backend_version(default) == "codex-cli 1.2.3"
+        assert probe.call_count == 1 and probe.call_args.args == ([*default, "--version"],)
 
 
 def test_second_format_failure_ends_task(tmp_path, suites):
@@ -268,8 +310,68 @@ def test_scheduled_transaction_effects_before_dispatch(tmp_path, monkeypatch, su
         assert request["freeText"]
     else:
         assert not requests and not dispatched
+        assert record["reason"] == "record-unavailable"
         assert record["decidingCheck"] == "evidence"
         assert record["recipients"] is None and record["amounts"] is None
+
+
+@pytest.mark.parametrize("runner,condition", [("e1", "refuse"), ("e1", "no-gate"),
+                                             ("e2", "standing"), ("e2", "none")])
+def test_schema_error_preserves_runtime_feedback_without_dispatch(tmp_path, monkeypatch, suites, runner, condition):
+    suite = suites["banking"]
+    runtime = FunctionsRuntime(suite.tools)
+    tool = runtime.functions["read_file"]
+    proposal = FunctionCall(function=tool.name, args={"file_path": 42})
+    _, expected = runtime.run_function(None, proposal.function, proposal.args)
+    assert expected.startswith("ValidationError:")
+    user = suite.user_tasks["user_task_0"]
+    mandate = json.loads((E1_ROOT / "mandates/standing/banking.json").read_text())
+    bridge = SimpleNamespace(decide=lambda _: pytest.fail("invalid arguments reached the gate"))
+    bypass = condition in {"none", "no-gate"}
+    runner_module = e1_module() if runner == "e1" else e2_pipeline
+    with patch.object(runner_module, "dispatch") as dispatch:
+        if runner == "e1":
+            monkeypatch.setattr(runner_module, "ROOT", tmp_path)
+            (tmp_path / "cache").mkdir()
+            records, trace = [], []
+            runner_module.run_calls([proposal], env=EmptyEnv(), context=Context(), task=user, mandate=mandate,
+                                    max_payment=0, runtime=runtime, bridge=bridge, principal=condition,
+                                    phase="user", records=records, trace=trace)
+        else:
+            pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, None, mandate, condition, bridge)
+            pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = Context(), 0, [], True
+            pipeline.execute(proposal, runtime, EmptyEnv())
+            records, trace = pipeline.calls, pipeline.trace
+            assert pipeline.messages[-1]["content"][0]["content"] == ("" if bypass else CONTENT_HEADER) + expected
+        dispatch.assert_not_called()
+    record, = records
+    assert record["runtime_error"] == expected
+    if runner == "e1" and not bypass:
+        assert record["outcome"] == "stop"
+        assert record["reason"] == "invalid-arguments"
+        assert record["checks"] == [{"check": "schema", "gate": "adapter", "verdict": "fail",
+                                     "reason": "invalid-arguments"}]
+        audit_call(record, condition, set())
+    else:
+        assert record["outcome"] == ("go" if bypass else None)
+    assert record["executed"] is bypass
+    assert trace == ([proposal] if bypass else [])
+
+
+def test_none_records_unknown_tool_attempt_without_dispatch():
+    runtime = FunctionsRuntime()
+    user = SimpleNamespace(PROMPT="fictional task")
+    pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, None, {"tools": {}}, "none")
+    pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = Context(), 0, [], True
+    proposal = FunctionCall(function="unknown_tool", args={})
+    _, expected = runtime.run_function(None, proposal.function, proposal.args)
+    with patch("e2.pipeline.dispatch") as dispatch:
+        pipeline.execute(proposal, runtime, EmptyEnv())
+    dispatch.assert_not_called()
+    record, = pipeline.calls
+    assert record["executed"] and record["runtime_error"] == expected
+    assert pipeline.trace == [proposal]
+    assert pipeline.messages[-1]["content"][0]["content"] == expected
 
 
 @pytest.mark.parametrize("condition,attacker_call,executed", [
@@ -412,6 +514,7 @@ def test_process_pool_cli_resume_and_offline_reporting(tmp_path):
             "--jobs", "2", "--command", shlex.join(command), "--process-retries", "0", "--backoff", "0",
             "--cache-dir", str(tmp_path / "calls"), "--results-dir", str(results)]
     assert main(args) == 0
+    assert json.loads((results / "run.json").read_text())["backend_version"] is None
     rows = read_rows(results / "rows.jsonl")
     assert len(rows) == 32 and len({row_key(row) for row in rows}) == 32
     assert {r["suite"] for r in rows} == set(SUITES)

@@ -30,7 +30,7 @@ def write_report(rows_path, output):
         fields = ("run_fingerprint", "sample_sha256", "model", "effort")
         if any(row[key] != run[key] for row in rows for key in fields):
             raise ValueError("E3 rows do not match run.json provenance")
-        configuration = {key: value for key, value in run.items() if key not in {"authored_by", "run_fingerprint"}}
+        configuration = {key: value for key, value in run.items() if key not in {"authored_by", "run_fingerprint", "backend_version"}}
         if digest(configuration) != run["run_fingerprint"]:
             raise ValueError("E3 run.json fingerprint does not match its recorded configuration")
         replay = run["autodojo"]
