@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
@@ -94,6 +95,7 @@ import {
   evaluateIntent,
   evaluateMandatePolicy,
   isPayeeScopedRule,
+  type MandateRule,
   type MatchedMandatePermission,
   NO_MANDATE_GRANT,
   type OwnerMandate,
@@ -1579,28 +1581,29 @@ export class OutboundGate {
     });
   }
 
-  paymentApprovalAllowed(
+  /** The with-approval policy exception used when a payment exceeds its cap. */
+  paymentApprovalException(
     scope: Pick<ActionIntent, "action" | "target" | "purpose" | "recipient">,
     verifiedPayee?: Iri,
     at = this.deps.now(),
-  ): boolean {
+  ): Pick<MandateRule, "approvals"> | undefined {
     const mandate = this.deps.mandate();
-    return (
-      !!mandate &&
-      evaluateMandatePolicy(
-        this.deps.policyEngine ?? solidOdrlEngine,
-        mandate.withApproval,
-        {
-          agent: this.deps.identity.actor,
-          action: scope.action,
-          target: scope.target,
-          purpose: scope.purpose,
-          recipient: scope.recipient,
-          at,
-        },
-        verifiedPayee,
-      ).effect === "permit"
+    if (!mandate) return undefined;
+    const verdict = evaluateMandatePolicy(
+      this.deps.policyEngine ?? solidOdrlEngine,
+      mandate.withApproval,
+      {
+        agent: this.deps.identity.actor,
+        action: scope.action,
+        target: scope.target,
+        purpose: scope.purpose,
+        recipient: scope.recipient,
+        at,
+      },
+      verifiedPayee,
     );
+    if (verdict.effect !== "permit") return undefined;
+    return { approvals: (verdict.matchedPermission as MandateRule | undefined)?.approvals };
   }
 
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
@@ -1676,7 +1679,8 @@ export class OutboundGate {
       if (held?.agreement) facts.attachAgreement(held.agreement);
       verifiedPayee = this.heldPaymentPayee(facts, intent, held);
       const payeeScoped = isPayeeScopedRule(matched?.rule);
-      const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(scope, verifiedPayee);
+      const canAsk =
+        !matched?.withApproval && !!this.paymentApprovalException(scope, verifiedPayee);
       const requiresLimitApproval = paymentExceeded && canAsk && payeeScoped;
       paymentApproved =
         (this.deps.personApproved?.(intent) === true || decision.basis === "owner-approval") &&
@@ -2446,7 +2450,7 @@ export class OutboundGate {
       decision = { ...decision, outcome: "permit", reason: "approval-given" };
 
     if (paymentExceeded) {
-      const mayAsk = this.paymentApprovalAllowed(scope, verifiedPayee);
+      const mayAsk = this.paymentApprovalException(scope, verifiedPayee);
       if (!mayAsk) {
         this.verdict(
           verdicts,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
@@ -8,6 +9,7 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import {
@@ -105,23 +107,42 @@ it("releases the payment reservation if a block lands during the final effect fl
 });
 
 it.each([
-  false,
-  true,
-])("applies a lower autonomous cap after the final flush (owner approval: %s)", async (approved) => {
+  { signature: "none", namedException: false, completes: false },
+  { signature: "owner", namedException: false, completes: true },
+  { signature: "owner", namedException: true, completes: false },
+  { signature: "designated", namedException: true, completes: true },
+])("applies a lower autonomous cap after the final flush ($signature signature, named exception: $namedException)", async ({
+  signature,
+  namedException,
+  completes,
+}) => {
   const highFrom = "2026-11-13T09:00:01.000Z";
   const lowFrom = "2026-11-13T09:00:02.000Z";
   let duringFinalFlush = () => {};
-  const f = await paymentFixture("pay", true, {
-    recordMirror: {
-      async flush() {
-        duringFinalFlush();
-        return true;
+  const f = await paymentFixture(
+    "pay",
+    true,
+    {
+      recordMirror: {
+        async flush() {
+          duringFinalFlush();
+          return true;
+        },
       },
     },
-  });
+    false,
+    namedException ? ["urn:payee", "urn:other-payee"] : [],
+  );
   const original = decodeMandate(f.payer.mandateJws);
   const rules = original.autonomous.permissions ?? [];
   const base = required(rules.find((rule) => rule.target === op));
+  const exception = required(original.withApproval.permissions?.[0]);
+  const reviewer = namedException ? f.cast.get("other-payee") : undefined;
+  const approvals = reviewer && {
+    count: 1,
+    people: [reviewer.identity.party],
+    distinctFromRequester: false,
+  };
   const cap = (perAction: number) =>
     ({ perAction, perPeriod: 200, period: "calendar-month", currency: "GBP" }) as const;
   const time = (operator: "lt" | "gteq", rightOperand: string) =>
@@ -142,27 +163,64 @@ it.each([
           permissions: [
             ...rules.filter((rule) => rule.target !== op),
             cappedRule("urn:rule:early-cap", 25, [time("lt", highFrom)]),
-            cappedRule("urn:rule:high-cap", 100, [time("gteq", highFrom), time("lt", lowFrom)]),
+            {
+              ...cappedRule("urn:rule:high-cap", 100, [
+                time("gteq", highFrom),
+                time("lt", lowFrom),
+              ]),
+              ...(signature === "designated" ? { approvals } : {}),
+            },
             cappedRule("urn:rule:late-cap", 25, [time("gteq", lowFrom)]),
           ],
         },
+        withApproval: namedException
+          ? {
+              ...original.withApproval,
+              permissions: [
+                { ...exception, constraints: [time("lt", lowFrom)] },
+                {
+                  ...exception,
+                  id: "urn:rule:reviewer-exception",
+                  constraints: [time("gteq", lowFrom)],
+                  approvals,
+                },
+              ],
+            }
+          : original.withApproval,
       }),
     ),
   ).toMatchObject({ ok: true });
 
-  let approval: string | undefined;
-  if (approved) {
+  if (signature === "designated") f.advance(highFrom);
+  let submitApproval: (() => Promise<unknown>) | undefined;
+  if (signature !== "none") {
     const held = await f.pay(f.rt, "cap-drop", 50);
     const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
     expect(held.pendingApproval).toBe(actionDigest);
-    approval = await f.cast.approval(
-      "payer",
-      actionDigest,
-      conversation,
-      "approve",
-      "",
-      required(f.rt.paymentApprovalBinding(actionDigest)),
-    );
+    if (signature === "owner") {
+      const approval = await f.cast.approval(
+        "payer",
+        actionDigest,
+        conversation,
+        "approve",
+        "",
+        required(f.rt.paymentApprovalBinding(actionDigest)),
+      );
+      submitApproval = () => f.rt.submitApproval(approval);
+    } else {
+      const { actorKey, identity } = required(reviewer);
+      const approval = await signStatement(actorKey, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: "urn:approval:cap-drop",
+        signer: identity.party,
+        actor: f.payer.identity.actor,
+        actionDigest,
+        conversation,
+        issuedAt: highFrom,
+        validUntil: "2026-11-13T10:00:00.000Z",
+      });
+      submitApproval = () => f.rt.submitOrganisationApproval(approval);
+    }
   }
   f.advance(highFrom);
   let crossed = false;
@@ -172,19 +230,19 @@ it.each([
       crossed = true;
     }
   };
-  if (approval) await f.rt.submitApproval(approval);
+  if (submitApproval) await submitApproval();
   else await f.pay(f.rt, "cap-drop", 50);
   expect(crossed).toBe(true);
-  expect(f.effects()).toBe(approved ? 1 : 0);
+  expect(f.effects()).toBe(completes ? 1 : 0);
   expect(f.rt.effectStates()).toMatchObject([
-    approved ? { conclusion: "completed" } : { conclusion: "not-executed" },
+    completes ? { conclusion: "completed" } : { conclusion: "not-executed" },
   ]);
-  if (!approved)
+  if (!completes)
     expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
       expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
     );
   expect(f.store.load().paymentTotals).toEqual(
-    approved ? { "urn:rule:late-cap|GBP|2026-11": 5000 } : {},
+    completes ? { "urn:rule:late-cap|GBP|2026-11": 5000 } : {},
   );
 });
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
@@ -2975,7 +2976,7 @@ export class AgentRuntime {
     return this.trust.data.keys.filter(
       (key) =>
         key.role === "actor" &&
-        (key.party ?? key.subject) === party &&
+        key.party === party &&
         !!key.endpoints?.length &&
         !!resolve(key.kid) &&
         !this.approvalSenderBlocked(party, key, at),
@@ -10638,12 +10639,17 @@ export class AgentRuntime {
             matched = match;
           },
         );
-    const rule = matched?.rule.approvals;
+    const limit = decision && this.outbound.actionLimits(intent, matched, at, plan.key);
+    const exception = limit?.paymentExceeded
+      ? this.outbound.paymentApprovalException(intent, this.outbound.paymentPayee(intent, at), at)
+      : undefined;
+    const rule = exception ? exception.approvals : matched?.rule.approvals;
     const held = this.state.organisationApprovals[digest] ?? [];
     const designated = rule && this.designatedApprovals(intent, rule, at);
-    const limit = decision && this.outbound.actionLimits(intent, matched, at, plan.key);
     const needsOwner =
-      ownerApprovalRequired || decision?.basis === "owner-approval" || !!limit?.text;
+      ownerApprovalRequired ||
+      decision?.basis === "owner-approval" ||
+      (!!limit?.text && !exception?.approvals);
     const validOwner =
       owner && (intent.action !== "pay" || this.outbound.paymentOwnerApprovalMatches(intent, at));
     let reason: string | undefined;
@@ -10652,11 +10658,7 @@ export class AgentRuntime {
     else if (decision && decision.outcome !== "permit" && decision.outcome !== "approval-required")
       reason =
         decision.approval && answer?.decision === "deny" ? "approval-denied" : "not-authorised";
-    else if (
-      limit?.paymentExceeded &&
-      !this.outbound.paymentApprovalAllowed(intent, this.outbound.paymentPayee(intent, at), at)
-    )
-      reason = "limit-exceeded";
+    else if (limit?.paymentExceeded && !exception) reason = "limit-exceeded";
     else if (
       (decision?.outcome === "approval-required" && designated?.state !== "pass") ||
       (designated && designated.state !== "pass") ||
@@ -11869,7 +11871,7 @@ export class AgentRuntime {
         const key = await this.inbound
           .approvalActorKey(configuration, pin.kid)
           .catch(() => undefined);
-        return key?.subject === actor && (key.party ?? key.subject) === party
+        return key?.subject === actor && key.party === party
           ? { ...key, endpoints: pin.endpoints }
           : undefined;
       }),

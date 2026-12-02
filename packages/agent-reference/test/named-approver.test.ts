@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
@@ -56,6 +57,7 @@ import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 const at = "2026-11-13T09:00:00.000Z";
 const end = "2026-11-13T10:00:00.000Z";
 const person = "https://reviewer.example/profile#me";
+const reviewerActor = "urn:reviewer:agent";
 const org = "urn:publisher";
 const roleHolder = "urn:role-holder";
 const directory = "urn:directory";
@@ -72,6 +74,7 @@ const permission = {
 
 async function fixture({
   peopleRule = namedRule,
+  actorOnly = false,
   rules,
   autonomousRules = [],
   routeUntil,
@@ -91,6 +94,7 @@ async function fixture({
   invoke = false,
 }: {
   peopleRule?: MandateRule["approvals"];
+  actorOnly?: boolean;
   rules?: MandateRule[];
   autonomousRules?: MandateRule[];
   routeUntil?: string;
@@ -124,7 +128,7 @@ async function fixture({
     {
       name: "reviewer",
       party: person,
-      actor: webId ? "https://reviewer.example/agent#id" : "urn:reviewer:agent",
+      actor: webId ? "https://reviewer.example/agent#id" : reviewerActor,
       ...(endpoint ? { email: "agent@reviewer.example" } : {}),
     },
     mandateOf("reviewer", [], []),
@@ -161,9 +165,14 @@ async function fixture({
       .filter(
         ({ subject, role }) => roleSigner !== person || subject !== person || role !== "party",
       )
-      .map((key) =>
-        routeUntil && key.kid === reviewer.actorKey.kid ? { ...key, validUntil: routeUntil } : key,
-      ),
+      .map((key) => {
+        if (key.kid !== reviewer.actorKey.kid) return key;
+        return {
+          ...key,
+          ...(routeUntil ? { validUntil: routeUntil } : {}),
+          ...(actorOnly ? { party: undefined } : {}),
+        };
+      }),
     ...(block === "key" ? { blockedKeys: [{ kid: reviewer.actorKey.kid, from: at }] } : {}),
   });
   const resolver = new TrustResolver({
@@ -1106,6 +1115,24 @@ it("leaves an unroutable request held and records the party and reason", async (
     expect.objectContaining({
       type: "approval-requested",
       detail: `No current actor route to named approver: ${person}.`,
+    }),
+  );
+  expect(f.released()).toBe(0);
+});
+
+it("holds a named approval for an actor with no party binding and queues no request", async () => {
+  const f = await fixture({
+    actorOnly: true,
+    peopleRule: { ...namedRule, people: [reviewerActor] },
+  });
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.store.load().outbox).toEqual({});
+  expect(f.runtime.transmissions()).toEqual([]);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-requested",
+      detail: `No current actor route to named approver: ${reviewerActor}.`,
     }),
   );
   expect(f.released()).toBe(0);
