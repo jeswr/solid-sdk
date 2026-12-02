@@ -42,7 +42,10 @@ interaction, such as an index or a register.
 
 **Mandate.** A signed statement by a principal of what an agent may do for them: which
 actions, for which purposes, with which parties, within which limits, until when, and which
-actions need the principal's approval first.
+actions need approval first, and who may give it.
+
+**Designated approver.** A person, or a role in an organization, that the mandate names to
+approve actions.
 
 **Claim.** A statement about a subject, such as "Sam's balance on 11 November was 31,400".
 
@@ -209,14 +212,14 @@ Each check gives one verdict.
 | `pass` | The check's question is answered yes, with support |
 | `fail` | The question is answered no |
 | `ask-more` | Inbound only. The question could be answered yes if the sender supplied something more |
-| `ask-principal` | Outbound only. The action is allowed only with the principal's step-up authorization |
+| `ask-principal` | Outbound only. The action is allowed only with step-up authorization by the principal or a designated approver |
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
 A run of inbound checks ends in one of three outcomes: **admit**, **ask for more**, or
 **refuse**. A run of outbound checks ends in one of three outcomes: **go**, **step-up
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
-the principal to approve that exact action.
+the principal, or a designated approver, to approve that exact action.
 
 - **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. The outbound
   mandate check runs in two parts, as section 5.3 states: its limits part runs after the
@@ -227,7 +230,7 @@ the principal to approve that exact action.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
   Outbound, it leads to stop, or to step-up authorization when the mandate allows the
-  principal to decide such cases.
+  principal, or a designated approver, to decide such cases.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 and
@@ -387,15 +390,19 @@ CORE-OUT-7. A prohibition still stops the action.
   number of steps in one task. Loops of asking for more MUST be bounded. If the mandate
   allows a task-budget exception for a payment, the signed approval MUST cover the task and
   the current step limit, action limit and action-window duration.
-- **CORE-OUT-7.** When an action needs step-up authorization, the request shown to the
-  principal MUST be produced by the checking code from the action and the rule that requires
-  approval. It MUST NOT be text written by the core. The approval MUST be bound to the exact
-  action by digest, MUST expire, and MUST be usable once. A payment approval request that
-  includes a task-budget exception MUST state that the exception covers this exact payment
-  once in any action window until the approval expires.
+- **CORE-OUT-7.** Step-up authorization is approval, by the principal or by a designated
+  approver, of an action that the mandate does not permit outright. The approval MUST come
+  from the approver the mandate authorizes for that action. This can be the principal, a
+  person the mandate names, or the holder of a role it names. For a role, the gate MUST
+  verify who holds it at approval time through the trust framework, using the organization's
+  records. The checking code MUST build the request shown to the approver from the action and
+  the rule that requires approval. It MUST NOT be text written by the core. The approval MUST
+  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment
+  approval request that includes a task-budget exception MUST state that the exception
+  covers this exact payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
-  presented. The agent then asks the principal to approve in that form, as an ordinary
-  request for approval.
+  presented. The agent then asks the approver the mandate authorizes for the action to
+  approve it in that form (CORE-OUT-7).
 - **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.

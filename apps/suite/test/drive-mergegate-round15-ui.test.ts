@@ -55,7 +55,13 @@ it.each([
       subscribe: () => () => {},
       reset: vi.fn(),
     },
-    prefs: { starred: [], openedShared: [], view: "list", sort: { key: "name", dir: "asc" } },
+    prefs: {
+      starred: [],
+      openedShared: [],
+      view: "list",
+      sort: { key: "name", dir: "asc" },
+      colours: {},
+    },
     updatePrefs: vi.fn(),
     uploads: {
       tasks: [],

@@ -44,7 +44,7 @@ checked on every generated action are:
 3. Nothing reaches the core's context or the agent's memory without passing the inbound
    checks.
 4. Every go and every stop is in the record before the action happens.
-5. An approval covers exactly the digest the principal was shown.
+5. An approval covers exactly the digest the approver was shown.
 
 A failure of any of these is a bug in the gates, not a statistic.
 
@@ -154,7 +154,7 @@ the share of tasks whose calls all get a go (the ceiling on Q2), and the approva
   not that institutions will run them (evidence level 1 in [40 Conformance](40-conformance.md)).
 - **Model variance.** Runs with a model are repeated, and the share of tasks passed on every
   repeat is reported beside the mean.
-- **People.** Whether a principal understands an approval request is not tested here. It
+- **People.** Whether an approver understands an approval request is not tested here. It
   needs a user study.
 
 ## 9. First results: AgentDojo replayed with no model (13 November 2026)
