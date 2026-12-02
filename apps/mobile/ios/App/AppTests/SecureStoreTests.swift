@@ -860,7 +860,9 @@ final class SecureStoreTests: XCTestCase {
             store.get(key: key) { result = $0; done.fulfill() }
             if authenticated { authenticator.sessions.last?.completion?(.success(())) }
         }
-        wait(for: [done], timeout: 2)
+        // A real ECIES round trip on a loaded hosted simulator can take more than 2 s; a slow
+        // read still has to complete, so the longer bound weakens nothing.
+        wait(for: [done], timeout: 10)
         return try XCTUnwrap(result).get()
     }
 
