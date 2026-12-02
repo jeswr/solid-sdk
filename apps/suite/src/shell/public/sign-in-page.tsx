@@ -35,6 +35,7 @@ import {
 } from "@/shell/registration/use-registration";
 import { useAccounts } from "@/shell/session/accounts-provider";
 import { SignInError, type SignInHint } from "@/shell/session/types";
+import { landingFor } from "@/shell/settings/start-page";
 
 export default function Page() {
   return (
@@ -61,15 +62,19 @@ function SignIn() {
   const next = params.get("next");
   const adding = params.get("add") === "1" && active;
   const redirecting = useRef(false);
-  const finishSignIn = useCallback(() => {
-    if (redirecting.current) return;
-    redirecting.current = true;
-    router.replace(safeNext(next));
-  }, [next, router]);
+  // Without an explicit `next`, land on the signed-in account's chosen start page (02 §9).
+  const finishSignIn = useCallback(
+    (accountId: string | undefined) => {
+      if (redirecting.current) return;
+      redirecting.current = true;
+      router.replace(landingFor(accountId, next));
+    },
+    [next, router],
+  );
   useEffect(() => {
     // A reload (including dev Fast Refresh) can restore a committed popup grant after
     // the submit handler has gone away. Session readiness owns the transition.
-    if (status === "ready" && active && !adding) finishSignIn();
+    if (status === "ready" && active && !adding) finishSignIn(active.id);
   }, [status, active, adding, finishSignIn]);
   useEffect(() => {
     // Keep the callback transition responsive while the provider owns the popup.
@@ -126,10 +131,10 @@ function SignIn() {
     setPending(state);
     setError(null);
     try {
-      await signIn(hint, { signal: controller.signal });
+      const account = await signIn(hint, { signal: controller.signal });
       const issuer = rememberedIssuer(hint);
       if (issuer) remember(issuer);
-      finishSignIn();
+      finishSignIn(account.id);
     } catch (cause) {
       setError(cause instanceof SignInError ? `signin.errors.${cause.code}` : "signin.failed");
     } finally {
@@ -185,8 +190,10 @@ function SignIn() {
                   variant="outline"
                   onClick={async () => {
                     try {
-                      await signInWith("extension", { webId: extension.webId ?? "" });
-                      finishSignIn();
+                      const account = await signInWith("extension", {
+                        webId: extension.webId ?? "",
+                      });
+                      finishSignIn(account.id);
                     } catch {
                       setError("signin.extensionFailed");
                     }
