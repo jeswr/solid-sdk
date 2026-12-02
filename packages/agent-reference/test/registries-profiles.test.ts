@@ -851,12 +851,16 @@ describe("profiles and configurations in RDF", () => {
 
   /** Everything typed as `type` or as any class below it by rdfs:subClassOf, as SHACL does. */
   function instancesOf(data: ReturnType<typeof parseRdfSync>, type: string) {
-    const classes = new Set([type]);
-    for (const known of classes)
-      for (const sub of data.getSubjects(`${RDFS}subClassOf`, known, null)) classes.add(sub.value);
-    const found = new Map<string, ReturnType<typeof data.getSubjects>[number]>();
-    for (const known of classes)
-      for (const node of data.getSubjects(`${RDF}type`, known, null)) found.set(node.value, node);
+    type Node = ReturnType<typeof data.getSubjects>[number];
+    // Keyed by term type as well as value, so a blank-node class keeps its identity.
+    const key = (node: Node) => `${node.termType} ${node.value}`;
+    const classes = new Map<string, Node | string>([[`NamedNode ${type}`, type]]);
+    for (const known of classes.values())
+      for (const sub of data.getSubjects(`${RDFS}subClassOf`, known, null))
+        if (!classes.has(key(sub))) classes.set(key(sub), sub);
+    const found = new Map<string, Node>();
+    for (const known of classes.values())
+      for (const node of data.getSubjects(`${RDF}type`, known, null)) found.set(key(node), node);
     return [...found.values()];
   }
 
@@ -910,7 +914,7 @@ describe("profiles and configurations in RDF", () => {
       const allowed = data.getObjects(parameter, `${ANS}allowedValue`, null);
       if (values.length === 0) problems.push(`${config} leaves ${parameter} open`);
       else if (values.length > 1) problems.push(`${config} fixes ${parameter} twice`);
-      else if (!allowed.some((term) => term.equals(values[0] ?? null)))
+      else if (!allowed.some((term) => values[0] && term.equals(values[0])))
         problems.push(`${config} fixes ${parameter} to a value it does not allow`);
     }
     return problems;
@@ -1017,6 +1021,14 @@ describe("profiles and configurations in RDF", () => {
     expect(subclassed).not.toContain(`<${Test}> a awp:Configuration`);
     expect(await conforms(subclassed)).toBe(true);
     expect(identifierProblems(subclassed)).toEqual([`${Test} leaves ${framing} open`]);
+    // The same through a class that is a blank node.
+    const blank = `${missing.replace(
+      `<${Test}> a awp:Configuration`,
+      `<${Test}> a _:kind`,
+    )}\n_:kind rdfs:subClassOf awp:Configuration .`;
+    expect(blank).not.toContain(`<${Test}> a awp:Configuration`);
+    expect(await conforms(blank)).toBe(true);
+    expect(identifierProblems(blank)).toEqual([`${Test} leaves ${framing} open`]);
     // The same check covers the signature algorithm, which the shapes also state.
     const none = configuration(`; ans:selects ${eleven}`, Test, pins(Required));
     expect(identifierProblems(none)).toEqual([
