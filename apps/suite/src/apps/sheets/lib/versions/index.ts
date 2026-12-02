@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
 import { z } from "zod";
@@ -89,6 +90,11 @@ export function createVersionHistory(options: {
   const now = options.now ?? (() => new Date());
   let lastSaved: number | undefined;
   let pending: { etag: string | null; time: number } | undefined;
+  /**
+   * The version this instance wrote last. Pruning orders by the client's clock, so a device
+   * whose clock is behind would otherwise prune, in the same save, the copy it just made.
+   */
+  let lastCaptured: string | undefined;
 
   const isMetadataUrl = (url: string) =>
     url.startsWith(root) && /^[\w-]+\.meta\.json$/.test(url.slice(root.length));
@@ -168,11 +174,14 @@ export function createVersionHistory(options: {
     const headers = { "Content-Type": "application/json", "If-None-Match": "*" };
     await request(`${root}${stem}.json`, { method: "PUT", headers, body });
     await request(url, { method: "PUT", headers, body: JSON.stringify(metadata) });
+    lastCaptured = url;
     return { etag, time };
   }
   async function prune() {
     const automatic = (await list()).filter((version) => version.name === undefined);
-    for (const version of automatic.slice(50)) {
+    const candidates = automatic.filter((version) => version.url !== lastCaptured);
+    // The protected copy still counts towards the fifty automatic versions kept.
+    for (const version of candidates.slice(50 - (automatic.length - candidates.length))) {
       try {
         const url = version.url.replace(".meta.json", ".json");
         const snapshot = await request(url, { method: "HEAD" });

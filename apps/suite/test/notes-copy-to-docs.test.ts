@@ -348,6 +348,28 @@ it("refuses when the note's own exposure cannot be verified, but allows an alrea
   expect(f.documents()).toHaveLength(1);
 });
 
+it("refuses a public note whose own images are private for a Docs folder that is not owner-only (E2)", async () => {
+  const f = await fixture();
+  f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+  f.dependencies.noteTreatedAsPrivate.mockImplementation(async (url) => url === SECOND);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(writes(f)).toEqual([]);
+  // Each embedded Notes image was checked once; foreign and Docs images are not copied.
+  expect(f.dependencies.noteTreatedAsPrivate.mock.calls.map(([url]) => url)).toEqual([
+    note.url,
+    SOURCE,
+    SECOND,
+  ]);
+  f.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
+  const fresh = await fixture();
+  fresh.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+  fresh.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
+  await fresh.convert(note, "copy", fresh.dependencies);
+  expect(fresh.documents()).toHaveLength(1);
+});
+
 it("never writes ACLs to make a destination pass (D1)", async () => {
   const f = await fixture();
   f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);

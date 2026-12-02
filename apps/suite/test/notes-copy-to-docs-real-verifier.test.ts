@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { createPodClient } from "@jeswr/storage-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocsStore } from "../src/apps/docs/lib/model/store";
@@ -121,6 +122,15 @@ it("refuses a note shared with one person when docs/ is not owner-only, but allo
     method: "PUT",
     headers: { "content-type": "text/turtle" },
     body: `${wac(note.url, "acl:agentClass <http://xmlns.com/foaf/0.1/Agent>", "acl:Read")}\n<#o> a <${ACL}Authorization>; <${ACL}agent> <${WEBID}>; <${ACL}accessTo> <${note.url}>; <${ACL}mode> <${ACL}Read>, <${ACL}Write>, <${ACL}Control>.`,
+  });
+  // The public note still embeds an owner-only image, which must not reach a shared Docs (E2).
+  await expect(createNoteDocsConverter()(note, "copy", shared.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  await shared.dependencies.fetchImpl(`${SOURCE}.acl`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `${wac(SOURCE, "acl:agentClass <http://xmlns.com/foaf/0.1/Agent>", "acl:Read")}\n<#o> a <${ACL}Authorization>; <${ACL}agent> <${WEBID}>; <${ACL}accessTo> <${SOURCE}>; <${ACL}mode> <${ACL}Read>, <${ACL}Write>, <${ACL}Control>.`,
   });
   const result = await createNoteDocsConverter()(note, "copy", shared.dependencies);
   expect(result.url).toMatch(/\/docs\/[^/]+\.ttl$/);

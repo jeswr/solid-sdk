@@ -94,12 +94,20 @@ it("omits the back link on the list itself", () => {
   expect(screen.queryByRole("link", { name: "Back to spreadsheets" })).toBeNull();
 });
 
-it("shows a refused or unusable workbook as an access or link problem, with no Retry", () => {
+it("shows a refused workbook as an access problem that can be retried once access changes", () => {
+  const retry = vi.fn();
   render(
-    <SheetsLoadError offline={false} category="forbidden" onRetry={vi.fn()} message="No access." />,
+    <SheetsLoadError offline={false} category="forbidden" onRetry={retry} message="No access." />,
   );
   expect(screen.getByRole("alert").getAttribute("data-category")).toBe("forbidden");
   expect(screen.getByRole("heading").textContent).toBe("You don't have access to this");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it("shows an unusable link as a link problem with no Retry", () => {
+  render(<SheetsLoadError offline category="unsupported" onRetry={vi.fn()} message="Bad link." />);
+  expect(screen.getByRole("alert").getAttribute("data-category")).toBe("unsupported");
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 

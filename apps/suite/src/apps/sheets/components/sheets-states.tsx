@@ -8,9 +8,10 @@ import type { ReactNode } from "react";
 import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
 
 /**
- * Choose the error-state category for a workbook that failed to open. Only a transport
- * failure is "offline" or "unreachable" (with Retry); a refused read or an unusable link
- * is not something Retry can fix.
+ * Choose the error-state category for a workbook that failed to open, so the heading says
+ * what went wrong: a refused read is an access problem and an unusable link a link problem,
+ * not "Can't reach your storage". Only a refused read keeps Retry (access can be granted, or
+ * a sign-in renewed, while pending edits wait); an unusable link has none.
  */
 export function workbookLoadCategory(error: unknown, offline: boolean): SheetsLoadCategory {
   if (error instanceof WorkbookNotFoundError && error.reason === "forbidden") return "forbidden";
@@ -75,6 +76,11 @@ export function SheetsLoadError({
     >
       <p>{message}</p>
       {children}
+      {category === "forbidden" && (
+        <Button variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
       {backLink && <Link href="/sheets">Back to spreadsheets</Link>}
     </ErrorState>
   );

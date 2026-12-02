@@ -477,7 +477,7 @@ export function SheetEditor({ container }: { container: string }) {
           state.error instanceof WorkbookLinkError
             ? state.error.message
             : state.error instanceof WorkbookNotFoundError
-              ? "You don't have access to this spreadsheet. Ask its owner to share it with you."
+              ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
               : "Couldn't open this spreadsheet. Check your connection and try again."
         }
       >
