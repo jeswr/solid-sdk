@@ -33,19 +33,27 @@ jobs:
   shard:
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # agent-reference's suite alone runs close to an hour on a hosted runner, so its shard
-    # gets a longer limit. The nightly and manual full runs start cold and run every task,
-    # so every shard gets 120 minutes there.
-    timeout-minutes: ${{ matrix.timeout || (github.event_name == 'pull_request' && 60) || 120 }}
+    # The nightly and manual full runs start cold and run every task, so every shard gets
+    # 120 minutes there.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' && 60) || 120 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: suite
             filter: --filter=@jeswr/app-suite
-          - name: agent-reference
+          - name: agent-reference-1
             filter: --filter=@jeswr/agent-reference
-            timeout: 120
+            shard: 1/4
+          - name: agent-reference-2
+            filter: --filter=@jeswr/agent-reference
+            shard: 2/4
+          - name: agent-reference-3
+            filter: --filter=@jeswr/agent-reference
+            shard: 3/4
+          - name: agent-reference-4
+            filter: --filter=@jeswr/agent-reference
+            shard: 4/4
           - name: agent-chat
             filter: --filter=@jeswr/app-agent-chat
           - name: agents
@@ -64,6 +72,9 @@ jobs:
               --filter=!@jeswr/agent-gate-adapter
     env:
       TURBO_TELEMETRY_DISABLED: 1
+      # agent-reference's suite ran close to an hour on one runner; four runners each take
+      # a quarter of its test files (Vitest --shard, see its package.json).
+      AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
       AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
       # Two commits are enough for `--affected`: a pull request is checked out as its merge

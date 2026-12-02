@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
@@ -12,12 +12,12 @@ import {
   patchDifferences,
 } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
-import { matrixExtended, matrixPrerequisite, matrixWorld } from "../src/engine/matrix.js";
+import { matrixWorld } from "../src/engine/matrix.js";
 import { patch, runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
-import { alternativeWireId, configurationById } from "../src/profile/configurations.js";
 import type { LayerId } from "../src/suites/registry.js";
 import { OUTBOUND_CHECKS, type TraceEvent, type TraceFile } from "../src/trace/types.js";
+import { CONFINEMENT_PARTS, confinementPart, matrixCells } from "./helpers/confinement-matrix.js";
 
 const root = join(import.meta.dirname, "..");
 type Entry = Scenario["configurations"][number];
@@ -29,59 +29,13 @@ const fixture = (name: string) =>
     steps?: unknown[];
   };
 
-it("confines every scenario configuration (brief 31 C1 to C5) and preserves the final outcome", async () => {
-  let tested = 0;
-  for (const file of readdirSync(join(root, "scenarios")).filter((file) =>
-    file.endsWith(".json"),
-  )) {
-    const { profile, scenario } = loadCase(root, file.slice(0, -5));
-    if (!scenario.configurations.length) continue;
-    const baseline = (await runScenario(profile, scenario))[0]?.trace;
-    expect(baseline, `${scenario.title}: the baseline must run`).toBeDefined();
-    const mains = new Map<string, TraceFile | undefined>();
-    const main = async (entry: Entry) => {
-      if (!mains.has(entry.id))
-        mains.set(
-          entry.id,
-          (await runScenario(profile, scenario, { configuration: entry.id })).find(
-            (result) => result.path === "main",
-          )?.trace,
-        );
-      return mains.get(entry.id);
-    };
-    for (const entry of scenario.configurations) {
-      // Design 26 §2 requires honest not-run cells when a mechanism is unresolved.
-      if (configurationById(alternativeWireId(entry.id))?.status === "unresolved") {
-        const changed = (await runScenario(profile, scenario, { configuration: entry.id })).find(
-          (result) => result.path === "main",
-        );
-        expect(changed?.trace).toBeUndefined();
-        expect(changed?.blocked).toMatch(
-          /no executable runtime configuration|registered suite constraint/,
-        );
-        continue;
-      }
-      const patched = patchDifferences(scenario, entry, profile);
-      expect(patched, `${scenario.title}, ${entry.id} (C3):\n${patched.join("\n")}`).toEqual([]);
-      const trace = await main(entry);
-      if (!baseline || !trace) throw new Error(`${entry.id}: missing real configuration trace`);
-      // With a prerequisite the comparison is that configuration's own main run; with
-      // `extends`, the extended configuration's main run (brief 31 §2.9).
-      const prerequisite = matrixExtended(scenario, entry) ?? matrixPrerequisite(scenario, entry);
-      const reference = prerequisite ? await main(prerequisite) : baseline;
-      if (!reference) throw new Error(`${entry.id}: the prerequisite must run`);
-      const layer = Object.keys(entry.change)[0] as LayerId;
-      const differences = confinementDifferences(reference, trace, layer);
-      expect(differences, `${scenario.title}, ${layer}:\n${differences.join("\n")}`).toEqual([]);
-      const added = addedSegmentDifferences(trace, entry, matrixWorld(scenario, entry).parties);
-      expect(added, `${scenario.title}, ${entry.id} (C2, C5):\n${added.join("\n")}`).toEqual([]);
-      tested++;
-    }
-  }
-  expect(tested).toBeGreaterThanOrEqual(3);
-  // This runs every scenario configuration end to end; on CI runners under the parallel Turbo gate it
-  // takes about 13 to 15 minutes. A hang still fails, at this budget.
-}, 1_800_000);
+it("splits every configuration cell across the confinement parts exactly once", () => {
+  const parts = Array.from({ length: CONFINEMENT_PARTS }, (_, part) => confinementPart(part));
+  const key = ({ file, configuration }: { file: string; configuration: string }) =>
+    `${file}/${configuration}`;
+  expect(parts.flat().map(key).sort()).toEqual(matrixCells().map(key).sort());
+  expect(new Set(matrixCells().map(({ file }) => file)).size).toBeGreaterThanOrEqual(3);
+});
 
 it("confines the withdrawn mandate's authenticity configuration", async () => {
   const { profile, scenario } = loadCase(root, "mortgage-withdrawn-mandate");
