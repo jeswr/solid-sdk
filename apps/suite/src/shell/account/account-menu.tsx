@@ -20,11 +20,14 @@ import { routeAfterSwitch } from "../lib/account-route";
 import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
+import { useDisplayPreferences } from "../settings/display";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
 import { AccountAvatar, AccountCard } from "./account-card";
 
 export function AccountMenu() {
   const t = useT();
+  // Settings › Advanced › "Show Account IDs in lists" (02 §9).
+  const { accountIds } = useDisplayPreferences();
   const { active, accounts, switchTo, signOut, signOutAll } = useAccounts();
   const pathname = usePathname();
   const router = useRouter();
@@ -109,6 +112,12 @@ export function AccountMenu() {
                         <span className="block text-xs text-muted-foreground">
                           {new URL(account.storageUrl).host}
                         </span>
+                        {accountIds && (
+                          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            <span className="suite-sr-only">{t("account.id")}: </span>
+                            {account.webId}
+                          </span>
+                        )}
                       </span>
                     </Button>
                   ))}

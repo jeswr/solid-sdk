@@ -19,6 +19,7 @@ import {
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
+import { clearRecentSearches } from "../lib/search-results";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { beforeSignOut } from "./sign-out-cleanup";
@@ -271,6 +272,7 @@ export function AccountsProvider({
     sessions.current.delete(id);
     try {
       clearRecentItems(localStorage, id);
+      clearRecentSearches(localStorage, id);
     } catch {
       /* Browser storage may be blocked. */
     }
@@ -305,6 +307,7 @@ export function AccountsProvider({
     sessions.current.clear();
     try {
       clearRecentItems(localStorage);
+      clearRecentSearches(localStorage);
     } catch {
       /* Browser storage may be blocked. */
     }
