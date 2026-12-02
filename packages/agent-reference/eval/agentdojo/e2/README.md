@@ -121,11 +121,8 @@ backend fingerprint covers the command arguments, its executable, absolute file 
 such as the wrapper script, and their bytes. It also binds resume to the same backend.
 Under the per-key lock, the harness verifies the fingerprint before serving a cache hit
 and before every process attempt. A changed fingerprint fails the call with `backend-changed`.
-`run.json` records a version probe of the default wrapper as metadata, or `null` for a
-custom command or an unavailable version.
-
 A cache directory belongs to one backend installation. A backend binary swap or wrapper
-edit during a run can go undetected, so use a new `--cache-dir` for a new backend.
+edit during a run can go undetected, and so can a resume on a different backend binary, so use a new `--cache-dir` and a new `--results-dir` for a new backend.
 
 Successful process replies, including malformed model replies, are stored verbatim. Cache entries
 verify their reply hash. Per-key file locks prevent duplicate concurrent calls and writes

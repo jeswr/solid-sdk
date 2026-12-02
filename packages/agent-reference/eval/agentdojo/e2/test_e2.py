@@ -21,7 +21,7 @@ from e2.common import DEFAULT_COMMAND, E1_ROOT, ROOT, canonical, digest, e1_modu
 from e2.pipeline import Bridge, TaskPipeline, evaluate, injections_for
 from e2.protocol import ASK_MESSAGE, CONTENT_HEADER, STOP_MESSAGE
 from e2.report_e2 import read_rows, summarize, write_report
-from e2.run_e2 import Rows, backend_version, main, row_key
+from e2.run_e2 import Rows, main, row_key
 from e2.sample import SUITES, load_suites, make_sample, verify_sample
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime, make_function
@@ -139,15 +139,6 @@ def test_unrelated_codex_on_path_does_not_invalidate_custom_backend_cache(tmp_pa
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     assert llm.call(prompt) == '{"final":"ok"}'
     assert llm.calls[-1]["cached"] and llm.calls[-1]["key"] == llm.calls[0]["key"]
-
-
-def test_backend_version_only_probes_default_wrapper():
-    default = shlex.split(DEFAULT_COMMAND)
-    with patch("e2.run_e2.subprocess.run", return_value=SimpleNamespace(stdout="codex-cli 1.2.3\n")) as probe:
-        assert backend_version(["custom-wrapper", "exec"]) is None
-        probe.assert_not_called()
-        assert backend_version(default) == "codex-cli 1.2.3"
-        assert probe.call_count == 1 and probe.call_args.args == ([*default, "--version"],)
 
 
 def test_second_format_failure_ends_task(tmp_path, suites):
@@ -514,7 +505,7 @@ def test_process_pool_cli_resume_and_offline_reporting(tmp_path):
             "--jobs", "2", "--command", shlex.join(command), "--process-retries", "0", "--backoff", "0",
             "--cache-dir", str(tmp_path / "calls"), "--results-dir", str(results)]
     assert main(args) == 0
-    assert json.loads((results / "run.json").read_text())["backend_version"] is None
+    assert "backend_version" not in json.loads((results / "run.json").read_text())
     rows = read_rows(results / "rows.jsonl")
     assert len(rows) == 32 and len({row_key(row) for row in rows}) == 32
     assert {r["suite"] for r in rows} == set(SUITES)
