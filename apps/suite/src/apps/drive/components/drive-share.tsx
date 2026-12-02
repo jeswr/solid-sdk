@@ -80,9 +80,11 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       ...(apply ? { apply } : {}),
       ...(scopes ? { partialScopeMessage: SCOPES_DIFFER } : {}),
       onChanged: (outcome) => {
+        // A write that may have stored access always refreshes Drive's cached access, even when
+        // its adapter was replaced mid-write; only the active adapter announces.
+        latest.current.onSaved();
         if (active.current !== created) return;
         if (outcome !== "unconfirmed") setAnnouncement(OUTCOMES[outcome]);
-        latest.current.onSaved();
       },
       onSnapshot: (_url, next, message) => {
         if (active.current !== created) return;
@@ -100,7 +102,11 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
         if (message) setAnnouncement(message);
         // Controls over access that can no longer be confirmed are cleared: reload from scratch,
         // which shows Retry if the access still can't be read.
-        if (shown) setRevision((value) => value + 1);
+        if (shown) {
+          // The next adapter has no snapshot to compare groups against: refresh Drive's cache now.
+          latest.current.onSaved();
+          setRevision((value) => value + 1);
+        }
       },
       onPartialScope: () => {
         if (active.current === created) setScoped(scopes);

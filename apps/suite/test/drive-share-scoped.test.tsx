@@ -694,7 +694,7 @@ it("opens the scope-aware editor only for a folder whose dialog allows it", asyn
   expect(loadScoped).not.toHaveBeenCalled();
 });
 
-it("ignores a replaced adapter's late save, reload and partial scope", async () => {
+it("refreshes Drive's cache but ignores a replaced adapter's late save display, reload and partial scope", async () => {
   Element.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   HTMLElement.prototype.setPointerCapture = () => {};
@@ -723,7 +723,8 @@ it("ignores a replaced adapter's late save, reload and partial scope", async () 
   finish({ ...ordinary, state: { ...folder, link: "viewer", public: "viewer" } });
   await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(onSaved).not.toHaveBeenCalled();
+  // The late write may have stored access, so Drive's cached access is refreshed once.
+  expect(onSaved).toHaveBeenCalledOnce();
   expect(screen.queryByText("Sharing saved")).toBeNull();
   expect(screen.queryByRole("region", { name: "Items inside" })).toBeNull();
   expect(loadScoped).not.toHaveBeenCalled();
