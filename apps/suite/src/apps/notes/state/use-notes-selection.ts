@@ -130,6 +130,11 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     });
     if (!mounted.current || latest.current.session?.webId !== startedFor) {
       running.current = false;
+      // Still mounted under another account: the selection bar must not stay busy (E5).
+      if (mounted.current) {
+        setBusy(false);
+        setInFlight(undefined);
+      }
       return;
     }
     const failedAll = [...result.failed, ...carried];
@@ -183,12 +188,16 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
   function retry(failed: BulkFailure) {
     // Never write through a stale context, view or session.
     if (!mounted.current || failed.webId !== latest.current.session?.webId) return;
-    const destructive = failed.action.type === "trash" || failed.action.type === "deleteForever";
+    // Every move (archive, unarchive, trash, restore, delete forever) acts on the note as the
+    // user saw it; only label, pin and colour changes may adopt a refreshed version (B2).
+    const destructive = (
+      ["archive", "unarchive", "trash", "restore", "deleteForever"] as const
+    ).includes(failed.action.type as "archive");
     const ready: StoredNote[] = [];
     const changed: BulkFailure["failed"] = [];
     for (const { note } of failed.failed) {
       const refreshed = latest.current.notes.find((item) => item.url === note.url);
-      // A refreshed ETag may only be adopted for non-destructive actions; a changed
+      // A refreshed ETag may only be adopted for non-moving actions; a changed
       // note keeps failing so the user reviews it before it is trashed or deleted.
       if (destructive && refreshed && refreshed.etag !== note.etag)
         changed.push({ note, error: changedSinceAction });

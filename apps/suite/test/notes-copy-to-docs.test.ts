@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -251,6 +252,37 @@ it.each([
       crypto.randomUUID(),
     ),
   ).rejects.toThrow("Upload failed");
+});
+
+it("reads an occupied image target no further than the upload's own size (D3)", async () => {
+  const file = new Blob(["image"], { type: "image/png" });
+  const upload = (existing: Response) =>
+    uploadPodImage(
+      file,
+      `${ROOT}docs/a/assets/`,
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 412 }))
+        .mockResolvedValueOnce(existing),
+      crypto.randomUUID(),
+    );
+  const declared = new Response("x".repeat(64), { headers: { "content-length": "999999999" } });
+  const buffered = vi.spyOn(declared, "arrayBuffer");
+  await expect(upload(declared)).rejects.toThrow("Upload failed");
+  expect(buffered).not.toHaveBeenCalled();
+  let pulls = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  await expect(upload(new Response(endless))).rejects.toThrow("Upload failed");
+  expect(pulls).toBeLessThan(4);
+  const unreadable = new Response("image");
+  Object.defineProperty(unreadable, "body", { value: null });
+  await expect(upload(unreadable)).rejects.toThrow("can't be read");
+  await expect(upload(new Response("image"))).resolves.toContain(`${ROOT}docs/a/assets/`);
 });
 
 it("updates recovered Docs to include note edits made after a lost publication response", async () => {

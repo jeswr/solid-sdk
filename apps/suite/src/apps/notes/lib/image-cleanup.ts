@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { RdfFetchError } from "@jeswr/fetch-rdf";
@@ -338,7 +339,14 @@ export class NoteImageCleanup {
       const bytes = Number(length);
       if (length === null || !/^\d+$/.test(length) || !Number.isSafeInteger(bytes))
         throw new Error("An image's size could not be checked");
-      images.push({ url, bytes, etag: head.headers.get("etag") });
+      const etag = head.headers.get("etag");
+      // Delete is conditional on a strong validator. Without one every delete would fail
+      // after the user confirmed, so say so before offering the delete at all.
+      if (!etag || /^W\//i.test(etag))
+        throw new ImageCleanupBlockedError(
+          "This storage doesn't give images a version tag that makes deleting them safe, so no images were offered for deletion.",
+        );
+      images.push({ url, bytes, etag });
     }
     return {
       images,
