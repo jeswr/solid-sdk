@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
@@ -164,7 +165,7 @@ const storeSchema = z
   })
   .strict();
 
-function insideKeyWindow(key: PinnedKey, at: string): boolean {
+export function insideKeyWindow(key: PinnedKey, at: string): boolean {
   return (
     (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
     (key.validUntil === undefined || instantBefore(at, key.validUntil))

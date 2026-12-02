@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -19,6 +20,8 @@ export function decisionsOf(trace) {
 }
 
 export function inDecisionOracle(scenario, path) {
+  // The named approver tests cover the two paths introduced after the pre-RDF snapshot.
+  if (scenario === "named-approver") return false;
   // The mortgage suite scenario test covers the subject-scoped payroll branch.
   return scenario !== "mortgage-income-answer" || path !== "query-about-second-person";
 }

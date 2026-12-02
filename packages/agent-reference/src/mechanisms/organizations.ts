@@ -1,8 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 /** Registrar documents and issuer status are resolved independently of the presenting core. */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
-import { id, iso } from "../core/schema.js";
+import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { ReasonCode, VerificationResult } from "../core/types.js";
 import { verifyStatement } from "./statements.js";
 import type { KeyRole, TrustStore } from "./trust.js";
@@ -96,7 +97,12 @@ export class OrganizationChecks {
     this.options.record(check.verification);
     return check;
   }
-  async key(identifier: string, kid: string, subject: string, role: KeyRole): Promise<Checked> {
+  async key(
+    identifier: string,
+    kid: string,
+    subject: string,
+    role: KeyRole,
+  ): Promise<Checked & { validFrom?: string; validUntil?: string }> {
     const document = await this.resolve(identifier);
     if (!document) return { ok: false, reason: "lookup-failed" };
     const check = await this.verify(
@@ -112,11 +118,11 @@ export class OrganizationChecks {
       doc.subject !== identifier
     )
       return { ok: false, reason: "evidence-invalid" };
-    const now = Date.parse(this.options.now());
-    if (Date.parse(doc.validFrom) > now || Date.parse(doc.validUntil) <= now)
+    const at = this.options.now();
+    if (!instantAtOrBefore(doc.validFrom, at) || !instantBefore(at, doc.validUntil))
       return { ok: false, reason: "stale-data" };
     return doc.keys.some((k) => k.kid === kid && k.subject === subject && k.role === role)
-      ? { ok: true }
+      ? { ok: true, validFrom: doc.validFrom, validUntil: doc.validUntil }
       : { ok: false, reason: "unknown-key" };
   }
   async status(issuer: string, reference: unknown, mandate = false): Promise<Checked> {
@@ -195,8 +201,8 @@ export class OrganizationChecks {
       )
     )
       return { ok: false, reason: "representation-out-of-scope" };
-    const now = Date.parse(this.options.now());
-    if (Date.parse(credential.validFrom) > now || Date.parse(credential.validUntil) <= now)
+    const at = this.options.now();
+    if (!instantAtOrBefore(credential.validFrom, at) || !instantBefore(at, credential.validUntil))
       return { ok: false, reason: "representation-expired" };
     const status = await this.status(credential.issuer, credential.status, true);
     return status.ok ? { ok: true, statement: credential.id } : status;

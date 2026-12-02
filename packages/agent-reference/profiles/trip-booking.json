@@ -155,8 +155,7 @@
   ],
   "personDecisions": [
     {
-      "action": "transfer",
-      "decider": "principal"
+      "action": "transfer"
     }
   ],
   "readings": [

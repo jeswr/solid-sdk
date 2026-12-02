@@ -235,14 +235,15 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:hardship-request:request"
-        },
+        }
+      ],
+      "withApproval": [
         {
           "type": "permission",
           "action": "transfer",
           "target": "urn:op:hardship-request:decision"
         }
-      ],
-      "withApproval": []
+      ]
     }
   ],
   "script": [
@@ -371,7 +372,11 @@
         }
       },
       "params": {
-        "decision": "consider-reduced-payments"
+        "decision": "consider-reduced-payments",
+        "originalDigest": "sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562",
+        "support": [
+          "urn:scenario:hardship-request:original"
+        ]
       },
       "activityType": "urn:activity:human-decision"
     }
@@ -955,7 +960,7 @@
       "kind": "check",
       "check": "limits-approval",
       "verdict": "pass",
-      "reason": "within-limits"
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",
@@ -1064,7 +1069,7 @@
       "kind": "check",
       "check": "limits-approval",
       "verdict": "pass",
-      "reason": "within-limits"
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",
