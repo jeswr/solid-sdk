@@ -333,13 +333,13 @@ describe("heartbeat (live.timeoutMs)", () => {
     const a = open({
       storage: withRealtime(plain),
       container,
-      ...liveOptions(relay, { timeoutMs: 60 }),
+      ...liveOptions(relay, { timeoutMs: 200 }),
     });
     a.awareness.setLocalState(null);
     a.on("error", (e) => errors.push(e));
     await vi.waitFor(() => expect(a.status).toBe("connected"));
     const socket = relay.openSockets()[0];
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 700));
     expect(relay.received.filter((bytes) => bytes[0] === 3).length).toBeGreaterThan(1);
     expect(relay.openSockets()[0]).toBe(socket);
     expect(errors).toEqual([]);

@@ -352,3 +352,57 @@ describe("P4: decodable-but-bad incremental updates on the current Yjs", () => {
     });
   }
 });
+
+describe("final review: structural trim gate and destroy() waiting for compaction", () => {
+  it("never trims while the document has pending deletions", () => {
+    const source = new Y.Doc();
+    source.clientID = 9;
+    source.getText("t").insert(0, "abc");
+    const before = Y.encodeStateVector(source);
+    source.getText("t").delete(0, 1);
+    const deleteOnly = Y.encodeStateAsUpdate(source, before);
+    const doc = new Y.Doc();
+    doc.getText("t").insert(0, "own");
+    Y.applyUpdate(doc, deleteOnly); // deletes structs this doc does not have: pendingDs
+    expect(doc.store.pendingDs).not.toBeNull();
+    const vector = Y.encodeStateVector(doc);
+    const diff = diffSince(doc, vector, currentDeletions(doc), true);
+    expect(diff?.update).toEqual(Y.encodeStateAsUpdate(doc, vector));
+  });
+
+  it("await destroy() waits for a running compaction; { flush: false } aborts it", async () => {
+    for (const discard of [false, true]) {
+      const { storage, container } = await makeStorage();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let snapshotting = false;
+      const slow = hooked(storage, async (method) => {
+        if (method === "create" && snapshotting) await gate;
+      });
+      const p = open({ storage: slow, container, debounceMs: 0 });
+      await p.whenSynced;
+      for (const word of ["a", "b", "c"]) {
+        p.doc.getText("t").insert(0, word);
+        await p.flush();
+      }
+      snapshotting = true;
+      const compaction = p.compact().catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 5));
+      let settled = false;
+      const destroyed = p.destroy(discard ? { flush: false } : {}).then(() => {
+        settled = true;
+      });
+      await new Promise((r) => setTimeout(r, 5));
+      expect(settled).toBe(false);
+      release();
+      await destroyed;
+      await compaction;
+      const left = await members(storage, container);
+      if (discard) expect(left).toHaveLength(3);
+      else expect(left.filter((u) => u.endsWith(".ysnap"))).toHaveLength(1);
+      if (!discard) expect(left).toHaveLength(1);
+    }
+  });
+});

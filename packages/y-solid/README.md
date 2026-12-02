@@ -148,7 +148,10 @@ ticket endpoint's host.
   write, because state vectors do not show deletions. Only deletions this session has not
   written yet travel with such a write, so a live-mode `flush()` costs the size of the new edits,
   not of the document's whole delete set. It is a durability barrier rather than a save button:
-  remote edits the relay sent are also written once by each client that flushes. Later edits
+  remote edits the relay sent are also written once by each client that flushes. The trade-off:
+  each live deletion is written to the log once, in one member. A y-solid compaction folds that
+  member before deleting it, but if anything else removes it (manual cleanup, another tool),
+  that deletion is lost from the log. Later edits
   use log mode, and a reconnect with backoff (reset only after a completed sync) resynchronises.
 - *Denial.* A `4403` close, an auth permission-denied message or a 401/403 ticket switches to log
   mode (status `denied`) until `connect()` is called again.
@@ -158,7 +161,7 @@ subscription, then flushes), `flush()`, `sync()`, `compact()` and `destroy()`. `
 releases every timer, socket, listener and subscription. It then makes one final best-effort
 append of queued and unconfirmed live edits and returns a promise that settles (never rejects)
 when that write has finished, failed or been aborted. It can still be called without awaiting,
-as y-protocols and React cleanups do. `await flush()` first to learn whether edits were
+as y-protocols and React cleanups do. It also waits for a compaction already running. `await flush()` first to learn whether edits were
 written. `destroy({ signal })` aborts the final write. `destroy({ flush: false })` discards
 queued edits and aborts any write in flight, including one an earlier `destroy()` started.
 
