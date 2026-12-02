@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import type { FetchForOptions } from "@jeswr/pod-auth";
+import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
 import {
   ACCOUNTS_KEY,
@@ -17,22 +21,48 @@ import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
+import { ExtensionBackend } from "./extension-backend";
+import { beforeSignOut } from "./sign-out-cleanup";
 import { SolidBackend } from "./solid-backend";
 import {
   type SessionBackend,
+  type SessionResourceGrant,
   type SessionStatus,
   SignInError,
   type SignInHint,
   type SignInOptions,
+  type SignOutResult,
   type SuiteAccount,
 } from "./types";
+
+function finishSignOut(
+  results: PromiseSettledResult<SignOutResult>[],
+  failures: unknown[] = [],
+): void {
+  // Sign-out-all can return the same notice for several accounts; show each message once.
+  const notices = new Set<string>();
+  for (const result of results)
+    if (result.status === "fulfilled" && result.value?.notice) notices.add(result.value.notice);
+  for (const notice of notices) toast(notice);
+  for (const result of results) if (result.status === "rejected") failures.push(result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
+}
 
 export interface AccountsContextValue {
   status: SessionStatus;
   active: SuiteAccount | null;
   accounts: SuiteAccount[];
-  /** Checks the live session, including changes React has not committed yet. */
-  isActiveAccount(id: string, sessionVersion?: number): boolean;
+  /** Read the selected account even if its session is unavailable or React has not committed. */
+  getActiveAccount?(): SuiteAccount | undefined;
+  /** Check the live account by shell ID or by WebID and storage, even before React commits. */
+  isActiveAccount(
+    account: string | Pick<SuiteAccount, "webId" | "storageUrl">,
+    sessionVersion?: number,
+  ): boolean;
+  isSignedInAccount?(id: string): boolean;
+  /** Account-bound fetch; optional only for older preview adapters. */
+  fetchFor?(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
   /** Live transition counter, including switches that React batches into one render. */
   sessionVersion?: number;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
@@ -51,6 +81,8 @@ export interface AccountsContextValue {
   signOutAll(): Promise<void>;
   reauth(): Promise<SuiteAccount>;
   fetch: typeof fetch;
+  /** Present when the active account can open resources shared from other storages. */
+  grantResource?(url: string): Promise<SessionResourceGrant>;
 }
 
 export function AccountsProvider({
@@ -60,21 +92,38 @@ export function AccountsProvider({
   children: ReactNode;
   backends?: readonly SessionBackend[];
 }) {
-  const [backends] = useState(() => supplied ?? [new DemoBackend(), new SolidBackend()]);
+  const [backends] = useState<readonly SessionBackend[]>(
+    () => supplied ?? [new DemoBackend(), new SolidBackend(), new ExtensionBackend()],
+  );
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
   const current = useRef(state);
   const currentStatus = useRef(status);
   const sessions = useRef(new Map<string, SessionBackend>());
+  const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const signInAttempt = useRef(0);
   const sessionVersion = useRef(0);
+  const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
+  const getActiveAccount = useCallback(() => {
+    const { activeId, accounts } = current.current;
+    return accounts.find((account) => account.id === activeId);
+  }, []);
   const isActiveAccount = useCallback(
-    (id: string, expected?: number) =>
-      current.current.activeId === id &&
-      currentStatus.current === "ready" &&
-      (expected === undefined || expected === sessionVersion.current),
-    [],
+    (account: string | Pick<SuiteAccount, "webId" | "storageUrl">, expected?: number) => {
+      const { activeId } = current.current;
+      if (
+        !activeId ||
+        currentStatus.current !== "ready" ||
+        retiring.current.has(activeId) ||
+        (expected !== undefined && expected !== sessionVersion.current)
+      )
+        return false;
+      if (typeof account === "string") return activeId === account;
+      const active = getActiveAccount();
+      return active?.webId === account.webId && active.storageUrl === account.storageUrl;
+    },
+    [getActiveAccount],
   );
   const changeStatus = useCallback((value: SessionStatus) => {
     currentStatus.current = value;
@@ -131,7 +180,8 @@ export function AccountsProvider({
         try {
           return { backend, account: await backend.restore() };
         } catch {
-          return null;
+          // A backend that could not answer keeps its remembered accounts (as expired).
+          return { backend, account: null, failed: true };
         }
       }),
     ).then((restored) => {
@@ -141,6 +191,17 @@ export function AccountsProvider({
         if (!result?.account) continue;
         sessions.current.set(result.account.id, result.backend);
         next = accountsReducer(next, { type: "remember", account: result.account });
+      }
+      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
+      const forgotten: SuiteAccount[] = [];
+      for (const backend of backends) {
+        if (backend.whenExpired !== "remove") continue;
+        if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
+        for (const account of next.accounts) {
+          if (account.kind !== backend.kind || sessions.current.has(account.id)) continue;
+          forgotten.push(account);
+          next = accountsReducer(next, { type: "remove", id: account.id });
+        }
       }
       // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
       const demo = backends.find((backend) => backend.kind === "demo");
@@ -154,9 +215,24 @@ export function AccountsProvider({
       if (remembered.activeId)
         next = accountsReducer(next, { type: "switch", id: remembered.activeId });
       publish(next);
+      for (const account of forgotten) {
+        try {
+          clearRecentItems(localStorage, account.id);
+        } catch {
+          /* Browser storage may be blocked. */
+        }
+        clearTasksCachesFor(account.webId);
+        void purgeNativePodCache(account.webId).catch(() => {});
+      }
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired(() => {
+        if (backend.whenExpired === "remove") {
+          // Sign-out runs the usual cleanup; the backend has already let go of the session.
+          for (const [id, owner] of [...sessions.current])
+            if (owner === backend) void removeAccount.current(id).catch(() => {});
+          return;
+        }
         const activeExpired =
           current.current.activeId !== null &&
           sessions.current.get(current.current.activeId) === backend;
@@ -177,6 +253,7 @@ export function AccountsProvider({
     hint: SignInHint,
     options?: SignInOptions,
   ) => {
+    if (retiring.current.size > 0) throw new SignInError("in-progress");
     const revision = generation.current;
     const attempt = ++signInAttempt.current;
     const backend = backends.find((item) => item.kind === kind);
@@ -196,7 +273,16 @@ export function AccountsProvider({
     ++generation.current;
     const account = current.current.accounts.find((item) => item.id === id);
     if (!account) return;
-    const backend = sessions.current.get(id) ?? backends.find((item) => item.kind === account.kind);
+    const liveBackend = sessions.current.get(id);
+    const backend = liveBackend ?? backends.find((item) => item.kind === account.kind);
+    retiring.current.add(id);
+    const failures: unknown[] = [];
+    try {
+      const cleanup = beforeSignOut(account, liveBackend);
+      if (cleanup) await cleanup;
+    } catch (error) {
+      failures.push(error);
+    }
     sessions.current.delete(id);
     try {
       clearRecentItems(localStorage, id);
@@ -205,19 +291,33 @@ export function AccountsProvider({
     }
     // Keep pending outbox items: signing out must not discard unsent changes.
     dispatch({ type: "remove", id });
-    const results = await Promise.allSettled([
-      purgeNativePodCache(account.webId),
-      backend?.signOut(account),
-    ]);
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+    clearTasksCachesFor(account.webId);
+    try {
+      const results = await Promise.allSettled([
+        purgeNativePodCache(account.webId),
+        backend?.signOut(account),
+      ]);
+      finishSignOut(results, failures);
+    } finally {
+      retiring.current.delete(id);
+    }
   };
+  removeAccount.current = signOut;
   const signOutAll = async () => {
     ++generation.current;
-    const previous = current.current.accounts.map((account) => ({
-      account,
-      backend: sessions.current.get(account.id) ?? backends.find((b) => b.kind === account.kind),
-    }));
+    const previous = current.current.accounts.map((account) => {
+      const liveBackend = sessions.current.get(account.id);
+      return {
+        account,
+        liveBackend,
+        backend: liveBackend ?? backends.find((b) => b.kind === account.kind),
+      };
+    });
+    for (const { account } of previous) retiring.current.add(account.id);
+    const cleanups = previous
+      .map(({ account, liveBackend }) => beforeSignOut(account, liveBackend))
+      .filter((value) => value !== undefined);
+    const cleanupResults = cleanups.length ? await Promise.allSettled(cleanups) : [];
     sessions.current.clear();
     try {
       clearRecentItems(localStorage);
@@ -225,14 +325,18 @@ export function AccountsProvider({
       /* Browser storage may be blocked. */
     }
     dispatch({ type: "clear" });
-    const results = await Promise.allSettled(
-      previous.flatMap(({ account, backend }) => [
-        purgeNativePodCache(account.webId),
-        backend?.signOut(account),
-      ]),
-    );
-    const failure = results.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
+    for (const { account } of previous) clearTasksCachesFor(account.webId);
+    try {
+      const results = await Promise.allSettled(
+        previous.flatMap(({ account, backend }) => [
+          purgeNativePodCache(account.webId),
+          backend?.signOut(account),
+        ]),
+      );
+      finishSignOut([...cleanupResults, ...results]);
+    } finally {
+      retiring.current.clear();
+    }
   };
   const active = state.accounts.find((a) => a.id === state.activeId) ?? null;
   const reauth = () => {
@@ -246,17 +350,39 @@ export function AccountsProvider({
   const authenticatedFetch: typeof fetch = async (input, init) => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     const backend = account && sessions.current.get(account.id);
-    if (!account || !backend || currentStatus.current !== "ready")
+    if (
+      !account ||
+      !backend ||
+      currentStatus.current !== "ready" ||
+      retiring.current.has(account.id)
+    )
       throw new Error("Sign in to continue");
     return backend.fetchFor(account)(input, init);
   };
+  const activeBackend = active ? sessions.current.get(active.id) : undefined;
+  const grantResource = activeBackend?.grantResource
+    ? async (url: string) => {
+        const account = current.current.accounts.find((a) => a.id === current.current.activeId);
+        const backend = account && sessions.current.get(account.id);
+        if (!account || !backend?.grantResource || currentStatus.current !== "ready")
+          throw new Error("Sign in to continue");
+        return backend.grantResource(account, url);
+      }
+    : undefined;
   return (
     <AccountsContext.Provider
       value={{
         status,
         active,
         accounts: state.accounts,
+        getActiveAccount,
         isActiveAccount,
+        isSignedInAccount: (id) => sessions.current.has(id) && !retiring.current.has(id),
+        fetchFor: (account, options) => {
+          const backend = sessions.current.get(account.id);
+          if (!backend || retiring.current.has(account.id)) throw new Error("Sign in to continue");
+          return backend.fetchFor(account, options);
+        },
         sessionVersion: sessionVersion.current,
         signIn,
         signInDemo,
@@ -271,6 +397,7 @@ export function AccountsProvider({
         signOutAll,
         reauth,
         fetch: authenticatedFetch,
+        ...(grantResource && { grantResource }),
       }}
     >
       {children}

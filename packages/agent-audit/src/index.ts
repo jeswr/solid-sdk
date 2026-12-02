@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
+export { loadChain, PodChain } from "./chain.js";
 export { proposalStorage, runAuditCli } from "./cli.js";
 export { DEFAULT_LEDGER_BOUNDS, FileLedger, type LedgerBounds } from "./file-ledger.js";
 export {
@@ -17,11 +19,14 @@ export {
   loadTrace,
 } from "./reader.js";
 export {
+  AuditHeadChangedError,
   type AuditRecord,
   type AuditTerms,
   ENTRY_KINDS,
+  GATE_DECISION_REASONS,
   type LedgerEntry,
   type LedgerRecord,
+  MAX_RECORD_ANCHOR_BYTES,
 } from "./records.js";
 export {
   aggregateTaskStats,

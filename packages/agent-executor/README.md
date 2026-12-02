@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 
 # @jeswr/agent-executor
 
@@ -17,6 +18,43 @@ Actor-writable proposal state never grants permission or controls idempotency. D
 is the default; both the executor and binding must explicitly enable effects.
 Dry runs record a `ready(dry-run)` evaluation and leave the proposal queued. They do not
 call the send binding, reserve a commitment or consume a provider attempt.
+
+`createOutboxProjector` and `createExecutor` require the same pure, trusted
+`summarize(renderable)` callback. The projector checks the release's preview against
+that summary and renders the channel wire. It refuses a binding with no `send.preview`
+function as `unsupported-binding` before the gate is asked to sign. `composeApprovalPreview` places the one-line
+summary under `What the gate decided:`, followed by a blank line and the exact channel
+preview. The heading is reserved and the composed text must fit 16,384 characters.
+`approvalPreview(summary, binding, wire, renderable)` is the exact check both use: a host
+that publishes entries can call it to rebuild the expected preview before showing it.
+Both the projector and executor check that a channel carrying the signed envelope
+shows the released JWS payload. The gate summary must also pass the channel previews'
+character validation. `assertPreviewableText(text)` lets a host check free text, raw and
+before JSON escaping, against the strictest human-text carriage (control, invisible or
+layout characters and every preview heading) before the text is signed.
+`approvalRule`, when present, is unsigned host metadata bound
+by the approval digest. Verified mandates and approvals establish authority.
+
+The executor reconstructs the entire preview byte for byte using the summary callback
+and the channel's pure, bounded parser of `entry.wire`. A mismatch or parser exception
+records `refused(preview-mismatch)` and the `tamper-suspected` and decision audit outcomes
+before mandate, approval-store, token or transport requests. Every retry, resend and
+pre-dispatch re-evaluation checks again. Existing uncertain commitments survive a
+preview refusal.
+
+Email previews contain `To: <To header>\nSubject: <Subject header>\n\n` followed by
+the decoded text/plain body and footer (only CRLF becomes LF). Matrix uses content.body;
+Teams uses its card TextBlock; Mastodon uses request.status; Discord joins content and
+embed footer with LF. When the wire also delivers the signed envelope (email, Teams,
+native Matrix), the channel preview starts with the complete signed message as one line of
+canonical JSON, then the human text. Direct previews the signed message alone. The
+gate summary is also present for footer-only channels such as Mastodon.
+Older entries with a wire-only preview or an outdated gate summary refuse with
+`preview-mismatch` before provider lookup. Any `attempting` or `uncertain` transmission
+record remains unresolved. Establish whether the old attempt delivered before
+re-proposing the same action. Use a new proposal ID, generate the composed preview,
+and ask the owner to approve the new digest. Existing transmission records retain
+the terms digest for their original proposal ID.
 
 `runOutboxOnce()` processes the trusted outbox queue. The daemon must call
 `onControlOrMandateChange()` on **every** notification or polling-detected change in
@@ -39,7 +77,9 @@ lookup and before handing over send credentials, closing asynchronous revocation
   and clock. It must never return parsed-but-unverified approvals. The executor also
   checks proposal/digest/expiry/decision on every authorization path and gives a verified
   denial precedence over autonomous permission as well as positive approvals. A positive
-  approval is required only when policy demands it. An unavailable approval store queues
+  approval is required when policy demands it, and always when the signed payload carries
+  model-written free text (an `authorship` or `content` member) or cannot be decoded: an
+  autonomous permission never covers prose the owner has not approved. An unavailable approval store queues
   the action as `awaiting-approval(approval-unavailable)` until denials can be checked.
 - `ControlStore.listVerified(ownerWebId)` must return only owner-proof-verified controls.
   Future, expired and wrong-owner records are ignored. An active Halt wins timestamp
@@ -60,8 +100,9 @@ lookup and before handing over send credentials, closing asynchronous revocation
   `queued()` must enumerate all pending and unresolved
   items, including those waiting for approval or control/mandate re-evaluation.
   Send/event/audit persistence errors propagate; an audit failure never authorizes a send.
-- `proposalTermsDigest(entry)` defines approval identity. Build the wire first, set
-  `wireDigest`, then set `proposal.intent.termsDigest` using this helper before approval.
+- `proposalTermsDigest(entry)` defines approval identity. Use `createOutboxProjector`
+  to build the wire, set `wireDigest` and the composed `proposal.renderedPreview`, and
+  calculate `proposal.intent.termsDigest` before requesting approval.
   It covers the complete intent except the digest itself, proposal id, preview, expiry,
   signed carrier, account, wire digest and media type. Changing any term invalidates old approvals.
   `proposalApprovalTerms(entry)` returns the body-free preimage shared with agent-audit:

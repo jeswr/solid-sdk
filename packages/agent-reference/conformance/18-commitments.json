@@ -1,0 +1,220 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f)",
+  "schema": "agent-conformance/0.1",
+  "document": "18-commitments.md",
+  "requirements": [
+    {
+      "id": "CM-1",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/profile/description.ts",
+        "src/reference/fixtures.ts"
+      ],
+      "tests": [],
+      "traces": ["mortgage-core--baseline.json"],
+      "reasons": [],
+      "note": "Descriptions carry a notice that they bind no one, the decision in principle is marked binding false, and the conversation lets an accept name only an open propose, but no test or trace shows an accept of a description, product record or quote being refused."
+    },
+    {
+      "id": "CM-2",
+      "status": "document-only",
+      "code": ["src/model/message-nodes.ts", "src/mechanisms/agreements.ts"],
+      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
+      "traces": ["mortgage-main--commitments-agreement-credential.json"],
+      "reasons": [],
+      "note": "The profile specifies a version of the offer with exact terms, parties and acceptance deadline."
+    },
+    {
+      "id": "CM-3",
+      "status": "document-only",
+      "code": ["src/mechanisms/agreements.ts", "src/core/conversation.ts"],
+      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
+      "traces": ["mortgage-main--commitments-agreement-credential.json"],
+      "reasons": [],
+      "note": "The profile identifies the digest that all acceptances must share."
+    },
+    {
+      "id": "CM-4",
+      "status": "document-only",
+      "code": [
+        "src/mechanisms/agreements.ts",
+        "src/core/conversation.ts",
+        "src/wire/agreement-credential.ts"
+      ],
+      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
+      "traces": ["mortgage-main--one-proof-missing--commitments-agreement-credential.json"],
+      "reasons": [],
+      "note": "An acceptance links the exact offer and identifies an eligible acceptor and its authority."
+    },
+    {
+      "id": "CM-5",
+      "status": "document-only",
+      "code": ["src/gates/approval-release.ts", "src/gates/outbound.ts"],
+      "tests": ["test/approval-release.test.ts", "test/settlement/payment-journeys.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The commitments profile defines when approval is necessary and how it binds to the terms digest."
+    },
+    {
+      "id": "CM-6",
+      "status": "document-only",
+      "code": ["src/mechanisms/agreements.ts", "src/wire/agreement-credential.ts"],
+      "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
+      "traces": ["mortgage-main--commitments-agreement-credential.json"],
+      "reasons": [],
+      "note": "The profile states which verified proofs and conditions are required before both parties are bound."
+    },
+    {
+      "id": "CM-7",
+      "status": "partly",
+      "code": [
+        "src/core/conversation.ts",
+        "src/runtime/agent.ts",
+        "src/model/store/state.ts",
+        "src/mechanisms/agreements.ts",
+        "src/wire/agreement-credential.ts"
+      ],
+      "tests": [
+        "test/offer-withdrawal.test.ts",
+        "test/behaviour-scenarios.test.ts",
+        "test/agreements.test.ts",
+        "test/agreement-credential.test.ts"
+      ],
+      "traces": [
+        "mortgage-offer-withdrawn--baseline.json",
+        "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json",
+        "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json",
+        "home-purchase--baseline.json"
+      ],
+      "reasons": ["conversation-closed", "protocol-violation"],
+      "note": "A valid crossing withdrawal voids the offeree's agreement. After the offer deadline it requires the saved crossingEligible marker and no acknowledgement. Legacy agreements keep the deadline even when a previously verified acknowledgement cannot be restored. The offeree records any effects already attempted. End and replace have two-party tests. Replacing an agreement by propose and a term specifying cooling-off rights remain open."
+    },
+    {
+      "id": "CM-8",
+      "status": "document-only",
+      "code": ["src/mechanisms/agreements.ts", "src/gates/payment.ts"],
+      "tests": ["test/agreements.test.ts", "test/settlement/payment-journeys.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The profile describes the agreement reference on performance and the evidence that acknowledges completion."
+    },
+    {
+      "id": "CM-9",
+      "status": "document-only",
+      "code": [
+        "src/gates/outbound.ts",
+        "src/mechanisms/agreements.ts",
+        "src/mechanisms/record-audit.ts"
+      ],
+      "tests": [
+        "test/agreements.test.ts",
+        "test/record-audit.test.ts",
+        "test/vendor-fault-alternative.test.ts"
+      ],
+      "traces": ["mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json"],
+      "reasons": [],
+      "note": "The profile defines which principal is bound by an acceptance and leaves out-of-mandate responsibility to the accountability route."
+    },
+    {
+      "id": "CM-10",
+      "status": "met",
+      "code": [
+        "src/gates/payment.ts",
+        "src/mechanisms/agreements.ts",
+        "src/wire/agreement-credential.ts"
+      ],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/agreement-credential.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--fee-no-offer--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--agreement-expired--baseline.json"
+      ],
+      "reasons": ["no-agreement", "expired"],
+      "note": "Payment requires a verified current agreement, and a published run stops a fee collected after the agreement's end time at P1 with expired."
+    },
+    {
+      "id": "CM-11",
+      "status": "met",
+      "code": ["src/gates/payment.ts", "src/gates/common.ts"],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/settlement/source-admission.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--fee-amount-differs--baseline.json",
+        "mortgage-main--fee-payee-differs--baseline.json",
+        "pay-an-invoice--branch-1--baseline.json"
+      ],
+      "reasons": ["amount-differs", "payee-differs", "source-not-authoritative"],
+      "note": "The payment gate matches the amount and payee to the agreement and independently checks the payment account's source."
+    },
+    {
+      "id": "CM-12",
+      "status": "met",
+      "code": [
+        "src/gates/payment.ts",
+        "src/gates/approval-release.ts",
+        "src/mechanisms/mandate.ts"
+      ],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/settlement/payment-journeys.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "pay-an-invoice--branch-2--baseline.json",
+        "shopping-agent--asked-to-look-not-to-buy--baseline.json"
+      ],
+      "reasons": ["not-authorised", "limit-exceeded", "approval-required"],
+      "note": "The gate checks the permitted purpose and spend, then binds any required human approval to the disclosed order and terms."
+    },
+    {
+      "id": "CM-13",
+      "status": "met",
+      "code": ["src/gates/payment.ts", "src/runtime/agent.ts", "src/settlement/ledger.ts"],
+      "tests": [
+        "test/settlement/payment-checks.test.ts",
+        "test/settlement/replay.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--order-repeated--baseline.json"
+      ],
+      "reasons": ["replay-conflict"],
+      "note": "The gate derives a once-key from terms and instalment, and a published run stops the same order presented twice at P7 with replay-conflict."
+    },
+    {
+      "id": "CM-14",
+      "status": "met",
+      "code": ["src/gates/payment.ts", "src/settlement/rdf-order.ts", "src/settlement/adapter.ts"],
+      "tests": ["test/settlement/payment-checks.test.ts", "test/settlement/x402-suite.test.ts"],
+      "traces": ["mortgage-main--settlement-x402.json", "mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "The gate produces a payment instruction scoped to payee, exact amount, currency and expiry."
+    },
+    {
+      "id": "CM-15",
+      "status": "met",
+      "code": ["src/gates/payment.ts", "src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": [
+        "test/settlement/payment-journeys.test.ts",
+        "test/settlement/receipt-admission.test.ts",
+        "test/refusal-scenarios.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-fee-refusals--receipt-differs--baseline.json"
+      ],
+      "reasons": ["receipt-mismatch"],
+      "note": "Receipts are admitted through the inbound checks and compared with the agreement, and a published run refuses a provider-signed receipt for another amount with receipt-mismatch."
+    }
+  ]
+}

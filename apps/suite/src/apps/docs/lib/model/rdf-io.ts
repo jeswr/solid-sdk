@@ -11,7 +11,6 @@
  */
 import { type FetchedRdf, fetchRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
-import { Writer } from "n3";
 import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } from "./errors.js";
 
 /**
@@ -35,17 +34,9 @@ export function readRdf(url: string, fetchImpl: typeof fetch): Promise<FetchedRd
   return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS });
 }
 
-/** Serialise an in-memory dataset to Turtle (promisified n3.Writer). */
-export function serializeTurtle(
-  dataset: DatasetCore,
-  prefixes?: Record<string, string>,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const writer = new Writer({ format: "text/turtle", prefixes });
-    for (const quad of dataset) writer.addQuad(quad);
-    writer.end((err, result) => (err ? reject(err) : resolve(result)));
-  });
-}
+export { serializeTurtle } from "@jeswr/solid-docs";
+
+import { serializeTurtle } from "@jeswr/solid-docs";
 
 /** Options for {@link writeRdf}. */
 export interface WriteOptions {
@@ -91,6 +82,35 @@ export async function writeRdf(
   const init: RequestInit = { method: "PUT", redirect: "error", headers, body };
   const res = await opts.fetchImpl(url, init);
   if (!res.ok) throw new ResourceWriteError(url, res.status);
+  return { etag: res.headers.get("etag") };
+}
+
+/**
+ * Create a new member of `container` with `POST` and a `Slug`. WAC needs only Append on the
+ * container for this, whereas a `PUT` create also needs Append on the new resource itself.
+ * The dataset names its subject up front, so the server must honour the slug exactly.
+ *
+ * @throws ResourceWriteError on any non-2xx answer, or (status 502) when the server created
+ *   the member under another URL than `${container}${slug}`.
+ */
+export async function createRdfChild(
+  container: string,
+  slug: string,
+  dataset: DatasetCore,
+  fetchImpl: typeof fetch,
+): Promise<{ etag: string | null }> {
+  const expected = new URL(encodeURIComponent(slug), container).href;
+  const body = await serializeTurtle(dataset);
+  const res = await fetchImpl(container, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "text/turtle", slug },
+    body,
+  });
+  if (!res.ok) throw new ResourceWriteError(expected, res.status);
+  const location = res.headers.get("location");
+  if (!location || new URL(location, container).href !== expected)
+    throw new ResourceWriteError(expected, 502);
   return { etag: res.headers.get("etag") };
 }
 

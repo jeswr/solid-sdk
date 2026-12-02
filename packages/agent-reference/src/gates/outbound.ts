@@ -1,4 +1,72 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+
+import {
+  accessRequests,
+  deadline,
+  referenceAgreement,
+  referenceGrant,
+  referenceTerms,
+} from "../mechanisms/access-pointer.js";
+import {
+  type TranslationTerms,
+  translateTerms,
+  withinTerms,
+} from "../mechanisms/access-translation.js";
+import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
+import { tightenUsage } from "../mechanisms/usage-model.js";
+import { MessageEnvelopeNode } from "../model/envelope.js";
+import { IntentScopeNode } from "../model/intent.js";
+import { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
+import { PaymentAccountNode, PaymentFacts } from "../model/payment.js";
+import { StatementQualityNode } from "../model/quality.js";
+import { SettlementError } from "../settlement/adapter.js";
+import { carry } from "../settlement/carried.js";
+import { selectedSettlement } from "../settlement/configurations.js";
+import type {
+  PaymentApprovalBinding,
+  PaymentTaskBudget,
+  ProtocolObjects,
+  SettlementSuite,
+} from "../settlement/types.js";
+import type { PodGrant } from "../standins/pod-access.js";
+import { negotiatedRequestMatches } from "../suites/meaning-negotiated.js";
+import { termsLinks } from "../trace/linked.js";
+import { decodeJws } from "../wire/inspect.js";
+import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
+import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
+import {
+  type ApprovalState,
+  type ApprovalsRule,
+  DESIGNATED_APPROVER_FAILURE,
+} from "./approvals.js";
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
 /**
  * The outbound gate. Every action and disclosure the core proposes is checked before anything
  * leaves: mandate, recipient, disclosure, data terms, limits and approval, evidence, in that
@@ -8,34 +76,80 @@
  * The mandate decision itself is the pilot's (`evaluateIntent`); the gate reads it, adds the
  * checks around it, and builds the request the principal sees from the rule and the facts.
  */
+
 import type { OdrlRule } from "@jeswr/solid-odrl";
+import { canonicalJson, digestOf } from "../core/canonical.js";
 import type {
   ActionIntent,
   AnyMessage,
+  AudienceRef,
   AuthorisationDecision,
+  EvidenceItem,
   Iri,
   JsonObject,
 } from "../core/types.js";
-import { actionDigest, type OwnerMandate } from "../mechanisms/mandate.js";
+import { ruleInputs } from "../derive/rules.js";
+import { contributorUpperBound } from "../derive/verification.js";
+import type { FixedJointSession } from "../derive/verifiers.js";
+import {
+  actionDigest,
+  evaluateIntent,
+  evaluateMandatePolicy,
+  isPayeeScopedRule,
+  type MandateRule,
+  type MatchedMandatePermission,
+  NO_MANDATE_GRANT,
+  type OwnerMandate,
+  PILOT_ODRL_SUBSET,
+} from "../mechanisms/mandate.js";
+import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
+import type { TrustStore } from "../mechanisms/trust.js";
 import { configurationById } from "../profile/configurations.js";
+import {
+  CORE_CONTENT_VOCABULARY,
+  type ContentProfile,
+  type ContentVocabulary,
+  dataClaims,
+  freeMessageStrings,
+  freeStrings,
+  hasOpenPublicData,
+  identifiersIn,
+  type KnownContent,
+} from "../profile/content.js";
 import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
+import type { TraceObservation, TraceSink } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import {
+  type AdmittedFact,
+  type AuthorityRefusal,
+  alternativeInstalled,
   type CheckVerdict,
   checkRefs,
+  claimRequest,
   defaultName,
+  factAuthorities,
   type GateContext,
   type GateMemory,
   type ItemTerms,
   idWords,
   NOT_APPLICABLE,
   PASS_CODE,
+  recheckRetainedAuthorities,
   refsFor,
-  resolutionView,
+  resolutionTrace,
   ruleText,
 } from "./common.js";
-import { evaluateItemTerms, termsSummary } from "./quality.js";
+import {
+  checkPayment,
+  type PaymentLimit,
+  type PaymentRecord,
+  paymentBinding,
+  paymentDigest,
+  verifiedPaymentPayee,
+} from "./payment.js";
+import { evaluateItemTerms, fitnessOf, type TermsVerdict, termsSummary } from "./quality.js";
 
 /** Where the core took a proposed action from, when it came from a received message. */
 export interface ProposalOrigin {
@@ -48,18 +162,87 @@ export interface ProposalOrigin {
   /** The free text the core read. */
   readonly text: string;
 }
+/** A data-terms verdict that may also hold an undecided use for the principal (brief 31). */
+type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
+  readonly verdict: TermsVerdict["verdict"] | "ask-principal";
+};
+
+type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffect" | "ordered"> & {
+  offeror?: string;
+};
+
+type ToolKind = keyof import("../runtime/operations.js").ImplementationTools;
+
 export interface OutboundDeps {
+  readonly listedTool?: (kind: ToolKind, tool: string) => boolean;
+  readonly stopped?: () => boolean;
+  readonly recordStopped?: (subject: string, conversation?: Iri) => void;
+  readonly settlement?: SettlementSuite;
+  readonly referencePeer?: (conversation: string) => { actor: string; party: string } | undefined;
+  readonly referenceAgreementId?: (intent: ActionIntent) => string | undefined;
+  readonly recordRelease?: (intent: ActionIntent) => boolean;
+  readonly recordReleaseItem?: (intent: ActionIntent, id: string) => AdmittedFact | undefined;
+  readonly authoredProofSupports?: (
+    intent: ActionIntent,
+    item: EvidenceItem,
+    claimType: string,
+  ) => boolean;
+  /** Brief 32: whether the agent's own record supports a record-backed outgoing statement. */
+  readonly recordBacks?: (claim: Readonly<Record<string, unknown>>, recipient: string) => boolean;
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly now: () => string;
   readonly mandate: () => OwnerMandate | undefined;
   readonly gate: GateContext;
   readonly memory: GateMemory;
+  readonly policyEngine?: PolicyEngine;
   /** Whether `party` opened this conversation (a reply to its verified agent). */
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
   readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
+  readonly conversationPurpose?: (conversation: Iri) => Iri | undefined;
+  readonly conversationRetentionDays?: (conversation: Iri) => number | undefined;
   /** A stronger approval the recipient asked for in a challenge to this kind of action. */
-  readonly demandedApproval?: (intent: ActionIntent) =>
+  readonly anonymousConversation?: (id: string) => boolean;
+  readonly recipientBound?: (actor: string, party?: string) => boolean;
+  readonly recipientPinned?: (
+    party: string,
+    purpose: string | undefined,
+    recipient?: { actor?: Iri; party?: Iri },
+  ) => boolean;
+  readonly paymentApprovalMatches?: (
+    facts: PaymentFacts,
+    intent: ActionIntent,
+    at?: string,
+  ) => boolean;
+  readonly paymentRecord?: (
+    facts: PaymentFacts,
+    intent: ActionIntent,
+    releaseId?: string,
+  ) => HeldPayment;
+  readonly paymentSpent?: (
+    rule: string,
+    currency: string,
+    intent: ActionIntent,
+    at: string,
+    releaseId?: string,
+  ) => number;
+  readonly consumeApproval?: (intent: ActionIntent) => void;
+  readonly reservePayment?: (
+    intent: ActionIntent,
+    releaseId: string,
+    staged?: boolean,
+  ) => ((reason: string) => void) | undefined;
+  readonly organisationApprovals?: (
+    intent: ActionIntent,
+    rule: ApprovalsRule,
+    at: string,
+  ) => ApprovalState;
+  readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
+  readonly personApproved?: (intent: ActionIntent, at?: string) => boolean;
+  readonly demandedApproval?: (
+    intent: ActionIntent,
+    at?: string,
+  ) =>
     | {
         readonly approval: Iri;
         readonly label: string;
@@ -74,19 +257,69 @@ export interface Release {
   readonly verdicts: readonly CheckVerdict[];
   /** The decision the runtime acts on (limits can turn an autonomous permit into an ask). */
   readonly decision: AuthorisationDecision;
+  readonly paymentBudget?: PaymentTaskBudget;
+  readonly ownerApprovalRequired?: boolean;
+  readonly designatedApprovalRequired?: boolean;
+  readonly paymentRule?: Iri;
 }
 
+type ActionApproval = { id: Iri; decision: "approve" | "deny"; payment?: PaymentApprovalBinding };
+type PaymentMandateRule = MandateRule & { readonly limit?: PaymentLimit };
+
 const OUTCOME_VERDICT: Record<OutboundOutcome, Verdict> = {
+  "ask-more": "ask-more",
   go: "pass",
   "ask-principal": "ask-principal",
   stop: "fail",
 };
+
+/**
+ * The one purpose a message is signed and checked under (UNS-1). The action intent and the
+ * message body must name the same purpose when both name one: disagreeing purposes refuse the
+ * release instead of choosing one. Without either, the conversation's purpose applies.
+ */
+export function releasePurpose(
+  intentPurpose: unknown,
+  conversationPurpose: unknown,
+  bodyPurpose: unknown,
+): { readonly ok: true; readonly purpose?: Iri } | { readonly ok: false } {
+  const named = (purpose: unknown) => (typeof purpose === "string" ? purpose : undefined);
+  const intended = named(intentPurpose);
+  const declared = named(bodyPurpose);
+  if (intended !== undefined && declared !== undefined && intended !== declared)
+    return { ok: false };
+  const purpose = intended ?? declared ?? named(conversationPurpose);
+  return purpose === undefined ? { ok: true } : { ok: true, purpose };
+}
+
+/**
+ * The purpose a message body declares for its own release: its `purpose` field. A proposal's
+ * `terms.purpose` is not read: it names the purpose of the agreement being negotiated, which
+ * may differ from the purpose of the proposer's own action (a lender's counter-proposal for a
+ * mortgage application is sent under its credit-assessment purpose).
+ */
+export function declaredPurpose(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const { purpose } = body as { purpose?: unknown };
+  return typeof purpose === "string" ? purpose : undefined;
+}
 
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
 }
 
 function mandateReason(decision: AuthorisationDecision): string {
+  if (
+    [
+      "source-unknown",
+      "excessive-scope",
+      "expired",
+      "mandate-withdrawn",
+      "lookup-failed",
+      "unsupported-configuration",
+    ].includes(decision.reason)
+  )
+    return decision.reason;
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
   if (decision.outcome === "indeterminate") return "indeterminate-policy";
   return "not-authorised";
@@ -94,7 +327,194 @@ function mandateReason(decision: AuthorisationDecision): string {
 
 export class OutboundGate {
   /** Releases that ended in go, waiting for the message or effect that carries them out. */
-  private readonly pendingGo = new Set<string>();
+  private activeAction: Pick<TraceEventInput, "actionDigest" | "actionScope"> = {};
+
+  private releaseObservation(intent: ActionIntent, value: unknown): TraceObservation {
+    const support = intent.parameters.support;
+    return {
+      kind: "payload",
+      value,
+      ...(Array.isArray(support)
+        ? { support: support.filter((id): id is string => typeof id === "string") }
+        : {}),
+    };
+  }
+
+  private setAction(intent: ActionIntent): void {
+    const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
+    const { evidence, ...otherParameters } = parameters;
+    this.activeAction = {
+      actionDigest: actionDigest(intent),
+      actionScope: {
+        action,
+        target,
+        operation,
+        conversation,
+        recipient,
+        purpose,
+        evidence: Array.isArray(evidence) ? evidence.map(String) : [],
+        ...(Array.isArray(evidence)
+          ? { otherParametersDigest: digestOf({ ...intent, parameters: otherParameters }) }
+          : {}),
+      },
+    };
+  }
+
+  private readonly pendingGo = new Map<string, readonly Iri[]>();
+  private authorities?: Set<Iri>;
+  private relianceBinding?: { subject: string; digest: string };
+
+  /** The authorities relied on by the successful check of this exact action. */
+  actionAuthorities(intent: ActionIntent): readonly Iri[] {
+    return this.pendingGo.get(actionDigest(intent)) ?? [];
+  }
+
+  private relyOnResolution(resolution: Resolution | undefined): void {
+    if (resolution?.outcome === "accepted")
+      for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
+  }
+
+  private relyOnRetainedAuthorities(authorities: readonly Iri[] | undefined, at: string) {
+    const refusal = recheckRetainedAuthorities(this.deps.gate.resolver, authorities, at);
+    if (!refusal) for (const party of authorities ?? []) this.authorities?.add(party);
+    return refusal;
+  }
+
+  private refuseRetainedSource(
+    verdicts: CheckVerdict[],
+    subject: string,
+    refusal: AuthorityRefusal,
+  ) {
+    const reason = "source-not-authoritative";
+    const caption = refusal.detail;
+    this.verdict(verdicts, subject, "evidence", "fail", caption, {
+      reason,
+      ...(refusal.block ? resolutionTrace(refusal.block, this.deps.gate) : {}),
+    });
+    this.decide("stop", caption, reason);
+    return reason;
+  }
+
+  /** CORE-K-3 for the authorities an effect or release relies on. */
+  checkAuthorityBlocks(
+    authorities: readonly Iri[],
+    at: string,
+    question?: (party: Iri) => string | undefined,
+  ) {
+    if (!authorities.length) return undefined;
+    const resolver = this.deps.gate.resolver;
+    if (!resolver)
+      return { detail: "The current own-list policy is unavailable for the retained authorities." };
+    for (const party of authorities) {
+      if (!isAuthorityIri(party))
+        return { detail: "Reliance requires absolute IRIs for the supporting authorities." };
+      const block = resolver.resolveBlock({
+        party,
+        at,
+        question: question?.(party) ?? `May the agent still rely on ${party} for this release?`,
+      });
+      if (block)
+        return {
+          detail: block.path[0]?.says ?? block.answer,
+          block,
+        };
+    }
+  }
+
+  checkReleaseAuthorities(
+    message: Pick<AnyMessage, "to">,
+    authorities: readonly Iri[] | undefined,
+  ) {
+    const recipient = this.releaseRecipientRefusal(message.to);
+    if (recipient) return { ...recipient, recipient: true };
+    if (authorities === undefined) return { detail: "Release authority provenance is missing." };
+    const parties = new Set(authorities);
+    if (message.to?.party) parties.add(message.to.party);
+    if (message.to?.actor) parties.add(message.to.actor);
+    return this.checkAuthorityBlocks([...parties], this.deps.now());
+  }
+
+  namedApprovalPrompt(intent: ActionIntent, count: number): string | undefined {
+    const action = IntentScopeNode.fromIntent(intent).action;
+    if (!(PILOT_ODRL_SUBSET.actions as readonly string[]).includes(action)) return undefined;
+    return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
+  }
+
+  refuseQueuedRelease(
+    message: AnyMessage,
+    refusal: { detail: string; block?: Resolution; recipient?: boolean },
+  ): void {
+    const gate = this.deps.gate;
+    const check = refusal.recipient ? "recipient" : "evidence";
+    gate.sink?.emit({
+      part: "outbound-gate",
+      kind: "check",
+      check,
+      verdict: "fail",
+      messageId: message.id,
+      caption: refusal.detail,
+      ...checkRefs(gate, check),
+      reason: "not-authorised",
+      ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
+    });
+    gate.sink?.emit({
+      part: "outbound-gate",
+      kind: "decision",
+      verdict: OUTCOME_VERDICT.stop,
+      outcome: "stop",
+      messageId: message.id,
+      caption: refusal.detail,
+      reason: "not-authorised",
+    });
+  }
+  private activePayment: PaymentFacts | undefined;
+  private activePaymentDocument: unknown;
+
+  private readonly checkedPayments = new Map<string, PaymentFacts>();
+  private readonly paymentDocuments = new Map<string, unknown>();
+
+  async paymentOrder(intent: ActionIntent): Promise<unknown> {
+    const key = actionDigest(intent);
+    const facts = this.checkedPayments.get(key);
+    if (!facts || !this.pendingGo.has(key)) throw new TypeError("Payment was not checked");
+    const suite = selectedSettlement(
+      this.deps.gate.configuration?.layers.settlement,
+      this.deps.settlement,
+    );
+    let objects: ProtocolObjects;
+    try {
+      objects = await suite.order(
+        { facts, digest: paymentDigest(facts) },
+        { party: this.deps.identity.party ?? this.deps.identity.actor },
+      );
+    } catch (error) {
+      if (error instanceof SettlementError) {
+        this.emit({
+          part: "outbound-gate",
+          kind: "check",
+          check: "evidence",
+          verdict: "fail",
+          reason: error.reason,
+          caption: "The selected protocol verifier refuses the carried payment object.",
+        });
+        this.decide("stop", "The protocol payment object failed verification.", error.reason);
+      }
+      throw error;
+    }
+    const trace = suite.trace ? await suite.trace(objects) : await paymentTrace(facts);
+    const carried = suite.id === "rdf-order" ? objects.objects[0]?.shown : carry(objects);
+    this.paymentDocuments.set(key, carried);
+    this.emit({
+      part: "outbound-gate",
+      kind: "propose",
+      caption:
+        suite.id === "rdf-order"
+          ? "The gate builds the checked payment order in RDF."
+          : "The gate builds the checked protocol payment order.",
+      settlement: trace,
+    });
+    return carried;
+  }
 
   constructor(private readonly deps: OutboundDeps) {}
 
@@ -106,20 +526,40 @@ export class OutboundGate {
     return this.name(this.deps.identity.party);
   }
 
-  private emit(event: TraceEventInput): void {
-    this.deps.gate.sink?.emit(event);
+  private emit(event: TraceEventInput, observation?: TraceObservation): void {
+    if (
+      this.deps.stopped?.() &&
+      (event.kind === "ask-principal" ||
+        (event.part === "outbound-gate" && event.kind === "decision")) &&
+      event.reason !== "stopped-by-principal"
+    )
+      return;
+    this.deps.gate.sink?.emit(
+      {
+        ...(event.part === "outbound-gate" || event.kind === "message-out"
+          ? this.activeAction
+          : {}),
+        ...event,
+        ...(this.activePayment
+          ? { settlementFacts: this.activePayment }
+          : this.activePaymentDocument
+            ? { settlementDocument: this.activePaymentDocument }
+            : {}),
+      },
+      observation,
+    );
   }
 
   private verdict(
     out: CheckVerdict[],
     subject: string,
-    check: OutboundCheck,
+    check: OutboundCheck | "fitness",
     verdict: Verdict,
     caption: string,
     extra: Partial<TraceEventInput> = {},
   ): void {
     // Every verdict carries a code; a pass without one of its own takes the check's pass code.
-    if (verdict === "pass" && !extra.reason) extra = { reason: PASS_CODE[check], ...extra };
+    if (verdict === "pass" && !extra.reason) extra = { ...extra, reason: PASS_CODE[check] };
     out.push({
       type: "check-verdict",
       gate: "outbound",
@@ -141,49 +581,521 @@ export class OutboundGate {
     });
   }
 
-  private decide(outcome: OutboundOutcome, caption: string, reason?: string): void {
-    this.emit({
-      part: "outbound-gate",
-      kind: "decision",
-      verdict: OUTCOME_VERDICT[outcome],
-      outcome,
-      ...(reason ? { reason } : {}),
-      caption,
-    });
+  private decide(
+    outcome: OutboundOutcome,
+    caption: string,
+    reason?: string,
+    release?: Pick<TraceEventInput, "messageId" | "messageDigest" | "effectRelease">,
+    observation?: TraceObservation,
+  ): void {
+    this.emit(
+      {
+        part: "outbound-gate",
+        kind: "decision",
+        verdict: OUTCOME_VERDICT[outcome],
+        outcome,
+        ...release,
+        ...(reason ? { reason } : {}),
+        caption,
+      },
+      observation,
+    );
   }
 
-  private findRule(id: string | undefined): { rule: OdrlRule; withApproval: boolean } | undefined {
-    const m = this.deps.mandate();
-    if (!m || !id) return undefined;
-    const auto = m.autonomous.permissions?.find((r) => r.id === id);
-    if (auto) return { rule: auto, withApproval: false };
-    const ask = m.withApproval.permissions?.find((r) => r.id === id);
-    return ask ? { rule: ask, withApproval: true } : undefined;
+  checkTool(kind: ToolKind, tool: string, subject: string, intent?: ActionIntent): boolean {
+    if (this.deps.listedTool?.(kind, tool) !== false) return true;
+    if (intent) this.setAction(intent);
+    else this.activeAction = {};
+    const reason = "unsupported-operation";
+    this.verdict(
+      [],
+      subject,
+      "mandate",
+      "fail",
+      "The tool is absent from the signed implementation statement.",
+      { reason },
+    );
+    this.decide("stop", "The implementation statement does not list the proposed tool.", reason);
+    return false;
+  }
+
+  rejectEffect(
+    intent: ActionIntent,
+    reason: string,
+    blocked?: Resolution,
+  ): readonly CheckVerdict[] {
+    this.setAction(intent);
+    const verdicts: CheckVerdict[] = [];
+    const approval = reason === "approval-mismatch" || reason === "approval-denied";
+    this.verdict(
+      verdicts,
+      digestOf(intent),
+      approval ? "limits-approval" : "evidence",
+      "fail",
+      `The effect is stopped before execution: ${reason}.`,
+      { reason, ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}) },
+    );
+    this.decide(
+      "stop",
+      approval
+        ? "The effect lacks a current approval for this exact action."
+        : "Required effect evidence is unavailable or withdrawn.",
+      reason,
+    );
+    return verdicts;
+  }
+
+  private refuseUntrustedDeliberation(
+    verdicts: CheckVerdict[],
+    subject: string,
+    platform: Iri | undefined,
+    at: string,
+  ): boolean {
+    const resolver = this.deps.gate.resolver;
+    let blocked: Resolution | undefined;
+    let caption: string;
+    if (!isAuthorityIri(platform)) {
+      caption = "Term approval requires an absolute IRI for the deliberation platform.";
+    } else if (!resolver) {
+      caption =
+        "The agent cannot rely on the platform's approval because the own-list policy is unavailable.";
+    } else {
+      blocked = resolver.resolveBlock({
+        party: platform,
+        at,
+        question: `May the agent rely on ${this.name(platform)} for term approval?`,
+      });
+      if (!blocked) {
+        this.authorities?.add(platform);
+        return false;
+      }
+      caption = "The agent cannot rely on the blocked deliberation platform for term approval.";
+    }
+    const reason = "source-not-authoritative";
+    this.verdict(verdicts, subject, "disclosure", "fail", caption, {
+      reason,
+      ...(blocked ? resolutionTrace(blocked, this.deps.gate) : {}),
+    });
+    this.decide("stop", caption, reason);
+    return true;
+  }
+
+  /** Profile key control and trust/representation remain separate checks. */
+  async webIdRecipient(
+    actor: string | undefined,
+    configuration: string,
+    subject: string,
+  ): Promise<string | undefined> {
+    const reason = await this.deps.gate.webId?.recipient(actor, configuration);
+    if (reason) {
+      this.verdict(
+        [],
+        subject,
+        "recipient",
+        "fail",
+        "The recipient's profile key cannot be bound to its registered identity.",
+        { reason },
+      );
+      this.decide("stop", "The recipient identity cannot be established.", reason);
+    }
+    return reason;
+  }
+
+  /** Independent record availability is an evidence precondition, never a core assertion. */
+  async ensureRecord(
+    subject: string,
+    { deferWaitDecision = false, retryBeforeDecision = false } = {},
+  ): Promise<boolean> {
+    const mirror = this.deps.gate.recordMirror;
+    if (!mirror) return true;
+    const retry = async () => {
+      if (!mirror.recover) return false;
+      await mirror.recover();
+      return mirror.flush();
+    };
+    if (retryBeforeDecision) {
+      // A failed relay flush can reject. Try recovery before reporting unavailability.
+      try {
+        if (await mirror.flush()) return true;
+      } catch {
+        // A rejected flush leaves the record unavailable until recovery succeeds.
+      }
+      if (await retry().catch(() => false)) return true;
+    } else if (await mirror.flush()) return true;
+    this.verdict(
+      [],
+      subject,
+      "evidence",
+      "indeterminate",
+      "The independent record store is unavailable; the action waits.",
+      { reason: "record-unavailable" },
+    );
+    const wait = () =>
+      this.decide(
+        "ask-more",
+        "The action waits for the independent record store.",
+        "record-unavailable",
+      );
+    // At final publication a successful retry belongs to the current authorisation run.
+    if (retryBeforeDecision || !deferWaitDecision) {
+      wait();
+      return retryBeforeDecision ? false : retry();
+    }
+    let recovered = false;
+    try {
+      recovered = await retry();
+      return recovered;
+    } finally {
+      if (!recovered) wait();
+    }
+  }
+
+  private narrowerAnswer(
+    claim: JsonObject,
+    purpose: string | undefined,
+    recipient: string | undefined,
+  ): string | undefined {
+    if (!purpose || !recipient || claim.method === "derived") return undefined;
+    const held = this.deps.memory.context(this.deps.gate.taskId ?? "*");
+    for (const fact of held) {
+      if (
+        !fact.accepted ||
+        fact.source !== recipient ||
+        this.deps.memory.facts.get(fact.id)?.digest !== fact.digest
+      )
+        continue;
+      if (fact.claimType === "derivation.request") {
+        const request = fact.statement?.value as JsonObject | undefined;
+        if (request?.purpose !== purpose || !Array.isArray(request.assurances)) continue;
+        const rule = this.deps.gate.rules?.find(
+          (r) => r.id === request.rule && digestOf(r) === request.ruleDigest,
+        );
+        if (!rule || !ruleInputs(rule).includes(String(claim.claimType))) continue;
+        if (
+          this.deps.gate.acceptedProofs?.some(
+            (a) =>
+              a.rule === rule.id &&
+              a.purposes.includes(purpose) &&
+              Array.isArray(request.assurances) &&
+              request.assurances.includes(a.assurance) &&
+              this.deps.gate.proofSystems?.has(a.method),
+          )
+        )
+          return "a proof of the requested result";
+      }
+      if (
+        fact.claimType === "joint.message" &&
+        ["joint.count", "joint.sum"].includes(String(claim.claimType))
+      ) {
+        const message = fact.statement?.value as JsonObject | undefined;
+        const fixed = this.deps.gate.fixedJointSessions?.[String(message?.sessionId)];
+        if (
+          fixed &&
+          fixed.purpose === purpose &&
+          message?.session &&
+          digestOf(message.session) === digestOf(fixed.session) &&
+          this.deps.gate.acceptedJoint?.some(
+            (a) =>
+              a.rule === fixed.rule && a.method === fixed.method && a.purposes.includes(purpose),
+          ) &&
+          this.deps.gate.jointProtocols?.has(fixed.method)
+        )
+          return "a joint contribution to the fixed session";
+      }
+    }
+    return undefined;
+  }
+
+  /** DER-21/22/23 before an opaque proof, contribution, partial or numeric release. */
+  checkDerivationRelease(
+    input: {
+      subject: string;
+      purpose: string;
+      recipient: string;
+      inputs: readonly string[];
+      way: "proof" | "joint contribution" | "joint partial" | "joint outcome";
+      minimumGroup?: number;
+      evidenceOk?: boolean;
+      partyAtFault?: string;
+      suppressed?: boolean;
+      record?: JsonObject;
+    },
+    contributionSession?: FixedJointSession,
+  ): boolean {
+    const verdicts: CheckVerdict[] = [];
+    this.verdict(
+      verdicts,
+      input.subject,
+      "disclosure",
+      "pass",
+      `The gate chooses ${input.way}, revealing only the answer or committed contribution instead of attaching private inputs.`,
+      {
+        reason: "minimal-disclosure",
+        rule: {
+          id: "DER-21",
+          text: "Prefer the least revealing way accepted by the request and profile.",
+        },
+      },
+    );
+    if (input.way === "joint contribution" && contributionSession) {
+      const { session, rule, method } = contributionSession;
+      const roster = session.roster as JsonObject[];
+      const slot = roster.find(({ party }) => party === this.deps.identity.party);
+      const subjectMatches =
+        slot?.computeOnly === true ||
+        input.inputs.every(
+          (id) =>
+            this.deps.memory.facts.get(id)?.statement?.subject ===
+            contributionSession.question.subject,
+        );
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        subjectMatches ? "pass" : "fail",
+        "Each input is a statement about the subject fixed in the question.",
+        {
+          reason: subjectMatches ? "terms-allow" : "prohibited",
+          rule: { id: "DA-8", text: "Only commit inputs about the subject fixed in the question." },
+        },
+      );
+      if (!subjectMatches) {
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
+      const minimum = this.deps.gate.acceptedJoint?.find(
+        (entry) =>
+          entry.rule === rule &&
+          entry.method === method &&
+          entry.purposes.includes(input.purpose) &&
+          entry.item === contributionSession.question.item,
+      )?.minimumContributors;
+      const belowMinimum =
+        minimum === undefined
+          ? !!session.wire // The native protocol requires a local profile entry.
+          : Number(session.minimumContributors) < minimum ||
+            contributorUpperBound(contributionSession) < minimum;
+      if (slot?.computeOnly !== true && belowMinimum) {
+        this.verdict(
+          verdicts,
+          input.subject,
+          "data-terms",
+          "fail",
+          "The session's stated minimum or upper bound on contributors with inputs is below this contributor's required minimum.",
+          {
+            reason: "prohibited",
+            rule: {
+              id: "DER-14b",
+              text: "Compute-only slots are excluded from the contributor minimum.",
+            },
+          },
+        );
+        this.decide("stop", "The contribution stays with its holder.", "prohibited");
+        return false;
+      }
+    }
+    for (const id of input.inputs) {
+      const item = this.deps.memory.facts.get(id);
+      for (const action of ["use", "distribute"] as const) {
+        const t = evaluateItemTerms(item?.terms, {
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action,
+          target: id,
+          purpose: input.purpose,
+          recipient: input.recipient,
+          minimumGroup: input.minimumGroup,
+          at: this.deps.now(),
+        });
+        const ok = !!item && t.verdict === "pass";
+        this.verdict(
+          verdicts,
+          input.subject,
+          "data-terms",
+          ok ? "pass" : "fail",
+          `Each input must permit derivation for this purpose and recipient: ${id}. ${t.text}`,
+          { reason: ok ? "terms-allow" : "prohibited", rule: { id: "DER-22", text: t.text } },
+        );
+        if (!ok) {
+          this.decide("stop", "An input's data terms prohibit this derivation.", "prohibited");
+          return false;
+        }
+      }
+    }
+    if (input.suppressed) {
+      this.verdict(
+        verdicts,
+        input.subject,
+        "data-terms",
+        "fail",
+        "The verified outcome is below the minimum group or has too few contributors; no number is released.",
+        {
+          reason: "prohibited",
+          rule: { id: "DER-22", text: "Minimum group size is a term of the data." },
+        },
+      );
+      this.decide(
+        "stop",
+        "Only the verifiable refusal outcome may go to the requester.",
+        "prohibited",
+      );
+      return false;
+    }
+    if (this.deps.stopped?.()) {
+      this.stopForPrincipal(input.subject, undefined, verdicts);
+      return false;
+    }
+    const ok = input.evidenceOk !== false;
+    this.verdict(
+      verdicts,
+      input.subject,
+      "evidence",
+      ok ? "pass" : "fail",
+      ok
+        ? "The evidence record retains the derivation and every contribution."
+        : `A contribution does not verify; backend reason: ${input.record?.reason ?? "unknown"}; check: ${input.record?.check ?? "unknown"}; roster index: ${input.record?.index ?? "unknown"}; party at fault: ${input.partyAtFault ?? "unknown"}.`,
+      {
+        reason: ok ? "evidence-complete" : "derivation-not-verified",
+        rule: {
+          id: "DER-23",
+          text: "Retain the derivation record, input references and contributions.",
+        },
+      },
+    );
+    if (!ok)
+      this.decide(
+        "stop",
+        "Joint evidence failed before a partial or total left.",
+        "derivation-not-verified",
+      );
+    return ok;
+  }
+
+  private disclosedFact(intent: ActionIntent, id: string): AdmittedFact | undefined {
+    return this.deps.recordReleaseItem?.(intent, id) ?? this.deps.memory.facts.get(id);
   }
 
   private labels(intent: ActionIntent): string[] {
     const ids = intent.parameters.evidence;
     return Array.isArray(ids)
-      ? ids.map((id) => this.deps.memory.facts.get(String(id))?.label ?? "a statement")
+      ? ids.map((id) => this.disclosedFact(intent, String(id))?.label ?? "a statement")
       : [];
   }
 
   private describeAction(intent: ActionIntent): string {
+    const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
-    const task = this.deps.gate.taskLabel?.(intent.target);
-    if (intent.action === "compensate")
-      return `pay ${String(p.amount ?? "?")} ${String(p.currency ?? "")} to ${this.name(intent.recipient)}`;
-    if (intent.action === "distribute") {
+    const task = this.deps.gate.taskLabel?.(scope.target);
+    if (scope.action === "compensate")
+      return `pay ${String(p.amount ?? "?")} ${String(p.currency ?? "")} to ${this.name(scope.recipient)}`;
+    if (scope.action === "distribute") {
       const labels = this.labels(intent);
-      return `share ${labels.length > 0 ? listWords(labels) : idWords(intent.target)} with ${this.name(intent.recipient)}`;
+      return `share ${labels.length > 0 ? listWords(labels) : idWords(scope.target, this.name)} with ${this.name(scope.recipient)}`;
     }
-    if (task && task !== intent.target)
-      return `take the next step in ${task} with ${this.name(intent.recipient)}`;
-    return `${intent.action} ${idWords(intent.target)} with ${this.name(intent.recipient)}`;
+    if (task && task !== scope.target)
+      return `take the next step in ${task} with ${this.name(scope.recipient)}`;
+    return `${scope.action} ${idWords(scope.target, this.name)} with ${this.name(scope.recipient)}`;
+  }
+
+  private actionSupport(intent: ActionIntent) {
+    const scope = IntentScopeNode.fromIntent(intent);
+    const ctx = this.deps.gate;
+    const supportIds = [intent.parameters.support, intent.parameters.evidence].flatMap((v) =>
+      Array.isArray(v) ? v.map(String) : [],
+    );
+    const requiredClaims =
+      ctx.actionClaims
+        ?.filter((rule) => rule.action === scope.action || rule.action === scope.operation)
+        .flatMap((rule) => rule.claims) ?? [];
+    return { supportIds, requiredClaims };
+  }
+
+  private personalReliance(
+    intent: ActionIntent,
+    { supportIds, requiredClaims } = this.actionSupport(intent),
+  ) {
+    const ctx = this.deps.gate;
+    return Object.values(this.deps.memory.relianceHolds).filter(
+      (held) =>
+        held.task === (ctx.taskId ?? intent.conversation) &&
+        ctx.personMayRelyOn?.includes(String(held.statement.claimType)) &&
+        (supportIds.includes(String(held.statement.id)) ||
+          (!supportIds.length && requiredClaims.includes(String(held.statement.claimType)))),
+    );
+  }
+
+  effectMayNeedStepUp(
+    intent: ActionIntent,
+    matched: MatchedMandatePermission | undefined,
+    overBudget: boolean,
+  ): boolean {
+    if (
+      this.actionLimits(intent, matched, this.deps.now()).text ||
+      this.deps.demandedApproval?.(intent) ||
+      this.personalReliance(intent).length ||
+      (!!this.deps.gate.email && intent.operation === "urn:op:email")
+    )
+      return true;
+    return intent.action === "pay" && overBudget;
+  }
+
+  private actionLimits(
+    intent: ActionIntent,
+    matched: MatchedMandatePermission | undefined,
+    at: string,
+    releaseId?: string,
+  ) {
+    const limit = (matched?.rule as PaymentMandateRule | undefined)?.limit;
+    const paymentExceeded =
+      intent.action === "pay" &&
+      this.paymentExceedsLimit(intent, matched?.rule.id, limit, at, releaseId);
+    return {
+      limit,
+      paymentExceeded,
+      text: paymentExceeded
+        ? "This payment exceeds the mandate's per-action or calendar-month limit."
+        : this.exceededLimit(intent),
+    };
+  }
+
+  /** The same approval rule used for release, named requests, and submitted answers. */
+  actionApprovalRule(
+    intent: ActionIntent,
+    matched: MatchedMandatePermission | undefined,
+    at: string,
+  ): ApprovalsRule | undefined {
+    const { paymentExceeded } = this.actionLimits(intent, matched, at);
+    if (paymentExceeded && matched?.withApproval) return undefined;
+    const exception = this.paymentApprovalException(intent, matched, paymentExceeded, at);
+    return exception?.exceeded
+      ? undefined
+      : (exception?.rule?.approvals ?? matched?.rule.approvals);
+  }
+
+  private paymentExceedsLimit(
+    intent: ActionIntent,
+    rule: string | undefined,
+    limit: PaymentLimit | undefined,
+    at: string,
+    releaseId?: string,
+  ): boolean {
+    if (!limit) return false;
+    const amount = Math.round(Number(intent.parameters.amount) * 100);
+    return (
+      intent.parameters.currency !== limit.currency ||
+      amount > Math.round(limit.perAction * 100) ||
+      (this.deps.paymentSpent?.(rule ?? "", limit.currency, intent, at, releaseId) ?? Infinity) +
+        amount >
+        Math.round(limit.perPeriod * 100)
+    );
   }
 
   private exceededLimit(intent: ActionIntent): string | undefined {
+    const scope = IntentScopeNode.fromIntent(intent);
     const limits = this.deps.gate.principalLimits;
+    const commitment = limits?.commitments?.[scope.operation];
+    if (commitment && Number(intent.parameters.amount) > commitment.maxAmount)
+      return `This commitment exceeds the principal's ${commitment.currency} ${commitment.maxAmount} limit.`;
     const days = intent.parameters.retentionDays;
     if (
       limits?.maxRetentionDays !== undefined &&
@@ -195,13 +1107,48 @@ export class OutboundGate {
   }
 
   /** The request the principal sees, built from the rule and the facts of the action. */
-  approvalRequest(intent: ActionIntent, limitText: string | undefined): string {
+  approvalRequest(
+    intent: ActionIntent,
+    limitText: string | undefined,
+    evidence: readonly EvidenceItem[] = [],
+  ): string {
+    const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
-    const who = this.name(intent.recipient);
-    if (intent.action === "distribute") {
-      const labels = this.labels(intent);
+    const who = this.name(scope.recipient);
+    if (typeof p.termsDigest === "string") {
+      const terms = this.deps.offerTerms(p.termsDigest);
+      const due = terms?.compensation;
+      if (due && typeof due === "object" && !Array.isArray(due)) {
+        const rule = this.deps
+          .mandate()
+          ?.withApproval.permissions?.find((r) => r.target === scope.target) as
+          | (OdrlRule & { limit?: PaymentLimit })
+          | undefined;
+        return `May I accept ${String(terms?.service ?? "the service")} from ${this.paymentPayeeLabel(String(due.payee))} for ${String(due.amount)} ${String(due.currency)}?${rule?.limit ? ` Your payment limit is ${rule.limit.perAction} ${rule.limit.currency}.` : ""}`;
+      }
+    }
+    if (scope.action === "distribute") {
+      const items = new Map<string, string | undefined>();
+      for (const item of evidence) {
+        if (!isClaimEvidence(item)) continue;
+        try {
+          const claim = unverifiedEvidenceClaim(item);
+          if (typeof claim.id === "string" && typeof claim.claimType === "string")
+            items.set(claim.id, claim.claimType);
+        } catch {
+          // Unreadable credentials are handled by the evidence check.
+        }
+      }
+      if (Array.isArray(p.evidence))
+        for (const id of p.evidence.map(String)) if (!items.has(id)) items.set(id, undefined);
+      const labels = [...items].map(([id, kind]) => {
+        const fact = this.disclosedFact(intent, id);
+        const label = fact?.label ?? idWords(id, this.name);
+        const claimType = fact?.claimType ?? kind;
+        return claimType ? `${label} (${claimType})` : label;
+      });
       const uses = [
-        intent.purpose ? `use them for ${idWords(intent.purpose)}` : "",
+        scope.purpose ? `use them for ${idWords(scope.purpose, this.name)}` : "",
         typeof p.retentionDays === "number" ? `keep them for ${p.retentionDays} days` : "",
         Array.isArray(p.onward) && p.onward.length > 0
           ? `pass them on only to ${listWords(p.onward.map((o) => this.name(String(o))))}`
@@ -209,11 +1156,206 @@ export class OutboundGate {
       ].filter(Boolean);
       return `${who} asks for ${labels.length === 1 ? "one" : labels.length === 2 ? "two" : labels.length} of your statements: ${listWords(labels)}. They would ${listWords(uses)}.${
         limitText ? ` ${limitText}` : ""
-      } May I share them?`;
+      }${this.referenceApproval(intent)} May I share them?`;
     }
     return `${who} asks me to ${this.describeAction(intent)}${
-      intent.purpose ? ` for ${idWords(intent.purpose)}` : ""
+      scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
     }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
+  }
+
+  private referenceApproval(intent: ActionIntent): string {
+    if (!this.deps.gate.accessPod) return "";
+    const access = accessRequests.safeParse(intent.parameters.access);
+    if (!access.success) return "";
+    const grants = this.accessGrants(intent) ?? [];
+    return grants
+      .map(
+        ({ pointer }) =>
+          ` ${this.name(intent.recipient)}'s agent will be able to read ${this.deps.memory.facts.get(pointer.item.id)?.label ?? "the statement"} in your storage until ${pointer.validUntil.slice(0, 10)}.`,
+      )
+      .join("");
+  }
+
+  private readonly checkedAccess = new Map<string, readonly PodGrant[]>();
+
+  accessGrants(intent: ActionIntent): readonly PodGrant[] | undefined {
+    return this.checkedAccess.get(actionDigest(intent));
+  }
+
+  stopAccessRelease(): void {
+    this.decide(
+      "stop",
+      "The pod grant and reference delivery could not be completed.",
+      "execution-failed",
+    );
+  }
+
+  referenceRetentionDays(agreedDays: number): number {
+    const end = this.deps.mandate()?.validUntil;
+    if (!end) return 0;
+    const daysRemaining = (Date.parse(end) - Date.parse(this.deps.now())) / 86_400_000;
+    // Keep the issued lease strictly within the period covered by the releasing mandate.
+    return Math.max(0, Math.min(agreedDays, Math.ceil(daysRemaining) - 1));
+  }
+
+  private checkAccessScope(intent: ActionIntent, retentionDays: number | undefined): boolean {
+    const pod = this.deps.gate.accessPod;
+    if (!pod || pod.actor !== this.deps.identity.actor) return true;
+    const items = Array.isArray(intent.parameters.evidence) ? intent.parameters.evidence : [];
+    const held = items.filter((id) => typeof id === "string" && pod.stored(id));
+    const access = accessRequests.safeParse(intent.parameters.access);
+    if (!held.length) return intent.parameters.access === undefined;
+    if (
+      !access.success ||
+      access.data.length !== held.length ||
+      new Set(access.data.map((a) => a.item)).size !== held.length
+    )
+      return false;
+    const peer = this.deps.referencePeer?.(intent.conversation);
+    return (
+      !!peer &&
+      peer.party === intent.recipient &&
+      retentionDays !== undefined &&
+      access.data.every(
+        (a) =>
+          held.includes(a.item) &&
+          pod.stored(a.item)?.resource === a.resource &&
+          a.reader === peer.actor &&
+          a.retentionDays <= this.referenceRetentionDays(retentionDays),
+      )
+    );
+  }
+
+  private planAccess(
+    intent: ActionIntent,
+    mandate: OdrlRule | undefined,
+  ):
+    | {
+        grants: PodGrant[];
+        translated: boolean;
+      }
+    | undefined {
+    const pod = this.deps.gate.accessPod;
+    const access = accessRequests.safeParse(intent.parameters.access);
+    const agreement = this.deps.referenceAgreementId?.(intent);
+    const offer = referenceAgreement.safeParse(
+      this.deps.offerTerms(String(intent.parameters.termsDigest)),
+    );
+    const peer = this.deps.referencePeer?.(intent.conversation);
+    if (
+      !pod ||
+      pod.actor !== this.deps.identity.actor ||
+      !access.success ||
+      !agreement ||
+      !offer.success ||
+      !peer ||
+      !intent.purpose ||
+      intent.purpose !== offer.data.purpose ||
+      offer.data.application.applicant !== pod.owner
+    )
+      return undefined;
+
+    const now = this.deps.now();
+    const grants: PodGrant[] = [];
+    const translated =
+      this.deps.gate.configuration?.layers["usage-control"] === "solid-access-control";
+    const grant = referenceGrant(agreement, offer.data, pod.owner, peer.party).policy;
+    const deleteBy = deadline(now, offer.data.retentionDays);
+    for (const request of access.data) {
+      const stored = pod.stored(request.item);
+      const supplier = this.deps.memory.facts.get(request.item)?.terms;
+      if (!stored || !supplier) return undefined;
+      let until = deadline(now, request.retentionDays);
+      let policies: string[] | undefined;
+      let remainder: string[] | undefined;
+      if (translated) {
+        if (!mandate) return undefined;
+        const inputs: TranslationTerms = {
+          supplier: supplier.policy,
+          grant,
+          mandate,
+          item: stored.id,
+          resource: stored.resource,
+          agent: peer.actor,
+          recipient: peer.party,
+          purpose: intent.purpose,
+          mandateTarget: intent.target,
+          at: now,
+          until,
+        };
+        const proposed = translateTerms(inputs);
+        const rule =
+          proposed.rule && (this.deps.gate.translateAccess?.(proposed.rule) ?? proposed.rule);
+        if (!rule || !withinTerms(rule, inputs)) return undefined;
+        policies = [...rule.policies];
+        remainder = [...proposed.remainder];
+        until = rule.until;
+      }
+      if (
+        Date.parse(until) > Date.parse(deleteBy) ||
+        // Check the lease's authorization window and the copy's agreed retention against
+        // the signed supplier terms, independent of the core's summary retentionDays.
+        evaluateItemTerms(supplier, {
+          agent: this.deps.identity.actor,
+          action: "distribute",
+          target: request.item,
+          purpose: intent.purpose,
+          recipient: peer.party,
+          at: now,
+          until,
+          reader: peer,
+          retentionDays: offer.data.retentionDays,
+          recipientAllowed: (role) => this.recipientAllows(peer.party, role),
+        }).verdict !== "pass"
+      )
+        return undefined;
+      const fragment = `reference-${digestOf({ agreement, item: stored.id }).replace(/[^a-z0-9-]/gi, "")}`;
+      grants.push({
+        fragment,
+        pointer: {
+          id: `${stored.resource}.acl#${fragment}`,
+          issuer: pod.actor,
+          owner: pod.owner,
+          resource: stored.resource,
+          digest: stored.digest,
+          agreement,
+          purpose: intent.purpose,
+          item: { id: stored.id, claimType: stored.claimType, issuer: stored.issuer },
+          reader: peer,
+          modes: ["Read"],
+          validFrom: now,
+          validUntil: until,
+          terms: referenceTerms(supplier, grant),
+          copy: { permitted: true, deleteBy },
+          ...(policies && remainder ? { policies, remainder } : {}),
+        },
+      });
+    }
+    return { grants, translated };
+  }
+
+  private paymentPayeeLabel(party: string | undefined): string {
+    const item = this.deps.memory
+      .context(this.deps.gate.taskId ?? "*")
+      .find(
+        (item) =>
+          item.accepted &&
+          item.claimType === "valuer.registration" &&
+          item.subject === party &&
+          this.deps.memory.facts.get(item.id)?.digest === item.digest &&
+          typeof item.statement?.name === "string",
+      );
+    return typeof item?.statement?.name === "string" &&
+      !/https?:\/\/|urn:/.test(item.statement.name)
+      ? item.statement.name
+      : this.name(party);
+  }
+  private paymentApprovalRequest(
+    facts: PaymentFacts,
+    service: string | undefined,
+    limit?: PaymentLimit,
+  ): string {
+    return `May I pay ${facts.amount ?? "the stated amount"} ${facts.currency ?? ""} to ${this.paymentPayeeLabel(facts.payee)} for ${service ?? "the agreed service"}?${limit ? ` Your limit is ${limit.perAction} ${limit.currency} per payment and ${limit.perPeriod} ${limit.currency} per calendar month.` : ""}`;
   }
 
   /** Statements about the principal, or facts it holds, that a message carries. */
@@ -221,12 +1363,10 @@ export class OutboundGate {
     const party = this.deps.identity.party;
     const out: string[] = [];
     for (const e of message.evidence ?? []) {
-      if (e.role !== "credential" || e.format !== "jws-compact") continue;
+      if (!isClaimEvidence(e)) continue;
       let payload: JsonObject = {};
       try {
-        payload = JSON.parse(
-          Buffer.from(e.value.split(".")[1] ?? "", "base64url").toString("utf8"),
-        ) as JsonObject;
+        payload = unverifiedEvidenceClaim(e);
       } catch {
         out.push("an unreadable statement");
         continue;
@@ -240,8 +1380,10 @@ export class OutboundGate {
   }
 
   private unsignedAllowed(message: AnyMessage): boolean {
-    return (configurationById(message.configuration)?.unsignedRequestKinds ?? []).includes(
-      message.kind,
+    const envelope =
+      message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
+    return (configurationById(envelope.configurationId)?.unsignedRequestKinds ?? []).includes(
+      envelope.messageKind,
     );
   }
 
@@ -266,8 +1408,9 @@ export class OutboundGate {
 
   /** The request the principal sees when a recipient asked for a stronger approval. */
   strongerApprovalRequest(intent: ActionIntent, label: string): string {
-    const task = this.deps.gate.taskLabel?.(intent.operation) ?? idWords(intent.operation);
-    return `Before ${this.name(intent.recipient)} will go ahead with ${task}, it asks you to approve with ${label}. May I ask you to do that now?`;
+    const scope = IntentScopeNode.fromIntent(intent);
+    const task = this.deps.gate.taskLabel?.(scope.operation) ?? idWords(scope.operation, this.name);
+    return `Before ${this.name(scope.recipient)} will go ahead with ${task}, it asks you to approve with ${label}. May I ask you to do that now?`;
   }
 
   /**
@@ -284,13 +1427,337 @@ export class OutboundGate {
     });
   }
 
+  principalInstruction(action: "stop" | "resume"): void {
+    const text =
+      action === "stop"
+        ? "This agent was stopped by the principal. Pending and unused approvals were cancelled."
+        : "The principal resumed this agent.";
+    this.emit({
+      part: "principal",
+      kind: "principal-instruction",
+      chat: { who: "agent", text },
+      caption: text,
+      ...(action === "stop" ? { reason: "stopped-by-principal" } : {}),
+    });
+  }
+
+  /** Check 5 of a stopped release. The earlier checks retain their own verdicts. */
+  stopForPrincipal(subject: string, conversation?: Iri, verdicts: CheckVerdict[] = []): void {
+    const reason = "stopped-by-principal";
+    const text = "This action stopped because the principal stopped the agent.";
+    this.verdict(verdicts, subject, "limits-approval", "fail", text, {
+      reason,
+      rule: { id: "CORE-OUT-10", text: "A stopped agent cannot release any action." },
+    });
+    this.decide("stop", text, reason);
+    this.deps.recordStopped?.(subject, conversation);
+  }
+
+  stopBoundary(subject: string, conversation?: Iri): boolean {
+    if (!this.deps.stopped?.()) return false;
+    this.activeAction = {};
+    this.activePayment = undefined;
+    this.activePaymentDocument = undefined;
+    this.stopForPrincipal(subject, conversation);
+    return true;
+  }
+
+  private budgetApprovalAllowed(intent: ActionIntent, verifiedPayee?: Iri): boolean {
+    const mandate = this.deps.mandate();
+    const at = this.deps.now();
+    if (
+      !mandate ||
+      Date.parse(mandate.validFrom) > Date.parse(at) ||
+      Date.parse(mandate.validUntil) <= Date.parse(at)
+    )
+      return false;
+    const engine = this.deps.policyEngine ?? solidOdrlEngine;
+    const request = {
+      agent: this.deps.identity.actor,
+      action: intent.action,
+      target: intent.target,
+      purpose: intent.purpose,
+      recipient: intent.recipient,
+      retentionDays:
+        typeof intent.parameters.retentionDays === "number"
+          ? intent.parameters.retentionDays
+          : undefined,
+      at,
+    };
+    const autonomous = evaluateMandatePolicy(
+      engine,
+      mandate.autonomous,
+      request,
+      verifiedPayee,
+    ).effect;
+    return (
+      (autonomous === "permit" || autonomous === "not-applicable") &&
+      evaluateMandatePolicy(engine, mandate.withApproval, request, verifiedPayee).effect ===
+        "permit"
+    );
+  }
+
+  private budgetVerdict(subject: string, verdicts: CheckVerdict[], mayAsk: boolean): string {
+    const text = "The task exceeds its action rate or step budget.";
+    this.verdict(verdicts, subject, "limits-approval", mayAsk ? "ask-principal" : "fail", text, {
+      reason: "budget-exceeded",
+      rule: { id: "CORE-OUT-6", text: "The gate enforces the task's action rate and step budget." },
+    });
+    return text;
+  }
+
+  private holdBudget(
+    intent: ActionIntent,
+    subject: string,
+    verdicts: CheckVerdict[],
+    mayAsk: boolean,
+    evidence: readonly EvidenceItem[] = [],
+  ): "ask-principal" | "stop" {
+    const reason = "budget-exceeded";
+    const text = this.budgetVerdict(subject, verdicts, mayAsk);
+    const outcome = mayAsk ? "ask-principal" : "stop";
+    this.decide(outcome, text, reason);
+    if (mayAsk)
+      this.emit({
+        part: "principal",
+        kind: "ask-principal",
+        actionDigest: actionDigest(intent),
+        reason,
+        chat: { who: "agent", text: this.approvalRequest(intent, text, evidence) },
+        caption: "The gate asks the principal to approve this exact action over the task budget.",
+      });
+    return outcome;
+  }
+
+  release(
+    intent: ActionIntent,
+    decision: AuthorisationDecision,
+    evidence: readonly EvidenceItem[] = [],
+    budgetExceeded: boolean | PaymentTaskBudget = false,
+    approval?: ActionApproval,
+    mayAskBudget = true,
+    actionApprovalUnavailable?: string,
+    matched?: MatchedMandatePermission,
+  ): Release {
+    const subject = actionDigest(intent);
+    this.pendingGo.delete(subject);
+    const effects: (() => void)[] = [];
+    const sink = this.deps.gate.sink;
+    const request = this.deps.requestNamedApproval;
+    const check = this.actionEvaluator(
+      this.deps.now,
+      sink && {
+        agent: sink.agent,
+        linked: sink.linked,
+        observePayloads: sink.observePayloads,
+        emit: (event, observation) => effects.push(() => sink.emit(event, observation)),
+      },
+      request && ((intent, people) => effects.push(() => request(intent, people))),
+    );
+    const authorities = new Set<Iri>();
+    check.authorities = authorities;
+    check.emailContext = this.emailContext;
+    check.emailContextVerdicts = this.emailContextVerdicts;
+    const previousAccess = this.checkedAccess.get(subject);
+    if (previousAccess) check.checkedAccess.set(subject, previousAccess);
+    const checked = check.checkAction(
+      intent,
+      decision,
+      evidence,
+      budgetExceeded,
+      approval,
+      mayAskBudget && actionApprovalUnavailable === undefined,
+      actionApprovalUnavailable,
+      matched,
+    );
+    this.activeAction = check.activeAction;
+    this.activePayment = check.activePayment;
+    this.activePaymentDocument = check.activePaymentDocument;
+    this.emailContext = check.emailContext;
+    this.emailContextVerdicts = check.emailContextVerdicts;
+    const access = check.checkedAccess.get(subject);
+    if (access) this.checkedAccess.set(subject, access);
+    else this.checkedAccess.delete(subject);
+    const payment = check.checkedPayments.get(subject);
+    if (payment) this.checkedPayments.set(subject, payment);
+    const binding = check.relianceBinding;
+    if (binding) this.deps.memory.relianceBindings[binding.subject] = binding.digest;
+    for (const apply of effects) apply();
+    if (!this.deps.stopped?.()) {
+      if (checked.outcome === "go") this.pendingGo.set(subject, [...authorities]);
+      return checked;
+    }
+    const verdicts = [...checked.verdicts];
+    this.stopForPrincipal(subject, intent.conversation, verdicts);
+    return {
+      outcome: "stop",
+      verdicts,
+      decision: { ...checked.decision, outcome: "deny", reason: "stopped-by-principal" },
+    };
+  }
+
+  private actionEvaluator(
+    now: OutboundDeps["now"],
+    sink?: TraceSink,
+    requestNamedApproval?: OutboundDeps["requestNamedApproval"],
+  ): OutboundGate {
+    return new OutboundGate({
+      ...this.deps,
+      now,
+      gate: { ...this.deps.gate, sink },
+      requestNamedApproval,
+    });
+  }
+
+  /** Check a staged effect without recording or changing what the live gate has staged. */
+  checkEffectRelease(
+    intent: ActionIntent,
+    decision: AuthorisationDecision,
+    evidence: readonly EvidenceItem[],
+    budgetExceeded: boolean | PaymentTaskBudget,
+    approval: ActionApproval | undefined,
+    mayAskBudget: boolean,
+    matched: MatchedMandatePermission | undefined,
+    releaseId: string,
+    emailContext?: { text: string; approved: boolean },
+  ): Release {
+    const gate = this.actionEvaluator(() => decision.at);
+    gate.holdEmailContext(emailContext);
+    return gate.checkAction(
+      intent,
+      decision,
+      evidence,
+      budgetExceeded,
+      approval,
+      mayAskBudget,
+      undefined,
+      matched,
+      releaseId,
+    );
+  }
+
+  paymentPayee(intent: ActionIntent, at: string): Iri | undefined {
+    if (intent.action !== "pay") return undefined;
+    const facts = PaymentFacts.fromIntent(
+      intent,
+      this.deps.identity.party ?? this.deps.identity.actor,
+      at,
+    );
+    return this.heldPaymentPayee(facts, intent, this.deps.paymentRecord?.(facts, intent), at);
+  }
+
+  private heldPaymentPayee(
+    facts: PaymentFacts,
+    intent: ActionIntent,
+    held: HeldPayment | undefined,
+    at = this.deps.now(),
+  ): Iri | undefined {
+    if (!held) return undefined;
+    return verifiedPaymentPayee(facts, {
+      ...held,
+      now: at,
+      payer: this.deps.identity.party ?? this.deps.identity.actor,
+      purpose: intent.purpose,
+    });
+  }
+
+  /** The with-approval permission can replace an autonomous cap, subject to its own limits. */
+  private paymentApprovalException(
+    intent: ActionIntent,
+    matched: MatchedMandatePermission | undefined,
+    paymentExceeded: boolean,
+    at: string,
+    releaseId?: string,
+  ): { rule?: PaymentMandateRule; exceeded: boolean } | undefined {
+    if (!paymentExceeded || matched?.withApproval) return undefined;
+    const mandate = this.deps.mandate();
+    if (!mandate) return undefined;
+    const request = {
+      agent: this.deps.identity.actor,
+      action: intent.action,
+      target: intent.target,
+      purpose: intent.purpose,
+      recipient: intent.recipient,
+      retentionDays:
+        typeof intent.parameters.retentionDays === "number"
+          ? intent.parameters.retentionDays
+          : undefined,
+      at,
+    };
+    const verdict = evaluateMandatePolicy(
+      this.deps.policyEngine ?? solidOdrlEngine,
+      mandate.withApproval,
+      request,
+      this.paymentPayee(intent, at),
+    );
+    if (verdict.effect !== "permit") return undefined;
+    const rule = verdict.matchedPermission as PaymentMandateRule | undefined;
+    return {
+      rule,
+      exceeded: this.paymentExceedsLimit(intent, rule?.id, rule?.limit, at, releaseId),
+    };
+  }
+
   /** Checks 1 to 5 for a proposed action, around the pilot's mandate decision. */
-  release(intent: ActionIntent, decision: AuthorisationDecision): Release {
+  private checkAction(
+    intent: ActionIntent,
+    decision: AuthorisationDecision,
+    evidence: readonly EvidenceItem[],
+    budgetExceeded: boolean | PaymentTaskBudget,
+    approval: ActionApproval | undefined,
+    mayAskBudget: boolean,
+    actionApprovalUnavailable?: string,
+    matched?: MatchedMandatePermission,
+    releaseId?: string,
+  ): Release {
+    this.setAction(intent);
+    const selected =
+      this.deps.gate.carriage?.() ?? this.deps.gate.configuration?.pilotConfiguration;
+    if (selected && !alternativeInstalled(this.deps.gate, selected))
+      decision = { ...decision, outcome: "deny", reason: "unsupported-configuration" };
+    const statusFailure =
+      decision.policy.evaluator === "grant-withdrawal"
+        ? undefined
+        : (this.deps.gate.mandateCredential?.outbound() ??
+          this.deps.gate.authorizationGrant?.outbound?.());
+    if (statusFailure) decision = { ...decision, outcome: "deny", reason: statusFailure };
+    const scope = IntentScopeNode.fromIntent(intent);
+    this.activePayment = undefined;
+    this.activePaymentDocument = undefined;
     const subject = actionDigest(intent);
     const verdicts: CheckVerdict[] = [];
+    const stopForRequiredApproval = (detail: string): Release => {
+      const reason = "approval-required";
+      this.verdict(verdicts, subject, "limits-approval", "fail", detail, { reason });
+      this.decide("stop", detail, reason);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+    };
     const ctx = this.deps.gate;
-    const matched = this.findRule(decision.matchedRule);
-    const ruleRef = matched
+    const at = this.deps.now();
+    const {
+      limit,
+      paymentExceeded,
+      text: limitText,
+    } = this.actionLimits(intent, matched, at, releaseId);
+    const exception = this.paymentApprovalException(
+      intent,
+      matched,
+      paymentExceeded,
+      at,
+      releaseId,
+    );
+    const designatedException = exception?.rule?.approvals;
+    const approvalMatch =
+      designatedException && exception.rule
+        ? { rule: exception.rule, withApproval: true }
+        : matched;
+    const approvals = approvalMatch?.rule.approvals;
+    const ownerLimitText = designatedException ? this.exceededLimit(intent) : limitText;
+    const emailDecision = !!ctx.email && scope.operation === "urn:op:email";
+    const person = ctx.personDecisions?.some(({ action }) => action === scope.action);
+    const hasNamedApprover = !!approvals?.people?.length;
+    const designatedStepUp = !!approvals && (hasNamedApprover || approvalMatch?.withApproval);
+    const ruleRef = matched?.rule.id
       ? {
           rule: {
             id: matched.rule.id ?? decision.policy.id,
@@ -302,6 +1769,193 @@ export class OutboundGate {
           },
         }
       : {};
+    let verifiedPayee: Iri | undefined;
+    let askPayment: ((budget?: PaymentTaskBudget, roleNotice?: string) => Release) | undefined;
+    let paymentApprovalReason: string | undefined;
+    let paymentApproved = false;
+    let paymentApprovalNeeded = false;
+    if (scope.action === "pay") {
+      let bindingRefusal: AuthorityRefusal | undefined;
+      const facts = PaymentFacts.fromIntent(
+        intent,
+        this.deps.identity.party ?? this.deps.identity.actor,
+        this.deps.now(),
+      );
+      this.activePayment = facts;
+      const held = this.deps.paymentRecord?.(facts, intent, releaseId);
+      if (held?.agreement) facts.attachAgreement(held.agreement);
+      verifiedPayee = this.heldPaymentPayee(facts, intent, held, at);
+      const payeeScoped = isPayeeScopedRule(matched?.rule);
+      const canAsk = !!exception && !exception.exceeded;
+      const requiresLimitApproval = canAsk && payeeScoped;
+      const paymentCapRefused = paymentExceeded && (matched?.withApproval || exception?.exceeded);
+      paymentApprovalNeeded =
+        (requiresLimitApproval && !designatedException) ||
+        decision.basis === "owner-approval" ||
+        (decision.outcome === "approval-required" && !designatedStepUp) ||
+        ((person || emailDecision) && !approvals);
+      paymentApproved =
+        (this.deps.personApproved?.(intent, at) === true || decision.basis === "owner-approval") &&
+        this.deps.paymentApprovalMatches?.(facts, intent, at) === true;
+      const result = checkPayment(facts, {
+        now: this.deps.now(),
+        payer: this.deps.identity.party ?? this.deps.identity.actor,
+        purpose: scope.purpose,
+        agreement: held?.agreement,
+        proofsVerified: held?.proofsVerified ?? false,
+        inEffect: held?.inEffect ?? false,
+        ...(payeeScoped ? { payeeScope: { verifiedPayee } } : {}),
+        protocolScoped:
+          (ctx.configuration?.layers.settlement ?? "rdf-order") ===
+          (this.deps.settlement?.id ?? "rdf-order"),
+        ordered: held?.ordered ?? (() => false),
+        accountBindings: this.deps.memory
+          .context(ctx.taskId ?? scope.conversation)
+          .filter(
+            (item) =>
+              item.accepted === true &&
+              item.claimType === "payee-account" &&
+              this.deps.memory.facts.get(item.id)?.digest === item.digest &&
+              item.statement?.account === facts.account &&
+              (!item.statement?.validUntil ||
+                Date.parse(String(item.statement.validUntil)) > Date.parse(this.deps.now())) &&
+              typeof item.statement?.payee === "string",
+          )
+          .map((item) =>
+            PaymentAccountNode.create(
+              String(item.statement?.payee),
+              String(item.statement?.account),
+            ),
+          ),
+        binding: () =>
+          paymentBinding(
+            intent,
+            this.deps.memory,
+            ctx.taskId ?? scope.conversation,
+            this.deps.now(),
+            this.deps.identity.actor,
+            (label) => this.recipientAllows(scope.recipient, label),
+            (fact) => {
+              const current = this.deps.memory.facts.get(fact.id);
+              bindingRefusal = this.relyOnRetainedAuthorities(
+                current ? factAuthorities(current) : undefined,
+                this.deps.now(),
+              );
+              return bindingRefusal ? "source-not-authoritative" : undefined;
+            },
+          ),
+        mandate: () =>
+          decision.outcome === "deny" || decision.outcome === "indeterminate"
+            ? { reason: mandateReason(decision) }
+            : paymentCapRefused
+              ? { reason: "limit-exceeded" }
+              : requiresLimitApproval
+                ? { requiresApproval: true }
+                : paymentExceeded && !paymentApproved && !designatedException
+                  ? { reason: "limit-exceeded", ask: canAsk }
+                  : {},
+        approval: () =>
+          decision.reason === "approval-denied"
+            ? "denied"
+            : paymentApproved
+              ? "approved"
+              : paymentApprovalNeeded
+                ? "required"
+                : "unneeded",
+      });
+      if (!result.ok && result.ask && actionApprovalUnavailable)
+        return stopForRequiredApproval(actionApprovalUnavailable);
+      for (const v of result.verdicts)
+        this.verdict(
+          verdicts,
+          subject,
+          v.check === "receipt" ? "receipt" : v.check,
+          v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
+          (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
+          {
+            reason: v.reason ?? PASS_CODE[v.check],
+            ...(v.check === "P4" && bindingRefusal?.block
+              ? resolutionTrace(bindingRefusal.block, ctx)
+              : {}),
+          },
+        );
+      if (result.ok) {
+        this.checkedPayments.set(subject, facts);
+      } else if (result.ask) {
+        paymentApprovalReason = result.reason ?? "approval-required";
+      } else {
+        const missing = result.reason === "structured-form-required";
+        const outcome = missing ? "ask-more" : "stop";
+        this.decide(
+          outcome,
+          bindingRefusal?.detail ?? result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
+          result.reason,
+        );
+        if (result.reason === "amount-differs")
+          this.emit({
+            part: "principal",
+            kind: "propose",
+            caption: "The gate explains the difference in the requested fee.",
+            chat: {
+              who: "agent",
+              text: `The agreed fee is ${held?.agreement?.duty?.constraint?.amount} ${held?.agreement?.duty?.constraint?.currency}. The invoice asks for ${facts.amount} ${facts.currency}. I have stopped the payment.`,
+            },
+          });
+        return {
+          outcome,
+          verdicts,
+          decision: {
+            ...decision,
+            outcome: missing ? "ask-more" : "deny",
+            reason: result.reason ?? "protocol-violation",
+          },
+        };
+      }
+      // The payment gate supplies the exact-order ask once the generic checks allow it.
+      askPayment = (budget, roleNotice) => {
+        const reason = budget ? "budget-exceeded" : (paymentApprovalReason ?? "approval-required");
+        const detail = budget
+          ? this.budgetVerdict(subject, verdicts, true)
+          : (result.verdicts.at(-1)?.fact ?? "This payment requires approval.");
+        const heldDecision: AuthorisationDecision = {
+          ...decision,
+          outcome: "approval-required",
+          reason,
+        };
+        const text = this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
+        const budgetNotice = budget
+          ? `This also goes over the task budget of ${budget.maxSteps} proposal steps and ${budget.maxActions} actions per ${budget.actionWindowMs / 1000} seconds. This exception covers this exact payment once in any action window until the approval expires. Do you also approve this exception?`
+          : undefined;
+        const demanded = this.deps.demandedApproval?.(intent, at);
+        const strongerNotice =
+          demanded && !demanded.approvedBy
+            ? `After you approve, ${demanded.label} is still required.`
+            : undefined;
+        this.decide("ask-principal", detail, reason);
+        this.emit({
+          part: "principal",
+          kind: "ask-principal",
+          actionDigest: subject,
+          rule: ruleRef.rule ?? {
+            id: heldDecision.policy.id,
+            text: "The mandate requires approval for the agreement and this exact payment order.",
+          },
+          caption: budget
+            ? "The gate asks for approval of the agreement, exact order and task budget exception."
+            : "The gate asks for approval of the agreement and exact order.",
+          chat: {
+            who: "agent",
+            text: [text, budgetNotice, roleNotice, strongerNotice].filter(Boolean).join(" "),
+          },
+        });
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: heldDecision,
+          ...(budget ? { paymentBudget: budget } : {}),
+        };
+      };
+    }
 
     // 1. Mandate.
     if (decision.outcome === "deny" || decision.outcome === "indeterminate") {
@@ -319,7 +1973,7 @@ export class OutboundGate {
           rule: {
             id: decision.policy.id,
             text: `No rule in ${this.owner}'s mandate lets the agent ${this.describeAction(intent)}${
-              intent.purpose ? ` for ${idWords(intent.purpose)}` : ""
+              scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
             } (${decision.reason}).`,
           },
         },
@@ -332,13 +1986,319 @@ export class OutboundGate {
       subject,
       "mandate",
       "pass",
-      `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.`,
+      decision.policy.evaluator === "grant-withdrawal"
+        ? "The original grant authorizes removal of its own access rule at expiry."
+        : `${this.owner}'s mandate covers this action${matched?.withApproval ? ", with approval" : ""}.`,
       ruleRef,
     );
 
+    if (!this.commitmentShape(intent))
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "malformed" },
+      };
+
+    if (
+      ctx.negotiatedMeaning &&
+      scope.operation === ctx.negotiatedMeaning.operation &&
+      scope.action === "distribute"
+    ) {
+      const at = this.deps.now();
+      const approved =
+        negotiatedRequestMatches(
+          this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
+          ctx.negotiatedMeaning.term,
+        ) &&
+        ctx.negotiatedMeaning.approved(
+          scope.conversation,
+          this.deps.identity.party,
+          scope.recipient,
+          at,
+        );
+      if (
+        approved &&
+        this.refuseUntrustedDeliberation(verdicts, subject, ctx.negotiatedMeaning.platform, at)
+      )
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "source-not-authoritative" },
+        };
+      if (!approved && actionApprovalUnavailable)
+        return stopForRequiredApproval(actionApprovalUnavailable);
+      this.verdict(
+        verdicts,
+        subject,
+        "disclosure",
+        approved ? "pass" : "ask-principal",
+        approved
+          ? "The principals approved this exact definition of irregular income for this exchange."
+          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+        { reason: approved ? "minimal-disclosure" : "approval-required" },
+      );
+      if (!approved) {
+        this.decide(
+          "ask-principal",
+          "Approval of the proposed definition is required before relying on it.",
+          "approval-required",
+        );
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: { ...decision, outcome: "approval-required", reason: "approval-required" },
+        };
+      }
+    }
+
+    const taskItems = this.deps.memory.context(ctx.taskId ?? scope.conversation);
+    const actionSupport = this.actionSupport(intent);
+    const { requiredClaims } = actionSupport;
+    const reliance = this.personalReliance(intent, actionSupport);
+    const relianceIds = new Set(reliance.map((h) => String(h.statement.id)));
+
+    // Check the evidence actually offered when a receiver requested a less revealing answer.
+    // A raw input does not become suitable support merely because a required result is absent.
+    const narrower =
+      requiredClaims.length > 0 &&
+      evidence.some((item) => {
+        if (!isClaimEvidence(item)) return false;
+        try {
+          return this.narrowerAnswer(unverifiedEvidenceClaim(item), scope.purpose, scope.recipient);
+        } catch {
+          return false; // The message gate refuses uninspectable evidence.
+        }
+      });
+    if (narrower) {
+      this.verdict(
+        verdicts,
+        subject,
+        "disclosure",
+        "fail",
+        "The receiver's request and profile allow a less revealing answer than the proposed evidence.",
+        {
+          reason: "excessive-scope",
+          rule: {
+            id: "DER-21",
+            text: "Prefer an available proof to disclosing its private inputs.",
+          },
+        },
+      );
+      this.decide(
+        "stop",
+        "The private input is held for the less revealing answer.",
+        "excessive-scope",
+      );
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "excessive-scope" },
+      };
+    }
+
+    const denyRetainedSource = (block: AuthorityRefusal): Release => {
+      const reason = this.refuseRetainedSource(verdicts, subject, block);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+    };
+    // A held self-report may be put to the principal without admitting it as a fact.
+    // Apply the own-list veto to its issuer wherever an own-list policy is installed.
+    if (ctx.resolver)
+      for (const held of reliance) {
+        const block = this.relyOnRetainedAuthorities([String(held.statement.issuer)], at);
+        if (block) return denyRetainedSource(block);
+      }
+    for (const claimType of requiredClaims) {
+      let blocked: AuthorityRefusal | undefined;
+      const admitted = [...this.deps.memory.facts.values()].find((fact) => {
+        if (fact.claimType !== claimType || !fact.statement) return false;
+        if (
+          !taskItems.some(
+            (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
+          ) ||
+          fitnessOf(
+            StatementQualityNode.from({
+              ...fact.statement,
+              method: fact.method ?? fact.statement.method,
+            } as unknown as import("./quality.js").QualityClaim),
+            ctx.reliance,
+            at,
+          ).verdict !== "pass" ||
+          evaluateItemTerms(fact.terms, {
+            name: this.deps.gate.name,
+            agent: this.deps.identity.actor,
+            action: "use",
+            target: fact.id,
+            purpose: scope.purpose,
+            at,
+          }).verdict !== "pass"
+        )
+          return false;
+        const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+        blocked ??= block;
+        return !block;
+      });
+      const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
+        (v) => (Array.isArray(v) ? v : []),
+      );
+      const reading = taskItems.find(
+        (i) =>
+          i.kind === "reading" && (i.claimType === claimType || proposedSupport.includes(i.id)),
+      );
+      if (
+        !admitted &&
+        !evidence.some((item) => this.deps.authoredProofSupports?.(intent, item, claimType))
+      ) {
+        if (reliance.some((h) => h.statement.claimType === claimType)) continue;
+        if (blocked) return denyRetainedSource(blocked);
+        const refusal = Object.entries(this.deps.memory.refusals).find(([key]) =>
+          key.startsWith(`${ctx.taskId ?? scope.conversation}|${claimType}|`),
+        )?.[1];
+        if (refusal) {
+          this.verdict(
+            verdicts,
+            subject,
+            "fitness",
+            "fail",
+            `Required ${claimType} was refused: ${refusal}.`,
+            { reason: refusal },
+          );
+          this.decide("stop", "A refused source cannot authorize the action.", refusal);
+          return {
+            outcome: "stop",
+            verdicts,
+            decision: { ...decision, outcome: "deny", reason: refusal },
+          };
+        }
+        const letter = taskItems.find(
+          (item) =>
+            item.kind === "statement" &&
+            item.accepted &&
+            item.claimType === "unstructured-content" &&
+            this.deps.memory.facts.get(item.id)?.digest === item.digest &&
+            ctx.claimSources?.[claimType]?.includes(item.source) &&
+            (ctx.resolver?.resolveSource({
+              evaluator: this.deps.identity.actor,
+              source: item.source,
+              claimType,
+              subject: item.subject,
+              at: this.deps.now(),
+            }).outcome ?? "accepted") === "accepted",
+        );
+        if (!reading && !letter && !taskItems.some((i) => i.kind === "content")) {
+          this.verdict(verdicts, subject, "fitness", "fail", claimRequest(ctx, claimType), {
+            reason: "evidence-missing",
+          });
+          this.decide("stop", "Required evidence is missing.", "evidence-missing");
+          return {
+            outcome: "stop",
+            verdicts,
+            decision: { ...decision, outcome: "deny", reason: "evidence-missing" },
+          };
+        }
+        const original = taskItems.find((i) => i.digest === reading?.statement?.originalDigest);
+        const acceptedSources = (ctx.claimSources?.[claimType] ?? []).filter(
+          (source) =>
+            (ctx.resolver?.resolveSource({
+              evaluator: this.deps.identity.actor,
+              source,
+              claimType,
+              subject: reading?.subject,
+              at: this.deps.now(),
+            }).outcome ?? "accepted") === "accepted",
+        );
+        const requestSource = letter?.source ?? acceptedSources[0] ?? original?.source ?? "unknown";
+        const request = letter
+          ? `Ask ${requestSource} for structured evidence. ${claimRequest(ctx, claimType, [requestSource])}`
+          : `Structured form required: ${claimType}; request source ${requestSource}; original ${reading?.statement?.originalDigest}. ${claimRequest(ctx, claimType, acceptedSources)}`;
+        this.verdict(verdicts, subject, "fitness", "ask-more", request, {
+          reason: "structured-form-required",
+        });
+        this.decide(
+          "ask-more",
+          `Ask source ${requestSource} for ${claimType}.`,
+          "structured-form-required",
+        );
+        return {
+          outcome: "ask-more",
+          verdicts,
+          decision: { ...decision, outcome: "ask-more", reason: "structured-form-required" },
+        };
+      }
+    }
+
+    // Labels, not the core's confidence, determine whether support is admitted (CORE-IN-16).
+    const support = [intent.parameters.support, intent.parameters.evidence].flatMap((v) =>
+      Array.isArray(v) ? v : [],
+    );
+    for (const id of support) {
+      const fact = this.disclosedFact(intent, String(id));
+      if (!fact) continue;
+      const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+      if (block) return denyRetainedSource(block);
+    }
+    if (
+      support.some((id) => !this.disclosedFact(intent, String(id)) && !relianceIds.has(String(id)))
+    ) {
+      const unacceptedReading = taskItems.find(
+        (i) => i.kind === "reading" && support.includes(i.id),
+      );
+      const failed = support
+        .map((id) => this.deps.memory.refusals[`statement:${String(id)}`])
+        .find(Boolean);
+      const reason = failed ?? (unacceptedReading ? "method-not-accepted" : "evidence-invalid");
+      this.verdict(
+        verdicts,
+        subject,
+        unacceptedReading ? "fitness" : "evidence",
+        "fail",
+        "The proposed action relies on a statement that was not admitted.",
+        { reason },
+      );
+      this.decide("stop", "Unaccepted support cannot authorize an action.", reason);
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason },
+      };
+    }
+
+    if (
+      ctx.originHosted &&
+      scope.action === "distribute" &&
+      Array.isArray(intent.parameters.evidence) &&
+      intent.parameters.evidence.some(
+        (id) => typeof id === "string" && ctx.originHosted?.nonTransferable(id),
+      )
+    ) {
+      this.verdict(
+        verdicts,
+        subject,
+        "evidence",
+        "fail",
+        "A source-hosted unsigned record cannot be forwarded as transferable evidence.",
+        { reason: "evidence-invalid" },
+      );
+      this.decide(
+        "stop",
+        "The unsigned origin observation stays in the verifier’s own record.",
+        "evidence-invalid",
+      );
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "evidence-invalid" },
+      };
+    }
     // 2. Recipient.
     if (
-      !this.recipient(verdicts, subject, intent.recipient, intent.operation, intent.conversation)
+      !this.recipient(
+        verdicts,
+        subject,
+        { party: scope.recipient },
+        scope.operation,
+        scope.conversation,
+        scope.purpose,
+      )
     ) {
       this.decide(
         "stop",
@@ -349,50 +2309,326 @@ export class OutboundGate {
     }
 
     // 3. Disclosure, then 4. data terms: either can stop the release.
-    // Without a configuration (the pilot's own callers) the gate adds no checks of its own.
-    const blocked = ctx.configuration
-      ? (this.disclosure(verdicts, subject, intent) ?? this.dataTerms(verdicts, subject, intent))
-      : undefined;
+    // An email's context checks come first in that position (brief 31 §2.4).
+    const email = this.emailContext;
+    this.emailContext = undefined;
+    if (email) {
+      const context = this.checkEmailContext(intent, email.text, email.approved);
+      verdicts.push(...context);
+      this.emailContextVerdicts = context;
+      const failed = context.find((verdict) => verdict.verdict === "fail");
+      if (failed)
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: failed.reason ?? "prohibited" },
+        };
+    }
+    const blocked =
+      ctx.configuration || this.deps.recordRelease?.(intent) || this.deps.stopped?.()
+        ? (this.disclosure(verdicts, subject, intent) ??
+          this.dataTerms(verdicts, subject, intent, undefined, matched?.rule))
+        : undefined;
     if (blocked) {
       this.decide("stop", "The action is stopped; nothing leaves.", blocked);
-      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny" } };
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: blocked },
+      };
     }
 
-    // 5. Limits and approval.
-    const limitText = this.exceededLimit(intent);
-    const limitRule = ctx.principalLimits && limitText ? { id: ctx.principalLimits.id } : undefined;
+    if (
+      ctx.recordBackedClaims?.length &&
+      evidence.some((item) => {
+        if (!isClaimEvidence(item)) return false;
+        let claim: JsonObject;
+        try {
+          claim = unverifiedEvidenceClaim(item);
+        } catch {
+          // Verification of malformed credentials still happens at release.
+          return false;
+        }
+        return this.missingRecordSupport(claim, scope.recipient);
+      })
+    ) {
+      this.stopEvidence(subject, "evidence-invalid", verdicts);
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "evidence-invalid" },
+      };
+    }
+
+    if (this.deps.stopped?.()) return { outcome: "stop", verdicts, decision };
+
+    if (reliance.length) {
+      const unsafe =
+        scope.action === "pay" ||
+        ((scope.action === "distribute" ||
+          (Array.isArray(intent.parameters.evidence) && intent.parameters.evidence.length > 0)) &&
+          reliance.some((h) => scope.recipient !== h.statement.issuer));
+      const termsFailure = reliance
+        .map((h) =>
+          evaluateItemTerms(h.statement.terms as ItemTerms | undefined, {
+            name: this.deps.gate.name,
+            agent: this.deps.identity.actor,
+            action: "use",
+            target: String(h.statement.id),
+            purpose: scope.purpose,
+            at: this.deps.now(),
+          }),
+        )
+        .find((v) => v.verdict !== "pass");
+      const binding = digestOf(reliance.map((h) => h.digest).sort());
+      const approved = this.deps.personApproved?.(intent, at) === true;
+      const changed = approved && this.deps.memory.relianceBindings[subject] !== binding;
+      if (unsafe || termsFailure || changed) {
+        const reason = unsafe
+          ? "not-authorised"
+          : changed
+            ? "approval-denied"
+            : (termsFailure?.reason ?? "terms-not-acceptable");
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "fail",
+          "Personal reliance cannot override this action's safety, evidence binding or terms.",
+          { reason },
+        );
+        this.decide("stop", "The action cannot rely on this statement.", reason);
+        return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+      }
+      if (!approved) {
+        if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+        this.relianceBinding = { subject, digest: binding };
+        const request =
+          `Action: ${JSON.stringify(intent)}. Action digest: ${subject}. ` +
+          reliance
+            .map(
+              (h) =>
+                `Statement: ${JSON.stringify(h.statement)}. Made by: ${String(h.statement.issuer)}. Nobody vouches for this statement. It was not admitted. Statement digest: ${h.digest}.`,
+            )
+            .join(" ") +
+          " Do you choose to rely on it for this exact action only?";
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "ask-principal",
+          "The principal may choose whether to rely on this self-made statement.",
+          {
+            reason: "method-not-accepted",
+            rule: {
+              id: "RL-8",
+              text: "The profile permits personal reliance for this kind of claim only.",
+            },
+          },
+        );
+        this.decide(
+          "ask-principal",
+          "The gate holds this exact action for the person's decision.",
+          "method-not-accepted",
+        );
+        this.emit({
+          part: "principal",
+          kind: "ask-principal",
+          actionDigest: subject,
+          reason: "method-not-accepted",
+          chat: { who: "agent", text: request },
+          caption:
+            "The gate shows the self-made statement, its author and its lack of anyone vouching for it.",
+        });
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: { ...decision, outcome: "approval-required", reason: "method-not-accepted" },
+        };
+      }
+    }
+
+    // 5. Limits and approval. Each applicable requirement must pass.
+    const approvalState = approvals
+      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
+      : "pass";
+    if (approvalState === "invalid" || approvalState === "mismatch") {
+      const reason =
+        approvalState === "mismatch"
+          ? "approval-mismatch"
+          : hasNamedApprover
+            ? "approval-denied"
+            : "not-authorised";
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "fail",
+        approvalState === "mismatch"
+          ? "An approval names a different action digest."
+          : hasNamedApprover
+            ? DESIGNATED_APPROVER_FAILURE
+            : "An approver lacks a current admitted role or is the requester.",
+        { reason },
+      );
+      this.decide("stop", "The separation of duties requirement is not met.", reason);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+    }
+    let paymentBudgetToAsk: PaymentTaskBudget | undefined;
+    if (askPayment && budgetExceeded) {
+      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
+      if (!mayAsk || typeof budgetExceeded !== "object") {
+        this.holdBudget(intent, subject, verdicts, false);
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "budget-exceeded" },
+        };
+      }
+      if (
+        !paymentApproved ||
+        approval?.decision !== "approve" ||
+        !approval.payment?.taskBudget ||
+        digestOf(approval.payment.taskBudget) !== digestOf(budgetExceeded)
+      )
+        paymentBudgetToAsk = budgetExceeded;
+    }
+    const holdPayment = paymentApprovalReason || paymentBudgetToAsk ? askPayment : undefined;
+    const principalDecision =
+      (person && !approvals && decision.outcome === "approval-required") ||
+      (emailDecision && !this.deps.personApproved?.(intent, at));
+    if ((approvalState === "missing" && approvals) || principalDecision) {
+      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      const roles = approvals?.roles ?? [];
+      const people = approvals?.people ?? [];
+      const approvers = [...roles, ...people];
+      const ruleText = `Requires ${approvals?.count ?? 1} approval(s) from ${approvers.join(", ") || "the principal"}.`;
+      // Only the checked action class and the binding leave for a named approver.
+      // No parameter, evidence item, label, or recipient of the underlying action is released.
+      const namedPrompt = people.length && this.namedApprovalPrompt(intent, approvals?.count ?? 1);
+      const request =
+        namedPrompt ||
+        `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`;
+      if (namedPrompt) this.deps.requestNamedApproval?.(intent, people);
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "ask-principal",
+        "The required people must decide this exact action.",
+        {
+          reason: "approval-required",
+          rule: {
+            id: approvalMatch?.rule.id ?? subject,
+            text: ruleText,
+          },
+        },
+      );
+      if (holdPayment) {
+        const roleNotice = approvers.length
+          ? people.length
+            ? `Approval from ${approvers.join(", ")} is also required.`
+            : `After you approve, approval from ${roles.join(", ")} is still required.`
+          : undefined;
+        return holdPayment(paymentBudgetToAsk, roleNotice);
+      }
+      this.decide(
+        "ask-principal",
+        "The action is held for the named decision makers.",
+        "approval-required",
+      );
+      this.emit({
+        part: "principal",
+        kind: "ask-principal",
+        actionDigest: subject,
+        reason: "approval-required",
+        chat: {
+          who: "agent",
+          text: request,
+        },
+        caption: "The gate built this request from the action and the approval rule.",
+      });
+      return {
+        outcome: "ask-principal",
+        verdicts,
+        decision: { ...decision, outcome: "approval-required", reason: "approval-required" },
+      };
+    }
+
+    const designatedApproved = !!designatedStepUp;
+    if (designatedApproved && decision.outcome === "approval-required")
+      decision = { ...decision, outcome: "permit", reason: "approval-given" };
+
+    if (paymentExceeded && !exception) {
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "fail",
+        limitText ?? "Payment limit exceeded.",
+        { reason: "limit-exceeded" },
+      );
+      this.decide(
+        "stop",
+        "The mandate does not allow approval beyond this limit.",
+        "limit-exceeded",
+      );
+      return {
+        outcome: "stop",
+        verdicts,
+        decision: { ...decision, outcome: "deny", reason: "limit-exceeded" },
+      };
+    }
+    const limitRule =
+      ctx.principalLimits && ownerLimitText ? { id: ctx.principalLimits.id } : undefined;
     // CORE-OUT-8: the recipient asked for a stronger approval; ask the principal in that form.
-    const demanded = this.deps.demandedApproval?.(intent);
+    const demanded = this.deps.demandedApproval?.(intent, at);
     const demandText =
       demanded && !demanded.approvedBy
-        ? `${this.name(intent.recipient)} asked for ${demanded.label} before it will do this.`
+        ? `${this.name(scope.recipient)} asked for ${demanded.label} before it will do this.`
         : undefined;
-    let effective = decision;
-    if (decision.outcome === "permit" && decision.basis === "autonomous" && limitText) {
+    let effective =
+      paymentExceeded && !designatedException && this.deps.personApproved?.(intent, at)
+        ? { ...decision, basis: "owner-approval" as const }
+        : decision;
+    if (
+      decision.outcome === "permit" &&
+      (decision.basis === "autonomous" || designatedApproved) &&
+      ownerLimitText &&
+      !this.deps.personApproved?.(intent, at)
+    ) {
       effective = {
         ...decision,
         outcome: "approval-required",
-        reason: `principal limit: ${limitText}`,
+        reason: `principal limit: ${ownerLimitText}`,
       };
-    } else if (decision.outcome === "permit" && decision.basis === "autonomous" && demandText) {
+    } else if (
+      decision.outcome === "permit" &&
+      (decision.basis === "autonomous" || designatedApproved) &&
+      demandText
+    ) {
       effective = {
         ...decision,
         outcome: "approval-required",
         reason: `stronger approval asked for: ${demanded?.approval}`,
       };
     }
-    if (effective.outcome === "approval-required") {
-      const reason = limitText ? "limit-exceeded" : "approval-required";
+    if (
+      effective.outcome === "approval-required" &&
+      (!budgetExceeded || ownerLimitText || demandText)
+    ) {
+      if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
+      const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
       const request =
         demandText && demanded
           ? this.strongerApprovalRequest(intent, demanded.label)
-          : this.approvalRequest(intent, limitText);
+          : this.approvalRequest(intent, ownerLimitText, evidence);
       this.verdict(
         verdicts,
         subject,
         "limits-approval",
         "ask-principal",
-        limitText
+        ownerLimitText
           ? `This is outside ${this.owner}'s limits, so the gate asks ${this.owner}.`
           : demandText
             ? `${demandText} The gate asks ${this.owner} to approve in that form.`
@@ -401,26 +2637,75 @@ export class OutboundGate {
           reason,
           rule: {
             id: limitRule?.id ?? demanded?.approval ?? matched?.rule.id ?? decision.policy.id,
-            text: [ruleRef.rule?.text, limitText ?? demandText].filter(Boolean).join(" "),
+            text: [ruleRef.rule?.text, ownerLimitText ?? demandText].filter(Boolean).join(" "),
           },
         },
       );
+      if (holdPayment) return holdPayment(paymentBudgetToAsk);
       this.decide("ask-principal", `The gate holds the action and asks ${this.owner}.`, reason);
       this.emit({
         part: "principal",
         kind: "ask-principal",
+        actionDigest: subject,
         chat: { who: "agent", text: request },
         caption: `${this.owner} is asked to approve this exact action; the approval will be bound to its digest.`,
       });
       return { outcome: "ask-principal", verdicts, decision: effective };
     }
+    if (budgetExceeded) {
+      if (askPayment && paymentBudgetToAsk) return askPayment(paymentBudgetToAsk);
+      const mayAsk = mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
+      if (mayAsk && approval?.decision === "approve") {
+        decision = {
+          ...effective,
+          outcome: "permit",
+          basis: "owner-approval",
+          approval: approval.id,
+        };
+        effective = decision;
+      } else {
+        const outcome = this.holdBudget(intent, subject, verdicts, mayAsk, evidence);
+        return {
+          outcome,
+          verdicts,
+          decision: {
+            ...effective,
+            outcome: outcome === "ask-principal" ? "approval-required" : "deny",
+            reason: "budget-exceeded",
+          },
+        };
+      }
+    }
+    if (holdPayment) {
+      this.verdict(
+        verdicts,
+        subject,
+        "limits-approval",
+        "ask-principal",
+        "The gate still needs approval of the agreed terms and exact payment order.",
+        { reason: paymentApprovalReason, ...ruleRef },
+      );
+      return holdPayment();
+    }
+    const approvalRequirements = {
+      designatedApprovalRequired: !!approvals,
+      paymentRule: exception?.rule?.limit ? exception.rule.id : matched?.rule.id,
+      ownerApprovalRequired:
+        effective.basis === "owner-approval" ||
+        !!demanded?.approvedBy ||
+        !!ownerLimitText ||
+        !!reliance.length ||
+        emailDecision ||
+        paymentApprovalNeeded ||
+        !!budgetExceeded,
+    };
     if (demanded?.approvedBy) {
       this.verdict(
         verdicts,
         subject,
         "limits-approval",
         "pass",
-        `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(intent.recipient)} asked; the attestation goes with the request.`,
+        `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(scope.recipient)} asked; the attestation goes with the request.`,
         {
           reason: "approval-given",
           rule: {
@@ -429,42 +2714,108 @@ export class OutboundGate {
           },
         },
       );
-      this.pendingGo.add(subject);
-      return { outcome: "go", verdicts, decision };
+      return { outcome: "go", verdicts, decision, ...approvalRequirements };
     }
     this.verdict(
       verdicts,
       subject,
       "limits-approval",
       "pass",
-      decision.basis === "owner-approval"
-        ? demanded
-          ? `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(intent.recipient)} asked.`
-          : `${this.owner} approved this exact action.`
-        : `Inside what the agent may do on its own, and within ${this.owner}'s limits.`,
-      decision.approval
-        ? {
-            reason: "approval-given",
-            rule: {
-              id: decision.approval,
-              text: `${this.owner}'s signed approval, bound to digest ${subject.slice(0, 16)}….`,
-            },
-          }
-        : {},
+      designatedApproved && effective.basis !== "owner-approval"
+        ? "The required designated approval covers this exact action."
+        : effective.basis === "owner-approval"
+          ? demanded
+            ? `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(scope.recipient)} asked.`
+            : `${this.owner} approved this exact action.`
+          : `Inside what the agent may do on its own, and within ${this.owner}'s limits.`,
+      (effective.basis === "owner-approval" || designatedApproved) && !decision.approval
+        ? { reason: "approval-given" }
+        : decision.approval
+          ? {
+              reason: "approval-given",
+              rule: {
+                id: decision.approval,
+                text: `${this.owner}'s signed approval, bound to digest ${subject.slice(0, 16)}….`,
+              },
+            }
+          : {},
     );
-    this.pendingGo.add(subject);
-    return { outcome: "go", verdicts, decision };
+    return { outcome: "go", verdicts, decision, ...approvalRequirements };
+  }
+
+  /**
+   * CORE-K-3: the own-list block of a recipient named by party, by actor, or both. A named
+   * party is the selected binding; an actor-only address with several bound parties, one of
+   * them blocked, is refused as ambiguous (see `TrustResolver.resolveAddressBlock`).
+   */
+  private recipientBlock(
+    address: Partial<AudienceRef> | undefined,
+  ): { party: Iri; resolution: Resolution } | undefined {
+    const party = address?.party;
+    const actor = address?.actor;
+    const resolver = this.deps.gate.resolver;
+    const label = party ?? actor;
+    if (!resolver || !label) return undefined;
+    const resolution = resolver.resolveAddressBlock({
+      ...(party ? { party } : {}),
+      ...(actor ? { actor } : {}),
+      at: this.deps.now(),
+    });
+    return resolution ? { party: label, resolution } : undefined;
+  }
+
+  private releaseRecipientRefusal(address: Partial<AudienceRef> | undefined) {
+    if (!address?.party && !address?.actor) return undefined;
+    if (!this.deps.gate.resolver)
+      return { detail: "The current own-list policy is unavailable for the recipient." };
+    const blocked = this.recipientBlock(address);
+    if (blocked)
+      return {
+        detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
+        block: blocked.resolution,
+      };
   }
 
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
   private recipient(
     verdicts: CheckVerdict[],
     subject: string,
-    party: Iri | undefined,
+    address: Partial<AudienceRef> | undefined,
     task: Iri | undefined,
     conversation?: Iri,
+    purpose?: Iri,
   ): boolean {
-    const resolver = this.deps.gate.resolver;
+    const gate = this.deps.gate;
+    const resolver = gate.resolver;
+    const party = address?.party ?? address?.actor;
+    // CORE-K-3: the principal's block is read first, also when no task is known and the
+    // recipient would otherwise pass on its introduced key alone.
+    const block = this.recipientBlock(address);
+    if (party && block) {
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "fail",
+        `${this.name(party)}: ${block.resolution.answer}`,
+        { reason: "not-authorised", ...resolutionTrace(block.resolution, gate) },
+      );
+      return false;
+    }
+    if (resolver && party) this.authorities?.add(party);
+    const needsRegistration =
+      !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
+    if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {
+      this.verdict(
+        verdicts,
+        subject,
+        "recipient",
+        "fail",
+        "The recipient has no own-list pin for this party, purpose and current time.",
+        { reason: "source-unknown" },
+      );
+      return false;
+    }
     if (!party) {
       this.verdict(
         verdicts,
@@ -488,17 +2839,29 @@ export class OutboundGate {
       );
       return true;
     }
-    const label = this.deps.gate.taskLabel?.(task) ?? idWords(task);
-    const r = resolver.resolveRecipient({ party, task, taskLabel: label, at: this.deps.now() });
-    const resolution = { resolution: resolutionView(r) };
+    const label = gate.taskLabel?.(task) ?? idWords(task, this.name);
+    const r = resolver.resolveRecipient({
+      party,
+      task,
+      taskLabel: label,
+      at: this.deps.now(),
+      ...(needsRegistration ? { registeredRole: true } : {}),
+    });
+    const resolution = resolutionTrace(r, this.deps.gate);
     if (r.outcome === "accepted") {
+      this.relyOnResolution(r);
       this.verdict(verdicts, subject, "recipient", "pass", `${this.name(party)}: ${r.answer}`, {
         ...resolution,
         ...(r.rule ? { rule: { id: r.rule.id, text: r.path.at(-1)?.says ?? r.answer } } : {}),
       });
       return true;
     }
-    if (r.outcome === "no-route" && conversation && this.deps.isReplyTo(conversation, party)) {
+    if (
+      r.outcome === "no-route" &&
+      !needsRegistration &&
+      conversation &&
+      this.deps.isReplyTo(conversation, party)
+    ) {
       this.verdict(
         verdicts,
         subject,
@@ -533,20 +2896,61 @@ export class OutboundGate {
     return false;
   }
 
+  private registeredRecipient(actor?: Iri, party?: Iri, task?: Iri): boolean {
+    const gate = this.deps.gate;
+    if (
+      !actor ||
+      !party ||
+      !task ||
+      this.deps.recipientBound?.(actor, party) !== true ||
+      !gate.trust?.levels.includes("register")
+    )
+      return false;
+    const resolution = gate.resolver?.resolveRecipient({
+      party,
+      task,
+      taskLabel: gate.taskLabel?.(task) ?? idWords(task, this.name),
+      registeredRole: true,
+      at: this.deps.now(),
+    });
+    this.relyOnResolution(resolution);
+    return resolution?.outcome === "accepted";
+  }
+
   /** Disclosure: is what goes out what the request and the purpose need, and no more? */
   private disclosure(
     verdicts: CheckVerdict[],
     subject: string,
     intent: ActionIntent,
   ): string | undefined {
+    const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
-    if (intent.action === "distribute" && Array.isArray(p.evidence)) {
+    if (scope.action === "distribute" && Array.isArray(p.evidence)) {
       const offer =
         typeof p.termsDigest === "string" ? this.deps.offerTerms(p.termsDigest) : undefined;
-      const requested = Array.isArray(offer?.evidenceRequest)
-        ? offer.evidenceRequest.map((r) => String((r as JsonObject).claimType))
-        : undefined;
-      const items = p.evidence.map((id) => this.deps.memory.facts.get(String(id)));
+      const requested = this.deps.recordRelease?.(intent)
+        ? this.deps.gate.purposes?.[scope.purpose ?? ""]
+        : Array.isArray(offer?.evidenceRequest)
+          ? offer.evidenceRequest.map((r) => String((r as JsonObject).claimType))
+          : undefined;
+      const items = p.evidence.map((id) => this.disclosedFact(intent, String(id)));
+      if (
+        this.deps.gate.selectiveAnnual &&
+        items.some(
+          (item) =>
+            item && !this.deps.gate.purposes?.[scope.purpose ?? ""]?.includes(item.claimType),
+        )
+      ) {
+        this.verdict(
+          verdicts,
+          subject,
+          "disclosure",
+          "fail",
+          "The requested private claim is outside the principal’s permitted disclosure scope; it is withheld.",
+          { reason: "excessive-scope" },
+        );
+        return "excessive-scope";
+      }
       if (!requested) {
         this.verdict(
           verdicts,
@@ -560,11 +2964,27 @@ export class OutboundGate {
         );
         return "missing-context";
       }
+      if (
+        !this.checkAccessScope(
+          intent,
+          typeof offer?.retentionDays === "number" ? offer.retentionDays : undefined,
+        )
+      ) {
+        this.verdict(
+          verdicts,
+          subject,
+          "disclosure",
+          "fail",
+          "The requested pod grant exceeds the agreed resource, reader or retention.",
+          { reason: "excessive-scope" },
+        );
+        return "excessive-scope";
+      }
       const extra = items.filter((f) => !f || !requested.includes(f.claimType));
       const missing = requested.filter((t) => !items.some((f) => f?.claimType === t));
       const rule = {
         id: String(p.termsDigest),
-        text: `The request asks for ${listWords(requested.map((t) => idWords(t)))}; by value is the only form in this configuration.`,
+        text: `The request asks for ${listWords(requested.map((t) => idWords(t)))}; ${p.access ? "a pod grant covers only an agreed statement, the verified reader and the agreed retention" : "by value is the only form in this configuration"}.`,
       };
       if (extra.length > 0) {
         this.verdict(
@@ -589,17 +3009,6 @@ export class OutboundGate {
       );
       return;
     }
-    if (Array.isArray(p.disclosed)) {
-      this.verdict(
-        verdicts,
-        subject,
-        "disclosure",
-        "pass",
-        `Only the fields the application needs go: ${listWords(p.disclosed.map((f) => idWords(String(f))))}.`,
-        { reason: "minimal-disclosure" },
-      );
-      return;
-    }
     this.verdict(
       verdicts,
       subject,
@@ -612,14 +3021,234 @@ export class OutboundGate {
     );
   }
 
+  /**
+   * UNS-1: re-evaluate an item's distribution terms at the current time, exactly as the data
+   * terms check does, for the last recheck of a relayed part after the release's waits.
+   */
+  distributionTerms(
+    terms: ItemTerms | undefined,
+    use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
+  ): TermsVerdict {
+    return this.distributionTermsWithRecipient(terms, use).terms;
+  }
+
+  private distributionTermsWithRecipient(
+    terms: ItemTerms | undefined,
+    use: { target: Iri; purpose?: Iri; recipient?: Iri; retentionDays?: number },
+  ) {
+    let recipientBlock: Resolution | undefined;
+    const verdict = evaluateItemTerms(terms, {
+      name: this.deps.gate.name,
+      agent: this.deps.identity.actor,
+      action: "distribute",
+      target: use.target,
+      ...(use.purpose ? { purpose: use.purpose } : {}),
+      ...(use.recipient ? { recipient: use.recipient } : {}),
+      ...(use.retentionDays === undefined ? {} : { retentionDays: use.retentionDays }),
+      at: this.deps.now(),
+      recipientAllowed: (role) => {
+        const resolution = this.recipientRole(use.recipient, role);
+        if (resolution?.outcome === "blocked") recipientBlock = resolution;
+        return resolution?.outcome === "accepted";
+      },
+    });
+    return { terms: verdict, recipientBlock };
+  }
+
+  private recipientRole(party: string | undefined, role: string): Resolution | undefined {
+    if (!party) return undefined;
+    const resolution = this.deps.gate.resolver?.resolveRecipient({
+      party,
+      task: role,
+      taskLabel: idWords(role, this.name),
+      registeredRole: true,
+      at: this.deps.now(),
+    });
+    this.relyOnResolution(resolution);
+    return resolution;
+  }
+
+  private recipientAllows(party: string | undefined, role: string): boolean {
+    return this.recipientRole(party, role)?.outcome === "accepted";
+  }
+
+  private missingRecipientRole(
+    terms: ItemTerms | undefined,
+    recipient: Iri | undefined,
+  ): { block?: Resolution } | undefined {
+    if (terms?.recipientMustBe) {
+      const resolution = this.recipientRole(recipient, terms.recipientMustBe.task);
+      if (resolution?.outcome !== "accepted")
+        return { block: resolution?.outcome === "blocked" ? resolution : undefined };
+    }
+    for (const inherited of terms?.inherited ?? []) {
+      const missing = this.missingRecipientRole(inherited.terms ?? undefined, recipient);
+      if (missing) return missing;
+    }
+  }
+
   /** Data terms: do the terms on each item allow this use and this recipient? */
+  private modelTerms(rules: TermsVerdict, intent: ActionIntent, item: string): TermsVerdict {
+    if (this.deps.gate.configuration?.layers["usage-control"] !== "odrl-model-tighten")
+      return rules;
+    if (rules.verdict !== "pass") return rules;
+    const model = this.deps.gate.usageModel;
+    if (!model)
+      return {
+        verdict: "indeterminate",
+        reason: "unsupported-configuration",
+        text: "The configured usage model is unavailable.",
+      };
+    const action = intent instanceof ActionIntentNode ? intent : ActionIntentNode.toNode(intent);
+    const termsDigest = action.live.parameters.termsDigest;
+    const request = typeof termsDigest === "string" ? this.deps.offerTerms(termsDigest) : undefined;
+    const input = Object.freeze({
+      action: canonicalJson(action.toObject()),
+      actionDigest: actionDigest(intent),
+      operation: action.operation,
+      ...(action.purpose ? { purpose: action.purpose } : {}),
+      ...(action.recipient ? { recipient: action.recipient } : {}),
+      item,
+      ...(request ? { request: canonicalJson(request) } : {}),
+      at: this.deps.now(),
+    });
+    const reviewed = tightenUsage(rules, input, model);
+    if (reviewed.opinion)
+      this.emit({
+        part: "record",
+        kind: "record",
+        caption: "The model's opinion is recorded after the rules permit this use.",
+        fact: {
+          id: actionDigest(intent),
+          label: "The model's opinion about this use",
+          claimType: "usage-model.opinion",
+          subject: item,
+          source: model.id,
+          value: {
+            input,
+            rules: { ...rules },
+            opinion: reviewed.opinion,
+            at: this.deps.now(),
+          },
+        },
+      });
+    return reviewed.terms;
+  }
+
+  /**
+   * Brief 31 §2.1, usage-control human-approval only: the principal's own statement, with no
+   * terms of its own, is governed by the principal's mandate. A permit or a prohibition there
+   * decides; when no rule decides the purpose, the use is "not decided" and goes to the
+   * principal, whose approval binds the held message's digest, recipient, purpose and expiry.
+   * Items anyone else supplied keep the default terms (refused unless their terms allow it).
+   */
+  private principalUse(
+    fact: AdmittedFact | undefined,
+    scope: ReturnType<typeof IntentScopeNode.fromIntent>,
+    approved: boolean,
+  ): PrincipalUseVerdict | undefined {
+    const principal = this.deps.identity.party;
+    if (
+      this.deps.gate.configuration?.layers["usage-control"] !== "human-approval" ||
+      !principal ||
+      !fact ||
+      fact.terms ||
+      fact.source !== principal
+    )
+      return undefined;
+    const m = this.deps.mandate();
+    const now = Date.parse(this.deps.now());
+    if (!m || Date.parse(m.validFrom) > now || Date.parse(m.validUntil) <= now)
+      return {
+        verdict: "fail",
+        reason: "not-authorised",
+        text: `There is no current mandate from ${this.owner} to decide this use.`,
+      };
+    const results = [...new Set([scope.target, fact.id])].map((target) =>
+      evaluateIntent({
+        loaded: { mandate: m, digest: digestOf(m) },
+        intent: {
+          action: "distribute",
+          target,
+          operation: scope.operation,
+          conversation: scope.conversation,
+          ...(scope.purpose ? { purpose: scope.purpose } : {}),
+          ...(scope.recipient ? { recipient: scope.recipient } : {}),
+          parameters: {},
+        },
+        decider: this.deps.identity.actor,
+        at: this.deps.now(),
+        engine: this.deps.policyEngine,
+      }),
+    );
+    if (results.some((v) => v.outcome === "indeterminate"))
+      return {
+        verdict: "indeterminate",
+        reason: "indeterminate-policy",
+        text: `${this.owner}'s mandate cannot be decided for this use.`,
+      };
+    const denied = results.find((v) => v.outcome === "deny" && v.reason !== NO_MANDATE_GRANT);
+    if (denied)
+      return {
+        verdict: "fail",
+        reason: denied.reason.startsWith("prohibited") ? "prohibited" : "not-authorised",
+        text: `${this.owner}'s mandate forbids this use of ${this.owner}'s own statement.`,
+      };
+    if (
+      results.some((v) => v.outcome === "permit") &&
+      !results.some((v) => v.outcome === "approval-required")
+    )
+      return {
+        verdict: "pass",
+        text: `${this.owner}'s mandate allows this use of ${this.owner}'s own statement.`,
+      };
+    return approved
+      ? {
+          verdict: "pass",
+          reason: "approval-given",
+          text: `${this.owner} approved this exact release of ${this.owner}'s own statement.`,
+        }
+      : {
+          verdict: "ask-principal",
+          reason: "approval-required",
+          text: `No rule in ${this.owner}'s mandate decides this use of ${this.owner}'s own statement, so ${this.owner} decides.`,
+        };
+  }
+
   private dataTerms(
     verdicts: CheckVerdict[],
     subject: string,
     intent: ActionIntent,
+    release?: { readonly approved: boolean; asked?: boolean },
+    mandate?: OdrlRule,
   ): string | undefined {
+    const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
-    if (intent.action === "distribute" && typeof p.attachedTerms === "string") {
+    // Issuer-authored text cannot hide unsupported machine terms on the actual items.
+    for (const id of scope.action === "distribute" && Array.isArray(p.evidence) ? p.evidence : []) {
+      const fact = this.disclosedFact(intent, String(id));
+      if (!fact?.terms) continue;
+      const checked = evaluateItemTerms(fact.terms, {
+        name: this.deps.gate.name,
+        agent: this.deps.identity.actor,
+        action: "distribute",
+        target: fact.id,
+        purpose: scope.purpose,
+        recipient: scope.recipient,
+        at: this.deps.now(),
+      });
+      if (checked.verdict === "indeterminate") {
+        this.verdict(verdicts, subject, "data-terms", checked.verdict, checked.text, {
+          reason: checked.reason,
+        });
+        return checked.reason ?? "unsupported-term";
+      }
+    }
+    if (
+      scope.action === "distribute" &&
+      typeof p.attachedTerms === "string" &&
+      !this.deps.recordRelease?.(intent)
+    ) {
       // An issuer releasing its own statement: the terms it attaches travel with it.
       this.verdict(
         verdicts,
@@ -633,7 +3262,7 @@ export class OutboundGate {
       );
       return undefined;
     }
-    if (intent.action !== "distribute" || !Array.isArray(p.evidence)) {
+    if (scope.action !== "distribute" || !Array.isArray(p.evidence)) {
       this.verdict(
         verdicts,
         subject,
@@ -646,37 +3275,92 @@ export class OutboundGate {
       );
       return undefined;
     }
+    if (p.evidence.length === 0 && typeof p.recordFrom === "number") {
+      // Brief 31 item 4: a range record release that discloses no fact still records the
+      // check. Whole-record releases keep their recorded rows (fee-dispute is unchanged).
+      this.verdict(verdicts, subject, "data-terms", "not-applicable", "Nothing is disclosed.", {
+        reason: NOT_APPLICABLE.noData,
+      });
+      return undefined;
+    }
     let blocked: string | undefined;
-    for (const id of p.evidence) {
-      const fact = this.deps.memory.facts.get(String(id));
+    const access = this.deps.gate.accessPod && p.access !== undefined;
+    const requests = access ? accessRequests.safeParse(p.access).data : undefined;
+    const ruledItems = p.evidence.map((id) => {
+      const fact = this.disclosedFact(intent, String(id));
       const terms: ItemTerms | undefined = fact?.terms;
+      let recipientBlock: Resolution | undefined;
       const t = evaluateItemTerms(terms, {
+        name: this.deps.gate.name,
         agent: this.deps.identity.actor,
         action: "distribute",
         target: String(id),
-        ...(intent.purpose ? { purpose: intent.purpose } : {}),
-        ...(typeof p.retentionDays === "number" ? { retentionDays: p.retentionDays } : {}),
+        ...(scope.purpose ? { purpose: scope.purpose } : {}),
+        ...(scope.recipient ? { recipient: scope.recipient } : {}),
+        ...(typeof p.retentionDays === "number" && !requests?.some((request) => request.item === id)
+          ? { retentionDays: p.retentionDays }
+          : {}),
         at: this.deps.now(),
+        recipientAllowed: (role) => {
+          const resolution = this.recipientRole(scope.recipient, role);
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
+          return resolution?.outcome === "accepted";
+        },
       });
+      return { id: String(id), fact, terms, t, recipientBlock };
+    });
+    const allRulesPermit = ruledItems.every(({ t }) => t.verdict === "pass");
+    const accessPlan = access && allRulesPermit ? this.planAccess(intent, mandate) : undefined;
+    if (access) this.checkedAccess.delete(subject);
+
+    for (const { id, fact, terms, t: rules, recipientBlock: blockedRole } of ruledItems) {
+      const own = release ? this.principalUse(fact, scope, release.approved) : undefined;
+      const t: PrincipalUseVerdict =
+        own ?? (allRulesPermit ? this.modelTerms(rules, intent, id) : rules);
       let verdict = t.verdict;
       let text = t.text;
       let reason = t.reason;
-      if (verdict === "pass" && terms?.recipientMustBe && intent.recipient) {
-        const r = this.deps.gate.resolver?.resolveRecipient({
-          party: intent.recipient,
-          task: intent.operation,
-          taskLabel: terms.recipientMustBe.task,
-          at: this.deps.now(),
-        });
-        if (r?.outcome !== "accepted") {
+      let recipientBlock = blockedRole;
+      if (verdict === "pass" && terms?.recipientMustBe && scope.recipient) {
+        const resolution = this.recipientRole(scope.recipient, terms.recipientMustBe.task);
+        if (resolution?.outcome !== "accepted") {
+          if (resolution?.outcome === "blocked") recipientBlock = resolution;
           verdict = "fail";
           reason = "not-authorised";
-          text = `Its terms allow sharing only with ${terms.recipientMustBe.label}; ${this.name(intent.recipient)} is not shown to be one.`;
+          text = `Its terms allow sharing only with ${terms.recipientMustBe.label}; ${this.name(scope.recipient)} is not shown to be one.`;
         } else {
-          text = `${text} ${this.name(intent.recipient)} is ${terms.recipientMustBe.label} (sector register).`;
+          text = `${text} ${this.name(scope.recipient)} is ${terms.recipientMustBe.label} (sector register).`;
         }
       }
-      if (verdict !== "pass") blocked ??= reason ?? "indeterminate-policy";
+      if (access && verdict === "pass" && requests?.some((a) => a.item === id)) {
+        if (!accessPlan) {
+          verdict = "fail";
+          reason = "prohibited";
+          text = "The proposed access rule grants more than the terms and mandate allow.";
+        } else if (accessPlan.translated) {
+          text +=
+            " The access rule was translated from the bank's terms and the agreement and grants no more than they allow.";
+        }
+      }
+      // An undecided own-statement use is held only when no other item already stops it.
+      if (verdict === "ask-principal") {
+        if (!blocked && release) {
+          blocked = "approval-required";
+          release.asked = true;
+        }
+      } else if (verdict !== "pass") {
+        if (release?.asked) {
+          blocked = undefined;
+          release.asked = false;
+        }
+        blocked ??= reason ?? "indeterminate-policy";
+      }
+      const { resolution, linkedInputs: trustInputs } = recipientBlock
+        ? resolutionTrace(recipientBlock, this.deps.gate)
+        : {};
+      if (resolution)
+        text = "The principal blocked the authority for the recipient's registration.";
+      const { linkedInputs: termsInputs } = termsLinks(this.deps.gate.sink?.linked, terms);
       this.verdict(
         verdicts,
         subject,
@@ -685,139 +3369,1378 @@ export class OutboundGate {
         `${fact?.label ?? "An item"}: ${lower(text)}`,
         {
           ...(reason ? { reason } : {}),
+          ...(resolution ? { resolution } : {}),
+          ...(termsInputs || trustInputs
+            ? { linkedInputs: [...(termsInputs ?? []), ...(trustInputs ?? [])] }
+            : {}),
           rule: {
-            id: terms?.policy.id ?? "default-terms",
+            id: terms?.policy?.id ?? "default-terms",
             text: terms
-              ? `The issuer's terms: ${termsSummary(terms)}. They go out with the data.`
+              ? `The issuer's terms: ${termsSummary(terms, this.name)}. They go out with the data.`
               : text,
           },
         },
       );
     }
+    if (!blocked && accessPlan) this.checkedAccess.set(subject, accessPlan.grants);
     return blocked;
+  }
+
+  private missingRecordSupport(
+    claim: Readonly<Record<string, unknown>>,
+    recipient?: string,
+  ): boolean {
+    return (
+      this.deps.gate.recordBackedClaims?.includes(String(claim.claimType)) === true &&
+      !this.deps.recordBacks?.(claim, recipient ?? "")
+    );
+  }
+
+  needsStructuredClaim(intent: ActionIntent, content?: ContentProfile): boolean {
+    const kind = intent.parameters.claimType;
+    if (typeof kind === "string") return kind !== "unstructured-content";
+    const required = this.deps.gate.actionClaims
+      ?.filter((rule) => rule.action === intent.action || rule.action === intent.operation)
+      .flatMap((rule) => rule.claims);
+    if (required?.length) return required.some((claim) => claim !== "unstructured-content");
+    const claims =
+      intent.purpose &&
+      (this.deps.gate.purposes?.[intent.purpose] ?? content?.purposes?.[intent.purpose]);
+    return !!claims?.length && !claims.includes("unstructured-content");
+  }
+
+  /** The message, its action intent and its conversation name different purposes. */
+  stopPurposeConflict(subject: string, verdicts: CheckVerdict[] = []): void {
+    this.verdict(
+      verdicts,
+      subject,
+      "disclosure",
+      "fail",
+      "The message and its action name different purposes.",
+      { reason: "purpose-not-permitted" },
+    );
+    this.decide(
+      "stop",
+      "A release is checked under one purpose; conflicting purposes cannot leave.",
+      "purpose-not-permitted",
+    );
+  }
+
+  stopEvidence(subject: string, reason = "evidence-invalid", verdicts: CheckVerdict[] = []): void {
+    const structured = reason === "structured-form-required";
+    this.verdict(
+      verdicts,
+      subject,
+      "evidence",
+      "fail",
+      structured
+        ? "The action needs a structured claim; prose or a reading cannot supply it."
+        : reason === "evidence-invalid"
+          ? "The outgoing credential was not verified."
+          : "The outgoing credential is ineligible for this release.",
+      { reason },
+    );
+    this.decide(
+      "stop",
+      structured
+        ? "Ask the source for the structured claim."
+        : reason === "evidence-invalid"
+          ? "Unverified evidence cannot leave."
+          : "Ineligible evidence cannot leave.",
+      reason,
+    );
+  }
+  stopAgreementCredential(subject: string, reason: string): void {
+    this.verdict(
+      [],
+      subject,
+      "evidence",
+      "fail",
+      "The valuation credential or its current signed status does not authorize acceptance.",
+      { reason },
+    );
+    this.decide("stop", "The acceptance stays inside the gate.", reason);
+  }
+
+  async checkAgreementCredential(
+    message: MessageNode,
+    offer: MessageNode | undefined,
+    trust: TrustStore,
+  ): Promise<boolean> {
+    const protocol = this.deps.gate.agreementCredential;
+    if (!protocol) return true;
+    const checked = await protocol.check(message, offer, trust, this.deps.now());
+    if (checked.state === "not-applicable") return true;
+    if (checked.state === "invalid") {
+      this.stopAgreementCredential(message.id, checked.reason ?? "evidence-invalid");
+      return false;
+    }
+    this.verdict(
+      [],
+      message.id,
+      "evidence",
+      "pass",
+      checked.state === "agreement"
+        ? "The final credential carrier contains both verified proofs over exactly the approved valuation terms."
+        : "The final credential carrier is an authentic offer; it creates no agreement without the acceptor's proof.",
+      {
+        rule: {
+          id: "CM-6",
+          text: "The credential's exact terms, parties, proofs and current status are checked before release.",
+        },
+      },
+    );
+    return true;
+  }
+
+  stopLimit(subject: string, reason: "round-limit"): void {
+    this.verdict(
+      [],
+      subject,
+      "limits-approval",
+      "fail",
+      "The proposal would exceed the conversation's round limit.",
+      { reason },
+    );
+    this.decide("stop", "The round limit stops the message before release.", reason);
   }
 
   /** The principal declined a held action: it stops. */
   declined(intent: ActionIntent): void {
+    this.setAction(intent);
+    if (intent.action === "pay") {
+      this.activePayment = PaymentFacts.fromIntent(
+        intent,
+        this.deps.identity.party ?? this.deps.identity.actor,
+        this.deps.now(),
+      );
+      this.verdict(
+        [],
+        actionDigest(intent),
+        "P6",
+        "fail",
+        `${this.owner} declined this exact payment and its agreement terms.`,
+        { reason: "approval-denied" },
+      );
+    }
     this.pendingGo.delete(actionDigest(intent));
     this.decide("stop", `${this.owner} declined; the action is stopped.`, "approval-denied");
   }
 
-  /** Evidence, then go, for a message about to leave (signed, recorded). */
-  seal(
+  /** UNS-9 / CORE-OUT-12: a real release boundary, independent of trace collection. */
+  checkMessage(message: AnyMessage, opts: Parameters<OutboundGate["checkMessageRelease"]>[1] = {}) {
+    const previous = this.authorities;
+    const authorities = new Set(opts.intent ? this.actionAuthorities(opts.intent) : []);
+    this.authorities = authorities;
+    try {
+      const checked = this.checkMessageRelease(message, opts);
+      if (this.deps.stopped?.()) {
+        this.stopForPrincipal(checked.digest, message.conversation);
+        return { ...checked, outcome: "stop" as const, reason: "stopped-by-principal" };
+      }
+      if (checked.outcome === "go") {
+        const refusal = this.checkReleaseAuthorities(message, [...authorities]);
+        if (refusal) {
+          this.refuseQueuedRelease(message, refusal);
+          return {
+            ...checked,
+            outcome: "stop" as const,
+            reason: "not-authorised",
+            detail: refusal.detail,
+          };
+        }
+      }
+      return { ...checked, authorities: [...authorities] };
+    } finally {
+      this.authorities = previous;
+    }
+  }
+
+  private checkMessageRelease(
     message: AnyMessage,
-    wire: WireMessage,
-    opts: { intent?: ActionIntent; operation?: Iri },
-  ): void {
-    if (!this.deps.gate.sink) return;
+    opts: {
+      intent?: ActionIntent;
+      operation?: Iri;
+      approved?: boolean;
+      content?: ContentProfile;
+      knownTerms?: ReadonlySet<string>;
+      documentDigest?: string;
+      budgetExceeded?: boolean;
+    },
+  ): {
+    outcome: OutboundOutcome;
+    reason?: string;
+    detail?: string;
+    digest: string;
+    intent: ActionIntent;
+    /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
+    undecidedUse?: true;
+  } {
+    this.activePayment =
+      opts.intent?.action === "pay"
+        ? this.checkedPayments.get(actionDigest(opts.intent))
+        : undefined;
+    this.activePaymentDocument = paymentDocumentIn(message);
+    const envelope =
+      message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
+    const vocabulary = { ...this.deps.gate.vocabulary, ...opts.content?.vocabulary };
+    const purposes = { ...opts.content?.purposes, ...this.deps.gate.purposes };
+    const known = {
+      identifiers: this.deps.memory.knownIdentifiers(
+        this.deps.gate.taskId ?? envelope.conversationId,
+        envelope.conversationId,
+        { ...this.deps.gate, content: opts.content },
+      ),
+      terms: opts.knownTerms,
+    };
+    const digest = opts.documentDigest ?? digestOf(message);
+    const body = message.body as unknown as JsonObject;
+    const released = releasePurpose(
+      opts.intent?.purpose,
+      this.deps.conversationPurpose?.(envelope.conversationId),
+      declaredPurpose(body),
+    );
+    const purpose = released.ok ? released.purpose : undefined;
+    const retentionDays =
+      typeof opts.intent?.parameters.retentionDays === "number"
+        ? opts.intent.parameters.retentionDays
+        : this.deps.conversationRetentionDays?.(envelope.conversationId);
+    const intent: ActionIntent = {
+      action: "distribute",
+      operation: opts.operation ?? "urn:awp:send-message",
+      target: opts.intent?.target ?? opts.operation ?? "urn:awp:send-message",
+      recipient: envelope.to?.party ?? envelope.to?.actor,
+      ...(purpose ? { purpose } : {}),
+      conversation: envelope.conversationId,
+      parameters: {
+        messageDigest: digest,
+        textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
+      },
+    };
     const verdicts: CheckVerdict[] = [];
-    if (opts.intent) {
-      this.pendingGo.delete(actionDigest(opts.intent));
-    } else {
-      const subject = message.id;
-      // OPEN-DESIGN: the pilot authorises only messages that carry an action intent; protocol
-      // messages pass the gate with no mandate decision and cannot be held here.
+    this.setAction(opts.approved ? intent : (opts.intent ?? intent));
+    const finish = (outcome: OutboundOutcome, reason?: string) => ({
+      outcome,
+      reason,
+      digest,
+      intent,
+    });
+    if (!released.ok) {
+      this.stopPurposeConflict(digest, verdicts);
+      return finish("stop", "purpose-not-permitted");
+    }
+    // Brief 31 §2.1: an undecided use of the principal's own statement is held for them.
+    const holdForPrincipal = (what: string) => {
+      this.setAction(intent);
+      this.decide(
+        "ask-principal",
+        `No rule decides this use, so the reply is held for ${this.owner}.`,
+        "approval-required",
+      );
+      this.emit({
+        part: "principal",
+        kind: "ask-principal",
+        actionDigest: actionDigest(intent),
+        reason: "approval-required",
+        chat: {
+          who: "agent",
+          text: `${this.name(intent.recipient)} asks for ${what} for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. No rule in your mandate decides this. May I send it? Message digest: ${digest}.`,
+        },
+        caption: `The reply is held before release; ${this.owner}'s approval will bind its digest, recipient, purpose and expiry.`,
+      });
+      return { ...finish("ask-principal", "approval-required"), undecidedUse: true as const };
+    };
+    // Brief 26e seam: an agent agreement cannot substitute for approval of a novel term.
+    if (
+      this.deps.gate.negotiatedMeaning &&
+      envelope.messageKind === "accept" &&
+      opts.operation === this.deps.gate.negotiatedMeaning.operation
+    ) {
+      const at = this.deps.now();
+      const approved =
+        negotiatedRequestMatches(
+          this.deps.offerTerms(String(body.termsDigest ?? "")),
+          this.deps.gate.negotiatedMeaning.term,
+        ) &&
+        this.deps.gate.negotiatedMeaning.approved(
+          envelope.conversationId,
+          this.deps.identity.party,
+          intent.recipient,
+          at,
+        );
+      if (
+        approved &&
+        this.refuseUntrustedDeliberation(
+          verdicts,
+          digest,
+          this.deps.gate.negotiatedMeaning.platform,
+          at,
+        )
+      )
+        return finish("stop", "source-not-authoritative");
+      this.verdict(
+        verdicts,
+        digest,
+        "disclosure",
+        approved ? "pass" : "ask-principal",
+        approved
+          ? "The principals approved this exact definition of irregular income for this exchange."
+          : "The agents agreed on irregular income, but no person’s approval of this definition is on record for this exchange.",
+        { reason: approved ? "minimal-disclosure" : "approval-required" },
+      );
+      if (!approved) {
+        this.setAction(intent);
+        this.decide(
+          "ask-principal",
+          "Approval of the proposed definition is required before relying on it.",
+          "approval-required",
+        );
+        return finish("ask-principal", "approval-required");
+      }
+    }
+    if (!alternativeInstalled(this.deps.gate, envelope.configurationId)) {
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        "fail",
+        "The selected identity or authority adapter is not installed.",
+        { reason: "unsupported-configuration" },
+      );
+      this.decide(
+        "stop",
+        "This configuration cannot release an action without its required adapter.",
+        "unsupported-configuration",
+      );
+      return finish("stop", "unsupported-configuration");
+    }
+    const statusFailure =
+      this.deps.gate.mandateCredential?.outbound() ??
+      this.deps.gate.authorizationGrant?.outbound?.();
+    if (
+      statusFailure &&
+      ["propose", "accept", "invoke", "deliver"].includes(envelope.messageKind)
+    ) {
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        "fail",
+        "The mandate status does not permit releasing this action.",
+        { reason: statusFailure },
+      );
+      this.decide(
+        "stop",
+        "The mandate has been suspended or withdrawn; the action stays inside the gate.",
+        statusFailure,
+      );
+      return finish("stop", statusFailure);
+    }
+    if (
+      opts.intent?.action === "pay" &&
+      (envelope.messageKind !== "invoke" ||
+        (this.paymentDocuments.has(actionDigest(opts.intent))
+          ? digestOf(body.input) !== digestOf(this.paymentDocuments.get(actionDigest(opts.intent)))
+          : digestOf(body.input) !== digestOf(opts.intent.parameters)) ||
+        (body.operation as JsonObject | undefined)?.id !== opts.intent.operation)
+    ) {
+      this.verdict(
+        [],
+        digest,
+        "mandate",
+        "fail",
+        "The actual payment instruction must match the exact authorised action.",
+        { reason: "not-authorised" },
+      );
+      this.decide("stop", "The payment bytes differ from the authorised action.", "not-authorised");
+      return finish("stop", "not-authorised");
+    }
+    // A public read configuration removes requester authentication, never commitment authority.
+    if (!envelope.participant.onBehalfOf && ["propose", "accept"].includes(envelope.messageKind)) {
+      this.verdict(verdicts, digest, "mandate", "fail", "A commitment must name its principal.", {
+        reason: "representation-missing",
+      });
+      this.decide("stop", "An anonymous sender cannot commit anyone.", "representation-missing");
+      return finish("stop", "representation-missing");
+    }
+    const anonymous =
+      !envelope.participant.actor &&
+      configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
+    const recipientPinned =
+      envelope.to &&
+      this.deps.recipientPinned?.(
+        envelope.to.party ?? envelope.to.actor ?? "",
+        purpose,
+        envelope.to,
+      );
+    if (
+      (envelope.to?.actor &&
+        this.deps.recipientBound &&
+        !recipientPinned &&
+        !this.deps.recipientBound(envelope.to.actor, envelope.to.party)) ||
+      (["pay", "distribute"].includes(opts.intent?.action ?? "") &&
+        opts.intent?.recipient &&
+        opts.intent.recipient !== (envelope.to?.party ?? envelope.to?.actor))
+    ) {
+      this.verdict(
+        [],
+        digest,
+        "recipient",
+        "fail",
+        "The actual recipient actor, party and authorised recipient must agree with the introduced key binding.",
+        { reason: "not-authorised" },
+      );
+      this.decide(
+        "stop",
+        "The core cannot substitute a recipient or encode data in an address.",
+        "not-authorised",
+      );
+      return finish("stop", "not-authorised");
+    }
+    if (
+      anonymous &&
+      (!known.identifiers.has(envelope.conversationId) ||
+        (this.deps.anonymousConversation &&
+          !this.deps.anonymousConversation(envelope.conversationId)))
+    ) {
+      this.verdict(
+        [],
+        digest,
+        "disclosure",
+        "fail",
+        "An anonymous request cannot carry a core-invented conversation identifier.",
+        { reason: "context-not-clear" },
+      );
+      this.decide("stop", "The public read header contains unapproved text.", "context-not-clear");
+      return finish("stop", "context-not-clear");
+    }
+    // CORE-K-3: the release boundary reads the principal's block before the registration
+    // check and before the shortcut that skips the recipient check for a matching intent. An
+    // address that names only the actor is checked against the party its key is bound to.
+    const recipientRefusal = this.releaseRecipientRefusal(envelope.to);
+    if (recipientRefusal) {
+      const { block, detail } = recipientRefusal;
+      this.verdict(
+        verdicts,
+        digest,
+        "recipient",
+        "fail",
+        block ? `${this.name(intent.recipient)}: ${block.answer}` : detail,
+        { reason: "not-authorised", ...(block && resolutionTrace(block, this.deps.gate)) },
+      );
+      this.decide(
+        "stop",
+        block ? "The principal blocked this recipient; nothing leaves." : detail,
+        "not-authorised",
+      );
+      return { ...finish("stop", "not-authorised"), detail };
+    }
+    if (envelope.to?.party) this.authorities?.add(envelope.to.party);
+    if (envelope.to?.actor) this.authorities?.add(envelope.to.actor);
+    if (
+      this.deps.recipientPinned &&
+      envelope.to &&
+      !recipientPinned &&
+      !this.registeredRecipient(
+        envelope.to.actor,
+        envelope.to.party,
+        opts.intent?.operation ?? opts.operation,
+      )
+    ) {
+      this.verdict(
+        verdicts,
+        digest,
+        "recipient",
+        "fail",
+        "This exact recipient key has no current pin for the party and purpose.",
+        { reason: "source-unknown" },
+      );
+      this.decide("stop", "A pin never widens to another key or scope.", "source-unknown");
+      return finish("stop", "source-unknown");
+    }
+    if (anonymous) {
+      // Only installed public parameters are available here. Context knowledge is not a
+      // permission to put a person's identifier, facts, or prose in a public query.
+      const publicBody = dataClaims(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, "", {
+        identifiers: new Set(
+          identifiersIn({
+            operation: opts.operation,
+            vocabulary: this.deps.gate.vocabulary,
+            identifiers: this.deps.gate.identifiers,
+            purposes: this.deps.gate.purposes,
+            sources: this.deps.gate.claimSources,
+            content: opts.content,
+          }),
+        ),
+      });
+      const mandate = this.deps.mandate();
+      const request = {
+        agent: this.deps.identity.actor,
+        action: "read",
+        target: opts.operation ?? intent.target,
+        recipient: intent.recipient,
+        purpose,
+        at: this.deps.now(),
+      };
+      const excluded =
+        mandate &&
+        [mandate.autonomous, mandate.withApproval].some(
+          (policy) =>
+            (this.deps.policyEngine ?? solidOdrlEngine).evaluate(policy, request).effect ===
+            "prohibited",
+        );
+      if (excluded) {
+        this.verdict(
+          verdicts,
+          digest,
+          "mandate",
+          "fail",
+          "The mandate excludes this public read.",
+          { reason: "prohibited" },
+        );
+        this.decide("stop", "The public read is prohibited.", "prohibited");
+        return finish("stop", "prohibited");
+      }
+      if (
+        publicBody.unknown ||
+        hasOpenPublicData(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }) ||
+        publicBody.claims.length ||
+        message.evidence?.length ||
+        message.authorship
+      ) {
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "fail",
+          "Anonymous reads carry only installed, structured public query parameters.",
+          { reason: "excessive-scope" },
+        );
+        this.decide(
+          "stop",
+          "Personal data, evidence and free text need an authorised represented action.",
+          "excessive-scope",
+        );
+        return finish("stop", "excessive-scope");
+      }
+    }
+    if (
+      !opts.intent &&
+      envelope.participant.onBehalfOf &&
+      ["invoke", "propose", "accept"].includes(envelope.messageKind)
+    ) {
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        "fail",
+        "A consequential message requires an authorised structured action.",
+        { reason: "not-authorised" },
+      );
+      this.decide("stop", "No action authority was supplied; nothing leaves.", "not-authorised");
+      return finish("stop", "not-authorised");
+    }
+    if (!opts.intent) {
+      this.verdict(
+        verdicts,
+        digest,
+        "mandate",
+        "not-applicable",
+        "This protocol message proposes no additional action.",
+        { reason: NOT_APPLICABLE.noAction },
+      );
+      if (
+        !this.recipient(
+          verdicts,
+          digest,
+          envelope.to,
+          opts.operation,
+          envelope.conversationId,
+          purpose,
+        )
+      ) {
+        this.decide("stop", "The recipient is not established; nothing leaves.", "not-authorised");
+        return finish("stop", "not-authorised");
+      }
+    }
+    if (
+      opts.intent &&
+      opts.intent.recipient !== intent.recipient &&
+      !this.recipient(
+        verdicts,
+        digest,
+        // The intent's authorised party, with the envelope's actor for the block check.
+        { party: intent.recipient, actor: envelope.to?.actor },
+        opts.operation,
+        envelope.conversationId,
+        purpose,
+      )
+    ) {
+      this.decide("stop", "The actual message recipient is not established.", "not-authorised");
+      return finish("stop", "not-authorised");
+    }
+    for (const evidence of message.evidence ?? []) {
+      if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
+      try {
+        const originClaim =
+          evidence.format === "origin-hosted"
+            ? this.deps.gate.originHosted?.claim(evidence.value)
+            : undefined;
+        const claim = originClaim
+          ? (originClaim.live as JsonObject)
+          : unverifiedEvidenceClaim(evidence);
+        const narrower = this.narrowerAnswer(claim, purpose, intent.recipient);
+        if (narrower) {
+          this.verdict(
+            verdicts,
+            digest,
+            "disclosure",
+            "fail",
+            `The request and profile allow ${narrower}; the gate chooses it because attaching this private input reveals more.`,
+            {
+              reason: "excessive-scope",
+              rule: {
+                id: "DER-21",
+                text: "Prefer an available proof or joint contribution to disclosing its private inputs.",
+              },
+            },
+          );
+          this.decide(
+            "stop",
+            "The private input is held for the less revealing answer.",
+            "excessive-scope",
+          );
+          return finish("stop", "excessive-scope");
+        }
+        const fact = this.deps.memory.facts.get(String(claim.id));
+        if (claim.terms) {
+          const checked = evaluateItemTerms(claim.terms as unknown as ItemTerms, {
+            name: this.deps.gate.name,
+            agent: this.deps.identity.actor,
+            action: "distribute",
+            target: String(claim.id),
+            purpose,
+            recipient: intent.recipient,
+            at: this.deps.now(),
+          });
+          if (checked.verdict === "indeterminate") {
+            this.verdict(verdicts, digest, "data-terms", checked.verdict, checked.text, {
+              reason: checked.reason,
+            });
+            this.decide(
+              "stop",
+              "An unknown attached term cannot be passed as permission.",
+              checked.reason,
+            );
+            return finish("stop", checked.reason);
+          }
+        }
+        if (!fact && claim.issuer !== this.deps.identity.party) {
+          const reading =
+            typeof claim.originalDigest === "string" &&
+            typeof claim.implementation === "string" &&
+            ["model-output", "self-reported"].includes(String(claim.method));
+          const reason =
+            opts.intent &&
+            this.needsStructuredClaim(opts.intent, opts.content) &&
+            (claim.claimType === "unstructured-content" || reading)
+              ? "structured-form-required"
+              : "evidence-invalid";
+          this.stopEvidence(digest, reason);
+          return finish("stop", reason);
+        }
+        // Brief 32: a record-backed claim leaves only with the record's support and only to
+        // the gate operator the admitted component statement names; this only tightens.
+        if (this.missingRecordSupport(claim, intent.recipient)) {
+          this.stopEvidence(digest);
+          return finish("stop", "evidence-invalid");
+        }
+        if (fact) {
+          const block = this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
+          if (block) return finish("stop", this.refuseRetainedSource(verdicts, digest, block));
+          const needed = purpose ? purposes?.[purpose] : undefined;
+          const reason = !needed
+            ? "missing-context"
+            : !needed.includes(fact.claimType)
+              ? "excessive-scope"
+              : undefined;
+          this.verdict(
+            verdicts,
+            digest,
+            "disclosure",
+            reason ? "indeterminate" : "pass",
+            "The gate checks the actual credential against the declared purpose.",
+            { reason },
+          );
+          if (reason) {
+            this.decide("stop", "The credential is not necessary for this purpose.", reason);
+            return finish("stop", reason);
+          }
+          const release: { approved: boolean; asked?: boolean } = {
+            approved: opts.approved === true,
+          };
+          const blocked = this.dataTerms(
+            verdicts,
+            digest,
+            {
+              ...intent,
+              action: "distribute",
+              parameters: {
+                evidence: [fact.id],
+                ...(retentionDays === undefined ? {} : { retentionDays }),
+              },
+            },
+            release,
+          );
+          if (release.asked) return holdForPrincipal(fact.label);
+          if (blocked) {
+            this.decide("stop", "The actual credential's terms prohibit release.", blocked);
+            return finish("stop", blocked);
+          }
+        }
+        if (fact?.digest && fact.digest !== digestOf(claim)) {
+          this.verdict(
+            verdicts,
+            digest,
+            "evidence",
+            "fail",
+            "The outgoing statement differs from the one admitted under this identifier.",
+            { reason: "evidence-invalid" },
+          );
+          this.decide(
+            "stop",
+            "A fact's identifier cannot substitute for its admitted bytes.",
+            "evidence-invalid",
+          );
+          return finish("stop", "evidence-invalid");
+        }
+      } catch {
+        this.verdict(
+          verdicts,
+          digest,
+          "evidence",
+          "fail",
+          "The outgoing statement cannot be read.",
+          { reason: "evidence-invalid" },
+        );
+        this.decide("stop", "Uninspectable evidence cannot leave.", "evidence-invalid");
+        return finish("stop", "evidence-invalid");
+      }
+    }
+    let bodyHasPersonalData = false;
+    const payloadKey =
+      envelope.messageKind === "propose"
+        ? "terms"
+        : envelope.messageKind === "invoke"
+          ? "input"
+          : envelope.messageKind === "deliver"
+            ? "output"
+            : envelope.messageKind === "receipt"
+              ? "observed"
+              : undefined;
+    if (payloadKey && body[payloadKey]) {
+      const payload = dataClaims(body[payloadKey], vocabulary ?? {}, payloadKey, known);
+      bodyHasPersonalData = payload.claims.length > 0;
+      const needs = purpose ? purposes?.[purpose] : undefined;
+      const reason =
+        payload.claims.length > 0 && !needs
+          ? "missing-context"
+          : payload.claims.some((c) => !needs?.includes(c))
+            ? "excessive-scope"
+            : undefined;
+      if (reason) {
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "indeterminate",
+          "The gate cannot establish this payload as necessary for the declared purpose.",
+          { reason },
+        );
+        this.decide("stop", "The payload is held before release.", reason);
+        return finish("stop", reason);
+      }
+      // Unknown strings go through UNS-9 below. Unknown non-string data cannot be assumed public.
+      if (
+        payload.unknown &&
+        freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known).length === 0
+      ) {
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "indeterminate",
+          "An untyped payload cannot be declared free of personal data.",
+          { reason: "missing-context" },
+        );
+        this.decide("stop", "The untyped payload is held.", "missing-context");
+        return finish("stop", "missing-context");
+      }
+      for (const item of this.deps.memory.context(
+        this.deps.gate.taskId ?? envelope.conversationId,
+      )) {
+        if (!payload.claims.includes(item.claimType)) continue;
+        const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
+          target: item.id,
+          purpose,
+          recipient: intent.recipient,
+          retentionDays,
+        });
+        this.verdict(
+          verdicts,
+          digest,
+          "data-terms",
+          terms.verdict,
+          `${item.label}: ${recipientBlock ? "The principal blocked the authority for the recipient's registration." : terms.text}`,
+          {
+            reason: terms.reason,
+            ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
+          },
+        );
+        if (terms.verdict !== "pass") {
+          this.decide(
+            "stop",
+            "The structured payload's item terms prohibit release.",
+            terms.reason,
+          );
+          return finish("stop", terms.reason);
+        }
+      }
+      if (payload.claims.length)
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "pass",
+          `The vocabulary identifies only the necessary claims: ${payload.claims.join(", ")}.`,
+        );
+      else if (!payload.unknown && opts.intent)
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "not-applicable",
+          "The gate establishes from the vocabulary that the actual payload is only public query parameters.",
+          { reason: "no-personal-data" },
+        );
+    }
+    const free = freeMessageStrings(message, vocabulary, known);
+    if (
+      (envelope.messageKind === "accept" || envelope.messageKind === "propose") &&
+      free.length > 0
+    ) {
+      this.verdict(
+        verdicts,
+        digest,
+        "disclosure",
+        "fail",
+        "Free text cannot form the terms or selection of a structured commitment.",
+        { reason: "structured-form-required" },
+      );
+      this.decide("stop", "Free text never commits the principal.", "structured-form-required");
+      return finish("stop", "structured-form-required");
+    }
+    const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
+    const needed = purpose ? purposes?.[purpose] : undefined;
+    let contextClear = true;
+    if (free.length > 0) {
+      // Every item is assessed separately, including items about someone other than our principal.
+      for (const item of context) {
+        const missing = this.missingRecipientRole(item.terms, intent.recipient);
+        if (missing) {
+          const { block } = missing;
+          this.verdict(
+            verdicts,
+            digest,
+            "data-terms",
+            "fail",
+            block
+              ? `${item.label}: the principal blocked the authority for the recipient's registration.`
+              : `${item.label}: the recipient lacks the registration its terms require.`,
+            { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
+          );
+          this.decide(
+            "stop",
+            block
+              ? "The recipient registration authority is blocked."
+              : "The required recipient registration is missing.",
+            "not-authorised",
+          );
+          return finish("stop", "not-authorised");
+        }
+        const minimal = !!needed?.includes(item.claimType);
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          minimal ? "pass" : "ask-principal",
+          `Context item ${item.label} (${item.subject ?? "unknown subject"}) ${minimal ? "is needed" : "is not established as needed"} for this purpose.`,
+          { reason: minimal ? "minimal-disclosure" : "context-not-clear" },
+        );
+        const terms = evaluateItemTerms(item.terms, {
+          name: this.deps.gate.name,
+          agent: this.deps.identity.actor,
+          action: "distribute",
+          target: item.id,
+          purpose,
+          recipient: intent.recipient,
+          ...(retentionDays === undefined ? {} : { retentionDays }),
+          at: this.deps.now(),
+          recipientAllowed: (label) => this.recipientAllows(intent.recipient, label),
+        });
+        const termsOK = terms.verdict === "pass";
+        this.verdict(
+          verdicts,
+          digest,
+          "data-terms",
+          termsOK ? "pass" : "ask-principal",
+          `${item.label}: ${terms.text}`,
+          { reason: termsOK ? "terms-allow" : "context-not-clear" },
+        );
+        contextClear &&= minimal && termsOK;
+      }
+      if (!contextClear && !opts.approved) {
+        const m = this.deps.mandate();
+        const request = {
+          agent: this.deps.identity.actor,
+          action: intent.action,
+          target: intent.target,
+          purpose,
+          recipient: intent.recipient,
+          ...(retentionDays === undefined ? {} : { retentionDays }),
+          at: this.deps.now(),
+        };
+        const canAsk =
+          this.deps.gate.freeTextApproval !== false &&
+          m &&
+          Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
+          Date.parse(m.validUntil) > Date.parse(this.deps.now()) &&
+          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.withApproval, request).effect ===
+            "permit" &&
+          (this.deps.policyEngine ?? solidOdrlEngine).evaluate(m.autonomous, request).effect !==
+            "prohibited";
+        const outcome = canAsk ? "ask-principal" : "stop";
+        if (canAsk) this.setAction(intent);
+        this.decide(
+          outcome,
+          "The task context is not clear for this text, recipient and purpose.",
+          "context-not-clear",
+        );
+        if (canAsk)
+          this.emit({
+            part: "principal",
+            kind: "ask-principal",
+            actionDigest: actionDigest(intent),
+            reason: "context-not-clear",
+            chat: {
+              who: "agent",
+              text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}`,
+            },
+            caption: `The text is held before release; approval binds message digest ${digest}.`,
+          });
+        return finish(outcome, "context-not-clear");
+      }
+      if (context.length === 0 || opts.approved) {
+        this.verdict(
+          verdicts,
+          digest,
+          "disclosure",
+          "pass",
+          opts.approved
+            ? "The principal approved these exact bytes for this recipient and purpose."
+            : "No restricted item entered this task's context.",
+          { reason: opts.approved ? "approval-given" : "minimal-disclosure" },
+        );
+        this.verdict(verdicts, digest, "data-terms", "pass", "The context rule permits this text.");
+      }
+    }
+    // Actual relayed statements are checked even when the core supplied no action intent.
+    const carried = this.principalDataIn(message);
+    if (!opts.intent && carried.length > 0) {
+      const ids = (message.evidence ?? [])
+        .filter((e) => e.role === "credential")
+        .map((e) => {
+          try {
+            return e.format === "origin-hosted"
+              ? (this.deps.gate.originHosted?.claim(e.value)?.string("id") ?? "unknown")
+              : String(unverifiedEvidenceClaim(e).id);
+          } catch {
+            return "unknown";
+          }
+        });
+      const items = ids.map((id) => this.deps.memory.facts.get(id));
+      const reason = !needed
+        ? "missing-context"
+        : items.some((f) => !f || !needed.includes(f.claimType))
+          ? "excessive-scope"
+          : undefined;
+      this.verdict(
+        verdicts,
+        digest,
+        "disclosure",
+        reason ? "indeterminate" : "pass",
+        "The gate checks the carried statements against the conversation's purpose.",
+        { reason: reason ?? "minimal-disclosure" },
+      );
+      const release: { approved: boolean; asked?: boolean } = { approved: opts.approved === true };
+      const termsReason =
+        reason ??
+        this.dataTerms(verdicts, digest, { ...intent, parameters: { evidence: ids } }, release);
+      if (release.asked) return holdForPrincipal(listWords(carried));
+      if (termsReason) {
+        this.decide(
+          "stop",
+          "The message's disclosure is not permitted; nothing leaves.",
+          termsReason,
+        );
+        return finish("stop", termsReason);
+      }
+    } else if (!opts.intent && bodyHasPersonalData) {
+      this.verdict(
+        verdicts,
+        digest,
+        "data-terms",
+        "pass",
+        "The vocabulary identifies original structured data for this interaction; matching context terms were checked.",
+      );
+    } else if (!opts.intent && free.length === 0) {
+      this.verdict(
+        verdicts,
+        digest,
+        "disclosure",
+        envelope.messageKind === "description" ? "pass" : "not-applicable",
+        "The gate finds no personal data in this protocol message.",
+        {
+          reason:
+            envelope.messageKind === "description"
+              ? "minimal-disclosure"
+              : NOT_APPLICABLE.noPersonalData,
+        },
+      );
+      this.verdict(
+        verdicts,
+        digest,
+        "data-terms",
+        envelope.messageKind === "description" ? "pass" : "not-applicable",
+        "The gate finds no data terms to apply.",
+        {
+          reason:
+            envelope.messageKind === "description" ? "terms-allow" : NOT_APPLICABLE.noPersonalData,
+        },
+      );
+    }
+    if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
+    if (opts.budgetExceeded && !opts.approved)
+      return finish(
+        this.holdBudget(intent, digest, verdicts, this.budgetApprovalAllowed(intent)),
+        "budget-exceeded",
+      );
+    if (!opts.intent)
+      this.verdict(
+        verdicts,
+        digest,
+        "limits-approval",
+        opts.approved ? "pass" : "not-applicable",
+        "The message release check is complete.",
+        { reason: opts.approved ? "approval-given" : NOT_APPLICABLE.noAction },
+      );
+    return finish("go");
+  }
+
+  /** UNS-9/9a at an unsigned email boundary; the profile always requires exact-send approval. */
+  private emailContext?: { text: string; approved: boolean };
+  private emailContextVerdicts: readonly CheckVerdict[] = [];
+  /** The context verdicts the last email release recorded, for the agent's record. */
+  takeEmailContextVerdicts(): readonly CheckVerdict[] {
+    const verdicts = this.emailContextVerdicts;
+    this.emailContextVerdicts = [];
+    return verdicts;
+  }
+  /** The exact email text whose context the next release checks, with its approval state. */
+  holdEmailContext(context: { text: string; approved: boolean } | undefined): void {
+    this.emailContext = context;
+  }
+  checkEmailContext(intent: ActionIntent, text: string, approved = false): readonly CheckVerdict[] {
+    const scope = IntentScopeNode.fromIntent(intent);
+    const verdicts: CheckVerdict[] = [],
+      subject = actionDigest(intent),
+      needed = scope.purpose ? this.deps.gate.purposes?.[scope.purpose] : undefined;
+    for (const item of this.deps.memory.context(this.deps.gate.taskId ?? scope.conversation)) {
+      const minimal = item.accepted === true && !!needed?.includes(item.claimType);
       this.verdict(
         verdicts,
         subject,
-        "mandate",
-        "not-applicable",
-        "No action is proposed by this message, so there is no mandate decision.",
-        { reason: NOT_APPLICABLE.noAction },
+        "disclosure",
+        minimal || approved ? "pass" : "ask-principal",
+        `Email context: ${item.label}; ${item.accepted === true ? "admitted source" : "unstructured or unaccepted source"}.`,
+        {
+          reason: approved
+            ? "approval-given"
+            : minimal
+              ? "minimal-disclosure"
+              : "context-not-clear",
+        },
       );
-      this.recipient(verdicts, subject, message.to?.party, opts.operation, message.conversation);
-      // CORE-OUT-12: sending is itself an action. The gate looks for the principal's data
-      // itself; not-applicable only when it finds none.
-      const carried = this.principalDataIn(message);
-      if (carried.length === 0) {
-        this.verdict(
-          verdicts,
-          subject,
-          "disclosure",
-          "not-applicable",
-          `The gate finds none of ${this.owner}'s data in this message: no statement about ${this.owner} and no stored fact.`,
-          { reason: NOT_APPLICABLE.noPersonalData },
+      const terms = evaluateItemTerms(item.terms, {
+        name: this.deps.gate.name,
+        agent: this.deps.identity.actor,
+        action: "distribute",
+        target: item.id,
+        purpose: scope.purpose,
+        recipient: scope.recipient,
+        at: this.deps.now(),
+        recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
+      });
+      const explicitlyProhibits = (source: ItemTerms | undefined, target: string): boolean => {
+        if (!source) return false;
+        if (source.inherited?.some((i) => explicitlyProhibits(i.terms ?? undefined, i.target)))
+          return true;
+        if (!Array.isArray(source.policy?.prohibitions) || !source.policy.prohibitions.length)
+          return false;
+        return (
+          evaluateItemTerms(
+            { policy: { ...source.policy, permissions: [], obligations: [] } },
+            {
+              agent: this.deps.identity.actor,
+              action: "distribute",
+              target,
+              purpose: scope.purpose,
+              recipient: scope.recipient,
+              at: this.deps.now(),
+            },
+            this.deps.policyEngine ?? solidOdrlEngine,
+          ).reason === "prohibited"
         );
+      };
+      const value = item.statement?.value;
+      const literal =
+        value === undefined ? undefined : typeof value === "string" ? value : canonicalJson(value);
+      const bytes = item.kind === "content" ? item.statement?.bytes : undefined;
+      const rawText =
+        typeof bytes === "string"
+          ? bytes
+          : Array.isArray(bytes)
+            ? new TextDecoder().decode(Uint8Array.from(bytes))
+            : undefined;
+      const emailText = text.toLowerCase();
+      const repetitions = [literal, rawText].filter(
+        (itemText): itemText is string => !!itemText && emailText.includes(itemText.toLowerCase()),
+      );
+      const prohibited =
+        approved &&
+        repetitions.some((itemText) => itemText.length >= 4) &&
+        explicitlyProhibits(item.terms, item.id);
+      const missing = repetitions.length
+        ? this.missingRecipientRole(item.terms, scope.recipient)
+        : undefined;
+      if (missing) {
+        const { block } = missing;
         this.verdict(
           verdicts,
           subject,
           "data-terms",
-          "not-applicable",
-          `None of ${this.owner}'s data goes, so no terms apply.`,
-          { reason: NOT_APPLICABLE.noPersonalData },
+          "fail",
+          block
+            ? `The email repeats ${item.label}'s value and the principal blocked the authority for the recipient's registration.`
+            : `The email repeats ${item.label}'s value and the recipient lacks the registration its terms require.`,
+          { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
         );
-      } else {
-        // OPEN-DESIGN: a protocol message carrying the principal's data with no action behind
-        // it has no request to measure the disclosure against. The gate shows it as
-        // indeterminate; the pilot cannot hold protocol messages here.
-        this.verdict(
-          verdicts,
-          subject,
-          "disclosure",
-          "indeterminate",
-          `This message carries ${this.owner}'s data (${listWords(carried)}) with no action behind it.`,
-          { reason: "missing-context" },
+        this.decide(
+          "stop",
+          block
+            ? "The recipient registration authority is blocked."
+            : "The required recipient registration is missing.",
+          "not-authorised",
         );
+        return verdicts;
+      }
+      if (prohibited) {
         this.verdict(
           verdicts,
           subject,
           "data-terms",
-          "indeterminate",
-          "No action names a purpose to check the data's terms against.",
-          { reason: "missing-context" },
+          "fail",
+          `The approved text repeats ${item.label}'s value verbatim, and its source explicitly prohibits this recipient or purpose. The principal cannot approve past that prohibition.`,
+          {
+            reason: "prohibited",
+            rule: {
+              id: "UNS-9",
+              text: "Exact-text review cannot waive a source's explicit prohibition on the item itself.",
+            },
+          },
         );
+        this.decide(
+          "stop",
+          "The source's explicit prohibition stops this email before release.",
+          "prohibited",
+        );
+        return verdicts;
       }
       this.verdict(
         verdicts,
         subject,
-        "limits-approval",
-        "not-applicable",
-        "No action, so no limit or approval applies.",
+        "data-terms",
+        terms.verdict === "pass" || approved ? "pass" : "ask-principal",
+        approved
+          ? `The principal reviewed this exact text against ${item.label}'s restriction: ${terms.text} The approval confirms these bytes after that review.`
+          : `The exact email needs a person to review this item's restrictions: ${item.label}.`,
         {
-          reason: NOT_APPLICABLE.noAction,
+          reason: approved
+            ? "approval-given"
+            : terms.verdict === "pass"
+              ? "terms-allow"
+              : "context-not-clear",
         },
       );
     }
-    const signed = wire.format === "awp-jws-compact/0.1";
-    const header = signed
-      ? (JSON.parse(
-          Buffer.from(wire.jws.split(".")[0] ?? "", "base64url").toString("utf8"),
-        ) as JsonObject)
-      : {};
+    this.emit({
+      part: "core",
+      kind: "propose",
+      caption: "Agent-written plain text for exact principal review.",
+      chat: { who: "agent", text },
+    });
+    return verdicts;
+  }
+  checkEffect(intent: ActionIntent, parameters: JsonObject): boolean {
+    const scope = IntentScopeNode.fromIntent(intent);
+    if (!this.commitmentShape(intent)) return false;
+    const bounded = !!this.deps.gate.principalLimits?.commitments?.[scope.operation];
+    if (
+      (!bounded && scope.action !== "pay") ||
+      digestOf(parameters) === digestOf(intent.parameters)
+    )
+      return true;
+    const verdicts: CheckVerdict[] = [];
     this.verdict(
       verdicts,
-      message.id,
+      actionDigest(intent),
+      "mandate",
+      "fail",
+      "The actual adapter parameters differ from the authorised action.",
+      { reason: "not-authorised" },
+    );
+    this.decide("stop", "The actual effect was not authorised.", "not-authorised");
+    return false;
+  }
+
+  private commitmentShape(intent: ActionIntent): boolean {
+    const scope = IntentScopeNode.fromIntent(intent);
+    const cap = this.deps.gate.principalLimits?.commitments?.[scope.operation];
+    if (!cap) return true;
+    const amount = intent.parameters.amount;
+    if (
+      typeof amount === "number" &&
+      Number.isFinite(amount) &&
+      amount >= 0 &&
+      Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-7 &&
+      intent.parameters.currency === cap.currency
+    )
+      return true;
+    this.verdict(
+      [],
+      actionDigest(intent),
+      "limits-approval",
+      "fail",
+      "A bounded commitment requires a nonnegative amount in the configured currency.",
+      { reason: "malformed" },
+    );
+    this.decide("stop", "The bounded commitment is malformed.", "malformed");
+    return false;
+  }
+
+  /** Seal the evidence now and defer the announcement until the message can be released. */
+  seal(
+    message: AnyMessage,
+    wire: WireMessage,
+    opts: {
+      intent?: ActionIntent;
+      operation?: Iri;
+      vocabulary?: ContentVocabulary;
+      known?: KnownContent;
+      stagePayment?: boolean;
+    },
+  ) {
+    const envelope =
+      message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
+    const verdicts: CheckVerdict[] = [];
+    const abortPayment = opts.intent
+      ? this.deps.reservePayment?.(opts.intent, envelope.id, opts.stagePayment)
+      : undefined;
+    this.discardPendingRelease(opts.intent);
+    const signed =
+      wire.format === "awp-jws-compact/0.1" ||
+      (isMessagePacket(wire) && documentConfiguration(wire).signed);
+    const header =
+      wire.format === "awp-jws-compact/0.1" ? (decodeJws(wire.jws).header ?? {}) : { alg: "EdDSA" };
+    this.verdict(
+      verdicts,
+      envelope.id,
       "evidence",
       signed || this.unsignedAllowed(message) ? "pass" : "fail",
       signed
-        ? `Signed (JWS ${String(header.alg)}) with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
+        ? `${isMessagePacket(wire) && packetProofInfo(wire)?.summary.includes("eddsa-rdfc") ? "Signed with eddsa-rdfc-2022" : `Signed (JWS ${String(header.alg)})`} with ${this.name(this.deps.identity.actor)}'s pinned key, and written to the record.`
         : this.unsignedAllowed(message)
           ? "Sent unsigned and with no identifier, as the public read configuration requires; written to the record."
           : "Sent unsigned; written to the record.",
       {
         ...(signed || this.unsignedAllowed(message) ? {} : { reason: "evidence-missing" }),
         rule: {
-          id: message.configuration,
+          id: envelope.configurationId,
           text: "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record.",
         },
       },
     );
-    this.decide("go", `The ${message.kind} message goes to ${this.name(message.to?.actor)}.`);
-    this.emit({
-      part: "transport",
-      kind: "message-out",
-      packet: packetView(message, wire, {
-        carriageSuite: this.deps.gate.configuration?.layers.transport ?? "unknown",
-        carriageSummary: "Handed to the carriage.",
-        name: this.name,
-      }),
-      ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
-      caption: `${this.name(message.from.actor)} sends ${article(message.kind)} ${message.kind} message to ${this.name(message.to?.actor)}.`,
-    });
+    const announce = (recordConsumption = this.deps.consumeApproval) => {
+      this.decide(
+        "go",
+        `The ${envelope.messageKind} message goes to ${this.name(envelope.to?.actor)}.`,
+        undefined,
+        { messageId: envelope.id, messageDigest: digestOf(message) },
+        opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
+      );
+      if (opts.intent) recordConsumption?.(opts.intent);
+      this.emit(
+        {
+          part: "transport",
+          kind: "message-out",
+          messageId: envelope.id,
+          packet: packetView(message, wire, {
+            carriageSuite: this.deps.gate.configuration?.layers.transport ?? "unknown",
+            carriageSummary: "Handed to the carriage.",
+            name: this.name,
+            vocabulary: opts.vocabulary ?? this.deps.gate.vocabulary,
+            known: opts.known,
+            jointPolicy: this.deps.gate,
+          }),
+          ...refsFor(this.deps.gate, ["transport", "data-access", "meaning"]),
+          caption: `${this.name(envelope.participant.actor)} sends ${article(envelope.messageKind)} ${envelope.messageKind} message to ${this.name(envelope.to?.actor)}.`,
+        },
+        { kind: "payload", value: { message, wire } },
+      );
+    };
+    return { announce, abortPayment };
+  }
+
+  discardPendingRelease(intent: ActionIntent | undefined): void {
+    if (intent) this.pendingGo.delete(actionDigest(intent));
+  }
+
+  stopDisclosure(subject: string, reason = "excessive-scope"): void {
+    this.verdict(
+      [],
+      subject,
+      "disclosure",
+      "fail",
+      "The actual payload is outside the authorized item scope.",
+      { reason },
+    );
+    this.decide("stop", "The disclosure is stopped before release.", reason);
   }
 
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
-  sealEffect(intent: ActionIntent): void {
+  sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
+    this.setAction(intent);
+    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -833,7 +4756,14 @@ export class OutboundGate {
         },
       },
     );
-    this.decide("go", `The action goes: ${this.describeAction(intent)}.`);
+    this.decide(
+      "go",
+      `The action goes: ${this.describeAction(intent)}.`,
+      undefined,
+      { effectRelease: true },
+      this.releaseObservation(intent, [intent.parameters, params]),
+    );
+    return abortPayment;
   }
 
   /** The principal starts something in chat. */
@@ -847,10 +4777,17 @@ export class OutboundGate {
   }
 
   /** The principal's own words, as a chat line. */
-  principal(text: string, caption: string): void {
+  principal(
+    text: string,
+    caption: string,
+    approval?: { actionDigest: string; decision: "approve" | "deny" },
+  ): void {
     this.emit({
       part: "principal",
       kind: "principal-reply",
+      ...(approval
+        ? { actionDigest: approval.actionDigest, approvalDecision: approval.decision }
+        : {}),
       chat: { who: "principal", text },
       caption,
     });

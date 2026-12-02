@@ -59,6 +59,8 @@ import '@jeswr/solid-offline/worker';
 - Identity cleanup: `purgeForWebId`; `offline.logout()` purges both Cache API and IndexedDB data.
 - Durable writes: `createOutbox`, `withOutbox`, `Outbox`, `OutboxItem`, `ConflictRecord`, and
   `QueueingStorageClient` from `@jeswr/solid-offline/outbox`.
+- Intent journals: `DurableJournal`, `browserIntentStorage`, `withJournalLock` and
+  `IntentStorage` from `@jeswr/solid-offline/journal`.
 - RDF merge: `mergeRdf` from `@jeswr/solid-offline/merge`.
 - Worker entry: `@jeswr/solid-offline/worker`.
 - React entry: `useOfflineStatus` and `useOfflineResource` from `@jeswr/solid-offline/react`.
@@ -167,6 +169,53 @@ const stale = provenance === 'stale';
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
+## Compound intent journals
+
+`@jeswr/solid-offline/journal` provides synchronous per-operation JSON persistence for
+application-owned multi-document workflows. It is separate from the write outbox: the app
+owns replay, compensation, validators and pod writes. Calendar and Contacts use this entry.
+It has no React, service-worker, RDF or authenticated transport dependency.
+
+```ts
+import { DurableJournal } from '@jeswr/solid-offline/journal';
+
+type Intent = { id: string; startedAt: string; webId: string; pod: string; step: string };
+declare const webId: string;
+declare const pod: string;
+declare const decode: (value: unknown) => Intent; // Validate account, pod, version and domain fields.
+declare const warn: (message: string) => void;
+const prefix = `example:intent:${encodeURIComponent(webId)}:${encodeURIComponent(pod)}:`;
+const journal = new DurableJournal<Intent>(
+  prefix, decode, warn, 'Recovery cannot survive a reload. Keep this tab open.',
+);
+await journal.lock(async () => {
+  const intent: Intent = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), webId, pod, step: 'prepared' };
+  journal.put(intent); // Checkpoint before the first pod write.
+  // Apply and checkpoint domain steps, then remove only after completion or compensation.
+});
+```
+
+`list()` decodes records in `startedAt` order and rejects corrupt JSON or mismatched IDs.
+The caller supplies version/account/pod validation and date revival; generic storage never
+interprets domain payloads. One key (`prefix + id`) stores each record. Inject a lazy
+`() => IntentStorage` as the fifth constructor argument for tests or another storage seam;
+the default `browserIntentStorage` acquires `localStorage` lazily. Persist no credentials.
+
+`put(intent)` returns `true` only when the checkpoint reached persistent storage, and
+`false` for memory-only fallback. `remove(intent)` removes its record. Successful observations
+refresh memory, including deletions by other tabs and keys disappearing during a read.
+Storage failures warn once per namespace and share fallback state across remounts. Readable
+storage can still evict a previously persisted record in fallback mode; its stale checkpoint
+cannot overwrite dirty memory, and never-persisted records remain available. If storage is
+unreadable, only the last observed snapshot is available. Fallback cannot survive a reload.
+
+`lock(work)` serializes cooperating tabs with Web Locks and instances in the same realm
+without them. `withJournalLock(key, work)` supplies the same coordination for handoffs spanning
+namespaces, such as migrating an old account-wide envelope to per-pod journals. Copy every
+checkpoint durably before removing its source; if `put()` returns false, retain the source
+and stop the handoff before replay. Stable operation IDs let retries retain newer checkpoints.
+No helper promises exactly-once delivery or cross-tab serialization without Web Locks.
+
 ## Write outbox
 
 ```ts
@@ -210,6 +259,15 @@ the client supplied by `withOutbox` or the most recent `replay`. Progress is rep
 in bytes at start `(0, size)` and successful completion `(size, size)`; streaming upload
 progress is a later improvement. Deletes have size zero.
 
+`enqueue({ ..., initialStatus: 'failed' })` stores an intent that replay skips until an explicit
+`retry(id)`, for imports that must keep a failure visible; the default is `'waiting'`, and any
+other value throws `TypeError` before anything is stored. `discard(id)` takes an item ID (not a
+conflict ID) and deletes that intent in any status, including a conflict, which then leaves
+`conflicts()`. It does not wait for the replay lock, so another tab's in-flight replay, retry or
+`'mine'`/`'both'` resolution cannot be cancelled: an already-started request may still complete.
+A late status update from that request never resurrects the discarded record, and a late
+success removes nothing else.
+
 For application policy checks, pass `guard: { tag, assertions? }` to `enqueue` or to the
 decorated `write`, `writeRdf`, `create`, and `delete` options alongside `offline: 'queue'`:
 
@@ -240,10 +298,41 @@ non-finite numbers, sparse arrays, accessors, class instances and cycles are rej
 Guards are snapshotted at enqueue, with validated assertions serialized once into a canonical
 JSON string for IndexedDB. Hydration reads only the stored envelope's `tag` and
 `assertions` fields, without enumerating its keys, and ignores any other stored key.
-It checks the assertion string's UTF-8 byte length against 16 KiB before `JSON.parse`,
+As defence in depth it rejects a stored tag longer than 64 characters before the tag pattern
+runs (the anchored pattern would already stop by the 65th character), and checks
+the assertion string's UTF-8 byte length against 16 KiB before `JSON.parse`,
 then applies the same depth, value-count and byte validation to the parsed value. Legacy object-valued assertions fail closed; no guarded records have shipped.
 Invalid stored guards become failed items and cannot be sent, including through retry.
-`pending()` exposes only the read-only `guard.tag`, never assertions.
+`pending()` exposes only the read-only `guard.tag`, never assertions, and omits a stored tag
+that fails tag validation (that record is already failed). `pending()` and `conflicts()` copy
+only the documented `OutboxItem` and `ConflictRecord` fields, by name, so other stored keys are
+neither enumerated nor exposed. An optional field whose stored value has an unexpected type
+(such as an object `label`) is omitted rather than returned by reference. Required fields
+(`id`, `op`, `url`, `status`, and `size`/`createdAt` as finite non-negative numbers) are never
+omitted: hydration marks an item with an invalid required field failed (`invalid stored item`),
+so replay, retry and `resolve(id, 'mine' | 'both')` never send it (`'theirs'` still discards
+it). An unknown `status` becomes `failed` and the item stays
+listed; an item with any other invalid required field is withheld from `pending()`. A stored
+conflict with any invalid field, or whose item is invalid, is withheld from `conflicts()`.
+
+Withheld records are quarantined, not lost. `quarantinedRecords(outbox)` lists each one as
+`{ id, itemId?, conflict, invalid: true }`: `id` is a surrogate (`invalid:<key>`) derived from the
+IndexedDB key, `itemId` appears only when the stored item ID has the shape the outbox generates,
+and nothing else is read from the record body. A record whose `item` is missing or not an object
+is set aside the same way: hydration neither mutates nor deletes it, so `ready` still resolves and
+valid queued writes still replay. `retry()` skips items that are invalid by construction.
+`discardQuarantined(outbox, id)` deletes one quarantined record and sends nothing. A quarantined
+conflict keeps holding later writes to its URL (fail closed) until it is discarded, either that way
+or with `resolve(id, 'theirs')`; `'mine'` and `'both'` reject with `invalid stored conflict`.
+
+Stored dispatch fields are copied by name and type before use: `body` (`Uint8Array` or null),
+`ifMatch` (string), `keepalive` (boolean), `deleteOptions.recursive` (boolean) and the
+`createOptions` fields `exactUrl`, `contentType`, `kind`, `name`, `keepalive` and `links`
+(`{ rel, target }` strings). Unknown option keys are dropped; a present field of the wrong type
+fails the item with `invalid stored request options` before any storage call. An exact create
+(`createOptions.exactUrl`) is described and bound by its `exactUrl`, so policies see the real
+destination and a moved stored `exactUrl` fails as `invalid stored request destination`; its
+keep-both copy is a named create without the exact target.
 
 `registerGuardPolicy(tag, matches: GuardPolicy)` binds a trusted requirement to operations
 described only by `{ op, url, container? }`. On hydration and immediately before delivery,
@@ -302,6 +391,11 @@ only the conflicted item; call `replay(storage)` to resume items held behind it.
 
 The queue and its BroadcastChannel use the full WebID in a separate namespace. Reopen the same
 WebID's outbox to recover unsent changes; `await outbox.purge()` explicitly discards them.
+`createOutbox({ webId, namespace })` opens an application's own queue for that WebID: its own
+database, BroadcastChannel and replay lock, so its `pending()`, `replay`, `retry` and `purge`
+never see or change records of the default queue or of another namespace (and a shell sync UI
+over the default queue never lists them). Namespaces match `/^[a-z][a-z0-9.-]{0,63}$/`; anything
+else throws `TypeError` before storage opens. Omitting it keeps the default queue.
 **Logout purges read caches but retains the outbox.** `offline.close()`/`logout()` removes online
 listeners and aborts replay; instantiate/register the next client only for its active session.
 The configured queue's WebID must match `createOfflineClient`'s WebID. `outbox.close()` releases

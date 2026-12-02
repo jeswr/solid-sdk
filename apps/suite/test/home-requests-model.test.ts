@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 import {
+  DecisionPreviewConflictError,
   RequestConflictError,
   UnsupportedAccessModelError,
 } from "@jeswr/pod-access/requests-solid";
@@ -45,12 +47,14 @@ import {
   purposeText,
   type ReadableRequest,
   type RequestCard,
+  recordedMessage,
   requestCards,
   requesterHost,
   requesterName,
   reviewError,
   selectedDataTypes,
   splitRequests,
+  targetRoleText,
 } from "../src/apps/home/lib/requests/model";
 
 const STEPS = `${NS.HEALTH}StepCountObservation`;
@@ -348,6 +352,92 @@ describe("data type cards", () => {
       "Access won't end automatically on this storage; remove it from Permissions when you're done.",
     );
   });
+
+  it("words an approval from the choices the SDK applied, not the ones sent", () => {
+    const Doc = "https://vocab.example/Doc";
+    const Other = "https://vocab.example/Other";
+    const cards = requestCards({
+      dataTypes: [STEPS, Doc],
+      modesByType: { [STEPS]: ["read"], [Doc]: ["read", "write"] },
+    });
+    const applied = (dataTypes: string[], role: "viewer" | "editor") => ({
+      dataTypes,
+      role,
+      targetRoles: { "https://pod.example/items/1": role },
+    });
+    expect(recordedMessage("MaraCoach", cards, applied([STEPS], "viewer"), true)).toBe(
+      "MaraCoach can now see your Activity.",
+    );
+    // A Viewer approval can only see, whatever was asked for.
+    expect(recordedMessage("MaraCoach", cards, applied([Doc], "viewer"), true)).toBe(
+      "MaraCoach can now see your Doc.",
+    );
+    expect(recordedMessage("MaraCoach", cards, applied([Doc], "editor"), true)).toBe(
+      "MaraCoach can now see and change your Doc.",
+    );
+    // Chosen but not granted (it asked only to change, under a Viewer approval): the SDK reports
+    // only granted types, so it is not named.
+    const changeOnly = requestCards({
+      dataTypes: [STEPS, Doc],
+      modesByType: { [STEPS]: ["read"], [Doc]: ["write"] },
+    });
+    expect(recordedMessage("MaraCoach", changeOnly, applied([STEPS], "viewer"), true)).toBe(
+      "MaraCoach can now see your Activity.",
+    );
+    // Applied types this sheet has no card for: name none.
+    expect(recordedMessage("Bob", cards, applied([Other], "editor"), true)).toBe(
+      "You finished approving Bob's request.",
+    );
+  });
+
+  it("names what each card can do from the roles on its actual targets", () => {
+    const doc = "https://vocab.example/Doc";
+    const first = "https://pod.example/items/1";
+    const second = "https://pod.example/items/2";
+    const cards = requestCards({
+      dataTypes: [STEPS, EXERCISE, doc],
+      modesByType: { [STEPS]: ["read"], [EXERCISE]: ["read"], [doc]: ["write"] },
+    });
+    const choices = {
+      dataTypes: [STEPS, EXERCISE, doc],
+      role: "editor" as const,
+      targetRoles: { [first]: "viewer", [second]: "editor" } as const,
+      targetDataTypes: { [first]: [STEPS, EXERCISE], [second]: [doc] },
+    };
+    expect(recordedMessage("Bob", cards, choices, false)).toBe(
+      "Bob can now see your Activity and edit your Doc. We couldn't tell Bob; they'll see it next time they check.",
+    );
+    // One Activity type also resolves to an editable target. The whole card still isn't editable.
+    expect(
+      recordedMessage(
+        "Bob",
+        cards,
+        {
+          ...choices,
+          targetDataTypes: { [first]: [STEPS], [second]: [STEPS, EXERCISE, doc] },
+        },
+        true,
+      ),
+    ).toBe("Bob can now see your Activity and edit your Doc.");
+    // A partially granted card cannot be named as a whole.
+    expect(
+      recordedMessage(
+        "Bob",
+        cards,
+        {
+          ...choices,
+          dataTypes: [STEPS, doc],
+          targetDataTypes: { [first]: [STEPS], [second]: [doc] },
+        },
+        true,
+      ),
+    ).toBe("Bob can now see and change your Doc.");
+    // Older pins cannot tie mixed roles to individual cards.
+    const { targetDataTypes: _, ...legacy } = choices;
+    expect(recordedMessage("Bob", cards, legacy, true)).toBe(
+      "Bob can now see your Activity and Doc.",
+    );
+  });
 });
 
 describe("pending and decided lists", () => {
@@ -383,6 +473,22 @@ describe("pending and decided lists", () => {
     );
     expect(lists.pending.map((entry) => entry.id)).toEqual(["b"]);
     expect(lists.unreadable).toEqual([]);
+  });
+
+  it("leaves recognised share notifications out of unreadable, but not malformed items", () => {
+    const lists = splitRequests(
+      [
+        request({ id: "a" }),
+        { id: "share", status: "unreadable" },
+        { id: "broken", status: "unreadable" },
+      ],
+      new Date(),
+      new Set(),
+      new Set(["share", "a"]),
+    );
+    expect(lists.unreadable).toEqual([{ id: "broken", status: "unreadable" }]);
+    // The set only narrows the unreadable note: a readable request is never hidden by it.
+    expect(lists.pending.map((entry) => entry.id)).toEqual(["a"]);
   });
 
   it("labels decisions", () => {
@@ -519,5 +625,15 @@ describe("errors and capabilities", () => {
     expect(
       requestCaps({ accessRequests: false, grantExpiry: true }, '{"accessRequests":true}'),
     ).toEqual({ accessRequests: false, grantExpiry: true });
+  });
+});
+
+describe("decision previews", () => {
+  it("names a stale preview apart from a lost race, and words each target's role", () => {
+    expect(reviewError(new DecisionPreviewConflictError(), true)).toEqual({
+      kind: "preview-changed",
+    });
+    expect(targetRoleText("editor")).toBe("Can change");
+    expect(targetRoleText("viewer")).toBe("Can see");
   });
 });

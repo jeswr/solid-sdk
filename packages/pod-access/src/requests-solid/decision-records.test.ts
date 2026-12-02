@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Sealed, per-generation decision records: the records key, requester-bound grant and receipt
 // ids, refused targets, resuming only with the same choices, and every race on the way.
@@ -22,7 +24,7 @@ import {
   sealedKey,
 } from "../../test/requests/fixtures.js";
 import type { PodStub } from "../../test/requests/pod-stub.js";
-import { ACCM, ACL, decide, listRequests, RequestConflictError } from "./index.js";
+import { ACCM, ACL, decide, listRequests, previewDecision, RequestConflictError } from "./index.js";
 import { set, turtle, values } from "./rdf.js";
 
 const ID = REQUEST;
@@ -484,7 +486,7 @@ describe("per-generation decision records", () => {
     const pod = buildPod();
     pod.seed(ID, readWrite());
     const expiresAt = new Date("2028-01-01Z");
-    await pinOnly(pod, { approve: true, expiresAt });
+    await pinOnly(pod, { approve: true, role: "editor", expiresAt });
     for (const changed of [
       { dataTypes: ["urn:other"] },
       { dataTypes: [CONTACTS_CLASS, "urn:other"] },
@@ -503,11 +505,16 @@ describe("per-generation decision records", () => {
       opts(pod),
     );
     expect(result.status).toBe("approved");
-    // Without explicit choices the pinned decision resumes too.
+    // An omitted recorded role is a mismatch; repeating it resumes.
     const plain = buildPod();
     plain.seed(ID, readWrite());
     await pinOnly(plain, { approve: true, role: "viewer" });
-    expect((await decide({ id: ID }, { approve: true }, opts(plain))).status).toBe("approved");
+    await expect(decide({ id: ID }, { approve: true }, opts(plain))).rejects.toThrow(
+      "still finishing",
+    );
+    expect((await decide({ id: ID }, { approve: true, role: "viewer" }, opts(plain))).status).toBe(
+      "approved",
+    );
     expect(await modesOf(plain, `${ALICE}.acl`)).toEqual([ACL.Read]);
   });
 
@@ -532,7 +539,7 @@ describe("per-generation decision records", () => {
     [ odrl:assignee <${REQUESTER}>; odrl:action odrl:write; odrl:target <${CALENDAR}> ].`,
     );
     const result = await decide({ id: ID }, { approve: true, role: "viewer" }, opts(writeOnly));
-    expect(result.status).toBe("approved");
+    expect(result.choices?.dataTypes).toEqual([CONTACTS_CLASS]);
     const asked = { [CONTACTS_CLASS]: ["read"], [CALENDAR]: ["write"] };
     const second = await record(writeOnly, await decisionUrl(writeOnly, { asked }));
     expect(second.snapshot).toMatchObject({ dataTypes: [CONTACTS_CLASS], modes: ["read"] });
@@ -758,5 +765,321 @@ describe("races on the decision record", () => {
     await expect(decide({ id: ID }, { approve: true }, opts(pod))).rejects.toThrow(
       "ACL write refused",
     );
+  });
+});
+
+describe("recorded decision choices", () => {
+  it("compares absent expiry and role as values in either direction", async () => {
+    const expiry = new Date("2028-01-01Z");
+    for (const [pinned, changed] of [
+      [{}, { expiresAt: expiry }],
+      [{ expiresAt: expiry }, {}],
+      [{ role: "viewer" as const }, {}],
+      [{ role: "editor" as const }, {}],
+      [{}, { role: "editor" as const }],
+    ]) {
+      const pod = buildPod();
+      await pinOnly(pod, { approve: true, ...pinned });
+      const before = pod.log.length;
+      await expect(decide({ id: ID }, { approve: true, ...changed }, opts(pod))).rejects.toThrow(
+        "still finishing",
+      );
+      expect(puts(pod, before)).toEqual([]);
+      expect((await decide({ id: ID }, { approve: true, ...pinned }, opts(pod))).status).toBe(
+        "approved",
+      );
+    }
+  });
+
+  it("infers the applied role when resuming legacy records with only chosen.viewer", async () => {
+    for (const role of ["editor", "viewer"] as const) {
+      for (const resumedRole of [undefined, role]) {
+        const pod = buildPod();
+        pod.seed(ID, readWrite());
+        await pinOnly(pod, { approve: true, role });
+        const url = await decisionUrl(pod, { asked: READ_WRITE });
+        const { snapshot } = await record(pod, url);
+        delete snapshot.chosen.role;
+        delete snapshot.targetDataTypes;
+        // Legacy default Viewer approvals could have viewer=false: it meant no narrowing.
+        snapshot.chosen.viewer = false;
+        pod.seed(url, await recordTurtle(url, { outcome: "approving", snapshot }));
+        const before = pod.log.length;
+        for (const operation of [previewDecision, decide])
+          await expect(
+            operation(
+              { id: ID },
+              { approve: true, role: role === "editor" ? "viewer" : "editor" },
+              opts(pod),
+            ),
+          ).rejects.toThrow(
+            `An earlier approval of this request is still finishing with role "${role}"; omit role or repeat "${role}" to resume it`,
+          );
+        const decision = { approve: true, role: resumedRole };
+        const expected = await previewDecision({ id: ID }, decision, opts(pod));
+        expect(expected.targets.every((target) => target.role === role)).toBe(true);
+        expect(puts(pod, before)).toEqual([]);
+        expect((await decide({ id: ID }, decision, { ...opts(pod), expected })).status).toBe(
+          "approved",
+        );
+        expect(await modesOf(pod, `${ALICE}.acl`)).toEqual(
+          role === "editor" ? [ACL.Append, ACL.Read, ACL.Write] : [ACL.Read],
+        );
+      }
+    }
+  });
+
+  it("returns applied types, role and expiry from the record on every replay", async () => {
+    const pod = buildPod();
+    pod.seed(ID, readWrite());
+    const expiresAt = new Date("2028-01-01Z");
+    const decision = { approve: true, role: "viewer" as const, expiresAt };
+    await pinOnly(pod, decision);
+    const applied = await decide({ id: ID }, decision, opts(pod));
+    expect(applied.choices).toEqual({
+      dataTypes: [CONTACTS_CLASS],
+      role: "viewer",
+      targetRoles: { [ALICE]: "viewer", [CAROL]: "viewer" },
+      targetDataTypes: { [ALICE]: [CONTACTS_CLASS], [CAROL]: [CONTACTS_CLASS] },
+      expiresAt,
+    });
+    const replay = await decide(
+      { id: ID },
+      { approve: true, role: "editor", expiresAt: new Date("2029-01-01Z") },
+      opts(pod),
+    );
+    expect(replay).toEqual(applied);
+    expect(pod.body(replay.receiptUrl)).toContain("2028-01-01");
+    expect(await modesOf(pod, `${ALICE}.acl`)).toEqual([ACL.Read]);
+    replay.choices?.dataTypes.push("urn:caller-mutation");
+    expect((await decide({ id: ID }, { approve: true }, opts(pod))).choices?.dataTypes).toEqual([
+      CONTACTS_CLASS,
+    ]);
+    const types = replay.choices?.targetDataTypes;
+    expect(types).toBeDefined();
+    for (const list of Object.values(types ?? {})) list.push("urn:caller-mutation");
+    const again = await decide({ id: ID }, { approve: true }, opts(pod));
+    for (const list of Object.values(again.choices?.targetDataTypes ?? {}))
+      expect(list).not.toContain("urn:caller-mutation");
+  });
+
+  it("resumes older WAC snapshots and refuses a persisted change of access model", async () => {
+    const pod = buildPod();
+    await pinOnly(pod);
+    const url = await decisionUrl(pod);
+    const { snapshot } = await record(pod, url);
+    for (const change of [
+      { model: "acp" },
+      { model: "invalid" },
+      { chosen: { ...snapshot.chosen, role: "manager" } },
+    ]) {
+      pod.seed(
+        url,
+        await recordTurtle(url, { outcome: "approving", snapshot: { ...snapshot, ...change } }),
+      );
+      const before = pod.log.length;
+      await expect(decide({ id: ID }, { approve: true }, opts(pod))).rejects.toThrow();
+      expect(puts(pod, before)).toEqual([]);
+    }
+    delete snapshot.model;
+    pod.seed(url, await recordTurtle(url, { outcome: "approving", snapshot }));
+    expect((await decide({ id: ID }, { approve: true }, opts(pod))).status).toBe("approved");
+  });
+});
+
+describe("listed recorded choices", () => {
+  const writes = (pod: PodStub, from: number) =>
+    pod.log.slice(from).filter(({ method }) => method !== "GET" && method !== "HEAD");
+
+  it("lists a pinned approval's recorded choices, read-only, so it can be finished as recorded", async () => {
+    const pod = buildPod();
+    pod.seed(ID, readWrite());
+    const expiresAt = new Date("2028-01-01Z");
+    await pinOnly(pod, { approve: true, role: "viewer", expiresAt });
+    const denied = `${POD}inbox/request-2.ttl`;
+    pod.seed(denied, `${accessRequestTurtle(denied)}<${denied}> accm:status accm:Denied .`);
+    const before = pod.log.length;
+    // Storage given without its trailing slash names the same records folder.
+    const listed = await listRequests({ ...opts(pod), storage: POD.slice(0, -1) });
+    expect(writes(pod, before)).toEqual([]);
+    const pending = listed.find((entry) => entry.id === ID);
+    expect(pending).toMatchObject({
+      status: "pending",
+      recorded: {
+        dataTypes: [CONTACTS_CLASS],
+        grantedTypes: [CONTACTS_CLASS],
+        role: "viewer",
+        expiresAt,
+      },
+    });
+    expect(listed.find((entry) => entry.id === denied)).not.toHaveProperty("recorded");
+    // An approval that stopped after the Approving CAS lists its recorded choices too.
+    pod.intercept = (method, url) =>
+      method === "PUT" && url.includes("/grant-") ? new Response(null, { status: 500 }) : undefined;
+    // The recorded choices passed back resume the pin (a choice-less call would be refused).
+    const fromList = { ...(pending?.recorded as Parameters<typeof decide>[1]), approve: true };
+    await expect(decide({ id: ID }, { approve: true }, opts(pod))).rejects.toThrow(
+      "still finishing",
+    );
+    await expect(decide({ id: ID }, fromList, opts(pod))).rejects.toThrow("500");
+    pod.intercept = undefined;
+    const approving = (await listRequests(opts(pod))).find((entry) => entry.id === ID);
+    expect(approving).toMatchObject({ status: "approving", recorded: pending?.recorded });
+    const recorded = (approving as { recorded: Parameters<typeof decide>[1] }).recorded;
+    const result = await decide({ id: ID }, { ...recorded, approve: true }, opts(pod));
+    expect(result.choices).toEqual({
+      dataTypes: [CONTACTS_CLASS],
+      role: "viewer",
+      targetRoles: { [ALICE]: "viewer", [CAROL]: "viewer" },
+      targetDataTypes: { [ALICE]: [CONTACTS_CLASS], [CAROL]: [CONTACTS_CLASS] },
+      expiresAt,
+    });
+    // Finished requests carry no recorded choices.
+    expect((await listRequests(opts(pod))).find((entry) => entry.id === ID)).not.toHaveProperty(
+      "recorded",
+    );
+  });
+
+  it("lists no recorded choices without a sealed, private records folder or a valid record", async () => {
+    // No records folder at all.
+    const fresh = buildPod();
+    const before = fresh.log.length;
+    expect((await listRequests(opts(fresh)))[0]).not.toHaveProperty("recorded");
+    expect(writes(fresh, before)).toEqual([]);
+    // A folder still marked unverified, or private but never given a key: nothing is sealed.
+    for (const acl of [
+      ownerOnly(`<${RECORDS}.acl> accm:unverifiedRecords "true"; accm:recordsKey "k".`),
+      ownerOnly(),
+    ]) {
+      const pod = buildPod();
+      pod.seed(RECORDS, "");
+      pod.seed(`${RECORDS}.acl`, acl);
+      const from = pod.log.length;
+      expect((await listRequests(opts(pod)))[0]).not.toHaveProperty("recorded");
+      expect(writes(pod, from)).toEqual([]);
+      expect(pod.body(`${RECORDS}.acl`)).toBe(acl);
+    }
+    // A shared records folder is not trusted; the listing itself still succeeds.
+    const shared = buildPod();
+    await pinOnly(shared);
+    shared.seed(
+      `${RECORDS}.acl`,
+      `${shared.body(`${RECORDS}.acl`)}\n<${RECORDS}.acl#public> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${RECORDS}>; acl:mode acl:Read.`,
+    );
+    const [entry] = await listRequests(opts(shared));
+    expect(entry).toMatchObject({ status: "pending" });
+    expect(entry).not.toHaveProperty("recorded");
+    // A record whose end date is not one we wrote is refused, by listing and by decide alike.
+    for (const expiresAt of ["soon", "2028-01-01Z", 1830297600000]) {
+      const pod = buildPod();
+      await pinOnly(pod, { approve: true, expiresAt: new Date("2028-01-01Z") });
+      const slot = await decisionUrl(pod);
+      const { snapshot } = await record(pod, slot);
+      pod.seed(
+        slot,
+        await recordTurtle(slot, { outcome: "approving", snapshot: { ...snapshot, expiresAt } }),
+      );
+      expect((await listRequests(opts(pod)))[0]).not.toHaveProperty("recorded");
+      await expect(decide({ id: ID }, { approve: true }, opts(pod))).rejects.toThrow(
+        "Invalid persisted approval snapshot",
+      );
+    }
+  });
+
+  it("refuses a pinned record whose data type lists are not the ones decide() writes", async () => {
+    // Calendar is named but has no permission of its own: chosen, never granted.
+    const unnamed = `${PREFIXES}<${ID}> a odrl:Offer; odrl:uid <${ID}>; accm:dataClass <${CONTACTS_CLASS}>, <${CALENDAR}>;
+  odrl:permission [ odrl:assignee <${REQUESTER}>; odrl:action odrl:read; odrl:target <${CONTACTS_CLASS}> ].`;
+    for (const change of [
+      { chosen: { dataTypes: [CONTACTS_CLASS, CALENDAR], viewer: false } },
+      { chosen: { dataTypes: [CALENDAR, CALENDAR, CONTACTS_CLASS], viewer: false } },
+      { chosen: { dataTypes: [CALENDAR, 7], viewer: false } },
+      { chosen: { dataTypes: [CALENDAR, CONTACTS_CLASS, "urn:x"], viewer: false } },
+      { chosen: { dataTypes: "nope", viewer: false } },
+      // Granted but never chosen.
+      { chosen: { dataTypes: [CALENDAR], viewer: false } },
+      { dataTypes: "nope" },
+    ]) {
+      const pod = buildPod();
+      pod.seed(ID, unnamed);
+      await pinOnly(pod);
+      const slot = await decisionUrl(pod);
+      const { snapshot } = await record(pod, slot);
+      expect(snapshot.chosen.dataTypes).toEqual([CALENDAR, CONTACTS_CLASS].sort());
+      expect((await listRequests(opts(pod)))[0]).toMatchObject({
+        recorded: { dataTypes: [CALENDAR, CONTACTS_CLASS].sort(), grantedTypes: [CONTACTS_CLASS] },
+      });
+      // No role was chosen, so none is recorded: passing the choices back omits it too.
+      expect((await listRequests(opts(pod)))[0]?.recorded).not.toHaveProperty("role");
+      pod.seed(
+        slot,
+        await recordTurtle(slot, { outcome: "approving", snapshot: { ...snapshot, ...change } }),
+      );
+      expect((await listRequests(opts(pod)))[0]).not.toHaveProperty("recorded");
+      await expect(decide({ id: ID }, { approve: true }, opts(pod))).rejects.toThrow(
+        "Invalid persisted approval snapshot",
+      );
+    }
+  });
+
+  it("lists no recorded choices from a record or folder it can't trust", async () => {
+    // A record at the slot that names another request.
+    const other = buildPod();
+    await pinOnly(other);
+    const slot = await decisionUrl(other);
+    const { snapshot } = await record(other, slot);
+    other.seed(
+      slot,
+      await recordTurtle(slot, { id: `${POD}inbox/other.ttl`, outcome: "approving", snapshot }),
+    );
+    const [entry] = await listRequests(opts(other));
+    expect(entry).toMatchObject({ status: "pending" });
+    expect(entry).not.toHaveProperty("recorded");
+    // An owner-only folder ACL without Control.
+    const noControl = buildPod();
+    await pinOnly(noControl);
+    noControl.seed(
+      `${RECORDS}.acl`,
+      `${PREFIXES}<${RECORDS}.acl#owner> a acl:Authorization; acl:agent <${OWNER}>;
+  acl:accessTo <${RECORDS}>; acl:default <${RECORDS}>; acl:mode acl:Read, acl:Write.
+<${RECORDS}.acl> accm:recordsKey "${sealedKey(noControl)}".`,
+    );
+    expect((await listRequests(opts(noControl)))[0]).not.toHaveProperty("recorded");
+    // A folder whose own Link header doesn't advertise the WAC ACL it has (mixed ACP and WAC, or
+    // no access document) is not trusted, and nothing is written.
+    for (const link of [
+      `<${RECORDS}.acr>; rel="http://www.w3.org/ns/solid/acp#accessControl", <${RECORDS}.acl>; rel="acl"`,
+      `<${RECORDS}meta>; rel="describedby"`,
+      undefined,
+    ]) {
+      const pod = buildPod();
+      await pinOnly(pod);
+      pod.intercept = (method, url) =>
+        method === "HEAD" && url === RECORDS
+          ? new Response(null, { status: 200, headers: link === undefined ? {} : { link } })
+          : undefined;
+      const before = pod.log.length;
+      expect((await listRequests(opts(pod)))[0]).not.toHaveProperty("recorded");
+      expect(writes(pod, before)).toEqual([]);
+    }
+  });
+
+  it("propagates cancellation during the records lookup", async () => {
+    for (const at of [
+      (method: string, url: string) => method === "HEAD" && url === RECORDS,
+      (method: string, url: string) => method === "GET" && url.includes("/decision-"),
+    ]) {
+      const pod = buildPod();
+      await pinOnly(pod);
+      const controller = new AbortController();
+      pod.intercept = (method, url) => {
+        if (!at(method, url)) return undefined;
+        controller.abort();
+        return new Response(null, { status: 500 });
+      };
+      await expect(listRequests({ ...opts(pod), signal: controller.signal })).rejects.toMatchObject(
+        { name: "AbortError" },
+      );
+    }
   });
 });

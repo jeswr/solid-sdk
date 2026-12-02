@@ -78,7 +78,17 @@ and scoped to `description.root`; an LWS storage id never authorises a foreign f
 - With `create(container, body, { name })`, Solid PUTs an exact encoded child name with `If-None-Match: *`;
   a taken name gives `conflict`. LWS POSTs with `Slug` as a hint, and the server decides the
   identifier. Without a name, both use POST. Always use the returned `url`, including after
-  moves; never construct a resource URL from a hint. LWS move ignores `name`.
+  moves; never construct a resource URL from a hint. LWS move ignores `name`. POST create
+  revalidates the returned Location by HEAD even when the response has an ETag. It requires
+  the requested kind and direct parent (single logical `up` on LWS, path on Solid). Auxiliary
+  or unverifiable destinations give `invalid-response` after POST. Use the pure root helper
+  `isAuxiliaryResource(url, ...observations)` with available Link and metadata evidence.
+  If that HEAD could not observe the resource (transport failure, 5xx, 429, 401, 403), the
+  non-retryable error has `committedUrl`: scoped and lexically screened, otherwise unverified.
+  HEAD it to reconcile and never repeat the POST. A Location contradicted by HEAD (404,
+  redirect, wrong kind/parent, auxiliary evidence) has no `committedUrl`. Solid refuses a
+  server-named create with `bad-request` before I/O when the container path itself fails
+  the auxiliary screen; `name` (exact PUT) remains available there.
 - Fixed Solid URLs use `createAt(client, url, body, options?)` from `./helpers`, returning
   the backend's `WriteResult`. Options omit `name`; set `kind: 'container'` for a trailing-slash
   container. Before calling `create`, it verifies parent + `encodeURIComponent(decodedName)`
@@ -186,10 +196,20 @@ Solid read side (ADR-003 §6):
   Memory measures the same UTF-8 container representation as `read`, including empty listings.
 - `head`/`read` use `Link` (context = the response URL; anchored links ignored) for `type`,
   `describedby` → `metadataUrl`, WAC-Allow `user` → `allow`, and path arithmetic for `parent`.
+  `user` describes whoever sent the request; reactive auth sends credentials only after a 401,
+  so a public resource is answered anonymously (CSS: `user="read",public="read"` even to the
+  owner). `allow` is therefore null unless `user` grants a mode beyond `public` (proof of an
+  identified requester) or grants every mode. A `false` mode is a real denial; null is unknown.
+  Null also withholds proven grants (`user="read write",public="read write"`) and ACP denials
+  where `user` is narrower than `public`; on null, send the request and let the server decide.
   `read` sends Accept, If-None-Match and `Range: bytes=…` (206). Only 200, a requested 206 and a
   conditional 304 succeed; any other 2xx/3xx is `invalid-response`. `body` is the live stream;
   `bytes()/text()/blob()` buffer that same stream once (use one or the other). A body failing
   mid-transfer is a `network` error on both paths (non-retryable once the signal aborted).
+  `read(url, { maxBytes })` caps both paths, and `readRdf(url, { maxBytes })` defaults to
+  16 MiB. Caps are non-negative safe integers. Count actual bytes, cancel oversized bodies
+  and return non-retryable `payload-too-large`. Memory can reject within `read` itself.
+  Raw reads without a cap remain unbounded. Pass a deadline signal for stalled responses.
 - Scope errors redact embedded credentials of the target and the root in every authority
   spelling (backslashes included). `list()` refuses a URL with a query or fragment
   (`bad-request`), except a query matching the advertised version-history template for a scoped

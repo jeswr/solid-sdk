@@ -1,9 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // Host patterns ported from PM docs/typed-data-views.md §2.1 and typed-views/sources.ts.
-import { NS } from "@jeswr/suite-vocab";
+import {
+  classifyIpLiteral,
+  DEFAULT_HOSTNAME_DENYLIST,
+  isDeniedHostname,
+  normalizeHostForClassification,
+} from "@jeswr/guarded-fetch";
+import { adapterContainerUrl, allCatalogEntries } from "@jeswr/pod-connectors";
+import { DEMO_CONNECTOR, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
+import { isClientIdDocument, resolveClientName } from "../permissions";
 import { httpUrl, inStorage, subjectOf } from "./rdf";
 
 export interface Provenance {
@@ -11,6 +20,8 @@ export interface Provenance {
   kind: "source" | "app" | "person" | "other" | "you";
   label: string;
   logoId?: string;
+  /** Demo status is additional to the item's real source or author. */
+  demo?: true;
 }
 export interface Connector {
   id: string;
@@ -51,6 +62,9 @@ export const CONNECTORS: readonly Connector[] = [
   { id: "google-takeout", label: "Google Takeout", hosts: [] },
 ];
 
+/** Demo markers count under every catalogue adapter's root, not only labelled connectors. */
+export const CATALOGUE_IDS: readonly string[] = allCatalogEntries().map(({ id }) => id);
+
 export function connectorForUrl(value: string): Connector | undefined {
   const url = httpUrl(value);
   if (!url) return undefined;
@@ -67,13 +81,112 @@ export function connectorForUrl(value: string): Connector | undefined {
 
 export interface ProvenanceContext {
   userWebId?: string;
-  /** Pre-resolved identity metadata: no implicit third-party requests while classifying RDF. */
+  /** Pre-resolved identity metadata: classifying RDF makes no request itself; the resolver below may fetch public client metadata. */
   identities?: ReadonlyMap<string, { kind: "app" | "person"; label: string }>;
   storage?: string;
+  /** URL of the document Home actually read, independent of its selected RDF subject. */
+  documentUrl?: string;
 }
 
 function providedBy(connector: Connector): Provenance {
   return { kind: "source", label: connector.label, logoId: connector.id };
+}
+
+/** Home's pronouns: reserved only as the whole name, so "You Need A Budget" stays a name. */
+const RESERVED_PRONOUNS = ["you", "me"];
+const RESERVED_LABELS = [
+  DEMO_CONNECTOR.label,
+  ...CONNECTORS.map(({ label }) => label),
+  ...allCatalogEntries().map(({ name }) => name),
+];
+
+/** Cyrillic and Greek letters that render like a Latin one, folded before the reserved check. */
+const LOOKALIKES = new Map(
+  Array.from("авекмнорстухіјѕһԁԛԝαβεικνορτυχ").map((letter, index) => [
+    letter,
+    "abekmhopctyxijshdqwabeikvoptux".charAt(index),
+  ]),
+);
+
+/** The words of a name as a reader sees them: no accents, case, punctuation or look-alikes. */
+function visibleWords(name: string): string[] {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/./gu, (character) => LOOKALIKES.get(character) ?? character)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+const RESERVED_WORDS = RESERVED_LABELS.map(visibleWords).filter((words) => words.length);
+const MIXED_SCRIPT_WORD =
+  /(?=[\p{L}\p{M}\p{N}]*\p{Script=Latin})(?=[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}\p{M}\p{N}]+/u;
+
+/**
+ * Whether a name reads as one of Home's own labels: the label itself, the label with a decoration
+ * after it ("Spotify.", "Spotify Inc"), or either spelled with look-alike letters or accents.
+ * "You" and "me" count only as the whole name ("You." is reserved, "You Need A Budget" is not).
+ */
+function readsAsReserved(name: string): boolean {
+  const words = visibleWords(name);
+  if (words.length === 1 && RESERVED_PRONOUNS.includes(words[0] as string)) return true;
+  return RESERVED_WORDS.some((reserved) => reserved.every((word, index) => words[index] === word));
+}
+
+/** Every graph/client name crosses this boundary; reserved labels belong to Home alone. */
+export function externalName(name: string | undefined, fallback: string): string {
+  const clean = (name ?? "")
+    // NFKC folds compatibility forms (full-width letters) before the reserved-label check.
+    .normalize("NFKC")
+    // Strip every control (Cc) and invisible format (Cf) character: bidi controls, zero-width
+    // joiners, soft hyphens, word joiners and tag characters could otherwise disguise a
+    // reserved label such as "Spotify" or "you".
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    !clean ||
+    /http/i.test(clean) ||
+    // One word written in Latin plus Cyrillic or Greek letters is a disguise, not a name.
+    MIXED_SCRIPT_WORD.test(clean) ||
+    readsAsReserved(clean)
+  )
+    return fallback;
+  const characters = Array.from(clean);
+  return characters.length > 60 ? `${characters.slice(0, 59).join("")}…` : clean;
+}
+
+/** Syntactic browser check, with shared IP/name classifiers; no DNS lookup is possible here. */
+export function publicAgentUrl(iri: string): boolean {
+  const url = httpUrl(iri);
+  if (url?.protocol !== "https:" || url.port) return false;
+  const host = normalizeHostForClassification(url.hostname).replace(/\.$/, "");
+  return (
+    host.includes(".") &&
+    classifyIpLiteral(host) === 0 &&
+    !isDeniedHostname(host, [...DEFAULT_HOSTNAME_DENYLIST, "localhost", ".local", ".internal"])
+  );
+}
+
+/** Include generating activities for loaded labels, and their associated agents for lookup. */
+function agentsIn(dataset: DatasetCore, subject: string | Term) {
+  const node = subjectOf(dataset, subject);
+  return [
+    ...node
+      .iris(`${NS.PROV}wasAttributedTo`)
+      .map((iri) => ({ iri, generated: false, associated: false })),
+    ...node.iris(`${NS.PROV}wasGeneratedBy`).flatMap((iri) => [
+      { iri, generated: true, associated: false },
+      ...subjectOf(dataset, iri)
+        .iris(`${NS.PROV}wasAssociatedWith`)
+        .map((agent) => ({
+          iri: agent,
+          generated: true,
+          associated: true,
+        })),
+    ]),
+  ];
 }
 
 /** Resolve only names already present in the loaded item graph; never dereference an agent. */
@@ -81,16 +194,61 @@ export function identitiesIn(
   dataset: DatasetCore,
   subject: string | Term,
 ): NonNullable<ProvenanceContext["identities"]> {
-  const node = subjectOf(dataset, subject);
   const identities = new Map<string, { kind: "app" | "person"; label: string }>();
-  for (const predicate of ["wasAttributedTo", "wasGeneratedBy"]) {
-    for (const iri of node.iris(NS.PROV + predicate)) {
-      const label = subjectOf(dataset, iri).name?.trim();
-      if (!label || /http/i.test(label)) continue;
-      identities.set(iri, { kind: isPerson(dataset, iri) ? "person" : "app", label });
-    }
+  for (const { iri } of agentsIn(dataset, subject)) {
+    const name = subjectOf(dataset, iri).name;
+    if (name === undefined) continue;
+    const label = externalName(name, httpUrl(iri)?.hostname ?? "someone else");
+    identities.set(iri, { kind: isPerson(dataset, iri) ? "person" : "app", label });
   }
   return identities;
+}
+
+/**
+ * One resolver per Home session. On item effects, fetch at most one Client ID document
+ * for a graph-typed software agent or an agent associated with its generating activity.
+ * Only public-looking HTTPS hosts on port 443, without userinfo or IP literals, qualify;
+ * self, demo, people, fragments and graph-named agents are never fetched. At most 20
+ * distinct agents qualify per session. Browser hostname checks do not resolve DNS.
+ * Requests use Permissions' credential-free, redirect-refusing, timed resolver and cache;
+ * Home retains only in-flight work and the set of agents admitted to this session's budget.
+ * No pending lookup means undefined, allowing the hook to avoid a redundant state update.
+ */
+export function createIdentityResolver(baseFetch: typeof fetch = globalThis.fetch) {
+  // The agent IRI comes from item data, so the lookup tells that host the user's IP and the
+  // time. Send no Referer; a name-resolves-privately address is tolerable only because the
+  // request is a credential-free simple GET with redirects refused.
+  const publicFetch: typeof fetch = (input, init) =>
+    baseFetch(input, {
+      ...init,
+      referrerPolicy: "no-referrer",
+      credentials: "omit",
+      redirect: "error",
+    });
+  const inFlight = new Map<string, ReturnType<typeof resolveClientName>>();
+  const admitted = new Set<string>();
+  return (dataset: DatasetCore, subject: string | Term, userWebId?: string) => {
+    const identities = new Map(identitiesIn(dataset, subject));
+    for (const { iri, associated } of agentsIn(dataset, subject)) {
+      if (iri === userWebId || iri === DEMO_CONNECTOR.iri || identities.has(iri)) continue;
+      if (isPerson(dataset, iri)) continue;
+      if (!associated && !isSoftware(dataset, iri)) continue;
+      if (!publicAgentUrl(iri) || !isClientIdDocument(iri)) continue;
+      const url = new URL(iri);
+      if (url.hash || (!admitted.has(iri) && admitted.size >= 20)) continue;
+      admitted.add(iri);
+      let lookup = inFlight.get(iri);
+      if (!lookup) {
+        lookup = resolveClientName(iri, publicFetch).finally(() => inFlight.delete(iri));
+        inFlight.set(iri, lookup);
+      }
+      return lookup.then((metadata) => {
+        identities.set(iri, { kind: "app", label: externalName(metadata.name, url.hostname) });
+        return identities;
+      });
+    }
+    return undefined;
+  };
 }
 
 const PERSON_TYPES = [
@@ -109,8 +267,23 @@ const SOFTWARE_TYPES = [
   "http://schema.org/SoftwareApplication",
   // ActivityStreams actors that are not people (bots, AI agents).
   "https://www.w3.org/ns/activitystreams#Application",
-  "https://www.w3.org/ns/activitystreams#Service",
 ];
+
+/**
+ * One software-type predicate. Labels may also treat an ActivityStreams Service as an app;
+ * client-name lookup never does, because a Service is not a Solid-OIDC client.
+ */
+function isSoftware(
+  dataset: DatasetCore,
+  iri: string,
+  { includeService = false }: { includeService?: boolean } = {},
+): boolean {
+  return subjectOf(dataset, iri).types.some(
+    (type) =>
+      SOFTWARE_TYPES.includes(type) ||
+      (includeService && type === "https://www.w3.org/ns/activitystreams#Service"),
+  );
+}
 /**
  * What the loaded graph says an attributed agent is, without fetching its profile: a person
  * only when typed as one, an app when typed as software (an AI agent included). An IRI's
@@ -118,7 +291,7 @@ const SOFTWARE_TYPES = [
  */
 function typedAgent(dataset: DatasetCore, iri: string): "person" | "app" | undefined {
   if (isPerson(dataset, iri)) return "person";
-  if (subjectOf(dataset, iri).types.some((type) => SOFTWARE_TYPES.includes(type))) return "app";
+  if (isSoftware(dataset, iri, { includeService: true })) return "app";
   return undefined;
 }
 
@@ -129,6 +302,37 @@ export function provenanceOf(
   containerUrl: string,
   context: ProvenanceContext = {},
 ): Provenance {
+  const value = typeof subject === "string" ? subject : subject.value;
+  const url =
+    typeof subject === "string" || subject.termType === "NamedNode" ? httpUrl(value) : undefined;
+  const documentUrl = context.documentUrl;
+  const document = documentUrl && httpUrl(documentUrl);
+  const storage = context.storage;
+  const demo = Boolean(
+    url &&
+      documentUrl &&
+      document &&
+      storage &&
+      inStorage(storage, storage) &&
+      inStorage(value, storage) &&
+      url.href.split("#")[0] === document.href.split("#")[0] &&
+      CATALOGUE_IDS.some((id) => inStorage(documentUrl, adapterContainerUrl(storage, id))) &&
+      subjectOf(dataset, subject).iris(`${NS.PROV}wasAttributedTo`).includes(DEMO_CONNECTOR.iri),
+  );
+  const source = sourceOf(dataset, subject, containerUrl, context, demo);
+  if (!demo) return source;
+  return source.kind === "you"
+    ? { kind: "source", label: DEMO_CONNECTOR.label, demo: true }
+    : { ...source, demo: true };
+}
+
+function sourceOf(
+  dataset: DatasetCore,
+  subject: string | Term,
+  containerUrl: string,
+  context: ProvenanceContext,
+  demo: boolean,
+): Provenance {
   const node = subjectOf(dataset, subject);
   let attributedToAnother = false;
   let attributedToPerson = false;
@@ -137,35 +341,32 @@ export function provenanceOf(
     const connector = connectorForUrl(value);
     if (connector) return providedBy(connector);
   }
-  for (const predicate of ["wasAttributedTo", "wasGeneratedBy"]) {
-    for (const iri of node.iris(NS.PROV + predicate)) {
-      if (iri === context.userWebId) continue;
-      attributedToAnother = true;
-      const identity = context.identities?.get(iri);
-      // A person's WebID is labelled with that profile's name, never as an app.
-      if (identity?.label.trim() && !/http/i.test(identity.label))
-        return { kind: identity.kind, label: identity.label.trim() };
-      const typed = typedAgent(dataset, iri);
-      if (identity?.kind === "person" || typed === "person") attributedToPerson = true;
-      else if (
-        // An activity (wasGeneratedBy) is no person, and a resolved or typed app stays one.
-        predicate === "wasAttributedTo" &&
-        identity?.kind !== "app" &&
-        typed === undefined &&
-        (httpUrl(iri)?.hash.length ?? 0) > 1
-      )
-        // A fragment IRI is the usual shape of a WebID, a person's or an agent's alike.
-        attributedToSomeone = true;
-    }
+  for (const { iri, generated, associated } of agentsIn(dataset, subject)) {
+    if (iri === context.userWebId || (demo && iri === DEMO_CONNECTOR.iri)) continue;
+    attributedToAnother = true;
+    const identity = context.identities?.get(iri);
+    const typed = typedAgent(dataset, iri);
+    const url = httpUrl(iri);
+    // A person's WebID is labelled with that profile's name, never as an app.
+    if (identity)
+      return {
+        kind: identity.kind,
+        label: externalName(identity.label, url?.hostname ?? "someone else"),
+      };
+    if (typed === "person") attributedToPerson = true;
+    else if (url && (typed === "app" || associated)) return { kind: "app", label: url.hostname };
+    else if (!generated && typed === undefined && url) attributedToSomeone = true;
   }
-  const url = httpUrl(containerUrl);
-  if (url && (context.storage === undefined || inStorage(containerUrl, context.storage))) {
-    const relative =
-      context.storage === undefined
-        ? url.pathname
-        : url.pathname.slice(new URL(context.storage).pathname.length);
-    const id = /(?:^|\/)integrations\/([^/]+)\//.exec(relative)?.[1];
-    const connector = CONNECTORS.find((connector) => connector.id === id);
+  // Folder attribution uses the same exact connector import roots as the demo marker.
+  const storage = context.storage;
+  if (storage && inStorage(storage, storage)) {
+    const connector =
+      CONNECTORS.find((connector) =>
+        inStorage(containerUrl, adapterContainerUrl(storage, connector.id)),
+      ) ??
+      allCatalogEntries()
+        .map(({ id, name }): Connector => ({ id, label: name, hosts: [] }))
+        .find((entry) => inStorage(containerUrl, adapterContainerUrl(storage, entry.id)));
     if (connector) return providedBy(connector);
   }
   if (attributedToPerson) return { kind: "person", label: "another person" };

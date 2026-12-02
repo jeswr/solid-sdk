@@ -6,6 +6,7 @@
 
 Both directions preserve worksheet order and names, numbers, text, booleans,
 formulas and their cached values, cell number formats (including date/time formats),
+bold, italic, underline, font colour, solid fill colour and left/right/top/bottom borders,
 merged cells, frozen panes, column widths and row heights. Import reads shared
 strings and inline strings and joins rich text runs into plain text. Rows without
 `r` follow the previous row (starting at 1); cells without `r` follow the previous
@@ -36,10 +37,24 @@ text is cut to Excel's 32,767-character limit, widths to 255 characters and
 heights to 409 points; number formats over 255 characters and NaN or infinite
 numbers are left out.
 
+Cell styling maps `styles.xml` fonts, fills and borders to Univer's style model (`bl`, `it`,
+`ul`, `cl`, `bg`, `bd`) in `styles.ts`. Colours are read from `rgb`, the legacy indexed
+palette, or the default Office theme with its tint; a workbook's own theme part and custom
+indexed palette are not read, so those colours are approximate. Automatic and system
+colours, the default text colour (theme dark 1), pattern and gradient fills, diagonal
+borders and unknown border styles are left unset rather than rejected. Every underline
+kind becomes a single underline. Export writes explicit RGB colours and each distinct
+font, fill, border and format once; colours Univer stores in a form other than hex or
+`rgb()` are left out. Font family and size, strikethrough, alignment and wrapping are not
+carried over. Imported styles count towards the text limit per cell.
+
 Chartsheets and dialogsheets are ignored. Charts, images, comments, validation,
 conditional formatting, pivot tables, macros and external links are not carried
-over. Macro-enabled files (.xlsm) are rejected. Font styling, fills, rich text
+over. Macro-enabled files (.xlsm) are rejected. Rich text
 formatting, hidden state, print settings and other workbook metadata are omitted.
+Cell hyperlink relationships are also omitted in both directions. Their visible labels
+remain plain text; Univer's internal hyperlink delimiters are stripped on export. Imported
+hyperlink targets, including unsafe schemes, are never turned into clickable links.
 The 1904 date system is not supported; those workbooks are rejected.
 
 Import rejects DTDs, malformed XML, unsafe relationship targets, duplicate cell

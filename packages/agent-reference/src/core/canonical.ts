@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Content identity for terms, actions and records: RFC 8785 JSON Canonicalization
  * Scheme (via the `canonicalize` reference implementation) + SHA-256.
@@ -8,8 +9,7 @@
  */
 
 import canonicalizeModule from "canonicalize";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { createHash, randomUUID } from "crypto";
+import { createHash, randomUUID } from "../platform/index.js";
 
 // `canonicalize` is CommonJS; under NodeNext its default import is the module object for
 // the type checker but the function itself at runtime. Accept either shape.
@@ -36,6 +36,11 @@ export function digestOf(value: unknown): Digest {
 /** `sha-256:<hex>` over raw bytes/text (for wire envelopes and raw provider input). */
 export function digestBytes(bytes: string | Uint8Array): Digest {
   return `sha-256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/** A content part's raw byte digest, with UTF-8 text as the convenient text binding. */
+export function digestContent(bytes: string | readonly number[]): Digest {
+  return digestBytes(typeof bytes === "string" ? bytes : Uint8Array.from(bytes));
 }
 
 /** A fresh `urn:uuid:` identifier. */

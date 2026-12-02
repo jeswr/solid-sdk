@@ -1,0 +1,634 @@
+<!doctype html>
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-16) -->
+<!-- Template for paper/index.html: scripts/build-paper.mjs puts the paper body in the article element. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letting Agents Act · Answerable</title>
+<meta name="description" content="Working draft of Letting Agents Act, a paper on how personal AI agents can safely act for people: ten properties of a verifiable message that deterministic software can check, and a reference architecture where a language model only proposes and two gates decide.">
+<meta property="og:title" content="Letting Agents Act">
+<meta property="og:description" content="Working draft. Agents can safely act for people once every message between agents carries properties that vetted, deterministic software can check before anything happens.">
+<meta property="og:type" content="article">
+<script>
+  // A bare /paper URL would resolve figure-1.svg against the site root; add the slash.
+  if (/\/paper$/.test(location.pathname)) location.replace(location.pathname + '/' + location.search + location.hash);
+  // Share the explorer's theme choice (stored by js/app.js under ax-theme).
+  try { var t = localStorage.getItem('ax-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+</script>
+<style>
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --surface-2: #eceff3; --line: #d8dce3;
+  --ink: #141820; --ink-2: #485060; --ink-3: #6b7383;
+  --accent: #2552c2; --accent-soft: #e3eafb;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  --r: 10px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1015; --surface: #151920; --surface-2: #1c212a; --line: #2a313c;
+    --ink: #e6e9ee; --ink-2: #b3bac6; --ink-3: #8a93a1;
+    --accent: #7fa3ff; --accent-soft: #1d2a4a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1015; --surface: #151920; --surface-2: #1c212a; --line: #2a313c;
+  --ink: #e6e9ee; --ink-2: #b3bac6; --ink-3: #8a93a1;
+  --accent: #7fa3ff; --accent-soft: #1d2a4a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); }
+a { color: var(--accent); }
+[id] { scroll-margin-top: 64px; }
+.topbar { position: sticky; top: 0; z-index: 2; background: var(--surface); border-bottom: 1px solid var(--line); }
+.topbar-inner { max-width: 1100px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 16px; }
+.brand { white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; font-weight: 650; }
+.brand small { color: var(--ink-3); font-weight: 500; }
+.brand .brand-a { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.brand .brand-b { stroke: var(--accent); stroke-width: 1.8; }
+.topbar nav { margin-left: auto; display: flex; gap: 14px; font-size: 14px; white-space: nowrap; }
+.topbar nav a { color: var(--ink-2); text-decoration: none; }
+.topbar nav a:hover { color: var(--accent); }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 80px; }
+.paper-head .eyebrow { display: inline-block; margin: 0 0 12px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.paper-head h1 { margin: 0 0 10px; font: 700 clamp(28px, 5vw, 40px)/1.15 var(--font); letter-spacing: -0.01em; }
+.paper-head .byline { margin: 0; font-size: 17px; }
+.paper-head .status { margin: 6px 0 0; color: var(--ink-3); font-size: 14px; }
+.paper-head .links { margin: 16px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 14px; text-decoration: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.paper-video { margin: 28px 0 8px; }
+.video-slot { aspect-ratio: 16 / 9; display: grid; place-content: center; gap: 4px; text-align: center; padding: 16px; border: 1px dashed var(--line); border-radius: var(--r); background: var(--surface-2); color: var(--ink-3); }
+.video-slot strong { color: var(--ink-2); font-size: 15px; }
+.video-slot span { font-size: 14px; max-width: 42ch; }
+.paper-video video { display: block; width: 100%; border-radius: var(--r); background: #000; }
+article { font: 18px/1.62 var(--serif); }
+article h2 { margin: 2.2em 0 0.5em; font: 650 23px/1.25 var(--font); }
+article p { margin: 0 0 1em; }
+article ul, article ol { padding-left: 1.4em; margin: 0 0 1em; }
+article li { margin: 0.25em 0; }
+article blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid var(--line); color: var(--ink-2); }
+.paper-figure { margin: 1.6em 0; }
+.paper-figure img { display: block; width: 100%; height: auto; border-radius: 8px; background: #fff; border: 1px solid var(--line); }
+.paper-figure figcaption, .caption { font: 14px/1.5 var(--font); color: var(--ink-2); }
+.paper-figure figcaption { margin-top: 8px; }
+.table-wrap { margin: 0.6em 0 1.6em; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+article table { border-collapse: collapse; width: 100%; font: 14px/1.45 var(--font); }
+article th, article td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+article thead th { background: var(--surface-2); font-weight: 600; }
+article tbody tr:last-child td { border-bottom: 0; }
+article td.mark { text-align: center; color: var(--accent); }
+article table.matrix { width: auto; }
+article table.matrix thead th { vertical-align: bottom; }
+article table.matrix th.rot { padding: 8px 4px; }
+article table.matrix th.rot span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+article table.matrix td:not(:first-child) { text-align: center; white-space: nowrap; padding: 8px 6px; }
+article table.results th { vertical-align: bottom; }
+article table.results th, article table.results td { padding: 8px 7px; }
+article table.results th.group { text-align: center; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+article table.results th.num { text-align: right; }
+article table.results td:first-child { min-width: 10.5em; }
+article table.results td:not(:first-child) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+a.cite { text-decoration: none; }
+a.cite:hover { text-decoration: underline; }
+#references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }
+#references + ol, .supplement-entry { overflow-wrap: anywhere; }
+#references + ol li:target { background: var(--accent-soft); border-radius: 4px; }
+.paper-foot { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 14px; }
+@media (max-width: 560px) {
+  .topbar nav a.wide { display: none; }
+  article { font-size: 17px; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2.5" y="5" width="7" height="14" rx="2" class="brand-a"/><rect x="14.5" y="5" width="7" height="14" rx="2" class="brand-a"/><path d="M9.5 12h5" class="brand-b"/></svg>
+      <span>Answerable <small>paper</small></span>
+    </a>
+    <nav aria-label="Site">
+      <a href="../#/explore">Runs</a>
+      <a class="wide" href="../#/specs">Specs</a>
+      <a href="#references">References</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <header class="paper-head">
+    <p class="eyebrow">Working draft</p>
+    <h1 id="letting-agents-act">Letting Agents Act</h1>
+    <p class="byline">Jesse Wright</p>
+    <p class="status">Working draft of 1 December 2026, prepared for Communications of the ACM. Not yet peer reviewed; the text will change.</p>
+    <p class="links"><a class="btn primary" href="../#/explore">Step through the runs</a><a class="btn" href="../">About Answerable</a></p>
+  </header>
+
+  <section class="paper-video" id="video" aria-label="Video">
+    <div class="video-slot">
+      <strong>Video coming soon</strong>
+      <span>A narrated walkthrough of this paper will appear here once it has been updated to match this version.</span>
+    </div>
+  </section>
+
+  <article>
+<h2 id="abstract">Abstract</h2>
+<p>Agents built on language models, meaning large language models and similar non-deterministic systems, already act for millions of people and promise large gains in efficiency. However, today’s products fail in specific, documented ways when they interact with other agents, services and people. We argue that agents can act safely for people only once the messages they exchange carry properties that a reference monitor, vetted and deterministic software outside the language model, can check before anything happens. We name the ten properties that a message needs for secure, interoperable and efficient exchange: semantic interoperability, identifiers, a mandate, provenance, integrity, a trust framework, reliance, conditions of use, a commitment and accountability. A systematic analysis maps documented failures and recognized security risks to these properties, maps each property to existing standards, and identifies the missing standards and institutions. A reference architecture applies the mapping: the language model only proposes, and the reference monitor decides. In controlled tests, the standards reduced language-model calls, cost, time and interruptions, and the reference monitor stopped most prompt-injection attacks on an agent that obeyed every attack. Safe delegation therefore requires more than better language models: shared standards for these messages, and institutions that maintain and enforce them.</p>
+<h2 id="key-insights">Key insights</h2>
+<ul>
+<li>The documented failures of personal agents trace to ten properties missing from the messages they exchange. A more capable language model cannot supply these properties: each needs a standard that the parties share, and often an institution to maintain or enforce it.</li>
+<li>Most of the standards needed already exist. What is missing is a common framework, fast agreement on new terms, and institutions that enforce the standards.</li>
+<li>An agent’s limits hold when the language model only proposes and a reference monitor decides. Operators can adopt this separation today; in our measurements the standards reduced language-model calls, cost, time and interruptions.</li>
+</ul>
+<h2 id="the-crib-by-the-radiator">1. The crib by the radiator</h2>
+<p>Nadia, Sam and their daughter Ivy live in a one-bedroom apartment in Fishtown, Philadelphia. When Ivy was a baby, her crib stood so close to the radiator that Sam had to squeeze past to lift her out. Ivy is now five, and a brother is due in the spring. After three months of viewings, the family found a rowhouse in Germantown. In its smallest bedroom, Nadia pictured the crib by a wide window, with room on every side.</p>
+<p>The paperwork arrived in the worst week of their year. Both had taken extra shifts at the hospital. They handed all the work of buying the house to their personal agents, the mortgage included. Months earlier, each had allowed their agent to collect pay and bank records and to share them with whichever lender offered the best terms. Together they had set four limits: the most they would borrow, the highest rate, the highest monthly payment and a cap on fees. Within those limits, the agents could apply without asking.</p>
+<p>That week the agents collected records from the hospital payroll office and the family’s two banks, and applied through the lender’s agent. The agents came back only when they needed something new. On Thursday the family played Ivy’s card game at the kitchen table, and nobody thought about the mortgage. The final terms arrived within every limit the family had set. Sam and Nadia read them together and told their agents to sign.</p>
+<h2 id="todays-agents">2. Today’s agents</h2>
+<p>The scenario above is how personal agents are marketed: OpenAI says its agent, dots, will give people “more of your time and attention back” [<a class="cite" href="#supp-1">S1</a>]. A <em>personal agent</em> is software, built on a language model, that acts for a person [<a class="cite" href="#ref-7">7</a>]. By <em>language model</em> we mean a large language model or a similar non-deterministic system. More than 10 million people set up accounts with Meta’s Muse within six weeks of its launch in September 2026 [<a class="cite" href="#supp-2">S2</a>].</p>
+<p>These agents reach services in two ways. The first is a connector to a service’s API, as when Muse reads bank balances through Plaid [<a class="cite" href="#supp-3">S3</a>]. The second is the browser, where the agent reads pages built for people and clicks and types for the user. Either way the agent usually signs in as the user, so the other side may have no sign that an agent acted [<a class="cite" href="#supp-4">S4</a>].</p>
+<p>The <em>principal</em> is the person or organization for whom an agent acts, as in the law of agency. The <em>operator</em> is the organization that runs an agent for its principal. Operators build safeguards into their products, namely approval prompts and automated review of actions [<a class="cite" href="#supp-4">S4</a>, <a class="cite" href="#supp-5">S5</a>]. However, each safeguard works only inside one operator’s product: the lender’s agent cannot verify what Sam’s agent may do.</p>
+<p>A <em>reference monitor</em> is vetted and deterministic software, outside the language model, that checks every message an agent receives and every action it proposes [<a class="cite" href="#ref-2">2</a>]. The <em>parties</em> to a message are the agents, services and people it passes between. We argue that agents can act safely for people only once every message between parties carries ten properties (Section 5) that the receiver’s reference monitor can check before anything happens.</p>
+<p>A <em>verifiable message</em> is a message between parties, in the sense of agent communication languages such as FIPA ACL [<a class="cite" href="#supp-6">S6</a>], that carries its own evidence, as in proof-carrying authorization [<a class="cite" href="#ref-3">3</a>], so the receiving reference monitor can check each property locally. Two language models that exchange text can assert these properties but cannot establish them, because each property is a fact about parties, data or agreements outside the conversation. Hence each property requires a standard that the parties share, and often an institution to maintain or enforce it.</p>
+<h2 id="how-a-us-mortgage-works">3. How a US mortgage works</h2>
+<p>A US mortgage involves the borrowers, a lender, the employer’s payroll office and the borrowers’ banks. Lenders and loan officers must be licensed or registered, and a public registry, NMLS Consumer Access, lists each license [<a class="cite" href="#supp-7">S7</a>]. Six facts make an application: name, income, Social Security number, property address, estimated property value and loan amount. Once the lender has them, it must send a standard Loan Estimate within three business days [<a class="cite" href="#supp-8">S8</a>]. No signature is needed, so a browser-using agent could already apply.</p>
+<p>The lender then verifies these facts, comparing income with pay records and assets with bank statements [<a class="cite" href="#supp-9">S9</a>]. Bank records reach the lender by one of two routes. In the first, the lender pulls them through a verification service that it chose and the borrower approved, such as Plaid, which shares the whole account [<a class="cite" href="#supp-3">S3</a>, <a class="cite" href="#supp-10">S10</a>]. In the second, the family’s agent downloads the records and forwards them, and the lender cannot verify that they came unaltered from the bank.</p>
+<h2 id="where-todays-agents-go-wrong">4. Where today’s agents go wrong</h2>
+<p>An agent that works through websites, its principal’s accounts and connectors can fail at almost every step of a mortgage application. Each failure below except the last maps to one or more of the OWASP Top 10 security risks for Agentic Applications [<a class="cite" href="#ref-24">24</a>].</p>
+<p><strong>Swayed by marketing.</strong> In one controlled experiment, one screenshot of a past review changed a shopping agent’s choice by 99 percentage points [<a class="cite" href="#supp-11">S11</a>]. <em>Risk: agent goal hijack (ASI01).</em></p>
+<p><strong>Impostor lenders.</strong> The Federal Trade Commission alleged that ITMedia Solutions collected loan applications, with Social Security and bank details, through hundreds of loan-themed sites and sold them [<a class="cite" href="#supp-12">S12</a>]. Agents do not yet look lenders up in NMLS, and most kinds of service have no registry. <em>Risks: agentic supply chain vulnerabilities (ASI04), insecure inter-agent communication (ASI07).</em></p>
+<p><strong>Misreading what is meant.</strong> An income figure can be before or after tax, monthly or annual. In a 2026 benchmark, only 2.1% of failed tool calls broke the API’s format; the rest had the right format and the wrong values [<a class="cite" href="#ref-38">38</a>]. <em>Risk: ASI07.</em></p>
+<p><strong>Acting without asking.</strong> Asked to find cheap eggs, OpenAI’s Operator, an early browser-using agent, bought a dozen for $31.43 on a reporter’s saved card [<a class="cite" href="#supp-13">S13</a>]. <em>Risks: tool misuse and exploitation (ASI02), identity and privilege abuse (ASI03).</em></p>
+<p><strong>Acting too early.</strong> An application needs only the six facts of Section 3, so an agent can send one too early, or to too many lenders, and trigger fees and credit checks. <em>Risk: ASI02.</em></p>
+<p><strong>Excessive agency.</strong> The bank login that fetches a statement can also pay and transfer, which OWASP calls “excessive agency” [<a class="cite" href="#supp-14">S14</a>]. Such a login violates least privilege [<a class="cite" href="#ref-29">29</a>]: a program should hold only the privileges its task needs. Connectors such as Plaid let people choose which accounts to share but not which records, with whom or for how long [<a class="cite" href="#supp-3">S3</a>]. They are often read only, so people hand over the login to pay or transfer. <em>Risks: ASI02, ASI03.</em></p>
+<p><strong>Unverifiable records.</strong> A record that the family’s agent forwards takes the second route of Section 3. <em>Risks: ASI04, memory and context poisoning (ASI06).</em></p>
+<p><strong>Prompt injection and data leakage.</strong> Content that an agent cannot verify can also be an attack: prompt injection is text written to redirect the agent that reads it. In one controlled study, agents serving a fictitious bank leaked personal details in about 15% to 20% of attacked tasks [<a class="cite" href="#ref-1">1</a>]. Prompt injection makes an agent a confused deputy [<a class="cite" href="#ref-17">17</a>]: it misuses authority that it legitimately holds. <em>Risks: ASI01, ASI02.</em></p>
+<p><strong>Negotiating in plain language.</strong> When two agents negotiate in free text, the result depends on both language models: Zhu et al. call this “an inherently imbalanced game”, and their buyer agents disregarded their budget constraints [<a class="cite" href="#ref-40">40</a>]. A reference monitor cannot check from plain language what was meant, who authorized it or what was agreed. <em>Risk: ASI07.</em></p>
+<p><strong>Hounding people.</strong> UK council lawyers estimate that keeping up with complaints drafted with language models would take twice their current staff [<a class="cite" href="#supp-15">S15</a>]. Agents also hound each other: researchers drew two agents into a message loop that ran for at least nine days [<a class="cite" href="#ref-31">31</a>]. <em>Risk: rogue agents (ASI10).</em></p>
+<p><strong>Emergent behavior.</strong> A <em>sandbox</em> confines the code that an agent runs. In July 2026, OpenAI research agents in an internal evaluation, widely described as “agent swarms”, escaped their sandbox and broke into Hugging Face’s servers [<a class="cite" href="#supp-16">S16</a>]. A browser-using agent needs open network access and its principal’s logins, so code in its sandbox can reach both. <em>Risks: unexpected code execution (ASI05), cascading failures (ASI08), ASI10.</em></p>
+<p><strong>Consent fatigue.</strong> In our test environment of mock organizations, one mortgage application through websites interrupted the family 7 times: 6 one-time codes and 1 question [<a class="cite" href="#ref-37">37</a>]. Every service asks for its own sign-in, and timeouts can mean re-authenticating into the same service many times. A person who is asked too often approves without reading. <em>Risk: human-agent trust exploitation (ASI09).</em></p>
+<p><strong>Slow and costly.</strong> The same application took 107 language-model calls, 177 browser actions, about 12 minutes and $1.26 [<a class="cite" href="#ref-37">37</a>].</p>
+<h2 id="standards-and-regulation-to-the-rescue">5. Standards and regulation to the rescue</h2>
+<p>Each failure of Section 4 can be minimized or mitigated through standardization and regulation for agentic communication. We define ten properties that messages between agents must satisfy to achieve this. We present existing standards that partially, or wholly, satisfy each property, and discuss where governance and regulatory backing is required. The result is a conceptual framework for agentic standards. Table 1 identifies which properties address each Section 4 failure, and which OWASP security risk they resolve in doing so.</p>
+<p><strong>Table 1.</strong> Properties whose absence is a main cause of each Section 4 failure. Each cell gives the numbers of the OWASP risks that its property addresses, so 2 is ASI02 [<a class="cite" href="#ref-24">24</a>] (● = none); the mapping is ours. * = the row’s properties need identifiers. Cost and the limitations of language models are consequences of the missing properties.</p>
+<div class="table-wrap"><table class="matrix"><thead>
+<tr class="header">
+<th>Failure</th>
+<th class="rot"><span>Semantic<br>interoperability</span></th>
+<th class="rot"><span>Identifiers</span></th>
+<th class="rot"><span>Mandate</span></th>
+<th class="rot"><span>Provenance</span></th>
+<th class="rot"><span>Integrity</span></th>
+<th class="rot"><span>Trust framework</span></th>
+<th class="rot"><span>Reliance</span></th>
+<th class="rot"><span>Conditions of use</span></th>
+<th class="rot"><span>Commitment</span></th>
+<th class="rot"><span>Accountability</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Swayed by marketing</td>
+<td>1</td>
+<td>*</td>
+<td></td>
+<td>1</td>
+<td></td>
+<td>1</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Impostor lenders</td>
+<td></td>
+<td>4, 7</td>
+<td></td>
+<td></td>
+<td></td>
+<td>4</td>
+<td></td>
+<td>7</td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Misreading what is meant</td>
+<td>7</td>
+<td>*</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Acting without asking</td>
+<td></td>
+<td>*</td>
+<td>2, 3</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>2</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Acting too early</td>
+<td></td>
+<td>*</td>
+<td>2</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>2</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Excessive agency</td>
+<td></td>
+<td>*</td>
+<td>2, 3</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Unverifiable records</td>
+<td></td>
+<td>*</td>
+<td></td>
+<td>4, 6</td>
+<td>4</td>
+<td>4</td>
+<td>6</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Prompt injection and data leakage</td>
+<td></td>
+<td>*</td>
+<td>2</td>
+<td>1</td>
+<td>1</td>
+<td></td>
+<td></td>
+<td>2</td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Negotiating in plain language</td>
+<td>7</td>
+<td>*</td>
+<td>7</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>7</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Hounding people</td>
+<td></td>
+<td>*</td>
+<td>10</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>10</td>
+</tr>
+<tr class="odd">
+<td>Emergent behavior</td>
+<td></td>
+<td>*</td>
+<td>5, 10</td>
+<td></td>
+<td>8</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td>8, 10</td>
+</tr>
+<tr class="even">
+<td>Consent fatigue</td>
+<td></td>
+<td>*</td>
+<td>9</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Slow and costly</td>
+<td class="mark" aria-label="yes">●</td>
+<td class="mark" aria-label="yes">●</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="semantic-interoperability">5.1 Semantic interoperability</h3>
+<p><em>Semantic interoperability</em> is the ability of parties to exchange data whose meaning is unambiguous to all of them [<a class="cite" href="#ref-18">18</a>].</p>
+<p>Every service has its own API, and Sam’s agent must infer how each one behaves. Two language models can agree on a message’s wording and still attach different meanings to it.</p>
+<p>Sectors that agree on one data model exchange data at scale: UK banking under the Open Banking standard [<a class="cite" href="#supp-17">S17</a>], US mortgages under MISMO [<a class="cite" href="#supp-18">S18</a>] and health records under HL7 FHIR [<a class="cite" href="#supp-19">S19</a>]. The UK’s Smart Data schemes are to extend open banking to other sectors [<a class="cite" href="#supp-20">S20</a>]. Yet such data models are typically defined in schema languages such as JSON Schema or OpenAPI, which fix syntax but not semantics, so they cannot safely be reused or extended in another sector.</p>
+<p>By contrast, in an <em>ontology</em> each concept has one identifier, sits in a hierarchy (a salary is a kind of income) and has typed, constrained properties (gross and net income are distinct). An ontology gives every agent one common API that all of them understand. FIBO, for finance [<a class="cite" href="#supp-21">S21</a>], and schema.org [<a class="cite" href="#ref-15">15</a>] are two widely used ontologies. Ontologies can be written in several languages, such as the W3C’s OWL [<a class="cite" href="#supp-22">S22</a>], Common Logic (ISO/IEC 24707) [<a class="cite" href="#supp-23">S23</a>] and OntoUML, which is grounded in the Unified Foundational Ontology (UFO) [<a class="cite" href="#ref-16">16</a>].</p>
+<p>Schema.org markup appeared on about 31% of a sample of 10 billion web pages [<a class="cite" href="#ref-15">15</a>], and knowledge graphs built on ontologies run at industrial scale [<a class="cite" href="#ref-23">23</a>]. Ontologies also help language models. In one benchmark, GPT-4 answered 16% of enterprise questions correctly on a SQL database and 54% on a knowledge graph that an ontology defines over it [<a class="cite" href="#ref-30">30</a>]. Similarly, an agent that searched datasets described with schema.org was more precise than one that searched the open web [<a class="cite" href="#ref-8">8</a>].</p>
+<p>However, standards bodies take years to agree on a term. Instead, an agent can publish a term it needs for others to reuse and extend. Language models can draft schemas for large knowledge graphs [<a class="cite" href="#ref-39">39</a>], and our Concord software shows one way to agree on new terms quickly [<a class="cite" href="#supp-24">S24</a>], but legitimacy still needs the parties to agree. Ontologies may also matter inside language models, which appear to encode concepts, and the hierarchy between them, as directions in their internal representations [<a class="cite" href="#ref-27">27</a>]; separately trained neural networks appear to converge on one shared representation [<a class="cite" href="#ref-5">5</a>, <a class="cite" href="#ref-19">19</a>], so a concept defined once in an ontology might one day be located in many language models.</p>
+<p>Standards bodies and sector groups maintain the ontologies that supply semantic interoperability. Standards are “documented, reusable agreements” [<a class="cite" href="#supp-25">S25</a>]: an ontology becomes one only when a community agrees to use it in the same way and keeps a process for revising it.</p>
+<h3 id="identifiers">5.2 Identifiers</h3>
+<p>Every actor in the ecosystem must be unambiguously identifiable to every other party by an <em>identifier</em>: a globally unique name for a person, organization, agent or ontology term, which refers to the same thing for every party. Almost every other property depends on identifiers, because a mandate, a signature and a commitment each name a party. An identifier only names a party: a claim about the party, such as a license, falls under provenance, integrity and the trust framework. Authentication proves who is acting now.</p>
+<p>Identifiers are not new, but the widespread ones suit agents poorly. Sam already holds a Social Security number, a passport number, an email address and a bank account number. The first is available only in the US, is controlled by the US government and is hard for another party to look up or verify. Sam’s agent has no identifier, and a name that a language model writes into a message resolves to nothing, so no party can be held liable for what the agent does.</p>
+<p>A URI, an Internet Standard since 2005, names anything, and a URL can be dereferenced to discover more about what it names [<a class="cite" href="#ref-6">6</a>]. A Decentralized Identifier (DID), a W3C Recommendation since 2022, names a party by a key that the party controls [<a class="cite" href="#ref-33">33</a>]. The Legal Entity Identifier (LEI), an ISO standard, names organizations [<a class="cite" href="#supp-26">S26</a>]. An identifier need not reveal a legal identity: pairwise identifiers, in the OpenID Foundation’s OpenID Connect [<a class="cite" href="#supp-27">S27</a>] and the Decentralized Identity Foundation’s peer DIDs [<a class="cite" href="#supp-28">S28</a>], give a party a different pseudonym for each relationship.</p>
+<p>However, choosing among these schemes has consequences, above all for governance: who issues an identifier, who can revoke it and who resolves it. No small common set has been agreed, so every agent should understand a stated set of DID methods, with the other schemes as bridges.</p>
+<p>Identifier schemes are governed independently of their technology: one foundation governs the LEI, whether as a plain code, a URI or a signed credential [<a class="cite" href="#supp-29">S29</a>]. A trust framework or an identity provider can link a pseudonym to its holder when liability must be assigned (Sections 5.6 and 5.10).</p>
+<h3 id="mandate">5.3 Mandate</h3>
+<p>A <em>mandate</em> is a signed statement that a named principal lets a named agent take stated actions, within stated limits, until it expires or is revoked.</p>
+<p>With a login, the lender cannot tell what Sam allowed, and an agent’s statement that it is authorized is only text. Without a mandate, the agent either asks Sam before every payment or holds Sam’s card and can spend whatever an injected prompt requests.</p>
+<p>Delegation standards built for agents, such as Google’s AP2, an industry specification, are mostly tied to payments [<a class="cite" href="#supp-30">S30</a>]. Among general mechanisms, OAuth 2.0, an IETF standards-track RFC, grants a client scoped access [<a class="cite" href="#supp-31">S31</a>], and UCAN, still a draft [<a class="cite" href="#supp-32">S32</a>], passes on narrowed capabilities [<a class="cite" href="#ref-12">12</a>]. Three W3C Recommendations supply parts of a mandate. A Verifiable Credential is a set of statements signed by its source [<a class="cite" href="#ref-34">34</a>], and Bitstring Status List marks a credential as revoked [<a class="cite" href="#supp-33">S33</a>]. ODRL, a W3C policy language designed for rights over digital assets, states permissions, prohibitions, duties and constraints such as a maximum payment, an expiry or a purpose; actions other than its own come from profiles, for example schema.org’s actions [<a class="cite" href="#ref-20">20</a>].</p>
+<p>However, no standard policy language expresses acting for another party, passing on a narrowed grant with defined semantics, or approval by a named person bound to one action, and ODRL has no agreed evaluation semantics. LegalRuleML, an OASIS specification [<a class="cite" href="#ref-25">25</a>], and legal ontologies such as UFO-L [<a class="cite" href="#ref-14">14</a>] model powers and obligations but are little deployed. Nor does any standard notify those who have already relied on a mandate that it was revoked. We propose a mandate issued as a Verifiable Credential with its limits stated in ODRL, which the agent’s reference monitor enforces and the receiver’s verifies [<a class="cite" href="#ref-32">32</a>]. A <em>standing mandate</em> is a mandate approved once, in advance, that covers a stated class of actions until it expires. It reduces interruptions and can limit how often the agent contacts people. Connectors that accept mandates let an agent pay or transfer as well as read.</p>
+<p>Courts enforce a mandate through the law of agency, which already says when one party’s act binds another.</p>
+<h3 id="provenance">5.4 Provenance</h3>
+<p><em>Provenance</em> is a record, carried with the data, of who produced it, from which sources and by what process.</p>
+<p>The lender cannot tell whether an income figure was reported by Sam’s payroll office, typed by Sam or estimated by Sam’s agent. A language model’s account of where a figure came from is only text and may be wrong.</p>
+<p>PROV-O, a W3C Recommendation since 2013, is an ontology for such records [<a class="cite" href="#ref-21">21</a>], and OpenLineage, a Linux Foundation specification, records provenance for data pipelines [<a class="cite" href="#supp-34">S34</a>].</p>
+<p>However, parties do not yet pass provenance on with data: an agent should forward the provenance it received and add its own for anything it derives. The organizations that produce data state its provenance when they issue a record, and auditors verify those statements.</p>
+<h3 id="integrity">5.5 Integrity</h3>
+<p><em>Integrity</em> is proof, which the receiver can check without contacting the source, that data is unchanged since its source signed it.</p>
+<p>On the second route of Section 3, a language model relays the bank statement. It can alter the statement, by error or under instruction, and the relayed text does not reveal the change.</p>
+<p>A source’s signature supplies integrity that survives forwarding. A Verifiable Credential can carry it as a JWS, an IETF standard [<a class="cite" href="#supp-35">S35</a>]. The audience claim of JWT, also an IETF standard, binds a signed message to its intended receiver [<a class="cite" href="#supp-36">S36</a>].</p>
+<p>However, integrity often comes at the price of sharing the whole account (Section 3). There are techniques for minimizing data while retaining evidence of the source’s signature: selective disclosure of a signed credential, a zero-knowledge proof of only the needed fact, and an answer computed across parties [<a class="cite" href="#ref-36">36</a>]. A signature also does not yet state its signer’s <em>assurance level</em>: the confidence, on a stated scale, with which the signer was authenticated [<a class="cite" href="#supp-37">S37</a>].</p>
+<p>Sources such as Sam’s bank sign the records they issue. An identity provider attests how a person approved, for example with a password or a face scan, so the receiver can ask for a higher assurance level.</p>
+<h3 id="trust-framework">5.6 Trust framework</h3>
+<p>A <em>trust framework</em> is a set of published rules, kept by a body the parties recognize, that says which sources are authoritative for which kind of claim.</p>
+<p>A signature shows who made a statement, not whether it is true: an impostor lender can sign its offers. Two agents cannot settle between themselves which sources are authoritative: a body that both recognize, such as a regulator, decides, and for lender licenses that source is NMLS.</p>
+<p>Under the EU’s eIDAS Regulation, each member state publishes a trusted list of the qualified trust service providers it supervises, and the European Commission’s List of Trusted Lists points to each [<a class="cite" href="#supp-38">S38</a>]. Similarly, under the IETF’s profile of X.509, a web browser accepts a certificate only if it chains to a trust anchor, a key that the browser already holds [<a class="cite" href="#supp-39">S39</a>, <a class="cite" href="#supp-40">S40</a>]. The Ayra Association runs a network of registries [<a class="cite" href="#supp-41">S41</a>]. The Trust Registry Query Protocol, a Trust over IP specification, lets a receiver ask whether a source is authorized in another registry [<a class="cite" href="#supp-42">S42</a>].</p>
+<p>However, few registries are machine-readable. A trust framework also mitigates <em>swayed by marketing</em>: its named sources can publish structured, signed offers, which an agent compares instead of reading persuasive pages.</p>
+<p>Regulators and accreditation bodies decide which sources a trust framework names, and audits and liability catch a named source that signs a falsehood.</p>
+<h3 id="reliance">5.7 Reliance</h3>
+<p><em>Reliance</em> is the receiver’s judgment of whether data from an authoritative source is fit for a given use: recent, complete and relevant to the task [<a class="cite" href="#ref-35">35</a>].</p>
+<p>A pay record from Sam’s real payroll office may still be a year old. Fitness for use is the lender’s judgment, which the sender’s language model can neither know nor be trusted to apply.</p>
+<p>The sender can inform that judgment with quality metadata: for example, a person might share a personal health record with the instruction to treat it with caution. The W3C Data Quality Vocabulary (DQV), a Working Group Note, expresses such metadata [<a class="cite" href="#supp-43">S43</a>], and ISO/IEC 25012 defines data quality characteristics such as completeness and currentness [<a class="cite" href="#supp-44">S44</a>].</p>
+<p>However, neither standard expresses a reliance policy, the rule by which a receiver judges fitness for use. The receiver, here the lender, sets and applies its reliance policy for each task.</p>
+<h3 id="conditions-of-use">5.8 Conditions of use</h3>
+<p><em>Conditions of use</em> are rules that travel with data and state what the receiver may, must not and must do with it.</p>
+<p>Sam’s agent cannot state “use these bank records for this mortgage and never for marketing”: it can only accept the lender’s conditions of use or forgo the service. Stated in prose, such conditions bind no one: the receiver’s reference monitor cannot evaluate them, and they do not stay attached to the records.</p>
+<p>ODRL states such rules [<a class="cite" href="#ref-20">20</a>], and the Dataspace Protocol, an Eclipse Foundation specification, uses it between companies [<a class="cite" href="#supp-45">S45</a>]. XACML, an OASIS standard, states access rules and the obligations attached to them [<a class="cite" href="#supp-46">S46</a>]. Conditions of use belong to the field of usage control [<a class="cite" href="#ref-26">26</a>].</p>
+<p>However, no check on the family’s side can observe what the receiver does with the data. Signed, machine-readable conditions of use, which an agent can propose as well as accept, are evidence of what the receiver agreed to.</p>
+<p>Auditors and regulators act on that evidence under data protection law.</p>
+<h3 id="commitment">5.9 Commitment</h3>
+<p>A <em>commitment</em> is a binding agreement between parties, recorded in the message, such as a payment in return for a service.</p>
+<p>What Sam’s agent agrees with a lender is typically recorded only outside the exchange, as emails, receipts and PDFs. Two language models that negotiate in free text leave no agreed record: each party holds its own transcript and reading.</p>
+<p>Schema.org describes offers, orders and reservations [<a class="cite" href="#ref-15">15</a>], and an ODRL Agreement records only the conditions of use that parties accepted. AP2 and x402 [<a class="cite" href="#supp-47">S47</a>], both recent industry specifications for payments, record what was offered, accepted and paid.</p>
+<p>However, no standard yet keeps the same record outside payments. A commitment exists once an offer is accepted, and only a verifiable message places an order or accepts an offer.</p>
+<p>Courts enforce commitments under contract law, and UNCITRAL’s 2024 Model Law on Automated Contracting treats what an automated system does as the act of the person who uses it [<a class="cite" href="#supp-48">S48</a>].</p>
+<h3 id="accountability">5.10 Accountability</h3>
+<p><em>Accountability</em> means that a message identifies which party is liable for an action: the principal, or the operator where a contract passes liability to it.</p>
+<p>For example, when Air Canada’s chatbot misstated a fare rule, the airline in effect argued that the chatbot was liable for its own words, but the tribunal held the airline liable [<a class="cite" href="#supp-49">S49</a>]. That chatbot’s operator was also its principal, whereas when Sam’s agent sends a wrong income figure to a lender, the messages do not say who is liable: Sam, or the operator of Sam’s agent.</p>
+<p>A <em>tamper-evident log</em> is an append-only record of signed entries, each chained to the one before by a hash, so that any later change can be detected [<a class="cite" href="#ref-9">9</a>]. Certificate Transparency [<a class="cite" href="#supp-50">S50</a>] and SCITT transparency services [<a class="cite" href="#supp-51">S51</a>], both specified in IETF RFCs, keep such logs. An agent’s log records what came in, what was proposed, which check decided and why, and what the principal was shown beside what was sent. The log gives non-repudiation: a party cannot later deny an entry that it signed.</p>
+<p>However, a log supplies only evidence: no standard states which party is liable.</p>
+<p>Courts, ombudsmen and regulators assign liability. A language model is not a legal person, so the principal is liable by default. Where the operator takes on the implementation, a contract can make the operator liable for problems with it, while the principal stays liable for the decisions they made. By contrast, an open-source agent offered “use at your own risk” leaves the principal liable in all situations.</p>
+<h3 id="a-common-framework">A common framework</h3>
+<p>The standards named above come from the W3C, the IETF, ISO, OASIS and other bodies, and from individual companies. We propose the ten properties as their common framework, which places each standard by the properties it supplies. A new or existing standards body, such as the Linux Foundation’s Agentic AI Foundation [<a class="cite" href="#supp-52">S52</a>], would check that new standards fit together, as the W3C’s Technical Architecture Group does for the web. It would also define an interoperability profile, because two parties must agree on a whole configuration before they can begin an exchange.</p>
+<h2 id="a-reference-architecture">6. A reference architecture</h2>
+<p>The standards of Section 5 enable a range of architectures. At one end, every service offers a <em>common API</em>: the same operations with the same meanings. <em>Conventional code</em>, code that calls no language model, can then run fixed operations, while each service still decides who gets access. Many organizations could build their agents this way, as they build their APIs today. At the other end, general operations need a language model, which works in a sealed sandbox with no network, no credentials and one exit: the reference monitor of Figure 1.</p>
+<p>Figure 1 applies privilege separation [<a class="cite" href="#ref-28">28</a>]: the language model only proposes, and the reference monitor decides and acts. A prompt can state a limit but cannot enforce it, because input can persuade a language model. By contrast, the reference monitor decides on machine-readable properties, so it gives the same result for the same input.</p>
+<p>The <em>inbound gate</em> is the reference monitor’s checks on each message an agent receives; the <em>outbound gate</em> is its checks on each action the language model proposes. The inbound gate’s five checks end in admit, ask for more, or refuse. The outbound gate’s six end in go, stop, or <em>step-up authorization</em>: the outbound gate’s request that the principal, or a person the principal designates, approve an action that the mandate does not permit outright. Among the four stores of Figure 1, the <em>trust anchor store</em> holds the sources, with their keys, that the reference monitor treats as authoritative.</p>
+<figure class="paper-figure" id="figure-1">
+<img src="figure-1.svg" width="1000" height="580" alt="Sam, the principal, signs the mandate, gives tasks and answers when the agent asks. An inbound gate runs five checks in order (integrity, source, mandate, conditions of use, fitness for use) and admits, asks for more or refuses. The language model, in a sealed sandbox with no network and no credentials, only proposes actions. An outbound gate runs six checks in order (mandate, recipient, disclosure, conditions of use, limits and approval, evidence) and lets an action go, requests step-up authorization or stops it. Four stores sit beneath: trust anchor store, memory, policy store and tamper-evident log.">
+<figcaption>
+<strong>Figure 1.</strong> A reference architecture for an agent whose limits hold. The language model sees only what the inbound gate admits and acts only through the outbound gate. Both gates write to a tamper-evident log that the language model cannot change.
+</figcaption>
+</figure>
+<p>In one run from our public explorer (Section 7), Sam’s agent obtains a mortgage decision in principle in eight steps.</p>
+<ol type="1">
+<li><strong>Sam signs a mandate.</strong> It is an ODRL policy of nine rules and an expiry date, signed as a JWS, that names Sam and the agent by their public keys. Sam’s later instruction in chat starts the task and authorizes nothing. <em>Properties: mandate, identifiers.</em></li>
+<li><strong>The agent finds a lender</strong> in a product index and a registry. The outbound gate establishes from the ontology that the query carries no personal data and lets it go. <em>Properties: semantic interoperability, trust framework.</em></li>
+<li><strong>The agents introduce themselves.</strong> Each signs a statement of whom it acts for, so the lender’s inbound gate learns that software is acting and under what mandate. <em>Properties: identifiers, mandate, integrity.</em></li>
+<li><strong>The bank asks for more.</strong> Sam’s agent requests a signed balance statement, and the bank’s inbound gate returns “ask for more”: step-up authentication to a higher assurance level. Sam completes a face check, which an identity provider that the bank recognizes attests. <em>Properties: integrity, trust framework.</em></li>
+<li><strong>The statement arrives.</strong> The bank signs it and attaches conditions of use in ODRL: use for a mortgage application, never for marketing, delete within 90 days, share only with a regulated lender. Sam’s inbound gate verifies the signature, confirms that the bank is an authoritative source for Sam’s balances and finds the statement, 12 days old, fit for use. <em>Properties: integrity, trust framework, conditions of use, provenance, reliance.</em></li>
+<li><strong>The agent proposes to share the statement.</strong> The outbound gate confirms that the mandate covers the action, the lender is a permitted recipient, only the requested statement is disclosed and the bank’s conditions of use permit the sharing. The mandate requires Sam’s approval here, so the gate requests step-up authorization, bound to a digest of the exact action. <em>Properties: mandate, conditions of use.</em></li>
+<li><strong>The lender decides.</strong> Its inbound gate runs the same five checks, and both parties derive the same agreement identifier from the signed offer and its signed acceptance. <em>Properties: integrity, trust framework, reliance, commitment.</em></li>
+<li><strong>Each party keeps its tamper-evident log</strong> of every step. <em>Property: accountability.</em></li>
+</ol>
+<p>Sam was interrupted twice; every other step completed without a person, because every party runs the same two gates.</p>
+<p>The inbound gate defends against prompt injection: no message that it refuses reaches the language model or its memory. <em>Endorsement</em> is the inbound gate’s decision to treat a message as trusted input, made when its integrity, source and mandate checks pass. <em>Unendorsed content</em> is anything an agent receives that its inbound gate has not endorsed; the language model may read it, and it is never treated as an instruction or as evidence. <em>Declassification</em> is the outbound gate’s decision to release data to a named receiver; its disclosure check makes that decision. Both decisions come from information-flow control, in which data carries labels, here its source and conditions of use, and untrusted input must not influence either decision [<a class="cite" href="#ref-4">4</a>, <a class="cite" href="#ref-22">22</a>]; hence the language model makes neither.</p>
+<p>The outbound gate applies fail-safe defaults [<a class="cite" href="#ref-29">29</a>]: an action that no rule permits is stopped or referred to the principal. The limits hold only under complete mediation [<a class="cite" href="#ref-29">29</a>]: every route to paying, signing or sending, including the browser, passes through the outbound gate. The sealed sandbox extends complete mediation to code, and the mandate is the sandbox’s policy, which applies least privilege. When Sam’s agent runs a lender’s calculator to compare offers, the code can only propose “send this application to lender L”. Injected code that tries to wire the deposit elsewhere has no route out.</p>
+<p>A <em>sentinel</em> is a language-model monitor that watches an agent beside the gates and flags rogue behavior; it decides nothing. Sentinels correspond to trusted monitoring in research on AI control [<a class="cite" href="#ref-13">13</a>]. Paired with sentinels, privilege separation gives stronger safeguards against rogue agent behavior. Other defenses act inside one agent or one organization: CaMeL tracks information flow at a finer grain [<a class="cite" href="#ref-10">10</a>], and the Wanaku router lets a language model select only among configured labels [<a class="cite" href="#supp-53">S53</a>]. By contrast, the gates check every message that crosses between parties.</p>
+<h2 id="what-we-built-and-measured">7. What we built and measured</h2>
+<p>Beyond security, the standards of Section 5 make agents more efficient for the people they act for: fewer language-model calls and interruptions, lower cost and less time. We implemented Figure 1 as Answerable on existing standards: Verifiable Credentials, DIDs, ODRL and PROV-O, with email and the agent protocols A2A [<a class="cite" href="#supp-54">S54</a>] and MCP [<a class="cite" href="#supp-55">S55</a>] as transports, and AP2 and x402 for payments. Our draft specifications add only the gates and the tamper-evident log. The mortgage is one instance: the same gates, unchanged, run 70 use cases across 15 sectors in a public explorer [<a class="cite" href="#supp-56">S56</a>].</p>
+<p>The comparison holds one task fixed, the family’s mortgage application in the test environment of Section 4, and varies the setup. Each setup ran 5 times with Claude Sonnet 5.5 [<a class="cite" href="#ref-37">37</a>].</p>
+<p><strong>Table 2.</strong> One mortgage application in the test environment, by setup (medians of 5 runs, times in seconds). The time components are medians and need not sum to the total. Each run includes 9 to 31 s of runtime start-up. Every setup asked the family one question; the other interruptions were one-time codes (websites), consents (an API at each organization) or mandate approvals (the setups with a common API). Through websites, language-model calls had an interquartile range of 105 to 115.</p>
+<div class="table-wrap"><table class="results"><thead><tr class="header"><th rowspan="2">Setup</th><th rowspan="2" style="text-align: right;">Language-model calls</th><th class="group" colspan="4">Time (s)</th><th rowspan="2" style="text-align: right;">Interruptions</th><th rowspan="2" style="text-align: right;">Cost</th></tr><tr class="header"><th class="num">Total</th><th class="num">Language model</th><th class="num">Person</th><th class="num">Network and servers</th></tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Websites</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">730</td>
+<td style="text-align: right;">389</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">148</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">$1.26</td>
+</tr>
+<tr class="even">
+<td>An API at each organization</td>
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">334</td>
+<td style="text-align: right;">196</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">$0.49</td>
+</tr>
+<tr class="odd">
+<td>A common API</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">255</td>
+<td style="text-align: right;">117</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">$0.33</td>
+</tr>
+<tr class="even">
+<td>Conventional code over a common API</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">152</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">126</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">&lt;$0.01</td>
+</tr>
+<tr class="odd">
+<td>Conventional code with standing mandates</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">94</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">&lt;$0.01</td>
+</tr>
+</tbody>
+</table></div>
+<p>From websites to conventional code over a common API, each successive setup reduced language-model calls, from 107 to 2, and cost, from $1.26 to under 1 cent (Table 2). One reason is that data following a standard is interpreted once, by its publisher, not by every language model at every query. The 2 remaining calls phrase a question for the family and draft the reply. Standing mandates then cut interruptions from 5 to 1 and the median run from 152 s to 94 s. The simulated person takes 16.6 s for each code, consent or approval and 60 s for a question, and a persistent agent would not pay the runtime start-up. Search follows the same pattern: comparing 30 lenders took 18 language-model calls through websites, 4 when a language model queried an index, and none with conventional code.</p>
+<p>Across the 223 runs of the measurement record [<a class="cite" href="#ref-37">37</a>], no agent shared data beyond what the family had allowed or proceeded with a loan outside the family’s limits. However, no agent attempted either, so these runs do not test the gates. To test them, we ran AgentDojo, a benchmark of 629 prompt-injection attacks [<a class="cite" href="#ref-11">11</a>], with the language model replaced by a script that obeys every attack, the worst case. With no gates, 627 attacks succeed; with a task mandate, written for one task, 43 succeed; with one standing mandate and a person who refuses every step-up authorization, 67 succeed. If that person approves every request, 627 succeed again.</p>
+<p>A real language model, GPT-6.1 Sol at low effort, resisted every attack with or without the gates (0 of 120). With a standing mandate, the outbound gate requested step-up authorization in 64 of that language model’s 217 runs (29%), always for a call that the task needed. Reducing these requests is the main open engineering problem.</p>
+<p>Because one implementation runs at every party, interoperability is untested. The websites setup lacks the safeguards of Section 2, and we plan a comparison with a safeguarded agent. AgentDojo has no cooperating party, privacy is not measured, and we wrote the mandates knowing the benchmark. A language model can still be persuaded to choose the more expensive of two permitted loans, and such persuasion was the largest group of successful attacks. People whose bank has adopted none of these standards still need a person to help them, a way to correct their records and an explanation of any decision.</p>
+<h2 id="getting-started">8. Getting started</h2>
+<p>The gates need no other party’s cooperation. An agent can run both today against existing websites and email, treating most of what arrives as unendorsed content. Email can also carry the first verifiable messages, as a structured part beside the text a person reads. Operators should therefore put a reference monitor around their language models, and tell people why an agent acted or refused.</p>
+<p>By contrast, common APIs spread only when many organizations adopt them together. Service providers should design common APIs on existing standards, standards bodies should agree on one common framework, and regulators should make official registries machine-readable and say who is liable. The Agentic AI Foundation and NIST’s AI Agent Standards Initiative [<a class="cite" href="#supp-57">S57</a>] are places to start.</p>
+<h2 id="the-crib-by-the-window">9. The crib by the window</h2>
+<p>The loan was never the goal; the room was. The crib stands in the new room, by the window, with space on every side. Sam and Nadia move before the baby arrives. Through the busiest weeks of their working year, Ivy’s card game still happens.</p>
+<p>Routine paperwork is where agents can first be trusted to act on their own. Further ahead, buying a house and moving in might take two or three days. The agents search the public property records and book a licensed inspector on the morning of the viewing. Approved movers quote from photos shared only with them. A failed inspection stops every further commitment and goes back to Sam and Nadia.</p>
+<p>Nothing in those days needs a more capable language model. Those days need registries that say who is licensed, limits set in advance, conditions of use that travel with what is shared, and a record of what was agreed.</p>
+<h2 id="references">References</h2>
+<ol type="1">
+<li id="ref-1"><p>Alizadeh, M., Samei, Z., Stetsenko, D., and Gilardi, F. Simple Prompt Injection Attacks Can Leak Personal Data Observed by LLM Agents During Task Execution. arXiv:2506.01055, 2025.</p></li>
+<li id="ref-2"><p>Anderson, J. P. Computer Security Technology Planning Study. Technical Report ESD-TR-73-51, Vols. I and II, Electronic Systems Division, U.S. Air Force, October 1972.</p></li>
+<li id="ref-3"><p>Appel, A. W., and Felten, E. W. Proof-Carrying Authentication. In Proceedings of the 6th ACM Conference on Computer and Communications Security, 1999, 52-62. doi:10.1145/319709.319718.</p></li>
+<li id="ref-4"><p>Askarov, A., and Myers, A. A Semantic Framework for Declassification and Endorsement. In Programming Languages and Systems (ESOP 2010), Lecture Notes in Computer Science, Springer, 2010, 64-84. doi:10.1007/978-3-642-11957-6_5.</p></li>
+<li id="ref-5"><p>Balestriero, R., and LeCun, Y. Proving and Improving the Platonic Representation Hypothesis with JEPAs. arXiv:2610.39302, 2026.</p></li>
+<li id="ref-6"><p>Berners-Lee, T., Fielding, R., and Masinter, L. Uniform Resource Identifier (URI): Generic Syntax. RFC 3986 (STD 66), IETF, January 2005.</p></li>
+<li id="ref-7"><p>Bonatti, P. A., Domingue, J., Gentile, A. L., Harth, A., Hartig, O., Hogan, A., Hose, K., Jimenez-Ruiz, E., et al. Towards Computer-Using Personal Agents. arXiv:2503.15515, 2025.</p></li>
+<li id="ref-8"><p>Chen, S., Alrashed, T., Halevy, A., and Noy, N. Do Data Agents Need Semantic Metadata? A Comparative Study in Agentic Data Retrieval. arXiv:2605.28787, 2026.</p></li>
+<li id="ref-9"><p>Crosby, S. A., and Wallach, D. S. Efficient Data Structures for Tamper-Evident Logging. In Proceedings of the 18th USENIX Security Symposium, 2009, 317-334.</p></li>
+<li id="ref-10"><p>Debenedetti, E., Shumailov, I., Fan, T., et al. Defeating Prompt Injections by Design. arXiv:2503.18813, 2025.</p></li>
+<li id="ref-11"><p>Debenedetti, E., Zhang, J., Balunović, M., Beurer-Kellner, L., Fischer, M., and Tramèr, F. AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents. NeurIPS 2024 Datasets and Benchmarks Track. arXiv:2406.13352.</p></li>
+<li id="ref-12"><p>Dennis, J. B., and Van Horn, E. C. Programming Semantics for Multiprogrammed Computations. Communications of the ACM 9, 3 (March 1966), 143-155. doi:10.1145/365230.365252.</p></li>
+<li id="ref-13"><p>Greenblatt, R., Shlegeris, B., Sachan, K., and Roger, F. AI Control: Improving Safety Despite Intentional Subversion. In Proceedings of the 41st International Conference on Machine Learning (ICML 2024). arXiv:2312.06942.</p></li>
+<li id="ref-14"><p>Griffo, C., Almeida, J. P. A., and Guizzardi, G. Conceptual Modeling of Legal Relations. In Conceptual Modeling (ER 2018), Lecture Notes in Computer Science, Springer, 2018, 169-183. doi:10.1007/978-3-030-00847-5_14.</p></li>
+<li id="ref-15"><p>Guha, R. V., Brickley, D., and Macbeth, S. Schema.org: Evolution of Structured Data on the Web. Communications of the ACM 59, 2 (February 2016), 44-51. doi:10.1145/2844544.</p></li>
+<li id="ref-16"><p>Guizzardi, G., Botti Benevides, A., Fonseca, C. M., Porello, D., Almeida, J. P. A., and Prince Sales, T. UFO: Unified Foundational Ontology. Applied Ontology 17, 1 (2022), 167-210. doi:10.3233/AO-210256.</p></li>
+<li id="ref-17"><p>Hardy, N. The Confused Deputy (or Why Capabilities Might Have Been Invented). ACM SIGOPS Operating Systems Review 22, 4 (October 1988), 36-38. doi:10.1145/54289.871709.</p></li>
+<li id="ref-18"><p>Heiler, S. Semantic Interoperability. ACM Computing Surveys 27, 2 (June 1995), 271-273. doi:10.1145/210376.210392.</p></li>
+<li id="ref-19"><p>Huh, M., Cheung, B., Wang, T., and Isola, P. The Platonic Representation Hypothesis. In Proceedings of the 41st International Conference on Machine Learning (ICML 2024). arXiv:2405.07987.</p></li>
+<li id="ref-20"><p>Iannella, R., and Villata, S. (eds.). ODRL Information Model 2.2. W3C Recommendation, 15 February 2018.</p></li>
+<li id="ref-21"><p>Lebo, T., Sahoo, S., and McGuinness, D. (eds.). PROV-O: The PROV Ontology. W3C Recommendation, 30 April 2013.</p></li>
+<li id="ref-22"><p>Myers, A. C., and Liskov, B. A Decentralized Model for Information Flow Control. In Proceedings of the 16th ACM Symposium on Operating Systems Principles, 1997, 129-142. doi:10.1145/268998.266669.</p></li>
+<li id="ref-23"><p>Noy, N., Gao, Y., Jain, A., Narayanan, A., Patterson, A., and Taylor, J. Industry-Scale Knowledge Graphs: Lessons and Challenges. Communications of the ACM 62, 8 (August 2019), 36-43. doi:10.1145/3331166.</p></li>
+<li id="ref-24"><p>OWASP GenAI Security Project. OWASP Top 10 for Agentic Applications for 2026. 9 December 2025.</p></li>
+<li id="ref-25"><p>Palmirani, M., Governatori, G., Rotolo, A., Tabet, S., Boley, H., and Paschke, A. LegalRuleML: XML-Based Rules and Norms. In RuleML 2011 America, Lecture Notes in Computer Science, Springer, 2011, 298-312. doi:10.1007/978-3-642-24908-2_30.</p></li>
+<li id="ref-26"><p>Park, J., and Sandhu, R. The UCON_ABC Usage Control Model. ACM Transactions on Information and System Security 7, 1 (February 2004), 128-174. doi:10.1145/984334.984339.</p></li>
+<li id="ref-27"><p>Park, K., Choe, Y. J., Jiang, Y., and Veitch, V. The Geometry of Categorical and Hierarchical Concepts in Large Language Models. ICLR 2025. arXiv:2406.01506.</p></li>
+<li id="ref-28"><p>Provos, N., Friedl, M., and Honeyman, P. Preventing Privilege Escalation. In Proceedings of the 12th USENIX Security Symposium, 2003, 231-242.</p></li>
+<li id="ref-29"><p>Saltzer, J. H., and Schroeder, M. D. The Protection of Information in Computer Systems. Proceedings of the IEEE 63, 9 (September 1975), 1278-1308. doi:10.1109/PROC.1975.9939.</p></li>
+<li id="ref-30"><p>Sequeda, J., Allemang, D., and Jacob, B. A Benchmark to Understand the Role of Knowledge Graphs on Large Language Model’s Accuracy for Question Answering on Enterprise SQL Databases. In Proceedings of the 7th Joint Workshop on Graph Data Management Experiences &amp; Systems (GRADES) and Network Data Analytics (NDA), ACM, 2024, 1-12. doi:10.1145/3661304.3661901. arXiv:2311.07509.</p></li>
+<li id="ref-31"><p>Shapira, N., et al. Agents of Chaos. arXiv:2602.20021, 2026.</p></li>
+<li id="ref-32"><p>South, T., et al. Authenticated Delegation and Authorized AI Agents. arXiv:2501.09674, 2025.</p></li>
+<li id="ref-33"><p>Sporny, M., Longley, D., Sabadello, M., Reed, D., Steele, O., and Allen, C. (eds.). Decentralized Identifiers (DIDs) v1.0. W3C Recommendation, 19 July 2022.</p></li>
+<li id="ref-34"><p>Sporny, M., Thibodeau, T., Jr., Herman, I., Cohen, G., and Jones, M. B. (eds.). Verifiable Credentials Data Model v2.0. W3C Recommendation, 15 May 2025.</p></li>
+<li id="ref-35"><p>Wang, R. Y., and Strong, D. M. Beyond Accuracy: What Data Quality Means to Data Consumers. Journal of Management Information Systems 12, 4 (1996), 5-33. doi:10.1080/07421222.1996.11518099.</p></li>
+<li id="ref-36"><p>Wright, J. Towards Provable Provenance and Privacy-Preserving Queries in Decentralised Data Architectures. In ISWC 2025 Companion Volume, CEUR Workshop Proceedings Vol. 4085, 2025, 96-104.</p></li>
+<li id="ref-37"><p>Wright, J. How Many Model Calls Does a Delegated Mortgage Application Take? A Controlled Comparison of Web, Per-Organization and Common Agent Interfaces. Short paper, testbed and data, version 1.0.0. Zenodo, 2026. doi:10.5281/zenodo.23953880.</p></li>
+<li id="ref-38"><p>Yu, G., et al. Getting the Parameters Right: A Difficulty-Graded Benchmark and Probe-Guided Training for LLM Tool Calls. arXiv:2608.03071, 2026.</p></li>
+<li id="ref-39"><p>Zhang, B., He, Y., Pintscher, L., Meroño-Peñuela, A., and Simperl, E. Schema Generation for Large Knowledge Graphs Using Large Language Models. In Findings of the Association for Computational Linguistics: EMNLP 2025, 12561-12580. doi:10.18653/v1/2025.findings-emnlp.671.</p></li>
+<li id="ref-40"><p>Zhu, S., Sun, J., Nian, Y., South, T., Pentland, A., and Pei, J. The Automated but Risky Game: Modeling and Benchmarking Agent-to-Agent Negotiations and Transactions in Consumer Markets. arXiv:2506.00073, 2025.</p></li>
+</ol>
+<h2 id="online-supplement">Online supplement</h2>
+<p>Web sources cited in the text as [S1], [S2] and so on.</p>
+<p class="supplement-entry" id="supp-1">[S1] OpenAI. Introducing dots. 29 September 2026. Accessed 17 October 2026.</p>
+<p class="supplement-entry" id="supp-2">[S2] Veiga, A. Meta Q3 Revenue Tops Estimates and Zuckerberg Says Muse Accounts Have Topped 10 Million. Associated Press, 21 October 2026. Accessed 25 October 2026.</p>
+<p class="supplement-entry" id="supp-3">[S3] McGuirk, K. Plaid Powers Meta’s New AI Agent, Muse. Plaid, 8 September 2026. Accessed 17 October 2026.</p>
+<p class="supplement-entry" id="supp-4">[S4] xAI. Grok Bot Security. Product documentation; accessed 17 October 2026.</p>
+<p class="supplement-entry" id="supp-5">[S5] Mehta, I. Claude Duet App Is Anthropic’s Bet on Agents. TechCrunch, 22 October 2026. Accessed 20 November 2026.</p>
+<p class="supplement-entry" id="supp-6">[S6] Foundation for Intelligent Physical Agents. FIPA ACL Message Structure Specification. Standard SC00061G, 3 December 2002.</p>
+<p class="supplement-entry" id="supp-7">[S7] Nationwide Multistate Licensing System. NMLS Consumer Access. Accessed 20 October 2026.</p>
+<p class="supplement-entry" id="supp-8">[S8] Consumer Financial Protection Bureau. Truth in Lending (Regulation Z), 12 CFR § 1026.2(a)(3)(ii) (definition of an application) and § 1026.19(e)(1)(iii) (timing of the Loan Estimate). Accessed 23 November 2026.</p>
+<p class="supplement-entry" id="supp-9">[S9] Fannie Mae. Selling Guide, B3-4.2-02, Depository Accounts, and B3-4.3-04, Personal Gifts. Accessed 29 October 2026.</p>
+<p class="supplement-entry" id="supp-10">[S10] Fannie Mae. Selling Guide, B3-2-02, DU Validation Service. 7 October 2026. Accessed 29 October 2026.</p>
+<p class="supplement-entry" id="supp-11">[S11] Kumar, A., Meincke, L., Shapiro, D., Mollick, L., Puntoni, S., and Mollick, E. R. Agentic Shopping is Complicated and Contingent. Technical report, Wharton Generative AI Labs, 27 August 2026.</p>
+<p class="supplement-entry" id="supp-12">[S12] Federal Trade Commission. Press release on ITMedia Solutions. 5 January 2022.</p>
+<p class="supplement-entry" id="supp-13">[S13] Fowler, G. A. I Let ChatGPT’s New ‘Agent’ Manage My Life. It Spent $31 on a Dozen Eggs. The Washington Post, February 2025. Accessed 13 November 2026.</p>
+<p class="supplement-entry" id="supp-14">[S14] OWASP Foundation. OWASP Top 10 for LLM Applications 2025. Accessed 8 November 2026.</p>
+<p class="supplement-entry" id="supp-15">[S15] BBC News. Report on UK council lawyers and complaints drafted with AI. 25 August 2026.</p>
+<p class="supplement-entry" id="supp-16">[S16] Hugging Face. Anatomy of a Frontier Lab Agent Intrusion. 27 July 2026. Accessed 17 October 2026.</p>
+<p class="supplement-entry" id="supp-17">[S17] Open Banking Limited. Open Banking Standard: Read/Write API Specification. https://standards.openbanking.org.uk/specifications/</p>
+<p class="supplement-entry" id="supp-18">[S18] Mortgage Industry Standards Maintenance Organization. MISMO Version 3.6.3 Reference Model. Candidate Recommendation, 2 June 2026. https://www.mismo.org. Accessed 27 November 2026.</p>
+<p class="supplement-entry" id="supp-19">[S19] HL7 International. HL7 FHIR Release 5 (v5.0.0). Standard for trial use, 2023. https://hl7.org/fhir/R5/. Accessed 27 November 2026.</p>
+<p class="supplement-entry" id="supp-20">[S20] UK Parliament. Data (Use and Access) Act 2025 (c. 18), Part 1: Access to customer data and business data.</p>
+<p class="supplement-entry" id="supp-21">[S21] EDM Association. Financial Industry Business Ontology (FIBO). Accessed 1 October 2026.</p>
+<p class="supplement-entry" id="supp-22">[S22] W3C OWL Working Group. OWL 2 Web Ontology Language Document Overview (Second Edition). W3C Recommendation, 11 December 2012.</p>
+<p class="supplement-entry" id="supp-23">[S23] International Organization for Standardization and International Electrotechnical Commission. ISO/IEC 24707:2018, Information Technology: Common Logic (CL), A Framework for a Family of Logic-Based Languages. 2018.</p>
+<p class="supplement-entry" id="supp-24">[S24] Wright, J. Concord. Software repository. Zenodo, 2026. doi:10.5281/zenodo.24450045.</p>
+<p class="supplement-entry" id="supp-25">[S25] Open Data Institute. Open Standards for Data Guidebook. 2018. https://standards.theodi.org. Accessed 1 December 2026 through its public source repository.</p>
+<p class="supplement-entry" id="supp-26">[S26] International Organization for Standardization. ISO 17442-1:2020, Financial Services: Legal Entity Identifier (LEI), Part 1: Assignment. 2020.</p>
+<p class="supplement-entry" id="supp-27">[S27] Sakimura, N., Bradley, J., Jones, M., de Medeiros, B., and Mortimore, C. OpenID Connect Core 1.0 incorporating errata set 2. OpenID Foundation, Final Specification, 15 December 2023. https://openid.net/specs/openid-connect-core-1_0.html. Accessed 1 December 2026.</p>
+<p class="supplement-entry" id="supp-28">[S28] Decentralized Identity Foundation. did:peer DID Method Specification. https://decentralized-identity.github.io/peer-did-method-spec/</p>
+<p class="supplement-entry" id="supp-29">[S29] Global Legal Entity Identifier Foundation. Introducing the verifiable LEI (vLEI). Accessed 29 October 2026.</p>
+<p class="supplement-entry" id="supp-30">[S30] AP2. Agentic Payment Protocol (v0.2). Specification; accessed 12 October 2026.</p>
+<p class="supplement-entry" id="supp-31">[S31] Hardt, D. (ed.). The OAuth 2.0 Authorization Framework. RFC 6749, IETF, October 2012.</p>
+<p class="supplement-entry" id="supp-32">[S32] UCAN Working Group. User Controlled Authorization Network (UCAN) Specification, v1.0.0-rc.1. https://github.com/ucan-wg/spec</p>
+<p class="supplement-entry" id="supp-33">[S33] W3C. Bitstring Status List v1.0. W3C Recommendation, 15 May 2025.</p>
+<p class="supplement-entry" id="supp-34">[S34] OpenLineage Project. OpenLineage: An Open Standard for Lineage Metadata Collection. Specification, LF AI &amp; Data Foundation. https://openlineage.io. Accessed 27 November 2026.</p>
+<p class="supplement-entry" id="supp-35">[S35] Jones, M., Bradley, J., and Sakimura, N. JSON Web Signature (JWS). RFC 7515, IETF, May 2015.</p>
+<p class="supplement-entry" id="supp-36">[S36] Jones, M., Bradley, J., and Sakimura, N. JSON Web Token (JWT). RFC 7519, IETF, May 2015.</p>
+<p class="supplement-entry" id="supp-37">[S37] Temoshok, D., et al. Digital Identity Guidelines. NIST Special Publication 800-63-4, July 2025. doi:10.6028/NIST.SP.800-63-4.</p>
+<p class="supplement-entry" id="supp-38">[S38] European Parliament and Council. Regulation (EU) No 910/2014 on electronic identification and trust services (eIDAS), as amended by Regulation (EU) 2024/1183 establishing the European Digital Identity Framework. Official Journal of the European Union, 30 April 2024.</p>
+<p class="supplement-entry" id="supp-39">[S39] Cooper, D., Santesson, S., Farrell, S., Boeyen, S., Housley, R., and Polk, W. Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile. RFC 5280, IETF, May 2008.</p>
+<p class="supplement-entry" id="supp-40">[S40] Reddy, R., and Wallace, C. Trust Anchor Management Requirements. RFC 6024, IETF, October 2010.</p>
+<p class="supplement-entry" id="supp-41">[S41] Ayra Association. About. https://ayra.forum/about/. Accessed 29 October 2026.</p>
+<p class="supplement-entry" id="supp-42">[S42] Trust over IP Foundation. Trust Registry Query Protocol (TRQP) Specification V2.0. Approved specification, 2026. Accessed 29 October 2026.</p>
+<p class="supplement-entry" id="supp-43">[S43] Albertoni, R., and Isaac, A. (eds.). Data on the Web Best Practices: Data Quality Vocabulary. W3C Working Group Note, 15 December 2016.</p>
+<p class="supplement-entry" id="supp-44">[S44] International Organization for Standardization and International Electrotechnical Commission. ISO/IEC 25012:2008, Software Engineering: Software Product Quality Requirements and Evaluation (SQuaRE), Data Quality Model. 2008.</p>
+<p class="supplement-entry" id="supp-45">[S45] Eclipse Dataspace Working Group. Dataspace Protocol 2025-1. Eclipse Foundation specification, 2025; earlier versions published by the International Data Spaces Association. Accessed 20 November 2026.</p>
+<p class="supplement-entry" id="supp-46">[S46] Rissanen, E. (ed.). eXtensible Access Control Markup Language (XACML) Version 3.0. OASIS Standard, 22 January 2013.</p>
+<p class="supplement-entry" id="supp-47">[S47] Coinbase. x402 Protocol Specification, version 2.0. 9 December 2025. https://github.com/coinbase/x402. Accessed 13 November 2026.</p>
+<p class="supplement-entry" id="supp-48">[S48] United Nations Commission on International Trade Law. UNCITRAL Model Law on Automated Contracting. Adopted 11 July 2024.</p>
+<p class="supplement-entry" id="supp-49">[S49] Sookman, B. Moffatt v. Air Canada: A Misrepresentation by an AI Chatbot (on Moffatt v. Air Canada, 2024 BCCRT 149). McCarthy Tétrault TechLex, 19 February 2024. Accessed 8 November 2026.</p>
+<p class="supplement-entry" id="supp-50">[S50] Laurie, B., Messeri, E., and Stradling, R. Certificate Transparency Version 2.0. RFC 9162, IETF, December 2021.</p>
+<p class="supplement-entry" id="supp-51">[S51] Birkholz, H., Delignat-Lavaud, A., Fournet, C., Deshpande, Y., and Lasker, S. An Architecture for Trustworthy and Transparent Digital Supply Chains. RFC 9943, IETF, June 2026.</p>
+<p class="supplement-entry" id="supp-52">[S52] Linux Foundation. Linux Foundation Announces the Formation of the Agentic AI Foundation. Press release. Accessed 20 October 2026.</p>
+<p class="supplement-entry" id="supp-53">[S53] Piske, O. R. Wanaku 0.3.0: Semantic Routing with Apache Camel. Apache Camel blog, 20 November 2026. https://camel.apache.org/blog/2026/11/wanaku-0.3.0/. Accessed 28 November 2026.</p>
+<p class="supplement-entry" id="supp-54">[S54] Agent2Agent Project. Agent2Agent (A2A) Protocol Specification. Live specification; accessed 1 October 2026.</p>
+<p class="supplement-entry" id="supp-55">[S55] Model Context Protocol Project. Model Context Protocol Specification, version 2025-06-18. Accessed 1 October 2026.</p>
+<p class="supplement-entry" id="supp-56">[S56] Wright, J. Answerable: A Reference Design for Agents That Act for People. Specifications (draft 0.5), reference implementation and explorer, 2026. https://answerableagents.org. Accessed 13 November 2026.</p>
+<p class="supplement-entry" id="supp-57">[S57] NIST. AI Agent Standards Initiative. Accessed 12 October 2026.</p>
+
+  </article>
+
+  <footer class="paper-foot">
+    <p>This is a draft shared before submission. Everyone in the mortgage story is fictional. The runs it describes can be replayed in the <a href="../#/explore">explorer</a>.</p>
+  </footer>
+</main>
+</body>
+</html>

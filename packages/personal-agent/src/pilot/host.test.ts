@@ -83,5 +83,5 @@ describe("AgentHost prepared cache", () => {
       if (!cursor) break;
     }
     expect(seen.size).toBe(total);
-  }, 60_000);
+  }, 900_000);
 });

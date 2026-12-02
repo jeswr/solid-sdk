@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
+import type { ProposalContext } from "@jeswr/agent-channels/provider/send";
 import type { Approval, Mandate, MandateVerifier, PolicyEngine } from "@jeswr/agent-mandate";
 import type {
   ActionProposal,
@@ -19,6 +22,8 @@ export interface Wire {
 export interface RenderableProposal {
   readonly message: AnyMessage;
   readonly compactJws: string;
+  /** Unsigned host metadata bound by the approval digest when the release used an approval rule. */
+  readonly approvalRule?: string;
 }
 export interface AccountRef {
   readonly id: string;
@@ -26,6 +31,8 @@ export interface AccountRef {
 export interface SendGrant {
   readonly access: "send";
   readonly accessToken: string;
+  /** The resource an audience-bound token was issued for; bindings may require it (TR-7). */
+  readonly resource?: string;
 }
 /** Deliberately has no read capability. Compatible with the channels send token projection. */
 export interface TokenProvider {
@@ -53,7 +60,13 @@ export interface SendBinding {
     readonly maxBytes: number;
   };
   readonly send: {
-    render(proposal: RenderableProposal, carriage: SendBinding["carriage"]): Promise<Wire>;
+    /** Pure, bounded parser of the wire's visible text and any signed payload it carries. */
+    preview(wire: Wire): Promise<string>;
+    render(
+      proposal: RenderableProposal,
+      carriage: SendBinding["carriage"],
+      expected: ProposalContext,
+    ): Promise<Wire>;
     /** Trusted validator must bind every intent term and account to the signed wire/destination. */
     validate(
       wire: Wire,
@@ -61,6 +74,7 @@ export interface SendBinding {
         readonly renderable: RenderableProposal;
         readonly intent: ActionProposal["intent"];
         readonly account: AccountRef;
+        readonly expected: ProposalContext;
       },
     ): Promise<{ ok: true } | { ok: false; reason: string }>;
     transmit(
@@ -68,12 +82,13 @@ export interface SendBinding {
       io: {
         readonly account: AccountRef;
         readonly tokens: TokenProvider;
+        readonly expected: ProposalContext;
         /** Required immediately before each effect, with no intervening await. */
         readonly assertAuthority: () => void;
         readonly dryRun: boolean;
       },
     ): Promise<SendResult>;
-    lookup?(wire: Wire): Promise<LookupResult>;
+    lookup?(wire: Wire, expected: ProposalContext): Promise<LookupResult>;
     readonly finalAbsence?: true;
     /** Honoured exclusively for id === "a2a". */
     readonly idempotentResend?: true;
@@ -187,6 +202,8 @@ export interface ExecutorOptions {
   readonly clock: Clock;
   readonly tokens: TokenProvider;
   readonly bindings: Readonly<Record<string, SendBinding>>;
+  /** Pure, trusted summary of the gate release. Use the same function in the projector. */
+  readonly summarize: (renderable: RenderableProposal) => string;
   readonly transmissions: TransmissionStore;
   readonly audit: AuditSink;
   /** Both executor and binding default to dry-run. */

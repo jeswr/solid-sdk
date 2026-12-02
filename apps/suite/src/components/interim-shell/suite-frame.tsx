@@ -14,6 +14,7 @@
 import {
   AppGlyph,
   type AppSlug,
+  BottomTabBar,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -24,6 +25,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
+import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
+import { isEditableTarget } from "@/shell/lib/shortcuts";
 import { appRegistry, visibleApps } from "@/shell/registry";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 
@@ -38,7 +41,13 @@ export interface SuiteFrameProps {
   /** Top bar trailing actions. */
   actions?: ReactNode;
   /** Search placeholder and target (`?q=` is appended). */
-  search?: { placeholder: string; action: string; scopeLabel: string; query?: string };
+  search?: {
+    placeholder: string;
+    action: string;
+    scopeLabel: string;
+    query?: string;
+    onSubmit?: (query: string) => void;
+  };
   /** Details shown in a pane at ≥1024px and a modal Sheet below that. */
   details?: ReactNode;
   onDetailsClose?: () => void;
@@ -83,7 +92,8 @@ export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["sea
         onSubmit={(event) => {
           event.preventDefault();
           const q = value.trim();
-          router.push(q ? `${search.action}?q=${encodeURIComponent(q)}` : search.action);
+          if (search.onSubmit) search.onSubmit(q);
+          else router.push(q ? `${search.action}?q=${encodeURIComponent(q)}` : search.action);
         }}
       >
         <Search aria-hidden="true" size={18} strokeWidth={1.75} />
@@ -137,9 +147,13 @@ export function SuiteFrame({
   useEffect(() => setDrawer(false), [pathname]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (event.key === "/" && !event.metaKey && !event.ctrlKey) {
+      if (
+        event.defaultPrevented ||
+        isEditableTarget(event.target) ||
+        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')
+      )
+        return;
+      if (event.key === "/" && !event.metaKey && !event.ctrlKey && characterShortcutsEnabled()) {
         const input = document.querySelector<HTMLInputElement>("[data-global-search]");
         if (input) {
           event.preventDefault();
@@ -153,16 +167,25 @@ export function SuiteFrame({
   return (
     <div className="ish-frame" data-app={app} data-has-details={details ? "" : undefined}>
       <Rail app={app} apps={apps} />
-      <aside
-        className="ish-sidebar"
-        aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
-      >
-        {sidebar}
-      </aside>
+      {sidebar ? (
+        <aside
+          className="ish-sidebar"
+          aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
+        >
+          {sidebar}
+        </aside>
+      ) : null}
       <Sheet open={drawer} onOpenChange={setDrawer}>
         <SheetContent
           side="left"
           className="ish-drawer"
+          // A link to the current path with a different query changes no pathname, so close on any
+          // followed link. Next's Link prevents the native default for client navigation, so that
+          // flag cannot tell us whether the link was followed; modified clicks open a new tab instead.
+          onClick={(event) => {
+            const link = (event.target as Element).closest("a[href]");
+            if (link && !event.metaKey && !event.ctrlKey && !event.shiftKey) setDrawer(false);
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             navigationTrigger.current?.focus();
@@ -174,15 +197,17 @@ export function SuiteFrame({
         </SheetContent>
       </Sheet>
       <header className="ish-topbar">
-        <button
-          type="button"
-          className="ish-menu-button"
-          ref={navigationTrigger}
-          aria-label="Open navigation"
-          onClick={() => setDrawer(true)}
-        >
-          <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
-        </button>
+        {sidebar ? (
+          <button
+            type="button"
+            className="ish-menu-button"
+            ref={navigationTrigger}
+            aria-label="Open navigation"
+            onClick={() => setDrawer(true)}
+          >
+            <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
+          </button>
+        ) : null}
         <div className="ish-context">{context}</div>
         {search ? <SearchBox search={search} /> : <div className="ish-spacer" />}
         <div className="ish-actions">
@@ -222,14 +247,7 @@ export function SuiteFrame({
           </SheetContent>
         </Sheet>
       ) : null}
-      <nav className="ish-tabbar" aria-label="Apps">
-        {apps.map(({ slug: id, name: label, basePath: href }) => (
-          <Link key={id} href={href} aria-current={id === app ? "page" : undefined}>
-            <AppGlyph app={id} />
-            <span>{label}</span>
-          </Link>
-        ))}
-      </nav>
+      <BottomTabBar currentApp={app} apps={apps} showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS} />
       <WalkthroughDock />
     </div>
   );

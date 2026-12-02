@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast, type UploadItem } from "@jeswr/suite-ui";
 import {
@@ -12,8 +13,10 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { groupDirectory } from "../../../shell/groups/client";
 import { ensureSample } from "../demo/sample";
 import { browserEncoder, LocationStripError } from "../lib/browser/encoder";
+import { shareAddedPhotos } from "../lib/data/album-groups";
 import {
   changeMembers,
   createAlbum,
@@ -23,6 +26,7 @@ import {
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
 import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data/library";
+import { destinationGuard } from "../lib/data/private-destination";
 import { type Failure, statusOf } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import type { TakeoutItem, TakeoutPlan } from "../lib/data/takeout";
@@ -42,7 +46,8 @@ import {
   trashPhoto,
 } from "../lib/data/trash";
 import { type UploadResult, uploadFiles } from "../lib/data/upload";
-import type { CaptureMetadata } from "../lib/model";
+import { type CaptureMetadata, PrivateDestinationError } from "../lib/model";
+import { VideoLocationError } from "../lib/model/mp4";
 
 interface Snapshot {
   photos: LibraryPhoto[];
@@ -65,6 +70,7 @@ const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
 function usePhotosState(session: PodSession) {
   const io = useMemo(() => photoDataStorage(session.fetch, session.storageUrl), [session]);
+  const verifyDestination = useMemo(() => destinationGuard(session), [session]);
   const preferences = useMemo(() => preferenceStore(session.fetch, session.storageUrl), [session]);
   const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);
@@ -182,6 +188,25 @@ function usePhotosState(session: PodSession) {
     },
     [redraw, refresh],
   );
+  /** Groups the album is shared with get Viewer access to the photos added to it. */
+  const shareWithAlbumGroups = useCallback(
+    async (album: string, refs: string[]) => {
+      let directory: Awaited<ReturnType<typeof groupDirectory>>;
+      try {
+        directory = await groupDirectory(session);
+      } catch {
+        return; // Group sharing is WAC-only; elsewhere no group can hold the album.
+      }
+      try {
+        await shareAddedPhotos(directory, io, album, refs);
+      } catch {
+        toast.warning(
+          "Photos added. Groups sharing this album may not see them yet; add them again to retry.",
+        );
+      }
+    },
+    [session, io],
+  );
   const editAlbum = useCallback(
     (url: string, transform: (album: StoredAlbum) => StoredAlbum, message = "Album saved") => {
       const patch: Patch = (state) => ({
@@ -189,7 +214,15 @@ function usePhotosState(session: PodSession) {
         albums: state.albums.map((album) => (album.url === url ? transform(album) : album)),
       });
       return run(patch, async () => {
-        const saved = await writeAlbum.edit(url, transform);
+        // Only refs THIS edit's transform added: members someone else (e.g. a group Editor)
+        // wrote to the album in the meantime must never be extended to the album's groups.
+        let added: string[] = [];
+        const saved = await writeAlbum.edit(url, (fresh) => {
+          const changed = transform(fresh);
+          added = changed.members.filter((member) => !fresh.members.includes(member));
+          return changed;
+        });
+        if (added.length) await shareWithAlbumGroups(url, added);
         announce(message);
         return (state) => ({
           ...state,
@@ -197,7 +230,7 @@ function usePhotosState(session: PodSession) {
         });
       });
     },
-    [writeAlbum, run],
+    [writeAlbum, run, shareWithAlbumGroups],
   );
   const newAlbum = useCallback(
     (name: string, refs: string[] = []) => {
@@ -427,6 +460,7 @@ function usePhotosState(session: PodSession) {
               {
                 encoder: browserEncoder,
                 stripLocation: input.stripLocation,
+                verifyDestination,
                 now: new Date().toISOString(),
                 id: () => id,
                 onProgress: (_index, percent) =>
@@ -453,7 +487,11 @@ function usePhotosState(session: PodSession) {
             toast.error(
               result && !result.ok && statusOf(result.error) === 412
                 ? "This upload already exists or changed elsewhere. Your library has been refreshed. Check Photos before retrying."
-                : result && !result.ok && result.error instanceof LocationStripError
+                : result &&
+                    !result.ok &&
+                    (result.error instanceof LocationStripError ||
+                      result.error instanceof VideoLocationError ||
+                      result.error instanceof PrivateDestinationError)
                   ? result.error.message
                   : `Couldn't upload ${input.name}. Retry in the upload panel.`,
             );
@@ -465,7 +503,7 @@ function usePhotosState(session: PodSession) {
         },
       ).then(() => saved);
     },
-    [io, run],
+    [io, run, verifyDestination],
   );
   const upload = useCallback(
     (files: File[], stripLocation: boolean) => {
@@ -530,6 +568,7 @@ function usePhotosState(session: PodSession) {
                   {
                     encoder: browserEncoder,
                     stripLocation,
+                    verifyDestination,
                     now: new Date().toISOString(),
                     id: () => {
                       const item = items[next++] as TakeoutItem;
@@ -566,7 +605,7 @@ function usePhotosState(session: PodSession) {
         if (alive.current) await refresh();
       }
     },
-    [io, run, editAlbum, newAlbum, refresh],
+    [io, run, editAlbum, newAlbum, refresh, verifyDestination],
   );
   const cancelUpload = (id: string) => {
     // The model's atomic file pipeline cannot be interrupted safely. Queued files

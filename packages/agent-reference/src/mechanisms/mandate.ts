@@ -1,3 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
 /**
  * The bounded OWNER MANDATE and the pilot ODRL adapter (framework A4/A5, profile C1 rules).
  *
@@ -8,33 +15,42 @@
  *  - a validity window. Anything matching neither policy is denied (no grant = deny).
  *
  * Policy evaluation is delegated to `@jeswr/solid-odrl`'s `evaluate` (the declared ODRL
- * evaluator already in this package). This adapter does NOT add policy semantics; it
- * narrows the accepted input to an explicitly limited PILOT SUBSET and makes the failure
- * modes explicit, as profile C1 requires:
+ * evaluator already in this package). This adapter binds the request context,
+ * narrows the accepted input to the PILOT SUBSET and makes the failure modes
+ * explicit, as profile C1 requires:
  *  - an action/operand/operator/duty outside the subset → `indeterminate` (never permit);
  *  - a candidate rule constraining an operand the request context lacks → `indeterminate`;
  *  - expired, not-yet-valid or wrongly-issued mandate → `deny` (fail closed).
  * General policy work (duties, conflict strategies, richer operands, audit) belongs in
  * SPARQ; see docs/PILOT-PROFILE.md "SPARQ integration gaps".
  */
-import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
+import {
+  constraintSatisfied,
+  type OdrlPolicy,
+  type OdrlRule,
+  type RequestContext,
+} from "@jeswr/solid-odrl";
+import { Store } from "n3";
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
-import { isIsoInstant } from "../core/schema.js";
+import {
+  instantAtOrBefore,
+  instantBefore,
+  instantNanoseconds,
+  isIsoInstant,
+} from "../core/schema.js";
 import type {
   ActionIntent,
   AuthorisationDecision,
   Iri,
   VerificationResult,
 } from "../core/types.js";
+import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
+import { EmbeddedCredentialNode } from "../model/evidence-item.js";
+import { scopedId } from "../model/named-values.js";
 import type { SigningKey } from "./jws.js";
-import {
-  type EngineRequest,
-  type PolicyEngine,
-  SOLID_ODRL_ENGINE_ID,
-  solidOdrlEngine,
-} from "./policy-engine.js";
+import { type EngineRequest, type PolicyEngine, solidOdrlEngine } from "./policy-engine.js";
 import {
   approvalSchema,
   type OwnerApproval,
@@ -45,15 +61,28 @@ import {
 import type { TrustStore } from "./trust.js";
 
 /** Identity of the default policy engine (kept for existing importers). */
-export const POLICY_EVALUATOR_ID = SOLID_ODRL_ENGINE_ID;
+export { SOLID_ODRL_ENGINE_ID as POLICY_EVALUATOR_ID } from "./policy-engine.js";
 
 /** The ODRL subset this pilot profile accepts. Anything else is `indeterminate`. */
 export const PILOT_ODRL_SUBSET = {
-  actions: ["use", "read", "distribute", "compensate", "transfer"],
+  actions: ["pay", "use", "read", "distribute", "compensate", "transfer"],
   leftOperands: ["dateTime", "purpose", "recipient"],
   operators: ["eq", "neq", "isAnyOf", "isNoneOf", "lt", "lteq", "gt", "gteq"],
   conflict: ["prohibit"],
 } as const;
+
+/**
+ * CORE-OUT-2a: these actions disclose data or move value outside the agent. Permissions
+ * must name them; a general permission cannot create an external effect. General
+ * prohibitions still apply to every action they include. Shared by mandates and item
+ * terms through the policy engine adapter. Extend this when the action subset grows.
+ */
+export const OUTSIDE_EFFECT_ACTIONS: readonly string[] = [
+  "distribute",
+  "transfer",
+  "compensate",
+  "pay",
+];
 
 const instant = z.string().max(64).refine(isIsoInstant);
 // Identifiers must be valid IRIs (profile 0.1.1): legacy `<iri#frag>#x` ids are rejected, so a
@@ -81,8 +110,18 @@ const rule = z
     assigner: z.string().optional(),
     constraints: z.array(constraint).max(16).optional(),
     duties: z.array(z.unknown()).max(8).optional(),
+    approvals: approvalsRuleSchema.optional(),
+    limit: z
+      .strictObject({
+        perAction: z.number().nonnegative(),
+        perPeriod: z.number().nonnegative(),
+        period: z.literal("calendar-month"),
+        currency: z.string().regex(/^[A-Z]{3}$/),
+      })
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => !(r.approvals || r.limit) || !!r.id, "rules with approvals or limits need an id");
 const policy = z
   .object({
     id: iri,
@@ -95,7 +134,32 @@ const policy = z
     prohibitions: z.array(rule).max(64).optional(),
     obligations: z.array(z.unknown()).max(16).optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => {
+    const ids = [
+      ...(p.permissions ?? []),
+      ...(p.prohibitions ?? []),
+      ...(p.obligations ?? []),
+    ].flatMap((rule) =>
+      typeof rule === "object" && rule !== null && "id" in rule && typeof rule.id === "string"
+        ? [rule.id]
+        : [],
+    );
+    return new Set(ids).size === ids.length;
+  }, "duplicate rule ids within a policy");
+
+export const standingRuleSchema = z.strictObject({
+  id: iri,
+  when: z.strictObject({ requesterRole: z.string(), declared: z.literal("emergency") }),
+  allows: z.strictObject({ action: z.literal("read"), items: z.array(z.string()).min(1) }),
+  duties: z
+    .array(z.strictObject({ notify: z.array(z.string()).min(1), within: z.literal("PT1H") }))
+    .min(1),
+  expires: instant,
+});
+export type StandingRule = z.infer<typeof standingRuleSchema>;
+
+import { dutyRuleSchema } from "../runtime/duties.js";
 
 export const mandateSchema = z
   .object({
@@ -107,19 +171,40 @@ export const mandateSchema = z
     operator: iri.optional(),
     validFrom: instant,
     validUntil: instant,
+    credentialStatus: z
+      .array(
+        z.strictObject({
+          type: z.literal("BitstringStatusListEntry"),
+          statusPurpose: z.enum(["suspension", "revocation"]),
+          statusListIndex: z.string(),
+          statusListCredential: z.string().url(),
+        }),
+      )
+      .length(2)
+      .optional(),
+    actorKid: z.string().optional(),
+    standing: z.array(standingRuleSchema).max(16).optional(),
+    duties: z.array(dutyRuleSchema).max(64).optional(),
     autonomous: policy,
     withApproval: policy,
     note: z.string().max(1024).optional(),
   })
   .strict();
 
+export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
+type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
+  readonly permissions?: readonly MandateRule[];
+  readonly prohibitions?: readonly MandateRule[];
+};
+
 export type OwnerMandate = Omit<z.infer<typeof mandateSchema>, "autonomous" | "withApproval"> & {
-  readonly autonomous: OdrlPolicy;
-  readonly withApproval: OdrlPolicy;
+  readonly autonomous: MandatePolicy;
+  readonly withApproval: MandatePolicy;
 };
 
 export interface LoadedMandate {
   readonly mandate: OwnerMandate;
+  readonly credential?: EmbeddedCredentialNode;
   readonly digest: string;
   readonly verification: VerificationResult;
 }
@@ -155,7 +240,12 @@ export async function loadMandate(
       verification: check.verification,
     };
   }
-  const mandate = check.payload as unknown as OwnerMandate;
+  const credential = EmbeddedCredentialNode.fromJws(
+    jws,
+    scopedId("urn:awp:mandate", digestOf(check.payload)),
+    new Store(),
+  );
+  const mandate = credential.payload as unknown as OwnerMandate;
   if (
     check.signer?.subject !== options.trust.data.owner ||
     mandate.issuer !== options.trust.data.owner
@@ -175,7 +265,7 @@ export async function loadMandate(
   }
   return {
     ok: true,
-    loaded: { mandate, digest: digestOf(mandate), verification: check.verification },
+    loaded: { mandate, credential, digest: digestOf(mandate), verification: check.verification },
   };
 }
 
@@ -220,20 +310,96 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
   };
 }
 
+const originalPayeeRule = Symbol("original payee rule");
+
+/** Scope pay rules before invoking the selected policy engine. */
+export function evaluateMandatePolicy(
+  engine: PolicyEngine,
+  policy: OdrlPolicy,
+  request: EngineRequest,
+  verifiedPayee?: Iri,
+): ReturnType<PolicyEngine["evaluate"]> {
+  if (
+    request.action !== "pay" ||
+    ![...(policy.permissions ?? []), ...(policy.prohibitions ?? [])].some(isPayeeScopedRule)
+  )
+    return engine.evaluate(policy, request);
+  const payeeContext: RequestContext = {
+    agent: request.agent,
+    action: "compensate" as const,
+    target: request.target,
+    attributes: verifiedPayee ? { recipient: verifiedPayee } : {},
+  };
+  const at = new Date(request.at);
+  const scope = (rules: readonly OdrlRule[] | undefined, prohibition: boolean) =>
+    rules?.flatMap((rule) => {
+      if (!isPayeeScopedRule(rule)) return [rule];
+      const constraints = rule.constraints ?? [];
+      if (
+        verifiedPayee
+          ? constraints.some(
+              (c) => c.leftOperand === "recipient" && !constraintSatisfied(c, payeeContext, at),
+            )
+          : !prohibition
+      )
+        return [];
+      // With no verified payee, the recipient cannot narrow an otherwise applicable prohibition.
+      return [
+        {
+          ...rule,
+          [originalPayeeRule]: rule,
+          constraints: constraints.filter((c) => c.leftOperand !== "recipient"),
+        },
+      ];
+    });
+  const verdict = engine.evaluate(
+    {
+      ...policy,
+      permissions: scope(policy.permissions, false),
+      prohibitions: scope(policy.prohibitions, true),
+    },
+    request,
+  );
+  const matched = verdict.matchedPermission;
+  return matched && originalPayeeRule in matched
+    ? { ...verdict, matchedPermission: matched[originalPayeeRule] as OdrlRule }
+    : verdict;
+}
+
+export function isPayeeScopedRule(rule?: OdrlRule): boolean {
+  return (
+    String(rule?.action) === "pay" &&
+    rule?.constraints?.some((c) => c.leftOperand === "recipient") === true
+  );
+}
+
 export function actionDigest(intent: ActionIntent): string {
   return digestOf(intent);
 }
 
+export const NO_MANDATE_GRANT = "no applicable grant in the mandate (deny by default)";
+
+export function mandateWindowFailure(mandate: OwnerMandate, at: string): string | undefined {
+  if (!instantAtOrBefore(mandate.validFrom, at)) return "mandate-invalid: not yet valid";
+  if (!instantBefore(at, mandate.validUntil)) return "mandate-invalid: expired";
+}
+
+export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
+
 export interface EvaluateInput {
-  readonly loaded: LoadedMandate | undefined;
+  readonly loaded: (Pick<LoadedMandate, "mandate" | "digest"> & Partial<LoadedMandate>) | undefined;
   readonly loadFailure?: string;
+  readonly withdrawn?: boolean;
   readonly intent: ActionIntent;
+  readonly verifiedPayee?: Iri;
   readonly decider: Iri;
   readonly at: string;
   /** Verified, unexpired owner approvals keyed by action digest. */
   readonly approvals?: ReadonlyMap<string, { id: Iri; decision: "approve" | "deny" }>;
   /** The declared policy module (default: `@jeswr/solid-odrl`). Never falls back. */
   readonly engine?: PolicyEngine;
+  readonly requiresPerson?: boolean;
+  readonly onMatchedPermission?: (match: MatchedMandatePermission) => void;
 }
 
 /**
@@ -265,14 +431,10 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       reason: `mandate-invalid: ${input.loadFailure ?? "absent"}`,
     };
   }
+  if (input.withdrawn) return { ...base, outcome: "deny", reason: "mandate-withdrawn" };
   const m = input.loaded.mandate;
-  const now = Date.parse(input.at);
-  if (now < Date.parse(m.validFrom)) {
-    return { ...base, outcome: "deny", reason: "mandate-invalid: not yet valid" };
-  }
-  if (now >= Date.parse(m.validUntil)) {
-    return { ...base, outcome: "deny", reason: "mandate-invalid: expired" };
-  }
+  const windowFailure = mandateWindowFailure(m, input.at);
+  if (windowFailure) return { ...base, outcome: "deny", reason: windowFailure };
   const issues = [
     ...subsetIssues(m.autonomous, "autonomous"),
     ...subsetIssues(m.withApproval, "withApproval"),
@@ -292,8 +454,8 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     };
   }
   const request = engineRequest(input.intent, m.subject, input.at);
-  const auto = engine.evaluate(m.autonomous, request);
-  const withApproval = engine.evaluate(m.withApproval, request);
+  const auto = evaluateMandatePolicy(engine, m.autonomous, request, input.verifiedPayee);
+  const withApproval = evaluateMandatePolicy(engine, m.withApproval, request, input.verifiedPayee);
   const evaluator = auto.evaluator ?? withApproval.evaluator;
   if (evaluator) {
     policyRef = { ...policyRef, evaluator };
@@ -314,7 +476,31 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       reason: `prohibited (with-approval policy): ${withApproval.reason}`,
     };
   }
-  if (auto.effect === "permit") {
+  // An evaluator must identify the permission before its local approval or limit can be enforced.
+  if (
+    (
+      [
+        [auto, m.autonomous],
+        [withApproval, m.withApproval],
+      ] as const
+    ).some(
+      ([verdict, policy]) =>
+        verdict.effect === "permit" &&
+        !verdict.matchedPermission &&
+        policy.permissions?.some((rule) => rule.approvals || "limit" in rule),
+    )
+  )
+    return {
+      ...base,
+      outcome: "indeterminate",
+      reason: "the evaluator did not identify the matched permission",
+    };
+  if (
+    auto.effect === "permit" &&
+    (!input.requiresPerson || (auto.matchedPermission as MandateRule | undefined)?.approvals)
+  ) {
+    if (auto.matchedPermission)
+      input.onMatchedPermission?.({ rule: auto.matchedPermission, withApproval: false });
     return {
       ...base,
       outcome: "permit",
@@ -324,7 +510,9 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     };
   }
   if (withApproval.effect === "permit") {
-    const approval = input.approvals?.get(digest);
+    const rule = withApproval.matchedPermission as MandateRule | undefined;
+    if (rule) input.onMatchedPermission?.({ rule, withApproval: true });
+    const approval = rule?.approvals ? undefined : input.approvals?.get(digest);
     const matchedRule = withApproval.matchedRule;
     if (approval?.decision === "approve") {
       return {
@@ -354,7 +542,8 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   return {
     ...base,
     outcome: "deny",
-    reason: "no applicable grant in the mandate (deny by default)",
+    reason:
+      auto.effect === "permit" && input.requiresPerson ? "approval-required" : NO_MANDATE_GRANT,
   };
 }
 
@@ -428,7 +617,7 @@ export async function verifyApproval(
   options: { trust: TrustStore; actor: Iri; limits: PilotLimits; at: string },
 ): Promise<
   | { ok: true; approval: OwnerApproval; verification: VerificationResult }
-  | { ok: false; reason: string; verification: VerificationResult }
+  | { ok: false; reason: string; verification: VerificationResult; expiredApproval?: OwnerApproval }
 > {
   const check = await verifyStatement(jws, {
     trust: options.trust,
@@ -457,8 +646,22 @@ export async function verifyApproval(
       verification: check.verification,
     };
   }
-  if (Date.parse(a.validUntil) <= Date.parse(options.at)) {
-    return { ok: false, reason: "approval expired", verification: check.verification };
+  const now = instantNanoseconds(options.at);
+  const issued = instantNanoseconds(a.issuedAt);
+  const expires = instantNanoseconds(a.validUntil);
+  if (now === undefined || issued === undefined || expires === undefined) {
+    return { ok: false, reason: "malformed", verification: check.verification };
+  }
+  if (issued > now) {
+    return { ok: false, reason: "approval not yet issued", verification: check.verification };
+  }
+  if (expires <= now) {
+    return {
+      ok: false,
+      reason: "approval expired",
+      verification: check.verification,
+      expiredApproval: a,
+    };
   }
   return { ok: true, approval: a, verification: check.verification };
 }

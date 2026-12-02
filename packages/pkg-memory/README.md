@@ -32,11 +32,13 @@ const parsed = await parseNanopublications(trig);
 ```
 
 `createFactAssertion` supports `address`, `email`, `phone`, `preference`,
-`condition`, `allergy`, `medication`, `relationship`, and `paymentCard`. Use its discriminated
+`condition`, `allergy`, `medication`, `relationship`, `paymentCard`, `observation`,
+`immunization`, and `encounter`. Use its discriminated
 `Fact` type for the value fields. Residence, clinical, product and role identifiers
 are explicit entity IRIs. Nested preferences, codes and dose schedules use blank
 nodes, canonically skolemized on build. Temporal bounds retain their declared
 `date`, `dateTime`, `gYearMonth`, or `gYear` precision.
+Template dispatch reads the template once, so a getter cannot change the selected branch.
 
 `paymentCard` records a blank-node `schema:PaymentCard` that the owner
 `schema:owns`, with `schema:brand`, the last four digits as a
@@ -50,6 +52,116 @@ address IRIs, so mint a slug for the address entity or leave it out. One fact
 cannot reveal more than its last four digits; splitting a number across many
 facts or other templates is outside what this template can check. Each field is read once, so a getter or proxy cannot
 change a value after it is checked.
+
+`observation` records a measurement or lab result as `health:Observation`, with
+an explicit entity `id`, a `code: HealthCode`, exactly one numeric or string
+`value`, an `effective: HealthTemporalValue`, optional UCUM `unitCode` and optional
+`kind` (`measurement` or `lab`, stored as `schema:category`). Finite numbers use the
+package's canonical `xsd:decimal` spelling, expanding exponent notation. To retain
+clinical scale, pass `value: { decimal: "1.10" }`: the lexical form is validated
+against the package's decimal policy (optional minus, no leading zeroes except
+zero itself, optional fractional digits, no exponent or whitespace) and kept
+verbatim. Plain strings remain `xsd:string`. `health:hasCode` links the explicitly
+identified `health:CodeableConcept`, also typed `core:Identifier` as the ontology
+defines it. Both `HealthCode.code` (`core:value`) and `system` (`core:inScheme`)
+are required by the combined health and Core shapes. The system is typed
+`core:IdentifierScheme`; optional `display` becomes `schema:name`.
+
+`immunization` records `health:Immunization` with an explicit `id`, `vaccine` and
+`occurrence: HealthTemporalValue`. The shape requires `health:medication` to
+reference a `health:MedicinalProduct`, so `vaccine.id` identifies that product.
+Its optional `display` becomes `schema:name`; when coding is supplied, both
+`code` and `system` are required and a nested blank-node `health:CodeableConcept`
+is linked through `core:identifiedBy`. An uncoded vaccine product is accepted.
+Occurrence uses `core:atTime` because the health profile has no occurrence property.
+
+`encounter` records `health:Encounter` with an explicit `id`, a required
+`period: { start: HealthTemporalValue; end?: HealthTemporalValue }` and optional
+`serviceProvider` IRI. The period is an OWL-Time interval linked through
+`core:atTime`, with `time:hasBeginning` and optional `time:hasEnd` instants; these
+describe occurrence, not assertion validity. The provider is linked through
+`health:careProvider`, without asserting a Core Organization whose required
+identifier this template cannot supply. The template does not assume that a
+custodial provider also performed the encounter (`health:recordedBy`, a SHOULD).
+
+Vocabulary gaps: the health ontology and alignments define no lot/batch-number
+predicate and no encounter-type predicate. The templates therefore omit and
+reject `lotNumber` and encounter `type`; `schema:lotNumber` is not a schema.org
+term and `schema:additionalType` requires a class IRI rather than a coded instance.
+
+All three health templates mirror `condition`'s entry-to-owner `health:patient`
+link, with no reverse link. They explicitly type the owner as `core:Person`
+and time nodes as `time:TemporalEntity`, satisfying MUST class constraints
+without an ontology reasoner. `HealthTemporalValue` accepts only `date` and
+`dateTime`; dates use `time:inXSDDate`, date-times `time:inXSDDateTime`. Year 0000
+is refused and every date-time must carry `Z` or a valid ±hh:mm timezone.
+Date-times retain the package's microsecond normalization. Encounter endpoints
+are compared as UTC instants at that precision. When both endpoints are dates,
+their calendar values are compared directly: the end must be on or after the start.
+For mixed date/dateTime endpoints, a date-only bound denotes the whole calendar
+day with no timezone. Following XSD's indeterminate comparison, its possible UTC
+range is widened by ±14 hours: from 10:00Z on the preceding day through
+13:59:59.999999Z on the following day. The earliest possible start and latest
+possible end are compared; only an interval reversed throughout these ranges is
+refused. For example, a start of `2026-01-02` and an end of
+`2026-01-01T20:00:00+10:00` are accepted at the earliest-start boundary.
+Nested times and vaccine codes are blank nodes, skolemized on build.
+
+Every input field is read once from its own properties into a snapshot; inherited
+fields are ignored. Unknown keys, wrong types, invalid times, non-finite numbers
+and detected card numbers in text or decimal values are refused. Numbers are
+scanned after expansion to fixed-point decimal; `{ decimal }` lexical forms are
+scanned before validation. This includes Luhn-valid 12–19 digit windows across
+the decimal point or other separators, so some large clinical values are refused.
+The `kind` and temporal datatype fields use closed enums. Entity IRIs must be unchanged
+HTTP(S) IRIs accepted by `safeHttpIri`; all entity, concept, vaccine, coding-system
+and provider identifiers must differ from each other and from the owner. The owner
+and all supplied IRIs are NFKC-normalized before percent-decoding and after each
+of at most four decoding rounds, then scanned for card numbers. Malformed or
+residual percent escapes in the normalized text are refused, including escapes
+introduced by fullwidth or small percent signs and fullwidth hex characters.
+The original IRI is retained in the RDF. The sole exemption is clinical
+coding under an `http://snomed.info/` system: a Verhoeff-valid SNOMED CT concept
+identifier (6–18 ASCII digits, no leading zero, partition `00` or `10`), either
+as digits or an exact `http://snomed.info/id/<id>` code or concept/product IRI.
+Extension concepts (`10`) require at least 11 digits to fit an item identifier,
+the seven-digit namespace, partition and check digit. Description, relationship,
+subset and map partitions are refused. Codes under a SNOMED system must meet
+these concept rules even when too short to trigger the card detector. Whenever a
+supplied concept/product IRI is in `http://snomed.info/id/`, its SCTID must match
+the supplied code's SCTID, whether the code is digits or an exact SNOMED IRI.
+Other identifier roles and coding systems receive no exemption. This includes dm+d's
+`https://dmd.nhs.uk` system; a SNOMED UK drug-extension system under
+`http://snomed.info/` follows the SNOMED rule. This is a structural check without
+an assigned-concept or namespace registry lookup. Residual false acceptance is
+roughly 1 in 500 Luhn-valid 12–18 digit candidates (Verhoeff: 1/10; concept
+partitions: 2/100), or about 1 in 5,000 arbitrary candidates when also counting
+Luhn, assuming approximately independent, uniformly distributed digits. These
+estimates are not an adversarial bound: a deliberately constructed number can
+pass all checks. Nineteen-digit identifiers never receive the exemption.
+Snapshot refusals use fixed
+messages (`Invalid observation`, `Invalid immunization`, `Invalid encounter`);
+inherited health-template headers are refused, and an unreadable template getter
+or proxy produces `Invalid fact template` without exposing its thrown value.
+Programming errors during graph construction surface unchanged. Tests resolve the
+vocabulary through its package, compose the health and imported Core shapes using
+the fixture gate's local `owl:imports` traversal, assert zero MUST Violations for
+complete and minimal variants, and check the Encounter `recordedBy` SHOULD Warning.
+
+`buildNanopublications` always adds `pd:MedicalHealth` to the provenance categories
+of assertions explicitly typed with any class in the exported, frozen
+`CLINICAL_TYPES` array: Condition, MedicationStatement, MedicinalProduct,
+Observation, Immunization and Encounter in the canonical or legacy health
+namespace; FHIR AllergyIntolerance and Observation; and schema.org MedicalCondition,
+Drug and Observation. This covers every class currently matched by MCP's
+`health_query` and the clinical record/product classes emitted by the templates.
+Only exact named-node `rdf:type` values match; look-alikes and literal type values
+do not. Caller-supplied categories are retained; omitting or mislabelling them
+cannot bypass special-category authorization for these classes. Assertion contents
+and their identifiers remain unchanged. Consumers can import `CLINICAL_TYPES` to
+share this class inventory. Behaviour change: an agent-memory mandate whose
+memoryScope names only `pd:Health` no longer recalls clinical facts; it must also
+name `pd:MedicalHealth` (pinned in agent-memory's recall tests).
 
 `findCardNumbers` and `containsCardNumber` expose the detector. It flags every
 Luhn-valid window of 12 to 19 digits that does not start with 0, in linear time.
@@ -274,3 +386,162 @@ assertion would invalidate its content-derived identifier. The reference builder
 implicit `health:` and `core:` prefixes in `parseAssertion` stay legacy for the
 same reason. Use typed templates or explicitly declare canonical prefixes when
 authoring new Turtle assertions. Existing Python fixture identifiers remain valid.
+
+`SPECIAL_CATEGORIES` is the frozen, readonly inventory behind `isSpecialCategory`.
+Browser consumers can import it from `@jeswr/pkg-memory/categories`, which has no Node
+or RDF imports. The root entry also exports it; financial data remains separate.
+
+`MemoryMandate`, `DEFAULT_MEMORY_SCOPE`, `memoryCategory` and `scopeAdmits` are
+shared recall primitives. The default is a frozen array containing only the full
+DPV-PD Preference IRI. `memoryCategory` expands `pd:` names and rejects other
+namespaces or invalid local names with TypeError. `scopeAdmits(scope, categories)`
+requires a nonempty category list and exact membership for every category after
+CURIE expansion. Undefined scope selects the default; an empty scope grants
+nothing. No wildcard or subclass inference occurs. These helpers do not verify
+a mandate or evaluate purpose policy; the host must do both before recall.
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+`readNanopubProvenance(value, np)` is a read-only, graph-scoped projection of
+publication time, agent/label, batch, attribution, referenced source metadata and
+evidence. It resolves message evidence through the batch sources graph to its parent
+conversation, retaining the message IRI, quote, locator, dateSent and sender. Source
+records expose kind, title, threadId, model, created and URL where available. Unused
+batch sources are excluded; absent metadata stays optional, and ambiguous/wrongly
+typed scalar fields throw a fixed error without values. Direct non-message evidence
+has no persisted per-evidence timestamp/speaker; these stay absent. This does not
+change builder output, parser behavior or hashing. `NanopubStore.ownerWebId` exposes
+the explicit construction-time owner identity without I/O for owner-checked consumers.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+
+Tolerant import is opt-in: `parseNanopublicationsTolerant(text, { baseIRI? })`
+returns `Promise<TolerantNanopublications>` without overload ambiguity. The compatible
+`parseNanopublications(text, { invalid: "skip", baseIRI? })` overload remains available.
+Both return the usual dataset/nanopubs plus `skipped: [{ id, errorClass }]` and
+`affected: string[]`. Existing calls,
+including the string baseIRI overload, retain atomic behaviour. Each complete
+head/assertion/provenance/pubinfo envelope is validated once per graph; invalid shared
+assertions drop every user. Referenced batch source/entity graphs must also validate,
+including retraction context declared by `pkg:correspondenceBatch`, read with the
+same typed helper as the store. Malformed correspondence declarations still throw.
+Only graphs referenced by retained nanopubs survive, including their batch graphs.
+Envelopes referencing a skipped nanopub ID as any graph name are also dropped with
+`SharedGraphWithSkipped`, transitively. No skipped head survives via sharing, so a
+nonempty retained result round-trips through the atomic serializer/parser.
+All-skipped input returns an empty dataset and nanopub list. Malformed TriG, absent
+heads and malformed metadata still throw. Reports contain only nanopub IDs and error
+class names, never rejected values, datatypes or diagnostic messages. The
+validation error name defaults to `Error` for a non-Error throw or a falsy Error name.
+The supported literal parity set is unchanged (double/dateTimeStamp remain excluded).
+
+For each skipped envelope, only IRI objects of `prov:wasRevisionOf` and
+`pkg:contradicts` in its head/provenance/pubinfo graphs are collected; literals and
+blank nodes never supply targets. Contradiction targets always count. Revision
+targets resolve like `classifyNanopublications`: when a skipped nanopub names kept
+envelopes, only those envelopes count; otherwise its assertion targets (including
+the store's retraction links) resolve to every retained nanopub carrying that
+assertion. `affected` lists each retained ID once. `classifyNanopublications`
+never changes a `past` claim (a readable retraction or replacement is final), lowers
+`definitely` to `might`, keeps `might` and `mentioned`, and sets
+`affectedBySkipped: true` on every non-past affected claim, so a skipped update can
+never revive an old fact as definite. Consumers can display “a later update to this could not be read”. Preserve
+the optional `Nanopublications.affected` field through filtering/projection. It is
+derived context and is not serialized into RDF; serializing only retained graphs
+loses it. All-skipped input has an empty `affected` list.
+
+Tolerant results also carry `skippedTargets: string[]`: every safe IRI that a skipped
+envelope's updates pointed at, matched or not (unsafe IRIs cannot name a retained
+nanopub and are dropped). `mergeNanopublications` unions both inputs' lists and marks
+every merged nanopub they name, so a retraction skipped in one export still lowers the
+matching fact held by another. Keep `skippedTargets` beside `affected`: like `affected`
+it is derived context, not serialized into RDF, so it is lost by serializing and parsing
+again or by copying fields by name. The list holds at most `MAX_SKIPPED_TARGETS`
+(10,000) IRIs; above that it is truncated, `skippedTargetsOverflow: true` is set and
+every retained nanopub counts as affected, in the parse and in any merge. It holds IRIs
+from skipped graphs, so treat it as untrusted data.
+
+Reports never echo a rejected IRI: a skipped head whose own IRI fails validation is
+listed as `urn:pkg:skipped:<n>`, using the next index that no head in the file already
+uses, so reported IDs stay unique.
+Error messages for unknown statuses and claim references are fixed text.
+
+Work bounds. Graph snapshots are cached within one read or classification only, so
+many heads sharing a provenance or pubinfo graph cost one copy of it, and nothing is
+cached across reads. Assertion-level fields are read once per (provenance graph,
+assertion), emptiness is tested on the cached snapshot, and classification stores
+replacements per assertion, so work is linear in envelopes plus links however many
+envelopes share an assertion (assertion IDs are content hashes, so a restated fact
+always shares one). `replacedBy` lists at most `MAX_REPLACED_BY` (64) replacing IDs,
+the smallest in code-unit order; belief never depends on the truncated list. The only
+size cap is `MAX_CLASSIFIED_NANOPUBLICATIONS` (20,000 heads): the parsers refuse more
+before reading any graph and `classifyNanopublications` refuses more, both with the
+fixed error `Too many nanopublications`. `mergeNanopublications` has no cap, so a merge
+of two parses can exceed it and then be refused by classification and projection.
+`ReferenceStore.addQuad` keeps language-tag de-duplication in a constant-time index.
+
+`createNanopubProvenanceReader(value)` returns a provenance lookup with a per-invocation
+batch graph cache. Use it when projecting many nanopubs; the uncached
+`readNanopubProvenance(value, np)` remains available. Neither caches across reads or
+changes graph-scoped evidence semantics.
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+Parsing constructs one reference-aware N3 store through fetch-rdf, preserving language
+spelling without replaying the document. When tolerant import drops any graph, it
+returns a new compact store holding only the retained graphs (N3's term index would
+otherwise keep skipped terms); otherwise it returns the parsed store unchanged. Read paths use `readNamedGraph(dataset, name)`: a read-only
+snapshot with compact subject and object indexes (an object-only match, such as
+finding the records that link to a node, does not scan the graph), retaining the
+original graph names. Nested
+matches share its quads; `add` and `delete` throw. Take a fresh snapshot after edits.
+The parsed store uses N3's insertion hook to keep numeric indexes sparse on V8;
+this changes index allocation only, and retains the N3 Store API and reference
+language deduplication. No RDF terms, canonicalization or hash inputs change.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+`parseReferenceRdf(body, "text/turtle" | "application/trig", baseIRI?)` exposes the existing
+suite parser without requiring nanopub envelopes or applying literal/term validation.
+It preserves the parser's reference language-tag spelling. Structured importers can
+validate separate records with `validateAssertionTerms(quads)` before passing generated
+assertions to `buildNanopublications`; unvalidated parser output must never be stored or
+displayed. `validateAssertionTerms` runs exactly canonicalization's per-quad term-safety
+and literal-parity checks, linearly. Do not call `canonicalizeAssertion` on untrusted
+records to validate them: canonical labelling of many tied blank nodes is
+super-polynomial, so a few kilobytes of input can take minutes.
+This export adds no parsing, normalization, canonicalization or hashing behavior.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Merging
+
+`mergeNanopublications(a, b)` unions two parsed `Nanopublications` values. Use it
+instead of concatenating TriG, which merges unrelated blank nodes that share a label
+and lets one input add records to the other's batch graphs: batch graph names derive
+from the batch ID alone, so a foreign export that reuses a batch ID could otherwise
+rewrite a source's kind or thread ID, or make its provenance ambiguous. The helper:
+
+- keeps only graphs that some nanopub in the result reads; undeclared graphs and
+  default-graph data are dropped, so data planted for a guessable future batch ID cannot
+  block a later merge;
+- keeps one copy of a graph present in both inputs (the first argument's) only when the
+  copies are identical. Blank-free graphs compare as quad sets. Otherwise, after a
+  linear shape check, at most `MAX_SHARED_GRAPH_BLANK_NODES` (1024) blank nodes are
+  labelled by their neighbourhoods for at most `MAX_SHARED_GRAPH_ROUNDS` (32) linear
+  passes; every blank node must get a distinct label, and the induced mapping must carry
+  every quad onto the other copy. Tied blank nodes (for example many interchangeable
+  `[]` objects), long blank chains or more blank nodes are refused. No canonical
+  labelling runs, so comparison cost is linear per pass whatever the input;
+- refuses a graph that one input's nanopubs read (head, assertion, provenance, pubinfo,
+  or a batch source/entity graph, including `pkg:correspondenceBatch` context) when only
+  the other input supplies it;
+- refuses a private envelope graph (head, provenance or pubinfo) claimed by two
+  nanopub IDs, and a dropped duplicate whose blank nodes are referenced elsewhere;
+- relabels blank nodes per input and returns nanopubs sorted by ID with `affected` as
+  the union of both lists, plus every merged nanopub named by either input's
+  `skippedTargets`.
+
+Every refusal throws `Error("Conflicting nanopublication merge")`, with no values.
+Splitting one batch across two exports therefore requires identical batch graphs in
+both. The result is an ordinary value that serializes and parses atomically.
+
+`buildNanopublications` writes into a compact store and keeps per-claim state small
+(assertion quads and provenance written straight into its named graph), so large
+batches do not hold an N3 store per claim. Terms, hashes and serialized output are
+unchanged.

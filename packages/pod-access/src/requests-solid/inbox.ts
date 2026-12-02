@@ -4,8 +4,10 @@ import { termsEqual } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import type { RecordedChoices } from "./approval.js";
 import { accmTerm } from "./canonical-vocab.js";
 import {
+  agentUrl,
   httpUrl,
   MAX_MEMBERS,
   publicTransport,
@@ -40,6 +42,11 @@ export type AccessRequestEntry =
       expiresAt?: string;
       created?: string;
       decidedAt?: string;
+      /**
+       * The choices of an approval the owner's own records hold for this pending or Approving
+       * request (pinned, possibly by another tab, and not finished yet). Absent when there is none.
+       */
+      recorded?: RecordedChoices;
     };
 
 export interface ListRequestsOptions {
@@ -129,7 +136,7 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     // One request, one recipient: rules naming different assignees cannot be merged into one grant.
     if (assignees.size !== 1 || modes.size === 0 || targets.size === 0) return unreadable;
     const requester = [...assignees][0] as string;
-    httpUrl(requester);
+    agentUrl(requester);
     const statusValues = values(dataset, id, ACCM.status);
     const status =
       statusValues.length === 0 ? "pending" : STATUSES[accmTerm(statusValues[0] as string)];
@@ -191,7 +198,7 @@ export function members(dataset: DatasetCore, container: string): string[] {
 }
 
 /** Discover ldp:inbox and list at most MAX_MEMBERS, each bounded to MAX_NOTIFICATION_BYTES. */
-export async function listRequests(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
+export async function listInbox(options: ListRequestsOptions): Promise<AccessRequestEntry[]> {
   const fetchFn = transport(options.fetch, options.signal);
   let inbox = options.inbox;
   if (inbox === undefined) {

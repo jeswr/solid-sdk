@@ -1,4 +1,17 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
 /**
  * Persistent runtime state with crash-safe snapshots and a conservative process lock.
  *
@@ -19,39 +32,49 @@
  *    removed automatically: the operator must check and remove it;
  *  - close() removes the lock only if it still carries this store's token.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { randomUUID } from "crypto";
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeSync,
-  // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-} from "fs";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { hostname } from "os";
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { dirname } from "path";
+
 import type { ConversationState } from "../core/conversation.js";
 import type {
   ActionIntent,
   Agreement,
+  AnyMessage,
   Iri,
   Json,
   JsonObject,
   OutcomeConclusion,
 } from "../core/types.js";
+import type { ContextItem } from "../gates/common.js";
+import type { PinnedKey } from "../mechanisms/trust.js";
+import { readStateSnapshot, SnapshotMemo, SnapshotReader } from "../model/store/state.js";
+import {
+  closeSync,
+  dirname,
+  fsyncSync,
+  hostname,
+  isDeepStrictEqual,
+  linkSync,
+  mkdirSync,
+  openSync,
+  process,
+  randomUUID,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
+import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
   readonly digest: string;
+  /** Digest of the received wire bytes for replay budgeting. */
+  readonly wireDigest?: string;
+  /** Verified signing key for budgeting exact redeliveries after a restart. */
+  readonly senderKid?: string;
+  /** Selected suite digest of the complete admitted native document. */
+  readonly documentDigest?: string;
   readonly expiresAt: string;
   /** `processing` while (or if interrupted while) dispatching; then the final disposition. */
   readonly disposition: string;
@@ -66,14 +89,23 @@ export interface OutboxEntry {
   readonly kind: string;
   readonly toActor?: Iri;
   readonly wire: WireMessage;
+  /** Host rendering projection; the exact signed document remains in wire. */
+  readonly message?: AnyMessage;
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /** Parties whose identities or authority this release relied on. */
+  readonly authorities?: readonly Iri[];
   /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
+  readonly namedApproval?: {
+    readonly actionDigest: string;
+    readonly previousAnswer?: string;
+  };
   /**
    * Payload-free authorisation basis of a protected disclosure (domain conditions such as an
    * access grant); re-evaluated by the hosting role's checkers before every transmission.
@@ -83,6 +115,7 @@ export interface OutboxEntry {
 
 /** A binding-neutral wire unit: a compact JWS, or an unsigned public request. */
 export type WireMessage =
+  | import("../wire/message-packet.js").MessagePacket
   | { readonly format: "awp-jws-compact/0.1"; readonly jws: string }
   | { readonly format: "awp-unsigned-json/0.1"; readonly payload: string };
 
@@ -92,6 +125,12 @@ export type WireMessage =
  * A concluded effect whose receipt is owed has `receiptSent: false` until the receipt is
  * in the outbox — both are persisted in the same snapshot.
  */
+export interface EmailChallenge {
+  readonly nonce: string;
+  readonly to: string;
+  readonly purpose: Iri;
+}
+
 export interface EffectState {
   readonly key: string;
   readonly adapter: string;
@@ -101,6 +140,8 @@ export interface EffectState {
   readonly basis: Iri;
   readonly params: Json;
   readonly intentDigest: string;
+  /** Parties whose identities or authority were checked before executing this effect. */
+  readonly authorities?: readonly Iri[];
   readonly activityType?: string;
   readonly status: "planned" | "attempting" | "concluded";
   readonly conclusion?: OutcomeConclusion;
@@ -108,6 +149,13 @@ export interface EffectState {
   readonly attempts: number;
   readonly receiptSent: boolean;
   readonly uncertainReported?: boolean;
+  /**
+   * Set once a final receipt that was never sent can no longer be sent because its
+   * conversation closed (a failed release moved it to `failed`, or it expired idle). The
+   * runtime records `receipt-undeliverable` in the ledger when it sets this.
+   */
+  readonly receiptDisposition?: "conversation-closed";
+  readonly emailChallenge?: EmailChallenge;
   readonly startedAt: string;
   readonly endedAt?: string;
 }
@@ -118,6 +166,9 @@ export interface PendingAction {
   readonly conversation: Iri;
   /** The serialisable continuation the runtime resumes once approved. */
   readonly continuation: Json;
+  readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
+  readonly prompt?: string;
+  readonly namedApproval?: { readonly people: readonly Iri[] };
   readonly createdAt: string;
 }
 
@@ -139,25 +190,169 @@ export interface MandateRevocation {
   readonly at: string;
 }
 
+export interface PrincipalControl {
+  readonly stopped: boolean;
+  readonly sequence: number;
+  /** Approvals issued up to and including this instant cannot release another action. */
+  readonly stoppedAt?: string;
+}
+
+export interface TaskBudget {
+  steps: number;
+  actions: number[];
+}
+
+export interface RememberedConfiguration {
+  readonly configuration: string;
+  /** Older snapshots did not record when the party was last seen. */
+  readonly lastSeenAt?: string;
+}
+
+export interface ConfigurationMemoryEviction {
+  readonly party: Iri;
+  readonly configuration?: Iri;
+  readonly lastSeenAt: string;
+  readonly at: string;
+}
+
+/** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
+export interface ConfigurationHold {
+  readonly intent: ActionIntent;
+  readonly prompt?: string;
+  readonly wire: WireMessage;
+  readonly binding?: string;
+  readonly admissionReceipt?: string;
+  readonly settlement?: boolean;
+  readonly messageId: Iri;
+  readonly expiresAt: string;
+}
+
 export interface RuntimeState {
+  principalControl?: PrincipalControl;
+  senderWindows?: Record<string, number[]>;
+  taskBudgets?: Record<Iri, TaskBudget>;
+  strongestConfigurations?: Record<Iri, RememberedConfiguration>;
+  /** Recent floor evictions, oldest first. */
+  configurationEvictions?: ConfigurationMemoryEviction[];
+  /** Eviction times in the replay window, independent of which evicted parties return. */
+  configurationEvictionTimes?: number[];
+  configurationHolds?: Record<string, ConfigurationHold>;
+  configurationRefusals?: Record<string, string>;
+  ledgerAuditHead?: import("./ledger.js").LedgerHead;
+  authoredProofs: Record<
+    string,
+    import("./ledger.js").LedgerHead & { task: Iri; requestDigest: string }
+  >;
+  auditApprovalProofs: Record<Iri, string>;
+  emailChallenges: Record<string, string>;
+  duties: import("../runtime/duties.js").DutyState;
+  pendingPodGrants: Record<string, import("../standins/pod-access.js").PodGrantAttempt>;
+  recordMessages: Record<
+    string,
+    {
+      direction: "in" | "out";
+      conversation: string;
+      digest: string;
+      jws: string;
+      /** Local recording time and digest of the original envelope bytes. */
+      recordedAt?: string;
+      envelopeDigest?: string;
+      /** Inbound credential bytes are eligible for reuse only after completed admission. */
+      credentialsAdmitted?: boolean;
+    }
+  >;
+  precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;
   readonly version: 1;
   conversations: Record<Iri, ConversationState>;
   seen: Record<Iri, SeenEntry>;
   outbox: Record<Iri, OutboxEntry>;
   effects: Record<string, EffectState>;
   pending: Record<string, PendingAction>;
+  namedApprovalInbox?: Record<
+    Iri,
+    import("../wire/approval-release.js").PendingNamedApproval & {
+      readonly configuration: string;
+      readonly answer?: string;
+    }
+  >;
   approvals: Record<
     string,
-    { id: Iri; decision: "approve" | "deny"; validUntil: string; jws: string }
+    {
+      id: Iri;
+      decision: "approve" | "deny";
+      issuedAt?: string;
+      validUntil: string;
+      jws: string;
+      payment?: import("../settlement/types.js").PaymentApprovalBinding;
+      releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
+    }
   >;
-  agreements: Record<Iri, Agreement>;
+  agreements: Record<Iri, Agreement & { readonly crossingEligible?: boolean }>;
   /** Operation-scoped state; owned entries wrap their JSON as { owner, value }. Legacy/shared entries stay unowned. */
   domain: Record<string, Json>;
   /** Owner revocations of mandates (by id + version, and digest). Never dropped. */
   revokedMandates: MandateRevocation[];
+  /** Highest installed mandate version and its policy digest, by mandate id. */
+  mandateVersions?: Record<Iri, { version: number; digest: string }>;
   tasks: Record<Iri, TaskState>;
   /** Provider transmissions of outbound messages, keyed by message id (see transmission.ts). */
   transmissions: Record<Iri, TransmissionRecord>;
+  contextItems: Record<Iri, ContextItem[]>;
+  knownIdentifiers: Record<Iri, string[]>;
+  /** Current and former local Agent-Description addresses, excluded from knownIdentifiers. */
+  descriptionAddresses?: string[];
+  generatedConversations: Record<Iri, true>;
+  /** Single-use approvals remain remembered after their permitted release. */
+  usedApprovals: Record<Iri, true>;
+  notificationDuties: Record<
+    string,
+    {
+      id: string;
+      rule: string;
+      use: string;
+      recipient: string;
+      due: string;
+      status: "pending" | "discharged" | "failed";
+      at?: string;
+      message?: string;
+    }
+  >;
+  trustPins: {
+    kid: string;
+    party: string;
+    purpose: string;
+    expiresAt: string;
+    verifiedKey?: PinnedKey;
+  }[];
+  trustHolds: Record<
+    string,
+    {
+      digest: string;
+      message: import("../core/types.js").AnyMessage;
+      wire: WireMessage;
+      binding: string;
+      kid: string;
+      party: string;
+      purpose: string;
+      expiresAt: string;
+      verifiedKey?: PinnedKey;
+    }
+  >;
+  trustRefusals: Record<string, true>;
+  statementRefusals: Record<string, string>;
+  /** Gate records only, excluded from facts, domain memory and core context. */
+  relianceHolds: Record<string, import("../gates/common.js").RelianceHold>;
+  relianceBindings: Record<string, string>;
+  paymentOrders: Record<
+    string,
+    { data: import("../model/payment.js").PaymentData; provider: string; intentDigest: string }
+  >;
+  paymentOrderKeys: Record<string, string>;
+  paymentReceipts: Record<string, { document: unknown; order: string }>;
+  paymentTotals: Record<string, number>;
+  paymentReleases: Record<string, true>;
+  paymentReservations: Record<string, { digest: string; period: string; amountMinor: number }>;
+  organisationApprovals: Record<string, import("../gates/approvals.js").OrganisationApproval[]>;
 }
 
 /** Explicit conversation/task ownership. Legacy JSON without this envelope has no owner. */
@@ -177,6 +372,13 @@ export function domainValue(record: Json | undefined): Json | undefined {
 export function emptyState(): RuntimeState {
   return {
     version: 1,
+    duties: { transfers: [], incoming: [], work: {} },
+    pendingPodGrants: {},
+    precedenceHolds: {},
+    recordMessages: {},
+    authoredProofs: {},
+    auditApprovalProofs: {},
+    emailChallenges: {},
     conversations: {},
     seen: {},
     outbox: {},
@@ -188,6 +390,24 @@ export function emptyState(): RuntimeState {
     revokedMandates: [],
     tasks: {},
     transmissions: {},
+    contextItems: {},
+    knownIdentifiers: {},
+    generatedConversations: {},
+    usedApprovals: {},
+    notificationDuties: {},
+    organisationApprovals: {},
+    paymentOrders: {},
+    paymentOrderKeys: {},
+    paymentReceipts: {},
+    paymentTotals: {},
+    statementRefusals: {},
+    relianceHolds: {},
+    relianceBindings: {},
+    trustPins: [],
+    trustHolds: {},
+    trustRefusals: {},
+    paymentReleases: {},
+    paymentReservations: {},
   };
 }
 
@@ -195,7 +415,16 @@ export function emptyState(): RuntimeState {
 export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
-  return { ...emptyState(), ...s } as RuntimeState;
+  const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.strongestConfigurations) {
+    state.strongestConfigurations = Object.fromEntries(
+      Object.entries(state.strongestConfigurations).map(([party, entry]) => [
+        party,
+        typeof entry === "string" ? { configuration: entry } : entry,
+      ]),
+    );
+  }
+  return state;
 }
 
 export interface StateStore {
@@ -204,13 +433,60 @@ export interface StateStore {
   close(): void;
 }
 
-export class MemoryStateStore implements StateStore {
-  private snapshot = JSON.stringify(emptyState());
-  load(): RuntimeState {
-    return normaliseState(JSON.parse(this.snapshot));
+function assertSameSnapshot(expected: RuntimeState, actual: RuntimeState): void {
+  if (!isDeepStrictEqual(actual, expected)) throw new Error("state changed during RDF round trip");
+  for (const section of Object.keys(expected) as (keyof RuntimeState)[]) {
+    const value = expected[section];
+    if (
+      value &&
+      typeof value === "object" &&
+      !isDeepStrictEqual(Object.keys(value), Object.keys(actual[section]!))
+    )
+      throw new Error(`state section key order changed in ${section}`);
   }
+}
+
+export class MemoryStateStore implements StateStore {
+  private text = JSON.stringify(emptyState());
+  private saves = 0;
+
+  static from(state: unknown): MemoryStateStore {
+    const store = new MemoryStateStore();
+    const saved = typeof state === "string" ? decodeSnapshotEntry(state) : state;
+    store.text = JSON.stringify(normaliseState(saved));
+    return store;
+  }
+
+  constructor() {
+    if (process.env.AWP_STORE_RDF === "1") {
+      const memo = new SnapshotMemo();
+      const save = this.save;
+      this.save = (state) => {
+        save.call(this, state);
+        const expected = this.load();
+        const actual = memo.decode(memo.write(expected));
+        assertSameSnapshot(expected, actual);
+      };
+    }
+  }
+
+  load(): RuntimeState {
+    return normaliseState(JSON.parse(this.text));
+  }
+
+  /** Current JSON snapshot for a host-managed checkpoint. */
+  snapshot(): string {
+    return this.text;
+  }
+
+  /** Number of saves made by this store instance since construction or load. */
+  get revision(): number {
+    return this.saves;
+  }
+
   save(state: RuntimeState): void {
-    this.snapshot = JSON.stringify(state);
+    this.text = JSON.stringify(state);
+    this.saves++;
   }
   close(): void {}
 }
@@ -281,19 +557,39 @@ export function fsyncDir(dir: string): void {
   }
 }
 
-function writeFileDurable(path: string, content: string, flags: string): void {
+export function writeFileDurable(path: string, content: string, flags: string): void {
   const fd = openSync(path, flags, 0o600);
   try {
-    writeSync(fd, content);
+    writeFileSync(fd, content, "utf8");
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
 }
 
+/** Read one atomic snapshot without acquiring a writer lease. */
+export function readRuntimeStateFile(path: string): RuntimeState {
+  return loadRuntimeStateFile(path, readStateSnapshot);
+}
+
+function loadRuntimeStateFile(path: string, readRdf: (text: string) => RuntimeState): RuntimeState {
+  let text: string;
+  try {
+    text = readLocalStoreFile(path, "application/n-quads");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
+    throw error;
+  }
+  return text.trimStart().startsWith("{")
+    ? normaliseState(decodeSnapshotEntry(text))
+    : readRdf(text);
+}
+
 export class FileStateStore implements StateStore {
   readonly lockPath: string;
   private readonly recoveryPath: string;
+  private memo?: SnapshotMemo;
+  private reader?: SnapshotReader;
   private token: string | undefined;
 
   constructor(private readonly path: string) {
@@ -388,19 +684,36 @@ export class FileStateStore implements StateStore {
   }
 
   load(): RuntimeState {
-    if (!existsSync(this.path)) return emptyState();
-    return normaliseState(JSON.parse(readFileSync(this.path, "utf8")));
+    this.reader ??= new SnapshotReader();
+    const reader = this.reader;
+    return loadRuntimeStateFile(this.path, (text) => reader.read(text, !this.memo));
   }
 
   save(state: RuntimeState): void {
     if (!this.token) throw new Error("state store is closed");
     const tmp = `${this.path}.tmp-${this.token}`;
-    writeFileDurable(tmp, JSON.stringify(state), "w");
-    renameSync(tmp, this.path);
-    fsyncDir(dirname(this.path));
+    let bytes: string;
+    try {
+      this.memo ??= this.reader?.takeWriteMemo() ?? new SnapshotMemo();
+      bytes = this.memo.write(state);
+      const expected = normaliseState(decodeSnapshotEntry(JSON.stringify(state)));
+      assertSameSnapshot(expected, this.memo.decode(bytes));
+    } catch (cause) {
+      this.memo = undefined;
+      const detail = cause instanceof Error ? `: ${cause.message}` : "";
+      throw new Error(`cannot save state snapshot${detail}`, { cause });
+    }
+    try {
+      writeFileDurable(tmp, bytes, "w");
+      renameSync(tmp, this.path);
+      fsyncDir(dirname(this.path));
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   }
 
   close(): void {
+    this.reader = undefined;
     if (!this.token) return;
     const holder = readLock(this.lockPath);
     if (holder !== "missing" && holder?.token === this.token) {

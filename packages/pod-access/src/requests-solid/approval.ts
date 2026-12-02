@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // Port of access-manager approval.ts invariants:
 // resolve ONCE → Pending/Approving CAS with deterministic grantId + snapshot →
@@ -8,6 +10,7 @@ import { policyToRdf } from "@jeswr/solid-odrl";
 import { termsEqual } from "@jeswr/suite-vocab";
 import type { DatasetCore } from "@rdfjs/types";
 import { Store } from "n3";
+import { isGrantableTarget } from "../roles/targets.js";
 import {
   accessModel,
   applyGrant,
@@ -18,7 +21,9 @@ import {
   roleFor,
   UnsupportedAccessModelError,
 } from "./acl.js";
+import { ApprovalRevokedError, DecisionPreviewConflictError } from "./errors.js";
 import {
+  agentUrl,
   httpUrl,
   MAX_MEMBERS,
   publicHttpsUrl,
@@ -42,7 +47,7 @@ export interface RequestDecision {
    * to: Editor (Read, Write, Append) when Write was asked for, else Viewer.
    */
   role?: "viewer" | "editor";
-  /** Receipt metadata only. WAC cannot enforce expiry or revoke automatically. */
+  /** Receipt metadata only. WAC/ACP roles cannot enforce expiry or revoke automatically. */
   expiresAt?: Date;
   /** Must be a nonempty subset of the request's dataTypes. */
   dataTypes?: string[];
@@ -65,6 +70,31 @@ export interface DecideOptions {
   publicFetch?: typeof fetch;
   now?: () => Date;
   signal?: AbortSignal;
+  /** Refuse changed consent scope before any writes. May be JSON round-tripped. */
+  expected?: DecisionPreview;
+}
+
+export interface DecisionTarget {
+  url: string;
+  role: "viewer" | "editor";
+  modes: RequestMode[];
+  /** Source classes; absent only for legacy pinned records that did not record provenance. */
+  dataTypes?: string[];
+}
+
+/** A read-only, JSON-serialisable description of the decision's resolved consent scope. */
+export interface DecisionPreview {
+  requestId: string;
+  webId: string;
+  storage: string;
+  requester: string;
+  approve: boolean;
+  model: "wac" | "acp";
+  dataTypes: string[];
+  targets: DecisionTarget[];
+  /** Receipt metadata, in ISO format; never enforced by access rules. */
+  expiresAt?: string;
+  purpose?: string;
 }
 
 export interface DecisionResult {
@@ -72,8 +102,38 @@ export interface DecisionResult {
   grantUrl?: string;
   receiptUrl: string;
   notified: boolean;
-  /** Always false: expiresAt is receipt metadata; WAC does not enforce it. */
+  /** Recorded approval values actually applied, including on a completed-decision replay. */
+  choices?: {
+    dataTypes: string[];
+    /** Strongest applied role. Use targetRoles for the exact role on each target. */
+    role: "viewer" | "editor";
+    targetRoles: Record<string, "viewer" | "editor">;
+    /** Granted classes per target URL, when the pinned record includes their provenance. */
+    targetDataTypes?: Record<string, string[]>;
+    expiresAt?: Date;
+  };
+  /** Always false: expiresAt is receipt metadata; WAC/ACP roles do not enforce it. */
   expiryEnforced: false;
+}
+
+/**
+ * The owner's choices a pinned approval recorded, as `listRequests()` attaches them to a pending or
+ * Approving request. `dataTypes`, `role` and `expiresAt` are a {@link RequestDecision}'s: passing
+ * them back to decide() resumes that approval.
+ */
+export interface RecordedChoices {
+  /** The chosen data types, sorted and deduplicated (the request's own when none were chosen). */
+  dataTypes: string[];
+  /**
+   * The chosen data types that were actually granted a mode, sorted: a type with no mode of its
+   * own, or one that asked only to change data under a Viewer approval, is left out. Name these
+   * when saying what was shared.
+   */
+  grantedTypes: string[];
+  /** The role the owner chose; absent when they chose none (or a legacy record did not say). */
+  role?: "viewer" | "editor";
+  /** The recorded end date (receipt metadata only); absent for access until revoked. */
+  expiresAt?: Date;
 }
 
 /** A readable request, as decide() projects it. */
@@ -87,13 +147,17 @@ interface Snapshot {
   modes: RequestMode[];
   /** Modes per target, derived only from the approved data types' own rules. */
   targetModes: Record<string, RequestMode[]>;
+  /** Missing only on legacy records, whose target provenance was not persisted. */
+  targetDataTypes?: Record<string, string[]>;
   dataTypes: string[];
   schemaVersion: "1";
+  /** Missing on older WAC records. A resumed approval cannot change models. */
+  model?: "wac" | "acp";
   purpose?: string;
   expiresAt?: string;
   decidedAt: string;
   /** The owner's own choices, so a resumed approval can refuse different ones. */
-  chosen: { dataTypes: string[]; viewer: boolean };
+  chosen: { dataTypes: string[]; viewer: boolean; role?: "viewer" | "editor" | null };
 }
 
 /** sha256(requestId, sorted target set, ownerWebID, schemaVersion), as in access-manager. */
@@ -260,14 +324,22 @@ async function settleRecord(
   throw new Error("The decision record kept changing");
 }
 
-/** A resumed approval keeps its pinned choices: refuse explicit choices that differ. */
+/** New pins preserve omission; legacy pins accept omission or their inferred applied role. */
 function assertSameChoices(snapshot: Snapshot, decision: RequestDecision): void {
   const pinned = snapshot.chosen;
+  if (pinned.role === undefined && decision.role !== undefined) {
+    const role = roleFor(snapshot.modes);
+    if (decision.role !== role)
+      throw new Error(
+        `An earlier approval of this request is still finishing with role "${role}"; omit role or repeat "${role}" to resume it`,
+      );
+  }
   if (
     (decision.dataTypes !== undefined &&
       [...new Set(decision.dataTypes)].sort().join("\n") !== pinned.dataTypes.join("\n")) ||
-    (decision.role !== undefined && (decision.role === "viewer") !== pinned.viewer) ||
-    (decision.expiresAt !== undefined && decision.expiresAt.toISOString() !== snapshot.expiresAt)
+    (pinned.role !== undefined && (decision.role === "viewer") !== pinned.viewer) ||
+    (pinned.role !== undefined && decision.role !== (pinned.role ?? undefined)) ||
+    decision.expiresAt?.toISOString() !== snapshot.expiresAt
   )
     throw new Error(
       "An earlier approval of this request is still finishing with different choices; finish it first",
@@ -339,17 +411,53 @@ function withinRequest(snapshot: Snapshot, entry: RequestEntry): boolean {
   );
 }
 
+/** Sorted, unique strings: the only form decide() records a list of data types in. */
+function isSortedSet(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item, index) =>
+        typeof item === "string" && (index === 0 || (value[index - 1] as string) < item),
+    )
+  );
+}
+
+/** A recorded timestamp exactly as `Date.prototype.toISOString` writes it. */
+function isIsoInstant(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+/** What a validated snapshot recorded, as the owner chose it. */
+function recordedChoices(snapshot: Snapshot): RecordedChoices {
+  const role = snapshot.chosen.role;
+  return {
+    dataTypes: [...snapshot.chosen.dataTypes],
+    grantedTypes: [...snapshot.dataTypes],
+    ...(role != null && { role }),
+    ...(snapshot.expiresAt !== undefined && { expiresAt: new Date(snapshot.expiresAt) }),
+  };
+}
+
 async function validateSnapshot(
   snapshot: Snapshot,
   entry: RequestEntry,
   slotUrl: string,
-  options: DecideOptions,
+  options: Pick<DecideOptions, "webId" | "storage">,
 ): Promise<void> {
   if (
     !withinRequest(snapshot, entry) ||
     snapshot.schemaVersion !== "1" ||
-    !Array.isArray(snapshot.chosen?.dataTypes) ||
+    (snapshot.expiresAt !== undefined && !isIsoInstant(snapshot.expiresAt)) ||
+    // The owner's choices are a sorted set of requested types, holding every granted type.
+    !isSortedSet(snapshot.chosen?.dataTypes) ||
+    !snapshot.chosen.dataTypes.every((type) => entry.dataTypes.includes(type)) ||
+    !isSortedSet(snapshot.dataTypes) ||
+    !snapshot.dataTypes.every((type) => snapshot.chosen.dataTypes.includes(type)) ||
     typeof snapshot.chosen.viewer !== "boolean" ||
+    (snapshot.chosen.role != null && !["viewer", "editor"].includes(snapshot.chosen.role)) ||
+    (snapshot.model !== undefined && snapshot.model !== "wac" && snapshot.model !== "acp") ||
     snapshot.targets.length === 0 ||
     snapshot.targets.length > MAX_MEMBERS ||
     snapshot.modes.length === 0 ||
@@ -357,6 +465,18 @@ async function validateSnapshot(
     typeof snapshot.targetModes !== "object" ||
     snapshot.targetModes === null ||
     Object.keys(snapshot.targetModes).length !== snapshot.targets.length ||
+    (snapshot.targetDataTypes !== undefined &&
+      (snapshot.targetDataTypes === null ||
+        typeof snapshot.targetDataTypes !== "object" ||
+        Object.keys(snapshot.targetDataTypes).length !== snapshot.targets.length ||
+        !snapshot.targets.every((target) => {
+          const types = (snapshot.targetDataTypes as Record<string, string[]>)[target];
+          return (
+            Array.isArray(types) &&
+            types.length > 0 &&
+            types.every((type) => snapshot.dataTypes.includes(type))
+          );
+        }))) ||
     !snapshot.targets.every((target) => {
       const modes = Object.hasOwn(snapshot.targetModes, target)
         ? snapshot.targetModes[target]
@@ -372,53 +492,132 @@ async function validateSnapshot(
   ) {
     throw new Error("Invalid persisted approval snapshot");
   }
-  httpUrl(snapshot.agent);
+  agentUrl(snapshot.agent);
   for (const target of snapshot.targets) assertGrantable(target, options.storage);
 }
 
 /**
- * Targets an approval may never grant: anything outside storage, access-control and metadata
- * documents (`.acl`, `.acr`, `.meta`), queries, fragments, empty path segments, percent-encodings
- * a server may decode into another name (unreserved characters, `%`, `/`, `\`, control characters), the storage root (with or
- * without its trailing slash), and the owner's settings (type indexes, preferences, records),
- * compared case-insensitively, and path segments ending in a dot or space or containing `::`
- * (Windows aliases). Ordinary encoded names (spaces, non-ASCII) stay grantable. The
- * target is compared by its decoded path, never as a raw string.
+ * Targets an approval may never grant: see `isGrantableTarget` (outside storage, the storage
+ * root, the owner's settings, access-control and metadata documents and ambiguous encodings).
  */
 function assertGrantable(target: string, storage: string): void {
-  // scoped() already refused any other origin, so the path is where the target points.
-  const { pathname } = new URL(scoped(storage, target));
-  const root = new URL(storage).pathname;
-  const ambiguous = [...pathname.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
-    const code = Number.parseInt(hex as string, 16);
-    return code < 0x20 || code === 0x7f || /[A-Za-z0-9\-._~%/\\]/.test(String.fromCharCode(code));
-  });
-  if (target.includes("?") || target.includes("#") || pathname.includes("//") || ambiguous)
-    throw new Error(`${target} can't be shared through an access request`);
-  const path = decoded(pathname);
-  const base = decoded(root) as string;
-  if (
-    path === undefined ||
-    /\.(acl|acr|meta)$/.test(path) ||
-    // Windows backends drop a trailing dot or space and expose `name::$DATA` streams.
-    /[. ](?:\/|$)|::/.test(path) ||
-    path === base ||
-    path === base.slice(0, -1) ||
-    path === `${base}settings` ||
-    path.startsWith(`${base}settings/`)
-  )
+  // scoped() refuses any other origin with its own error first.
+  scoped(storage, target);
+  if (!isGrantableTarget(target, storage))
     throw new Error(`${target} can't be shared through an access request`);
 }
 
-/** The lower-cased decoded path, or undefined when its encoding is not valid UTF-8. */
-function decoded(path: string): string | undefined {
-  try {
-    // Upper then lower case folds letters such as the long s into ASCII, as case-insensitive
-    // filesystems do.
-    return decodeURIComponent(path).toUpperCase().toLowerCase();
-  } catch {
-    return undefined;
+/** Exactly the grant checks shared by previews, initial decisions and recovery. */
+async function preflight(
+  snapshot: Pick<Snapshot, "targets" | "targetModes" | "agent">,
+  options: DecideOptions,
+  fetchFn: typeof fetch,
+  model: "wac" | "acp",
+): Promise<void> {
+  // Never grant an agent class, whichever path built the snapshot.
+  agentUrl(snapshot.agent);
+  // Revalidate every target before records or access writes, including on recovery.
+  for (const target of snapshot.targets) {
+    const actual = await accessModel({ fetch: fetchFn, storage: options.storage, target });
+    if (actual !== model)
+      throw new UnsupportedAccessModelError(actual === "acp" ? "acp" : "unknown");
+    await checkGrant(
+      target,
+      options.storage,
+      options.webId,
+      snapshot.agent,
+      snapshot.targetModes[target] as RequestMode[],
+      fetchFn,
+      model,
+    );
   }
+}
+
+/** Canonical consent scope; record IDs, clocks and HTTP validators are deliberately excluded. */
+function previewFor(
+  request: RequestEntry,
+  decision: RequestDecision,
+  options: DecideOptions,
+  model: "wac" | "acp",
+  snapshot?: Snapshot,
+): DecisionPreview {
+  const purpose = snapshot ? snapshot.purpose : request.purpose;
+  return {
+    requestId: request.id,
+    webId: options.webId,
+    storage: options.storage,
+    requester: request.requester,
+    approve: decision.approve,
+    model,
+    dataTypes: snapshot ? [...snapshot.dataTypes].sort() : [],
+    targets: snapshot
+      ? snapshot.targets.map((url) => ({
+          url,
+          role: roleFor(snapshot.targetModes[url] as RequestMode[]),
+          modes: [...(snapshot.targetModes[url] as RequestMode[])],
+          ...(snapshot.targetDataTypes && {
+            dataTypes: [...(snapshot.targetDataTypes[url] as string[])],
+          }),
+        }))
+      : [],
+    ...(snapshot?.expiresAt !== undefined && { expiresAt: snapshot.expiresAt }),
+    ...(purpose !== undefined && { purpose }),
+  };
+}
+
+function assertExpected(actual: DecisionPreview, expected: DecisionPreview | undefined): void {
+  const canonical = (preview: DecisionPreview) =>
+    JSON.stringify({
+      requestId: preview.requestId,
+      webId: preview.webId,
+      storage: preview.storage,
+      requester: preview.requester,
+      approve: preview.approve,
+      model: preview.model,
+      dataTypes: [...preview.dataTypes].sort(),
+      targets: preview.targets
+        .map((target) => ({
+          url: target.url,
+          role: target.role,
+          modes: [...target.modes].sort(),
+          dataTypes: target.dataTypes && [...target.dataTypes].sort(),
+        }))
+        .sort((a, b) => a.url.localeCompare(b.url)),
+      expiresAt: preview.expiresAt,
+      purpose: preview.purpose,
+    });
+  if (expected !== undefined && canonical(actual) !== canonical(expected))
+    throw new DecisionPreviewConflictError();
+}
+
+/**
+ * The owner's own records say this approval was withdrawn (History marks the grant and the receipt
+ * when it removes access). Finishing it would apply the pinned snapshot again, so refuse.
+ */
+async function isRevoked(
+  locations: { grantUrl: string; receiptUrl: string },
+  fetchFn: typeof fetch,
+  receiptToo: boolean,
+): Promise<boolean> {
+  const grant = await read(locations.grantUrl, fetchFn);
+  if (grant && values(grant.dataset, locations.grantUrl, ACCM.revokedAt).length) return true;
+  if (!receiptToo) return false;
+  const receipt = await read(locations.receiptUrl, fetchFn);
+  return Boolean(
+    receipt &&
+      (values(receipt.dataset, locations.receiptUrl, ACCM.revokedAt).length ||
+        values(receipt.dataset, locations.receiptUrl, DPV.hasConsentStatus).includes(
+          DPV.ConsentWithdrawn,
+        )),
+  );
+}
+
+async function assertNotRevoked(
+  locations: { grantUrl: string; receiptUrl: string },
+  fetchFn: typeof fetch,
+  receiptToo: boolean,
+): Promise<void> {
+  if (await isRevoked(locations, fetchFn, receiptToo)) throw new ApprovalRevokedError();
 }
 
 async function complete(
@@ -429,6 +628,8 @@ async function complete(
 ): Promise<{ grantUrl: string; receiptUrl: string }> {
   const id = request.entry.id;
   const locations = urls(options.storage, snapshot.grantId);
+  const model = snapshot.model ?? "wac";
+  await preflight(snapshot, options, fetchFn, model);
   const grant = new Store(
     policyToRdf({
       id: locations.grantUrl,
@@ -466,9 +667,10 @@ async function complete(
     null,
     true,
   );
+  await assertNotRevoked(locations, fetchFn, true);
   for (const target of snapshot.targets) {
-    const model = await accessModel({ fetch: fetchFn, storage: options.storage, target });
-    if (model !== "wac") throw new UnsupportedAccessModelError(model);
+    // Re-checked per target: a revoke can land while an earlier target is being written.
+    await assertNotRevoked(locations, fetchFn, false);
     try {
       await applyGrant(
         target,
@@ -477,6 +679,7 @@ async function complete(
         snapshot.agent,
         snapshot.targetModes[target] as RequestMode[],
         fetchFn,
+        model,
       );
     } catch (error) {
       // A competing resumer may have finished while this one lost a write race. A failed re-read
@@ -538,7 +741,9 @@ async function notify(
 
 /**
  * Decide an explicitly user-confirmed request; entry.id is re-read, never trusted as state.
- * Approving retries use the persisted snapshot and refuse explicit choices that differ from it.
+ * Supports WAC and the roles layer's CSS ACP subset; unknown/mixed models and unsupported
+ * ACP dialects fail closed. Storage, records and targets must agree on the model.
+ * Approving retries use the persisted snapshot; omitted role/expiry are compared as values.
  * Inbox children must be owner-write-only (public Append to the inbox is fine): a hash
  * is an idempotency key, not an authenticity proof for requester-writable snapshots.
  */
@@ -547,6 +752,30 @@ export async function decide(
   decision: RequestDecision,
   options: DecideOptions,
 ): Promise<DecisionResult> {
+  return (await runDecision(entry, decision, options, false)) as DecisionResult;
+}
+
+/** Resolve and check exactly what decide() would do, without sealing records or writing. */
+export async function previewDecision(
+  entry: Pick<AccessRequestEntry, "id">,
+  decision: RequestDecision,
+  options: Omit<DecideOptions, "expected">,
+): Promise<DecisionPreview> {
+  return (await runDecision(entry, decision, options, true)) as DecisionPreview;
+}
+
+async function runDecision(
+  entry: Pick<AccessRequestEntry, "id">,
+  decision: RequestDecision,
+  options: DecideOptions,
+  previewOnly: boolean,
+): Promise<DecisionResult | DecisionPreview> {
+  // Keep caller mutations during discovery from changing the consent being checked.
+  decision = structuredClone(decision);
+  options = {
+    ...options,
+    ...(options.expected && { expected: structuredClone(options.expected) }),
+  };
   httpUrl(options.webId);
   const storage = scoped(
     options.storage,
@@ -556,18 +785,19 @@ export async function decide(
   const id = scoped(storage, entry.id);
   const fetchFn = transport(options.fetch, options.signal);
   const model = await accessModel({ fetch: fetchFn, storage });
-  if (model !== "wac") throw new UnsupportedAccessModelError(model);
+  if (model === "unknown") throw new UnsupportedAccessModelError(model);
   const request = await current(id, fetchFn);
   const parsed = request.entry;
   const now = (options.now ?? (() => new Date()))().toISOString();
   const records = recordsFolder(storage);
   const owner = options.webId;
-  const peeked = await recordsKey(records, storage, owner, fetchFn);
+  const peeked = await recordsKey(records, storage, owner, fetchFn, model, true);
   const found = await findSlot(storage, peeked, parsed, owner, fetchFn);
   const recorded = found?.record;
+  if (recorded?.outcome === "approving") requireStrongEtag(recorded.etag);
   // Records live only in a folder only the owner can read; resolve the slot under its key.
   const sealed = async (): Promise<Slot> => {
-    const key = await ensureOwnerOnlyContainer(records, storage, owner, fetchFn);
+    const key = await ensureOwnerOnlyContainer(records, storage, owner, fetchFn, model);
     return key === peeked && found
       ? found
       : ((await findSlot(storage, key, parsed, owner, fetchFn)) as Slot);
@@ -576,8 +806,30 @@ export async function decide(
   // A claimed approval with no owner record was written by the requester: it can still be denied.
   const claimed = resuming && recorded === undefined;
   if (!decision.approve) {
-    if (resuming && !claimed) throw new Error("Cannot deny an approval");
-    if (parsed.status !== "denied") requireStrongEtag(request.etag);
+    // A half-applied approval the owner has since revoked can never be finished (see
+    // assertNotRevoked), so it may be denied to clear it from Requests. Any other approval that
+    // is being applied or is finished cannot be denied.
+    if (
+      resuming &&
+      !claimed &&
+      !(
+        parsed.status === "approving" &&
+        (recorded as DecisionRecord).outcome === "approving" &&
+        (await isRevoked(
+          urls(storage, ((recorded as DecisionRecord).snapshot as Snapshot).grantId),
+          fetchFn,
+          true,
+        ))
+      )
+    )
+      throw new Error("Cannot deny an approval");
+    if (parsed.status !== "denied") {
+      requireStrongEtag(request.etag);
+      await turtle(request.dataset);
+    }
+    const preview = previewFor(parsed, decision, options, model);
+    assertExpected(preview, options.expected);
+    if (previewOnly) return preview;
     const slot = await sealed();
     const decidedAt = parsed.status === "denied" ? (parsed.decidedAt ?? now) : now;
     if (parsed.status !== "denied") {
@@ -604,17 +856,28 @@ export async function decide(
   }
   if (parsed.status === "denied") throw new Error("Cannot approve a denial");
   if (claimed) throw new Error("This request claims an approval that was never recorded");
-  if (parsed.status !== "approved") requireStrongEtag(request.etag);
+  if (parsed.status !== "approved") {
+    requireStrongEtag(request.etag);
+    await turtle(request.dataset);
+  }
   let snapshot: Snapshot;
   let slot: Slot;
   if (recorded !== undefined) {
     // Resume only from the owner's record, never from the requester-authored notification. A
     // pending request here crashed after pinning but before the Approving CAS.
     snapshot = recorded.snapshot as Snapshot;
-    slot = await sealed();
-    await validateSnapshot(snapshot, parsed, slot.url, options);
+    if ((snapshot.model ?? "wac") !== model) throw new UnsupportedAccessModelError("unknown");
+    await validateSnapshot(snapshot, parsed, (found as Slot).url, options);
     // Only a finished approval ignores choices: it is reported as it was recorded.
     if (parsed.status !== "approved") assertSameChoices(snapshot, decision);
+    if (parsed.status !== "approved") await preflight(snapshot, options, fetchFn, model);
+    const preview = previewFor(parsed, decision, options, model, snapshot);
+    assertExpected(preview, options.expected);
+    if (previewOnly) return preview;
+    slot = await sealed();
+    // Sealing can observe a different key after the read-only check. Never attach an old
+    // snapshot to the new generation's record address.
+    await validateSnapshot(snapshot, parsed, slot.url, options);
     if (parsed.status === "pending") await moveToApproving(request, id, snapshot, fetchFn);
   } else {
     const dataTypes = [...new Set(decision.dataTypes ?? parsed.dataTypes)].sort();
@@ -629,6 +892,7 @@ export async function decide(
     const viewer = decision.role === "viewer";
     const publicFetch = options.publicFetch && publicTransport(options.publicFetch, options.signal);
     const perTarget = new Map<string, Set<RequestMode>>();
+    const targetDataTypes: Record<string, string[]> = {};
     const granted: string[] = [];
     for (const type of dataTypes) {
       const typeModes = (parsed.modesByType[type] ?? []).filter(
@@ -641,6 +905,8 @@ export async function decide(
         const modes = perTarget.get(target) ?? new Set<RequestMode>();
         for (const mode of typeModes) modes.add(mode);
         perTarget.set(target, modes);
+        targetDataTypes[target] ??= [];
+        targetDataTypes[target].push(type);
       }
     }
     if (perTarget.size === 0) throw new Error("Decision grants no requested modes");
@@ -655,33 +921,27 @@ export async function decide(
       ]),
     ) as Record<string, RequestMode[]>;
     const modes = [...new Set(Object.values(targetModes).flat())].sort();
-    for (const target of targets) {
-      const targetModel = await accessModel({ fetch: fetchFn, storage, target });
-      if (targetModel !== "wac") throw new UnsupportedAccessModelError(targetModel);
-      // Refuse now, before anything is recorded, what the sharing layer would refuse later.
-      await checkGrant(
-        target,
-        storage,
-        owner,
-        parsed.requester,
-        targetModes[target] as RequestMode[],
-        fetchFn,
-      );
-    }
-    slot = await sealed();
     snapshot = {
-      grantId: await deriveGrantId(slot.url, targets, owner),
+      grantId: "", // Derived only once the records folder has been sealed.
       targets,
       agent: parsed.requester,
       modes,
       targetModes,
+      targetDataTypes,
       dataTypes: granted,
       schemaVersion: "1",
+      model,
       decidedAt: now,
-      chosen: { dataTypes, viewer },
+      chosen: { dataTypes, viewer, role: decision.role ?? null },
       ...(parsed.purpose !== undefined && { purpose: parsed.purpose }),
       ...(decision.expiresAt !== undefined && { expiresAt: decision.expiresAt.toISOString() }),
     };
+    await preflight(snapshot, options, fetchFn, model);
+    const preview = previewFor(parsed, decision, options, model, snapshot);
+    assertExpected(preview, options.expected);
+    if (previewOnly) return preview;
+    slot = await sealed();
+    snapshot.grantId = await deriveGrantId(slot.url, targets, owner);
     // Check the decision before pinning it, so a pin can always be resumed.
     await validateSnapshot(snapshot, parsed, slot.url, options);
     // Pin the decision in the owner's records first. If a concurrent call pinned this slot first,
@@ -702,6 +962,7 @@ export async function decide(
       slot = { url: slot.url, record: winner };
       assertSameChoices(snapshot, decision);
       await validateSnapshot(snapshot, parsed, slot.url, options);
+      assertExpected(previewFor(parsed, decision, options, model, snapshot), options.expected);
     }
     await moveToApproving(request, id, snapshot, fetchFn);
   }
@@ -713,8 +974,85 @@ export async function decide(
   await settleRecord(slot, id, "approved", snapshot, fetchFn);
   return {
     status: "approved",
+    choices: {
+      dataTypes: [...snapshot.dataTypes],
+      role: roleFor(snapshot.modes),
+      targetRoles: Object.fromEntries(
+        snapshot.targets.map((target) => [
+          target,
+          roleFor(snapshot.targetModes[target] as RequestMode[]),
+        ]),
+      ),
+      ...(snapshot.targetDataTypes && {
+        targetDataTypes: Object.fromEntries(
+          Object.entries(snapshot.targetDataTypes).map(([target, types]) => [target, [...types]]),
+        ),
+      }),
+      ...(snapshot.expiresAt !== undefined && { expiresAt: new Date(snapshot.expiresAt) }),
+    },
     ...locations,
     notified: await notify(id, snapshot.agent, true, options),
     expiryEnforced: false,
   };
+}
+
+/** How many decision-record lookups a listing runs at once. */
+const RECORD_LOOKUPS = 4;
+
+/**
+ * Attach to each pending or Approving request the choices of the approval the owner's records
+ * hold for it, if any. Read-only (the records folder is never sealed or written): a folder that is
+ * not sealed yet holds no trusted record, so nothing is attached. A record that can't be read or
+ * doesn't validate, or a records folder that can't be checked, leaves the entry without choices;
+ * cancellation propagates. decide() validates the record again before using it.
+ */
+export async function withRecordedChoices(
+  entries: AccessRequestEntry[],
+  options: Pick<DecideOptions, "fetch" | "webId" | "storage" | "signal">,
+): Promise<AccessRequestEntry[]> {
+  const open = (entry: AccessRequestEntry): entry is RequestEntry =>
+    entry.status === "pending" || entry.status === "approving";
+  if (!entries.some(open)) return entries;
+  const fetchFn = transport(options.fetch, options.signal);
+  const owner = options.webId;
+  const storage = scoped(
+    options.storage,
+    options.storage.endsWith("/") ? options.storage : `${options.storage}/`,
+  );
+  let key: string | undefined;
+  try {
+    key = await recordsKey(recordsFolder(storage), storage, owner, fetchFn, undefined, true);
+  } catch {
+    options.signal?.throwIfAborted();
+    return entries;
+  }
+  if (key === undefined) return entries;
+  const records = key;
+  const lookup = async (entry: RequestEntry): Promise<RecordedChoices | undefined> => {
+    try {
+      // An open request matches only an approval still in progress, never a finished record.
+      const slot = (await findSlot(storage, records, entry, owner, fetchFn)) as Slot;
+      const snapshot = slot.record?.snapshot;
+      if (snapshot === undefined) return undefined;
+      await validateSnapshot(snapshot, entry, slot.url, { webId: owner, storage });
+      return recordedChoices(snapshot);
+    } catch {
+      options.signal?.throwIfAborted();
+      return undefined;
+    }
+  };
+  // A few lookups at a time, each entry keeping its place.
+  const out = [...entries];
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < entries.length) {
+      const index = next++;
+      const entry = entries[index] as AccessRequestEntry;
+      if (!open(entry)) continue;
+      const recorded = await lookup(entry);
+      if (recorded !== undefined) out[index] = { ...entry, recorded };
+    }
+  };
+  await Promise.all(Array.from({ length: RECORD_LOOKUPS }, worker));
+  return out;
 }

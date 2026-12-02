@@ -41,10 +41,16 @@ export function proofOf(request, token) {
   return { ...claims, jwk };
 }
 
-export function mockCss() {
+/** `chatAcl: false` withholds chat ACL discovery (no `rel="acl"` Link) to exercise refusal. */
+/**
+ * `personalClient` (an IRI) additionally serves an owner policy permitting that client to
+ * read pd:Contact for ServiceProvision, and an owner profile, to exercise personal tools.
+ */
+export function mockCss({ chatAcl = true, personalClient } = {}) {
   const stats = { tokens: 0, discoveries: 0, reads: 0, writes: 0 };
   const proofs = [];
   const chats = new Map();
+  const written = new Map();
   const fetch = async (input, init) => {
     const request = new Request(input, init);
     assert.equal(request.redirect, "manual");
@@ -83,7 +89,7 @@ export function mockCss() {
       if (request.method === "HEAD")
         return new Response(null, {
           status: resource === undefined ? 404 : 200,
-          headers: { link: `<${request.url}.acl>; rel="acl"` },
+          headers: chatAcl ? { link: `<${request.url}.acl>; rel="acl"` } : {},
         });
       if (request.method === "PUT") {
         stats.writes++;
@@ -116,9 +122,36 @@ export function mockCss() {
       }
       return new Response(body, { headers: { "content-type": "text/turtle" } });
     }
+    if (personalClient && request.method === "GET") {
+      const policy = `${POD}private/pkg/mcp-policy.ttl`;
+      const turtle = (body) => new Response(body, { headers: { "content-type": "text/turtle" } });
+      if (request.url === policy)
+        return turtle(`@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+<${policy}> a odrl:Set ; odrl:permission [
+  odrl:action odrl:read ; odrl:target <https://w3id.org/dpv/pd#Contact> ;
+  odrl:assignee <${personalClient}> ; odrl:constraint [
+    odrl:leftOperand odrl:purpose ; odrl:operator odrl:eq ;
+    odrl:rightOperand <https://w3id.org/dpv#ServiceProvision>
+  ]
+] .`);
+      // The owner WebID is requested with its fragment.
+      if (request.url.split("#")[0] === `${POD}profile/card`)
+        return turtle(`<${POD}profile/card#me> <http://xmlns.com/foaf/0.1/name> "Alice Fixture" .`);
+    }
+    if (request.method === "HEAD")
+      return new Response(null, {
+        status:
+          request.url === POD || request.url === `${POD}note` || written.has(request.url)
+            ? 200
+            : 404,
+        headers: { link: `<${request.url}.acl>; rel="acl"` },
+      });
     if (request.method === "PUT") {
+      if (request.headers.get("if-none-match") === "*" && written.has(request.url))
+        return new Response(null, { status: 412 });
       stats.writes++;
       assert.equal(await request.text(), "hello fixture");
+      written.set(request.url, "hello fixture");
       return new Response(null, { status: 201 });
     }
     if (request.url === `${POD}stats`) return Response.json(stats);

@@ -1,14 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Drive's "Open with Docs" rules (Google Drive parity): a Docs document opens in
  * the editor; a file Docs can import is converted into a NEW document and the
  * original stays untouched. Pure decisions plus the Docs-folder access probe.
  */
 
+import { DOCS_SLUG } from "@jeswr/solid-docs/layout";
+import { isSuiteDocsDocument } from "@jeswr/suite-sdk/shared";
 import { encodeRef } from "../../../../lib/refs";
 import { isImportableName, MAX_IMPORT_BYTES } from "../../../docs/lib/convert/import-file";
 import { DOCX_FORMATTING_WARNING, type SkippedItem } from "../../../docs/lib/convert/skipped";
-import { DOCS_SLUG, isDirectChild, LEGACY_DOCS_SLUG } from "../../../docs/lib/model/layout";
 
 export const FOREIGN_FILE_REASON = "Only files in your pod can be opened with Docs";
 export const TOO_LARGE_REASON = "Docs can open files of 50 MB or less";
@@ -24,10 +26,7 @@ interface Target {
  * Docs container (or the legacy Pod Docs one), mirroring the Docs store's scope.
  */
 export function isDocsDocument(item: Target, storageUrl: string): boolean {
-  if (item.kind !== "file" || !item.url.endsWith(".ttl")) return false;
-  return [DOCS_SLUG, LEGACY_DOCS_SLUG].some((slug) =>
-    isDirectChild(item.url, new URL(slug, storageUrl).href),
-  );
+  return item.kind === "file" && isSuiteDocsDocument(item.url, storageUrl);
 }
 
 export function docsHref(url: string): string {
@@ -64,10 +63,26 @@ export function openWithDocsState(
   return { kind: "convert" };
 }
 
-/** The user's write mode from a `WAC-Allow` header; `undefined` when it doesn't say. */
+/**
+ * The user's write mode from a `WAC-Allow` header; `undefined` when it doesn't say.
+ *
+ * `user` describes whoever sent the request, and reactive authentication sends credentials only
+ * after a 401: a publicly readable resource answers the anonymous request, so CSS reports
+ * `user="read",public="read"` even to the owner. A missing `write` is a denial only when `user`
+ * grants something beyond `public`, which proves an identified requester; otherwise it is unknown.
+ */
 export function canWriteFromWacAllow(header: string | null): boolean | undefined {
-  const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(header ?? "");
-  return user ? /\bwrite\b/i.test(user[1] as string) : undefined;
+  const group = (name: string) =>
+    new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*"([^"]*)"`, "i")
+      .exec(header ?? "")?.[1]
+      ?.toLowerCase()
+      .split(/\s+/)
+      .filter((mode) => ["read", "write", "append", "control"].includes(mode));
+  const user = group("user");
+  if (!user) return undefined;
+  if (user.includes("write")) return true;
+  const open = group("public") ?? [];
+  return user.some((mode) => !open.includes(mode)) ? false : undefined;
 }
 
 /**

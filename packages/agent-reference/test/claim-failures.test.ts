@@ -1,0 +1,1701 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
+import { openConversation } from "../src/core/conversation.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import type { JsonObject } from "../src/core/types.js";
+import { ruleSchema } from "../src/derive/rules.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import type { Scenario } from "../src/engine/schema.js";
+import {
+  type ContextItem,
+  factProvenance,
+  type GateContext,
+  GateMemory,
+} from "../src/gates/common.js";
+import { InboundGate } from "../src/gates/inbound.js";
+import { OutboundGate } from "../src/gates/outbound.js";
+import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { MessageNode } from "../src/model/message-nodes.js";
+import { readStateSnapshot, SnapshotMemo } from "../src/model/store/state.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
+import { testKey } from "../src/reference/keys.js";
+import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { presentFederation } from "../src/standins/federation.js";
+import { issueAgentRating } from "../src/standins/reputation.js";
+import { emptyState } from "../src/store/state.js";
+import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
+import { ReputationResolver } from "../src/suites/trust-reputation.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
+import { type OwnListEntry, TrustResolver, type TrustRoot } from "../src/trust/resolver.js";
+
+const AT = "2026-11-13T09:00:00.000Z";
+const OP = "urn:test:claim-operation";
+const PURPOSE = "urn:test:purpose";
+const ISSUER = "urn:test:accepted-assessor";
+async function fixture(
+  claims = ["assessment"],
+  precedence = false,
+  ownList: OwnListEntry[] = [],
+  root?: TrustRoot,
+  ...supportingIssuers: { id: string; key: Awaited<ReturnType<typeof testKey>>; claim?: string }[]
+) {
+  let now = AT;
+  const cast = new Cast(() => new Date(AT));
+  await cast.add(
+    { name: "receiver", party: "urn:test:receiver", actor: "urn:test:receiver-agent" },
+    mandateOf("claims", [{ type: "permission", action: "use", target: OP }]),
+    [OP],
+  );
+  const key = await testKey("claims:issuer");
+  cast.pinIssuer("receiver", ISSUER, key);
+  if (!root)
+    cast.rule("receiver", {
+      id: "urn:test:source-rule",
+      version: "1",
+      source: ISSUER,
+      claimTypes: [...new Set(["assessment", "unstructured-content", ...claims])],
+      subjects: "any",
+    });
+  for (const supportingIssuer of supportingIssuers) {
+    cast.pinIssuer("receiver", supportingIssuer.id, supportingIssuer.key);
+    if (supportingIssuer.claim)
+      cast.rule("receiver", {
+        id: `${supportingIssuer.id}:source-rule`,
+        version: "1",
+        source: supportingIssuer.id,
+        claimTypes: [supportingIssuer.claim],
+        subjects: "any",
+      });
+  }
+  const trust = await TrustStore.load(cast.trust.get("receiver"));
+  const memory = new GateMemory();
+  const recorder = new TraceRecorder();
+  const sources = { assessment: [ISSUER] };
+  const gate: GateContext = {
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList, root }),
+    taskId: "urn:test:task",
+    sink: recorder.sink("receiver"),
+    actionClaims: [{ action: OP, claims }],
+    claimSources: sources,
+    reliance: {
+      id: "urn:test:reliance",
+      rules: [
+        {
+          id: "urn:test:fitness",
+          claimType: claims[0] ?? "assessment",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Require the accepted assessor's recent record.",
+          ...(precedence && {
+            precedence: { sources: [ISSUER], freshness: "newer-first" },
+          }),
+        },
+        {
+          id: "urn:test:letter-fitness",
+          claimType: "unstructured-content",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Admit the assessor's letter as content.",
+        },
+      ],
+    },
+  };
+  const inbound = new InboundGate({
+    identity: { actor: "urn:test:receiver-agent" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    now: () => now,
+    record: () => {},
+    gate,
+    memory,
+    agreementTerms: () => undefined,
+  });
+  const outbound = new OutboundGate({
+    identity: { actor: "urn:test:receiver-agent" },
+    now: () => AT,
+    mandate: () => undefined,
+    gate,
+    memory,
+    isReplyTo: () => true,
+    offerTerms: () => undefined,
+  });
+  const claim: JsonObject = {
+    id: "urn:test:assessment",
+    issuer: ISSUER,
+    subject: "urn:test:subject",
+    claimType: claims[0] ?? "assessment",
+    method: "recorded-by-authority",
+    asOf: AT,
+    value: "assessed",
+  };
+  return {
+    inbound,
+    outbound,
+    key,
+    trust,
+    memory,
+    recorder,
+    claim,
+    gate,
+    sources,
+    setNow: (at: string) => {
+      now = at;
+    },
+  };
+}
+
+it.each([
+  1,
+  undefined,
+])("keeps the previous precedence trace winner across tasks (order %s)", async (order) => {
+  const { claim, inbound, memory, recorder } = await fixture(["assessment"], true);
+  function saved(id: string, asOf: string, value: string, admissionOrder?: number): ContextItem {
+    const statement = { ...claim, id, asOf, value };
+    return {
+      id,
+      label: id,
+      claimType: "assessment",
+      subject: "urn:test:subject",
+      ...factProvenance(ISSUER, []),
+      asOf,
+      admittedPurpose: PURPOSE,
+      kind: "statement",
+      accepted: true,
+      statement,
+      digest: digestOf(statement),
+      ...(admissionOrder !== undefined && { admissionOrder }),
+    };
+  }
+  const first = saved("urn:test:first", AT, "current", 2);
+  const second = saved("urn:test:second", AT, "current", order);
+  const old = saved("urn:test:old", "2026-11-12T09:00:00.000Z", "old", 3);
+  memory.contexts["urn:test:first-task"] = [first];
+  memory.contexts["urn:test:second-task"] = [second, old];
+  memory.restoreFacts();
+
+  inbound.resolvePrecedence(PURPOSE);
+  expect(
+    recorder.events().find(({ reason }) => reason === "superseded-by-better-source"),
+  ).toMatchObject({
+    caption: `${old.id} is retained but superseded by ${first.id} for this purpose.`,
+  });
+});
+
+async function messageAdmission(
+  f: Awaited<ReturnType<typeof fixture>>,
+  evidence: string[],
+  input: JsonObject = {},
+) {
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:message",
+    conversation: "urn:test:conversation",
+    kind: "invoke",
+    from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+    to: { actor: "urn:test:receiver-agent" },
+    createdAt: AT,
+    expiresAt: "2026-11-13T10:00:00.000Z",
+    body: {
+      operation: { id: OP, version: "1" },
+      input,
+      basis: { kind: "public" },
+      purpose: PURPOSE,
+    },
+    evidence: evidence.map((value) => ({ role: "credential", format: "jws-compact", value })),
+  }).live;
+  const conversation = openConversation({
+    id: message.conversation,
+    role: "responder",
+    peer: { actor: "urn:test:subject-agent" },
+    at: AT,
+  });
+  if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
+  return f.inbound.arrive({}, undefined, message).complete(conversation, message);
+}
+
+it("checks evidence-bearing deliveries and leaves discovery, negotiation and closure kinds outside operation coverage", async () => {
+  for (const kind of [
+    "deliver",
+    "describe",
+    "propose",
+    "challenge",
+    "refuse",
+    "receipt",
+  ] as const) {
+    const f = await fixture();
+    const common = {
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      id: "urn:test:message",
+      conversation: "urn:test:conversation",
+      from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+      to: { actor: "urn:test:receiver-agent" },
+      createdAt: AT,
+      expiresAt: "2026-11-13T10:00:00.000Z",
+    };
+    const operation = { id: OP, version: "1" };
+    const input =
+      kind === "deliver"
+        ? {
+            ...common,
+            kind,
+            body: {
+              ref: "urn:test:request",
+              operation,
+              basis: { kind: "represented" },
+              output: {},
+            },
+          }
+        : kind === "describe"
+          ? { ...common, kind, body: { want: [OP] } }
+          : kind === "propose"
+            ? {
+                ...common,
+                kind,
+                body: { operation, terms: {}, termsDigest: digestOf({}), round: 1 },
+              }
+            : kind === "challenge"
+              ? {
+                  ...common,
+                  kind,
+                  body: {
+                    ref: "urn:test:request",
+                    reason: "evidence-missing",
+                    needs: {
+                      id: "urn:test:challenge",
+                      nonce: "urn:test:nonce",
+                      expiresAt: "2026-11-13T09:05:00.000Z",
+                      claim: "assessment",
+                    },
+                  },
+                }
+              : kind === "refuse"
+                ? { ...common, kind, body: { ref: "urn:test:request", reason: "not-authorised" } }
+                : {
+                    ...common,
+                    kind,
+                    body: {
+                      ref: "urn:test:request",
+                      activity: "urn:test:activity",
+                      outcome: "completed",
+                    },
+                  };
+    const message = MessageNode.toNode(input as import("../src/core/types.js").AnyMessage).live;
+    const conv = {
+      ...openConversation({
+        id: message.conversation,
+        role: "initiator",
+        peer: common.from,
+        at: AT,
+      }),
+      operation,
+    };
+    const result = await f.inbound.arrive({}, undefined, message).complete(conv, message);
+    expect(result, kind).toMatchObject(
+      kind === "deliver" ? { ok: false, reason: "evidence-missing", askMore: true } : { ok: true },
+    );
+    expect(
+      f.recorder.events().some((e) => e.rule?.id === "CORE-IN-21"),
+      kind,
+    ).toBe(kind === "deliver");
+  }
+});
+
+it("covers required kinds with this message or same-task fit evidence; missing and stale evidence ask for more", async () => {
+  for (const variant of [
+    "present",
+    "missing",
+    "held",
+    "stale",
+    "other-task",
+    "other-subject",
+    "changed-digest",
+    "weakened-method",
+  ]) {
+    const f = await fixture();
+    if (variant === "other-subject") f.claim.subject = "urn:test:another-subject";
+    if (!["present", "missing"].includes(variant)) {
+      expect(
+        await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+          task: "urn:test:task",
+          taskId: "urn:test:task",
+          purpose: PURPOSE,
+        }),
+      ).toEqual({ admitted: 1, refused: 0 });
+      if (variant === "stale") f.setNow("2027-01-01T00:00:00.000Z");
+      if (variant === "other-task") {
+        f.memory.contexts["urn:test:other-task"] = f.memory.contexts["urn:test:task"]!;
+        delete f.memory.contexts["urn:test:task"];
+      }
+      if (variant === "changed-digest") f.claim.value = "substituted";
+      if (variant === "changed-digest") {
+        const fact = f.memory.facts.get(String(f.claim.id))!;
+        f.memory.facts.set(fact.id, { ...fact, statement: f.claim });
+      }
+      if (variant === "weakened-method") {
+        const fact = f.memory.facts.get(String(f.claim.id))!;
+        f.memory.facts.set(fact.id, { ...fact, method: "self-reported" });
+      }
+    }
+    const result = await messageAdmission(
+      f,
+      variant === "present" ? [await signClaim(f.key, f.claim)] : [],
+    );
+    const pass = ["present", "held"].includes(variant);
+    expect(
+      result,
+      `${variant}: ${JSON.stringify(
+        f.recorder
+          .events()
+          .filter((e) => e.part !== "transport")
+          .map(({ check, reason, verdict }) => ({ check, reason, verdict })),
+      )}`,
+    ).toMatchObject(pass ? { ok: true } : { ok: false, askMore: true, reason: "evidence-missing" });
+    const coverage = f.recorder.events().findLast((event) => event.rule?.id === "CORE-IN-21");
+    expect(coverage, variant).toMatchObject({
+      check: "fitness",
+      verdict: pass ? "pass" : "ask-more",
+    });
+    if (!pass) {
+      expect(coverage?.refs).toContainEqual(expect.objectContaining({ id: "assessment" }));
+      expect(coverage?.caption).toContain("Required claim: assessment");
+      expect(coverage?.caption).toContain("recorded-by-authority");
+    }
+  }
+});
+
+const claimRegister = {
+  id: "urn:test:assessment-register",
+  name: "Assessment register",
+  answersFor: "assessors",
+  answerTtlMs: 60_000,
+  entries: [
+    {
+      id: "urn:test:assessor-entry",
+      party: ISSUER,
+      authorizedFor: [],
+      claimTypes: ["assessment"],
+      status: "authorized" as const,
+    },
+  ],
+};
+const claimRoot = { id: "urn:test:root", name: "Assessment root", delegates: [claimRegister] };
+
+it.each(
+  (["inbound", "outbound"] as const).flatMap((direction) =>
+    [ISSUER, claimRoot.id, claimRegister.id, "legacy", undefined].map((party) => ({
+      direction,
+      party,
+    })),
+  ),
+)("rechecks retained $direction coverage when authority $party is blocked or the policy is missing", async ({
+  direction,
+  party,
+}) => {
+  const blocks: OwnListEntry[] = [];
+  const throughRegister =
+    party === claimRoot.id || party === claimRegister.id || party === "legacy";
+  const f = await fixture(["assessment"], false, blocks, throughRegister ? claimRoot : undefined);
+  expect(
+    await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+      task: "urn:test:task",
+      taskId: "urn:test:task",
+      purpose: PURPOSE,
+    }),
+  ).toEqual({ admitted: 1, refused: 0 });
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = () =>
+    f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+  if (direction === "inbound") expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  else {
+    expect(release().outcome).toBe("go");
+    if (throughRegister)
+      expect(f.outbound.actionAuthorities(intent)).toEqual(
+        expect.arrayContaining([ISSUER, claimRoot.id, claimRegister.id]),
+      );
+  }
+  if (party === "legacy") {
+    const task = "urn:test:task";
+    f.memory.contexts[task] = f.memory
+      .context(task)
+      .map(({ authorities: _authorities, ...item }) => item);
+    const old = new SnapshotMemo(false).write({ ...emptyState(), contextItems: f.memory.contexts });
+    Object.assign(f.memory.contexts, readStateSnapshot(old).contextItems);
+    f.memory.facts.clear();
+    f.memory.restoreFacts();
+    blocks.push({ party: claimRegister.id, tasks: [], block: true });
+  } else if (party) blocks.push({ party, tasks: [], block: true });
+  else Object.assign(f.gate, { resolver: undefined });
+  const detail =
+    party === "legacy"
+      ? "Retained evidence authority provenance is missing."
+      : (party ?? "own-list policy is unavailable");
+
+  if (direction === "inbound") {
+    expect(await messageAdmission(f, [])).toMatchObject({
+      ok: false,
+      askMore: true,
+      reason: "source-not-authoritative",
+      detail: expect.stringContaining(detail),
+    });
+  } else {
+    expect(release()).toMatchObject({
+      outcome: "stop",
+      decision: { reason: "source-not-authoritative" },
+    });
+  }
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: `${direction}-gate`,
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      ...(party && party !== "legacy"
+        ? {
+            resolution: expect.objectContaining({
+              path: [{ at: "Receiver's own list", kind: "own-list", says: `${party} is blocked.` }],
+            }),
+          }
+        : { caption: expect.stringContaining(detail) }),
+    }),
+  );
+  expect(f.memory.facts.has(String(f.claim.id))).toBe(true);
+});
+
+it("rechecks the issuer of the completeness statement used to admit a retained assessment", async () => {
+  const issuer = "urn:test:completeness-issuer";
+  const key = await testKey(issuer);
+  const kind = "assessment.completeness";
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], false, ownList, undefined, {
+    id: issuer,
+    key,
+    claim: kind,
+  });
+  const reliance = f.gate.reliance!;
+  const rule = reliance.rules[0]!;
+  Object.assign(f.gate, {
+    reliance: {
+      ...reliance,
+      rules: [
+        { ...rule, completeness: kind },
+        { ...rule, claimType: kind },
+      ],
+    },
+  });
+  const period = { start: "2026-11-01", end: "2026-11-12" };
+  const assessment = await signClaim(f.key, { ...f.claim, period });
+  const completeness = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:completeness",
+    claimType: kind,
+    issuer,
+    period,
+    complete: true,
+    forClaim: f.claim.claimType,
+  });
+  expect(await messageAdmission(f, [completeness, assessment])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  ownList.push({ party: issuer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${issuer} is blocked.`),
+  });
+});
+
+const corroboratingIssuer = "urn:test:corroborator";
+
+it("uses the re-admitted fact's current corroborator when reusing it in an earlier task", async () => {
+  const newer = "urn:test:new-corroborator";
+  const originalKey = await testKey(corroboratingIssuer);
+  const newerKey = await testKey(newer);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    false,
+    ownList,
+    undefined,
+    { id: corroboratingIssuer, key: originalKey, claim: "assessment" },
+    { id: newer, key: newerKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(corroboratingIssuer, newer);
+  Object.assign(f.gate.reliance!.rules[0]!, { corroboration: { sources: 2, independent: false } });
+  const assessment = await signClaim(f.key, f.claim);
+  const original = await signClaim(originalKey, {
+    ...f.claim,
+    id: "urn:test:original-corroboration",
+    issuer: corroboratingIssuer,
+    asOf: "2026-10-15T09:00:00Z",
+  });
+  const replacement = await signClaim(newerKey, {
+    ...f.claim,
+    id: "urn:test:new-corroboration",
+    issuer: newer,
+  });
+  const id = String(f.claim.id);
+  const earlierTask = f.gate.taskId!;
+  expect(await messageAdmission(f, [assessment, original])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(id)?.authorities).toEqual([corroboratingIssuer]);
+  ownList.push({ party: corroboratingIssuer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: false });
+
+  Object.assign(f.gate, { taskId: "urn:test:new-task" });
+  expect(await messageAdmission(f, [assessment, replacement])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(id)?.authorities).toEqual([newer]);
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  Object.assign(f.gate, { taskId: earlierTask });
+  f.setNow("2026-11-17T09:00:00Z");
+  expect(f.memory.facts.get(id)?.authorities).toEqual([newer]);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const release = releaseWithRetainedClaims(f);
+  expect(release.outcome).toBe("go");
+  expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([ISSUER, newer]);
+
+  ownList.push({ party: newer, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${newer} is blocked.`),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+});
+
+it.each([
+  { admission: "message", direction: "inbound", party: corroboratingIssuer },
+  { admission: "message", direction: "outbound", party: claimRegister.id },
+  { admission: "read", direction: "inbound", party: claimRoot.id },
+  { admission: "read", direction: "outbound", party: corroboratingIssuer },
+  { admission: "legacy", direction: "both", party: corroboratingIssuer },
+])("rechecks $party for $direction reuse of corroboration admitted by $admission", async ({
+  admission,
+  direction,
+  party,
+}) => {
+  const key = await testKey(corroboratingIssuer);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], false, ownList, undefined, {
+    id: corroboratingIssuer,
+    key,
+  });
+  f.sources.assessment.push(corroboratingIssuer);
+  const reliance = f.gate.reliance!;
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({
+      principal: "Receiver",
+      name: String,
+      trust: f.trust,
+      ownList,
+      root: {
+        ...claimRoot,
+        delegates: [
+          {
+            ...claimRegister,
+            entries: [{ ...claimRegister.entries[0]!, party: corroboratingIssuer }],
+          },
+        ],
+      },
+    }),
+    reliance: {
+      ...reliance,
+      rules: [{ ...reliance.rules[0]!, corroboration: { sources: 2, independent: false } }],
+    },
+  });
+  const assessment = await signClaim(f.key, f.claim);
+  const corroboration = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:corroboration",
+    issuer: corroboratingIssuer,
+  });
+  if (admission !== "read") {
+    expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
+  } else {
+    expect(
+      await f.inbound.admitStatements(
+        [assessment, corroboration].map((jws) => ({ jws })),
+        {
+          task: "urn:test:task",
+          purpose: PURPOSE,
+        },
+      ),
+    ).toEqual({ admitted: 2, refused: 0 });
+  }
+  if (admission === "legacy") removeProvenanceVersion(f.memory);
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  const release = () =>
+    f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+  if (admission === "legacy") {
+    ownList.push({ party, tasks: [], block: true });
+    await expectMissingProvenance(f);
+    ownList.pop();
+    expect(await messageAdmission(f, [assessment, corroboration])).toMatchObject({ ok: true });
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(release().outcome).toBe("go");
+    return;
+  }
+  const detail = `${party} is blocked.`;
+  if (direction === "inbound") {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    ownList.push({ party, tasks: [], block: true });
+    expect(await messageAdmission(f, [])).toMatchObject({
+      ok: false,
+      reason: "source-not-authoritative",
+      detail: expect.stringContaining(detail),
+    });
+  } else {
+    expect(release().outcome).toBe("go");
+    ownList.push({ party, tasks: [], block: true });
+    expect(release()).toMatchObject({
+      outcome: "stop",
+      decision: { reason: "source-not-authoritative" },
+    });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        part: "outbound-gate",
+        verdict: "fail",
+        reason: "source-not-authoritative",
+        caption: expect.stringContaining(detail),
+      }),
+    );
+  }
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toEqual(
+    expect.arrayContaining([corroboratingIssuer, claimRoot.id, claimRegister.id]),
+  );
+});
+
+function releaseWithRetainedClaims(f: Awaited<ReturnType<typeof fixture>>) {
+  const intent = {
+    action: "use",
+    operation: OP,
+    target: OP,
+    conversation: "urn:test:conversation",
+    purpose: PURPOSE,
+    parameters: {},
+  };
+  return f.outbound.release(intent, {
+    type: "authorisation-decision",
+    decider: "urn:test:receiver-agent",
+    actionDigest: digestOf(intent),
+    action: intent,
+    at: AT,
+    outcome: "permit",
+    reason: "within-mandate",
+    policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+  });
+}
+
+function removeProvenanceVersion(memory: GateMemory): void {
+  const task = "urn:test:task";
+  memory.contexts[task] = memory
+    .context(task)
+    .map(({ provenanceVersion: _version, ...item }) => ({ ...item, authorities: [] }));
+}
+
+async function expectMissingProvenance(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    askMore: true,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining("Retained evidence authority provenance is missing."),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: "outbound-gate",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      caption: expect.stringContaining("Retained evidence authority provenance is missing."),
+    }),
+  );
+}
+
+const payrollBank = "urn:test:bank";
+
+const creditsProvider = "urn:test:credits-provider";
+
+it.each([
+  { party: payrollBank, admission: "message" },
+  { party: claimRoot.id, admission: "message" },
+  { party: claimRegister.id, admission: "message" },
+  { party: creditsProvider, admission: "direct read of derived bank statement" },
+  { party: payrollBank, admission: "legacy" },
+])("checks retained payroll provenance for $party after $admission", async ({
+  party,
+  admission,
+}) => {
+  const derived = party === creditsProvider;
+  const rule = ruleSchema.parse({
+    id: "urn:test:derive-credits",
+    output: "deposit.balance",
+    inputsFrom: [creditsProvider],
+    template: "threshold",
+    params: { input: "credits", operator: "gt", value: 0 },
+    assurances: ["attested"],
+  });
+  const income = "income.gross.monthly-series";
+  const key = await testKey(payrollBank);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture([income], false, ownList, undefined, { id: payrollBank, key });
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    controllers: {
+      [ISSUER]: "urn:test:payroll-controller",
+      [payrollBank]: "urn:test:bank-controller",
+    },
+    sourceAuthority: [
+      ...f.trust.data.sourceAuthority,
+      {
+        id: "urn:test:credits-provider-rule",
+        version: "1",
+        source: creditsProvider,
+        claimTypes: ["credits"],
+        subjects: "any",
+      },
+      {
+        id: "urn:test:credits",
+        version: "1",
+        source: payrollBank,
+        claimTypes: ["income.salary-credits"],
+        subjects: "any",
+      },
+    ],
+  });
+  const root = {
+    ...claimRoot,
+    delegates: [
+      {
+        ...claimRegister,
+        entries: [
+          {
+            ...claimRegister.entries[0]!,
+            party: payrollBank,
+            claimTypes: ["deposit.balance"],
+          },
+        ],
+      },
+    ],
+  };
+  const reliance = f.gate.reliance!;
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust, ownList, root }),
+    ...(derived && {
+      rules: [rule],
+      attestedDerivers: [{ deriver: payrollBank, rule: rule.id, purposes: [PURPOSE] }],
+    }),
+    incomeCorroboration: { receivers: [], payroll: ISSUER, bank: payrollBank, tolerance: 1 },
+    reliance: {
+      ...reliance,
+      rules: [
+        ...reliance.rules,
+        {
+          id: "urn:test:deposits",
+          claimType: "deposit.balance",
+          methods: derived ? ["derived"] : ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Current bank record.",
+        },
+        {
+          id: "urn:test:credits-fitness",
+          claimType: "credits",
+          methods: ["recorded-by-authority"],
+          maxAgeDays: 30,
+          text: "Current credits record.",
+        },
+      ],
+    },
+  });
+  const inbound = new InboundGate({
+    identity: { actor: "urn:test:receiver-agent" },
+    trust,
+    limits: DEFAULT_LIMITS,
+    gate: f.gate,
+    memory: f.memory,
+    now: () => AT,
+    record: () => {},
+    agreementTerms: () => undefined,
+  });
+  const period = { start: "2026-10", end: "2026-10" };
+  const payroll = await signClaim(f.key, {
+    ...f.claim,
+    currency: "USD",
+    period,
+    monthly: [{ month: "2026-10", gross: 7500 }],
+    incomeProvenance: { rootRecords: ["urn:test:payroll-record"] },
+  });
+  const deposit = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:bank-statement",
+    issuer: payrollBank,
+    claimType: "deposit.balance",
+    ...(derived && {
+      method: "derived",
+      value: true,
+      derivation: {
+        rule: rule.id,
+        ruleDigest: digestOf(rule),
+        params: rule.params,
+        at: AT,
+        assurance: "attested",
+        deriver: payrollBank,
+        outputDigest: digestOf(true),
+        basis: ["recorded-by-authority"],
+        inputs: [
+          {
+            id: "urn:test:credits",
+            digest: digestOf("credits"),
+            issuer: creditsProvider,
+            claimType: "credits",
+            method: "recorded-by-authority",
+            asOf: AT,
+          },
+        ],
+      },
+    }),
+    salaryCredits: {
+      currency: "USD",
+      period,
+      monthly: [{ month: "2026-10", amount: 7500 }],
+      method: "recorded-by-authority",
+      rootRecords: ["urn:test:bank-record"],
+    },
+  });
+  expect(await messageAdmission({ ...f, inbound }, [payroll])).toMatchObject({
+    ok: false,
+    reason: "evidence-missing",
+  });
+  if (derived) {
+    expect(
+      await inbound.admitStatements(
+        [payroll, deposit].map((jws) => ({ jws })),
+        {
+          task: "urn:test:task",
+          subject: String(f.claim.subject),
+          purpose: PURPOSE,
+        },
+      ),
+    ).toEqual({ admitted: 2, refused: 0 });
+    expect(f.memory.facts.get("urn:test:bank-statement")?.authorities).toContain(creditsProvider);
+  } else {
+    expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({
+      ok: true,
+    });
+  }
+  expect(f.recorder.events().some(({ caption }) => caption.includes("salary credits agree"))).toBe(
+    true,
+  );
+
+  if (admission === "legacy") removeProvenanceVersion(f.memory);
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+  });
+  Object.assign(f.memory.contexts, readStateSnapshot(checkpoint).contextItems);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  if (admission === "legacy") {
+    ownList.push({ party, tasks: [], block: true });
+    await expectMissingProvenance({ ...f, inbound });
+    ownList.pop();
+    expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({
+      ok: true,
+    });
+    expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({ ok: true });
+    expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+    return;
+  }
+  expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({ ok: true });
+  expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+  ownList.push({ party, tasks: [], block: true });
+  const detail = `${party} is blocked.`;
+  expect(await messageAdmission({ ...f, inbound }, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(detail),
+  });
+  expect(releaseWithRetainedClaims(f)).toMatchObject({
+    outcome: "stop",
+    decision: { reason: "source-not-authoritative" },
+  });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      part: "outbound-gate",
+      verdict: "fail",
+      reason: "source-not-authoritative",
+      caption: expect.stringContaining(detail),
+    }),
+  );
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toEqual(
+    expect.arrayContaining([payrollBank, claimRoot.id, claimRegister.id]),
+  );
+});
+
+it("a newly excluded issuer cannot supersede an unblocked assessment", async () => {
+  const other = "urn:test:other-assessor";
+  const key = await testKey(other);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(["assessment"], true, ownList, undefined, {
+    id: other,
+    key,
+    claim: "assessment",
+  });
+  f.sources.assessment.push(other);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, { sources: [ISSUER, other] });
+  const preferred = await signClaim(f.key, { ...f.claim, value: "preferred" });
+  expect(await messageAdmission(f, [preferred])).toMatchObject({ ok: true });
+  ownList.push({ party: ISSUER, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(`${ISSUER} is blocked.`),
+  });
+  const replacement = await signClaim(key, {
+    ...f.claim,
+    id: "urn:test:replacement",
+    issuer: other,
+    asOf: "2026-11-12T09:00:00Z",
+    value: "replacement",
+  });
+  expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:replacement")).toBe(true);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  const release = releaseWithRetainedClaims(f);
+  expect(release.outcome).toBe("go");
+  expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([other]);
+});
+
+it.each([
+  { condition: "issuer excluded", blocked: ISSUER },
+  { condition: "supporting register excluded", blocked: claimRegister.id },
+  { condition: "resolver unavailable", blocked: undefined },
+])("a retained precedence winner cannot suppress an eligible alternative when $condition", async ({
+  blocked,
+}) => {
+  const other = "urn:test:other-assessor";
+  const replacementId = "urn:test:replacement";
+  const key = await testKey(other);
+  const ownList: OwnListEntry[] = [];
+  const root = blocked === claimRegister.id ? claimRoot : undefined;
+  const f = await fixture(["assessment"], true, ownList, root, {
+    id: other,
+    key,
+    claim: "assessment",
+  });
+  f.sources.assessment.push(other);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, { sources: [ISSUER, other] });
+  const preferred = await signClaim(f.key, { ...f.claim, value: "preferred" });
+  const replacement = await signClaim(key, {
+    ...f.claim,
+    id: replacementId,
+    issuer: other,
+    value: "replacement",
+    asOf: "2026-11-12T09:00:00Z",
+  });
+  if (blocked) expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [preferred])).toMatchObject({ ok: true });
+  if (blocked) {
+    expect(f.memory.facts.has(replacementId)).toBe(false);
+    expect(f.memory.precedenceHolds[replacementId]?.supersededBy).toBe(f.claim.id);
+  }
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  if (blocked) {
+    ownList.push({ party: blocked, tasks: [], block: true });
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    const release = releaseWithRetainedClaims(f);
+    expect(release.outcome).toBe("go");
+    expect(f.outbound.actionAuthorities(release.decision.action)).toEqual([other]);
+  } else {
+    Object.assign(f.gate, { resolver: undefined });
+    expect(await messageAdmission(f, [replacement])).toMatchObject({ ok: true });
+  }
+  expect(f.memory.facts.has(replacementId)).toBe(true);
+  expect(f.memory.precedenceHolds[replacementId]).toBeUndefined();
+});
+
+it("a resolver with no own list admits fresh claims and accepts retained coverage", async () => {
+  const f = await fixture();
+  expect(await messageAdmission(f, [await signClaim(f.key, f.claim)])).toMatchObject({ ok: true });
+  Object.assign(f.gate, {
+    resolver: new TrustResolver({ principal: "Receiver", name: String, trust: f.trust }),
+  });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(releaseWithRetainedClaims(f).outcome).toBe("go");
+  const fresh = await signClaim(f.key, { ...f.claim, id: "urn:test:fresh-assessment" });
+  expect(await messageAdmission(f, [fresh])).toMatchObject({ ok: true });
+  expect(f.memory.facts.has("urn:test:fresh-assessment")).toBe(true);
+});
+
+it.each([
+  "excluded",
+  "stale",
+])("restores held facts through a stale intermediate when the winner is %s", async (condition) => {
+  const lower = "urn:test:lowest";
+  const top = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const topKey = await testKey(top);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    true,
+    ownList,
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: top, key: topKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, top);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, {
+    sources: [top, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const low = await signClaim(lowerKey, { ...f.claim, id: "urn:test:low", issuer: lower });
+  const mid = await signClaim(f.key, { ...f.claim, value: "mid", asOf: "2026-10-15T09:00:00Z" });
+  const high = await signClaim(topKey, {
+    ...f.claim,
+    id: "urn:test:high",
+    issuer: top,
+    value: "high",
+    ...(condition === "stale" && { asOf: "2026-10-16T09:00:00Z" }),
+  });
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [mid])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe(f.claim.id);
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe("urn:test:high");
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+  f.setNow("2026-11-17T09:00:00Z");
+  if (condition === "excluded") {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(f.memory.precedenceHolds["urn:test:low"]?.supersededBy).toBe("urn:test:high");
+    ownList.push({ party: top, tasks: [], block: true });
+  }
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get("urn:test:low")?.source).toBe(lower);
+  expect(f.memory.precedenceHolds["urn:test:low"]).toBeUndefined();
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe("urn:test:high");
+});
+
+it.each([
+  { order: "before", termsUntil: "2026-11-16T09:00:00Z", checkMiddle: false },
+  { order: "after", termsUntil: "2026-11-18T09:00:00Z", checkMiddle: true },
+])("restores a fallback when the agreeing assessment's terms expire $order the top assessment goes stale", async ({
+  termsUntil,
+  checkMiddle,
+}) => {
+  const lower = "urn:test:lowest";
+  const top = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const topKey = await testKey(top);
+  const f = await fixture(
+    ["assessment"],
+    true,
+    [],
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: top, key: topKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, top);
+  Object.assign(f.gate.reliance!.rules[0]!.precedence!, {
+    sources: [top, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const lowId = "urn:test:low";
+  const highId = "urn:test:high";
+  const low = await signClaim(lowerKey, { ...f.claim, id: lowId, issuer: lower });
+  const high = await signClaim(topKey, {
+    ...f.claim,
+    id: highId,
+    issuer: top,
+    value: "preferred",
+    asOf: "2026-10-16T09:00:00Z",
+  });
+  const middle = await signClaim(f.key, {
+    ...f.claim,
+    value: "preferred",
+    terms: {
+      policy: {
+        id: "urn:test:expiring-terms",
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            target: f.claim.id,
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: termsUntil }],
+          },
+        ],
+      },
+    },
+  });
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [middle])).toMatchObject({ ok: true });
+  expect([...f.memory.facts.keys()]).toEqual([highId, f.claim.id]);
+  expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(highId);
+
+  const checkpoint = new SnapshotMemo(false).write({
+    ...emptyState(),
+    contextItems: f.memory.contexts,
+    precedenceHolds: f.memory.precedenceHolds,
+  });
+  const restored = readStateSnapshot(checkpoint);
+  Object.assign(f.memory.contexts, restored.contextItems);
+  Object.assign(f.memory.precedenceHolds, restored.precedenceHolds);
+  f.memory.facts.clear();
+  f.memory.restoreFacts();
+
+  f.setNow("2026-11-17T09:00:00Z");
+  if (checkMiddle) {
+    expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+    expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(f.claim.id);
+    f.setNow("2026-11-19T09:00:00Z");
+  }
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect(f.memory.facts.get(lowId)?.source).toBe(lower);
+  expect(f.memory.precedenceHolds[lowId]).toBeUndefined();
+});
+
+it("restores same-task coverage through a stale and excluded hold under a live cross-task winner", async () => {
+  const lower = "urn:test:lowest";
+  const higher = "urn:test:highest";
+  const lowerKey = await testKey(lower);
+  const higherKey = await testKey(higher);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(
+    ["assessment"],
+    true,
+    ownList,
+    undefined,
+    { id: lower, key: lowerKey, claim: "assessment" },
+    { id: higher, key: higherKey, claim: "assessment" },
+  );
+  f.sources.assessment.push(lower, higher);
+  const precedence = f.gate.reliance?.rules[0]?.precedence;
+  if (!precedence) throw new Error("Missing precedence fixture");
+  Object.assign(precedence, {
+    sources: [higher, ISSUER, lower],
+    freshness: "source-first",
+  });
+  const taskA = f.gate.taskId;
+  const lowId = "urn:test:low";
+  const highId = "urn:test:high";
+  const low = await signClaim(lowerKey, { ...f.claim, id: lowId, issuer: lower });
+  const mid = await signClaim(f.key, { ...f.claim, value: "mid", asOf: "2026-10-15T09:00:00Z" });
+  const high = await signClaim(higherKey, { ...f.claim, id: highId, issuer: higher });
+
+  expect(await messageAdmission(f, [low])).toMatchObject({ ok: true });
+  expect(await messageAdmission(f, [mid])).toMatchObject({ ok: true });
+  Object.assign(f.gate, { taskId: "urn:test:task-b" });
+  expect(await messageAdmission(f, [high])).toMatchObject({ ok: true });
+  expect(f.memory.precedenceHolds[lowId]?.supersededBy).toBe(f.claim.id);
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe(highId);
+
+  Object.assign(f.gate, { taskId: taskA });
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: false, reason: "evidence-missing" });
+  f.setNow("2026-11-17T09:00:00Z");
+  ownList.push({ party: ISSUER, tasks: [], block: true });
+
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  expect([...f.memory.facts.keys()]).toEqual([highId, lowId]);
+  expect(f.memory.precedenceHolds[lowId]).toBeUndefined();
+  expect(f.memory.precedenceHolds[String(f.claim.id)]?.supersededBy).toBe(highId);
+});
+
+it.each([
+  "federation-anchor",
+  "federation-superior",
+  "rating-service",
+  "certifier",
+] as const)("retains the verified %s behind an admitted fact and refuses reuse after it is blocked", async (role) => {
+  const certificate = role === "certifier";
+  const claimType = certificate ? "mortgage.product" : "assessment";
+  const party = `https://${role}.example/`;
+  const serviceKey = await testKey(party);
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture([claimType], false, ownList, undefined, {
+    id: party,
+    key: serviceKey,
+    claim: certificate ? "dataset.quality" : "agent.reputation",
+  });
+  const options = { principal: "Receiver", name: String, trust: f.trust, ownList };
+  if (role === "federation-anchor" || role === "federation-superior") {
+    const anchor = { id: "https://federation-anchor.example/", key: await testKey("facts-anchor") };
+    const superior = {
+      id: "https://federation-superior.example/",
+      key: await testKey("facts-superior"),
+    };
+    const subject = { id: ISSUER, key: f.key, actorKey: await testKey("facts-federation-actor") };
+    const federation = new PresentedFederationResolver(options, {
+      anchor: anchor.id,
+      keys: [anchor.key],
+      subject: ISSUER,
+      purpose: PURPOSE,
+      claimTypes: [claimType],
+      expectedSubjectKey: f.key.kid,
+    });
+    const evidence = await presentFederation({
+      anchor,
+      superior,
+      subject,
+      purpose: PURPOSE,
+      claimTypes: [claimType],
+      at: AT,
+    });
+    expect(await federation.present(evidence, AT)).toMatchObject({ ok: true });
+    Object.assign(f.gate, { resolver: federation });
+  } else if (role === "rating-service") {
+    const target = { party: ISSUER, actor: "urn:test:assessor-agent", kid: f.key.kid };
+    const reputation = new ReputationResolver(
+      options,
+      { service: party, minimum: 0.8, targets: [target] },
+      f.trust,
+      "urn:test:receiver-agent",
+    );
+    const rating = await issueAgentRating(serviceKey, {
+      ...target,
+      service: party,
+      score: 0.9,
+      at: AT,
+    });
+    await reputation.present([rating], AT, () => {});
+    Object.assign(f.gate, { resolver: reputation });
+  } else {
+    const policy = {
+      references: {},
+      certifier: party,
+      source: "urn:test:subject",
+      dataset: "urn:test:dataset",
+      category: "residential",
+      policy: "urn:test:quality-policy",
+    };
+    const reference = "urn:test:quality-certificate";
+    const signed = await signStatement(serviceKey, "awp-quality-certificate+jws", {
+      type: "QualityCertificate",
+      id: reference,
+      issuer: party,
+      source: policy.source,
+      dataset: policy.dataset,
+      category: policy.category,
+      policy: policy.policy,
+      claimType,
+      quality: { accurate: true, current: true, complete: true },
+      validFrom: AT,
+      validUntil: "2026-12-01T00:00:00.000Z",
+    });
+    Object.assign(f.gate, {
+      qualityCertificate: { policy, reference, resolver: { resolve: async () => signed } },
+    });
+    Object.assign(f.claim, { qualityDataset: policy.dataset, productCategory: policy.category });
+  }
+  if (certificate) {
+    expect(await messageAdmission(f, [await signClaim(f.key, f.claim)])).toMatchObject({
+      ok: true,
+    });
+    expect(
+      f.recorder.events().some(({ caption }) => caption.includes("no per-record freshness")),
+    ).toBe(true);
+  } else {
+    expect(
+      await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+        task: "urn:test:task",
+        taskId: "urn:test:task",
+        purpose: PURPOSE,
+      }),
+    ).toEqual({ admitted: 1, refused: 0 });
+  }
+  expect(f.memory.facts.get(String(f.claim.id))?.authorities).toContain(party);
+  expect(await messageAdmission(f, [])).toMatchObject({ ok: true });
+  ownList.push({ party, tasks: [], block: true });
+  expect(await messageAdmission(f, [])).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+    detail: expect.stringContaining(party),
+  });
+});
+
+it("retains passing statements on a partial request and keeps a failed required statement's more specific reason", async () => {
+  const f = await fixture(["assessment", "another-assessment"]);
+  expect(await messageAdmission(f, [await signClaim(f.key, f.claim)])).toMatchObject({
+    ok: false,
+    reason: "evidence-missing",
+  });
+  expect(f.memory.context("urn:test:task")).toHaveLength(1);
+  expect(f.memory.facts.has(String(f.claim.id))).toBe(true);
+  const bad = await fixture();
+  bad.claim.asOf = "2025-01-01T00:00:00.000Z";
+  expect(await messageAdmission(bad, [await signClaim(bad.key, bad.claim)])).toMatchObject({
+    ok: false,
+    reason: "stale-data",
+    askMore: true,
+  });
+  expect(bad.recorder.events().some((e) => e.reason === "evidence-missing")).toBe(false);
+  const mixed = await fixture(["assessment", "another-assessment"]);
+  mixed.claim.asOf = "2025-01-01T00:00:00.000Z";
+  const result = await messageAdmission(mixed, [await signClaim(mixed.key, mixed.claim)]);
+  expect(result).toMatchObject({ ok: false, reason: "stale-data", askMore: true });
+  if (!result.ok) expect(result.detail).toContain("Required claim: another assessment");
+  expect(mixed.recorder.events().findLast((e) => e.rule?.id === "CORE-IN-21")?.refs).toContainEqual(
+    expect.objectContaining({ id: "another-assessment" }),
+  );
+});
+
+it("binds coverage to the explicitly referenced item's subject, with explicit subjects taking precedence", async () => {
+  for (const variant of [
+    "referenced",
+    "held-reference",
+    "wrong-reference",
+    "explicit-other-subject",
+    "implicit-party",
+    "ambiguous-reference",
+  ]) {
+    const f = await fixture();
+    f.claim.subject = "urn:test:material-lot";
+    const signed = await signClaim(f.key, f.claim);
+    if (variant === "held-reference")
+      await f.inbound.admitStatements([{ jws: signed }], {
+        task: "urn:test:task",
+        taskId: "urn:test:task",
+        purpose: PURPOSE,
+      });
+    const input: JsonObject =
+      variant === "implicit-party"
+        ? {}
+        : { items: [variant === "wrong-reference" ? "urn:test:unrelated" : String(f.claim.id)] };
+    if (variant === "explicit-other-subject") input.subject = "urn:test:subject";
+    const evidence = variant === "held-reference" ? [] : [signed];
+    if (variant === "ambiguous-reference") {
+      const other = { ...f.claim, id: "urn:test:other-assessment", subject: "urn:test:subject" };
+      input.items = [String(f.claim.id), other.id];
+      evidence.push(await signClaim(f.key, other));
+    }
+    expect(await messageAdmission(f, evidence, input), variant).toMatchObject(
+      ["referenced", "held-reference"].includes(variant)
+        ? { ok: true }
+        : { ok: false, reason: "evidence-missing" },
+    );
+  }
+});
+
+it("asks for the required claim and accepted sources/methods, keeps failed evidence outside context, and admits only a cured retry", async () => {
+  for (const reason of ["method-not-accepted", "stale-data", "source-not-authoritative"]) {
+    const f = await fixture();
+    if (reason === "method-not-accepted") f.claim.method = "self-reported";
+    if (reason === "stale-data") f.claim.asOf = "2025-01-01T00:00:00.000Z";
+    if (reason === "source-not-authoritative") f.sources.assessment = [];
+    const opts = { task: "urn:test:task", operation: OP, purpose: PURPOSE };
+    const bad = { jws: await signClaim(f.key, f.claim) };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await f.inbound.admitStatements([bad], opts)).toEqual({ admitted: 0, refused: 1 });
+      const decision = f.recorder.events().at(-1);
+      expect(decision).toMatchObject({ outcome: "ask-more", reason });
+      expect(decision?.caption).toContain("Required claim: assessment");
+      expect(decision?.caption).toContain("recorded-by-authority");
+      if (reason !== "source-not-authoritative") expect(decision?.caption).toContain(ISSUER);
+      expect(f.memory.facts.size).toBe(0);
+      expect(f.memory.context(opts.task)).toEqual([]);
+    }
+    const intent = {
+      action: "use",
+      operation: OP,
+      target: OP,
+      conversation: "urn:test:conversation",
+      purpose: PURPOSE,
+      parameters: { support: [String(f.claim.id)] },
+    };
+    const release = f.outbound.release(intent, {
+      type: "authorisation-decision",
+      decider: "urn:test:receiver-agent",
+      actionDigest: digestOf(intent),
+      action: intent,
+      at: AT,
+      outcome: "permit",
+      reason: "within-mandate",
+      policy: { id: "urn:test:mandate", digest: "digest", evaluator: "test" },
+    });
+    expect(release).toMatchObject({ outcome: "stop", decision: { reason } });
+    f.claim.method = "recorded-by-authority";
+    f.claim.asOf = AT;
+    f.sources.assessment = [ISSUER];
+    expect(
+      await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], opts),
+    ).toEqual({ admitted: 1, refused: 0 });
+    expect(f.memory.facts.get(String(f.claim.id))?.digest).toBe(digestOf(f.claim));
+    expect(f.memory.context(opts.task)).toHaveLength(1);
+  }
+});
+
+it("keeps unrelated claims and integrity failures on their existing refusal paths", async () => {
+  const f = await fixture();
+  f.claim.method = "self-reported";
+  await f.inbound.admitStatements([{ jws: await signClaim(f.key, f.claim) }], {
+    task: "urn:test:task",
+    operation: "urn:test:unrelated",
+  });
+  expect(f.recorder.events().at(-1)).toMatchObject({
+    outcome: "refuse",
+    reason: "method-not-accepted",
+  });
+  const signed = await signClaim(f.key, f.claim);
+  await f.inbound.admitStatements([{ jws: `${signed.slice(0, -8)}invalid!` }], {
+    task: "urn:test:task",
+    operation: OP,
+  });
+  expect(f.recorder.events().at(-1)?.outcome).toBe("refuse");
+  expect(f.memory.facts.size).toBe(0);
+});
+
+it.each([
+  "accepted",
+  "other",
+  "structured",
+] as const)("uses the issuer of admitted prose to request structured evidence (%s)", async (variant) => {
+  const f = await fixture();
+  if (variant === "other") f.sources.assessment = ["urn:test:another-assessor"];
+  const content = {
+    ...f.claim,
+    id: "urn:test:assessor-letter",
+    claimType: "unstructured-content",
+    value: { contentDigest: digestOf("The damage is serious.") },
+  };
+  const evidence = [await signClaim(f.key, content)];
+  if (variant === "structured") evidence.push(await signClaim(f.key, f.claim));
+  const result = await messageAdmission(f, evidence);
+  expect(f.memory.facts.has(content.id)).toBe(true);
+  if (variant === "structured") {
+    expect(result).toMatchObject({ ok: true });
+    return;
+  }
+  const reason = variant === "accepted" ? "structured-form-required" : "evidence-missing";
+  expect(result).toMatchObject({ ok: false, askMore: true, reason });
+  const coverage = f.recorder.events().findLast((event) => event.rule?.id === "CORE-IN-21");
+  expect(coverage).toMatchObject({ verdict: "ask-more", reason });
+  if (variant === "accepted") {
+    expect(coverage?.refs?.map((ref) => ref.id)).toEqual(["assessment", content.id]);
+    expect(coverage?.caption).toContain(`Ask ${ISSUER}`);
+    expect(coverage?.caption).toContain("recorded-by-authority");
+    expect(coverage?.caption).not.toContain("urn:test:subject");
+  }
+});
+
+const insuranceRoot = new URL("..", import.meta.url).pathname;
+
+it.each([
+  true,
+  false,
+])("holds the policyholder's release with only a signed garage letter (accepted source: %s)", async (accepted) => {
+  const { profile, scenario } = loadCase(insuranceRoot, "insurance-claim-photos");
+  const branch = scenario.branches.find((b) => b.id === "branch-1")!;
+  const garage = scenario.parties.find((party) => party.id === "garage")!;
+  if (!accepted) {
+    branch.profileChange = {
+      claims: {
+        "repair.estimate": {
+          sources: profile.claims
+            .find((claim) => claim.kind === "repair.estimate")!
+            .sources.filter((source) => source !== garage.identity),
+        },
+      },
+    };
+    branch.expect = { outcome: "stop", check: "fitness", reason: "evidence-missing" };
+    delete branch.catalogueExpected;
+  }
+  const [, path] = await runScenario(
+    profile,
+    { ...scenario, branches: [branch] },
+    { compare: false },
+  );
+  const events = path!.trace!.events;
+  const hold = events.findLast((e) => e.kind === "decision")!;
+  expect(hold).toMatchObject({
+    agent: "owner-agent",
+    part: "outbound-gate",
+    outcome: branch.expect.outcome,
+    reason: branch.expect.reason,
+  });
+  expect(
+    events.some((e) => e.agent === "owner-agent" && e.fact?.id.endsWith(":garage-letter")),
+  ).toBe(true);
+  const fitness = events.find(
+    (e) =>
+      e.agent === hold.agent &&
+      e.part === hold.part &&
+      e.gateRun === hold.gateRun &&
+      e.check === "fitness",
+  );
+  expect(fitness).toMatchObject({
+    verdict: accepted ? "ask-more" : "fail",
+    reason: branch.expect.reason,
+  });
+  if (accepted) {
+    expect(fitness?.caption).toContain(garage.name);
+    expect(fitness?.caption).toContain("repair estimate");
+    expect(fitness?.caption).toContain("recorded-by-authority");
+  }
+  expect(
+    events
+      .filter((e) => e.step >= hold.step)
+      .some(
+        (e) => e.agent === "receiver-agent" || ["message-out", "ask-principal"].includes(e.kind),
+      ),
+  ).toBe(false);
+}, 120_000);
+
+it("holds the insurer's core at the coverage check until a structured estimate arrives", async () => {
+  const { profile, scenario } = loadCase(insuranceRoot, "insurance-claim-photos");
+  const branch = scenario.branches.find((b) => b.id === "branch-1")!;
+  const retry = scenario.branches.find((b) => b.id === "needed-claim-left-out")!;
+  const change = branch.change as Pick<Scenario, "script" | "statements" | "stopAfter">;
+  const retryChange = retry.change as Pick<Scenario, "script">;
+  // Lift the policyholder's earlier outbound bar by admitting the estimate locally.
+  change.statements.push(scenario.statements.find((claim) => claim.id === "estimate")!);
+  const admit = change.script.find((step) => step.type === "admit")!;
+  if (admit.type !== "admit") throw new Error("Expected local statement admission");
+  admit.statements.push("estimate");
+  change.script.push(
+    ...retryChange.script.slice(
+      retryChange.script.findIndex((step) => step.id === "approve-exact-account"),
+    ),
+  );
+  delete change.stopAfter;
+  const [, path] = await runScenario(
+    profile,
+    { ...scenario, branches: [branch] },
+    { compare: false },
+  );
+  const events = path!.trace!.events;
+  const challenge = events.find(
+    (e) =>
+      e.agent === "receiver-agent" &&
+      e.kind === "decision" &&
+      e.reason === "structured-form-required",
+  )!;
+  expect(challenge).toMatchObject({
+    part: "inbound-gate",
+    outcome: "ask-more",
+  });
+  const arrival = events.findLast(
+    (e) => e.agent === challenge.agent && e.kind === "message-in" && e.seq < challenge.seq,
+  )!;
+  expect(arrival.seq).toBeLessThan(challenge.seq);
+  const admitted = events.find(
+    (e) =>
+      e.agent === challenge.agent &&
+      e.kind === "decision" &&
+      e.outcome === "admit" &&
+      e.seq > challenge.seq,
+  )!;
+  expect(
+    events.some(
+      (e) =>
+        e.agent === challenge.agent &&
+        e.part === "core" &&
+        e.seq > arrival.seq &&
+        e.seq < admitted.seq,
+    ),
+  ).toBe(false);
+  expect(
+    events.some((e) => e.agent === challenge.agent && e.part === "core" && e.seq > admitted.seq),
+  ).toBe(true);
+}, 120_000);

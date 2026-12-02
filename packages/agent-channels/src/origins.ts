@@ -1,21 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import {
   createGuardedFetch,
   type GuardOptions,
   type guardedFetch,
+  ResponseBodyTooLargeError,
   refuseRedirects,
-  SsrfError,
 } from "@jeswr/guarded-fetch";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { ResponseSizeRefusedError } from "./errors.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
-
-/** guarded-fetch currently shares SsrfError between size caps and other refusals. */
-function isResponseSizeRefusal(error: unknown): boolean {
-  return error instanceof SsrfError && /^Response body for .+ exceeds cap \(/.test(error.message);
-}
 
 /** Buffer only under the guard's deadline, without waiting for source cancellation. */
 async function bufferRequestBody(
@@ -61,8 +57,15 @@ export interface OriginFetchOptions {
     readonly allowLoopback: boolean;
     /** Must run after all transport preflight awaits, immediately before dispatch. */
     readonly beforeDispatch?: () => void;
+    /** Present only when configured: the response body cap the transport must apply. */
+    readonly maxBytes?: number;
   }) => typeof guardedFetch;
   readonly allowLoopback?: boolean;
+  /**
+   * Response body cap in bytes, at most (and by default) 1 MiB. Both the outer guard and the
+   * transport factory apply it while reading the network body, so a larger stream is cancelled.
+   */
+  readonly maxResponseBytes?: number;
   readonly dnsLookup?: GuardOptions["dnsLookup"];
 }
 /** Request-local fence, never a way to override origin or guard policy. */
@@ -75,6 +78,14 @@ export function createOriginScopedFetch(
   options: OriginFetchOptions = {},
 ): (input: Parameters<typeof guardedFetch>[0], init?: OriginRequestInit) => Promise<Response> {
   const { createTransport = createNodeGuardedFetch, allowLoopback, dnsLookup } = options;
+  const { maxResponseBytes } = options;
+  if (
+    maxResponseBytes !== undefined &&
+    (!Number.isSafeInteger(maxResponseBytes) ||
+      maxResponseBytes <= 0 ||
+      maxResponseBytes > MAX_BODY_BYTES)
+  )
+    throw new RangeError("invalid response body cap");
   const allowed = new Set(origins);
   for (const origin of allowed) {
     let url: URL;
@@ -97,13 +108,17 @@ export function createOriginScopedFetch(
         allowLoopback: allowLoopback ?? false,
         maxRedirects: 0,
         ...(beforeDispatch ? { beforeDispatch } : {}),
+        ...(maxResponseBytes === undefined ? {} : { maxBytes: maxResponseBytes }),
       }),
     );
     return refuseRedirects(transport);
   }
   // The outer guard is cheap and per request, so a nested size refusal is recorded locally:
   // guarded-fetch drops transport causes from its sanitised SsrfError.
-  function createGuard(singleHop: typeof guardedFetch, onSizeRefusal: () => void) {
+  function createGuard(
+    singleHop: typeof guardedFetch,
+    onSizeRefusal: (responseOk: boolean) => void,
+  ) {
     return createGuardedFetch({
       pinningFetch: async (input, init) => {
         // The guard always supplies init and its combined caller/deadline signal.
@@ -120,9 +135,9 @@ export function createOriginScopedFetch(
         try {
           return await singleHop(input, transportInit);
         } catch (error) {
-          if (isResponseSizeRefusal(error)) {
-            onSizeRefusal();
-            throw new ResponseSizeRefusedError();
+          if (error instanceof ResponseBodyTooLargeError) {
+            onSizeRefusal(error.responseOk);
+            throw new ResponseSizeRefusedError(error.responseOk);
           }
           // An inner guard may parse Location before refusal and retain it in its cause.
           // Replace the whole error rather than passing untrusted transport details outward.
@@ -131,7 +146,7 @@ export function createOriginScopedFetch(
       },
       allowLoopback,
       dnsLookup,
-      maxBytes: MAX_BODY_BYTES,
+      maxBytes: maxResponseBytes ?? MAX_BODY_BYTES,
       requireDnsPinning: true,
       maxRedirects: 0,
     });
@@ -141,7 +156,7 @@ export function createOriginScopedFetch(
     const beforeDispatch = init?.beforeDispatch;
     // Guard layers sanitize/wrap transport errors. Retain this request's exact fence refusal.
     let refusal: { error: unknown } | undefined;
-    let sizeRefused = false;
+    let nestedResponseOk: boolean | undefined;
     let fenced = false;
     const singleHop = beforeDispatch
       ? createSingleHop(() => {
@@ -154,8 +169,8 @@ export function createOriginScopedFetch(
           }
         })
       : defaultSingleHop;
-    const guarded = createGuard(singleHop, () => {
-      sizeRefused = true;
+    const guarded = createGuard(singleHop, (responseOk) => {
+      nestedResponseOk = responseOk;
     });
     // Snapshot mutable URL/Request inputs before any asynchronous work.
     // Request construction resets inherited referrer settings unless supplied explicitly.
@@ -197,7 +212,9 @@ export function createOriginScopedFetch(
     } catch (error) {
       if (refusal) throw refusal.error;
       // Guard layers sanitise transport errors; keep only the request-local size refusal type.
-      if (sizeRefused || isResponseSizeRefusal(error)) throw new ResponseSizeRefusedError();
+      const responseOk =
+        error instanceof ResponseBodyTooLargeError ? error.responseOk : nestedResponseOk;
+      if (responseOk !== undefined) throw new ResponseSizeRefusedError(responseOk);
       throw error;
     }
     // A transport that drops beforeDispatch (e.g. an older guarded-fetch) would dispatch

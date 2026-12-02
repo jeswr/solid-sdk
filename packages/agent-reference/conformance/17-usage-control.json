@@ -1,0 +1,92 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "17-usage-control.md",
+  "requirements": [
+    {
+      "id": "UC-1",
+      "status": "document-only",
+      "code": ["src/mechanisms/policy-engine.ts", "src/gates/quality.ts"],
+      "tests": ["test/terms-rulings.test.ts", "test/policy-rdf.test.ts"],
+      "traces": ["no-training-terms--branch-1--baseline.json"],
+      "reasons": ["unsupported-term"],
+      "note": "The policy subset defines its actions and constraints and treats unknown terms as indeterminate."
+    },
+    {
+      "id": "UC-2",
+      "status": "document-only",
+      "code": ["src/model/evidence-item.ts", "src/wire/document.ts", "src/gates/inbound.ts"],
+      "tests": ["test/wire.test.ts", "test/content-parts.test.ts"],
+      "traces": ["insurance-claim-photos--baseline.json"],
+      "reasons": [],
+      "note": "The profile defines digest binding between data and its protected terms."
+    },
+    {
+      "id": "UC-3",
+      "status": "document-only",
+      "code": ["src/gates/quality.ts", "src/derive/rules.ts"],
+      "tests": ["test/derive.test.ts", "test/capabilities-b-adversarial.test.ts"],
+      "traces": ["cohort-count--baseline.json"],
+      "reasons": [],
+      "note": "The profile specifies which input terms survive retention and derivation."
+    },
+    {
+      "id": "UC-4",
+      "status": "document-only",
+      "code": ["src/mechanisms/policy-engine.ts", "src/gates/quality.ts"],
+      "tests": ["test/policy-rdf.test.ts", "test/terms-rulings.test.ts"],
+      "traces": ["expenses--baseline.json"],
+      "reasons": [],
+      "note": "The policy decision has separate permit, prohibit and indeterminate outcomes."
+    },
+    {
+      "id": "UC-5",
+      "status": "document-only",
+      "code": ["src/mechanisms/usage-model.ts", "src/gates/outbound.ts"],
+      "tests": ["test/usage-model.test.ts", "test/usage-human-alternative.test.ts"],
+      "traces": ["mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json"],
+      "reasons": [],
+      "note": "The profile defines the roles of rules, the model and human approval, and allows the model only to tighten the rules."
+    },
+    {
+      "id": "UC-6",
+      "status": "document-only",
+      "code": ["src/mechanisms/access-translation.ts", "src/gates/outbound.ts"],
+      "tests": ["test/solid-access-control.test.ts", "test/solid-by-reference.test.ts"],
+      "traces": ["mortgage-main--usage-control-solid-access-control.json"],
+      "reasons": [],
+      "note": "The profile names which enforcement happens at a gate and which happens at the resource holder."
+    },
+    {
+      "id": "UC-7",
+      "status": "document-only",
+      "code": ["src/runtime/duties.ts", "src/runtime/retention.ts"],
+      "tests": ["test/general-duties.test.ts", "test/capabilities-b-adversarial.test.ts"],
+      "traces": ["erasure-request--baseline.json"],
+      "reasons": [],
+      "note": "The profile specifies duties, their deadlines and the evidence of discharge or failure."
+    },
+    {
+      "id": "UC-8",
+      "status": "partly",
+      "code": ["src/gates/quality.ts", "src/gates/outbound.ts"],
+      "tests": [
+        "test/terms-rulings.test.ts",
+        "test/content.test.ts",
+        "test/outside-effect-actions.test.ts"
+      ],
+      "traces": ["no-training-terms--baseline.json"],
+      "reasons": [],
+      "note": "With no terms the receiver allows use within the interaction and fails onward distribution in unit tests, but the published no-training-terms trace shows the outbound gate turning that default into an exact-text principal approval, and no trace shows the default refusing onward sharing."
+    },
+    {
+      "id": "UC-9",
+      "status": "document-only",
+      "code": ["src/gates/quality.ts", "src/mechanisms/policy-engine.ts"],
+      "tests": ["test/terms-rulings.test.ts", "test/usage-human-alternative.test.ts"],
+      "traces": ["mortgage-main--supplier-terms-hold--usage-control-human-approval.json"],
+      "reasons": [],
+      "note": "The profile describes how supplier restrictions and receiver rules combine without weakening either."
+    }
+  ]
+}

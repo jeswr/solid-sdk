@@ -1,6 +1,6 @@
 ---
 name: solid-listening
-description: Use when reading or writing Solid listening-history scrobbles through @jeswr/solid-listening, changing its codegen inputs or SHACL, regenerating its model core, or maintaining its facade over the generated media-sector composite.
+description: Use when reading or writing Solid listening-history scrobbles through @jeswr/solid-listening, writing Suite Music library or history data through its library facade, changing its codegen inputs or SHACL, regenerating its model core, or maintaining its facades over the generated media-sector entities.
 ---
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
@@ -18,10 +18,30 @@ out the ISRC pattern and `media:playedVia`, and narrows `playedWork` to `media:T
 the reasons are in its header. `listening.shacl.ttl` is the published, complete profile
 validated in `src/shape.test.ts`.
 
+`addScrobble` writes one scrobble at caller-chosen subjects (many per document): it runs
+the generated composite build in a scratch store and moves the quads onto the caller's
+subjects with `@rdfjs/wrapper`. Never write generated views directly into a large target:
+every generated write rescans its whole dataset against the runtime's 10,000-read
+migration budget. A written subject may pre-exist only with an identical description
+(shared recording nodes). `src/add-scrobble.test.ts` pins equality with the composite
+build, sharing, and 1,000 calls into one store.
+
 Parse behaviour: required links (`playedWork`, `atTime`) and the track title fail
 closed on any non-conforming value (a language-tagged title rejects the scrobble; README
 "Exact divergences" lists the changes from the July package). The links are `sh:class`-only, so an optional problem on a child (two artists,
 two albums, a malformed optional value) drops only that field.
+
+The Suite Music library (`src/library.ts`) adds five flat entities (`LibraryTrack`,
+`LibraryArtist`, `LibraryAlbum`, `LibraryPlaylist`, `Listen`) under the jeswr.org sector
+namespace the app writes, and reuses the composite's `playedAt` node for instants.
+`libraryTypeQuads` stamps the sector class plus its schema.org co-type;
+`libraryFieldQuads` returns one field's quads from a scratch store (merge them into the
+live dataset after clearing the field) and throws `RangeError` when the model rejects a
+value. The scratch store is for validate-before-mutate, not size: the current runtime
+skips the alias-migration audit for this alias-free model, so a wrapper write on a large
+live dataset works too. Tolerant foreign reads,
+playlist ListItems, instant allocation and `msPlayed` writes stay in the app (README
+"Suite Music library").
 
 From the workspace root:
 

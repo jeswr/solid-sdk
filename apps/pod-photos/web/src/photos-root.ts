@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (storage confinement and fallback reasons)
 //
 // photos-root.ts — derive the gallery ROOT container <PhotoGallery rootUrl> needs
 // from the authenticated session.
@@ -19,9 +20,8 @@
 //   2. fallback: the conventional `${podRoot}photos/` slug (PHOTOS_SLUG). The view
 //      surfaces a small banner when this fallback is used (see App.tsx).
 //
-// Reads go through the library's `freshRdf` (which composes @jeswr/fetch-rdf), so
-// in a real session the auth-patched global fetch carries the DPoP token; tests /
-// the pre-popup public read can pass an explicit fetch.
+// Reads go through the library's `freshRdf` with the host's explicit pod-auth
+// fetch. Omitting it uses the unauthenticated global fetch.
 
 import {
   freshRdf,
@@ -37,6 +37,30 @@ export interface PhotosRoot {
   rootUrl: string;
   /** True when the root came from the conventional fallback, not the Type Index. */
   isFallback: boolean;
+  /**
+   * Why the fallback was used: no index registers the class (`unregistered`), an advertised
+   * index or the profile could not be read (`unreadable`), or the registration points
+   * outside the session's pod root (`outside`). Absent when the root was discovered.
+   */
+  reason?: "unregistered" | "unreadable" | "outside";
+}
+
+/**
+ * True when `url` is `root` or below it: same HTTP(S) origin, path prefix on a segment
+ * boundary, no credentials, no percent-encoded separators or dots a server might decode.
+ */
+export function isInsidePodRoot(url: string, root: string): boolean {
+  if (!URL.canParse(url) || !URL.canParse(root)) return false;
+  const target = new URL(url);
+  const base = new URL(asContainer(root));
+  return (
+    /^https?:$/.test(base.protocol) &&
+    target.origin === base.origin &&
+    !target.username &&
+    !target.password &&
+    !/%(2e|2f|5c)/i.test(target.pathname) &&
+    target.pathname.startsWith(base.pathname)
+  );
 }
 
 /** Ensure a container URL ends in a single trailing slash. */
@@ -52,13 +76,18 @@ function conventionalRoot(podRoot: string): string {
 /**
  * Resolve the photos gallery root for a session. Tries Type-Index discovery of
  * the `schema:Photograph` container first; on ANY discovery failure (no index,
- * unreadable index, no registration) it falls back to `${podRoot}photos/` and
- * flags `isFallback` so the UI can note it. Discovery is best-effort: a failure
- * to read the index must never block the gallery — the fallback always yields a
- * usable root, and the data layer's own scope guards protect every read.
+ * unreadable index, no registration, a registration outside the pod root) it
+ * falls back to `${podRoot}photos/` and flags `isFallback` with the `reason`, so
+ * the UI can say which. Discovery is best-effort: a failure to read the index
+ * must never block the gallery.
  *
- * @param fetchImpl - omit in production so the auth-patched global fetch runs;
- *   the login flow may pass the pre-popup public fetch for a profile read.
+ * The located container comes from profile and index data that other apps (or,
+ * for a public index with a loose ACL, other people) can write, and the gallery
+ * then reads it with the session's authenticated fetch under the title "Your
+ * photos". It is therefore accepted only inside `podRoot`.
+ *
+ * @param opts.fetchImpl - authenticated transport for profile and index reads;
+ *   omit to use the unauthenticated global fetch.
  */
 export async function resolvePhotosRoot(opts: {
   webId: string;
@@ -66,38 +95,45 @@ export async function resolvePhotosRoot(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<PhotosRoot> {
   const { webId, podRoot, fetchImpl } = opts;
-  const fallback: PhotosRoot = { rootUrl: conventionalRoot(podRoot), isFallback: true };
+  const fallback = (reason: NonNullable<PhotosRoot["reason"]>): PhotosRoot => ({
+    rootUrl: conventionalRoot(podRoot),
+    isFallback: true,
+    reason,
+  });
+  let indexUrls: string[];
   try {
     const { dataset: profile } = await freshRdf(webId, fetchImpl);
     const links = typeIndexLinks(webId, profile);
-    // Try BOTH advertised indexes in priority order (private first, then public).
-    // Checking only `privateIndex ?? publicIndex` is a bug: a profile may advertise
-    // a private index that lacks the schema:Photograph registration (or is
-    // unreadable / unparseable) WHILE a public index DOES register it — only
-    // falling back to the conventional path after NEITHER index yields a usable
-    // schema:Photograph instanceContainer is correct cross-app discovery.
-    const indexUrls = [links.privateIndex, links.publicIndex].filter(
+    // Try BOTH advertised indexes in priority order (private first, then public): a private
+    // index may lack the registration (or be unreadable) while the public one has it.
+    indexUrls = [links.privateIndex, links.publicIndex].filter(
       (u): u is string => typeof u === "string" && u.length > 0,
     );
-    for (const indexUrl of indexUrls) {
-      const located = await locatePhotographContainer(indexUrl, fetchImpl);
-      if (located) return { rootUrl: asContainer(located), isFallback: false };
-    }
-    return fallback;
   } catch {
-    // No usable Type Index (absent / unreadable / unparseable) — fall back to the
-    // conventional path. Never block the gallery on discovery.
-    return fallback;
+    return fallback("unreadable");
   }
+  let reason: NonNullable<PhotosRoot["reason"]> = "unregistered";
+  for (const indexUrl of indexUrls) {
+    const located = await locatePhotographContainer(indexUrl, fetchImpl);
+    if (located === "unreadable") {
+      reason = "unreadable";
+    } else if (located !== undefined) {
+      if (isInsidePodRoot(located, podRoot))
+        return { rootUrl: asContainer(located), isFallback: false };
+      // Keep looking: the other index may hold a usable registration.
+      reason = "outside";
+    }
+  }
+  return fallback(reason);
 }
 
 /**
  * Locate the first registered `schema:Photograph` `solid:instanceContainer` in one
- * Type Index document. Returns `undefined` when the index is unreadable /
- * unparseable / has no usable registration — so the caller can try the NEXT
- * advertised index (rather than aborting discovery on one bad index). Per-index
- * read failures are swallowed deliberately: an unreadable private index must not
- * stop the public index from being consulted.
+ * Type Index document. Returns `undefined` when the index has no usable
+ * registration (or does not exist), and `"unreadable"` when it is forbidden / failing / unparseable —
+ * so the caller can try the NEXT advertised index (an unreadable private index
+ * must not stop the public index from being consulted) and still tell the user
+ * the truth afterwards.
  */
 async function locatePhotographContainer(
   indexUrl: string,
@@ -110,7 +146,10 @@ async function locatePhotographContainer(
       .locate(PHOTOGRAPH_CLASS)
       .map((l) => l.container)
       .find((c): c is string => typeof c === "string" && c.length > 0);
-  } catch {
-    return undefined;
+  } catch (error) {
+    // An advertised index that does not exist registers nothing; anything else (401, 403,
+    // 5xx, network, parse) means we could not look.
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 404 || status === 410 ? undefined : "unreadable";
   }
 }

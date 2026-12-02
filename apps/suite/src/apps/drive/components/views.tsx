@@ -1,3 +1,5 @@
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -5,13 +7,17 @@
 
 /** Drive's route bodies: folder, Recent, Starred, Shared, Search, Trash and preview. */
 
+import { visibleSharedItems } from "@jeswr/suite-sdk/shared";
 import { Alert, AlertDescription, Button, FileTypeIcon, IconButton } from "@jeswr/suite-ui";
 import { Clock, FolderOpen, HardDrive, Search, Star, Trash2, Users } from "lucide-react";
-import { notFound, useSearchParams } from "next/navigation";
+import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRef, InvalidRefError } from "@/lib/refs";
+import { useHiddenSharedItems } from "@/lib/shared/hidden";
 import { AppHeading } from "@/shell/app-frame";
 import { usePageRouteParams } from "../../../lib/route-params";
+import { workbookHref } from "../../sheets/lib/routes";
+import { groupRecentByDay } from "../lib/activity";
 import {
   type DriveClient,
   DriveError,
@@ -20,10 +26,11 @@ import {
   nameOf,
   parentOf,
 } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatSize } from "../lib/view/view";
-import { useDrive, useFolder } from "../state/drive-context";
+import { ForeignPreviewScope, useDrive, useFolder } from "../state/drive-context";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { pruneDeleted } from "../state/prefs";
 import { withHydratedMetadata } from "../state/resource";
@@ -46,9 +53,12 @@ function useRefParam(pattern: string): string | undefined {
 }
 
 export function FolderView({ url }: { url?: string }) {
-  const { driveRoot, uploads } = useDrive();
+  const { driveRoot, uploads, session } = useDrive();
   const ui = useDriveUi();
   const folder = url ?? driveRoot;
+  // Who else can open another person's items is theirs to know: a "—" there would read as
+  // "private" for the very items that were shared with you, so that listing has no column.
+  const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
   const isRoot = folder === driveRoot;
   const recordOpen = useRecordSharedOpen();
@@ -73,7 +83,9 @@ export function FolderView({ url }: { url?: string }) {
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
         {...(folder ? { folder } : {})}
-        columns={["owner", "modified", "size"]}
+        columns={
+          ownFolder ? ["owner", "modified", "size", "shared"] : ["owner", "modified", "size"]
+        }
         empty={
           isRoot
             ? {
@@ -108,6 +120,7 @@ export function FolderView({ url }: { url?: string }) {
 
 export function FolderRefView() {
   const url = useRefParam("/drive/f/[ref]");
+  const { session } = useDrive();
   if (!url)
     return (
       <div className="drv-boot" role="status">
@@ -115,7 +128,18 @@ export function FolderRefView() {
       </div>
     );
   if (!url.endsWith("/")) notFound();
-  return <FolderView url={url} />;
+  // Resolve legacy Drive folder links through metadata before showing workbook internals.
+  if (parentOf(url) === new URL("sheets/", session.storageUrl).href)
+    return (
+      <ForeignPreviewScope url={url}>
+        <ResolvedPreviewRouteView url={url} />
+      </ForeignPreviewScope>
+    );
+  return (
+    <ForeignPreviewScope url={url}>
+      <FolderView url={url} />
+    </ForeignPreviewScope>
+  );
 }
 
 /** A cancellable tree scan; results are tied to the root, query and request generation. */
@@ -199,6 +223,11 @@ function useTreeFiles(query?: string) {
   return { items: current?.items, error: current?.error, load };
 }
 
+/** Recent's Today / Yesterday / Earlier this week / Earlier headers (04-drive §2.3). */
+function groupByDay(items: readonly BrowserItem[]) {
+  return groupRecentByDay(items, new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 export function RecentView() {
   const { items, error, load } = useTreeFiles();
   return (
@@ -209,6 +238,7 @@ export function RecentView() {
       onRetry={load}
       columns={["location", "modified", "size"]}
       fixedOrder
+      groupBy={groupByDay}
       empty={{
         title: "Nothing recent yet",
         body: "Files you open or change will show up here",
@@ -299,7 +329,8 @@ export function StarredView() {
 }
 
 export function SharedView() {
-  const { client, prefs, updatePrefs } = useDrive();
+  const { client, prefs, updatePrefs, session } = useDrive();
+  const { hidden } = useHiddenSharedItems(session.webId);
   const saved = useMemo<BrowserItem[]>(
     () =>
       latestShared(prefs.openedShared).map((entry) => {
@@ -319,7 +350,11 @@ export function SharedView() {
       }),
     [client, prefs.openedShared],
   );
-  const urls = JSON.stringify(saved.map(({ url }) => url));
+  // An announced URL is the sender's choice: it is requested only when the user opens it.
+  const announced = new Set(
+    prefs.openedShared.filter((entry) => entry.announced).map((entry) => entry.url),
+  );
+  const urls = JSON.stringify(saved.map(({ url }) => url).filter((url) => !announced.has(url)));
   const [snapshot, setSnapshot] = useState<{
     client: DriveClient;
     urls: string;
@@ -356,7 +391,10 @@ export function SharedView() {
     };
   }, [client, urls, version, updatePrefs]);
   const current = snapshot?.client === client && snapshot.urls === urls ? snapshot : undefined;
-  const items = saved.filter(({ url }) => !current?.missing.includes(url));
+  const items = visibleSharedItems(
+    saved.filter(({ url }) => !current?.missing.includes(url)),
+    hidden,
+  );
   return (
     <FileBrowser
       title="Shared with me"
@@ -411,7 +449,11 @@ export function PreviewRouteView() {
         Loading…
       </div>
     );
-  return <ResolvedPreviewRouteView url={url} />;
+  return (
+    <ForeignPreviewScope url={url}>
+      <ResolvedPreviewRouteView url={url} />
+    </ForeignPreviewScope>
+  );
 }
 
 function ResolvedPreviewRouteView({ url }: { url: string }) {
@@ -469,8 +511,15 @@ function ResolvedPreviewRouteView({ url }: { url: string }) {
         Loading…
       </div>
     );
+  if (item.workbook) return <WorkbookRedirect url={item.url} />;
   if (item.kind === "folder") return <FolderView url={url} />;
   return <PreviewPage item={item} parent={parentOf(url)} />;
+}
+
+function WorkbookRedirect({ url }: { url: string }) {
+  const router = useRouter();
+  useEffect(() => router.replace(workbookHref(url)), [router, url]);
+  return <a href={workbookHref(url)}>Open spreadsheet in Sheets</a>;
 }
 
 export function TrashView() {

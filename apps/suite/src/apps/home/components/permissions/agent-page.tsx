@@ -1,12 +1,15 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Globe, Users } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import type { ClientMetadata } from "../../lib/permissions";
+import { clientLogoSource } from "../../lib/permissions/demo-client";
 import { agentId, agentName, permissionDate, sameAgent } from "../../lib/permissions/view";
 import { usePermissions } from "../../state/permissions";
 import { useHomeSession } from "../home-app";
@@ -18,7 +21,21 @@ import {
 } from "./permissions-page";
 
 export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
-  const [showLogo, setShowLogo] = useState(false);
+  // What was resolved, and for which logo address: a document that later names another logo
+  // must not keep showing the old image (or its failure).
+  const [resolved, setResolved] = useState<{ uri: string; source?: string }>();
+  const wanted = useRef(metadata.logoUri);
+  wanted.current = metadata.logoUri;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const current = resolved?.uri === metadata.logoUri ? resolved : undefined;
+  const logo = current?.source;
+  const logoError = current !== undefined && !current.source;
   return (
     <section className="hm-permission-about" aria-labelledby="client-about">
       <h2 id="client-about">What this app says about itself</h2>
@@ -41,21 +58,32 @@ export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
         )}
       </div>
       {metadata.logoUri &&
-        (showLogo ? (
+        (logo ? (
           // biome-ignore lint/performance/noImgElement: A consented remote logo must load directly with no referrer, as specified.
           <img
             className="hm-permission-logo"
-            src={metadata.logoUri}
+            src={logo}
             referrerPolicy="no-referrer"
             alt={`${metadata.name || "App"} logo`}
             width={56}
             height={56}
           />
         ) : (
-          <Button variant="outline" onClick={() => setShowLogo(true)}>
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const uri = metadata.logoUri as string;
+              const source = await clientLogoSource(uri);
+              // Dropped when the card went away or now shows another logo address.
+              if (mounted.current && wanted.current === uri)
+                setResolved({ uri, ...(source ? { source } : {}) });
+            }}
+          >
             Show logo
           </Button>
         ))}
+      {/* Always mounted: a live region inserted already filled is often not announced. */}
+      <p role="status">{logoError ? "Couldn't load the logo" : ""}</p>
       {!metadata.name &&
         !metadata.uri &&
         !metadata.policyUri &&

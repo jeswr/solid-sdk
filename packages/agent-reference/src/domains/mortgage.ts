@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 /**
  * Domain adapter: UC-01 mortgage prequalification (synthetic; no real lending, account or
@@ -18,6 +19,7 @@
  *   valuation branch: fee → consumer `compensate` action → approval → instruction
  *   submitted; settlement unknown ⇒ obligation fulfilment unresolved.
  */
+
 import type { OdrlPolicy } from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
@@ -31,8 +33,11 @@ import type {
   JsonObject,
   ProposeBody,
 } from "../core/types.js";
+import { referenceGrant } from "../mechanisms/access-pointer.js";
 import { TYP } from "../mechanisms/statements.js";
+import { confidenceMeasurementSchema } from "../model/reliance-confidence.js";
 import type { OperationDescription } from "../profile/description.js";
+import { MORTGAGE_CONTENT } from "../profile/mortgage.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
 import type {
   AgreementPlan,
@@ -42,7 +47,8 @@ import type {
   HandlerReply,
   OperationHandler,
 } from "../runtime/operations.js";
-import type { PurposeBoundStore } from "./purpose-store.js";
+import { incomeProvenanceSchema, salaryCreditsSchema } from "../suites/reliance-corroboration.js";
+import type { PurposeBoundStore } from "./purpose-store-core.js";
 import { PAYMENT_OP } from "./scheduling.js";
 
 export const PREQUAL_OP = { id: `${AWP}op/mortgage-prequalification`, version: "0.1" } as const;
@@ -94,10 +100,17 @@ export const evidenceSchema = z
       .max(36)
       .optional(),
     balance: z.number().min(0).max(1e9).optional(),
+    annualGrossIncome: z.number().min(0).max(1e9).optional(),
+    employerName: z.string().min(1).max(256).optional(),
+    selectiveCredentialDigest: z.string().optional(),
     asOf: iso.optional(),
     issuedAt: iso,
     /** How the issuer produced the claim (e.g. `recorded-by-authority`). Optional. */
     method: z.string().max(64).optional(),
+    employmentStatus: z.strictObject({ codeList: z.string().url(), code: z.string() }).optional(),
+    qualityMeasurement: confidenceMeasurementSchema.optional(),
+    incomeProvenance: incomeProvenanceSchema.optional(),
+    salaryCredits: salaryCreditsSchema.optional(),
     /** The issuer's terms of use (ODRL, pilot subset, plus a deletion duty). Optional. */
     terms: z.record(z.string(), z.unknown()).optional(),
     synthetic: z.literal(true),
@@ -125,8 +138,15 @@ const evidenceRequestTerms = z.strictObject({
     .array(
       z.strictObject({
         claimType: z.string().max(128),
+        optional: z.boolean().optional(),
         periodMonths: z.number().int().min(1).max(36),
         currency: z.string().regex(/^[A-Z]{3}$/),
+        employmentStatus: z
+          .strictObject({ codeList: z.string().url(), codes: z.array(z.string()) })
+          .optional(),
+        incomeDefinition: z
+          .strictObject({ term: z.string().url(), label: z.literal("irregular income") })
+          .optional(),
       }),
     )
     .min(1)
@@ -189,6 +209,15 @@ const valuationTerms = z.strictObject({
   synthetic: z.literal(true),
 });
 
+export const PAYMENT_INSTRUCTION_ADAPTER = "payment.instruction";
+
+export function valuationFeeInput(terms: JsonObject, payee: Iri): JsonObject | undefined {
+  const parsed = valuationTerms.safeParse(terms);
+  if (!parsed.success) return undefined;
+  const { amount, currency } = parsed.data.fee;
+  return { amount, currency, payee };
+}
+
 // ------------------------------------------------------------------ descriptions
 
 export function prequalDescription(
@@ -198,7 +227,7 @@ export function prequalDescription(
   return {
     id: PREQUAL_OP.id,
     version: PREQUAL_OP.version,
-    label: "Mortgage prequalification with a bounded evidence request (synthetic)",
+    label: "Mortgage decision in principle with a bounded evidence request (synthetic)",
     pattern: "negotiate",
     access: "represented",
     roles,
@@ -215,6 +244,7 @@ export function prequalDescription(
 // ------------------------------------------------------------------ consumer side
 
 export interface WalletItem {
+  readonly format?: string;
   readonly jws: string;
   readonly statement: EvidenceStatement;
 }
@@ -228,15 +258,22 @@ export interface ConsumerPolicy {
 }
 
 export class ConsumerMortgageHandler implements OperationHandler {
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly agreementDelivery = "acceptor";
-  readonly description = prequalDescription([MODEL_MONTHLY], ["initiator"]);
+  readonly description: OperationDescription;
   readonly termsSchema = prequalTerms as unknown as z.ZodType<JsonObject>;
   readonly requiresRepresentation = true;
 
   constructor(
     private readonly wallet: readonly WalletItem[],
     private readonly policy: ConsumerPolicy,
-  ) {}
+    selectiveAnnual = false,
+  ) {
+    this.description = prequalDescription(
+      [selectiveAnnual ? MODEL_ANNUAL : MODEL_MONTHLY],
+      ["initiator"],
+    );
+  }
 
   intentForProposal(ctx: HandlerContext, terms: JsonObject): ActionIntent {
     return {
@@ -250,11 +287,30 @@ export class ConsumerMortgageHandler implements OperationHandler {
     };
   }
 
+  intentForInvoke(ctx: HandlerContext, _input: JsonObject): ActionIntent {
+    return {
+      operation: PREQUAL_OP.id,
+      action: "use",
+      target: PREQUAL_OP.id,
+      purpose: PURPOSE.mortgageApplication,
+      recipient: ctx.peer.party,
+      conversation: ctx.conversation.id,
+      parameters: {},
+    };
+  }
+
   private disclosureIntent(
     ctx: HandlerContext,
     t: EvidenceRequestTerms,
     termsDigest: string,
   ): ActionIntent {
+    const matching = this.matching(t, ctx);
+    const access = matching.flatMap(({ statement }) => {
+      const held = ctx.referenceResource?.(statement.id, t.retentionDays);
+      return held && ctx.peer.actor
+        ? [{ item: statement.id, ...held, reader: ctx.peer.actor }]
+        : [];
+    });
     return {
       operation: PREQUAL_OP.id,
       action: "distribute",
@@ -263,9 +319,8 @@ export class ConsumerMortgageHandler implements OperationHandler {
       ...(ctx.peer.party ? { recipient: ctx.peer.party } : {}),
       parameters: {
         termsDigest,
-        evidence: this.matching(t)
-          .map((w) => w.statement.id)
-          .sort(),
+        ...(access.length ? { access } : {}),
+        evidence: matching.map((w) => w.statement.id).sort(),
         onward: t.onward.map((o) => o.recipient).sort(),
         retentionDays: t.retentionDays,
       },
@@ -273,11 +328,13 @@ export class ConsumerMortgageHandler implements OperationHandler {
     };
   }
 
-  private matching(t: EvidenceRequestTerms): WalletItem[] {
-    return this.wallet.filter((w) =>
-      t.evidenceRequest.some(
-        (r) => r.claimType === w.statement.claimType && r.currency === w.statement.currency,
-      ),
+  private matching(t: EvidenceRequestTerms, ctx: HandlerContext): WalletItem[] {
+    return this.wallet.filter(
+      (w) =>
+        ctx.admittedStatement(w.statement.id, digestOf(w.statement)) &&
+        t.evidenceRequest.some(
+          (r) => r.claimType === w.statement.claimType && r.currency === w.statement.currency,
+        ),
     );
   }
 
@@ -316,7 +373,8 @@ export class ConsumerMortgageHandler implements OperationHandler {
       };
     }
     const missing = t.evidenceRequest.filter(
-      (r) => !this.wallet.some((w) => w.statement.claimType === r.claimType),
+      (r) =>
+        !r.optional && !this.matching(t, ctx).some((w) => w.statement.claimType === r.claimType),
     );
     if (missing.length > 0)
       return {
@@ -329,7 +387,7 @@ export class ConsumerMortgageHandler implements OperationHandler {
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
     const t = evidenceRequestTerms.parse(agreement.terms);
-    const items = this.matching(t);
+    const items = this.matching(t, ctx);
     return {
       requiredOutcomes: ["peer"],
       messages: [
@@ -341,12 +399,16 @@ export class ConsumerMortgageHandler implements OperationHandler {
             operation: PREQUAL_OP,
             output: {
               evidenceCount: items.length,
-              note: "issuer-signed statements relayed in evidence; the consumer's agent is not their author",
+              provenance: "relayed-source-statements",
             },
           },
           intent: this.disclosureIntent(ctx, t, agreement.termsDigest),
           evidence: items.map(
-            (w): EvidenceItem => ({ role: "credential", format: "jws-compact", value: w.jws }),
+            (w): EvidenceItem => ({
+              role: "credential",
+              format: w.format ?? "jws-compact",
+              value: w.jws,
+            }),
           ),
         },
       ],
@@ -367,6 +429,9 @@ export interface LenderConfig {
   readonly acceptedModels: readonly { id: string; version: string }[];
   readonly retentionDays: number;
   readonly store: PurposeBoundStore;
+  readonly derivationRule?: Iri;
+  readonly selectiveAnnual?: boolean;
+  readonly nationalInsuranceRequested?: boolean;
 }
 
 function monthIndex(ym: string): number {
@@ -399,56 +464,21 @@ export function grantFromTerms(
   consumer: Iri,
   lender: Iri,
 ): { target: Iri; policy: OdrlPolicy } {
-  const target = `${agreement.id}#evidence`;
-  return {
-    target,
-    policy: {
-      id: `${agreement.id}#grant`,
-      type: "Agreement",
-      assigner: consumer,
-      assignee: lender,
-      conflict: "prohibit",
-      permissions: [
-        {
-          id: `${agreement.id}#read-for-purpose`,
-          type: "permission",
-          action: "read",
-          target,
-          constraints: [{ leftOperand: "purpose", operator: "isAnyOf", rightOperand: [t.purpose] }],
-        },
-        ...t.onward.map((o, i) => ({
-          id: `${agreement.id}#onward-${i}`,
-          type: "permission" as const,
-          action: "distribute" as const,
-          target,
-          constraints: [
-            {
-              leftOperand: "purpose" as const,
-              operator: "isAnyOf" as const,
-              rightOperand: [o.purpose],
-            },
-            {
-              leftOperand: "recipient" as const,
-              operator: "isAnyOf" as const,
-              rightOperand: [o.recipient],
-            },
-          ],
-        })),
-      ],
-      prohibitions: t.prohibitedPurposes.map((p, i) => ({
-        id: `${agreement.id}#prohibited-${i}`,
-        type: "prohibition" as const,
-        action: "use" as const,
-        target,
-        constraints: [
-          { leftOperand: "purpose" as const, operator: "isAnyOf" as const, rightOperand: [p] },
-        ],
-      })),
-    },
-  };
+  return referenceGrant(agreement.id, t, consumer, lender);
 }
 
 export class LenderPrequalHandler implements OperationHandler {
+  readonly referenceEvidenceSchema = evidenceSchema;
+
+  eraseReferenceCopy(item: Iri, grant: Iri): boolean {
+    const result = this.cfg.store.purgeExpired(1, { item, grant });
+    return (
+      !result.evidencePending.length &&
+      !this.cfg.store.inventory().some((stored) => stored.id === item && stored.grant === grant)
+    );
+  }
+
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly agreementDelivery = "acceptor";
   readonly description: OperationDescription;
   readonly termsSchema = prequalTerms as unknown as z.ZodType<JsonObject>;
@@ -475,10 +505,24 @@ export class LenderPrequalHandler implements OperationHandler {
       model: model.id,
       modelVersion: model.version,
       application: app.data,
-      applicationId: `${ctx.conversation.id}#application`,
+      applicationId: ctx.identifierFor({ conversation: ctx.conversation.id, item: "application" }),
       evidenceRequest: [
-        { claimType: CLAIM.incomeMonthly, periodMonths: 12, currency: "USD" },
+        {
+          claimType: this.cfg.selectiveAnnual ? "income.gross.annual" : CLAIM.incomeMonthly,
+          periodMonths: 12,
+          currency: "USD",
+        },
         { claimType: CLAIM.depositBalance, periodMonths: 1, currency: "USD" },
+        ...(this.cfg.nationalInsuranceRequested
+          ? [
+              {
+                claimType: "income.national-insurance",
+                periodMonths: 12,
+                currency: "USD",
+                optional: true,
+              },
+            ]
+          : []),
       ],
       purpose: PURPOSE.creditAssessment,
       recipients: [this.cfg.lender],
@@ -515,6 +559,12 @@ export class LenderPrequalHandler implements OperationHandler {
     return { requiredOutcomes: ["self"] };
   }
 
+  onInvoke(_ctx: HandlerContext, body: import("../core/types.js").InvokeBody): HandlerReply {
+    return body.input.request === "decision-in-principle"
+      ? { type: "none" }
+      : { type: "unsupported", reason: "unsupported-term" };
+  }
+
   async onDeliver(
     ctx: HandlerContext,
     body: DeliverBody,
@@ -534,6 +584,7 @@ export class LenderPrequalHandler implements OperationHandler {
       };
     const terms = evidenceRequestTerms.parse(ctx.getState<JsonObject>(`terms:${agreement}`) ?? {});
     const subject = ctx.peer.party;
+    const pending = ctx.pendingReferences ?? [];
     const checked: JsonObject[] = [];
     const accepted: Array<{ s: EvidenceStatement; digest: string }> = [];
     for (const item of evidence.filter((e) => e.role === "credential")) {
@@ -548,7 +599,11 @@ export class LenderPrequalHandler implements OperationHandler {
         protectedObject: v.verification.protectedObject,
       };
       if (!s || v.verification.outcome !== "valid") {
-        checked.push({ ...entry, accepted: false, reason: "integrity check failed" });
+        checked.push({ ...entry, accepted: false, reason: "evidence-invalid" });
+        continue;
+      }
+      if (this.cfg.derivationRule && !ctx.admittedStatement(s.id, digestOf(s))) {
+        checked.push({ ...entry, accepted: false, reason: "evidence-invalid" });
         continue;
       }
       entry.id = s.id;
@@ -572,7 +627,7 @@ export class LenderPrequalHandler implements OperationHandler {
         checked.push({
           ...entry,
           accepted: false,
-          reason: `source not accepted for ${s.claimType}`,
+          reason: "source-not-authoritative",
         });
         continue;
       }
@@ -580,7 +635,7 @@ export class LenderPrequalHandler implements OperationHandler {
         checked.push({
           ...entry,
           accepted: false,
-          reason: "evidence is about a different subject",
+          reason: "subject-mismatch",
         });
         continue;
       }
@@ -591,19 +646,24 @@ export class LenderPrequalHandler implements OperationHandler {
         checked.push({
           ...entry,
           accepted: false,
-          reason: "not requested (excess disclosure ignored)",
+          reason: "excessive-scope",
         });
         continue;
       }
       checked.push({ ...entry, accepted: true });
       accepted.push({ s, digest: v.verification.protectedObject });
     }
+    // Evidence the inbound gate refused never reaches this handler. The receipt still lists
+    // it, from the gate's own summary: labels and the reason, never the claim's value.
+    for (const refused of (await ctx.refusedEvidence?.()) ?? [])
+      checked.push({ ...refused, accepted: false });
     const grant = grantFromTerms(
       { id: agreement } as Agreement,
       terms,
       subject ?? "unknown",
       this.cfg.lender,
     );
+    ctx.setState(`grant:${ctx.conversation.id}`, grant.policy as unknown as JsonObject);
     const validUntil = new Date(
       Date.parse(ctx.now) + terms.retentionDays * 86_400_000,
     ).toISOString();
@@ -625,8 +685,36 @@ export class LenderPrequalHandler implements OperationHandler {
         },
       });
       stored.push(s.id);
+      if (
+        this.cfg.selectiveAnnual &&
+        s.claimType === "income.gross.annual" &&
+        typeof s.annualGrossIncome === "number"
+      ) {
+        ctx.record({
+          type: "content-appraisal",
+          subject: s.id,
+          outcome: "source-assured-annual-income",
+          value: s.annualGrossIncome,
+          employer: s.employerName,
+          notClaimed: ["recomputation-from-hidden-months"],
+        });
+        derived = {
+          annualGrossIncome: s.annualGrossIncome,
+          currency: s.currency,
+          derivedFrom: s.id,
+        };
+      }
       if (s.claimType === CLAIM.incomeMonthly) {
-        const a = annualise(s);
+        const evaluated = this.cfg.derivationRule
+          ? ctx.evaluateRule?.(this.cfg.derivationRule, s.subject, terms.purpose)
+          : undefined;
+        const a = this.cfg.derivationRule
+          ? evaluated?.ok &&
+            evaluated.statement.claimType === "income.gross.annual.derived" &&
+            typeof evaluated.statement.value === "number"
+            ? { value: evaluated.statement.value, months: 12 }
+            : { problem: evaluated && !evaluated.ok ? evaluated.reason : "rule-not-accepted" }
+          : annualise(s);
         ctx.record({
           type: "content-appraisal",
           subject: s.id,
@@ -662,13 +750,14 @@ export class LenderPrequalHandler implements OperationHandler {
       }
     }
     const missing = terms.evidenceRequest
-      .filter((r) => !accepted.some((a) => a.s.claimType === r.claimType))
+      .filter((r) => !r.optional && !accepted.some((a) => a.s.claimType === r.claimType))
       .map((r) => r.claimType);
     ctx.setState(`stored:${ctx.conversation.id}`, stored);
+    if (pending.length) ctx.setState(`reference-missing:${ctx.conversation.id}`, missing);
     ctx.setState(`application:${ctx.conversation.id}`, terms.application as unknown as JsonObject);
     return {
       type: "receipt",
-      activity: `${ctx.conversation.id}#intake-check`,
+      activity: ctx.identifierFor({ conversation: ctx.conversation.id, item: "intake-check" }),
       outcome: "completed",
       final: false,
       observed: {
@@ -677,12 +766,57 @@ export class LenderPrequalHandler implements OperationHandler {
         checked,
         ...(derived ? { derived } : {}),
         missing,
-        completeness: missing.length === 0 ? "all requested evidence types accepted" : "incomplete",
-        notClaimed: [
-          "approval",
-          "truth of the income figures",
-          "completeness of the applicant's finances",
-        ],
+        ...(pending.length ? { pendingReferences: pending.length } : {}),
+        completeness: missing.length === 0 ? "all-requested-types-accepted" : "incomplete",
+        notClaimed: ["approval", "truth-of-income", "complete-finances"],
+      },
+    };
+  }
+
+  onReferenceRead(
+    ctx: HandlerContext,
+    pointer: import("../mechanisms/access-pointer.js").AccessPointer,
+    fact: import("../gates/common.js").AdmittedFact,
+  ): import("../runtime/operations.js").ReferenceReadReceipt | undefined {
+    const terms = evidenceRequestTerms.parse(
+      ctx.getState<JsonObject>(`terms:${pointer.agreement}`),
+    );
+    const s = evidenceSchema.parse(fact.statement);
+    if (
+      !terms.evidenceRequest.some((r) => r.claimType === s.claimType && r.currency === s.currency)
+    )
+      return undefined;
+    const stored = ctx.getState<string[]>(`stored:${ctx.conversation.id}`) ?? [];
+    if (stored.includes(s.id)) return undefined;
+    this.cfg.store.put({
+      id: s.id,
+      claimType: s.claimType,
+      subject: s.subject,
+      source: s.issuer,
+      data: s as unknown as JsonObject,
+      grant: {
+        id: pointer.terms.grant.id,
+        target: `${pointer.agreement}#evidence`,
+        policy: pointer.terms.grant,
+        assignee: this.cfg.lender,
+        validUntil: pointer.copy.deleteBy,
+      },
+    });
+    ctx.record({ type: "reference-copy-stored", item: s.id, deleteBy: pointer.copy.deleteBy });
+    ctx.setState(`stored:${ctx.conversation.id}`, [...stored, s.id]);
+    const missing = (
+      ctx.getState<string[]>(`reference-missing:${ctx.conversation.id}`) ?? []
+    ).filter((claimType) => claimType !== s.claimType);
+    ctx.setState(`reference-missing:${ctx.conversation.id}`, missing);
+    return {
+      type: "receipt",
+      activity: ctx.identifierFor({ conversation: ctx.conversation.id, item: "reference-read" }),
+      outcome: "completed",
+      final: false,
+      observed: {
+        stage: "received-and-checked",
+        missing,
+        completeness: missing.length ? "incomplete" : "all-requested-types-accepted",
       },
     };
   }
@@ -691,6 +825,7 @@ export class LenderPrequalHandler implements OperationHandler {
 // ------------------------------------------------------------------ lender → underwriter
 
 export class LenderUnderwritingHandler implements OperationHandler {
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly agreementDelivery = "acceptor";
   readonly description: OperationDescription = {
     id: UNDERWRITING_OP.id,
@@ -745,7 +880,7 @@ export class LenderUnderwritingHandler implements OperationHandler {
     } as JsonObject);
     return {
       type: "receipt",
-      activity: `${ctx.conversation.id}#result-received`,
+      activity: ctx.identifierFor({ conversation: ctx.conversation.id, item: "result-received" }),
       outcome: "completed",
       final: true,
       observed: { stage: "underwriting-result-received", sourceAuthority: authority.outcome },
@@ -754,6 +889,7 @@ export class LenderUnderwritingHandler implements OperationHandler {
 }
 
 export class UnderwriterHandler implements OperationHandler {
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly agreementDelivery = "acceptor";
   readonly description: OperationDescription = {
     id: UNDERWRITING_OP.id,
@@ -830,11 +966,7 @@ export class UnderwriterHandler implements OperationHandler {
         depositCoversGap: depositOk,
       },
       rule: `${AWP}rule/synthetic-underwriting-thresholds/1`,
-      limitations: [
-        "synthetic thresholds",
-        "relies on the lender's attested derived income",
-        "not a lending decision",
-      ],
+      limitations: ["synthetic-thresholds", "lender-attested-income", "not-a-lending-decision"],
     };
     return {
       requiredOutcomes: ["peer"],
@@ -865,7 +997,7 @@ export class UnderwriterHandler implements OperationHandler {
 // ------------------------------------------------------------------ valuation fee branch
 
 export class SyntheticPaymentRail implements EffectAdapter {
-  readonly id = "payment.instruction";
+  readonly id = PAYMENT_INSTRUCTION_ADAPTER;
   readonly instructions = new Map<
     string,
     { amount: number; currency: string; status: "submitted"; settlement: "unknown" }
@@ -928,6 +1060,7 @@ export function valuationDescription(roles: ("initiator" | "responder")[]): Oper
 }
 
 export class ConsumerValuationHandler implements OperationHandler {
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly description = valuationDescription(["responder"]);
   readonly termsSchema = valuationTerms as unknown as z.ZodType<JsonObject>;
   readonly requiresRepresentation = true;
@@ -950,18 +1083,15 @@ export class ConsumerValuationHandler implements OperationHandler {
   }
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
-    const t = valuationTerms.parse(agreement.terms);
+    const params = valuationFeeInput(agreement.terms, ctx.peer.party ?? "unknown");
+    if (!params) throw new Error("invalid valuation terms");
     return {
       requiredOutcomes: ["self"],
       effects: [
         {
-          adapter: "payment.instruction",
-          key: `${agreement.id}#fee`,
-          params: {
-            amount: t.fee.amount,
-            currency: t.fee.currency,
-            payee: ctx.peer.party ?? "unknown",
-          },
+          adapter: PAYMENT_INSTRUCTION_ADAPTER,
+          key: ctx.identifierFor({ agreement: agreement.id, item: "fee" }),
+          params,
           intent: this.feeIntent(ctx, agreement.terms, agreement.termsDigest),
           activityType: `${AWP}PaymentInstructionSubmission`,
           receipt: { final: true },
@@ -972,6 +1102,7 @@ export class ConsumerValuationHandler implements OperationHandler {
 }
 
 export class LenderValuationHandler implements OperationHandler {
+  readonly contentProfile = MORTGAGE_CONTENT;
   readonly description = valuationDescription(["initiator"]);
   readonly termsSchema = valuationTerms as unknown as z.ZodType<JsonObject>;
   readonly requiresRepresentation = true;

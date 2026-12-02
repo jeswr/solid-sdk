@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
@@ -35,6 +37,26 @@ function streamed(text: string, chunkSize = 16 * 1024): ImportFile {
 }
 
 describe("JSON allocation limits", () => {
+  it("reports unselected array members without counting selected, empty or oversized envelopes twice", async () => {
+    const skip = vi.fn();
+    const unselected = vi.fn();
+    const file = streamed(
+      JSON.stringify([
+        { unknown: 1 },
+        { rows: [{ id: 1 }, { ignored: "x".repeat(MAX_JSON_TOKEN_BYTES) }] },
+        { rows: [] },
+        { row: { id: 2 } },
+        { unknown: 2 },
+      ]),
+    );
+    const entries = [];
+    for await (const entry of jsonEntries(file, ["[].rows"], ["[].row"], skip, unselected))
+      entries.push(entry.value);
+    expect(entries).toEqual([{ id: 1 }, { id: 2 }]);
+    expect(skip).toHaveBeenCalledOnce();
+    expect(unselected.mock.calls).toEqual([[""], [""]]);
+  });
+
   it.each([1, 7, 4096])("preserves escapes and UTF-8 across %i-byte chunks", async (size) => {
     const value = { title: 'Synthetic café 🌍 " \\ \n \u0001', nested: [true, null, -1.25e3] };
     expect(await collect(streamed(JSON.stringify([value]), size))).toEqual([{ path: "", value }]);
@@ -170,5 +192,46 @@ describe("JSON allocation limits", () => {
       script,
     ]);
     expect(Number(stdout.trim())).toBeLessThan(32 * 1024 * 1024);
+  });
+});
+
+describe("JSON array member boundaries", () => {
+  it("reports the end of each member of a requested array after its selected entries", async () => {
+    const text = JSON.stringify({
+      ignored: [{ name: "not routed" }],
+      chats: {
+        list: [
+          { messages: [1, 2], name: "late name", id: 7 },
+          { type: "no id", messages: [3] },
+          {},
+        ],
+      },
+    });
+    const entries = [];
+    for await (const entry of jsonEntries(
+      streamed(text, 5),
+      ["chats.list[].messages"],
+      ["chats.list[].name", "chats.list[].id"],
+      () => {},
+      undefined,
+      ["chats.list"],
+    ))
+      entries.push(entry);
+    expect(entries).toEqual([
+      { path: "chats.list[].messages", value: 1 },
+      { path: "chats.list[].messages", value: 2 },
+      { path: "chats.list[].name", value: "late name" },
+      { path: "chats.list[].id", value: 7 },
+      { path: "chats.list", value: undefined, end: true },
+      { path: "chats.list[].messages", value: 3 },
+      { path: "chats.list", value: undefined, end: true },
+      { path: "chats.list", value: undefined, end: true },
+    ]);
+  });
+
+  it("reports no boundaries unless asked", async () => {
+    expect(await collect(streamed('{"games":[{"a":1}]}'))).toEqual([
+      { path: "games", value: { a: 1 } },
+    ]);
   });
 });

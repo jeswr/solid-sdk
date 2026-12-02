@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AppIcon,
@@ -16,15 +17,20 @@ import {
 } from "@jeswr/suite-ui";
 import { useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { ArrowLeft, ImagePlus, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChipEditorTools, suiteChipExtension } from "@/components/chips";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
+import { TemplatePicker } from "@/components/templates/template-picker";
 import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { editorActions } from "../editor/actions";
 import { copyDocument } from "../editor/copy";
+import { documentScopedFetch } from "../editor/document-fetch";
 import { downloadDocument } from "../editor/export-document";
 import { editorExtensions } from "../editor/extensions";
 import { focusDocument } from "../editor/focus";
@@ -32,13 +38,13 @@ import { imageTransfer, type RichImageTransfer } from "../editor/image-transfer"
 import { convertImport, uploadImportImage } from "../editor/import-document";
 import type { DocumentPersistence } from "../editor/persistence";
 import { printDocument } from "../editor/print-document";
-import { podScopedFetch } from "../editor/private-image";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocument } from "../hooks/use-document";
 import { useDocumentComments } from "../hooks/use-document-comments";
 import { useDocumentSharing } from "../hooks/use-document-sharing";
 import { useNow } from "../hooks/use-now";
 import { useStarred } from "../hooks/use-starred";
+import { commentNavigationKey } from "../lib/editor/comment-navigation";
 import {
   deviceSaveStatus,
   editorShortcut,
@@ -51,6 +57,7 @@ import {
 } from "../lib/editor/logic";
 import { suggestionAction, suggestionKey } from "../lib/editor/suggestions";
 import { versionDisabledReason } from "../lib/editor/versions";
+import { docContainerUrls } from "../lib/model/layout";
 import { DocsError, DocsSidebar, DocumentSkeleton } from "./common";
 import { DeleteDialog } from "./delete-dialog";
 import { EditorMenubar } from "./editor-menubar";
@@ -61,7 +68,7 @@ import { ImageUpload } from "./image-upload";
 import { ImportDialog } from "./import-dialog";
 import { InlineTitle } from "./inline-title";
 import { OutlinePane } from "./outline-pane";
-import { SaveIndicator } from "./save-indicator";
+import { CollabChip, SaveIndicator } from "./save-indicator";
 import { SlashMenu, type SlashPosition } from "./slash-menu";
 import {
   ResolveAllSuggestions,
@@ -71,6 +78,15 @@ import {
 import { TableActions } from "./table-actions";
 import { trashDocumentWithUndo } from "./trash-actions";
 import { VersionHistory } from "./version-history";
+/** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
+export function behindOverlay(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true;
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    !!target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[aria-modal="true"]')
+  );
+}
 export function DocumentEditor({
   session,
   resource,
@@ -112,6 +128,8 @@ export function DocumentEditor({
   return <HydratedEditor key={runtime.doc.guid} runtime={runtime} />;
 }
 function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [fromTemplate, setFromTemplate] = useState(false);
   const conflictFocus = useDialogFocus();
   const saveErrorFocus = useDialogFocus();
   const router = useRouter();
@@ -171,8 +189,8 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
       immediatelyRender: false,
       extensions: editorExtensions(
         runtime.doc,
-        podScopedFetch(runtime.session.fetch, runtime.session.storageUrl),
-      ),
+        documentScopedFetch(runtime.session, () => runtime.stored?.url),
+      ).map((extension) => (extension.name === "chip" ? suiteChipExtension() : extension)),
       editable: !runtime.readOnly,
       autofocus: runtime.stored ? false : "start",
       editorProps: {
@@ -220,7 +238,13 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
       },
       onUpdate: ({ editor, transaction }) => {
         if (runtime.readOnly) return;
-        runtime.change(editor.getHTML(), editor.getJSON());
+        runtime.change(
+          editor.getHTML(),
+          editor.getJSON(),
+          !transaction.getMeta(ySyncPluginKey)?.isChangeOrigin &&
+            !transaction.getMeta("suiteChipImport") &&
+            transaction.getMeta("uiEvent") !== "paste",
+        );
         setRevision((n) => n + 1);
         if (!transaction.getMeta("docsSlashClosed")) {
           const { $from } = editor.state.selection;
@@ -250,6 +274,9 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
     [runtime],
   );
   const comments = useDocumentComments(runtime, editor);
+  // Window-level shortcuts read the latest comment controls and history state.
+  const commentKeys = useRef({ toggle: comments.toggle, step: comments.step, history });
+  commentKeys.current = { toggle: comments.toggle, step: comments.step, history };
   const changeSuggesting = (enabled: boolean) => {
     if (!editor?.isEditable || runtime.readOnly || history) return;
     editor.view.dispatch(
@@ -291,6 +318,8 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
   }, []);
   useEffect(() => {
     const outsideKeys = (event: KeyboardEvent) => {
+      // An open dialog or menu owns the keyboard: nothing moves behind it.
+      if (behindOverlay(event)) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.altKey &&
@@ -299,6 +328,24 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
       ) {
         event.preventDefault();
         setHistory(true);
+      }
+      const comment = commentKeys.current;
+      const direction = commentNavigationKey(event);
+      if (direction && !comment.history) {
+        // Next / previous comment works from the document and from the comments pane.
+        event.preventDefault();
+        comment.step(direction);
+      }
+      if (
+        event.key === "]" &&
+        !comment.history &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")
+      ) {
+        event.preventDefault();
+        comment.toggle();
       }
       if (
         event.key === "[" &&
@@ -444,6 +491,38 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
     });
   return (
     <div className="docs-editor-shell" data-outline={outline ? "open" : "closed"}>
+      <ChipEditorTools editor={editor} session={runtime.session} />
+      <TemplatePicker
+        session={runtime.session}
+        app="docs"
+        open={fromTemplate}
+        onOpenChange={setFromTemplate}
+      />
+      {savingTemplate && (
+        <SaveTemplateDialog
+          session={runtime.session}
+          app="docs"
+          title={title}
+          open
+          onOpenChange={setSavingTemplate}
+          // Only this document's own assets are copied into the template.
+          imagesFrom={runtime.stored ? docContainerUrls(runtime.stored.url).assets : undefined}
+          content={async (resource) => {
+            const { buildDocument, serializeTurtle } = await import("../lib/model");
+            return {
+              body: await serializeTurtle(
+                buildDocument(resource, {
+                  title,
+                  body: editor?.getHTML() ?? "",
+                  creator: runtime.session.webId,
+                }),
+              ),
+              contentType: "text/turtle",
+            };
+          }}
+        />
+      )}
+
       <SuiteFrame
         app="docs"
         sidebar={<DocsSidebar />}
@@ -499,6 +578,9 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
                   : status
               }
             />
+            {runtime.stored && runtime.online && !runtime.readOnly && !runtime.trashed && (
+              <CollabChip />
+            )}
             {runtime.state === "failed" && !runtime.conflict && (
               <Button variant="link" onClick={() => setWhy(true)}>
                 Why?
@@ -522,6 +604,8 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
       >
         {editor && (
           <EditorMenubar
+            saveTemplate={() => setSavingTemplate(true)}
+            fromTemplate={() => setFromTemplate(true)}
             editor={editor}
             actions={actions}
             mac={mac}
@@ -538,6 +622,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
                   title,
                   format,
                   runtime.session,
+                  runtime.stored?.url,
                 );
                 toast.success(`Downloaded ${name}`);
               })
@@ -604,7 +689,12 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
               );
               // setContent is one Yjs transaction and remains undoable through Collaboration.
               // Tagged so suggesting mode neither blocks nor rewrites a whole-document import.
-              editor.chain().setMeta(suggestionAction, true).setContent(imported.json).run();
+              editor
+                .chain()
+                .setMeta(suggestionAction, true)
+                .setMeta("suiteChipImport", true)
+                .setContent(imported.json)
+                .run();
               return { skipped: imported.skipped, done: () => focusDocument(editor) };
             }}
           />
@@ -663,6 +753,7 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
               close={closeHistory}
               naming={namingVersion}
               closeNaming={closeNamingVersion}
+              openCopy={(copy) => router.push(`/docs/d/${encodeRef(copy)}`)}
             />
           ) : (
             <DocumentSkeleton message="Syncing…" />
@@ -704,7 +795,9 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
             image={opens.image}
           />
         )}
-        {editor && !runtime.readOnly && !history && <SuggestionPopover editor={editor} />}
+        {editor && !runtime.readOnly && !history && (
+          <SuggestionPopover editor={editor} session={runtime.session} />
+        )}
         {editor && resolveAll !== null && !runtime.readOnly && !history && (
           <ResolveAllSuggestions
             editor={editor}

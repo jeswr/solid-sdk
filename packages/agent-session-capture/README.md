@@ -137,6 +137,31 @@ failure. They run outside the hook watchdog and do not queue export snapshots;
 after an interrupted/failed upload, re-run the same export to complete it safely.
 The library accepts an `AbortSignal` to cancel file reads and requests.
 
+## Repairing chats stored before redaction (sst-5ax.39)
+
+```sh
+solid-capture redact-archive --dry-run   # count what would change; read-only config is enough
+solid-capture redact-archive             # fix it; needs the writable owner configuration
+```
+
+Runs `ChatWriter.migrateRedaction` over every conversation in the pod's chat archive with
+the same MCP configuration and DPoP login as imports. It re-redacts titles and messages
+stored before every save path redacted (or before a newer rule), and deletes the
+unredacted originals that a later replay duplicated. Every write and delete uses
+`If-Match`. It prints one JSON line of counts (`conversations`, `titles`,
+`messagesRewritten`, `messagesReplaced`, `conflicts`, `failed`) and nothing from the chats.
+A conflict (a resource changed between read and write, or a server whose weak ETags make every
+`If-Match` fail) leaves that resource unredacted. One chat that cannot be read or fixed does not
+stop the run; it is counted in `failed`. Exit status is **0** only when the whole archive was
+repaired. It is **1**, with a fixed, content-free line on stderr saying the archive is NOT fully
+redacted, when `failed` or `conflicts` is above 0, or **1** with a fixed "Check the owner MCP
+configuration" line when the run could not start; run it again. A failed write stops its own
+chat (the rest of it is counted in `conflicts`) so the next run can finish it. The chat
+interop README states what the repair does and does not guarantee, including equal
+timestamps and replay IDs. A chat with more than 64 messages sharing one timestamp cannot be
+proven repaired: it is counted in `failed` and `unverified` on every run, and a second line
+asks you to review it by hand.
+
 ## Content and opt-out
 
 Capture retains user/assistant text and tool names. Claude Code `tool_result`,
@@ -149,7 +174,30 @@ non-symlink files of at most **16 MiB**. Hook input is limited to **64 KiB**.
 Before queueing or uploading, text is redacted for private-key PEM blocks (including
 unfinished blocks), `sk-` and GitHub tokens, AWS access-key IDs, JWTs,
 `Authorization:`/`Proxy-Authorization:` lines, and shell/.env assignments including
-multiline quoted values. Queue replay redacts again. Source IDs are hashed; titles
+multiline quoted values. All title/message and content-part boundaries are checked
+with separator-free 512-code-unit windows before queueing, timestamp filtering or
+100-message import batches. Replay checks complete snapshots before one-message saves.
+The shared normalizer removes Unicode format characters except admitted emoji ZWJs
+and subdivision flags (two tag lowercase country letters, then 1–4 tag lowercase
+letters/digits, then the terminator), and strips lone surrogates. Window edges retain
+whole code points. Variation selectors are stripped except FE0E/FE0F on emoji
+bases/modifiers and complete keycaps. Capture reuses the shared `redactConversation`;
+export parsers pass `{ chunks }` in message order, leaving raw-chunk checking,
+newline assembly, trimming and final conversation redaction to that helper. Existing markers
+stay byte-for-byte stable across repeated passes. URL password detection includes the
+trailing `@` across a join only while the left field still ends in userinfo; a complete
+authority with existing userinfo cannot absorb a later `@mention`. Undelimited
+host:port-looking suffixes redact conservatively when the following field supplies
+`@`, even for numeric password continuations or ambiguous @mentions. Delimited
+host:port URLs stay intact. Completed quoted assignments keep their quotes when a
+turn is appended, preserving their content-derived IDs. An orphan private-key END
+line redacts only its own field prefix. Recognized BEGIN headers (including PGP PRIVATE
+KEY BLOCK) carry redaction through entire later fields to their first END or the
+conversation end, even for long bodies without END. Other adjacent-pair checks cannot
+detect a secret requiring three fields or context beyond 512 code units; split PEM
+delimiters themselves retain that bound. See the exact
+[redaction rule](../solid-chat-interop/README.md#redaction).
+Queue replay redacts again. Source IDs are hashed; titles
 are fixed provider labels. Pattern redaction does not identify every possible
 secret format, so use project opt-out for sensitive work.
 
@@ -205,7 +253,8 @@ returns `0 | 1` and suppresses error details.
 Parser results include redacted `ChatConversation` values and local-only project
 locations. `runCapture` accepts injected home/cwd/env/stdin/HTTP transport and a
 shorter budget for embedding or tests; it always resolves to `0`.
-`./testing` exports an in-memory HTTP pod/token transport and a ZIP fixture builder.
+`./testing` exports an in-memory HTTP pod/token transport with versioned strong ETags
+and conditional create/update checks, plus a ZIP fixture builder.
 
 ```sh
 pnpm --filter @jeswr/agent-session-capture test

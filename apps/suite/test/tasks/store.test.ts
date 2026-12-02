@@ -1693,7 +1693,7 @@ describe("transport failures and typed classification", () => {
     ] as const) {
       const error = new ModelError(status, storage);
       expect(error.category).toBe(category);
-      expect(classifyError({ status })).toBe(status === 0 ? "unknown" : category);
+      expect(classifyError({ status })).toBe(category);
     }
     expect(classifyError({ code: "unsupported" })).toBe("unsupported");
     expect(classifyError({ code: "network" }, false)).toBe("offline");
@@ -1704,6 +1704,36 @@ describe("transport failures and typed classification", () => {
       expect(() => requireEtag(etag)).toThrow("ETag");
     expect(requireEtag('"valid"')).toBe('"valid"');
     expect(new ModelError(412, storage, '"remote"').etag).toBe('"remote"');
+  });
+  it("propagates a locked response body and cancels unsupported representations", async () => {
+    const empty = await new RdfIO(async () => new Response(null, { status: 204 })).read(storage);
+    expect(empty.dataset.size).toBe(0);
+    const locked = new Response("unavailable body");
+    const reader = locked.body?.getReader();
+    await expect(new RdfIO(async () => locked).read(storage)).rejects.toMatchObject({ status: 0 });
+    reader?.releaseLock();
+    const cancel = vi.fn();
+    const unsupported = new Response(new ReadableStream<Uint8Array>({ cancel }), {
+      headers: { "content-type": "application/octet-stream" },
+    });
+    await expect(new RdfIO(async () => unsupported).read(storage)).rejects.toThrow(
+      "Invalid RDF document",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    const malformedCancel = vi.fn();
+    const malformed = new Response(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("!invalid RDF\n"));
+        },
+        cancel: malformedCancel,
+      }),
+      { headers: { "content-type": "text/turtle" } },
+    );
+    await expect(new RdfIO(async () => malformed).read(storage)).rejects.toThrow(
+      "Invalid RDF document",
+    );
+    expect(malformedCancel).toHaveBeenCalledOnce();
   });
   it("retains absent response ETags and rejects failed/non-RDF reads without inventing empty data", async () => {
     const pod = new Pod();
@@ -1990,4 +2020,23 @@ describe("detail project moves", () => {
     expect(pod.files.has(task.url)).toBe(true);
     expect(pod.files.has(`${target.tracker.stateStore}task-1.ttl`)).toBe(true);
   });
+});
+
+it("keeps directly registered trackers without a .ttl suffix in a scoped family listing", async () => {
+  const pod = new Pod();
+  const tasks = store(pod);
+  const inbox = await tasks.bootstrapInbox();
+  const importedUrl = `${projects}imported`;
+  const foreignUrl = `${storage}elsewhere/imported`;
+  for (const url of [importedUrl, foreignUrl]) {
+    const imported = createTracker(url, "Imported", `${url}-state/`, [], now);
+    pod.seed(url, await serialize(imported.dataset));
+  }
+  const index = new TypeIndex(new RdfIO(pod.fetch), storage, webId, pod.ensurePrivateIndexAccess);
+  await index.register([
+    { forClass: `${NS.WF}Tracker`, location: `${importedUrl}#this`, kind: "instance" },
+    { forClass: `${NS.WF}Tracker`, location: `${foreignUrl}#this`, kind: "instance" },
+  ]);
+  const family = await tasks.listProjects(undefined, { strict: true, collection: projects });
+  expect(family.map((project) => project.url).sort()).toEqual([importedUrl, inbox.url].sort());
 });

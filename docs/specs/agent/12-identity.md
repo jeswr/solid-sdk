@@ -1,0 +1,139 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
+# Identity
+
+Draft 0.5, 13 November 2026. Layer: plumbing.
+
+**Question: what names a party, and how is its key found?**
+
+## What this layer decides
+
+Before a signature can be checked, the receiver needs the signer's key from somewhere other
+than the message (CORE-IN-1). An identity profile says what kind of name a party goes by and
+how a key is found for that name. It answers nothing else. Knowing whose key signed a message
+does not say whether to accept the signer (trust framework), whether it may act for anyone
+(delegated authority), or whether what it says is so (reliance).
+
+An exchange has several names in it, and they are kept apart: the agent, the principal it
+acts for, and the operator that runs it. A profile says how each is named.
+
+## What an identity profile must define
+
+- **ID-1. Names.** The form of identifier for agents, principals and operators.
+- **ID-2. Key discovery.** How a verifier gets the key for a name, from where, and what it
+  trusts in doing so.
+- **ID-3. Control.** What shows that a party controls a name, and what control does not show.
+- **ID-4. Change.** How keys are rotated, how long a key may live, and how a lost or stolen
+  key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.
+- **ID-5. Past signatures.** Which key was valid when the verifier first received or recorded
+  the exact item. The verifier uses its own record of that instant and uses the current time
+  for a new item.
+- **ID-6. Linkability.** Whether the same name is seen by every party the holder deals with,
+  and whether per-relationship names are possible.
+- **ID-7. Who must be named.** Whether a requester must be named at all.
+
+## Which checks draw on it
+
+Inbound integrity (whose key signed it). Outbound recipient (is the other side the party
+named). Inbound mandate, to tie the agent's key to the mandate.
+
+## Profiles
+
+| Profile | Name | Status | Builds on | Maturity of what it builds on |
+|---|---|---|---|---|
+| `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard |
+| `webid` | WebID | Defined | WebID, Controlled Identifiers 1.0 | Community draft, standard |
+| `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard |
+| `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work |
+| `anonymous` | No identifier | Defined | | This work |
+
+### `pinned-key`
+
+A party is named by a web address. Its key is identified by its thumbprint and is looked up
+only in what the verifier already holds: its principal's own list, or an answer it obtained
+through the trust framework profile, which carries the key for the party it names. A key
+offered by the message itself, or a link in the message to a key, MUST be refused.
+
+Nothing is fetched at verification time, so a party cannot be impersonated by taking over a
+web page. The cost is that keys must be obtained beforehand or through a register. In the
+baseline configuration, the register answer that says "North Bank is an authorized lender"
+also carries North Bank's key, so one lookup serves both purposes.
+
+Keys are rotated by publishing a new register entry or a new signed entry for the
+principal's list. The old entry's end and the new entry's start are the same instant. The
+start is inclusive and the end exclusive (ID-4). The verifier judges a key against the
+first receipt or recording of the exact item in its own ledger or local record. It uses
+the current time for a new item (ID-5). A signer's `issuedAt` or `createdAt` cannot
+backdate a receipt or make a key valid before the start of its window. The reliance and age
+checks still apply. The principal records lost or stolen keys in its block list. A
+blocked key MUST fail every verification, including verification of previously admitted
+items and verification with keys fetched from identity documents. A local pin's window
+and block take precedence when the same key is fetched through WebID or DID.
+
+When the principal approves a held message verified with a WebID or DID key, the
+verifier MUST bind the approval to the exact key fingerprint, sender, purpose and expiry.
+The pin's validity begins at local receipt of the held message.
+Only the purpose check and the retry of the held message may use the approval pin.
+The pin expires at the earlier of the expiry shown to the principal and the expiry of
+the signed approval. The retry MUST try the saved key before consulting discovery and
+MUST consume the approval and hold only once it accepts the message. A rejected retry
+leaves both available while they remain valid. Record anchors, agreements, payments and
+other verifiers use the general trust store, which contains only independently installed keys.
+
+The verifier MUST keep the local provisioning time with each record-key delegation
+and check the signer’s key window at that time on subsequent loads. A delegation
+provisioned while its signer’s key was valid survives that key’s retirement. The
+signer’s block status and the delegation’s own validity and claim scope still apply.
+Existing Turtle and JSON trust stores may contain undated delegations. The verifier checks
+their signers at local load time and logs a setup warning. Newly written trust files MUST
+include the provisioning time.
+
+### `webid`
+
+A party is named by the address of a WebID profile document it controls, and the key is published
+in that document as a verification method. The verifier fetches the document. Control of the
+document is control of the name, so the security of this profile is the security of the web
+server and of the name's registration. The fetch MUST be made safely: no private addresses,
+bounded size, no redirects to other sites without re-checking.
+
+### `did`
+
+A party is named by a decentralized identifier and the key is found by resolving it. The
+profile parameter names the methods accepted. Each method has its own answers to ID-3 to ID-5,
+and a configuration MUST list the methods it accepts instead of accepting all of them.
+
+### `email-endpoint`
+
+A party is reached at an email address. The address names a mailbox, not a person. This profile
+MUST be combined with separate evidence of who controls the mailbox and for what: a prior
+exchange, a challenge sent to the address, or a statement from a register. Control of a
+mailbox shows control of a mailbox. It does not show that the sender may bind an
+organization. Forwarding, shared mailboxes and reassignment are expected.
+
+### `anonymous`
+
+The requester gives no name. This is the normal case for a public read: asking an index for
+product records, or a register whether a lender is authorized. Answers are still signed by
+the service. A service MUST NOT treat the absence of a name as a grant of anything beyond
+what it offers to everyone.
+
+## Two identities people confuse
+
+The agent's identity in this layer is the identity it signs messages with. The software that
+runs the agent has a second identity inside its operator's systems, used to obtain its keys
+and reach its stores. Work on workload identity (WIMSE, SPIFFE) covers that second one. It is
+outside this layer, and CORE-L-13 is where the two meet: the signed statement of what an
+agent runs.
+
+## Open questions
+
+- Per-relationship names, so that two lenders cannot tell they are dealing with the same
+  person's agent. Possible with `did` and with pseudonyms in some credential formats. Not
+  drafted.
+- A profile for identifiers issued under a national wallet scheme.

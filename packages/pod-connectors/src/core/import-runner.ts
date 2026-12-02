@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 /**
@@ -12,11 +13,17 @@
  * URLs, so a re-import overwrites in place (idempotent).
  */
 import { refuseRedirects, snapshotFetchInput } from "@jeswr/guarded-fetch";
+import { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
 import { abortablePodWriter, unlessAborted } from "./abort.js";
-import { IntegrationSyncError } from "./errors.js";
+import { RunBudget, type RunLimits, stricterLimits } from "./budget.js";
+import { connectorStorageId } from "./container.js";
+import { IntegrationSyncError, PrivateDestinationError } from "./errors.js";
 import { fixtureFetch } from "./fixture-fetch.js";
 import { createImportSession } from "./import-session.js";
+import { scopeList } from "./oauth.js";
+import { budgetedFetch } from "./source-budget.js";
 import type {
+  ConnectorRunCounts,
   ConnectorState,
   ConnectorStateOptions,
   ImportProgress,
@@ -30,10 +37,14 @@ import type {
 export type ImportMode = "live" | "demo";
 
 export interface RunImportOptions extends ConnectorStateOptions {
+  /** Total source requests, records and response bytes; shared across pages, retries and fallbacks. */
+  limits?: Partial<RunLimits>;
   adapter: IntegrationAdapter;
   /** Explicit, host-owned storage port for this adapter. */
   podWriter: PodWriter;
   mode: ImportMode;
+  /** Override DEMO_CONNECTOR for demo fixtures; requires an absolute HTTPS IRI and a nonblank label. Ignored for live imports. */
+  demoAgent?: { readonly iri: string; readonly label: string };
   /** Required for live mode; already authenticated by the host. */
   sourceAuth?: SourceAuth;
   /** Cursor from the previous import (incremental, where supported). */
@@ -46,24 +57,38 @@ export interface RunImportOptions extends ConnectorStateOptions {
    * at the PodWriter boundary, immediately before each port call, so a cancel during a pending
    * read (a session's implicit read before a write, the provenance read in finalisation) still
    * stops the write that follows. Pass the same signal to `createFetchPodWriter` to check it
-   * before every HTTP request inside a port and to abort requests in flight. A run cancelled
-   * before it resolves is reported as cancelled, even when the cancel lands while the final
-   * provenance write is in flight (that write may still complete).
+   * before HTTP dispatch and to abort reads in flight. Dispatched private writes finish
+   * and run confirmation before observing cancellation. A refused write still gets its
+   * independent cleanup and reports the privacy error. Once the run has reported
+   * its state through `onState`, it resolves successfully; a cancel then only stops the
+   * adapter's best-effort `ImportOutcome.commit` cleanup.
    *
-   * A cancelled run records no activity. Documents and items it already wrote keep
-   * `prov:wasGeneratedBy` naming its activity IRI, which `_provenance.ttl` never describes:
-   * read an activity missing from that document as a cancelled, incomplete run. The next run
-   * that rewrites those documents or items links them to its own activity.
+   * The run deadline (`limits.maxDurationMs`) bounds source work only. It permits Pod
+   * checkpoint writes after it expires, and once the adapter has resolved it no longer fails
+   * the run: registration and provenance still complete so the new cursor is reported.
+   *
+   * A dispatched private provenance PUT can complete after cancellation. If cancellation
+   * stops it before dispatch, documents and items already written still name its activity IRI
+   * via `prov:wasGeneratedBy`, and `_provenance.ttl` has no description of that activity.
+   * Polling adapters may prune completed summaries with `maxRunActivities`, so absence alone
+   * then does not establish cancellation. The next rewrite links items to its own activity.
    */
   signal?: AbortSignal;
-  /** Granted source permissions when the user withheld some (`ImportContext.scopes`). */
+  /**
+   * Granted source permissions when the user withheld some (`ImportContext.scopes`). Defaults
+   * to the live `sourceAuth.scopes`, which `createSourceAuth` derives from `TokenSet.scope`.
+   */
   scopes?: readonly string[];
 }
 
 export interface ImportReport {
+  /** Stable, non-personal codes for recoverable failures. */
+  errors?: readonly string[];
   adapterId: string;
   /** Updated host-owned checkpoint; persist only in the host. */
   state?: ConnectorState;
+  /** Document changes and malformed-item skips in this attempt. */
+  counts?: ConnectorRunCounts;
   mode: ImportMode;
   written: WrittenDoc[];
   /** Distinct category ids that received data (for the success screen). */
@@ -72,20 +97,24 @@ export interface ImportReport {
   cursor?: string;
   /** Items the adapter skipped because the live API sent a malformed shape. */
   skipped?: number;
-  /** Unsupported export products or formats, grouped by product folder. */
+  /** Unsupported source fields, products or formats. */
   unsupported?: readonly string[];
+  /** Fixed diagnostics for bounded or partial imports. */
+  warnings?: readonly string[];
   /** The type-index document used/created. */
   indexUrl: string;
 }
 
 /** Root container for one adapter's documents. */
 export function adapterContainerUrl(podRoot: string, adapterId: string): string {
-  return new URL(`integrations/${adapterId}/`, podRoot).toString();
+  return new URL(`integrations/${connectorStorageId(adapterId)}/`, podRoot).toString();
 }
 
 export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
   const { adapter, mode } = opts;
   const id = adapter.metadata.id;
+  if (mode === "live" && adapter.metadata.deprecated)
+    throw new IntegrationSyncError(id, adapter.metadata.deprecated);
 
   const api = mode === "demo" ? fixtureFetch(id, adapter.fixtures()) : opts.sourceAuth?.fetch;
   if (!api)
@@ -95,43 +124,97 @@ export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
   // no source request, Pod read/write, registration or provenance step starts once aborted.
   // Pod I/O is checked at the writer boundary itself, so session-internal reads and writes
   // (including finalisation's provenance read and write) cannot slip past a cancel.
-  const signal = opts.signal;
+  opts.signal?.throwIfAborted();
+  const limits = stricterLimits(adapter.limits, opts.limits);
+  const budget = new RunBudget(id, limits);
+  let timeout: AbortSignal | undefined;
+  const deadline = new AbortController();
+  const expire = () => {
+    if (budget.remainingMs > 0) armDeadline();
+    else deadline.abort(budget.expire());
+  };
+  const armDeadline = () => {
+    // Native timers have a finite range; long host allowances must not expire early.
+    timeout = AbortSignal.timeout(Math.min(Math.ceil(budget.remainingMs), 2_147_483_647));
+    timeout.addEventListener("abort", expire, { once: true });
+  };
+  armDeadline();
+  const signal = AbortSignal.any([...(opts.signal ? [opts.signal] : []), deadline.signal]);
+  const sourceApi = budgetedFetch(api, id, budget, signal);
+  // Source deadlines stop upstream work; completed data may still be checkpointed to the Pod.
+  // Explicit user cancellation continues to stop every Pod operation at its boundary.
   const checked = <A extends unknown[], R>(step: (...args: A) => Promise<R>) =>
-    unlessAborted(signal, step);
-  const podWriter = abortablePodWriter(opts.podWriter, signal);
-  signal?.throwIfAborted();
-  const source = adapter.fixtures()[0]?.url;
-  const session = createImportSession(
-    podWriter,
-    id,
-    source ? `${new URL(source).origin}/` : `urn:solid:connector:${encodeURIComponent(id)}:source`,
-    opts,
-    adapter.vocabMap,
-  );
+    unlessAborted(opts.signal, step);
+  const podWriter = abortablePodWriter(opts.podWriter, opts.signal);
+  let session: ReturnType<typeof createImportSession>;
   try {
+    signal.throwIfAborted();
+    const source = adapter.fixtures()[0]?.url;
+    session = createImportSession(
+      podWriter,
+      id,
+      source
+        ? `${new URL(source).origin}/`
+        : `urn:solid:connector:${encodeURIComponent(id)}:source`,
+      { ...opts, maxRunActivities: adapter.maxRunActivities },
+      adapter.vocabMap,
+      mode === "demo" ? (opts.demoAgent ?? DEMO_CONNECTOR) : undefined,
+    );
+  } catch (error) {
+    sourceApi.close();
+    timeout?.removeEventListener("abort", expire);
+    throw error;
+  }
+  // Set once adapter.import resolves: source work is over, so the run deadline no longer applies.
+  let imported = false;
+  try {
+    budget.checkTime();
     const outcome = await adapter.import({
-      api: checked(api) as typeof fetch,
+      api: sourceApi.api,
+      budget,
       cursor: opts.cursor ?? opts.state?.cursor,
       resolve: (slug) => opts.podWriter.resolve(slug),
       read: checked(session.read),
+      releaseRead: session.releaseRead,
+      // Progress stops only on caller cancellation; the deadline is enforced on source I/O.
       progress: (p) => {
-        signal?.throwIfAborted();
+        opts.signal?.throwIfAborted();
         opts.onProgress?.(p);
       },
       write: checked(session.write),
       writeBinary: checked(session.writeBinary),
       remove: checked(session.remove),
       signal,
-      scopes: opts.scopes,
+      // Hosts may narrow explicitly; otherwise the token's granted scopes, when it listed them.
+      scopes: opts.scopes ?? (mode === "live" ? opts.sourceAuth?.scopes : undefined),
+      limits,
     });
-    signal?.throwIfAborted();
-    const { indexUrl } = await podWriter.registerType(session.registrations());
-    signal?.throwIfAborted();
-    await session.finish();
-    // A cancel during the final provenance write is still a cancel: never report success.
-    signal?.throwIfAborted();
-    const state = session.state(outcome);
-    opts.onState?.(state);
+    imported = true;
+    await session.waitForPrivateWrites();
+    // The adapter has committed its data and checkpoints. The source deadline is not a
+    // reason to discard them: only the caller's cancellation stops finalisation now.
+    opts.signal?.throwIfAborted();
+    const { indexUrl } = await session.registerTypes();
+    opts.signal?.throwIfAborted();
+    let state: ConnectorState | undefined;
+    let counts: ConnectorRunCounts | undefined;
+    await session.finish(async () => {
+      // A cancel during the final provenance write is still a cancel: never report success.
+      opts.signal?.throwIfAborted();
+      state = session.state(outcome);
+      counts = session.counts(outcome.skipped);
+      opts.onRunCounts?.(counts);
+      opts.signal?.throwIfAborted();
+      opts.onState?.(state);
+      // The run is committed and its cursor reported. Only now may the adapter discard
+      // private resume state that the cursor supersedes; a failure or cancel leaves it.
+      try {
+        await outcome.commit?.();
+      } catch {
+        /* Best-effort: the reported checkpoint stands. */
+      }
+    });
+    if (!state) throw new IntegrationSyncError(id, "Import did not report its state.");
     return {
       adapterId: id,
       mode,
@@ -139,39 +222,59 @@ export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
       categories: [...new Set(session.written.map((w) => w.category))],
       cursor: state.cursor,
       skipped: outcome.skipped,
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
+      ...(outcome.unsupported ? { unsupported: outcome.unsupported } : {}),
+      errors: outcome.errors,
       indexUrl,
       state,
+      counts: session.tracking ? counts : undefined,
     };
   } catch (error) {
+    try {
+      await session.waitForPrivateWrites();
+    } catch (refusal) {
+      session.release();
+      throw refusal;
+    }
     // Partial writes already link to this run. Record it when storage is available and the
     // run was not cancelled, preserving the original failure if the provenance write fails.
-    // A cancelled run starts no further Pod I/O, so its writes name an unrecorded activity
-    // (documented on RunImportOptions.signal).
-    if (signal?.aborted) session.release();
+    // Cancellation stops this attempt to record provenance.
+    if (opts.signal?.aborted) session.release();
     else
       try {
         await session.finish();
-      } catch {
-        /* Original failure takes priority. */
+      } catch (provenanceError) {
+        // A refused provenance write can expose data even when the adapter already failed.
+        if (
+          provenanceError instanceof PrivateDestinationError &&
+          provenanceError.phase === "after-write"
+        )
+          throw provenanceError;
       }
+    if (error instanceof PrivateDestinationError && error.phase === "after-write") throw error;
     opts.onState?.(session.state());
     // A cancel can surface as an adapter or write error; callers match the abort reason.
-    throw signal?.aborted ? signal.reason : error;
+    if (opts.signal?.aborted) throw opts.signal.reason;
+    throw !imported && signal.aborted ? signal.reason : error;
+  } finally {
+    sourceApi.close();
+    timeout?.removeEventListener("abort", expire);
   }
 }
 
 /**
  * Live-mode source fetch: injects the bearer token + the adapter's static API
  * headers. Only allowlisted API origins receive credentials; redirects are refused.
- * Defaults to the adapter's static recorded fixture origins. Hosts can provide an
- * explicit origin list for APIs not represented by those routes.
+ * Defaults to the adapter's declared `apiOrigins`, else its static recorded fixture origins.
+ * Hosts can provide an explicit origin list for APIs not represented by either.
  */
 export function createSourceAuth(
   adapterId: string,
   adapter: IntegrationAdapter,
   token: TokenSet | undefined,
   fetchImpl: typeof fetch,
-  allowedOrigins: readonly string[] = adapter.fixtures().map((route) => new URL(route.url).origin),
+  allowedOrigins: readonly string[] = adapter.apiOrigins ??
+    adapter.fixtures().map((route) => new URL(route.url).origin),
 ): SourceAuth {
   if (!token) {
     throw new IntegrationSyncError(adapterId, "Live import requires a token — authorize first.");
@@ -209,5 +312,6 @@ export function createSourceAuth(
     const next: RequestInit = { ...snapshot.init, headers };
     return sourceFetch(snapshot.input, next);
   };
-  return { fetch: impl as typeof fetch };
+  const scopes = scopeList(token.scope);
+  return { fetch: impl as typeof fetch, ...(scopes && { scopes }) };
 }

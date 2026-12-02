@@ -1,6 +1,9 @@
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 "use client";
+
 /**
  * The item menu (04-drive §4.5) as one model rendered two ways: the row's
  * `…` dropdown and the right-click context menu.
@@ -24,6 +27,8 @@ import {
 } from "@jeswr/suite-ui";
 import {
   AppWindow,
+  Check,
+  Circle,
   Copy,
   Download,
   FileText,
@@ -32,17 +37,22 @@ import {
   Info,
   Link2,
   type LucideIcon,
+  Palette,
   Pencil,
   RotateCcw,
   Share2,
   Star,
   StarOff,
+  Table2,
   Trash2,
 } from "lucide-react";
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { isWorkbookLike } from "../lib/client/workbook";
+import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
+import { useOpenWithSheets } from "../state/open-with-sheets";
 import type { DriveActions } from "../state/ui";
 import { useDriveUi } from "../state/ui";
 
@@ -53,8 +63,10 @@ export interface MenuItemEntry {
   shortcut?: string;
   destructive?: boolean;
   disabled?: boolean;
-  /** Why a disabled item is unavailable, shown under its label. */
+  /** A note shown under the label, e.g. why a disabled item is unavailable. */
   hint?: string;
+  /** Tint the icon with a folder colour token. */
+  tone?: FolderColour;
   onSelect: () => void;
 }
 
@@ -76,6 +88,8 @@ export function useItemMenu(
   const ui = useDriveUi();
   const { session } = useDrive();
   const openWithDocs = useOpenWithDocs(targets.length === 1 ? targets[0] : undefined);
+  const openWithSheets = useOpenWithSheets(targets.length === 1 ? targets[0] : undefined);
+  const hasWorkbook = targets.some(isWorkbookLike);
   const writable = targets.every((item) => isOwnStorage(item.url, session.storageUrl));
   const [first] = targets;
   if (!first) return [];
@@ -90,22 +104,43 @@ export function useItemMenu(
       shortcut: "Enter",
       onSelect: () => actions.open(first, siblings, ui.setPreview),
     });
-    if (openWithDocs) {
+    if (openWithDocs || openWithSheets) {
       const disabledReason =
-        openWithDocs.kind === "convert" ? openWithDocs.disabledReason : undefined;
+        openWithDocs?.kind === "convert" ? openWithDocs.disabledReason : undefined;
       entries.push({
         id: "open-with",
         label: "Open with",
         icon: AppWindow,
         submenu: [
-          {
-            id: "open-with-docs",
-            label: "Docs",
-            icon: FileText,
-            disabled: disabledReason !== undefined || openWithDocs.pending,
-            ...(disabledReason ? { hint: disabledReason } : {}),
-            onSelect: () => void openWithDocs.run(),
-          },
+          ...(openWithDocs
+            ? [
+                {
+                  id: "open-with-docs",
+                  label: "Docs",
+                  icon: FileText,
+                  disabled: disabledReason !== undefined || openWithDocs.pending,
+                  ...(disabledReason ? { hint: disabledReason } : {}),
+                  onSelect: () => void openWithDocs.run(),
+                },
+              ]
+            : []),
+          ...(openWithSheets
+            ? [
+                {
+                  id: "open-with-sheets",
+                  label: "Sheets",
+                  icon: Table2,
+                  disabled:
+                    (openWithSheets.kind === "convert" &&
+                      openWithSheets.disabledReason !== undefined) ||
+                    openWithSheets.pending,
+                  ...(openWithSheets.kind === "convert" && openWithSheets.disabledReason
+                    ? { hint: openWithSheets.disabledReason }
+                    : {}),
+                  onSelect: () => void openWithSheets.run(),
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -130,24 +165,44 @@ export function useItemMenu(
         onSelect: () => void actions.download(first),
       });
     }
+    if (first.kind === "folder" && !hasWorkbook) {
+      entries.push({
+        id: "download",
+        label: "Download",
+        icon: Download,
+        hint: "As a ZIP file",
+        onSelect: () => void actions.downloadZip(targets),
+      });
+    }
     entries.push("separator");
-    entries.push({
-      id: "rename",
-      disabled: !writable,
-      label: "Rename",
-      icon: Pencil,
-      shortcut: "F2",
-      onSelect: () => ui.openDialog({ kind: "rename", item: first }),
-    });
+    if (!hasWorkbook)
+      entries.push({
+        id: "rename",
+        disabled: !writable,
+        label: "Rename",
+        icon: Pencil,
+        shortcut: "F2",
+        onSelect: () => ui.openDialog({ kind: "rename", item: first }),
+      });
   }
-  entries.push({
-    id: "move",
-    disabled: !writable,
-    label: "Move to…",
-    icon: FolderInput,
-    shortcut: "M",
-    onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
-  });
+  // A workbook is a container of Sheets' internal files: as for one, never zipped.
+  if (!single && !hasWorkbook)
+    entries.push({
+      id: "download",
+      label: "Download",
+      icon: Download,
+      hint: "As a ZIP file",
+      onSelect: () => void actions.downloadZip(targets),
+    });
+  if (!hasWorkbook)
+    entries.push({
+      id: "move",
+      disabled: !writable,
+      label: "Move to…",
+      icon: FolderInput,
+      shortcut: "M",
+      onSelect: () => ui.openDialog({ kind: "move", items: [...targets] }),
+    });
   if (single && first.kind === "file") {
     entries.push({
       id: "copy",
@@ -164,6 +219,29 @@ export function useItemMenu(
     shortcut: "S",
     onSelect: () => actions.toggleStar(targets),
   });
+  if (single && first.kind === "folder" && !hasWorkbook) {
+    const current = actions.colours?.[first.url];
+    entries.push({
+      id: "colour",
+      label: "Folder colour",
+      icon: Palette,
+      submenu: [
+        {
+          id: "colour-none",
+          label: "No colour",
+          icon: current ? Circle : Check,
+          onSelect: () => actions.setFolderColour(targets, undefined),
+        },
+        ...FOLDER_COLOURS.map((colour) => ({
+          id: `colour-${colour}`,
+          label: `${colour[0]?.toUpperCase()}${colour.slice(1)}`,
+          icon: current === colour ? Check : Circle,
+          tone: colour,
+          onSelect: () => actions.setFolderColour(targets, colour),
+        })),
+      ],
+    });
+  }
   entries.push("separator");
   entries.push({
     id: "details",
@@ -233,7 +311,11 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
         disabled={entry.disabled ?? false}
         variant={entry.destructive ? "destructive" : "default"}
       >
-        <entry.icon aria-hidden="true" size={16} />
+        <entry.icon
+          aria-hidden="true"
+          size={16}
+          {...(entry.tone ? { className: `drv-colour-${entry.tone}` } : {})}
+        />
         <ItemLabel entry={entry} />
         {entry.shortcut ? <DropdownMenuShortcut>{entry.shortcut}</DropdownMenuShortcut> : null}
       </DropdownMenuItem>
@@ -271,7 +353,11 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
         disabled={entry.disabled ?? false}
         variant={entry.destructive ? "destructive" : "default"}
       >
-        <entry.icon aria-hidden="true" size={16} />
+        <entry.icon
+          aria-hidden="true"
+          size={16}
+          {...(entry.tone ? { className: `drv-colour-${entry.tone}` } : {})}
+        />
         <ItemLabel entry={entry} />
         {entry.shortcut ? <ContextMenuShortcut>{entry.shortcut}</ContextMenuShortcut> : null}
       </ContextMenuItem>

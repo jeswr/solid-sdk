@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import { Toaster } from "@jeswr/suite-ui";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -19,6 +21,7 @@ import {
   parsePreferences,
   preferencesKey,
 } from "../lib/settings-preferences";
+import { applyThemeColor } from "../lib/theme-color";
 import { useAccounts } from "../session/accounts-provider";
 import "./settings.css";
 
@@ -108,6 +111,11 @@ export function usePreferences<K extends keyof Preferences>(key: K) {
   };
 }
 
+/** Optional binding for notification fixtures mounted outside the settings provider. */
+export function useOptionalPreferences() {
+  return useContext(Context);
+}
+
 export function useAllPreferences() {
   const context = useContext(Context);
   if (!context) throw new Error("useAllPreferences requires PreferencesProvider");
@@ -115,10 +123,11 @@ export function useAllPreferences() {
 }
 
 export function AutosaveStatus() {
+  const t = useT();
   const { status } = useAllPreferences();
   return (
     <p className="settings-save-status" role="status">
-      {status}
+      {status === "Saved" ? t("settings.saved") : status ? t("settings.visitOnly") : ""}
     </p>
   );
 }
@@ -132,6 +141,7 @@ const OWN_TOASTER = [
   "/contacts",
   "/money",
   "/music",
+  "/photos",
   "/health",
   "/mail",
   "/chat",
@@ -148,7 +158,7 @@ export function ownsToaster(pathname: string): boolean {
 export function AppearanceEffect() {
   const pathname = usePathname();
   const { preferences, ready } = useAllPreferences();
-  const { setTheme } = useTheme();
+  const { setTheme, theme } = useTheme();
   useLayoutEffect(() => {
     const html = document.documentElement;
     html.dataset.density = preferences.density;
@@ -159,6 +169,12 @@ export function AppearanceEffect() {
   useLayoutEffect(() => {
     if (ready) setTheme(preferences.theme);
   }, [preferences.theme, ready, setTheme]);
+  // The browser chrome follows the in-app theme. A navigation can re-create the metas, so
+  // the route is a dependency as well.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname re-applies after navigation
+  useLayoutEffect(() => {
+    applyThemeColor(document, theme);
+  }, [theme, pathname]);
   // These apps and the dev fixtures mount their own toast region; a second one would
   // render every toast twice.
   return ownsToaster(pathname) ? null : <Toaster />;

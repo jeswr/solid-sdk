@@ -1,16 +1,25 @@
 /**
  * Owner custody as a runtime boundary, and startup lock release.
  *  - The runtime never reads owner private material (checked by making a colocated owner key
- *    unreadable: opening, status, card and receipt still work).
+ *    unreadable to every account, root included: opening, status, card and receipt still work).
  *  - Separate custody is refused inside the service directory and never overwrites a key.
  *  - A startup failure AFTER the single-writer lock (and role construction) releases the lock.
  */
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main, openAgent } from "./cli.js";
-import { readOwnerKey } from "./setup.js";
+import { readOwnerKey, readTrustFile, writeTrustFile } from "./setup.js";
 import { FileStateStore } from "./store/state.js";
 
 const NOW = "2026-10-19T08:00:00Z";
@@ -18,7 +27,7 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) {
     const key = join(d, "alice", "keys", "owner.private.jwk.json");
-    if (existsSync(key)) chmodSync(key, 0o600);
+    if (existsSync(key)) chmodSync(key, statSync(key).isDirectory() ? 0o700 : 0o600);
     rmSync(d, { recursive: true, force: true });
   }
 });
@@ -55,7 +64,10 @@ describe("owner custody and startup", () => {
     const { root, out } = await initAlice();
     expect(String(out.ownerCustody)).toMatch(/^colocated/);
     const key = join(root, "alice", "keys", "owner.private.jwk.json");
-    chmodSync(key, 0o000);
+    // Unreadable for every account, root included (root ignores a 000 file mode): the key's
+    // content moves away and a mode-000 directory stands in its place, so any read fails.
+    renameSync(key, `${key}.moved`);
+    mkdirSync(key, { mode: 0o000 });
     const a = await openAgent(root, "alice", () => new Date(NOW));
     expect(a.rt.mandateStatus().loaded).toBe(true);
     a.close();
@@ -103,10 +115,9 @@ describe("owner custody and startup", () => {
 
   it("a startup failure after the lock (and role construction) releases the lock", async () => {
     const { root } = await initAlice();
-    const trustPath = join(root, "alice", "trust.json");
-    const trust = JSON.parse(readFileSync(trustPath, "utf8"));
-    trust.keys = [...trust.keys, trust.keys[0]]; // valid JSON; TrustStore.load refuses it
-    writeFileSync(trustPath, JSON.stringify(trust));
+    const dir = join(root, "alice");
+    const trust = await readTrustFile(dir);
+    await writeTrustFile(dir, { ...trust, keys: [...trust.keys, trust.keys[0]!] });
     await expect(openAgent(root, "alice", () => new Date(NOW))).rejects.toThrow(/pinned twice/);
     const lock = new FileStateStore(join(root, "alice", "state.json")); // throws if still locked
     lock.close();

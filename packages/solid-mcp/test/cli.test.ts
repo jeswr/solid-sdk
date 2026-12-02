@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CLIENT_IRI_REQUIRED } from "../src/output.js";
 import { createSolidMcpServer } from "../src/server.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -113,7 +114,11 @@ describe("stdio executable", () => {
         expect(text(search)).toContain(`${POD}note`);
         await callTool({
           name: writeName,
-          arguments: { url: `${POD}written`, content: "hello fixture", contentType: "text/plain" },
+          arguments: {
+            url: `${POD}written-${writeName}`,
+            content: "hello fixture",
+            contentType: "text/plain",
+          },
         });
       }
       const fetched = await callTool({ name: "fetch", arguments: { id: `${POD}note` } });
@@ -179,7 +184,8 @@ describe("stdio executable", () => {
         text: "hello fixture",
         redactedCardNumbers: 0,
       });
-      // The CLI has no trusted MCP client identity, so personal tools must refuse access.
+      // No client IRI is configured here, so personal tools refuse and name the setting.
+      // The secret client-credentials id is never used as that identity.
       for (const request of [
         { name: "memory_remember", arguments: { text: "private fixture" } },
         { name: "memory_recall", arguments: { purpose: "ServiceProvision" } },
@@ -193,7 +199,8 @@ describe("stdio executable", () => {
       ]) {
         const result = await client.callTool(request);
         expect(result.isError, request.name).toBe(true);
-        expect(text(result)).toBe("Pod operation failed");
+        expect(text(result)).toBe(CLIENT_IRI_REQUIRED);
+        expect(text(result)).toContain("SOLID_MCP_CLIENT_IRI");
         calledTools.add(request.name);
       }
       // Exercise every registration over stdio, including identity-bound denials.
@@ -203,6 +210,73 @@ describe("stdio executable", () => {
     } finally {
       await client.close();
     }
+  });
+  it.each([
+    "environment",
+    "file",
+  ])("passes the client IRI configured in %s to the personal tools", async (source) => {
+    const clientIri = "https://client.example/local-agent";
+    if (source === "file") {
+      await mkdir(join(home, ".config/solid-mcp"), { recursive: true });
+      await writeFile(join(home, ".config/solid-mcp/config.json"), JSON.stringify({ clientIri }), {
+        mode: 0o600,
+      });
+    }
+    const client = new Client({ name: "fixture-client", version: "1" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", preload, cli],
+      env: env({
+        ...credentials,
+        ...(source === "environment" ? { SOLID_MCP_CLIENT_IRI: clientIri } : {}),
+        SOLID_MCP_TEST_PERSONAL_CLIENT: clientIri,
+      }),
+      stderr: "pipe",
+    });
+    try {
+      await client.connect(transport);
+      // The fixture policy permits pd:Contact to exactly this client IRI.
+      const profile = await client.callTool({
+        name: "profile_get",
+        arguments: { purpose: "ServiceProvision" },
+      });
+      expect(profile.isError, text(profile)).toBeFalsy();
+      expect(JSON.parse(text(profile))).toMatchObject({ name: "Alice Fixture" });
+      // The identity gate is passed for the other personal tools too: policy now decides.
+      for (const request of [
+        { name: "address_get", arguments: { purpose: "ServiceProvision" } },
+        { name: "health_query", arguments: { kind: "conditions", purpose: "ServiceProvision" } },
+      ]) {
+        const result = await client.callTool(request);
+        expect(text(result), request.name).not.toBe(CLIENT_IRI_REQUIRED);
+      }
+      // Writes stay gated by the read-only default before any identity check.
+      const remember = await client.callTool({
+        name: "memory_remember",
+        arguments: { text: "private fixture" },
+      });
+      expect(remember.isError).toBe(true);
+      expect(text(remember)).toMatch(/^write disabled: server is read-only/);
+    } finally {
+      await client.close();
+    }
+  });
+  it("refuses to start with an invalid client IRI, without echoing it", async () => {
+    const child = spawn(process.execPath, ["--import", preload, cli], {
+      env: env({ SOLID_MCP_POD_ROOT: POD, SOLID_MCP_CLIENT_IRI: "urn:fixture-client" }),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const code = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    expect(code).toBe(1);
+    expect(stderr).toContain("SOLID_MCP_CLIENT_IRI");
+    expect(stderr).not.toContain("urn:fixture-client");
   });
   it("retains read-only behavior with credentials", async () => {
     const client = new Client({ name: "fixture-client", version: "1" });
@@ -222,6 +296,48 @@ describe("stdio executable", () => {
         expect(write.isError).toBe(true);
         expect(text(write)).toMatch(/read-only/);
       }
+    } finally {
+      await client.close();
+    }
+  });
+  it("refuses chat_save without writing when the pod withholds ACL discovery", async () => {
+    const client = new Client({ name: "fixture-client", version: "1" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["--import", preload, cli],
+      env: env({ ...credentials, SOLID_MCP_READONLY: "false", SOLID_MCP_TEST_NO_CHAT_ACL: "true" }),
+      stderr: "pipe",
+    });
+    try {
+      await client.connect(transport);
+      const saved = await client.callTool({
+        name: "chat_save",
+        arguments: {
+          provider: "codex",
+          conversationId: "stdio-refused",
+          title: "Refused fixture",
+          messages: [
+            {
+              id: "m1",
+              role: "user",
+              text: "must not persist",
+              createdAt: "2026-10-25T12:00:00.000Z",
+            },
+          ],
+        },
+      });
+      // chat-acl.ts refuses with the fixed "Chat protection unavailable" diagnostic,
+      // which podOutputError passes through like the audit and memory refusals.
+      expect(saved.isError).toBe(true);
+      expect(text(saved)).toBe("Chat protection unavailable");
+      const chats = await client.callTool({ name: "chat_list", arguments: {} });
+      expect(chats.isError, text(chats)).toBeFalsy();
+      expect(JSON.parse(text(chats))).toEqual({ conversations: [] });
+      const stats = await client.callTool({
+        name: "solid_read",
+        arguments: { url: `${POD}stats` },
+      });
+      expect(text(stats)).toContain('"writes":0');
     } finally {
       await client.close();
     }

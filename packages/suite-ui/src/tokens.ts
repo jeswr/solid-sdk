@@ -541,6 +541,314 @@ export const tokens = [
     category: "colour",
   },
   {
+    name: "--app-bookmarks",
+    light: "oklch(0.50 0.11 55)",
+    dark: "oklch(0.74 0.10 55)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-bookmarks-soft",
+    light: "oklch(0.94 0.03 55)",
+    dark: "oklch(0.30 0.05 55)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-bookmarks",
+    light: "oklch(0.60 0.14 55)",
+    dark: "oklch(0.60 0.14 55)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-insights",
+    light: "oklch(0.50 0.11 187)",
+    dark: "oklch(0.74 0.10 187)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-insights-soft",
+    light: "oklch(0.94 0.03 187)",
+    dark: "oklch(0.30 0.05 187)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-insights",
+    light: "oklch(0.60 0.14 187)",
+    dark: "oklch(0.60 0.14 187)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-forms",
+    light: "oklch(0.50 0.11 265)",
+    dark: "oklch(0.74 0.10 265)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-forms-soft",
+    light: "oklch(0.94 0.03 265)",
+    dark: "oklch(0.30 0.05 265)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-forms",
+    light: "oklch(0.60 0.14 265)",
+    dark: "oklch(0.60 0.14 265)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-recipes",
+    light: "oklch(0.50 0.11 70)",
+    dark: "oklch(0.74 0.10 70)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-recipes-soft",
+    light: "oklch(0.94 0.03 70)",
+    dark: "oklch(0.30 0.05 70)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-recipes",
+    light: "oklch(0.60 0.14 70)",
+    dark: "oklch(0.60 0.14 70)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-media",
+    light: "oklch(0.50 0.11 310)",
+    dark: "oklch(0.74 0.10 310)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-media-soft",
+    light: "oklch(0.94 0.03 310)",
+    dark: "oklch(0.30 0.05 310)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-media",
+    light: "oklch(0.60 0.14 310)",
+    dark: "oklch(0.60 0.14 310)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-journal",
+    light: "oklch(0.50 0.11 100)",
+    dark: "oklch(0.74 0.10 100)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-journal-soft",
+    light: "oklch(0.94 0.03 100)",
+    dark: "oklch(0.30 0.05 100)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-journal",
+    light: "oklch(0.60 0.14 100)",
+    dark: "oklch(0.60 0.14 100)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-events",
+    light: "oklch(0.50 0.11 0)",
+    dark: "oklch(0.74 0.10 0)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-events-soft",
+    light: "oklch(0.94 0.03 0)",
+    dark: "oklch(0.30 0.05 0)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-events",
+    light: "oklch(0.60 0.14 0)",
+    dark: "oklch(0.60 0.14 0)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-whiteboard",
+    light: "oklch(0.50 0.11 160)",
+    dark: "oklch(0.74 0.10 160)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-whiteboard-soft",
+    light: "oklch(0.94 0.03 160)",
+    dark: "oklch(0.30 0.05 160)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-whiteboard",
+    light: "oklch(0.60 0.14 160)",
+    dark: "oklch(0.60 0.14 160)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-wallet",
+    light: "oklch(0.50 0.11 115)",
+    dark: "oklch(0.74 0.10 115)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-wallet-soft",
+    light: "oklch(0.94 0.03 115)",
+    dark: "oklch(0.30 0.05 115)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-wallet",
+    light: "oklch(0.60 0.14 115)",
+    dark: "oklch(0.60 0.14 115)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-places",
+    light: "oklch(0.50 0.11 140)",
+    dark: "oklch(0.74 0.10 140)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-places-soft",
+    light: "oklch(0.94 0.03 140)",
+    dark: "oklch(0.30 0.05 140)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-places",
+    light: "oklch(0.60 0.14 140)",
+    dark: "oklch(0.60 0.14 140)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-slides",
+    light: "oklch(0.50 0.11 290)",
+    dark: "oklch(0.74 0.10 290)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-slides-soft",
+    light: "oklch(0.94 0.03 290)",
+    dark: "oklch(0.30 0.05 290)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-slides",
+    light: "oklch(0.60 0.14 290)",
+    dark: "oklch(0.60 0.14 290)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-publish",
+    light: "oklch(0.50 0.11 215)",
+    dark: "oklch(0.74 0.10 215)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-publish-soft",
+    light: "oklch(0.94 0.03 215)",
+    dark: "oklch(0.30 0.05 215)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-publish",
+    light: "oklch(0.60 0.14 215)",
+    dark: "oklch(0.60 0.14 215)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-trips",
+    light: "oklch(0.50 0.11 237)",
+    dark: "oklch(0.74 0.10 237)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-trips-soft",
+    light: "oklch(0.94 0.03 237)",
+    dark: "oklch(0.30 0.05 237)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-trips",
+    light: "oklch(0.60 0.14 237)",
+    dark: "oklch(0.60 0.14 237)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
+    name: "--app-ask",
+    light: "oklch(0.50 0.11 30)",
+    dark: "oklch(0.74 0.10 30)",
+    use: "identifier tile; 3:1 glyph",
+    category: "colour",
+    tag: "graphic",
+  },
+  {
+    name: "--app-ask-soft",
+    light: "oklch(0.94 0.03 30)",
+    dark: "oklch(0.30 0.05 30)",
+    use: "file-type badges and hover tints",
+    category: "colour",
+  },
+  {
+    name: "--presence-ask",
+    light: "oklch(0.60 0.14 30)",
+    dark: "oklch(0.60 0.14 30)",
+    use: "collaborator cursor hue",
+    category: "colour",
+  },
+  {
     name: "--app-agent",
     light: "oklch(0.50 0.11 205)",
     dark: "oklch(0.74 0.10 205)",
@@ -1263,3 +1571,38 @@ export const tokens = [
   },
 ] as const satisfies readonly SuiteToken[];
 export type TokenName = (typeof tokens)[number]["name"];
+
+/**
+ * Convert an `oklch(L C H)` token value to an sRGB `#rrggbb` string, clamped to gamut.
+ * For consumers that do not accept CSS Color 4 values (web app manifests, theme-color
+ * metadata on older browsers and PWA tooling).
+ */
+export function oklchToHex(value: string): string {
+  const match =
+    /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*[\d.]+%?\s*)?\)$/i.exec(
+      value.trim(),
+    );
+  if (!match) throw new Error(`Not an oklch() colour: ${value}`);
+  const lightness = Number(match[1]) / (match[2] ? 100 : 1);
+  const chroma = Number(match[3]);
+  const hue = (Number(match[4]) * Math.PI) / 180;
+  const a = chroma * Math.cos(hue);
+  const b = chroma * Math.sin(hue);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return `#${linear
+    .map((channel) => {
+      const clamped = Math.min(1, Math.max(0, channel));
+      const encoded = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055;
+      return Math.round(encoded * 255)
+        .toString(16)
+        .padStart(2, "0");
+    })
+    .join("")}`;
+}

@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Reactive authentication
 
@@ -88,9 +89,17 @@ More examples: [LWS suites, service worker, client credentials, custom protocols
   admits verified storage roots.
 - **Providers** decide whether they can answer a challenge (`matches(request, challenge)`) and attach
   credentials (`upgrade`). Optional `invalidate` renews rejected credentials; `forget` logs out.
-- **Reactive algorithm.** Bodies are buffered (bounded, abortable) for replay; one retry for DPoP nonces and
-  one renewal after a rejected token; credentialed redirects are followed hop by hop with credentials
-  re-evaluated per URL; an authenticated write answered by a browser-hidden redirect is returned, not repeated.
+- **Reactive algorithm.** Bodies are buffered (bounded, abortable) for replay; a body over `maxReplayBodyBytes`
+  (default 16 MiB) rejects with `ReplayBodyTooLargeError` and a stream is cancelled once past it. One retry for
+  DPoP nonces and one renewal after a rejected token; credentialed redirects are followed hop by hop with
+  credentials re-evaluated per URL; an authenticated write answered by a browser-hidden redirect is returned,
+  not repeated.
+- **Non-interactive requests.** `client.fetch(input, init, { interactive: false })` passes
+  `{ interactive: false }` as `upgrade`'s third argument (interactive upgrades keep the two-argument call).
+  `DPoPTokenProvider`, `SolidUmaTokenProvider` and `OidcIdTokenSource` (via `CredentialRequest.interactive`)
+  then use only cached sessions and refresh grants (`OidcSession.get(..., "never")`, which skips even the
+  `silentAfterRefreshFailure` `prompt=none` grant) and throw `InteractionRequiredError` otherwise; the client
+  answers with the challenged 401. Providers that ignore the option may still interact.
 - **Composable Solid-OIDC.** `IssuerProvider` (picker, `WebIdIssuerProvider`, `HintIssuerProvider`,
   `PatternIssuerProvider`) → `XASProvider` (discovery) → `ClientProvider` (dynamic registration or a Client
   Identifier Document) → `CodeProvider` (popup element, service-worker bridge, or your own) →
@@ -104,6 +113,9 @@ More examples: [LWS suites, service worker, client credentials, custom protocols
 `fence` to `SolidUmaTokenProvider`'s `session` option to reuse the Solid credential context, or to
 `OidcIdTokenSource`'s `session` and `context` options for LWS exchange. A different fence is rejected.
 Without these options, the providers retain their independent-session behavior.
+`oidcSessionKey(callbackUri, options, issuer, context)` returns the key an `OidcSession` built with that
+callback and those `namespace`/`account`/`scopes` options uses for one stored session (cache, session store
+and lock), so a composing layer can address it without re-deriving the formula.
 
 ## Automatic credential boundary
 

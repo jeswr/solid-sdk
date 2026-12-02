@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 4.8 -->
@@ -47,6 +48,15 @@ the spelling they will store. The guard inventory is:
   At the root, a `requiredFailClosed` failure rejects the record; an optional failure drops
   the field. Nested children validate all present values before projection.
   Closed `in` enums filter reads and writes, including live-set additions; invalid writes drop.
+  Ontology-derived concept enums add `guards.iriEnum: true`: supplied nonmember values
+  throw `TypeError` on build, setters and live-set additions. Reads use the same exact
+  membership checks and severity-graded drops; concept types need not be in pod data.
+  Even a Warning-graded concept `sh:class` becomes a strict runtime enum: supplied
+  nonmember writes throw and reads drop nonmembers, while emitted `sh:in` retains
+  `sh:Warning`. Runtime membership enforcement is stricter than that advisory SHACL severity.
+  With `iriScheme`, every concept member must satisfy the scheme guard (manifest validation).
+  The generated `shapes.ttl` lowers `sh:class` to `sh:in`: validate pod data for these fields
+  against it, not against the sector SHACL profile.
 - **Singleton / default semantics** — `default`, `materializeDefault`, `defaultNow`, `emptyStringDrop`.
 - **Control-char sanitization** on every untrusted text write (C0/C1 stripped; tab/newline/cr preserved).
 - **One serialization boundary**, after alias migration: `serializeTurtle` checks every
@@ -106,6 +116,19 @@ The `ParseScope`, `ParseScopeOptions` and `ParseOptions` types are exported.
 `build` preserves the facade's non-validating write contract: missing/invalid required values
 are dropped and may leave a typed shell. Call `parse(resourceUrl, builtStore)` and require a defined
 result before publishing when MUST validation is needed. `serialize` uses the same build contract.
+Supplied invalid concept-enum values are the strict exception: `guards.iriEnum: true`
+throws `TypeError` before writing that value. Omitted fields retain the absence contract except for fixed-value fields and Violation
+entity invariants, which also enforce staged writes (see below).
+Ordered fields also throw when the surviving item count violates their outer `sh:minCount`
+or `sh:maxCount`, including omitted fields below their minimum.
+
+`applyScalarGuards(field, value)` and `hasDatasetClass(doc, subject, requiredClasses)`
+are also public for runtime schema interpreters. The former drops scalars outside
+the reviewed closed guards; it does not validate datatypes. The latter reuses the
+bounded, cycle-safe data-graph class walk without exposing migration context. An optional
+fourth argument, a caller-owned `ClassWalkBudget` (`{ reads, limit }`), is charged by every walk
+that receives it; once `reads` exceeds `limit` those walks return `false` (never throw), so an
+interpreter can bound a whole operation's class checks, not just each call.
 
 The manifest schema (`ModelManifest`) and `validateManifest` are exported for the generator and for
 tooling. The IRI filters (`httpIriOrUndefined`, `isHttpIri`, `sanitizeText`, `tryRead`) are exported so
@@ -120,11 +143,116 @@ the safe-integer cap. Enum reads compare exact lexical forms and datatypes again
 runtime writer's canonical literals; admission rejects noncanonical enum members that a
 value-only manifest cannot preserve (`"01"^^xsd:integer`, for example).
 
+**Opt-in exact decimals.** A literal field with `"decimal": "exact"` (allowed only on
+`xsd:decimal`, never its integer subtypes) maps to a `string` holding the exact lexical:
+an optional ASCII sign, ASCII digits, and an optional `.` followed by ASCII digits, at most
+64 characters (`isExactDecimalLexical`). No significand passes through a JS number, so
+`9007199254740993.01` survives and `10.50` keeps its scale byte-for-byte; leading zeros, `+1`
+and `-0.0` are preserved as written. `.5`, `5.`, exponents, whitespace, non-ASCII digits
+and over-long values drop on read, write and set add under the usual
+optional-drop / required-reject policy (build keeps its non-validating drop contract).
+A present non-string write (a JS number, bigint, boolean, object) throws `TypeError` on
+build, setters and set add and leaves the stored value untouched: a number has already
+lost the scale, so it is never silently cleared. `undefined` / `null` still clear.
+Reads require a Literal typed exactly `xsd:decimal`. Exact fields reject `in`, `hasValue`
+(as a property constraint and as an invariant atom), ordered collections, text guards and
+non-lexical defaults at manifest validation. `guards.minInclusive` / `maxInclusive` are
+allowed when the bound is a safe integer: `exactDecimalWithinBounds` compares the lexical
+by value (`compareExactDecimals`: sign, integer digit count, digits; no JS number), and an
+out-of-range value or default is dropped / rejected like any other guard failure.
+`sortOnRead` on an exact set orders by decimal value, with equal values (`1.0`, `1.00`)
+in code-unit order. Without the key,
+the number mapping is unchanged. `fieldLiteralMapper(datatype, decimal)` is the single
+resolution used by the runtime, manifest validation and the generator's emitted types.
+Exact values compare by lexical, not numeric value: in a set, `has("10.5")` and
+`delete("10.5")` do not match a stored `"10.50"`, and a parse of `10.5, 10.50` keeps both.
+
+**Closed string pattern.** `guards.stringPattern: "upper-alpha-3"` (only on an `xsd:string`
+literal) keeps exactly three ASCII uppercase letters (`isUpperAlpha3`), the projection of
+`sh:pattern "^[A-Z]{3}$"` (the ISO 4217 alphabetic code shape; list membership is domain
+policy). It is checked character by character, never as a regex from manifest text, and the
+value is validated raw: write sanitization is skipped so `"US\u0000D"` drops instead of
+being repaired to `USD`. Manifest validation therefore rejects `trim`, `dropBlank` and
+`sanitizeText` alongside a `stringPattern`, and rejects a `default` or an `in` member that
+does not match the pattern (the guard would otherwise drop it silently).
+
 The XSD string family (`normalizedString`, `token`, `language`, `NMTOKEN`, `Name`, `NCName`,
 `ID`, `IDREF`, `ENTITY` and their list types) has closed lexical checks on reads and writes.
 Whitespace-normalizing types conservatively require normalized spelling; invalid lexical
 forms drop without sanitization. Dates translate validated XSD years to ECMAScript syntax
 on read, so expanded, negative and zero years round-trip within the JS Date range.
+
+### Date datatypes
+
+| Exact RDF datatype | JS type | Read lexical / write lexical |
+|---|---|---|
+| `xsd:date` | `Date` | Calendar date; nonzero timezone offsets drop. Writes the UTC calendar date with `Z`. |
+| `xsd:dateTime` | `Date` | Timezone optional; zoneless values read as UTC. Writes the UTC instant with `Z`. |
+| `xsd:dateTimeStamp` | `Date` | Timezone mandatory (`Z` or an offset within ±14:00). Writes the UTC instant with `Z`. |
+
+`isXsdDateTimeStamp` is exported alongside `isXsdDateTime`. Both check calendar,
+time and offset validity, including `24:00:00` end-of-day. DateTimeStamp uses the
+dateTime reader's expanded-year conversion and representability limits. Malformed,
+zoneless or unrepresentable stamps drop according to field severity; Invalid Date
+writes drop. Datatype matching is exact: dateTime and dateTimeStamp literals cannot
+satisfy each other's fields. Sets apply the same guards to every member.
+
+## Ordered collections
+
+Ordered item class checks also use the supplied parse scope. The field retains its own
+10,000-read cap across links, positions, values and class reads; either budget can fail closed.
+
+The generator accepts `fields.instructions.ordered = { position: "http://schema.org/position",
+value: "http://schema.org/text" }` for a property referencing an item NodeShape. Its
+manifest projection is:
+
+```json
+{
+  "name": "instructions",
+  "predicate": "http://schema.org/recipeInstructions",
+  "kind": "literal",
+  "datatype": "http://www.w3.org/2001/XMLSchema#string",
+  "collection": "ordered",
+  "ordered": {
+    "itemClass": "http://schema.org/HowToStep",
+    "position": "http://schema.org/position",
+    "value": "http://schema.org/text",
+    "minPosition": 1,
+    "severity": "Violation"
+  }
+}
+```
+
+```ts
+const store = recipe.build(resourceUrl, { instructions: ["Boil water", "Add pasta", "Add pasta"] });
+const wrapper = new recipe.Wrapper(recipe.subject(resourceUrl), store, DataFactory);
+wrapper.instructions = ["New first step", "New second step"];
+// Getter: readonly string[] snapshot; assigning replaces. Local array mutation is not persisted.
+
+// The getter returns undefined for an absent AND for a present-but-invalid field, so the
+// setter refuses (TypeError) to replace links that fail validation: a snapshot edit such as
+// `w.instructions = [...(w.instructions ?? []), "Serve"]` after an untrusted append would
+// otherwise delete every valid item. Discard invalid data only explicitly:
+resetOrderedField(wrapper, "instructions", ["Serve"]); // values default to [] (clear)
+```
+
+| Contract | Behavior |
+|---|---|
+| Item admission | Same lexical document, safe absolute http(s) NamedNode, distinct from the document and owner subjects; blank/literal/foreign/unsafe links fail. Require the item class through actual data-graph types/subclasses. |
+| Position | Exactly one `xsd:integer` term, validated by the existing integer mapper (safe-integer precision cap); apply optional `minPosition`. Numeric ascending order, gaps allowed, duplicate positions invalid even for equal values. Negative integers are allowed without a restricting lower bound. |
+| Value | Exactly one term, read/written with the same datatype, enum, IRI scheme, pattern, length, range and text sanitization rules as scalar fields. Duplicate values survive. No new string-size or lexical policy is invented. |
+| Failure grading | Any invalid item, duplicate position or outer cardinality failure rejects at Violation severity (even on a present optional field); Warning/Info omit the whole field. `requiredFailClosed` still enforces absence. Strict `sh:node` children retain their all-constraints policy. |
+| Bounds | `MAX_ORDERED_ITEMS = 256` per field, plus 10,000 shared raw link/position/value/class reads per ordered read. Existing shared migration budgets also apply. Reads fail closed; oversized/nonarray writes and surviving item counts outside outer `sh:minCount`/`sh:maxCount` throw `TypeError` before mutation, at every severity. Ordered `minCount`/`maxCount` above 256 fail manifest validation. |
+| Write identity | `<document>#<resolvedFieldName>-<n>`, where n is a positive decimal integer without leading zeros; occupied unrelated/shared IRIs, and cleaned-up item IRIs that still carry any other triple, are skipped and the item class is asserted. Invalid scalar writes drop members just as other collection writes do; surviving positions are consecutive. |
+| Replacement | Clear owner links; remove only matching item class, position and value triples from safe same-document nodes explicitly typed with the item class, matching exactly `#<resolvedFieldName>-<n>` (positive decimal n without leading zeros), distinct from document/owner subjects, and exclusively referenced by that owner/field. Preserve every other node's triples, unrelated predicates/types, and shared/foreign data; preserved triples stay on their old node, whose IRI is not reused for a new member. |
+| Accessors/migration | Fresh array snapshots with a replacing setter; `undefined`/empty arrays clear when the minimum permits. When owner links are present but fail validation, every setter assignment (including `undefined`/`[]`) throws `TypeError` before mutation; `resetOrderedField(wrapper, name, values = [])` is the only explicit discard (same array/cap/outer-cardinality checks, the same staged write-constraint validation as the setter, and it stays usable past the 256-link stored cap). Arrays preserve order and multiplicity during migration preservation checks. Composite and generated node views share the same implementation. |
+
+Manifest validation rejects missing/unknown descriptor keys, unsafe or overlapping predicate
+IRIs, invalid severity or unwritable position bounds, outer counts above `MAX_ORDERED_ITEMS`, item classes owned as migration aliases,
+and scalar defaults, aliases or set policies on ordered fields. The generator's closed item
+profile requires exactly position + one value property, each with minCount/maxCount 1.
+It emits explicit item-class and IRI node-kind SHACL constraints because targetClass alone
+does not constrain a linked item. See federation-codegen's ordered admission table.
 
 ## Read-only IRI aliases
 
@@ -270,3 +398,96 @@ pnpm turbo run lint build typecheck test --filter=@jeswr/model-runtime
 ## Licence
 
 MIT © Jesse Wright
+
+
+## Fixed values and entity invariants
+
+A scalar field may carry `hasValue: { term, severity }`, where `term` is
+`{ kind: "iri", value }` or `{ kind: "literal", value, datatype }`. Literals retain
+canonical lexical spelling and their exact datatype. Reads compare the selected,
+guarded RDF term, so `"1"^^xsd:boolean` does not satisfy a `true` constant. Missing,
+ambiguous or different values reject at Violation grade; Warning/Info omit the field,
+following the existing advisory policy. Defaults cannot supply a fixed value.
+Builds and setters require the exact term at every severity and throw `TypeError`
+before changing a live dataset.
+
+An entity or composite node may carry `invariants`, each with its source `shape` IRI,
+`severity`, optional `message`, and a data-only `expression`. Operators are `hasValue`
+(`path`, `term`), `not` (`expression`), `and`/`or` (`expressions`), and `qualified`
+(`path`, `targetClass`, `minCount`, `expression`). Paths identify one field on the current
+entity, and that field may not carry read aliases. A qualified expression changes context to
+its linked entity; its path is a composite link or an IRI set, and `targetClass` names the
+entity whose fields the inner paths use.
+
+Atoms are evaluated with SHACL semantics over the RAW data graph, not over parsed values.
+`hasValue` holds iff the exact term is among the focus node's raw objects of the path
+predicate; nothing is dropped by maxCount, datatype, guards or ambiguity. `qualified` counts
+the distinct raw objects of the path (IRIs of any scheme, blank nodes, literals) on whose own
+raw data the inner expression holds; the linked node need not be typed or pass its own
+reader, and its own invariants do not decide whether it counts. Why: invariants are mostly
+negated safety rules (`not (risk = absent and a present risk marker)`). Evaluated over
+validated values, a value the reader drops would make an atom false and the negation true,
+so the rule would fail open. Raw evaluation makes the runtime agree with an external SHACL
+validator of the emitted shapes.ttl and fail closed. Read defaults never invent RDF presence.
+
+A false Violation invariant rejects a parse. Warning/Info invariants are advisory: the
+runtime has no diagnostic callback, so it does not evaluate them (they can neither reject
+an entity nor exhaust a budget, on reads or writes); their messages remain in the manifest
+and SHACL.
+
+In a composite, a child's Violation invariants and Violation-graded fixed values bind its
+parent however the link is graded; its other constraints do not (see below).
+Whenever the link has a raw object, the containing parse rejects if any value node of the
+link fails a Violation invariant of the child node, or lacks the exact term of a
+Violation-graded fixed value among the raw objects of that field's predicate (or a read alias).
+This applies recursively through nested descendants. An `sh:node` link checks every value
+node: any IRI scheme, blank nodes, literals, and values an ambiguous link would drop. A
+class-only (`sh:class`) link checks only the value nodes that are instances of the link
+class or the child's type IRIs, since only those are SHACL focuses of the child. Behind an
+optional link, every other child failure still drops the child, as before. This covers
+malformed or ambiguous values, a missing required field, advisory constraints, and a
+present fixed value made ambiguous by a second value, and a child failing `sh:in`, a datatype
+or a cardinality constraint, even though an external SHACL validator rejects the parent for
+those. Advisory invariants stay unevaluated even behind `sh:node`, where real SHACL reports
+a failing nested Warning as a Violation of the parent. Whether optional links should keep
+dropping such children is an open maintainer decision (tracker, needs:jesse). A required
+link still rejects on any child failure. Why: an optional link must not hide a child that an external SHACL validator
+of the emitted shapes.ttl rejects; the probe is a child carrying
+`not(hasValue(flag, true))` whose data says `flag true`.
+
+Invariants see only the parsed dataset. A qualified atom whose linked node lives in another
+document (for example a `self`-subject entity stored in its own resource) sees no triples for
+it, so the atom is false and a negated rule passes vacuously, exactly as SHACL over that
+single graph would. When a rule spans resources, merge the linked documents into the dataset
+before parsing.
+
+Writes are validated in a model whose manifest (or a `checkAlso` manifest) has a Violation
+invariant or a fixed value at any severity; advisory invariants alone keep the ordinary
+write path. Every build validates its completed state. Setters (including ordered-field
+setters), field/type live-set add/delete/clear, and `mark()` stage the write in a copy
+(with the same alias migration a write runs without invariants; type-set writes migrate
+nothing, as before), validate it, then apply the delta; failure leaves the dataset
+unchanged. Validation covers only focuses the write can affect, so an invalid unrelated
+sibling never blocks a write: the written node under the writing shape, and every named
+node the write changes (including the item nodes an ordered write rewrites) under every
+shape it is a focus of (typed, or reached from a typed composite root); the `sh:node`
+descendants of those focuses; and owners whose qualified invariants reach a written node,
+found by a bounded reverse lookup along each qualified path chain.
+Each must keep its fixed values and Violation invariants. Chained set mutations and
+`forEach` callbacks retain the checks; generated node lenses use the full owning model.
+
+Closed validation caps logical depth at four, atoms at sixteen per source shape, and
+qualified minima at positive integers up to sixteen. Qualified context changes do not
+add a logical nesting level; their inner logical operators do. Evaluation reads each
+(node, predicate) once and evaluates each (node, sub-expression) once, so work is linear in
+the linked nodes reached. One parse (or one write's validation) may read 10,000 raw quads
+for invariants and take 100,000 expression steps. On reads, only entities with Violation
+invariants, and composite nodes whose nested children carry Violation invariants or fixed
+values, consume this budget. On writes in a validated model, finding the affected nodes
+(the written nodes, nested nodes and reverse-linked owners) also draws on it, so a write
+to a node with many incoming links can throw the budget error even when that node has no
+invariants of its own. Exhaustion rejects the read, including under negation; writes throw
+before mutation. Alias-migration audits compare field projections only and keep their own
+budget. Ordinary models without these constraints retain their existing build contract.
+Generated TypeScript keeps the base scalar/enum type rather
+than narrowing a fixed value; runtime checks remain authoritative.

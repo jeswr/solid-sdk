@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
+// AUTHORED-BY Codex GPT-6
 /**
  * Domain adapter: deterministic personal-to-personal appointment negotiation (UC-02
  * personal variant). Synthetic availability only — no real calendar, booking or payment.
@@ -10,12 +12,13 @@
  * A fee payable by the acceptor turns acceptance into a `compensate` action, which a
  * scheduling mandate does not grant.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, readFileSync, writeFileSync } from "fs";
+
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { iso } from "../core/schema.js";
 import type { ActionIntent, Agreement, JsonObject, ProposeBody } from "../core/types.js";
+import { existsSync, readFileSync, writeFileSync } from "../platform/index.js";
+import type { ContentProfile } from "../profile/content.js";
 import type { OperationDescription } from "../profile/description.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
 import type {
@@ -31,6 +34,32 @@ export const SCHEDULE_OP = { id: `${AWP}op/schedule-meeting`, version: "0.1" } a
 export const MEETING_MODEL = { id: `${AWP}model/meeting-terms`, version: "0.1" } as const;
 export const PAYMENT_OP = `${AWP}op/payment`;
 export const CALENDAR_ADAPTER = "calendar.hold";
+
+/** Meeting kinds are defined terms; an arbitrary title remains prose (UNS-12). */
+export const SCHEDULING_CONTENT: ContentProfile = {
+  identifiers: [SCHEDULE_OP.id, MEETING_MODEL.id, PURPOSE.scheduling],
+  purposes: { [PURPOSE.scheduling]: ["scheduling.availability"] },
+  vocabulary: {
+    "terms.model": { type: "identifier" },
+    "terms.modelVersion": { type: "code", values: [MEETING_MODEL.version] },
+    "terms.title": { type: "term", values: ["meeting", "catch-up", "review"] },
+    "terms.durationMinutes": { type: "number" },
+    "terms.timeZone": { type: "code", values: ["UTC", ...Intl.supportedValuesOf("timeZone")] },
+    "terms.window.*": { type: "date", claimType: "scheduling.availability" },
+    "terms.candidates.*.*": { type: "date", claimType: "scheduling.availability" },
+    "terms.fee.amount": { type: "number" },
+    "terms.fee.currency": { type: "code", values: ["GBP", "USD", "EUR", "AUD"] },
+    "terms.fee.payableBy": { type: "code", values: ["acceptor", "none"] },
+    "terms.disclosure.*": { type: "code", values: ["name", "email"] },
+    "terms.location.kind": { type: "code", values: ["video", "phone", "in-person"] },
+    "terms.synthetic": { type: "code", values: [true] },
+    "selection.slot.*": { type: "date", claimType: "scheduling.availability" },
+    "observed.holdKey": { type: "identifier" },
+    "observed.start": { type: "date", claimType: "scheduling.availability" },
+    "observed.end": { type: "date", claimType: "scheduling.availability" },
+    "observed.reconciled": { type: "code", values: [true] },
+  },
+};
 
 const MINUTE = 60_000;
 
@@ -64,6 +93,20 @@ export const meetingTermsSchema = z.strictObject({
   synthetic: z.literal(true),
 });
 export type MeetingTerms = z.infer<typeof meetingTermsSchema>;
+
+/** The selected slot must be one of the slots committed to by the offer. */
+export function calendarHoldInput(
+  terms: MeetingTerms,
+  selection: JsonObject | undefined,
+  conversation: string,
+): JsonObject | undefined {
+  const selected = slot.safeParse(selection?.slot);
+  if (!selected.success) return undefined;
+  const { start, end } = selected.data;
+  if (!terms.candidates.some((candidate) => candidate.start === start && candidate.end === end))
+    return undefined;
+  return { start, end, title: terms.title, conversation };
+}
 
 // ------------------------------------------------------------------ synthetic calendar
 
@@ -279,6 +322,7 @@ export function schedulingDescription(): OperationDescription {
 }
 
 export class SchedulingHandler implements OperationHandler {
+  readonly contentProfile = SCHEDULING_CONTENT;
   readonly description = schedulingDescription();
   readonly termsSchema = meetingTermsSchema as unknown as z.ZodType<JsonObject>;
   readonly requiresRepresentation = true;
@@ -400,7 +444,8 @@ export class SchedulingHandler implements OperationHandler {
     role: "offeror" | "acceptor",
   ): AgreementPlan {
     const t = meetingTermsSchema.parse(agreement.terms);
-    const s = slot.parse(agreement.selection?.slot);
+    const params = calendarHoldInput(t, agreement.selection, agreement.conversation);
+    if (!params) throw new Error("agreed slot was not offered");
     const intent =
       role === "acceptor"
         ? this.acceptIntent(ctx, t, agreement.termsDigest)
@@ -410,13 +455,8 @@ export class SchedulingHandler implements OperationHandler {
       effects: [
         {
           adapter: CALENDAR_ADAPTER,
-          key: `${agreement.id}#${ctx.self.actor}`,
-          params: {
-            start: s.start,
-            end: s.end,
-            title: t.title,
-            conversation: agreement.conversation,
-          },
+          key: ctx.identifierFor({ agreement: agreement.id, actor: ctx.self.actor }),
+          params,
           intent,
           activityType: "https://schema.org/ScheduleAction",
           receipt: { final: true },

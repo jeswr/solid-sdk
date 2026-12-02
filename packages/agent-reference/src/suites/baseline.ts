@@ -10,6 +10,14 @@ import { PILOT_PROFILE } from "../profile/vocabulary.js";
 import { type Configuration, type SuiteConstraint, SuiteRegistry } from "./registry.js";
 
 export const BASELINE_SUITES = {
+  settlement: {
+    layer: "settlement",
+    id: "rdf-order",
+    name: "Described in RDF",
+    partOf: "commitments",
+    status: "run",
+    summary: "A signed RDF order settles an accepted offer on a fictional provider ledger.",
+  },
   transport: {
     layer: "transport",
     id: "direct-http",
@@ -52,7 +60,8 @@ export const BASELINE_SUITES = {
     layer: "authenticity",
     id: "jws",
     name: "Signed statement (JWS)",
-    summary: "Every message and every relayed statement is a compact JWS (EdDSA) over its bytes.",
+    summary:
+      "Every message is a complete pinned JSON-LD document protected by a JCS/EdDSA JWS proof. Relayed issuer statements retain their original signed bytes and checked RDF projections.",
     mechanism: MECHANISM_ID,
     algs: ["EdDSA"],
   },
@@ -69,8 +78,8 @@ export const BASELINE_SUITES = {
     id: "precedence-rules",
     name: "Precedence and freshness rules",
     summary:
-      "Rules say which kind of source wins when two disagree and how old is too old; memory facts carry source kind and confidence, but the gate does not apply the rules yet.",
-    enforcedAtGate: false,
+      "Methods and freshness are enforced; profiles that declare a precedence policy select a source or ask for an order, retaining superseded statements outside factual support. Legacy profiles without that policy retain their existing behavior.",
+    enforcedAtGate: true,
   },
   "usage-control": {
     layer: "usage-control",
@@ -113,6 +122,7 @@ export const BASELINE: Configuration = {
     "usage-control": BASELINE_SUITES["usage-control"].id,
     commitments: BASELINE_SUITES.commitments.id,
     accountability: BASELINE_SUITES.accountability.id,
+    settlement: BASELINE_SUITES.settlement.id,
   },
 };
 
@@ -120,10 +130,21 @@ export const BASELINE: Configuration = {
 export const SUITE_CONSTRAINTS: readonly SuiteConstraint[] = [
   {
     id: "by-reference-needs-access-control",
-    text: "sharing by reference needs the Solid access-control usage suite",
-    violated: (l) =>
-      l["data-access"] === "by-reference-solid" && l["usage-control"] !== "solid-access-control"
+    text: "sharing by reference needs access control enforced at the pod",
+    violated: (l, suite) =>
+      l["data-access"] === "by-reference-solid" &&
+      suite("data-access")?.mode === "by-reference" &&
+      !suite("data-access")?.accessControl &&
+      l["usage-control"] !== "solid-access-control"
         ? "data-access"
+        : undefined,
+  },
+  {
+    id: "solid-access-control-needs-reference",
+    text: "Solid access control translates terms for data kept in the pod",
+    violated: (l) =>
+      l["usage-control"] === "solid-access-control" && l["data-access"] !== "by-reference-solid"
+        ? "usage-control"
         : undefined,
   },
   {

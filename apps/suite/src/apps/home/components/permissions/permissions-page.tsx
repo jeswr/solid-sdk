@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
 
@@ -26,6 +27,7 @@ import {
 } from "../../state/permissions";
 import { useRequestCaps, useRequests } from "../../state/requests";
 import { useHomeSession } from "../home-app";
+import { HomeAgentPermissions } from "./home-agent-permissions";
 import { PermissionAccessRow } from "./permission-access";
 import { SigningKeys } from "./signing-keys";
 
@@ -114,6 +116,15 @@ export function RequestsLink({ pending = 0 }: { pending?: number }) {
   );
 }
 
+/** Answered requests and the approvals still in place; a route beside Requests. */
+export function HistoryLink() {
+  return (
+    <Link className="hm-permission-requests" href="/permissions/history">
+      History
+    </Link>
+  );
+}
+
 /** The Requests link with the live pending count; mounted only when requests are available. */
 function PendingRequestsLink() {
   // Unreadable inbox items can't be answered, so they are never counted as pending.
@@ -128,6 +139,7 @@ export function PermissionsPage() {
   const preferences = usePermissionPreferences();
   const [tab, setTab] = useState("people");
   const [search, setSearch] = useState("");
+  const [agentMatches, setAgentMatches] = useState(false);
   return (
     <div className="hm-page hm-permissions-page">
       <header>
@@ -141,6 +153,7 @@ export function PermissionsPage() {
             <TabsTrigger value="apps">Apps</TabsTrigger>
           </TabsList>
           {caps.accessRequests && <PendingRequestsLink />}
+          {caps.accessRequests && <HistoryLink />}
           <Input
             className="hm-permission-search"
             aria-label="Search permissions"
@@ -155,6 +168,9 @@ export function PermissionsPage() {
           const rows = visibleRows(binding.rows, kind, search, session.storageUrl);
           return (
             <TabsContent key={kind} value={kind}>
+              {kind === "apps" && (
+                <HomeAgentPermissions rules search={search} onMatchChange={setAgentMatches} />
+              )}
               {binding.status === "loading" ? (
                 <LoadingSkeleton preset="list" count={5} label="Loading permissions" />
               ) : binding.status === "error" ? (
@@ -172,13 +188,13 @@ export function PermissionsPage() {
                     />
                   ))}
                 </div>
-              ) : search.trim() ? (
+              ) : kind === "apps" && agentMatches ? null : search.trim() ? (
                 <EmptyState
                   variant="filtered-empty"
                   query={search}
                   onClearFilters={() => setSearch("")}
                 />
-              ) : (
+              ) : kind === "apps" ? null : (
                 <EmptyState
                   title={
                     kind === "people"

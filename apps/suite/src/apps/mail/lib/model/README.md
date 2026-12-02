@@ -1,14 +1,21 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 # Mail model (MAI-00)
 
-Typed RDF models ported from `apps/pod-mail/src/model`; no React or SDK facade imports.
+The RDF model comes from `@jeswr/solid-mail`. Local compatibility modules re-export its
+`Message`, `Thread`, `Folder`, `Attachment`, `MailboxDataset`, well-known folders,
+vocabulary constants and complete-document serializer; `io.ts` re-exports its `parseMailbox`.
+Existing app import paths keep working. The entity wrappers use the package's generated core.
+Reads are stricter on malformed or third-party RDF than the old hand-written model (for
+example a language-tagged subject or an `xsd:date` timestamp drops, and a blank-node message is
+skipped); see the package's [exact divergences](../../../../../../../packages/solid-mail/README.md#exact-divergences).
+Data this app writes is unaffected.
+
 `@jeswr/pod-connectors/mail` owns the shared framework-free MAI-01 path slugs, reserved
-system-folder titles, standard mail IRIs, linear HTML-to-text scanner and MIME address
-conversion. `paths.ts` resolves those relative slugs with `new URL` while preserving its
-existing URL/identifier validation; `vocab.ts` preserves the app's names as re-exports.
-Typed wrappers, MailStore I/O, operations, importer orchestration and Type Index handling
-remain local. The standalone app still uses its older layout without an account segment.
-`Message`, `Thread`, `Folder`, `Attachment` and `TypeIndexDataset` are live typed wrappers.
+system-folder titles, linear HTML-to-text scanner and MIME address conversion. `paths.ts`
+resolves those relative slugs with `new URL` while preserving its existing URL/identifier
+validation. MailStore I/O, operations, importer orchestration, drafts, helpers, paths,
+Type Index handling and HTML text helpers remain local. The standalone app still uses its
+older layout without an account segment. `TypeIndexDataset` remains a local live typed wrapper.
 Use `parseMailbox` and `serialiseToTurtle` for complete-document round trips.
 
 Construct `new MailStore(authenticatedFetch, storageRoot)`. All I/O takes this injected
@@ -18,8 +25,16 @@ Network/parser errors retain their original cause. After any conflict or partial
 Inline JSON-LD contexts are supported; remote contexts and `@import` are rejected before parsing
 because the RDF parser cannot apply the scoped transport to its context loader.
 
-`loadFolders`, `loadThreads` and `loadThread` return hook-free data. Only a missing
-folders container is treated as empty; missing referenced resources surface errors.
+`loadFolders`, `loadThreads` and `loadThread` return hook-free data. A missing folders
+container is treated as empty; referenced documents that return 404 are skipped. Thread
+metadata returning 401, 403 or 410 also degrades to orphan rows; other errors surface.
+Each folder message not covered by a loaded thread gets its own
+single-message row: `{ id: message.value, thread: undefined, messages: [message] }`.
+Real thread rows use the thread IRI as `id`. Paging sorts both kinds together by newest
+message, then `id`, and totals include both. `loadThread` accepts either kind of IRI;
+a message IRI returns exactly that message, even when its `partOfThread` is dangling.
+The client uses `id` for row links and selection, so the existing thread route, read,
+star, label and archive actions operate on the same message without synthetic RDF.
 Folder counts retain message totals/unread counts and add `unreadThreads`, counting
 conversations with any unread member, including replies outside that folder. Pure `folderCounts`,
 `pageThreads` and `threadMessages` also work on cached snapshots. Folder paging loads every
@@ -86,3 +101,6 @@ pairs. Leading comments and skipped blocks do not consume the visible-text allow
 exceeding either bound sets `truncated`. Compared with the old regex fallback, it drops unfinished markup and
 unclosed script/style/head bodies and decodes uppercase named entities. Valid mail fixtures
 retain their output; the cap and malformed-input behavior prevent hostile rescans.
+
+Search includes orphan rows, tolerating the same unavailable thread metadata as folder lists.
+Counts and paging index message/thread membership once per loaded snapshot.

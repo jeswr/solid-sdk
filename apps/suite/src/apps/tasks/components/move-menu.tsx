@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 "use client";
 import {
   DropdownMenuItem,
@@ -10,7 +11,9 @@ import {
   DropdownMenuSubTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { usePathname } from "next/navigation";
+import { encodeRef } from "@/lib/refs";
+import { useRoutePathname } from "@/lib/route-params";
+import { boardLanes, inLane, LABEL_LANE_MESSAGE, laneFor } from "../lib/board/swimlanes";
 import { dropMessage, failedMessage, projectNames, sectionToast } from "../lib/dnd/announce";
 import {
   effectiveParent,
@@ -24,6 +27,7 @@ import {
   visibleTasks,
 } from "../lib/dnd/plan";
 import type { DropPlan, PlanOptions } from "../lib/dnd/types";
+import { isIssuesProject } from "../lib/issues/model";
 import type { TaskView } from "../lib/views/types";
 import { announceRetries, applyDropPlan, replanner } from "../state/drop-actions";
 import { useTaskListFocus } from "../state/list-focus";
@@ -60,16 +64,22 @@ export const moveDown = relative(1);
 export function useTaskMoves(task: TaskView, flat = false) {
   const tasks = useTasks();
   const focus = useTaskListFocus();
-  const pathname = usePathname();
+  const pathname = useRoutePathname();
   const { preferences } = useTasksPreferences();
-  // A list sorted by due date, priority or name offers no manual reordering.
-  const manual = (preferences.sort[pathname] ?? "manual") === "manual";
+  // Sorted or grouped lists offer no manual reordering; boards keep their flat order.
+  const grouped = (preferences.groupBy[pathname] ?? "none") !== "none";
+  const manual = flat || ((preferences.sort[pathname] ?? "manual") === "manual" && !grouped);
   const all = tasks.views.filter((view) => view.projectUrl === task.projectUrl);
-  const options: PlanOptions = { all, manual, flat };
+  const groupRowsBy = flat ? preferences.boardGrouping[encodeRef(task.projectUrl)] : undefined;
+  const options: PlanOptions = { all, manual, flat, groupRowsBy };
   const views = visibleTasks(all, preferences.showCompletedInProject);
-  const plan = (make: Planner) => make(task, views, options);
+  const issue = tasks.projects.some(
+    (project) => project.url === task.projectUrl && isIssuesProject(project),
+  );
+  const plan = (make: Planner): DropPlan => (issue ? { kind: "none" } : make(task, views, options));
   /** Announces the outcome once the write settles; Retry plans again from fresh state. */
   const run = (relativeMake: Planner) => {
+    if (issue) return Promise.resolve(false);
     const make = relativeMake.anchor?.(task, views, options) ?? relativeMake;
     const first = make(task, views, options);
     if (first.kind === "none") return Promise.resolve(false);
@@ -77,7 +87,12 @@ export function useTaskMoves(task: TaskView, flat = false) {
     const message = dropMessage(task, first, views, names, manual, flat);
     const showCompleted = preferences.showCompletedInProject;
     const replan = replanner(tasks.cache, task.url, (fresh, project) =>
-      make(fresh, visibleTasks(project, showCompleted), { all: project, manual, flat }),
+      make(fresh, visibleTasks(project, showCompleted), {
+        all: project,
+        manual,
+        flat,
+        groupRowsBy,
+      }),
     );
     const retried = announceRetries(tasks.cache, {
       task,
@@ -96,7 +111,7 @@ export function useTaskMoves(task: TaskView, flat = false) {
       return written;
     });
   };
-  return { views, options, manual, plan, run };
+  return { views, options, manual, grouped, plan, run };
 }
 
 export function MoveMenuItems({
@@ -117,15 +132,69 @@ export function MoveMenuItems({
 }) {
   const tasks = useTasks();
   const moves = useTaskMoves(task, flat);
+  const focus = useTaskListFocus();
   const project = tasks.projects.find((item) => item.url === task.projectUrl);
   const up = moves.plan(moveUp);
   const down = moves.plan(moveDown);
   const parents = nesting ? nestCandidates(task, moves.views, moves.options.all) : [];
   const parent = nesting ? effectiveParent(task, moves.views) : undefined;
   const section = (parent ?? task).sectionId;
+  if (project && isIssuesProject(project)) return null;
+  const grouping = moves.options.groupRowsBy ?? "none";
+  const lanes =
+    grouping === "none"
+      ? []
+      : boardLanes(moves.views, grouping, project?.tracker.labels, project?.tracker.groupMembers);
   return (
     <>
       <DropdownMenuSeparator />
+      {grouping !== "none" && (
+        <DropdownMenuSub
+          onOpenChange={(open) => {
+            if (open && grouping === "label") focus?.announce(LABEL_LANE_MESSAGE);
+          }}
+        >
+          <DropdownMenuSubTrigger disabled={disabled}>Move to row…</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent aria-label="Move to row">
+            <DropdownMenuRadioGroup
+              value={laneFor(task, grouping).value}
+              onValueChange={(value) => {
+                const lane = { group: grouping, value };
+                if (grouping === "label" && !inLane(task, lane)) {
+                  focus?.announce(LABEL_LANE_MESSAGE);
+                  return;
+                }
+                void moves.run((fresh, views, options) =>
+                  planDrop(
+                    fresh,
+                    {
+                      kind: "section",
+                      projectUrl: fresh.projectUrl,
+                      sectionId: fresh.sectionId,
+                      at: "end",
+                      lane,
+                    },
+                    views,
+                    options,
+                  ),
+                );
+              }}
+            >
+              {lanes.map((row) => (
+                <DropdownMenuRadioItem
+                  key={row.lane?.value}
+                  value={row.lane?.value ?? ""}
+                  disabled={
+                    grouping === "label" && row.lane !== undefined && !inLane(task, row.lane)
+                  }
+                >
+                  {row.name}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
       {reorder && moves.manual && (
         <>
           <DropdownMenuItem

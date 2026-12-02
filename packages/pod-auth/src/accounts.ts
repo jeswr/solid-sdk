@@ -1,6 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { createBrowserCaches, nonReactiveFetch, withLock } from "@jeswr/reactive-authentication";
 import { createPodAuth } from "./index.js";
+import { type InjectedFetchError, injectedFetchFailure } from "./injected-fetch.js";
 import { protectStore, scopedStore } from "./kv.js";
 import { validateOptions } from "./options.js";
 import { memoryStore } from "./sessions.js";
@@ -30,6 +34,11 @@ interface Entry extends Pointer {
 interface Events {
   change: undefined;
   expired: string;
+  /**
+   * `restoreAll()` could not restore a remembered account because `PodAuthOptions.fetch` refused one of
+   * pod-auth's own requests. The account stays remembered; allow the origin and call `restoreAll()` again.
+   */
+  refused: { webId: string; error: InjectedFetchError };
 }
 
 /** Independent account sessions with public snapshots and no credential transfer on switching. */
@@ -37,11 +46,15 @@ export interface AccountManager {
   accounts(): Identity[];
   active(): Identity | null;
   switchTo(webId: string): Promise<void>;
+  /** Rejects ownership-guarded options, which require a direct core login. */
   add(hint?: LoginHint, options?: LoginOptions): Promise<Identity>;
   remove(webId: string): Promise<void>;
   restoreAll(): Promise<Identity[]>;
-  fetchFor(webId: string): typeof fetch;
+  /** That account's `fetch`, or with `{ interactive: false }` its `nonInteractiveFetch`. */
+  fetchFor(webId: string, options?: { interactive?: boolean }): typeof fetch;
   fetch: typeof fetch;
+  /** The active account's `nonInteractiveFetch`, resolved at call time; credential-free when none is active. */
+  nonInteractiveFetch: typeof fetch;
   /** The actual core for a live account; null supplies an anonymous React lifecycle adapter. */
   authFor(webId: string | null): PodAuth;
   on<E extends keyof Events>(event: E, handler: (value: Events[E]) => void): () => void;
@@ -196,21 +209,36 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   };
   const anonymous: PodAuth = {
     fetch: transport,
+    nonInteractiveFetch: transport,
+    fetchFor: () => {
+      throw new Error("Account session is unavailable");
+    },
     identity: async () => null,
     restore: async () => null,
     remembered: async () => [],
     login: (hint, loginOptions) => api.add(hint, loginOptions),
     logout: async () => {},
+    retireIfOwnedBy: async () => ({ retired: false, reason: "no-grant" }),
     on: () => () => {},
   };
   const api: AccountManager = {
     accounts: () => [...entries.values()].map((entry) => snapshot(entry.identity)),
     active: () => (active === null ? null : snapshot(requireEntry(active).identity)),
     authFor: (webId) => (webId === null ? anonymous : requireEntry(webId).auth),
-    fetchFor: (webId) => requireEntry(webId).auth.fetch,
+    fetchFor: (webId, fetchOptions) => {
+      const { auth } = requireEntry(webId);
+      return fetchOptions?.interactive === false ? auth.nonInteractiveFetch : auth.fetch;
+    },
     fetch: (input, init) => {
       assertOpen();
       return (active === null ? transport : requireEntry(active).auth.fetch)(input, init);
+    },
+    nonInteractiveFetch: (input, init) => {
+      assertOpen();
+      return (active === null ? transport : requireEntry(active).auth.nonInteractiveFetch)(
+        input,
+        init,
+      );
     },
     switchTo: (webId) =>
       enqueue(async () => {
@@ -222,6 +250,8 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       }),
     add: async (hint, loginOptions) => {
       assertOpen();
+      if (loginOptions?.expectRemembered !== undefined || loginOptions?.reauthorize === true)
+        throw new TypeError("Account manager add does not support login ownership options");
       const signal = AbortSignal.any([
         lifetime.signal,
         ...(loginOptions?.signal === undefined ? [] : [loginOptions.signal]),
@@ -289,7 +319,9 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
               if (identity === null || identity.webId !== pointer.webId) return null;
               accepted = true;
               return existing ?? attach(pointer, auth, identity);
-            } catch {
+            } catch (error) {
+              const refusal = injectedFetchFailure(error);
+              if (refusal !== undefined) emit("refused", { webId: pointer.webId, error: refusal });
               return null;
             } finally {
               stop();

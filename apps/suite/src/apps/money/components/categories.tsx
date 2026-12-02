@@ -1,11 +1,12 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
+import { type Category, type CategoryNode, categoryTree } from "@jeswr/solid-money";
 import { Button, EditableText, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { deleteCategory, reparent, saveCategories } from "../lib/data/categories";
 import { storeOf } from "../lib/data/container";
-import { type Category, type CategoryNode, categoryTree } from "../lib/model";
 import { useMoney } from "../state/money-context";
 import { Modal, MoneySelect } from "./money-forms";
 export function CategoriesScreen() {
@@ -203,7 +204,7 @@ export function CategoriesScreen() {
         <h2 className="sr-only">Category tree</h2>
         {!roots.length ? (
           <EmptyState
-            title="Give your spending a home"
+            title="No categories yet"
             body="Create your first category, then add children to group related spending."
             primaryAction={<Button onClick={() => open({ kind: "add" })}>Add category</Button>}
           />

@@ -1,3 +1,5 @@
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -35,12 +37,15 @@ import {
   DrivePartialFailureError,
   isMissingItem,
   nameOf,
+  parentOf,
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
 import { isOwnStorage } from "../lib/client/ownership";
 import { DriveOperationInProgressError } from "../lib/client/source-operations";
+import { isWorkbookLike } from "../lib/client/workbook";
 import { hrefFor } from "../lib/files/urls";
+import type { FolderColour } from "../lib/model/prefs";
 import { docsHref, isDocsDocument } from "../lib/open-with/docs";
 import {
   childUrl,
@@ -58,10 +63,14 @@ import {
 } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { loadSharing } from "../lib/sharing/adapter";
+import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
 import { useDrive } from "./drive-context";
-import { pruneDeleted } from "./prefs";
+import { claimNativeSave, releaseNativeSave } from "./native-save";
+import { useDriveOutbox } from "./outbox";
+import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
 import { moveWithValidator } from "./undo";
+import { startZipDownload } from "./zip-downloads";
 
 export type DriveDialog =
   | { kind: "share"; item: DriveItem }
@@ -438,6 +447,25 @@ export function repointStarred(
   return [...new Set(repointed)];
 }
 
+/** Stars and folder colours both follow an item to its new address. */
+function repointPrefs(
+  current: DrivePreferences,
+  moves: readonly { from: string; to: string }[],
+): DrivePreferences {
+  const colours = Object.entries(current.colours ?? {});
+  return {
+    ...current,
+    starred: repointStarred(current.starred, moves),
+    ...(colours.length > 0
+      ? {
+          colours: Object.fromEntries(
+            colours.map(([url, colour]) => [repointStarred([url], moves)[0] as string, colour]),
+          ),
+        }
+      : {}),
+  };
+}
+
 function folderLabel(url: string, driveRoot: string | undefined): string {
   return url === driveRoot ? "My Drive" : nameOf(url);
 }
@@ -482,9 +510,6 @@ async function refreshAfter<T>(
   }
 }
 
-/** Shared by every useDriveActions caller: the native share-out cache serves one save at a time. */
-let nativeSaveInFlight = false;
-
 export function useDriveActions() {
   const { openDialog, setDetailsItems, mayLeavePreview } = useDriveUi();
   const retargetDetails = useCallback(
@@ -509,6 +534,7 @@ export function useDriveActions() {
     [setDetailsItems],
   );
   const { client, driveRoot, session, updatePrefs, prefs, invalidate } = useDrive();
+  const storage = useDriveOutbox(session);
   const router = useRouter();
 
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
@@ -547,8 +573,7 @@ export function useDriveActions() {
         if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {
           // No blob: download in the shells: stage the file and open the share sheet instead.
           // One save at a time: a second staging could evict the file the open sheet points at.
-          if (nativeSaveInFlight) return;
-          nativeSaveInFlight = true;
+          if (!claimNativeSave()) return;
           const progress = toast.loading(`Preparing ${item.name}…`);
           try {
             const bounded = await client.readLimited(item.url, NATIVE_SAVE_LIMIT);
@@ -559,7 +584,7 @@ export function useDriveActions() {
             await saveNatively(bounded, item.name, item.contentType);
           } finally {
             toast.dismiss(progress);
-            nativeSaveInFlight = false;
+            releaseNativeSave();
           }
           return;
         }
@@ -577,21 +602,43 @@ export function useDriveActions() {
     [client],
   );
 
+  /** Several items, or a folder with its contents, as one ZIP (04-drive §4.12). */
+  const downloadZip = useCallback(
+    async (items: readonly DriveItem[]) => {
+      const job = await startZipDownload(client, items);
+      if (job.status === "failed") toast.error(job.error ?? "Download failed");
+      else if (job.status === "done" && job.skipped)
+        toast.error(
+          job.skipped === 1
+            ? "1 file couldn't be added to the download"
+            : `${job.skipped} files couldn't be added to the download`,
+        );
+      return job;
+    },
+    [client],
+  );
+
   const copyLink = useCallback(
     async (item: DriveItem) => {
       const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${hrefFor(item)}`;
       try {
         await navigator.clipboard.writeText(link);
-        const description = await loadSharing(session, item.url).then(
-          (snapshot) => accessSummary(snapshot, session.webId),
-          () => "Access unknown",
-        );
-        toast("Link copied", { description });
+        const snapshot = await loadSharing(session, item.url).catch(() => undefined);
+        // 04-drive §4.13: a link nobody else can open offers Share straight away.
+        if (snapshot && !snapshot.contentsDiffer && isPrivate(snapshot.state, session.webId))
+          toast("Link copied", {
+            description: "Only you can open this link",
+            action: { label: "Share", onClick: () => openDialog({ kind: "share", item }) },
+          });
+        else
+          toast("Link copied", {
+            description: snapshot ? accessSummary(snapshot, session.webId) : "Access unknown",
+          });
       } catch {
         toast.error("Couldn't copy the link");
       }
     },
-    [session],
+    [session, openDialog],
   );
 
   const toggleStar = useCallback(
@@ -615,11 +662,24 @@ export function useDriveActions() {
     [starred, updatePrefs],
   );
 
+  const colours = prefs.colours;
+  const setFolderColour = useCallback(
+    (items: readonly DriveItem[], colour: FolderColour | undefined) =>
+      updatePrefs((current) =>
+        withFolderColour(
+          current,
+          items.map((item) => item.url),
+          colour,
+        ),
+      ),
+    [updatePrefs],
+  );
+
   const move = useCallback(
     async (items: readonly DriveItem[], target: string, { undoable = true } = {}) => {
       if (
         !isOwnStorage(target, session.storageUrl) ||
-        items.some((item) => !isOwnStorage(item.url, session.storageUrl))
+        items.some((item) => isWorkbookLike(item) || !isOwnStorage(item.url, session.storageUrl))
       )
         return;
       const pending = toast.loading(
@@ -638,10 +698,7 @@ export function useDriveActions() {
       );
       toast.dismiss(pending);
       // A star follows the item; leaving it on the old URL would star a replacement.
-      updatePrefs((current) => ({
-        ...current,
-        starred: repointStarred(current.starred, result.done),
-      }));
+      updatePrefs((current) => repointPrefs(current, result.done));
       if (result.failed.length > 0) {
         if (result.done.length > 0)
           toast.error(`Moved ${result.done.length} of ${items.length} items`);
@@ -709,10 +766,7 @@ export function useDriveActions() {
                     }
                   }
                   if (restored.length > 0)
-                    updatePrefs((current) => ({
-                      ...current,
-                      starred: repointStarred(current.starred, restored),
-                    }));
+                    updatePrefs((current) => repointPrefs(current, restored));
                   if (failed.length > 0)
                     toast.error(
                       accessError
@@ -731,7 +785,7 @@ export function useDriveActions() {
 
   const rename = useCallback(
     async (item: DriveItem, name: string) => {
-      if (!isOwnStorage(item.url, session.storageUrl)) return;
+      if (isWorkbookLike(item) || !isOwnStorage(item.url, session.storageUrl)) return;
       try {
         const url = await refreshAfter(
           client,
@@ -741,10 +795,7 @@ export function useDriveActions() {
           (url) => retargetDetails([{ from: item.url, to: url }]),
         );
         if (url !== item.url) {
-          updatePrefs((current) => ({
-            ...current,
-            starred: repointStarred(current.starred, [{ from: item.url, to: url }]),
-          }));
+          updatePrefs((current) => repointPrefs(current, [{ from: item.url, to: url }]));
           toast.success(`Renamed to ${nameOf(url)}`);
         }
         return url;
@@ -758,7 +809,7 @@ export function useDriveActions() {
 
   const makeCopy = useCallback(
     async (item: DriveItem) => {
-      if (!isOwnStorage(item.url, session.storageUrl)) return;
+      if (item.workbook || !isOwnStorage(item.url, session.storageUrl)) return;
       try {
         const url = await refreshAfter(client, invalidate, [item.url], (tracked) =>
           copyItem(tracked, item),
@@ -773,20 +824,61 @@ export function useDriveActions() {
     [client, invalidate, session.storageUrl],
   );
 
+  /**
+   * Cmd/Ctrl+V after Cmd/Ctrl+C (04-drive §8): "Make a copy" of each copied file, one at a
+   * time so every copy sees the names the earlier ones took. Copies are made beside their
+   * source, so only files copied from `folder` are pasted there.
+   */
+  const pasteCopies = useCallback(
+    async (items: readonly DriveItem[], folder: string) => {
+      const files = items.filter(
+        (item) => item.kind === "file" && !item.workbook && parentOf(item.url) === folder,
+      );
+      const created: string[] = [];
+      for (const item of files) {
+        const url = await makeCopy(item);
+        if (url) created.push(url);
+      }
+      const skipped = items.length - files.length;
+      if (skipped > 0)
+        toast(skipped === 1 ? "1 item wasn't pasted" : `${skipped} items weren't pasted`, {
+          description: "Paste makes a copy of files in the folder they were copied from.",
+        });
+      return created;
+    },
+    [makeCopy],
+  );
+
   const newFolder = useCallback(
     async (parent: string, name: string) => {
       if (!isOwnStorage(parent, session.storageUrl)) return;
       try {
-        const url = await createFolder(client, parent, name);
-        invalidate(url);
-        toast.success(`Created ${nameOf(url)}`);
+        let queued = false;
+        const url = await createFolder(
+          client,
+          parent,
+          name,
+          storage
+            ? {
+                storage,
+                onQueued: () => {
+                  queued = true;
+                },
+              }
+            : undefined,
+        );
+        if (queued) toast.success("Saved on this device. It will sync when you're back online.");
+        else {
+          invalidate(url);
+          toast.success(`Created ${nameOf(url)}`);
+        }
         return url;
       } catch (error) {
         reportFailure(error, "Couldn't create the folder", client, invalidate);
         return undefined;
       }
     },
-    [client, invalidate, session.storageUrl],
+    [client, invalidate, session.storageUrl, storage],
   );
 
   const restore = useCallback(
@@ -939,13 +1031,17 @@ export function useDriveActions() {
 
   return {
     starred,
+    colours,
+    setFolderColour,
     open,
     download,
+    downloadZip,
     copyLink,
     toggleStar,
     move,
     rename,
     makeCopy,
+    pasteCopies,
     newFolder,
     trash,
     restore,

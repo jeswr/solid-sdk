@@ -210,12 +210,27 @@ export function linksOf(
   return links;
 }
 
-/** The caller's WAC-Allow `user` permissions, or null when the header is absent or malformed. */
+const WAC_MODES = ["read", "write", "append", "control"] as const;
+
+/**
+ * The caller's WAC-Allow `user` permissions, or null when the header is absent, malformed or
+ * cannot speak for the signed-in agent.
+ *
+ * `user` describes whoever sent the request. Reactive authentication sends credentials only after
+ * a 401, so a publicly readable resource is answered to an anonymous request and its `user` group
+ * is the anonymous view (CSS: `user="read",public="read"` even for the owner). A response proves
+ * an identified requester only when `user` grants a mode beyond `public` (an absent `public`
+ * group grants nothing). Without that proof, withheld modes are unknown rather than denied, so
+ * the result is null unless every mode is granted.
+ */
 export function allowOf(response: Response): ReadResult["allow"] {
   const value = response.headers.get("wac-allow");
   const parsed = value === null ? undefined : parseWacAllow(value);
   if (!parsed) return null;
-  const has = (mode: "read" | "write" | "append" | "control") => parsed.user.includes(mode);
+  const has = (mode: (typeof WAC_MODES)[number]) => parsed.user.includes(mode);
+  const complete = WAC_MODES.every(has);
+  const identified = parsed.user.some((mode) => !parsed.public.includes(mode));
+  if (!complete && !identified) return null;
   return { read: has("read"), write: has("write"), append: has("append"), control: has("control") };
 }
 
@@ -224,6 +239,13 @@ export function dateOf(value: string | null): Date | null {
   if (value === null) return null;
   const time = Date.parse(value);
   return Number.isNaN(time) ? null : new Date(time);
+}
+
+/** A declared Content-Length: decimal digits that are a safe integer, otherwise null. */
+export function lengthOf(value: string | null): number | null {
+  if (value === null || !/^\d{1,16}$/.test(value)) return null;
+  const length = Number(value);
+  return Number.isSafeInteger(length) ? length : null;
 }
 
 export interface ReadShape {
@@ -252,22 +274,48 @@ function bodyFailure(url: string, signal: AbortSignal | undefined, cause: unknow
   });
 }
 
+export function readTooLarge(url: string, maxBytes: number): StorageError {
+  return new StorageError("payload-too-large", {
+    method: "GET",
+    url,
+    message: `GET ${url}: response exceeds maxBytes (${maxBytes})`,
+  });
+}
+
 /** Re-expose a response body so that transport failures surface as StorageError, not TypeError. */
 function mappedBody(
   body: ReadableStream<Uint8Array>,
   url: string,
   signal: AbortSignal | undefined,
+  maxBytes?: number,
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
+  let size = 0;
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
+        const abort = () => void reader.cancel(signal?.reason).catch(() => undefined);
+        if (maxBytes !== undefined) signal?.addEventListener("abort", abort, { once: true });
         try {
+          if (maxBytes !== undefined) throwIfAborted("GET", url, signal);
           const chunk = await reader.read();
-          if (chunk.done) controller.close();
-          else controller.enqueue(chunk.value);
+          if (maxBytes !== undefined) throwIfAborted("GET", url, signal);
+          if (chunk.done) {
+            controller.close();
+            return;
+          }
+          size += chunk.value.byteLength;
+          if (maxBytes !== undefined && size > maxBytes) {
+            abort();
+            controller.error(readTooLarge(url, maxBytes));
+            return;
+          }
+          controller.enqueue(chunk.value);
         } catch (cause) {
+          if (maxBytes !== undefined) abort();
           controller.error(bodyFailure(url, signal, cause));
+        } finally {
+          signal?.removeEventListener("abort", abort);
         }
       },
       cancel: (reason) => reader.cancel(reason),
@@ -306,10 +354,12 @@ export function readResultFrom(
   url: string,
   shape: ReadShape,
   signal?: AbortSignal,
+  maxBytes?: number,
 ): ReadResult {
   const contentType = response.headers.get("content-type");
   if (!shape.withBody) discard(response.body);
-  const body = shape.withBody && response.body ? mappedBody(response.body, url, signal) : null;
+  const body =
+    shape.withBody && response.body ? mappedBody(response.body, url, signal, maxBytes) : null;
   let buffered: Promise<Uint8Array> | undefined;
   const bytes = async () => {
     buffered ??= collect(body);
@@ -321,6 +371,7 @@ export function readResultFrom(
     etag: response.headers.get("etag"),
     contentType,
     lastModified: dateOf(response.headers.get("last-modified")),
+    contentLength: lengthOf(response.headers.get("content-length")),
     mementoDatetime: dateOf(response.headers.get("memento-datetime")),
     body,
     bytes,

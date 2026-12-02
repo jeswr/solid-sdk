@@ -35,22 +35,34 @@ append for the same event. Calls on one writer/mirror are serialized.
 
 `FileLedger` fsyncs each line and its initial directory entry, rotates at
 `segmentMaxEntries` (default 5,000; minimum 2), and keeps `maxSegments` archived
-segments (default 40; minimum 1). Before pruning it fsyncs a `ledger-checkpoint`
-with the removed prefix's sequence and hash. It validates retained storage on
-open and before every append. Retention policy and archival are deployment
-decisions; mirror before pruning to preserve the complete pod prefix.
+segments (default 40; minimum 1). Retention can exceed this limit to preserve the
+two most recent anchors, their predecessors, and the tail. The earlier anchor
+protects the latest witness while the gate is recording the next one. Before
+pruning, the ledger fsyncs a `ledger-checkpoint` with the removed prefix's sequence
+and hash and its highest linked gate decision coordinates, when present. It
+validates retained storage on open and before every append. Mirror before pruning
+to preserve the complete pod prefix.
 `MemoryLedger` returns detached snapshots and is intended for ephemeral use.
 
 Records accept the DESIGN §5 kinds: `ingest`, `proposal`, `decision`,
 `approval-seen`, `transmission`, `receipt`, `control`, `mandate-change`,
-`model-call`, `tamper-suspected`, the A-045 `conversation` and `tool-call` kinds,
-plus internal `ledger-checkpoint` records.
+`model-call`, `tamper-suspected`, `conversation`, `tool-call`,
+`gate-decision` and `record-anchor`, plus internal `ledger-checkpoint` records.
 Unknown fields, bodies, prompt text, raw recipient arrays, malformed timestamps,
 non-JSON values and oversized records are rejected. Records are capped at 64 KiB.
 `model-call` accepts identifiers, provider/context and numeric counts only.
 Use `hashRecipient(handle, accountId, salt)` with a secret random salt of at least
 32 bytes, retained only in the private runtime store. Hashes are account-bound
 HMAC-SHA-256 (`sha256:<hex>`), matching agent-mandate's recipient vocabulary.
+
+A `gate-decision` links the message or action digest and reference outcome to a
+specific reference-ledger sequence and hash. Its reason must be in
+`GATE_DECISION_REASONS`. Appending an identical retained decision with the same ID
+reuses the original entry. Reusing the ID with different content fails.
+A `record-anchor` contains an EdDSA receipt of up to 4 KiB over the immediately
+preceding suite entry. Retain the paired gate ledger to check for missing
+witnessed heads and anchors. The unwitnessed tail after the latest witness can
+be truncated without detection.
 
 For a complete proposal audit, write these linked events in order:
 
@@ -83,7 +95,7 @@ verdict, digest and reason. Typed wrapper accessors construct graphs; n3.Writer
 serializes deterministic Turtle. `chain.ttl` is a `prov:Collection` whose head
 member is the entry entity; it publishes the head only after the entry succeeds.
 Entry creation uses `If-None-Match: *`; head updates require an
-ETag. A partial write can be retried, but a different existing entry, stale head,
+ETag. With `PodMirror`, a partial write can be retried, but a different existing entry, stale head,
 absent ETag or competing history fails closed. Provision the container and its
 owner-selected ACL separately; this package never broadens access.
 
@@ -170,6 +182,14 @@ The subpath exports the shared record schemas and types, `ENTRY_KINDS`, `GENESIS
 `MAX_AUDIT_SEQ`, `checkedRecord`, `seal`, `parseAuditEntry`, `auditHeadSchema`,
 `parseAuditHead`, `verifyLedger`, `verifyRange`, `verifyLatestRange`, and their
 result types and scope strings (`CHAIN_SCOPE`, `AUDIT_SCOPE`, `HEAD_MISSING`).
+
+Supply verified reference ledger points as `verifyLedger(entries, { gateEntries })`
+to check retained and checkpointed decision links. Pass independently retained
+heads as `witnessedHeads` to require the latest witnessed head and anchor, and a
+matching witness for each retained anchor. A retention checkpoint can cover
+older witnesses when the retained chain links its boundary to the latest
+witnessed anchor. The daemon's offline audit command checks retained anchor JWS
+signatures using the configured gate public key.
 It also exports `writeEntryGraph`, `writeHeadGraph` and `AuditProjectionNode`:
 callers supply wrapper-backed nodes to write the same entry, decision and head
 projections as the daemon, without importing parsers, storage or Node modules.
@@ -244,3 +264,33 @@ empty task ID when unassigned events exist, even for a named-task filter. An emp
 selection with no unassigned events emits the header only.
 Exports omit owner/agent identities, conversation IRIs and raw event records.
 The hash-chain limits described above also apply to these statistics.
+
+`personal-data-read` is appended to `ENTRY_KINDS`. It requires `tool`, `decision`,
+`reason`, `categories` (1 to 64 IRIs: the categories requested or evaluated, also
+for refusals) and `resources` (at most 100 IRIs; empty for refusals or empty
+results), and accepts an optional purpose IRI. These three metadata fields are forbidden on other record
+kinds. Unknown fields, arguments, results and personal-data values remain
+forbidden. Its RDF projection uses `dpv:hasPurpose`, `dpv:hasPersonalData` and
+`prov:used` through the existing typed writer. `auditArtifact` and task statistics
+verify chain integrity but otherwise ignore this kind entirely.
+
+`new PodChain(fetch, baseContainerUrl).append(record, at)` allocates entries
+directly in an existing pod container whose URL must end with `/`. Calls on one
+instance serialize. Each attempt reads `chain.ttl`, seals the next sequence using
+the existing canonical hash, creates `<seq>.ttl` with `If-None-Match: *`, then
+publishes its head with `If-Match` and a strong ETag (or `If-None-Match: *` for
+genesis). A colliding immutable entry is checked for schema, exact RDF projection,
+predecessor and hash before helping publish it and retrying the caller's append.
+This heals an interrupted entry creation and supports concurrent writers. A
+writer whose entry another writer published returns that entry after verifying
+the published chain. Five attempts bound contention. Corrupt collisions fail with
+`Audit chain integrity failure`; redirects and transport failures use fixed
+messages. Provision the container and owner-private ACL separately. A normal
+append checks the head's structure and the terminal entry's exact RDF projection
+and recomputed hash. Use `loadChain` to verify the full published prefix. Appends are
+at-least-once, and entries are hashed but not signed, so integrity holds only
+against parties without write access to the container.
+`loadChain(fetch, baseContainerUrl)` verifies the complete published prefix at an
+explicit base; `loadTrace` uses the same reader at the conventional audit path.
+Hash integrity still requires an independently trusted head to detect rewritten
+history or tail truncation.

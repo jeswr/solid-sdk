@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -16,7 +17,7 @@ const mock = vi.hoisted(() => {
   const events = new Map<string, () => void>();
   const selectionSubscription = { unsubscribe: vi.fn() };
   const sheetSubscription = { dispose: vi.fn() };
-  const range = { getRow: () => 2, getColumn: () => 1 };
+  const range = { getRow: () => 2, getColumn: () => 1, getHyperLinks: () => [] };
   const sheet = { getRange: vi.fn((cell: string) => cell), setActiveRange: vi.fn() };
   const subscription = { dispose: vi.fn() };
   let selection: string | null = "B2:C4";
@@ -114,6 +115,7 @@ const mock = vi.hoisted(() => {
     preset: vi.fn((_options: unknown) => ({ plugins: ["core"] })),
     dataValidationPreset: vi.fn(() => ({ plugins: ["data-validation"] })),
     conditionalFormattingPreset: vi.fn(() => ({ plugins: ["conditional-formatting"] })),
+    hyperlinkPreset: vi.fn((_config: unknown) => ({ plugins: ["hyper-link"] })),
     mergeLocales: vi.fn((...values: object[]) => Object.assign({}, ...values)),
   };
 });
@@ -149,6 +151,14 @@ vi.mock("@univerjs/preset-sheets-sort/locales/en-US", () => ({ default: { sort: 
 vi.mock("@univerjs/preset-sheets-filter/locales/en-US", () => ({ default: { filter: "Filter" } }));
 vi.mock("@univerjs/preset-sheets-find-replace/locales/en-US", () => ({
   default: { find: "Find" },
+}));
+vi.mock("@univerjs/preset-sheets-hyper-link", () => ({
+  UniverSheetsHyperLinkPreset: mock.hyperlinkPreset,
+  InsertHyperLinkOperation: { id: "sheet.operation.insert-hyper-link" },
+  OpenHyperLinkEditPanelOperation: { id: "sheet.operation.open-hyper-link-edit-panel" },
+}));
+vi.mock("@univerjs/preset-sheets-hyper-link/locales/en-US", () => ({
+  default: { hyperlink: "Link" },
 }));
 vi.mock("@univerjs/core", async (original) => ({
   ...(await original<typeof import("@univerjs/core")>()),
@@ -205,6 +215,7 @@ describe("Univer engine adapter", () => {
       { sort: "Sort" },
       { filter: "Filter" },
       { find: "Find" },
+      { hyperlink: "Link" },
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -215,6 +226,7 @@ describe("Univer engine adapter", () => {
           { plugins: ["sort"] },
           { plugins: ["filter"] },
           { plugins: ["find-replace"] },
+          { plugins: ["hyper-link"] },
         ],
         locales: {
           "en-US": {
@@ -224,11 +236,34 @@ describe("Univer engine adapter", () => {
             sort: "Sort",
             filter: "Filter",
             find: "Find",
+            hyperlink: "Link",
           },
         },
       }),
     );
     engine.dispose();
+  });
+
+  it("checks every navigation target, including view-only clicks, and isolates the new tab", async () => {
+    const engine = await mount();
+    const config = mock.hyperlinkPreset.mock.calls[0]?.[0] as {
+      urlHandler: { navigateToOtherWebsite(url: string): void };
+    };
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    try {
+      engine.setReadOnly(true);
+      for (const url of ["javascript:alert(1)", "data:text/html,test", "file:///tmp/a", "bad"])
+        config.urlHandler.navigateToOtherWebsite(url);
+      expect(open).not.toHaveBeenCalled();
+      for (const url of ["https://example.org/", "http://example.org/", "mailto:a@example.org"]) {
+        config.urlHandler.navigateToOtherWebsite(url);
+        expect(open).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      engine.dispose();
+    }
   });
 
   it.each([
@@ -346,8 +381,9 @@ describe("Univer engine adapter", () => {
     engine.dispose();
     await mount(true);
     expect(mock.preset.mock.calls[1]?.[0]).toMatchObject({
-      header: false,
+      header: true,
       toolbar: false,
+      formulaBar: true,
       footer: { statisticBar: false, menus: false, zoomSlider: false },
     });
   });
@@ -807,4 +843,214 @@ it("restores authoritative filter resources if a view-only engine omits them", a
   delete data.resources;
   expect(engine.snapshot().resources).toEqual(resources);
   engine.dispose();
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("importing delimited files and workbook sheets", () => {
+  it("imports semicolon and tab files with typed number and boolean cells", async () => {
+    const engine = await mount();
+    engine.importCsv("Item;Count;Paid\nPen;3;true\nInk;1.50;false", { mode: "replace-active" });
+    const cells = () =>
+      (engine.snapshot().sheets as Record<string, { cellData: unknown }>).data?.cellData;
+    expect(cells()).toEqual({
+      0: { 0: { v: "Item", t: 1 }, 1: { v: "Count", t: 1 }, 2: { v: "Paid", t: 1 } },
+      1: { 0: { v: "Pen", t: 1 }, 1: { v: "3", t: 1 }, 2: { v: 1, t: 3 } },
+      2: { 0: { v: "Ink", t: 1 }, 1: { v: "1.50", t: 1 }, 2: { v: 0, t: 3 } },
+    });
+    engine.importCsv("a,b\tc\n1,5\t2", { mode: "replace-active", delimiter: "\t" });
+    expect(cells()).toEqual({
+      0: { 0: { v: "a,b", t: 1 }, 1: { v: "c", t: 1 } },
+      1: { 0: { v: "1,5", t: 1 }, 1: { v: 2, t: 2 } },
+    });
+    expect(engine.exportCsv()).toBe('"a,b",c\r\n"1,5",2\r\n');
+    // An empty file clears the sheet and keeps its dimensions.
+    engine.importCsv("", { mode: "replace-active" });
+    expect(cells()).toEqual({});
+    expect((engine.snapshot().sheets as Record<string, unknown>).data).toMatchObject({
+      rowCount: 5,
+      columnCount: 4,
+    });
+    engine.dispose();
+  });
+
+  it("appends workbook sheets with unique names, own formula groups and one change", async () => {
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    const source = {
+      id: "new",
+      name: "Imported",
+      sheetOrder: ["sheet1", "gone", "sheet2", "sheet3", "sheet4"],
+      sheets: {
+        sheet1: {
+          id: "sheet1",
+          name: "DATA",
+          rowCount: 2000,
+          columnCount: 40,
+          cellData: {
+            0: { 0: { v: 1, t: 2, f: "=1", si: "sheet1-f0" }, 1: { v: 1, t: 2, si: "sheet1-f0" } },
+            1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+          },
+          mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+        },
+        sheet2: { id: "sheet2", name: "data", cellData: {} },
+        sheet3: { id: "sheet3", name: "  " },
+        sheet4: { id: "sheet4" },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 4 });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, Record<string, unknown>>;
+    };
+    const [existing, first, second, third, fourth] = saved.sheetOrder as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    expect(saved.sheetOrder).toHaveLength(5);
+    expect(existing).toBe("data");
+    expect(new Set(saved.sheetOrder).size).toBe(5);
+    expect(saved.sheetOrder.map((id) => saved.sheets[id]?.name)).toEqual([
+      "Data",
+      "DATA (2)",
+      "data (3)",
+      "Imported sheet",
+      "Imported sheet (2)",
+    ]);
+    expect(saved.sheets[first]).toEqual({
+      id: first,
+      name: "DATA (2)",
+      rowCount: 2000,
+      columnCount: 40,
+      cellData: {
+        0: {
+          0: { v: 1, t: 2, f: "=1", si: `${first}-sheet1-f0` },
+          1: { v: 1, t: 2, si: `${first}-sheet1-f0` },
+        },
+        1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+      },
+      mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+    });
+    expect(saved.sheets[second]).toMatchObject({ rowCount: 1000, columnCount: 26, cellData: {} });
+    expect(saved.sheets[third]).toMatchObject({ id: third, cellData: {} });
+    expect(saved.sheets[fourth]).toMatchObject({ id: fourth, rowCount: 1000 });
+    // The source workbook is left as it was read.
+    expect((source.sheets as Record<string, { id: string }>).sheet1?.id).toBe("sheet1");
+    expect(engine.activeSheet()).toEqual({ id: first, name: "DATA (2)" });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    expect(
+      engine.importSheets?.({ sheetOrder: ["gone"], sheets: {} } as unknown as Snapshot),
+    ).toEqual({ status: "imported", sheets: 0 });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    engine.dispose();
+  });
+
+  it("refuses workbook sheets while view-only or while comments load", async () => {
+    const source = { sheetOrder: ["a"], sheets: { a: { id: "a", name: "A" } } } as Snapshot;
+    for (const [option, reason] of [
+      [{ readOnly: true }, "read-only"],
+      [{ commentsLoading: true }, "comments-loading"],
+    ] as const) {
+      const engine = await (await loadEngine())({} as HTMLElement, {
+        snapshot: initial(),
+        dark: false,
+        compact: true,
+        ...option,
+      });
+      expect(engine.importSheets?.(source)).toEqual({ status: "blocked", reason });
+      expect(engine.snapshot()).toEqual(initial());
+      engine.dispose();
+    }
+  });
+
+  it("rewrites formulas that refer to an imported sheet it had to rename", async () => {
+    const engine = await mount();
+    const source = {
+      sheetOrder: ["a", "b"],
+      sheets: {
+        // Clashes with the open workbook's "Data", so it becomes "data (2)".
+        a: { id: "a", name: "data", cellData: { 0: { 0: { v: 1, t: 2 } } } },
+        b: {
+          id: "b",
+          name: "Sums",
+          cellData: {
+            0: {
+              0: { v: 2, t: 2, f: "=data!A1*2" },
+              1: { v: 2, t: 2, f: "='DATA'!A1&\"data!A1\"", si: "f1" },
+              2: { v: 3, t: 2, f: "=SUM(Data!A1:A3)+Sums!A1+Other!B2" },
+              3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+              4: { v: "Text", t: 1 },
+            },
+          },
+        },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2 });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, { name: string; cellData: Record<number, Record<number, object>> }>;
+    };
+    const [, a, b] = saved.sheetOrder as [string, string, string];
+    expect([a, b].map((id) => saved.sheets[id]?.name)).toEqual(["data (2)", "Sums"]);
+    // Every spelling of the renamed sheet follows it; strings and other sheets stay as written.
+    expect(saved.sheets[b]?.cellData[0]).toEqual({
+      0: { v: 2, t: 2, f: "='data (2)'!A1*2" },
+      1: { v: 2, t: 2, f: "='data (2)'!A1&\"data!A1\"", si: `${b}-f1` },
+      2: { v: 3, t: 2, f: "=SUM('data (2)'!A1:A3)+Sums!A1+Other!B2" },
+      3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+      4: { v: "Text", t: 1 },
+    });
+    expect(saved.sheets[a]?.cellData[0]?.[0]).toEqual({ v: 1, t: 2 });
+    engine.dispose();
+  });
+
+  it("refuses an import that would take the workbook past the Excel limits", async () => {
+    const { LIMITS } = await import("../src/apps/sheets/lib/xlsx/common");
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    // The open workbook has one sheet and two filled cells.
+    const sheets = (count: number) => {
+      const order = Array.from({ length: count }, (_, i) => `s${i}`);
+      return {
+        sheetOrder: order,
+        sheets: Object.fromEntries(order.map((id) => [id, { id, name: id }])),
+      } as unknown as Snapshot;
+    };
+    expect(engine.importSheets?.(sheets(LIMITS.sheets))).toEqual({
+      status: "blocked",
+      reason: "too-many-sheets",
+    });
+    const cells = (count: number) =>
+      ({
+        sheetOrder: ["big"],
+        sheets: {
+          big: { id: "big", name: "Big", cellData: { 0: new Array(count).fill({ v: 1 }) } },
+        },
+      }) as unknown as Snapshot;
+    expect(engine.importSheets?.(cells(LIMITS.cells - 1))).toEqual({
+      status: "blocked",
+      reason: "too-many-cells",
+    });
+    expect(engine.snapshot()).toEqual(initial());
+    await Promise.resolve();
+    expect(change).not.toHaveBeenCalled();
+    // Exactly at the limits is still accepted.
+    expect(engine.importSheets?.(sheets(LIMITS.sheets - 1))).toEqual({
+      status: "imported",
+      sheets: LIMITS.sheets - 1,
+    });
+    engine.dispose();
+    const fresh = await mount();
+    expect(fresh.importSheets?.(cells(LIMITS.cells - 2))).toEqual({
+      status: "imported",
+      sheets: 1,
+    });
+    fresh.dispose();
+  });
 });

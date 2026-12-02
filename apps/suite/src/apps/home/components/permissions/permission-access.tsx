@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
 
@@ -30,10 +31,12 @@ import {
   dataTypeLabel,
   durationLabel,
   featureLabel,
+  folderScopeLabel,
   type PermissionsView,
   parentNames,
   permissionDate,
   relativePath,
+  resourceScopeLabel,
   revokeCopy,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
@@ -103,7 +106,11 @@ function GrantDetails({
         ))}
       </div>
       {line.resources.map((resource) => (
-        <div className="hm-permission-path" key={`${resource.url}:${resource.node}`}>
+        <div
+          className="hm-permission-path"
+          key={`${resource.url}:${resource.node}:${resource.scope}`}
+        >
+          {resource.isContainer && <span>{resourceScopeLabel(resource)}</span>}
           <code>{relativePath(resource.url, storage)}</code>
           {technical ? (
             <a href={resource.source} target="_blank" rel="noopener noreferrer">
@@ -145,6 +152,8 @@ export function PermissionLines({
       {row.lines.map((line) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
+        const scopeLabel = folderScopeLabel(line);
+        const accessLabel = `${label}${scopeLabel ? ` · ${scopeLabel}` : ""} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
         // controls aria-disabled, so the focused switch or Undo keeps keyboard focus.
         const blocked = !binding.online
@@ -154,17 +163,14 @@ export function PermissionLines({
             : "";
         const reason = blocked || (binding.busy ? "Saving access changes" : "");
         return (
-          <section
-            className="hm-permission-line"
-            key={line.key}
-            aria-label={`${label} for ${name}`}
-          >
+          <section className="hm-permission-line" key={line.key} aria-label={accessLabel}>
             <div className="hm-permission-line-main">
               <div>
                 <p>
                   <strong>{label}</strong> → {featureLabel(line, name)} · {durationLabel(line)}
                 </p>
                 <p className="hm-permission-muted">{roleLabel(line.role)}</p>
+                {scopeLabel && <p className="hm-permission-muted">{scopeLabel}</p>}
               </div>
               <DisabledHint reason={reason} focusable={!blocked}>
                 <Switch
@@ -176,18 +182,20 @@ export function PermissionLines({
                   checked={!removed}
                   disabled={!!blocked}
                   aria-disabled={reason || removed?.stale ? true : undefined}
-                  aria-label={`${label} for ${name}`}
+                  aria-label={accessLabel}
                   onCheckedChange={(checked) => {
                     if (!reason && !removed?.stale) onChange(line, checked);
                   }}
                 />
               </DisabledHint>
             </div>
-            {parentNames(line).map((parent) => (
-              <p className="hm-permission-muted" key={parent}>
-                Inherited from {parent}
-              </p>
-            ))}
+            {!scopeLabel &&
+              line.inherited &&
+              parentNames(line).map((parent) => (
+                <p className="hm-permission-muted" key={parent}>
+                  Inherited from {parent}
+                </p>
+              ))}
             {view === "advanced" && (
               <GrantDetails line={line} storage={storage} technical={technical} />
             )}
@@ -274,7 +282,7 @@ export function PermissionAccessRow({
     if (checked) {
       const removed = binding.removed[line.key];
       if (removed?.token && !removed.stale) void binding.undo(removed.token);
-    } else if (line.inherited) open(line);
+    } else if (line.resources.some((r) => r.inherited || r.scope === "members")) open(line);
     else void binding.revoke(line);
   };
   const nameLink = (
@@ -315,6 +323,22 @@ export function PermissionAccessRow({
         {/* PermissionRow exposes no slots. Portal the local extensions into its existing
             semantic header and controlled region; CSS hides only its stock line children. */}
         {slots ? createPortal(nameLink, slots.header) : nameLink}
+        {row.kind === "group" && (
+          <details>
+            <summary>Group · {row.members?.length ?? "Unknown"} members</summary>
+            {row.members ? (
+              <ul>
+                {row.members.map((member) => (
+                  <li className="su-account-id" key={member}>
+                    {member}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Membership could not be loaded.</p>
+            )}
+          </details>
+        )}
         <DisabledHint reason={reason} focusable={!blocked}>
           <PermissionRow
             name={name}

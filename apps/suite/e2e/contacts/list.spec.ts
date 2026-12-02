@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { accessible, test } from "./helpers";
 
 const rows = (page: Page) => page.locator("[data-collection-item]");
 const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
@@ -24,13 +24,7 @@ async function navigation(page: Page, name: RegExp) {
       .getByRole("link", { name })
       .click();
 }
-async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Contacts · Solid Suite");
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(result.violations).toEqual([]);
-}
+
 async function search(page: Page, query: string) {
   const input = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
   await input.fill(query);
@@ -112,7 +106,7 @@ test("labels filter the current list and search highlights matching text", async
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("14 contacts");
   await search(page, "Mira");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText(
-    "1 contacts matching “Mira”",
+    "1 contact matching “Mira”",
   );
   await expect(row(page, "Mira Quill").locator("mark").first()).toHaveText("Mira");
   await row(page, "Mira Quill").press("Enter");
@@ -207,7 +201,7 @@ test("starring persists across navigation and reload for this WebID", async ({ p
   await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await navigation(page, /^Starred/);
   await expect(row(page, "Ada Fern")).toBeVisible();
-  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contacts");
+  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contact");
   await page.reload();
   await expect(
     row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }),
@@ -323,4 +317,23 @@ test("external WebIDs stay links and label edits persist", async ({ page }) => {
   await expect(detail.getByRole("button", { name: "Remove Work", exact: true })).toBeVisible();
   await detail.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Full name", exact: true })).toBeVisible();
+});
+
+// Next 16.2 seeded a reloaded static page's plain-path router cache entry with the queried URL,
+// so a later link to /contacts came back filtered. Next 16.4 keys that entry by the real search.
+test("All contacts clears a reloaded search after visiting duplicates", async ({ page }) => {
+  const count = page.locator(".con-list-heading").getByRole("status");
+  await open(page);
+  await search(page, "Ada Fern");
+  await expect(count).toHaveText("1 contact matching “Ada Fern”");
+  await page.reload();
+  await expect(count).toHaveText("1 contact matching “Ada Fern”");
+  await navigation(page, /^Merge duplicates/);
+  await expect(page.getByRole("heading", { name: "Merge duplicates", exact: true })).toBeVisible();
+  await navigation(page, /^All contacts/);
+  await expect(page).toHaveURL(/\/contacts$/);
+  await expect(count).toHaveText("40 contacts");
+  await expect(page.getByRole("searchbox", { name: "Search Contacts", exact: true })).toHaveValue(
+    "",
+  );
 });

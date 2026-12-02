@@ -1,3 +1,5 @@
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
@@ -57,6 +59,7 @@ import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
 import { type DriveItem, nameOf, parentOf } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
+import { isWorkbookLike } from "../lib/client/workbook";
 import {
   createSelection,
   type SelectionState,
@@ -64,14 +67,20 @@ import {
   TYPE_FILTERS,
   type TypeFilter,
 } from "../lib/list";
+import { gridRowStep } from "../lib/view/grid-nav";
 import {
   formatModified,
   formatSize,
   MODIFIED_FILTERS,
   type ModifiedFilter,
+  type ModifiedRange,
+  modifiedRangeLabel,
+  orderedRange,
+  parseDay,
   TYPE_FILTER_LABELS,
   viewItems,
 } from "../lib/view/view";
+import { copyDriveItems, pastableDriveItems } from "../state/clipboard";
 import {
   captureDragItems,
   clearDragItems,
@@ -82,10 +91,12 @@ import { useDrive } from "../state/drive-context";
 import { readDrop } from "../state/dropped-files";
 import { useDriveListingFocus } from "../state/listing-focus";
 import { OwnerLabel } from "../state/ownership";
+import { useSharedLabel } from "../state/sharing-summary";
 import { errorMessage, focusDriveListing, useDriveActions, useDriveUi } from "../state/ui";
 import { ItemIcon } from "./item-icon";
 import { ContextEntries, DropdownEntries, type MenuItemEntry, useItemMenu } from "./item-menu";
 import { ProtectionBanner } from "./protection-banner";
+import { isTyping } from "./shortcut-targets";
 
 export type BrowserItem = DriveItem & { readonly folder?: string; readonly openedAt?: Date };
 export type BrowserColumn =
@@ -95,7 +106,14 @@ export type BrowserColumn =
   | "location"
   | "shared-by"
   | "opened"
-  | "host";
+  | "host"
+  | "shared";
+
+/** A run of rows under one header, e.g. Recent's "Today". */
+export interface BrowserSection {
+  readonly label: string;
+  readonly items: readonly BrowserItem[];
+}
 
 export interface EmptyCopy {
   readonly title: string;
@@ -118,6 +136,11 @@ export interface FileBrowserProps {
   /** Keep the given order (Recent): no sort menu, no folders-first. */
   readonly fixedOrder?: boolean;
   readonly showModifiedFilter?: boolean;
+  /**
+   * Split the filtered rows into headed sections. Rows are shown, and reached with the
+   * arrow keys, in section order.
+   */
+  readonly groupBy?: (items: readonly BrowserItem[]) => readonly BrowserSection[];
   readonly banner?: ReactNode;
   readonly footer?: ReactNode;
 }
@@ -146,21 +169,38 @@ function useFilters() {
   const modified = MODIFIED_FILTERS.some((filter) => filter.id === modifiedParam)
     ? (modifiedParam as ModifiedFilter)
     : undefined;
+  // The Custom chip's bounds are URL state too (`?modified=custom&from=…&to=…`).
+  // A reversed range reads earlier day first, so the chip, the fields and the filter agree.
+  const { from, to } =
+    modified === "custom"
+      ? orderedRange({ from: params.get("from") ?? undefined, to: params.get("to") ?? undefined })
+      : {};
+  const range = useMemo<ModifiedRange>(() => ({ from, to }), [from, to]);
   const set = useCallback(
-    (next: { types?: readonly TypeFilter[]; modified?: ModifiedFilter | undefined }) => {
+    (next: {
+      types?: readonly TypeFilter[];
+      modified?: ModifiedFilter | undefined;
+      range?: ModifiedRange;
+    }) => {
       const search = new URLSearchParams(params.toString());
       const nextTypes = next.types ?? types;
       const nextModified = "modified" in next ? next.modified : modified;
+      const nextRange = nextModified === "custom" ? (next.range ?? range) : {};
       if (nextTypes.length > 0) search.set("type", nextTypes.join(","));
       else search.delete("type");
       if (nextModified) search.set("modified", nextModified);
       else search.delete("modified");
+      for (const bound of ["from", "to"] as const) {
+        const day = parseDay(nextRange[bound]);
+        if (day) search.set(bound, day);
+        else search.delete(bound);
+      }
       const query = search.toString();
       router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
     },
-    [params, pathname, router, types, modified],
+    [params, pathname, router, types, modified, range],
   );
-  return { types, modified, set };
+  return { types, modified, range, set };
 }
 
 function hasFiles(event: DragEvent): boolean {
@@ -217,20 +257,32 @@ export function FileBrowser(props: FileBrowserProps) {
   const view = prefs.view;
   const shared = columns.includes("opened");
 
-  const visible = useMemo(
-    () =>
-      items
-        ? viewItems(items, {
-            types: filters.types,
-            modified: filters.modified,
-            sort: fixedOrder ? { key: "modified", dir: "desc" } : prefs.sort,
-            foldersFirst: !fixedOrder,
-          }).sort((a, b) =>
-            shared ? (b.openedAt?.getTime() ?? 0) - (a.openedAt?.getTime() ?? 0) : 0,
-          )
-        : [],
-    [items, filters.types, filters.modified, prefs.sort, fixedOrder, shared],
-  );
+  const { groupBy } = props;
+  const sections = useMemo<readonly BrowserSection[]>(() => {
+    const rows = items
+      ? viewItems(items, {
+          types: filters.types,
+          modified: filters.modified,
+          modifiedRange: filters.range,
+          sort: fixedOrder ? { key: "modified", dir: "desc" } : prefs.sort,
+          foldersFirst: !fixedOrder,
+        }).sort((a, b) =>
+          shared ? (b.openedAt?.getTime() ?? 0) - (a.openedAt?.getTime() ?? 0) : 0,
+        )
+      : [];
+    return groupBy ? groupBy(rows) : [{ label: "", items: rows }];
+  }, [
+    items,
+    filters.types,
+    filters.modified,
+    filters.range,
+    prefs.sort,
+    fixedOrder,
+    shared,
+    groupBy,
+  ]);
+  // Section order is the row order for selection ranges and arrow keys.
+  const visible = useMemo(() => sections.flatMap((section) => section.items), [sections]);
   const ids = useMemo(() => visible.map((item) => item.url), [visible]);
   const selection = useMemo(
     () => reconcileSelection(storedSelection, ids, previousIds.current),
@@ -388,20 +440,30 @@ export function FileBrowser(props: FileBrowserProps) {
       focusRow(next.url);
     };
     // Use the rendered track count: breakpoints change the grid template.
-    const grid = container.current?.querySelector<HTMLElement>(".drv-grid");
-    const tracks = grid
-      ? getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length
-      : 0;
-    const columnsPerRow =
-      view === "grid"
-        ? Math.max(1, tracks || Math.round((container.current?.clientWidth ?? 800) / 200))
-        : 1;
+    const columnsOf = (grid: HTMLElement | null | undefined) =>
+      Math.max(
+        1,
+        (grid ? getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length : 0) ||
+          Math.round((container.current?.clientWidth ?? 800) / 200),
+      );
+    // Grouped grids: each section is its own grid, so a row step stays in the card's column.
+    const rowStep = (direction: 1 | -1) => {
+      if (view !== "grid") return step(direction);
+      const grids = [...(container.current?.querySelectorAll<HTMLElement>(".drv-grid") ?? [])];
+      if (!groupBy) return step(direction * columnsOf(grids[0]));
+      if (index < 0) return step(direction);
+      const layout = sections.map((section, n) => ({
+        size: section.items.length,
+        columns: columnsOf(grids[n]),
+      }));
+      return step(gridRowStep(layout, Math.max(0, index), direction) - index);
+    };
     const targets = focused ? targetsFor(focused) : selected;
     switch (true) {
       case event.key === "ArrowDown":
-        return step(view === "grid" ? columnsPerRow : 1);
+        return rowStep(1);
       case event.key === "ArrowUp" && !event.altKey:
-        return step(view === "grid" ? -columnsPerRow : -1);
+        return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
         return step(1);
       case event.key === "ArrowLeft" && view === "grid":
@@ -440,10 +502,15 @@ export function FileBrowser(props: FileBrowserProps) {
         return ui.setDetailsOpen((open) => !open);
       case (event.key === "F2" || (event.key === "n" && !mod)) &&
         targets.length === 1 &&
-        writable(targets):
+        writable(targets) &&
+        !targets.some(isWorkbookLike):
         event.preventDefault();
         return ui.openDialog({ kind: "rename", item: targets[0] as DriveItem });
-      case event.key === "m" && !mod && targets.length > 0 && writable(targets):
+      case event.key === "m" &&
+        !mod &&
+        targets.length > 0 &&
+        writable(targets) &&
+        !targets.some(isWorkbookLike):
         event.preventDefault();
         return ui.openDialog({ kind: "move", items: [...targets] });
       case event.key === "s" && !mod && targets.length > 0:
@@ -452,6 +519,24 @@ export function FileBrowser(props: FileBrowserProps) {
       case mod && event.shiftKey && event.key.toLowerCase() === "c" && targets.length === 1:
         event.preventDefault();
         return void actions.copyLink(targets[0] as DriveItem);
+      case mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "c" &&
+        targets.length > 0: {
+        // Selected text keeps the browser's own copy.
+        if (window.getSelection()?.toString()) return;
+        event.preventDefault();
+        copyDriveItems(client, targets);
+        const [first] = targets;
+        return void toast(
+          targets.length === 1 && first ? `Copied ${first.name}` : `Copied ${targets.length} items`,
+          { description: "Paste here to make a copy" },
+        );
+      }
+      case event.key === "." && !mod && !event.altKey && targets.length === 1:
+        event.preventDefault();
+        return ui.openDialog({ kind: "share", item: targets[0] as DriveItem });
       case (event.key === "Delete" || event.key === "Backspace") && selected.length > 0:
         event.preventDefault();
         return void actions.trash(selected);
@@ -467,9 +552,40 @@ export function FileBrowser(props: FileBrowserProps) {
     }
   };
 
+  // Cmd/Ctrl+V (04-drive §4.1.1, §8): files on the clipboard upload here; otherwise items
+  // copied with Cmd/Ctrl+C are pasted as copies. Text fields, dialogs and menus keep paste.
+  const onPaste = useRef<(event: ClipboardEvent) => void>(() => {});
+  useLayoutEffect(() => {
+    onPaste.current = (event) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        !writableFolder ||
+        event.defaultPrevented ||
+        isTyping(target) ||
+        target?.closest?.("[contenteditable]:not([contenteditable='false'])")
+      )
+        return;
+      const files = [...(event.clipboardData?.files ?? [])];
+      if (files.length > 0) {
+        event.preventDefault();
+        uploads.enqueue(writableFolder, files);
+        return;
+      }
+      const copied = pastableDriveItems(client, event.clipboardData);
+      if (copied.length === 0) return;
+      event.preventDefault();
+      void actions.pasteCopies(copied, writableFolder);
+    };
+  });
+  useEffect(() => {
+    const listener = (event: ClipboardEvent) => onPaste.current(event);
+    document.addEventListener("paste", listener);
+    return () => document.removeEventListener("paste", listener);
+  }, []);
+
   const onDragStart = (event: DragEvent, item: BrowserItem) => {
     const targets = targetsFor(item);
-    if (!writable(targets)) {
+    if (!writable(targets) || targets.some(isWorkbookLike)) {
       event.preventDefault();
       return;
     }
@@ -484,7 +600,7 @@ export function FileBrowser(props: FileBrowserProps) {
     );
 
   const folderDropProps = (item: BrowserItem) =>
-    item.kind === "folder" && isOwnStorage(item.url, session.storageUrl)
+    item.kind === "folder" && !isWorkbookLike(item) && isOwnStorage(item.url, session.storageUrl)
       ? {
           onDragOver: (event: DragEvent) => {
             const types = [...event.dataTransfer.types];
@@ -612,7 +728,10 @@ export function FileBrowser(props: FileBrowserProps) {
                   className="drv-chip"
                   data-active={filters.modified ? true : undefined}
                 >
-                  {MODIFIED_FILTERS.find((f) => f.id === filters.modified)?.label ?? "Modified"}
+                  {filters.modified === "custom"
+                    ? modifiedRangeLabel(filters.range)
+                    : (MODIFIED_FILTERS.find((f) => f.id === filters.modified)?.label ??
+                      "Modified")}
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
@@ -631,6 +750,34 @@ export function FileBrowser(props: FileBrowserProps) {
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
+          ) : null}
+          {props.showModifiedFilter !== false && filters.modified === "custom" ? (
+            <>
+              <label className="drv-chip drv-chip-date">
+                From
+                <input
+                  type="date"
+                  aria-label="Modified from"
+                  value={filters.range.from ?? ""}
+                  {...(filters.range.to ? { max: filters.range.to } : {})}
+                  onChange={(event) =>
+                    filters.set({ range: { ...filters.range, from: event.target.value } })
+                  }
+                />
+              </label>
+              <label className="drv-chip drv-chip-date">
+                To
+                <input
+                  type="date"
+                  aria-label="Modified to"
+                  value={filters.range.to ?? ""}
+                  {...(filters.range.from ? { min: filters.range.from } : {})}
+                  onChange={(event) =>
+                    filters.set({ range: { ...filters.range, to: event.target.value } })
+                  }
+                />
+              </label>
+            </>
           ) : null}
           {filtered ? (
             <button type="button" className="drv-chip drv-chip-clear" onClick={clearFilters}>
@@ -732,66 +879,176 @@ export function FileBrowser(props: FileBrowserProps) {
       </div>
     );
   } else if (view === "grid") {
-    body = (
-      <ul className="drv-grid" aria-label={title}>
-        {visible.map((item) => (
-          <ItemShell
-            key={item.url}
-            item={item}
-            targets={targetsFor(item)}
-            visible={visible}
-            menuOpen={menuFor === item.url}
-            onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+    const card = (item: BrowserItem) => (
+      <ItemShell
+        key={item.url}
+        item={item}
+        targets={targetsFor(item)}
+        visible={visible}
+        menuOpen={menuFor === item.url}
+        onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+      >
+        {(menuButton) => (
+          <li
+            className="drv-card"
+            data-drive-row={item.url}
+            data-selected={selection.selected.includes(item.url) || undefined}
+            data-drop={dropTarget === item.url || undefined}
+            {...folderDropProps(item)}
           >
-            {(menuButton) => (
-              <li
-                className="drv-card"
-                data-drive-row={item.url}
-                data-selected={selection.selected.includes(item.url) || undefined}
-                data-drop={dropTarget === item.url || undefined}
-                {...folderDropProps(item)}
-              >
-                <button
-                  type="button"
-                  className="drv-card-main"
-                  data-url={item.url}
-                  aria-pressed={selection.selected.includes(item.url)}
-                  tabIndex={
-                    selection.focus === item.url || (!selection.focus && item === visible[0])
-                      ? 0
-                      : -1
-                  }
-                  draggable={Boolean(folder)}
-                  onDragStart={(event) => onDragStart(event, item)}
-                  onDragEnd={() => clearDragItems(client)}
-                  onClick={(event) => onItemClick(event, item)}
-                  onDoubleClick={(event) =>
-                    fromRow(event) && actions.open(item, visible, ui.setPreview)
-                  }
-                >
-                  <span className="drv-card-thumb">
-                    <ItemIcon item={item} size={48} />
-                  </span>
-                  <span className="drv-card-name">
-                    {item.name}
-                    {actions.starred.has(item.url) ? (
-                      <Star aria-label="Starred" className="drv-star-mark" size={14} />
-                    ) : null}
-                  </span>
-                  <span className="drv-card-meta">
-                    {item.kind === "folder"
-                      ? "Folder"
-                      : `Modified ${formatModified(item.modified)}`}
-                  </span>
-                </button>
-                {menuButton}
-              </li>
-            )}
-          </ItemShell>
-        ))}
+            <button
+              type="button"
+              className="drv-card-main"
+              data-url={item.url}
+              aria-pressed={selection.selected.includes(item.url)}
+              tabIndex={
+                selection.focus === item.url || (!selection.focus && item === visible[0]) ? 0 : -1
+              }
+              draggable={Boolean(folder) && !isWorkbookLike(item)}
+              onDragStart={(event) => onDragStart(event, item)}
+              onDragEnd={() => clearDragItems(client)}
+              onClick={(event) => onItemClick(event, item)}
+              onDoubleClick={(event) =>
+                fromRow(event) && actions.open(item, visible, ui.setPreview)
+              }
+            >
+              <span className="drv-card-thumb">
+                <ItemIcon item={item} size={48} colour={actions.colours?.[item.url]} />
+              </span>
+              <span className="drv-card-name">
+                {item.name}
+                {actions.starred.has(item.url) ? (
+                  <Star aria-label="Starred" className="drv-star-mark" size={14} />
+                ) : null}
+              </span>
+              <span className="drv-card-meta">
+                {item.workbook
+                  ? "Spreadsheet"
+                  : item.kind === "folder"
+                    ? "Folder"
+                    : `Modified ${formatModified(item.modified)}`}
+              </span>
+            </button>
+            {menuButton}
+          </li>
+        )}
+      </ItemShell>
+    );
+    body = groupBy ? (
+      sections.map((section) => (
+        <section key={section.label} className="drv-group" aria-label={section.label}>
+          <h2 className="drv-group-header">{section.label}</h2>
+          <ul className="drv-grid" aria-label={`${title}: ${section.label}`}>
+            {section.items.map(card)}
+          </ul>
+        </section>
+      ))
+    ) : (
+      <ul className="drv-grid" aria-label={title}>
+        {visible.map(card)}
       </ul>
     );
   } else {
+    const row = (item: BrowserItem) => {
+      const isSelected = selection.selected.includes(item.url);
+      const isActive = selection.focus === item.url || (!selection.focus && item === visible[0]);
+      const starred = actions.starred.has(item.url);
+      return (
+        <ItemShell
+          key={item.url}
+          item={item}
+          targets={targetsFor(item)}
+          visible={visible}
+          menuOpen={menuFor === item.url}
+          onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
+        >
+          {(menuButton) => (
+            <tr
+              data-url={item.url}
+              aria-selected={isSelected}
+              data-drop={dropTarget === item.url || undefined}
+              tabIndex={isActive ? 0 : -1}
+              draggable={Boolean(folder) && !isWorkbookLike(item)}
+              onDragStart={(event) => onDragStart(event, item)}
+              onDragEnd={() => clearDragItems(client)}
+              onClick={(event) => onItemClick(event, item)}
+              onDoubleClick={(event) =>
+                fromRow(event) && actions.open(item, visible, ui.setPreview)
+              }
+              {...folderDropProps(item)}
+            >
+              <td>
+                <div className="drv-cell-name">
+                  <ItemIcon item={item} size={24} colour={actions.colours?.[item.url]} />
+                  <span className="drv-name-text">
+                    <span className="drv-name">{item.name}</span>
+                    <span className="drv-name-meta">
+                      {item.kind === "folder"
+                        ? formatModified(item.modified)
+                        : `${formatModified(item.modified)} · ${formatSize(item)}`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="drv-star"
+                    data-on={starred || undefined}
+                    aria-label={starred ? `Remove star from ${item.name}` : `Star ${item.name}`}
+                    aria-pressed={starred}
+                    tabIndex={-1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      actions.toggleStar([item]);
+                    }}
+                  >
+                    <Star aria-hidden="true" size={16} />
+                  </button>
+                </div>
+              </td>
+              {columns.includes("location") ? (
+                <td className="drv-col-location">
+                  {item.folder ? (
+                    <Link
+                      href={
+                        item.folder === driveRoot
+                          ? "/drive/my"
+                          : `/drive/f/${encodeRef(item.folder)}`
+                      }
+                      onClick={(event) => event.stopPropagation()}
+                      // The active row's location is the next Tab stop.
+                      tabIndex={isActive ? 0 : -1}
+                    >
+                      {locationLabel(item.folder, driveRoot)}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </td>
+              ) : null}
+              {columns.includes("owner") ? (
+                <td className="drv-col-owner">
+                  <OwnerLabel url={item.url} />
+                </td>
+              ) : null}
+              {columns.includes("shared-by") ? (
+                <td>
+                  <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
+                </td>
+              ) : null}
+              {columns.includes("opened") ? <td>{formatModified(item.openedAt)}</td> : null}
+              {columns.includes("host") ? <td>{new URL(item.url).host}</td> : null}
+              {columns.includes("modified") ? (
+                <td className="drv-col-modified">{formatModified(item.modified)}</td>
+              ) : null}
+              {columns.includes("size") ? (
+                <td className="drv-col-size">{formatSize(item)}</td>
+              ) : null}
+              {columns.includes("shared") ? <SharedCell url={item.url} /> : null}
+              <td className="drv-cell-menu">{menuButton}</td>
+            </tr>
+          )}
+        </ItemShell>
+      );
+    };
     body = (
       // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA grid pattern for a selectable listing
       <table className="drv-table" role="grid" aria-label={title} aria-multiselectable="true">
@@ -821,115 +1078,28 @@ export function FileBrowser(props: FileBrowserProps) {
                 Size
               </th>
             ) : null}
+            {columns.includes("shared") ? (
+              <th scope="col" className="drv-col-shared">
+                Shared
+              </th>
+            ) : null}
             <th scope="col">
               <span className="sr-only">Actions</span>
             </th>
           </tr>
         </thead>
-        <tbody>
-          {visible.map((item) => {
-            const isSelected = selection.selected.includes(item.url);
-            const isActive =
-              selection.focus === item.url || (!selection.focus && item === visible[0]);
-            const starred = actions.starred.has(item.url);
-            return (
-              <ItemShell
-                key={item.url}
-                item={item}
-                targets={targetsFor(item)}
-                visible={visible}
-                menuOpen={menuFor === item.url}
-                onMenuOpenChange={(open) => setMenuFor(open ? item.url : undefined)}
-              >
-                {(menuButton) => (
-                  <tr
-                    data-url={item.url}
-                    aria-selected={isSelected}
-                    data-drop={dropTarget === item.url || undefined}
-                    tabIndex={isActive ? 0 : -1}
-                    draggable={Boolean(folder)}
-                    onDragStart={(event) => onDragStart(event, item)}
-                    onDragEnd={() => clearDragItems(client)}
-                    onClick={(event) => onItemClick(event, item)}
-                    onDoubleClick={(event) =>
-                      fromRow(event) && actions.open(item, visible, ui.setPreview)
-                    }
-                    {...folderDropProps(item)}
-                  >
-                    <td>
-                      <div className="drv-cell-name">
-                        <ItemIcon item={item} size={24} />
-                        <span className="drv-name-text">
-                          <span className="drv-name">{item.name}</span>
-                          <span className="drv-name-meta">
-                            {item.kind === "folder"
-                              ? formatModified(item.modified)
-                              : `${formatModified(item.modified)} · ${formatSize(item)}`}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          className="drv-star"
-                          data-on={starred || undefined}
-                          aria-label={
-                            starred ? `Remove star from ${item.name}` : `Star ${item.name}`
-                          }
-                          aria-pressed={starred}
-                          tabIndex={-1}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            actions.toggleStar([item]);
-                          }}
-                        >
-                          <Star aria-hidden="true" size={16} />
-                        </button>
-                      </div>
-                    </td>
-                    {columns.includes("location") ? (
-                      <td className="drv-col-location">
-                        {item.folder ? (
-                          <Link
-                            href={
-                              item.folder === driveRoot
-                                ? "/drive/my"
-                                : `/drive/f/${encodeRef(item.folder)}`
-                            }
-                            onClick={(event) => event.stopPropagation()}
-                            // The active row's location is the next Tab stop.
-                            tabIndex={isActive ? 0 : -1}
-                          >
-                            {locationLabel(item.folder, driveRoot)}
-                          </Link>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    ) : null}
-                    {columns.includes("owner") ? (
-                      <td className="drv-col-owner">
-                        <OwnerLabel url={item.url} />
-                      </td>
-                    ) : null}
-                    {columns.includes("shared-by") ? (
-                      <td>
-                        <OwnerLabel url={item.url} fallback={new URL(item.url).host} />
-                      </td>
-                    ) : null}
-                    {columns.includes("opened") ? <td>{formatModified(item.openedAt)}</td> : null}
-                    {columns.includes("host") ? <td>{new URL(item.url).host}</td> : null}
-                    {columns.includes("modified") ? (
-                      <td className="drv-col-modified">{formatModified(item.modified)}</td>
-                    ) : null}
-                    {columns.includes("size") ? (
-                      <td className="drv-col-size">{formatSize(item)}</td>
-                    ) : null}
-                    <td className="drv-cell-menu">{menuButton}</td>
-                  </tr>
-                )}
-              </ItemShell>
-            );
-          })}
-        </tbody>
+        {sections.map((section) => (
+          <tbody key={section.label}>
+            {groupBy ? (
+              <tr className="drv-group-row">
+                <th scope="rowgroup" colSpan={columns.length + 2} className="drv-group-header">
+                  {section.label}
+                </th>
+              </tr>
+            ) : null}
+            {section.items.map(row)}
+          </tbody>
+        ))}
       </table>
     );
   }
@@ -1013,6 +1183,33 @@ export function FileBrowser(props: FileBrowserProps) {
         </>
       ) : null}
     </div>
+  );
+}
+
+/** The "Shared" cell: read once the row is on screen (04-drive §5.5). */
+function SharedCell({ url }: { url: string }) {
+  const { session } = useDrive();
+  const cell = useRef<HTMLTableCellElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen) return;
+    if (typeof IntersectionObserver === "undefined" || !cell.current) {
+      setSeen(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(cell.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  // Access to another storage's item is the owner's to read, not this account's.
+  const own = isOwnStorage(url, session.storageUrl);
+  const label = useSharedLabel(url, seen && own);
+  return (
+    <td ref={cell} className="drv-col-shared" aria-busy={own && label === undefined}>
+      {own ? (label ?? "") : "—"}
+    </td>
   );
 }
 
