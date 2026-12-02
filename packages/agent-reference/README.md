@@ -89,7 +89,9 @@ The browser map substitutes loaders that report the archives are unavailable.
 
 `pnpm run traces` (after `pnpm run build`) writes every trace to
 `traces/<scenario>--<configuration>.json` (plus `traces/index.json`); the Turbo `test` task
-runs it first. Expected outlines are committed in `outlines/`; a test fails when a
+runs it first. Scenario configurations run in parallel child processes, one per core
+(`--jobs=<n>` sets the count; `--jobs=1` and `--record-outlines` run in one process), and
+results are written in the same order as a sequential run. Expected outlines are committed in `outlines/`; a test fails when a
 run departs from them. After an intended change, use `pnpm run scenarios --record-outlines`
 and review the diff. The five maintained mortgage outlines retain their original array format.
 
