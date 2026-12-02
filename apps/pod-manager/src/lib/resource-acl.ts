@@ -193,7 +193,7 @@ export function toResourceAccess(
     snapshot,
     // WAC: an own document replaces inheritance, so no inherited row coexists with it.
     // ACP: the own control resource always governs and ancestors' member policies add.
-    ...(raw?.governedBy === resourceUrl && entries.some((e) => e.source === "inherited")
+    ...(raw?.governedBy === resourceUrl && snapshot.grants.some((g) => g.inherited)
       ? { additiveInheritance: true }
       : {}),
   };
@@ -364,11 +364,15 @@ export class RoleResourceSharingBackend implements ResourceSharingBackend {
     const current = access.entries.find((e) => subjectKey(e.subject) === key);
     // A lower own grant cannot override additive inherited access: it would report
     // success and change nothing. Point the owner at the folder instead.
-    if (
-      current?.source === "inherited" &&
-      access.additiveInheritance &&
-      LEVEL_RANK[level] > LEVEL_RANK[current.level]
-    ) {
+    // That holds whether or not the subject also has an own grant: the row shows the
+    // own grant, but the snapshot still carries the inherited one.
+    const inheritedAbove = access.snapshot.grants.some(
+      (g) =>
+        g.inherited &&
+        subjectKey(subjectOf(g.agent)) === key &&
+        LEVEL_RANK[level] > LEVEL_RANK[levelOf(g.role)],
+    );
+    if (access.additiveInheritance && inheritedAbove) {
       throw new SharingError("inherited-grant", MESSAGES["inherited-grant"]);
     }
     const options = this.options(access.resourceUrl);

@@ -326,6 +326,29 @@ describe("additive (ACP) inheritance (int10 630 P-4)", () => {
     await expect(sharing.setAccess(access, friend, "manager")).rejects.toBeInstanceOf(SharingError);
     expect(requests.length).toBeGreaterThan(0);
   });
+
+  it("refuses to lower below inherited access when the person also has their own grant", async () => {
+    const requests: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+    const both = {
+      ...snapshot,
+      grants: [
+        ...snapshot.grants,
+        { agent: { type: "webid", id: FRIEND }, role: "editor", inherited: false, source: NOTE },
+      ],
+    } as unknown as Snapshot;
+    const access = toResourceAccess(NOTE, both, raw(NOTE));
+    // The row shows the own grant; the inherited editor access still sits under it.
+    expect(access.entries.find((e) => e.subject.id === FRIEND)?.source).toBe("direct");
+    const sharing = new RoleResourceSharingBackend(OWNER, fetchImpl, POD);
+    await expect(sharing.setAccess(access, friend, "viewer")).rejects.toMatchObject({
+      code: "inherited-grant",
+    });
+    expect(requests).toEqual([]);
+  });
 });
 
 describe("RoleResourceSharingBackend.removeAccess", () => {

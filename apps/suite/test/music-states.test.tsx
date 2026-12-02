@@ -402,6 +402,17 @@ it("keeps a failed library member's last readable copy on refresh (F9)", async (
       : pod.fetch(input, init);
   const kept = await loadLibrary(containerDown, root, () => {}, previous.documents);
   expect(kept.tracks.map((track) => track.title).sort()).toEqual(["Broken", "Good"]);
+  // A member deleted elsewhere (404 or 410) is still reported, but no old copy is brought back.
+  for (const status of [404, 410]) {
+    const reported: MusicReadFailure[] = [];
+    const deleted: typeof fetch = async (input, init) =>
+      String(input).endsWith("Broken.ttl")
+        ? new Response(null, { status })
+        : pod.fetch(input, init);
+    const gone = await loadLibrary(deleted, root, (f) => reported.push(f), previous.documents);
+    expect(gone.tracks.map((track) => track.title)).toEqual(["Good"]);
+    expect(reported.map((failure) => failure.url)).toEqual([`${base}tracks/Broken.ttl`]);
+  }
 });
 
 it("offers sign-in recovery for an access failure", async () => {

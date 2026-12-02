@@ -107,8 +107,7 @@ export function DiaryModeProvider({ children }: { children: ReactNode }) {
     setSaving(true);
     setError("");
     try {
-      await store.save(value);
-      setPreferences(value);
+      setPreferences(resetting ? await store.reset() : await store.save(value));
       setReadError(false);
       setInvalid(false);
       setVisit(false);

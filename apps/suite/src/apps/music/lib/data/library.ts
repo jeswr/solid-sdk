@@ -148,7 +148,10 @@ export async function loadLibrary(
         } catch (error) {
           if (!report) throw error;
           report({ url: child, error, area: "library" });
-          retain(child);
+          // A member deleted elsewhere (404, 410) is still reported, but its last copy is not
+          // kept: that would bring the deleted track back behind the read notice.
+          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
+            retain(child);
         }
       }
     }

@@ -84,5 +84,20 @@ export function createDiaryPreferencesStore(
     await confirm(url, written);
     return preferences;
   }
-  return { read, save, url };
+  /**
+   * Recover from settings this build cannot read. Re-reads first: if another app or a newer
+   * build has since written settings this build understands, they are kept rather than replaced
+   * with the defaults. Otherwise the trigger is reset and the stored on/off choice is kept.
+   */
+  async function reset(): Promise<DiaryPreferences> {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof DiarySettingsInvalidError)) throw error;
+    }
+    const loaded = await document();
+    const { enabled } = new DiaryPreferenceFields(`${url}#it`, loaded.document, DataFactory);
+    return save({ enabled, trigger: DEFAULT_DIARY_PREFERENCES.trigger });
+  }
+  return { read, save, reset, url };
 }

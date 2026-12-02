@@ -909,8 +909,14 @@ it("offers a reset instead of a connection error for settings this build cannot 
   expect(checkbox("Track a food intolerance").disabled).toBe(true);
   await click(button("Reset diary settings", view.host));
   await eventually(() => expect(checkbox("Track a food intolerance").disabled).toBe(false));
-  expect(await preferences.read()).toEqual({ enabled: false, trigger: "gluten" });
+  // The trigger is reset; the stored on/off choice is kept.
+  expect(await preferences.read()).toEqual({ enabled: true, trigger: "gluten" });
+  expect(checkbox("Track a food intolerance").checked).toBe(true);
   expect(view.host.textContent).not.toContain("doesn't recognise");
+  // Settings another app wrote in a form this build reads are kept, not reset to the defaults.
+  await preferences.save({ enabled: true, trigger: "lactose" });
+  expect(await preferences.reset()).toEqual({ enabled: true, trigger: "lactose" });
+  expect(await preferences.read()).toEqual({ enabled: true, trigger: "lactose" });
 });
 
 it("shows emergency guidance on Patterns with intolerance tracking off (H6)", async () => {
