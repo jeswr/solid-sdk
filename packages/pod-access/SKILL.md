@@ -20,8 +20,10 @@ Read this repository's `AGENTS.md` and the package README before edits.
 ## Sharing client
 
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
-Use root `checkOwnerOnly({ storage, url, ownerWebId, acpDialect? })` before storing sensitive
-data. It returns the discriminated `OwnerOnlyResult`: `{ private: true }` or
+Before storing sensitive data use root `checkOwnerOnly({ storage, url, ownerWebId, accessModel?,
+acpDialect? })` (conflict: `isOwnerOnlyConflictError`) or `checkOwnerOnlyAuto`. WAC `private: true`
+needs non-null `head.allow` (else `no-wac-evidence`; non-owner grants still reported; README).
+`checkOwnerOnly` returns the discriminated `OwnerOnlyResult`: `{ private: true }` or
 `{ private: false, reasons: OwnerOnlyReason[] }`, with subject kind, modes and refusal code,
 never raw policies, identifiers or error text. Never build a privacy assertion on `readGrants`,
 `grantsWithRoles`, or caller-only `effective()`: roles omit odd/partial grants.
