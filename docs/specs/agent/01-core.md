@@ -391,18 +391,18 @@ CORE-OUT-7. A prohibition still stops the action.
   allows a task-budget exception for a payment, the signed approval MUST cover the task and
   the current step limit, action limit and action-window duration.
 - **CORE-OUT-7.** Step-up authorization is approval, by the principal or by a designated
-  approver, of an action that the mandate does not permit outright. When the mandate names a
-  role, the gate MUST resolve who holds it from the organization's records, through the
-  trust framework, at the time of approval. The request shown to the person approving MUST
-  be produced by the checking code from the action and the rule that requires approval. It
-  MUST NOT be text written by the core. The approval MUST come from the principal or from
-  the person resolved as the designated approver, MUST be bound to the exact action by
-  digest, MUST expire, and MUST be usable once. A payment approval request that
-  includes a task-budget exception MUST state that the exception covers this exact payment
-  once in any action window until the approval expires.
+  approver, of an action that the mandate does not permit outright. The approval MUST come
+  from the approver the mandate authorizes for that action. This can be the principal, a
+  person the mandate names, or the holder of a role it names. For a role, the gate MUST
+  verify who holds it at approval time through the trust framework, using the organization's
+  records. The checking code MUST build the request shown to the approver from the action and
+  the rule that requires approval. It MUST NOT be text written by the core. The approval MUST
+  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment
+  approval request that includes a task-budget exception MUST state that the exception
+  covers this exact payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
-  presented. The agent then asks the principal to approve in that form, as an ordinary
-  request for approval.
+  presented. The agent then asks the approver the mandate authorizes for the action to
+  approve it in that form (CORE-OUT-7).
 - **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.

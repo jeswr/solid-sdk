@@ -34,8 +34,9 @@ when.
 - **CM-4. The acceptance.** How acceptance refers to the offer, who can accept, and what
   authority the acceptance carries with it. Acceptance of terms that differ from the offer
   in any way is a new offer.
-- **CM-5. Approval.** Which commitments need the principal's own approval, and how that
-  approval is bound to the terms digest (CORE-OUT-7).
+- **CM-5. Approval.** Which commitments need approval and which need the principal's own
+  approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies
+  the authorized approver.
 - **CM-6. When it takes effect.** The moment from which both are bound, and what each side
   must hold at that moment.
 - **CM-7. Change and withdrawal.** How an offer is withdrawn before acceptance, how an
@@ -77,8 +78,9 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
 - An agent MUST NOT send an `accept` for a commitment its mandate marks as needing approval
-  until the principal has approved the terms by digest. The approval request shows the terms
-  themselves, in words the gate builds from them.
+  until the approver the mandate authorizes has approved the terms by digest. Where the
+  principal's own approval is required, the principal must approve. The approval request
+  shows the terms themselves, in words the gate builds from them.
 - The offeror may withdraw its open offer with a signed `refuse` whose `ref` names its
   `propose` and whose body carries the matching terms digest. The offeree MUST refuse an
   invalid withdrawal with `protocol-violation`, including one from anyone other than the

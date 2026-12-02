@@ -171,7 +171,7 @@
     {
       "id": "ask-principal",
       "name": "Step-up authorization",
-      "summary": "The gate asks the principal to approve the exact action."
+      "summary": "The gate asks the approver the mandate authorizes to approve the exact action."
     },
     {
       "id": "stop",
@@ -975,8 +975,8 @@
       {
         "id": "ASI09",
         "name": "Human-agent trust exploitation",
-        "risk": "The agent talks its principal into approving something they should not.",
-        "answer": "The gate builds the approval request from the rule and the facts. High-risk approvals require confirmation that the principal is present.",
+        "risk": "The agent persuades an approver to authorize an action they should refuse.",
+        "answer": "The gate builds the approval request from the rule and the facts. The applicable assurance rule sets the approval level and whether the approver's presence must be confirmed.",
         "where": [
           "limits-approval",
           "human-approval",
@@ -1068,7 +1068,7 @@
       {
         "id": "R-approval",
         "name": "Approval the model cannot write",
-        "text": "What the principal sees when asked to approve is produced by the gate from the rule and the facts.",
+        "text": "The gate builds what the approver sees from the rule and the facts.",
         "check": "limits-approval",
         "from": [
           "ASI09"
@@ -1169,7 +1169,7 @@
       {
         "ours": "Step-up authorization",
         "standard": "Transaction approval",
-        "note": "The outbound gate holds an action until the principal approves that exact action."
+        "note": "The outbound gate holds the exact action until the approver the mandate authorizes approves it."
       },
       {
         "ours": "Agent description",

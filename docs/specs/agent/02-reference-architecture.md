@@ -29,17 +29,17 @@ long as its traces conform.
                        └──────────────────────────────────────────┬────────────────┘
                                                                   │ step-up authorization
                                                                   ▼
-                                                             the principal
+                                                the approver the mandate authorizes
 ```
 
 There are four active parts and four stores.
 
 | Part | What it does | What it must never do |
 |---|---|---|
-| Principal | The person or organization the agent acts for. Signs the mandate, sets limits, approves what the mandate says needs approval, can stop the agent | |
+| Principal | The person or organization the agent acts for. Signs the mandate, sets limits and can stop the agent | |
 | Inbound gate | Ordinary code. Runs the five inbound checks on everything that arrives. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
 | Core | Whatever does the thinking: a language model, a planner, a fixed program. Sees admitted, labeled data. Proposes actions | Hold a key, send a message, write to memory, or change a rule |
-| Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Signs what goes | Let anything out that it did not check |
+| Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Sends approval requests to the approver the mandate authorizes. Signs what goes | Let anything out that it did not check |
 
 | Store | What it holds | Who writes it |
 |---|---|---|
@@ -72,10 +72,10 @@ than the sender needs.
 runs mandate, recipient, disclosure, conditions of use and accountability, in that order.
 The mandate check also covers spending, rate and step limits. That part runs after the
 conditions of use check and before accountability. If the mandate says the action needs
-approval, the gate holds it for step-up authorization and asks the principal, or a
-designated approver the mandate names, to approve that exact action. The gate builds the request from the action itself. If
-everything passes, the gate writes the decision to the record, signs the message and hands
-it to the transport.
+approval, the gate holds it for step-up authorization. It asks the approver the mandate
+authorizes for the action to approve that exact action. The gate builds the request from
+the action itself. If everything passes, the gate writes the decision to the record,
+signs the message and hands it to the transport.
 
 A message that needs nothing from the core, such as a receipt, still passes both gates.
 
@@ -106,8 +106,9 @@ Three boundaries matter. An implementation should be able to point to each in it
    it causes goes through the outbound gate. It has no network access of its own. Code it
    writes runs inside this boundary.
 2. **Around the keys.** The gate's signing key is usable by the outbound gate alone. The
-   principal's key is on the principal's own device and is never held by the agent. An
-   approval is something the principal's device signs, not something the agent asserts.
+   principal keeps their key on their own device. The approver the mandate authorizes signs
+   the approval with a key they control. The agent never holds the principal's or the
+   approver's key.
 3. **Around the record.** Entries are signed by the gate and chained. The core cannot write
    or change one. A copy or a commitment leaves the agent on each receipt.
 
@@ -123,17 +124,19 @@ The same shape fits different principals and different ways of holding data.
 The principal is a person. Policies are few and written in their terms: limits on money,
 on who may be dealt with, on what needs asking. The trust anchor store starts with the roots
 their operator suggests, which they accept or change, and their own short list. Step-up
-authorization requests reach them in chat or as a notification, and the stronger levels
-use a passkey or an identity provider. This is the variant the worked example shows.
+authorization requests reach the approver the mandate authorizes in chat or as a
+notification. Stronger levels use a passkey or an identity provider. In the worked
+example, Sam is the principal and receives the requests.
 
 ### 4.2 An organization's agent
 
-The principal is an organization. Three things change. The mandate is issued under the
-organization's own governance, by an officer who can bind it; competence is established by
-a register (CORE-D-3). A step-up authorization request goes to a designated approver the
-mandate names. When that is a role, the gate resolves who holds it from the organization's
-records at the time of approval (CORE-OUT-7), and the record names who answered. There are usually many agents under one organization: each
-has its own key and its own mandate, narrower than the organization's authority (CORE-S-3).
+The principal is an organization. An officer who can bind it issues the mandate under the
+organization's own governance. A register establishes competence (CORE-D-3). A step-up
+authorization request goes to the approver the mandate authorizes. If the mandate names a
+role for the action, the gate verifies who holds it at approval time through the trust
+framework, using the organization's records (CORE-OUT-7). The record names who answered.
+An organization usually has many agents. Each has its own key and mandate, narrower than
+the organization's authority (CORE-S-3).
 
 ### 4.3 A service with no core
 
