@@ -181,8 +181,11 @@ Three limits of that rule as it stands:
 - **Store outage.** If the shared store fails while a validly signed LWS delivery is being
   reserved, or during either push-state transaction, the inbox answers 503 and nothing is
   pushed, so the storage can retry. The replay key is reserved only after the delivery's
-  transaction succeeds, so a failed attempt leaves nothing reserved and the retry is pushed. It never answers 202 for a delivery it dropped because of
-  a store error. (Deliveries that fail verification are still answered 202 and dropped.)
+  transaction succeeds, so a failed transaction leaves nothing reserved and the retry is
+  pushed. One case still drops a delivery: if the reply to the reservation itself is lost,
+  Redis may already hold the key, and the retry is refused as a replay (fail closed, never a
+  duplicate). Apart from that case, it never answers 202 for a delivery it dropped because
+  of a store error. (Deliveries that fail verification are still answered 202 and dropped.)
 
 ### Running with fake sinks
 

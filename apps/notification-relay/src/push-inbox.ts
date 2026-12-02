@@ -154,7 +154,7 @@ export function createPushInbox(options: {
     // transaction then reaches the route's 503 with nothing reserved, so the storage's
     // byte-identical retry is processed rather than answered 202 and dropped. A reservation
     // failure also reaches the 503 (outside the verification catch on purpose). The LWS
-    // transaction is read-only, so running it before the reservation changes no state.
+    // callback writes nothing beyond the idempotent expiry sweeps, so running it first is safe.
     if (replayKey && !(await options.store.insertIfAbsent(replayKey.key, replayKey.ttlMs)))
       return 202;
     if (delivery) {
