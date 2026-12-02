@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
 import type { SessionBackend, SuiteAccount } from "../src/shell/session/types";
@@ -383,4 +383,95 @@ it("offers grants only for an active account whose backend supports them, and fe
     "Sign in to continue",
   );
   expect(grant).toHaveBeenCalledOnce();
+});
+
+describe("several accounts from one backend (SH-03)", () => {
+  const three: SuiteAccount = {
+    id: "three",
+    kind: "solid",
+    name: "Kit Moss",
+    webId: "https://example.net/three#me",
+    storageUrl: "https://example.net/three/",
+  };
+  function multi(initial: SuiteAccount[]) {
+    let expire: (accountId?: string) => void = () => {};
+    const signIn = vi.fn(async (hint: { webId: string } | { issuer: string }) => {
+      const found = initial.find((account) => "webId" in hint && account.webId === hint.webId);
+      if (!found) throw new Error("unknown");
+      return found;
+    });
+    const solid: SessionBackend = {
+      kind: "solid",
+      restore: async () => initial[0] ?? null,
+      restoreAll: vi.fn(async () => initial),
+      signIn,
+      signOut: vi.fn(async () => {}),
+      fetchFor: (account) => async () => new Response(account.id),
+      onExpired: (cb) => {
+        expire = cb;
+        return () => {};
+      },
+    };
+    return { solid, signIn, expire: (id?: string) => expire(id) };
+  }
+
+  it("restores every account, keeps the remembered active one, and ends only the expired one", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: three.id, accounts: [solidOne, three] }),
+    );
+    const m = multi([solidOne, three]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    expect(accounts.status).toBe("ready");
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+    // The inactive account expires: the active one stays ready.
+    await act(() => m.expire(one.id));
+    expect(accounts.status).toBe("ready");
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    expect(() => accounts.fetchFor?.(one)).toThrow("Sign in to continue");
+    expect(await (await accounts.fetch(three.storageUrl)).text()).toBe(three.id);
+    // Switching to it asks for reauthentication of that account only.
+    await act(() => accounts.switchTo(one.id));
+    expect(accounts.status).toBe("expired");
+    await act(() => accounts.switchTo(three.id));
+    expect(accounts.status).toBe("ready");
+    // The active account expires: only its session and its handles end.
+    const before = accounts.sessionVersion ?? 0;
+    await act(() => m.expire(three.id));
+    expect(accounts.status).toBe("expired");
+    expect(accounts.isActiveAccount(three.id, before)).toBe(false);
+    await expect(accounts.fetch(three.storageUrl)).rejects.toThrow("Sign in to continue");
+    // Reauthentication names the expired account's WebID, never a provider.
+    await act(async () => {
+      await accounts.reauth();
+    });
+    expect(m.signIn).toHaveBeenLastCalledWith({ webId: three.webId }, undefined);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+  });
+
+  it("adds an account while another stays signed in, and an expiry without an ID ends them all", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne] }),
+    );
+    const m = multi([solidOne, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    await act(async () => {
+      await accounts.add({ webId: three.webId });
+    });
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id, three.id]);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+    await act(() => m.expire());
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(false);
+    expect(accounts.status).toBe("expired");
+  });
 });

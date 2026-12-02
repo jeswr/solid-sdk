@@ -4,16 +4,17 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import {
   AmbiguousIssuerError,
-  createPodAuth,
   type FetchForOptions,
-  type GrantOwner,
-  type GrantRetirementResult,
   type Identity,
   IssuerNotAuthorizedError,
   OwnershipChangedError,
-  type PodAuth,
   type PodAuthOptions,
 } from "@jeswr/pod-auth";
+import {
+  type AccountManager,
+  createAccountManager,
+  UnknownAccountError,
+} from "@jeswr/pod-auth/accounts";
 import { classifyLoginInput, resolveLoginTarget } from "@jeswr/pod-auth/directory";
 import {
   type AuthSessionPlugin,
@@ -31,7 +32,6 @@ import {
   SignInError,
   type SignInHint,
   type SignInOptions,
-  type SignOutResult,
   type SuiteAccount,
 } from "./types";
 
@@ -39,7 +39,8 @@ import {
 const pristineFetch = globalThis.fetch.bind(globalThis);
 export const nativeNotificationPath = "/.notifications/";
 export interface SolidBackendOptions {
-  createAuth?: (options: PodAuthOptions) => PodAuth;
+  /** Tests inject storage or a mock OP's client here; the default is pod-auth's account manager. */
+  createManager?: (options: PodAuthOptions) => AccountManager;
   resolveTarget?: typeof resolveLoginTarget;
   publicFetch?: typeof fetch;
   openPopup?: (redirectUri: string) => SolidLoginPopup;
@@ -64,13 +65,7 @@ function isLoopback(hostname: string): boolean {
     hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(hostname)
   );
 }
-/** What a login may commit over: the observed pointer, and whether it replaces that grant. */
-interface LoginPlan {
-  expectRemembered: Awaited<ReturnType<PodAuth["remembered"]>>;
-  reauthorize: boolean;
-}
-
-function accountId(webId: string): string {
+export function accountId(webId: string): string {
   return `solid:${webId}`;
 }
 /**
@@ -116,25 +111,47 @@ function signInFailure(error: unknown): SignInError {
   return new SignInError("failed");
 }
 
+/** An account this tab accepted. Replaced, never mutated, when the account signs in again. */
+interface LiveAccount {
+  account: SuiteAccount;
+  identity: Identity & { webId: string };
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+/** Whether a URL resolves inside a storage root (same origin, path under the root). */
+function inStorage(url: string, storageUrl: string): boolean {
+  try {
+    const target = new URL(url);
+    const root = new URL(storageUrl);
+    return target.origin === root.origin && target.pathname.startsWith(root.pathname);
+  } catch {
+    return false;
+  }
+}
+
+const signInAgain = () => new Error("Sign in to continue");
+
 /**
- * One active Solid account until pod-auth exposes isolated account namespaces. Its default
- * persistence and logout fence are shared by client ID/callback; a second core is not isolation.
- * No application code reads or persists credentials. The shell may still hold demo/extension accounts.
+ * Any number of Solid accounts signed in at once, over pod-auth's account manager: each account
+ * has its own pod-auth core, session scope, DPoP key and refresh lock. Every request names its
+ * account explicitly (`manager.fetchFor(webId)`); nothing here follows a "current account", so a
+ * credential of one account cannot be sent on a request made as another. Requests never start
+ * sign-in; only an explicit sign-in owns the popup. No application code reads credentials.
  */
 export class SolidBackend implements SessionBackend {
   readonly kind = "solid";
   readonly #options: SolidBackendOptions;
   readonly #publicFetch: typeof fetch;
   readonly #native: boolean;
-  readonly #listeners = new Set<() => void>();
-  #auth: PodAuth | undefined;
-  #restoring: Promise<SuiteAccount | null> | undefined;
-  #account: SuiteAccount | null = null;
-  #identity: Identity | null = null;
-  #expired = false;
-  #signedOut = false;
-  #version = 0;
-  #sessionVersion = 0;
+  readonly #listeners = new Set<(accountId?: string) => void>();
+  readonly #live = new Map<string, LiveAccount>();
+  /** Advances on each sign-out or expiry of a WebID, fencing work that started before it. */
+  readonly #epochs = new Map<string, number>();
+  #manager: AccountManager | undefined;
+  #restoring: Promise<SuiteAccount[]> | undefined;
   #attempt: AbortController | undefined;
   #authorizing = false;
   #popup: SolidLoginPopup | undefined;
@@ -149,15 +166,19 @@ export class SolidBackend implements SessionBackend {
     this.#publicFetch = (input, init) => transport(input, { ...init, credentials: "omit" });
   }
 
-  #core(): PodAuth {
-    if (this.#auth) return this.#auth;
+  #epoch(webId: string): number {
+    return this.#epochs.get(webId) ?? 0;
+  }
+
+  #accounts(): AccountManager {
+    if (this.#manager) return this.#manager;
     if (typeof location === "undefined") throw new SignInError("unavailable");
     this.#insecure =
       !this.#native && process.env.NODE_ENV !== "production" && isLoopback(location.hostname);
     this.#redirectUri = this.#native
       ? MOBILE_REDIRECT_URI
       : new URL("/auth/callback.html", location.origin).href;
-    this.#auth = (this.#options.createAuth ?? createPodAuth)({
+    const manager = (this.#options.createManager ?? createAccountManager)({
       // Native identity stays on the public deployment, independently of the local WebView origin.
       clientId: this.#native
         ? CLIENT_ID_URL
@@ -175,17 +196,15 @@ export class SolidBackend implements SessionBackend {
         getWebId: async () => {
           throw new SignInError("invalid-url");
         },
+        // Every core shares this UI. Requests are non-interactive, so only the one explicit
+        // sign-in attempt (one popup at a time) can reach it; restore and anything else fail.
         getCode: async (url, signal) => {
-          // Restore and background fetch must never open the browser. A refresh that needs
-          // authorization ends the shell session; only explicit reauthentication owns the UI.
           if (
             !this.#authorizing ||
             (!this.#native && !this.#popup) ||
             url.searchParams.get("prompt")?.split(/\s+/u).includes("none")
-          ) {
-            if (this.#account && !this.#attempt) this.#expire();
+          )
             throw new SignInError("cancelled");
-          }
           if (this.#native) {
             if (!this.#nativeDriver) {
               const plugin = await (this.#options.loadAuthSessionPlugin ?? loadAuthSessionPlugin)();
@@ -201,84 +220,53 @@ export class SolidBackend implements SessionBackend {
         },
       },
     });
-    this.#auth.on("expired", () => this.#expire());
-    this.#auth.on("logout", () => {
-      if (this.#account) this.#expire();
+    manager.on("expired", (webId) => this.#drop(webId));
+    // Logout in another tab, retirement or replacement: drop every account whose exact grant
+    // the manager no longer holds.
+    manager.on("change", () => {
+      for (const { identity } of [...this.#live.values()])
+        if (!this.#holds(identity)) this.#drop(identity.webId);
     });
-    return this.#auth;
+    this.#manager = manager;
+    return manager;
   }
 
-  #expire(): void {
-    if (this.#expired || this.#signedOut) return;
-    this.#expired = true;
-    this.#restoring = undefined;
-    ++this.#sessionVersion;
-    for (const listener of this.#listeners) {
+  /** The manager still holds this exact grant (WebID, issuer and grant ID). */
+  #holds(identity: Identity): boolean {
+    return (
+      this.#manager
+        ?.accounts()
+        .some(
+          (held) =>
+            held.webId === identity.webId &&
+            held.issuer === identity.issuer &&
+            held.grantId === identity.grantId,
+        ) ?? false
+    );
+  }
+
+  /** End the shell session of one account; other accounts are untouched. */
+  #drop(webId: string): void {
+    this.#epochs.set(webId, this.#epoch(webId) + 1);
+    const id = accountId(webId);
+    if (!this.#live.delete(id)) return;
+    for (const listener of [...this.#listeners]) {
       try {
-        listener();
+        listener(id);
       } catch {
         /* Observers cannot interrupt authentication. */
       }
     }
   }
 
-  async #retire(
-    identity: GrantOwner,
-    operation: "sign-out" | "reauthenticate" | "reject-identity",
-  ): Promise<GrantRetirementResult> {
-    const result = await this.#core().retireIfOwnedBy(identity);
-    if (!result.retired) {
-      const diagnose =
-        result.reason === "missing-grant" || result.reason === "no-grant"
-          ? console.warn
-          : console.info;
-      diagnose("Solid session retirement skipped", { operation, reason: result.reason });
-    }
-    return result;
-  }
-
-  async #rejectIdentity(identity: Identity, started: number, session: number): Promise<never> {
-    const currentAttempt = () => started === this.#version && session === this.#sessionVersion;
-    if (currentAttempt()) {
-      this.#restoring = undefined;
-      try {
-        // pod-auth compares the exact grant and cleans up under its namespace lock, including
-        // across tabs. The rejected snapshot cannot retire a newer sign-in for the same WebID.
-        const result = await this.#retire(identity, "reject-identity");
-        if (result.retired && currentAttempt()) {
-          this.#account = null;
-          this.#identity = null;
-          this.#expired = false;
-          ++this.#sessionVersion;
-        }
-      } catch {
-        // pod-auth attempts local cleanup even if revocation fails. Keep the actionable
-        // identity error; failed ownership reads must never trigger unconditional logout.
-      }
-    }
-    throw new SignInError("invalid-identity");
-  }
-
-  async #mapAccount(identity: Identity, started: number, session: number): Promise<SuiteAccount> {
-    // Never invent a pod from the issuer or WebID path, or silently choose among multiple pods.
-    const storageUrl = identity.storages[0];
-    if (!identity.webId || !storageUrl || identity.storages.length !== 1)
-      return this.#rejectIdentity(identity, started, session);
-    const account: SuiteAccount = {
-      id: accountId(identity.webId),
-      kind: "solid",
-      webId: identity.webId,
-      issuer: identity.issuer,
-      storageUrl,
-      name: identity.webId,
-    };
+  async #profile(account: SuiteAccount): Promise<void> {
     try {
-      const { dataset } = await fetchRdf(identity.webId, {
+      const { dataset } = await fetchRdf(account.webId, {
         fetch: this.#publicFetch,
         signal: AbortSignal.timeout(5_000),
         maxBytes: 1_048_576,
       });
-      const agent = new Agent(identity.webId, dataset, DataFactory);
+      const agent = new Agent(account.webId, dataset, DataFactory);
       try {
         account.name = agent.name?.trim() || account.name;
       } catch {
@@ -300,86 +288,72 @@ export class SolidBackend implements SessionBackend {
     } catch {
       /* Verified claims and storage roots remain usable when display metadata is unavailable. */
     }
-    return account;
-  }
-
-  restore(): Promise<SuiteAccount | null> {
-    if (!this.#options.createAuth && typeof window === "undefined") return Promise.resolve(null);
-    if (this.#expired || this.#signedOut) return Promise.resolve(null);
-    if (this.#restoring) return this.#restoring;
-    const restoring = (async () => {
-      const started = this.#version;
-      const session = this.#sessionVersion;
-      const identity = await this.#core().restore();
-      if (!identity || started !== this.#version || session !== this.#sessionVersion) return null;
-      const account = await this.#mapAccount(identity, started, session);
-      if (started !== this.#version || session !== this.#sessionVersion) return null;
-      this.#account = account;
-      this.#identity = identity;
-      this.#expired = false;
-      return account;
-    })();
-    this.#restoring = restoring;
-    void restoring.catch(() => {
-      if (this.#restoring === restoring) this.#restoring = undefined;
-    });
-    return restoring;
   }
 
   /**
-   * Returns a login plan when login cannot overwrite another owner: nothing is remembered, or a
-   * WebID hint names every remembered session and it cannot be restored, so the same account
-   * reauthorizes to replace its own unusable grant. The plan carries the observed pointer, which
-   * pod-auth compares again under its mutation lock before publishing. A remembered session is
-   * restored and returned without login only when a WebID hint names it exactly. A provider hint
-   * cannot identify the account, so it never lands in another account's session, even on a
-   * shared issuer; it and any other mismatch are refused with `session-elsewhere`, because this
-   * tab shows no account to sign out.
+   * Accept a verified identity as a shell account. Never invent a pod from the issuer or WebID
+   * path, or silently choose among several pods: such an identity is signed out again (only
+   * this grant) and refused. `epoch` is the WebID's epoch when the work began.
    */
-  async #adoptLiveSession(
-    core: PodAuth,
-    target: Awaited<ReturnType<typeof resolveLoginTarget>>,
-    signal: AbortSignal,
-    started: number,
-  ): Promise<SuiteAccount | LoginPlan> {
-    const current = (session?: number) => {
-      signal.throwIfAborted();
-      if (started !== this.#version || (session !== undefined && session !== this.#sessionVersion))
-        throw new SignInError("cancelled");
-    };
-    const matches = (owner: { webId: string | null }) =>
-      target.kind === "webid" && owner.webId === target.webId;
-    const remembered = await core.remembered();
-    current();
-    if (remembered.length === 0) return { expectRemembered: remembered, reauthorize: false };
-    if (!remembered.every(matches)) throw new SignInError("session-elsewhere");
-    const session = this.#sessionVersion;
-    const identity = await core.restore();
-    current();
-    if (!identity) {
-      // pod-auth keeps the pointer after refresh failures other than invalid_grant, and an
-      // expiry emitted during restore advances the session counter, so no session fence
-      // applies here. Login may proceed once the pointer is gone or still names only this
-      // WebID; a pointer that changed to another account still refuses. A surviving pointer's
-      // grant cannot renew (login would retry the same refresh), so the account reauthorizes.
-      const remaining = await core.remembered();
-      current();
-      if (!remaining.every(matches)) throw new SignInError("session-elsewhere");
-      return { expectRemembered: remaining, reauthorize: remaining.length > 0 };
+  async #accept(identity: Identity, epoch: number): Promise<SuiteAccount> {
+    const webId = identity.webId;
+    const storageUrl = identity.storages[0];
+    if (!webId || !storageUrl || identity.storages.length !== 1) {
+      if (webId && this.#holds(identity)) await this.#manager?.remove(webId).catch(() => undefined);
+      throw new SignInError("invalid-identity");
     }
-    current(session);
-    if (!matches(identity)) throw new SignInError("session-elsewhere");
-    const account = await this.#mapAccount(identity, started, session);
-    current(session);
-    this.#account = account;
-    this.#identity = identity;
-    this.#expired = false;
-    this.#signedOut = false;
-    ++this.#sessionVersion;
-    this.#restoring = Promise.resolve(account);
+    const account: SuiteAccount = {
+      id: accountId(webId),
+      kind: "solid",
+      webId,
+      issuer: identity.issuer,
+      storageUrl,
+      name: webId,
+    };
+    await this.#profile(account);
+    // A sign-out, expiry or replacement while display metadata loaded wins.
+    if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
+    this.#live.set(account.id, { account, identity: { ...identity, webId } });
     return account;
   }
 
+  /** Every remembered account whose session pod-auth can still renew, without any UI. */
+  restoreAll(): Promise<SuiteAccount[]> {
+    if (!this.#options.createManager && typeof window === "undefined") return Promise.resolve([]);
+    if (!this.#restoring) {
+      const restoring = (async () => {
+        const manager = this.#accounts();
+        const epochs = new Map(this.#epochs);
+        const identities = await manager.restoreAll();
+        const accounts = await Promise.all(
+          identities.map((identity) =>
+            this.#accept(identity, epochs.get(identity.webId ?? "") ?? 0).catch(() => null),
+          ),
+        );
+        return accounts.filter((account) => account !== null);
+      })();
+      this.#restoring = restoring;
+      void restoring.catch(() => {
+        if (this.#restoring === restoring) this.#restoring = undefined;
+      });
+    }
+    // A repeated call (StrictMode) reports only accounts that are still live.
+    return this.#restoring.then((accounts) =>
+      accounts.filter((account) => this.#live.get(account.id)?.account === account),
+    );
+  }
+
+  async restore(): Promise<SuiteAccount | null> {
+    const accounts = await this.restoreAll();
+    const active = this.#manager?.active()?.webId;
+    return accounts.find((account) => account.webId === active) ?? accounts[0] ?? null;
+  }
+
+  /**
+   * Sign in to one more account without signing any other out. A WebID that already has a live
+   * session here is returned at once, without authorization; any other sign-in authorizes in a
+   * fresh pod-auth session scope with its own DPoP key.
+   */
   async signIn(hint: SignInHint, options: SignInOptions = {}): Promise<SuiteAccount> {
     const input = "issuer" in hint ? hint.issuer : hint.webId;
     const insecure =
@@ -400,12 +374,11 @@ export class SolidBackend implements SessionBackend {
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
     this.#attempt = attempt;
-    const started = this.#version;
     try {
-      const core = this.#core();
+      const manager = this.#accounts();
       if (!this.#native)
         this.#popup = (this.#options.openPopup ?? openSolidLoginPopup)(this.#redirectUri);
-      // Cancelling this attempt must not cancel or log out the independently restoring session.
+      // Cancelling this attempt must not cancel the independently restoring sessions.
       let cancelRestore = () => {};
       const cancelled = new Promise<never>((_resolve, reject) => {
         cancelRestore = () => reject(new SignInError("cancelled"));
@@ -413,13 +386,14 @@ export class SolidBackend implements SessionBackend {
         if (attempt.signal.aborted) cancelRestore();
       });
       try {
-        await Promise.race([this.restore(), cancelled]);
+        await Promise.race([this.restoreAll(), cancelled]);
+      } catch (error) {
+        if (error instanceof SignInError) throw error;
+        /* A failed restore leaves no live account; signing in can still proceed. */
       } finally {
         attempt.signal.removeEventListener("abort", cancelRestore);
       }
       attempt.signal.throwIfAborted();
-      if (started !== this.#version) throw new SignInError("cancelled");
-      if (this.#account && !this.#expired) throw new SignInError("account-active");
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
       try {
         target = await (this.#options.resolveTarget ?? resolveLoginTarget)(input, {
@@ -434,69 +408,21 @@ export class SolidBackend implements SessionBackend {
       if ("issuer" in hint ? target.kind !== "issuer" : target.kind !== "webid")
         throw new SignInError("invalid-url");
       attempt.signal.throwIfAborted();
-      let plan: LoginPlan;
-      if (this.#expired && this.#identity) {
-        // Retain the accepted grant snapshot even after expiry. Reading current account metadata
-        // cannot distinguish a fresh authorization for that same account in another tab.
-        const identity = this.#identity;
-        const result = await this.#retire(identity, "reauthenticate");
-        attempt.signal.throwIfAborted();
-        if (started !== this.#version) throw new SignInError("cancelled");
-        if (
-          !result.retired &&
-          (result.reason === "owner-changed" || result.reason === "grant-changed")
-        )
-          throw new SignInError("account-active");
-        // A pointer for another account, whether a legacy one or a sign-in after this
-        // retirement, still blocks switching; an empty pointer or the expired account itself
-        // permits login. pod-auth compares this observation again before publishing.
-        const remembered = await core.remembered();
-        attempt.signal.throwIfAborted();
-        if (started !== this.#version) throw new SignInError("cancelled");
-        if (
-          remembered.some(
-            (account) => account.webId !== identity.webId || account.issuer !== identity.issuer,
-          )
-        )
-          throw new SignInError("account-active");
-        plan = { expectRemembered: remembered, reauthorize: false };
-        this.#account = null;
-        this.#identity = null;
-        this.#expired = false;
-        this.#restoring = undefined;
-      } else {
-        // No account is held: after a skipped sign-out, or when a cold restore expired without
-        // an accepted snapshot to retire. A login would install a new namespace owner and
-        // supersede another tab's live session, so adopt or refuse it first.
-        const adopted = await this.#adoptLiveSession(core, target, attempt.signal, started);
-        if ("id" in adopted) return adopted;
-        plan = adopted;
+      if (target.kind === "webid") {
+        // Switching to an account whose session is still valid needs no authorization.
+        const live = this.#live.get(accountId(target.webId));
+        if (live && this.#holds(live.identity)) return live.account;
       }
-      attempt.signal.throwIfAborted();
       this.#authorizing = true;
-      const identity = await core.login(
+      const identity = await manager.add(
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
-        {
-          signal: attempt.signal,
-          expectRemembered: plan.expectRemembered,
-          ...(plan.reauthorize ? { reauthorize: true } : {}),
-        },
+        { signal: attempt.signal },
       );
       // Once pod-auth has committed the grant, cancellation belongs to the completed attempt.
       // Display metadata is best effort and cannot abandon an already committed session.
       options.signal?.removeEventListener("abort", onAbort);
       this.#authorizing = false;
-      const session = this.#sessionVersion;
-      const account = await this.#mapAccount(identity, started, session);
-      if (started !== this.#version || session !== this.#sessionVersion)
-        throw new SignInError("cancelled");
-      this.#account = account;
-      this.#identity = identity;
-      this.#expired = false;
-      this.#signedOut = false;
-      ++this.#sessionVersion;
-      this.#restoring = Promise.resolve(account);
-      return account;
+      return await this.#accept(identity, this.#epoch(identity.webId ?? ""));
     } catch (error) {
       throw signInFailure(error);
     } finally {
@@ -508,84 +434,89 @@ export class SolidBackend implements SessionBackend {
     }
   }
 
-  async signOut(account: SuiteAccount): Promise<SignOutResult> {
+  /** Sign out of this account only: its scope's credentials and key; other accounts stay. */
+  async signOut(account: SuiteAccount): Promise<void> {
     if (account.kind !== "solid" || account.id !== accountId(account.webId)) return;
-    const identity = this.#identity;
-    if (
-      identity &&
-      (identity.webId !== account.webId || (account.issuer && identity.issuer !== account.issuer))
-    )
-      return;
-    try {
-      const result = await this.#retire(
-        identity ?? { webId: account.webId, issuer: account.issuer ?? "" },
-        "sign-out",
-      );
-      // Only an ownership change means another tab holds a live session. Without an owned or
-      // identified grant there is nothing to report.
-      if (
-        !result.retired &&
-        (result.reason === "owner-changed" || result.reason === "grant-changed")
-      )
-        return { notice: "Signed out here. A session in another tab may still be active." };
-    } finally {
-      // The shell row is already removed. Detach this tab even when another tab owns the
-      // credentials, and fence all pending work before it can restore the removed account.
-      ++this.#version;
-      ++this.#sessionVersion;
-      this.#attempt?.abort();
-      this.#account = null;
-      this.#identity = null;
-      this.#expired = false;
-      this.#signedOut = true;
-      this.#restoring = undefined;
+    // Fence pending work first, so nothing can bring the removed account back.
+    this.#epochs.set(account.webId, this.#epoch(account.webId) + 1);
+    this.#live.delete(account.id);
+    this.#attempt?.abort();
+    const manager =
+      this.#manager ??
+      (this.#options.createManager || typeof location !== "undefined"
+        ? this.#accounts()
+        : undefined);
+    if (!manager) return;
+    const remove = async () => {
+      try {
+        await manager.remove(account.webId);
+        return true;
+      } catch (error) {
+        if (!(error instanceof UnknownAccountError)) throw error;
+        return false;
+      }
+    };
+    // Not live here (another tab signed it in, or this tab's restore failed): restore the
+    // remembered sessions once so its credentials can be revoked and purged, then remove it.
+    // A pointer pod-auth still cannot restore keeps its record; the account manager has no
+    // way to forget it without a live session.
+    if (!(await remove())) {
+      await manager.restoreAll().catch(() => []);
+      await remove();
     }
+    // The restore above cannot bring the account back: its epoch advanced first.
+  }
+
+  /** The exact live account and grant this handle was made for, or nothing. */
+  #check(account: SuiteAccount, live: LiveAccount | undefined): live is LiveAccount {
+    return (
+      live !== undefined &&
+      account.kind === "solid" &&
+      account.id === accountId(account.webId) &&
+      this.#live.get(account.id) === live &&
+      live.account.webId === account.webId &&
+      live.account.issuer === account.issuer &&
+      live.account.storageUrl === account.storageUrl &&
+      this.#holds(live.identity)
+    );
   }
 
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch {
-    const version = this.#sessionVersion;
-    const usable = () =>
-      !this.#expired &&
-      this.#account?.id === account.id &&
-      this.#account.webId === account.webId &&
-      this.#account.issuer === account.issuer &&
-      account.kind === "solid" &&
-      version === this.#sessionVersion;
+    // Bind to the grant live now: a later sign-in of the same account gets a new handle.
+    const live = this.#live.get(account.id);
     // Snapshot the build-selected origins; callers cannot mutate a handle's grants later.
     const origins = options?.extraResourceOrigins && [...options.extraResourceOrigins];
     let scoped: typeof fetch | undefined;
     return async (input, init) => {
-      if (!usable()) throw new Error("Sign in to continue");
-      const core = this.#core();
-      const identity = await core.identity();
-      if (!usable()) throw new Error("Sign in to continue");
-      if (!identity || identity.webId !== account.webId || identity.issuer !== account.issuer) {
-        this.#expire();
-        throw new Error("Sign in to continue");
+      if (!this.#check(account, live) || !this.#manager) throw signInAgain();
+      const { webId, issuer } = live.identity;
+      let transport: typeof fetch;
+      try {
+        // Both name the account: neither follows the manager's active account.
+        if (!origins) transport = this.#manager.fetchFor(webId, { interactive: false });
+        else {
+          scoped ??= this.#manager
+            .authFor(webId)
+            .fetchFor({ webId, issuer }, { extraResourceOrigins: origins });
+          transport = scoped;
+        }
+      } catch {
+        throw signInAgain();
       }
-      if (origins)
-        scoped ??= core.fetchFor(
-          { webId: account.webId, issuer: identity.issuer },
-          { extraResourceOrigins: origins },
-        );
-      const response = await (scoped ?? core.fetch)(input, init);
-      if (!usable()) throw new Error("Sign in to continue");
+      const response = await transport(input, init);
+      if (!this.#check(account, live)) throw signInAgain();
+      // The account's own storage refused its credentials, and requests never prompt: the
+      // session needs a new sign-in. Elsewhere a 401 is just that resource's answer.
+      if (response.status === 401 && inStorage(requestUrl(input), live.account.storageUrl))
+        this.#drop(webId);
       return response;
     };
   }
 
   async grantResource(account: SuiteAccount, url: string): Promise<SessionResourceGrant> {
-    const version = this.#sessionVersion;
-    // The same account check as fetchFor: the exact account this backend signed in.
-    const usable = () =>
-      !this.#expired &&
-      account.kind === "solid" &&
-      this.#account?.id === account.id &&
-      this.#account.webId === account.webId &&
-      this.#account.issuer === account.issuer &&
-      version === this.#sessionVersion;
-    if (!usable()) throw new Error("Sign in to continue");
-    const core = this.#core();
+    const live = this.#live.get(account.id);
+    if (!this.#check(account, live) || !this.#manager) throw signInAgain();
+    const core = this.#manager.authFor(live.identity.webId);
     const revokeResource = core.revokeResource?.bind(core);
     if (!core.grantResource || !revokeResource)
       throw new Error("Opening shared resources isn't available here");
@@ -596,23 +527,15 @@ export class SolidBackend implements SessionBackend {
       // pod-auth removes by root. A later session may have a new grant for the same URL.
       if (!core.grants || core.grants().includes(grant)) revokeResource(grant);
     };
-    try {
-      const identity = usable() ? await core.identity() : null;
-      if (
-        !usable() ||
-        !identity ||
-        identity.webId !== account.webId ||
-        identity.issuer !== account.issuer
-      )
-        throw new Error("Sign in to continue");
-      return { revoke };
-    } catch (error) {
+    if (!this.#check(account, live)) {
       revoke();
-      throw error;
+      throw signInAgain();
     }
+    return { revoke };
   }
 
-  onExpired(cb: () => void): () => void {
+  /** Called with the shell account ID whose session ended. */
+  onExpired(cb: (accountId?: string) => void): () => void {
     this.#listeners.add(cb);
     return () => {
       this.#listeners.delete(cb);

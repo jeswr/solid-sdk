@@ -1,0 +1,476 @@
+// AUTHORED-BY Claude Opus 5.5
+import { createAccountManager } from "@jeswr/pod-auth/accounts";
+import { createMemoryStore, createMockOp } from "@jeswr/pod-auth/testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountId, SolidBackend } from "../src/shell/session/solid-backend";
+import { SignInError, type SuiteAccount } from "../src/shell/session/types";
+
+// Two real accounts signed in at once (SH-03), over pod-auth's real account manager and two mock
+// OPs that check PKCE, DPoP binding and replay. The transport records, for every request to a
+// pod, whose access token and whose DPoP key it carried, so each test can prove that no
+// credential of one account is ever sent on a request made as the other.
+
+type Name = "alice" | "bob";
+interface Sent {
+  url: string;
+  token: Name | "unknown" | null;
+  key: Name | "unknown" | null;
+}
+
+beforeEach(() => {
+  // The mock OPs' callback is this origin's /auth/callback.html, which the backend derives.
+  vi.stubGlobal("location", new URL("https://app.example/"));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function dpopKey(proof: string | null): string | null {
+  if (!proof) return null;
+  const header = JSON.parse(Buffer.from(proof.split(".")[0] ?? "", "base64url").toString());
+  return `${header.jwk.x}:${header.jwk.y}`;
+}
+
+function fixture({ sharedIssuer = false } = {}) {
+  const alice = createMockOp({ refreshTokens: true, revocation: true, requireInteraction: true });
+  const bobRoot = "https://pod.example/bob/";
+  const bob = createMockOp({
+    issuer: sharedIssuer ? alice.issuer : "https://bob-op.example/",
+    webId: "https://id.example/bob#me",
+    subject: "https://id.example/bob",
+    storages: [bobRoot],
+    protectedUrls: [bobRoot],
+    refreshTokens: true,
+    revocation: true,
+    requireInteraction: true,
+  });
+  // An account whose profile names two storages, which the shell must refuse.
+  const carol = createMockOp({
+    issuer: "https://carol-op.example/",
+    webId: "https://id.example/carol#me",
+    subject: "https://id.example/carol",
+    storages: ["https://pod.example/carol/", "https://pod.example/carol2/"],
+    refreshTokens: true,
+    revocation: true,
+  });
+  const ops = { alice, bob, carol };
+  const roots = { alice: alice.root, bob: bobRoot };
+  if (!alice.webId || !bob.webId) throw new Error("The mock OPs issue WebIDs");
+  const webIds = { alice: alice.webId, bob: bob.webId };
+  // With a shared issuer the test names whose login is running; otherwise the OP says.
+  let signingIn: Name = "alice";
+  const keyOwner = new Map<string, Name>();
+  const tokenOwner = new Map<string, Name>();
+  const sent: Sent[] = [];
+  const refuse = new Set<string>();
+  const route = (url: string): Name | "carol" =>
+    url.startsWith(carol.issuer) || url.startsWith("https://id.example/carol")
+      ? "carol"
+      : url.startsWith(bobRoot) || url.startsWith("https://id.example/bob")
+        ? "bob"
+        : url.startsWith(alice.root) || url.startsWith("https://id.example/alice")
+          ? "alice"
+          : sharedIssuer
+            ? signingIn
+            : url.startsWith(bob.issuer)
+              ? "bob"
+              : "alice";
+  const transport = vi.fn<typeof fetch>(async (input, init) => {
+    const request = new Request(input, init);
+    const key = dpopKey(request.headers.get("dpop"));
+    // On a shared issuer, a refresh goes to the OP that issued the grant its DPoP key is bound to.
+    const owner = key === null ? undefined : keyOwner.get(key);
+    const name =
+      sharedIssuer && owner && request.url.startsWith(alice.issuer) ? owner : route(request.url);
+    const authorization = request.headers.get("authorization");
+    if (request.url.startsWith("https://pod.example/")) {
+      const token = authorization?.startsWith("DPoP ") ? authorization.slice(5) : null;
+      sent.push({
+        url: request.url,
+        token: token === null ? null : (tokenOwner.get(token) ?? "unknown"),
+        key: key === null ? null : (keyOwner.get(key) ?? "unknown"),
+      });
+      if ([...refuse].some((root) => request.url.startsWith(root)))
+        return new Response(null, { status: 401 });
+    }
+    const op = ops[name];
+    const response = await op.fetch(request);
+    if (request.url === new URL("token", op.issuer).href && response.ok && key) {
+      if (name === "carol") return response;
+      const issuedTo = owner ?? (sharedIssuer ? signingIn : name);
+      keyOwner.set(key, issuedTo);
+      const body = (await response.clone().json()) as { access_token?: string };
+      if (body.access_token) tokenOwner.set(body.access_token, issuedTo);
+    }
+    return response;
+  });
+  vi.stubGlobal("fetch", transport);
+  const storage = { sessions: createMemoryStore(), caches: createMemoryStore() };
+  const popup = {
+    getCode: vi.fn((url: URL, signal: AbortSignal) => ops[route(url.href)].getCode(url, signal)),
+    close: vi.fn(),
+  };
+  // A fresh backend over the same storage is a reload (or another tab) of this browser profile.
+  const backend = () =>
+    new SolidBackend({
+      createManager: (options) =>
+        createAccountManager({
+          ...options,
+          clientId: alice.clientId,
+          redirectUri: alice.redirectUri,
+          storage,
+        }),
+      resolveTarget: async (input) =>
+        input.startsWith("https://id.example/")
+          ? { kind: "webid", webId: input }
+          : { kind: "issuer", issuer: input },
+      publicFetch: transport,
+      isNativeApp: () => false,
+      openPopup: () => popup,
+    });
+  const signIn = async (shell: SolidBackend, name: Name, signal?: AbortSignal) => {
+    signingIn = name;
+    return await shell.signIn({ webId: webIds[name] }, signal ? { signal } : {});
+  };
+  /** Requests sent while `work` ran. */
+  const during = async (work: () => Promise<unknown>) => {
+    const start = sent.length;
+    await work();
+    return sent.slice(start);
+  };
+  const authorizations = () =>
+    alice.stats.authorizations + (sharedIssuer ? 0 : bob.stats.authorizations);
+  return {
+    ops,
+    roots,
+    webIds,
+    sent,
+    refuse,
+    storage,
+    popup,
+    backend,
+    signIn,
+    during,
+    authorizations,
+  };
+}
+
+/**
+ * Credentials were sent, and every credential on these requests is `name`'s: its access token
+ * with its own DPoP key. A request may go out anonymously first and be answered with a 401.
+ */
+function onlyFrom(requests: Sent[], name: Name) {
+  expect(requests.some((request) => request.token !== null)).toBe(true);
+  for (const request of requests)
+    expect(request).toMatchObject(
+      request.token === null ? { token: null, key: null } : { token: name, key: name },
+    );
+}
+
+describe.each([
+  ["separate providers", false],
+  ["one shared provider", true],
+])("two Solid accounts at once (%s)", (_label, sharedIssuer) => {
+  it("adds a second account without signing the first out, and never mixes their credentials", async () => {
+    const f = fixture({ sharedIssuer });
+    const shell = f.backend();
+    const alice = await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    expect(alice).toMatchObject({ id: accountId(f.webIds.alice), storageUrl: f.roots.alice });
+    expect(bob).toMatchObject({ id: accountId(f.webIds.bob), storageUrl: f.roots.bob });
+    const asAlice = shell.fetchFor(alice);
+    const asBob = shell.fetchFor(bob);
+
+    // Interleaved requests: each handle uses only its own token and its own DPoP key.
+    const aliceSent: Sent[] = [];
+    const bobSent: Sent[] = [];
+    const responses = await Promise.all(
+      Array.from({ length: 6 }, (_, index) =>
+        index % 2 === 0
+          ? f.during(async () => {
+              const response = await asAlice(`${f.roots.alice}private-${index}`);
+              expect(response.status).toBe(200);
+            })
+          : f.during(async () => {
+              const response = await asBob(`${f.roots.bob}private-${index}`);
+              expect(response.status).toBe(200);
+            }),
+      ),
+    );
+    for (const [index, requests] of responses.entries())
+      (index % 2 === 0 ? aliceSent : bobSent).push(...requests);
+    onlyFrom(
+      f.sent.filter((request) => request.url.startsWith(f.roots.alice)),
+      "alice",
+    );
+    onlyFrom(
+      f.sent.filter((request) => request.url.startsWith(f.roots.bob)),
+      "bob",
+    );
+
+    // A request made as Bob to Alice's storage never carries Alice's credentials.
+    const crossed = await f.during(async () => {
+      expect((await asBob(`${f.roots.alice}private`)).status).toBe(401);
+    });
+    expect(crossed.length).toBeGreaterThan(0);
+    for (const request of crossed) {
+      expect(request.token).not.toBe("alice");
+      expect(request.key).not.toBe("alice");
+    }
+    const reverse = await f.during(async () => {
+      expect((await asAlice(`${f.roots.bob}private`)).status).toBe(401);
+    });
+    for (const request of reverse) {
+      expect(request.token).not.toBe("bob");
+      expect(request.key).not.toBe("bob");
+    }
+  });
+
+  it("switches back to a live account without authorizing again", async () => {
+    const f = fixture({ sharedIssuer });
+    const shell = f.backend();
+    const alice = await f.signIn(shell, "alice");
+    await f.signIn(shell, "bob");
+    const before = f.authorizations();
+    const opened = f.popup.getCode.mock.calls.length;
+    expect(await f.signIn(shell, "alice")).toBe(alice);
+    expect(f.authorizations()).toBe(before);
+    expect(f.popup.getCode.mock.calls.length).toBe(opened);
+    onlyFrom(
+      await f.during(async () => {
+        expect((await shell.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+      }),
+      "alice",
+    );
+  });
+
+  it("restores both accounts after a reload with their own credentials", async () => {
+    const f = fixture({ sharedIssuer });
+    const first = f.backend();
+    await f.signIn(first, "alice");
+    await f.signIn(first, "bob");
+    const reloaded = f.backend();
+    const restored = await reloaded.restoreAll();
+    expect(restored.map((account) => account.webId).sort()).toEqual(
+      [f.webIds.alice, f.webIds.bob].sort(),
+    );
+    const byName = (name: Name) => {
+      const account = restored.find((item) => item.webId === f.webIds[name]);
+      if (!account) throw new Error(`${name} was not restored`);
+      return account;
+    };
+    for (const name of ["alice", "bob"] as const)
+      onlyFrom(
+        await f.during(async () => {
+          expect((await reloaded.fetchFor(byName(name))(`${f.roots[name]}r`)).status).toBe(200);
+        }),
+        name,
+      );
+    // Restore never opens the login UI.
+    expect(
+      f.popup.getCode.mock.calls.every(([url]) => url.searchParams.get("prompt") !== "none"),
+    ).toBe(true);
+  });
+
+  it("signs out of one account only, revoking that account's grant", async () => {
+    const f = fixture({ sharedIssuer });
+    const shell = f.backend();
+    const alice = await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const asAlice = shell.fetchFor(alice);
+    const revocations = f.ops.alice.stats.revocations + f.ops.bob.stats.revocations;
+    await shell.signOut(alice);
+    expect(f.ops.alice.stats.revocations + f.ops.bob.stats.revocations).toBe(revocations + 1);
+    await expect(asAlice(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue");
+    await expect(shell.fetchFor(alice)(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue");
+    onlyFrom(
+      await f.during(async () => {
+        expect((await shell.fetchFor(bob)(`${f.roots.bob}x`)).status).toBe(200);
+      }),
+      "bob",
+    );
+    const reloaded = await f.backend().restoreAll();
+    expect(reloaded.map((account) => account.webId)).toEqual([f.webIds.bob]);
+  });
+
+  it("ends only the expired account and reauthenticates that account by its WebID", async () => {
+    const f = fixture({ sharedIssuer });
+    const shell = f.backend();
+    const expired = vi.fn();
+    shell.onExpired(expired);
+    const alice = await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const oldAlice = shell.fetchFor(alice);
+    // Alice's own storage refuses her credentials; requests never prompt, so her session ends.
+    f.refuse.add(f.roots.alice);
+    expect((await oldAlice(`${f.roots.alice}x`)).status).toBe(401);
+    expect(expired).toHaveBeenCalledExactlyOnceWith(alice.id);
+    await expect(oldAlice(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue");
+    onlyFrom(
+      await f.during(async () => {
+        expect((await shell.fetchFor(bob)(`${f.roots.bob}x`)).status).toBe(200);
+      }),
+      "bob",
+    );
+    f.refuse.clear();
+    const before = f.authorizations();
+    const again = await f.signIn(shell, "alice");
+    expect(f.authorizations()).toBe(before + 1);
+    expect(again).toMatchObject({ id: alice.id, webId: alice.webId });
+    // The old handle stays dead; a new one carries the new grant, still Alice's alone.
+    await expect(oldAlice(`${f.roots.alice}x`)).rejects.toThrow("Sign in to continue");
+    onlyFrom(
+      await f.during(async () => {
+        expect((await shell.fetchFor(again)(`${f.roots.alice}x`)).status).toBe(200);
+      }),
+      "alice",
+    );
+  });
+});
+
+it("ends an account whose credentials pod-auth dropped in another tab, leaving the other", async () => {
+  const f = fixture();
+  const shell = f.backend();
+  const expired = vi.fn();
+  shell.onExpired(expired);
+  const alice = await f.signIn(shell, "alice");
+  const bob = await f.signIn(shell, "bob");
+  // Another tab signs Alice out: her scope's credentials disappear from shared storage.
+  const other = f.backend();
+  await other.restoreAll();
+  await other.signOut(alice);
+  await expect(shell.fetchFor(alice)(`${f.roots.alice}x`)).rejects.toThrow();
+  await vi.waitFor(() => expect(expired).toHaveBeenCalledWith(alice.id));
+  expect(expired).not.toHaveBeenCalledWith(bob.id);
+  onlyFrom(
+    await f.during(async () => {
+      expect((await shell.fetchFor(bob)(`${f.roots.bob}x`)).status).toBe(200);
+    }),
+    "bob",
+  );
+});
+
+it("revokes an account that is remembered but not live in this tab when signing it out", async () => {
+  const f = fixture();
+  const first = f.backend();
+  const alice = await f.signIn(first, "alice");
+  await f.signIn(first, "bob");
+  const revocations = f.ops.alice.stats.revocations;
+  // A fresh tab that has not restored yet still purges Alice's grant, and only hers.
+  await f.backend().signOut(alice);
+  expect(f.ops.alice.stats.revocations).toBe(revocations + 1);
+  expect((await f.backend().restoreAll()).map((account) => account.webId)).toEqual([f.webIds.bob]);
+});
+
+it("signs an account in again whose refresh persistently fails with invalid_client", async () => {
+  const f = fixture();
+  const first = f.backend();
+  await f.signIn(first, "alice");
+  await f.signIn(first, "bob");
+  f.ops.alice.failRefresh("invalid_client");
+  const reloaded = f.backend();
+  expect((await reloaded.restoreAll()).map((account) => account.webId)).toEqual([f.webIds.bob]);
+  const before = f.authorizations();
+  const alice = await f.signIn(reloaded, "alice");
+  expect(f.authorizations()).toBe(before + 1);
+  onlyFrom(
+    await f.during(async () => {
+      expect((await reloaded.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+    }),
+    "alice",
+  );
+  f.ops.alice.failRefresh();
+  expect((await f.backend().restoreAll()).map((account) => account.webId).sort()).toEqual(
+    [f.webIds.alice, f.webIds.bob].sort(),
+  );
+});
+
+it("keeps the first account when adding a second is cancelled or refused", async () => {
+  const f = fixture();
+  const shell = f.backend();
+  const alice = await f.signIn(shell, "alice");
+  const controller = new AbortController();
+  f.popup.getCode.mockImplementationOnce(async () => {
+    controller.abort();
+    throw new SignInError("cancelled");
+  });
+  await expect(f.signIn(shell, "bob", controller.signal)).rejects.toEqual(
+    new SignInError("cancelled"),
+  );
+  onlyFrom(
+    await f.during(async () => {
+      expect((await shell.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+    }),
+    "alice",
+  );
+  expect((await f.backend().restoreAll()).map((account) => account.webId)).toEqual([
+    f.webIds.alice,
+  ]);
+});
+
+describe("fails closed", () => {
+  it("refuses unknown, altered and non-Solid accounts before any request", async () => {
+    const f = fixture();
+    const shell = f.backend();
+    const alice = await f.signIn(shell, "alice");
+    const bob = await f.signIn(shell, "bob");
+    const unknown: SuiteAccount = { ...alice, id: "solid:https://id.example/carol#me" };
+    const variants: SuiteAccount[] = [
+      unknown,
+      { ...alice, webId: bob.webId },
+      { ...alice, storageUrl: bob.storageUrl },
+      { ...alice, issuer: "https://other-op.example/" },
+      { ...alice, kind: "demo" },
+      { ...bob, id: alice.id },
+    ];
+    for (const account of variants) {
+      const sent = await f.during(async () => {
+        await expect(shell.fetchFor(account)(`${f.roots.alice}x`)).rejects.toThrow(
+          "Sign in to continue",
+        );
+      });
+      expect(sent).toEqual([]);
+      await expect(shell.grantResource(account, "https://pod.example/carol/")).rejects.toThrow(
+        "Sign in to continue",
+      );
+    }
+  });
+
+  it("never opens the login UI outside an explicit sign-in", async () => {
+    const f = fixture();
+    const shell = f.backend();
+    await f.signIn(shell, "alice");
+    const calls = f.popup.getCode.mock.calls.length;
+    // A reload restores without UI, even when the provider would ask for interaction.
+    await f.backend().restoreAll();
+    expect(f.popup.getCode.mock.calls.length).toBe(calls);
+  });
+
+  it("refuses a second sign-in while one is in progress", async () => {
+    const f = fixture();
+    const shell = f.backend();
+    const release = Promise.withResolvers<void>();
+    f.popup.getCode.mockImplementationOnce(async (url, signal) => {
+      await release.promise;
+      return await f.ops.alice.getCode(url, signal);
+    });
+    const first = f.signIn(shell, "alice");
+    await vi.waitFor(() => expect(f.popup.getCode).toHaveBeenCalled());
+    await expect(f.signIn(shell, "bob")).rejects.toEqual(new SignInError("in-progress"));
+    release.resolve();
+    await expect(first).resolves.toMatchObject({ webId: f.webIds.alice });
+  });
+
+  it("refuses and removes an identity without exactly one storage, keeping the other account", async () => {
+    const f = fixture();
+    const shell = f.backend();
+    const alice = await f.signIn(shell, "alice");
+    await expect(shell.signIn({ webId: "https://id.example/carol#me" })).rejects.toEqual(
+      new SignInError("invalid-identity"),
+    );
+    expect((await f.backend().restoreAll()).map((account) => account.webId)).toEqual([
+      f.webIds.alice,
+    ]);
+    expect((await shell.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+  });
+});

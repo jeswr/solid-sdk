@@ -31,6 +31,8 @@ export interface SessionResourceGrant {
 export interface SessionBackend {
   kind: SuiteAccount["kind"];
   restore(): Promise<SuiteAccount | null>;
+  /** Every account this backend can restore at once; backends without it restore one. */
+  restoreAll?(): Promise<SuiteAccount[]>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
@@ -39,7 +41,11 @@ export interface SessionBackend {
    * session only. Call only from the click on a consent screen that names the address.
    */
   grantResource?(account: SuiteAccount, url: string): Promise<SessionResourceGrant>;
-  onExpired(cb: () => void): () => void;
+  /**
+   * `cb(accountId)` ends that account's session only. A call without an ID ends every session
+   * this backend holds (backends that hold one account).
+   */
+  onExpired(cb: (accountId?: string) => void): () => void;
 }
 /** English text for logs and errors; the sign-in page translates by code (`signin.errors`). */
 const signInMessages = en.signin.errors;
