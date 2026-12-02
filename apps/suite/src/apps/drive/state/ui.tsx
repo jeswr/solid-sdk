@@ -66,6 +66,7 @@ import { loadSharing } from "../lib/sharing/adapter";
 import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
 import { useDrive } from "./drive-context";
+import { claimNativeSave, releaseNativeSave } from "./native-save";
 import { useDriveOutbox } from "./outbox";
 import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
 import { moveWithValidator } from "./undo";
@@ -509,9 +510,6 @@ async function refreshAfter<T>(
   }
 }
 
-/** Shared by every useDriveActions caller: the native share-out cache serves one save at a time. */
-let nativeSaveInFlight = false;
-
 export function useDriveActions() {
   const { openDialog, setDetailsItems, mayLeavePreview } = useDriveUi();
   const retargetDetails = useCallback(
@@ -575,8 +573,7 @@ export function useDriveActions() {
         if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {
           // No blob: download in the shells: stage the file and open the share sheet instead.
           // One save at a time: a second staging could evict the file the open sheet points at.
-          if (nativeSaveInFlight) return;
-          nativeSaveInFlight = true;
+          if (!claimNativeSave()) return;
           const progress = toast.loading(`Preparing ${item.name}…`);
           try {
             const bounded = await client.readLimited(item.url, NATIVE_SAVE_LIMIT);
@@ -587,7 +584,7 @@ export function useDriveActions() {
             await saveNatively(bounded, item.name, item.contentType);
           } finally {
             toast.dismiss(progress);
-            nativeSaveInFlight = false;
+            releaseNativeSave();
           }
           return;
         }

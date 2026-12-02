@@ -79,6 +79,17 @@ function dayStart(day: string, offset = 0): number {
   return new Date(year, month - 1, date + offset).getTime();
 }
 
+/**
+ * The readable bounds of a custom range, earlier day first: a reversed range (typed, or left
+ * in the URL) means the same days, rather than silently matching nothing.
+ */
+export function orderedRange(range: ModifiedRange): { from?: string; to?: string } {
+  const from = parseDay(range.from);
+  const to = parseDay(range.to);
+  if (from && to && from > to) return { from: to, to: from };
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
 /** Chip text for a custom range, e.g. "1 Nov 2026 – 5 Nov 2026", "From 1 Nov 2026". */
 export function modifiedRangeLabel(range: ModifiedRange, locale = "en-GB"): string {
   const format = (day: string) =>
@@ -113,8 +124,7 @@ export function inModifiedRange(
     case "year":
       return modified.getFullYear() === now.getFullYear();
     case "custom": {
-      const from = parseDay(custom.from);
-      const to = parseDay(custom.to);
+      const { from, to } = orderedRange(custom);
       return (!from || time >= dayStart(from)) && (!to || time < dayStart(to, 1));
     }
   }

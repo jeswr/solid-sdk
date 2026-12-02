@@ -185,7 +185,8 @@ export function useItemMenu(
         onSelect: () => ui.openDialog({ kind: "rename", item: first }),
       });
   }
-  if (!single)
+  // A workbook is a container of Sheets' internal files: as for one, never zipped.
+  if (!single && !hasWorkbook)
     entries.push({
       id: "download",
       label: "Download",

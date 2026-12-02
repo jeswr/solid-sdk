@@ -67,6 +67,7 @@ import {
   TYPE_FILTERS,
   type TypeFilter,
 } from "../lib/list";
+import { gridRowStep } from "../lib/view/grid-nav";
 import {
   formatModified,
   formatSize,
@@ -74,11 +75,12 @@ import {
   type ModifiedFilter,
   type ModifiedRange,
   modifiedRangeLabel,
+  orderedRange,
   parseDay,
   TYPE_FILTER_LABELS,
   viewItems,
 } from "../lib/view/view";
-import { copiedDriveItems, copyDriveItems } from "../state/clipboard";
+import { copyDriveItems, pastableDriveItems } from "../state/clipboard";
 import {
   captureDragItems,
   clearDragItems,
@@ -168,8 +170,11 @@ function useFilters() {
     ? (modifiedParam as ModifiedFilter)
     : undefined;
   // The Custom chip's bounds are URL state too (`?modified=custom&from=…&to=…`).
-  const from = modified === "custom" ? parseDay(params.get("from")) : undefined;
-  const to = modified === "custom" ? parseDay(params.get("to")) : undefined;
+  // A reversed range reads earlier day first, so the chip, the fields and the filter agree.
+  const { from, to } =
+    modified === "custom"
+      ? orderedRange({ from: params.get("from") ?? undefined, to: params.get("to") ?? undefined })
+      : {};
   const range = useMemo<ModifiedRange>(() => ({ from, to }), [from, to]);
   const set = useCallback(
     (next: {
@@ -435,20 +440,30 @@ export function FileBrowser(props: FileBrowserProps) {
       focusRow(next.url);
     };
     // Use the rendered track count: breakpoints change the grid template.
-    const grid = container.current?.querySelector<HTMLElement>(".drv-grid");
-    const tracks = grid
-      ? getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length
-      : 0;
-    const columnsPerRow =
-      view === "grid"
-        ? Math.max(1, tracks || Math.round((container.current?.clientWidth ?? 800) / 200))
-        : 1;
+    const columnsOf = (grid: HTMLElement | null | undefined) =>
+      Math.max(
+        1,
+        (grid ? getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length : 0) ||
+          Math.round((container.current?.clientWidth ?? 800) / 200),
+      );
+    // Grouped grids: each section is its own grid, so a row step stays in the card's column.
+    const rowStep = (direction: 1 | -1) => {
+      if (view !== "grid") return step(direction);
+      const grids = [...(container.current?.querySelectorAll<HTMLElement>(".drv-grid") ?? [])];
+      if (!groupBy) return step(direction * columnsOf(grids[0]));
+      if (index < 0) return step(direction);
+      const layout = sections.map((section, n) => ({
+        size: section.items.length,
+        columns: columnsOf(grids[n]),
+      }));
+      return step(gridRowStep(layout, Math.max(0, index), direction) - index);
+    };
     const targets = focused ? targetsFor(focused) : selected;
     switch (true) {
       case event.key === "ArrowDown":
-        return step(view === "grid" ? columnsPerRow : 1);
+        return rowStep(1);
       case event.key === "ArrowUp" && !event.altKey:
-        return step(view === "grid" ? -columnsPerRow : -1);
+        return rowStep(-1);
       case event.key === "ArrowRight" && view === "grid":
         return step(1);
       case event.key === "ArrowLeft" && view === "grid":
@@ -556,7 +571,7 @@ export function FileBrowser(props: FileBrowserProps) {
         uploads.enqueue(writableFolder, files);
         return;
       }
-      const copied = copiedDriveItems(client);
+      const copied = pastableDriveItems(client, event.clipboardData);
       if (copied.length === 0) return;
       event.preventDefault();
       void actions.pasteCopies(copied, writableFolder);

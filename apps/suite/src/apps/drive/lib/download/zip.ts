@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Bulk download (04-drive §4.12): walk the chosen items into a list of archive paths, then
  * read one file at a time into a streamed ZIP. Files are stored, not compressed, so a large
@@ -6,7 +7,8 @@
  */
 
 import { Zip, ZipPassThrough } from "fflate";
-import type { DriveClient, DriveItem } from "../client/client";
+import { type DriveClient, type DriveItem, ReadLimitError } from "../client/client";
+import { isWorkbookLike } from "../client/workbook";
 import { isHidden } from "../operations/operations";
 import { normalizeUploadName, suffixedName } from "../upload";
 
@@ -20,12 +22,16 @@ export const ZIP_MAX_DEPTH = 32;
 const SLICE = 4 * 1024 * 1024;
 
 export class ZipLimitError extends Error {
-  constructor(readonly limit: "files" | "bytes" | "depth") {
+  constructor(
+    readonly limit: "files" | "bytes" | "depth",
+    /** The byte cap as people read it, when it is not the default 500 MB. */
+    bytesLabel = "500 MB",
+  ) {
     super(
       limit === "files"
         ? `A download can hold up to ${ZIP_MAX_FILES.toLocaleString("en")} files. Choose fewer items.`
         : limit === "bytes"
-          ? "A download can hold up to 500 MB. Choose fewer items."
+          ? `A download can hold up to ${bytesLabel}. Choose fewer items.`
           : "These folders are nested too deeply to download together.",
     );
     this.name = "ZipLimitError";
@@ -46,7 +52,17 @@ export interface ZipLimits {
   readonly maxFiles?: number;
   readonly maxBytes?: number;
   readonly maxDepth?: number;
+  /** How `maxBytes` reads in the over-the-cap message, e.g. "100 MB". */
+  readonly bytesLabel?: string;
+  /**
+   * Read only inside the signed-in storage and refuse redirects (native saves hand the bytes
+   * to the OS, as single-file native saves do).
+   */
+  readonly ownStorage?: boolean;
 }
+
+type ZipItem = Pick<DriveItem, "url" | "name" | "kind" | "size" | "modified"> &
+  Partial<Pick<DriveItem, "workbook" | "workbookUnknown">>;
 
 /**
  * One safe archive segment that no sibling already uses. Names differing only by case
@@ -68,35 +84,37 @@ export function uniqueZipName(name: string, kind: "file" | "folder", taken: Set<
   return candidate;
 }
 
-/** Every file under the chosen items, folders walked recursively, hidden names left out. */
+/**
+ * Every file under the chosen items, folders walked recursively, hidden names left out.
+ * Sheets workbooks are containers of internal files, not folders people chose: they are
+ * left out too. An unknown size counts as 0 here; `buildZip` bounds each read instead.
+ */
 export async function planZip(
   client: Pick<DriveClient, "list">,
-  items: readonly Pick<DriveItem, "url" | "name" | "kind" | "size" | "modified">[],
+  items: readonly ZipItem[],
   {
     signal,
     maxFiles = ZIP_MAX_FILES,
     maxBytes = ZIP_MAX_BYTES,
     maxDepth = ZIP_MAX_DEPTH,
+    bytesLabel,
   }: ZipLimits = {},
 ): Promise<ZipEntry[]> {
   const entries: ZipEntry[] = [];
   let files = 0;
   let bytes = 0;
-  const walk = async (
-    level: readonly Pick<DriveItem, "url" | "name" | "kind" | "size" | "modified">[],
-    prefix: string,
-    depth: number,
-  ) => {
+  const walk = async (level: readonly ZipItem[], prefix: string, depth: number) => {
     const taken = new Set<string>();
     for (const item of level) {
       signal?.throwIfAborted();
+      if (isWorkbookLike(item)) continue;
       const kind = item.kind;
       const path = `${prefix}${uniqueZipName(item.name, kind, taken)}`;
       if (kind === "file") {
         files += 1;
         bytes += item.size ?? 0;
         if (files > maxFiles) throw new ZipLimitError("files");
-        if (bytes > maxBytes) throw new ZipLimitError("bytes");
+        if (bytes > maxBytes) throw new ZipLimitError("bytes", bytesLabel);
         entries.push({ url: item.url, path, size: item.size, modified: item.modified });
         continue;
       }
@@ -127,6 +145,8 @@ export interface ZipResult {
 /**
  * Stream the planned files into one archive, one read at a time. A file that cannot be read
  * is left out and reported; an abort or an archive over `maxBytes` stops the whole build.
+ * Each read is bounded by the bytes still allowed, so a file with no listed size (or a wrong
+ * one) never fills memory, and an abort cancels the read in progress.
  */
 export async function buildZip(
   client: Pick<DriveClient, "read">,
@@ -134,8 +154,12 @@ export async function buildZip(
   {
     signal,
     maxBytes = ZIP_MAX_BYTES,
+    bytesLabel,
+    ownStorage,
     onProgress,
-  }: Pick<ZipLimits, "signal" | "maxBytes"> & { onProgress?: (progress: ZipProgress) => void } = {},
+  }: Pick<ZipLimits, "signal" | "maxBytes" | "bytesLabel" | "ownStorage"> & {
+    onProgress?: (progress: ZipProgress) => void;
+  } = {},
 ): Promise<ZipResult> {
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let failure: unknown;
@@ -158,14 +182,19 @@ export async function buildZip(
       }
       let blob: Blob | undefined;
       try {
-        blob = await client.read(entry.url);
-      } catch {
+        blob = await client.read(entry.url, {
+          limit: maxBytes - bytes,
+          ...(signal ? { signal } : {}),
+          ...(ownStorage ? { ownStorage } : {}),
+        });
+      } catch (error) {
+        if (error instanceof ReadLimitError) throw new ZipLimitError("bytes", bytesLabel);
         failed.push(entry.path);
       }
       signal?.throwIfAborted();
       if (blob) {
         bytes += blob.size;
-        if (bytes > maxBytes) throw new ZipLimitError("bytes");
+        if (bytes > maxBytes) throw new ZipLimitError("bytes", bytesLabel);
         const file = new ZipPassThrough(entry.path);
         const year = entry.modified?.getFullYear();
         // The ZIP date field only spans 1980 to 2099.

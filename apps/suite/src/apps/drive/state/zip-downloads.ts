@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 /**
@@ -7,9 +8,11 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { saveBlob } from "@/lib/native/save-file";
+import { NATIVE_SAVE_LIMIT, saveBlob } from "@/lib/native/save-file";
 import type { DriveClient, DriveItem } from "../lib/client/client";
-import { buildZip, planZip, ZipLimitError, zipFileName } from "../lib/download/zip";
+import { isOwnStorage } from "../lib/client/ownership";
+import { buildZip, planZip, ZipLimitError, type ZipLimits, zipFileName } from "../lib/download/zip";
+import { claimNativeSave, releaseNativeSave } from "./native-save";
 
 export type ZipStatus = "preparing" | "zipping" | "done" | "failed" | "cancelled";
 
@@ -54,6 +57,28 @@ function patch(id: string, change: Partial<ZipJob>) {
 
 const active = (job: ZipJob) => job.status === "preparing" || job.status === "zipping";
 
+/** A finished job stays in the dock this long unless it is closed first. */
+export const FINISHED_JOB_TTL = 10 * 60_000;
+
+/** A ZIP the app will not build; its message is shown as it is. */
+class ZipRefusedError extends Error {}
+const FOREIGN = "Only items in your own storage can be saved from the app.";
+
+/** Jobs another (signed-out) client finished: never shown again, so never kept. */
+function dropOtherClients(client: DriveClient) {
+  for (const [id, entry] of running)
+    if (entry.client !== client && !active(entry.job)) running.delete(id);
+}
+
+function expireLater(id: string) {
+  setTimeout(() => {
+    const entry = running.get(id);
+    if (!entry || active(entry.job)) return;
+    running.delete(id);
+    publish(entry.client);
+  }, FINISHED_JOB_TTL);
+}
+
 /** Start one archive for the chosen items; resolves when it is saved, failed or cancelled. */
 export async function startZipDownload(
   client: DriveClient,
@@ -62,31 +87,61 @@ export async function startZipDownload(
   const id = crypto.randomUUID();
   const controller = new AbortController();
   const { signal } = controller;
+  dropOtherClients(client);
   running.set(id, {
     client,
     controller,
     job: { id, name: zipFileName(items), status: "preparing", done: 0, total: 0 },
   });
   publish(client);
+  // Native saves hand the archive to the OS through suite-native's staging: as for one file,
+  // the bytes stay inside the signed-in storage, fit the staging cap, and one save runs at once.
+  const native = process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
+  const limits: ZipLimits = native
+    ? { maxBytes: NATIVE_SAVE_LIMIT, bytesLabel: "100 MB", ownStorage: true }
+    : {};
+  const own = (url: string) => isOwnStorage(url, client.storageUrl);
+  let claimed = false;
   try {
-    const entries = await planZip(client, items, { signal });
+    if (native) {
+      if (!items.every((item) => own(item.url))) throw new ZipRefusedError(FOREIGN);
+      claimed = claimNativeSave();
+      if (!claimed)
+        throw new ZipRefusedError("Another download is being saved. Try again when it finishes.");
+    }
+    const entries = await planZip(client, items, { signal, ...limits });
+    if (native && entries.some((entry) => entry.url !== undefined && !own(entry.url)))
+      throw new ZipRefusedError(FOREIGN);
     const total = entries.filter((entry) => entry.url !== undefined).length;
     patch(id, { status: "zipping", total });
     const { blob, failed } = await buildZip(client, entries, {
       signal,
+      ...limits,
       onProgress: ({ done }) => patch(id, { done }),
     });
     signal.throwIfAborted();
-    await saveBlob(blob, zipFileName(items), "application/zip");
-    patch(id, { status: "done", ...(failed.length ? { skipped: failed.length } : {}) });
+    // A dismissed share sheet saved nothing.
+    const saved = await saveBlob(blob, zipFileName(items), "application/zip");
+    patch(
+      id,
+      saved
+        ? { status: "done", ...(failed.length ? { skipped: failed.length } : {}) }
+        : { status: "cancelled" },
+    );
   } catch (error) {
     if (signal.aborted) patch(id, { status: "cancelled" });
     else
       patch(id, {
         status: "failed",
-        error: error instanceof ZipLimitError ? error.message : "Download failed",
+        error:
+          error instanceof ZipLimitError || error instanceof ZipRefusedError
+            ? error.message
+            : "Download failed",
       });
+  } finally {
+    if (claimed) releaseNativeSave();
   }
+  expireLater(id);
   return (running.get(id) as Running).job;
 }
 

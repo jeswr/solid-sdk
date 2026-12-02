@@ -26,6 +26,7 @@ import {
   nameOf,
   parentOf,
 } from "../lib/client/client";
+import { isOwnStorage } from "../lib/client/ownership";
 import { listTrash, recentFiles, searchByName, trashFolderOf } from "../lib/operations/operations";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { formatSize } from "../lib/view/view";
@@ -52,9 +53,12 @@ function useRefParam(pattern: string): string | undefined {
 }
 
 export function FolderView({ url }: { url?: string }) {
-  const { driveRoot, uploads } = useDrive();
+  const { driveRoot, uploads, session } = useDrive();
   const ui = useDriveUi();
   const folder = url ?? driveRoot;
+  // Who else can open another person's items is theirs to know: a "—" there would read as
+  // "private" for the very items that were shared with you, so that listing has no column.
+  const ownFolder = !folder || isOwnStorage(folder, session.storageUrl);
   const listing = useFolder(folder);
   const isRoot = folder === driveRoot;
   const recordOpen = useRecordSharedOpen();
@@ -79,7 +83,9 @@ export function FolderView({ url }: { url?: string }) {
         onRetry={listing.reload}
         refreshing={listing.status === "ready" && listing.refreshing}
         {...(folder ? { folder } : {})}
-        columns={["owner", "modified", "size", "shared"]}
+        columns={
+          ownFolder ? ["owner", "modified", "size", "shared"] : ["owner", "modified", "size"]
+        }
         empty={
           isRoot
             ? {

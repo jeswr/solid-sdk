@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The listing's "Shared" column (04-drive §2.2, §5.5): the cell text for one item's
  * sharing, and a loader that caches each answer briefly and reads only a few items at
@@ -20,6 +21,24 @@ export function sharedColumnLabel(
   return "—";
 }
 
+/** A folder whose contents have other access than the folder itself: no single answer. */
+export const SHARED_VARIES = "Varies";
+
+/**
+ * The cell text for a loaded sharing snapshot. A folder whose member (default) rules differ
+ * from its own rules is never summarised by its own rules: "—" would claim its contents are
+ * private while they may be shared.
+ */
+export function sharedSnapshotLabel(
+  snapshot: {
+    readonly state: Pick<SharingState, "link" | "groups" | "people">;
+    readonly contentsDiffer: boolean;
+  },
+  webId: string,
+): string {
+  return snapshot.contentsDiffer ? SHARED_VARIES : sharedColumnLabel(snapshot.state, webId);
+}
+
 /** No link, group or other person: only the owner can open the item. */
 export function isPrivate(
   state: Pick<SharingState, "link" | "groups" | "people">,
@@ -28,11 +47,13 @@ export function isPrivate(
   return sharedColumnLabel(state, webId) === "—";
 }
 
-export interface CachedLoaderOptions {
+export interface CachedLoaderOptions<T = unknown> {
   /** How long an answer is reused, in milliseconds. */
   readonly ttl?: number;
   /** Reads in flight at once; the rest wait their turn. */
   readonly concurrency?: number;
+  /** A shorter lifetime for some answers, such as a failure worth asking again soon. */
+  readonly ttlFor?: (value: T) => number;
   /** Entries kept before the oldest are dropped. */
   readonly maxEntries?: number;
   readonly now?: () => number;
@@ -52,16 +73,22 @@ export interface CachedLoader<T> {
  */
 export function createCachedLoader<T>(
   read: (key: string) => Promise<T>,
-  { ttl = 60_000, concurrency = 4, maxEntries = 1_000, now = Date.now }: CachedLoaderOptions = {},
+  {
+    ttl = 60_000,
+    ttlFor = () => ttl,
+    concurrency = 4,
+    maxEntries = 1_000,
+    now = Date.now,
+  }: CachedLoaderOptions<T> = {},
 ): CachedLoader<T> {
-  const cache = new Map<string, { value: T; at: number; tag: number }>();
+  const cache = new Map<string, { value: T; at: number; tag: number; ttl: number }>();
   const inflight = new Map<string, { promise: Promise<T>; tag: number }>();
   const waiting: (() => void)[] = [];
   let active = 0;
 
   const peek = (key: string, tag = 0) => {
     const entry = cache.get(key);
-    return entry && entry.tag === tag && now() - entry.at < ttl
+    return entry && entry.tag === tag && now() - entry.at < entry.ttl
       ? { value: entry.value }
       : undefined;
   };
@@ -86,7 +113,7 @@ export function createCachedLoader<T>(
               // A newer read for the same key owns the cache entry.
               if (inflight.get(key)?.promise !== promise) return value;
               cache.delete(key);
-              cache.set(key, { value, at: now(), tag });
+              cache.set(key, { value, at: now(), tag, ttl: ttlFor(value) });
               // Map order is insertion order, so the first key is the oldest answer.
               while (cache.size > maxEntries) cache.delete(cache.keys().next().value as string);
               return value;

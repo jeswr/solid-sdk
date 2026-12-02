@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 /**
@@ -11,7 +12,7 @@ import { loadSharing, type SharingSession } from "../lib/sharing/adapter";
 import {
   type CachedLoader,
   createCachedLoader,
-  sharedColumnLabel,
+  sharedSnapshotLabel,
 } from "../lib/view/sharing-summary";
 import { useDrive } from "./drive-context";
 import { useResourceVersion } from "./resource";
@@ -19,6 +20,8 @@ import { useResourceVersion } from "./resource";
 /** Shown when the item's access could not be read; never implies the item is private. */
 export const SHARED_UNKNOWN = "Unknown";
 export const SHARED_TTL = 60_000;
+/** A failed read is asked again soon: one network blip should not stick for a minute. */
+export const SHARED_FAILURE_TTL = 5_000;
 export const SHARED_CONCURRENCY = 4;
 
 // One cache per authenticated transport: signing in again never reuses another session's answers.
@@ -31,11 +34,15 @@ function loaderFor(http: SharingSession["fetch"]): CachedLoader<string> {
       (key) => {
         const [storageUrl, webId, url] = JSON.parse(key) as [string, string, string];
         return loadSharing({ fetch: http, storageUrl, webId }, url).then(
-          (snapshot) => sharedColumnLabel(snapshot.state, webId),
+          (snapshot) => sharedSnapshotLabel(snapshot, webId),
           () => SHARED_UNKNOWN,
         );
       },
-      { ttl: SHARED_TTL, concurrency: SHARED_CONCURRENCY },
+      {
+        ttl: SHARED_TTL,
+        ttlFor: (label) => (label === SHARED_UNKNOWN ? SHARED_FAILURE_TTL : SHARED_TTL),
+        concurrency: SHARED_CONCURRENCY,
+      },
     );
     loaders.set(http, loader);
   }
