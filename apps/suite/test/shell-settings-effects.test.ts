@@ -3,7 +3,11 @@ import type { Entry, Page, PageCursor } from "@jeswr/storage-client";
 import { defaultRailPins } from "@jeswr/suite-ui";
 import { describe, expect, it, vi } from "vitest";
 import { createLinks, withCreateActions } from "../src/shell/lib/registry";
-import { recentSearchesKeyFor, technicalAddress } from "../src/shell/lib/search-results";
+import {
+  clearRecentSearches,
+  recentSearchesKeyFor,
+  technicalAddress,
+} from "../src/shell/lib/search-results";
 import {
   defaultPreferences,
   LEGACY_RAIL_KEY,
@@ -255,5 +259,36 @@ describe("recent searches per account", () => {
   it("keys recent searches by account, keeping the bare key only without one", () => {
     expect(recentSearchesKeyFor("acct-1")).toBe("suite.recentSearches.v1.acct-1");
     expect(recentSearchesKeyFor(undefined)).toBe("suite.recentSearches.v1");
+  });
+});
+
+describe("recent searches sign-out cleanup", () => {
+  const storageWith = (keys: string[]) => {
+    const entries = new Set(keys);
+    return {
+      entries,
+      get length() {
+        return entries.size;
+      },
+      key: (index: number) => [...entries][index] ?? null,
+      removeItem: (key: string) => {
+        entries.delete(key);
+      },
+    };
+  };
+  it("removes one account's list on sign-out and every list on sign-out of all", () => {
+    const keys = [
+      "suite.recentSearches.v1",
+      "suite.recentSearches.v1.a",
+      "suite.recentSearches.v1.b",
+      "suite.recentSearches.v10",
+      "suite.recent.v1.a",
+    ];
+    const one = storageWith(keys);
+    clearRecentSearches(one, "a");
+    expect([...one.entries]).toEqual(keys.filter((key) => key !== "suite.recentSearches.v1.a"));
+    const all = storageWith(keys);
+    clearRecentSearches(all);
+    expect([...all.entries]).toEqual(["suite.recentSearches.v10", "suite.recent.v1.a"]);
   });
 });

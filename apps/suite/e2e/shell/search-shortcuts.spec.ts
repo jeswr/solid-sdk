@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -104,8 +105,14 @@ test("recent searches and hint dismissal persist and can be cleared", async ({ p
   await expect(page.getByText("Searching your saved copies", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Dismiss search hint" })).toHaveCount(0);
   await input.fill("");
+  // Recent searches belong to the signed-in (demo) account, never to the device.
+  const recentKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith("suite.recentSearches.v1")),
+    );
+  expect(await recentKeys()).toEqual(["suite.recentSearches.v1.demo"]);
   await page.getByRole("button", { name: "Clear recent searches" }).click();
-  expect(await page.evaluate(() => localStorage.getItem("suite.recentSearches.v1"))).toBeNull();
+  expect(await recentKeys()).toEqual([]);
   await expect(page.getByRole("listbox")).toHaveCount(0);
 });
 

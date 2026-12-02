@@ -1,15 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import { Button } from "@jeswr/suite-ui";
 import { useRouter } from "next/navigation";
 import { useSuiteEnvironment } from "../environment";
-import { safeNext } from "../lib/next";
+import { useAccounts } from "../session/accounts-context";
+import { landingFor } from "../settings/start-page";
 import { useDemoStart } from "./use-demo-start";
 export function DemoButton({ next }: { next?: string | null }) {
   const t = useT();
   const { busy, error, start } = useDemoStart();
   const router = useRouter();
+  const { getActiveAccount } = useAccounts();
   const env = useSuiteEnvironment();
   if (!env.NEXT_PUBLIC_SUITE_DEMO) return null;
   return (
@@ -18,7 +21,7 @@ export function DemoButton({ next }: { next?: string | null }) {
         variant="secondary"
         disabled={busy}
         onClick={async () => {
-          if (await start()) router.replace(safeNext(next));
+          if (await start()) router.replace(landingFor(getActiveAccount?.()?.id, next));
         }}
       >
         {t("signin.demo")}

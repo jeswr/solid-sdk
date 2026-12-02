@@ -44,6 +44,24 @@ export function groupSearchResults(results: readonly SearchResult[], cap = 5) {
     }))
     .filter((group) => group.results.length > 0);
 }
+/**
+ * Forget recent searches on sign-out: one account's list, or every account's (and the retired
+ * device-wide list) on "Sign out of all accounts".
+ */
+export function clearRecentSearches(
+  storage: Pick<Storage, "length" | "key" | "removeItem">,
+  accountId?: string,
+): void {
+  if (accountId !== undefined) {
+    storage.removeItem(recentSearchesKeyFor(accountId));
+    return;
+  }
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key === recentSearchesKey || key?.startsWith(`${recentSearchesKey}.`))
+      storage.removeItem(key);
+  }
+}
 export function updateRecentSearches(recent: readonly string[], query: string): string[] {
   const trimmed = query.trim();
   const all = trimmed ? [trimmed, ...recent] : recent;

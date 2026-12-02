@@ -22,10 +22,12 @@ import {
   stepCounter,
   storageHost,
 } from "../lib/onboarding";
+import { appForPath } from "../lib/registry";
 import { useAccounts } from "../session/accounts-provider";
 import { SessionGuard } from "../session/session-guard";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences, usePreferences } from "../settings/preferences";
+import { useStartPage } from "../settings/start-page";
 import styles from "./onboarding.module.css";
 import {
   loadProfileEditor,
@@ -70,6 +72,7 @@ function Onboarding() {
   const { preferences, ready } = useAllPreferences();
   const onboarding = usePreferences("onboarding");
   const router = useRouter();
+  const startPage = useStartPage();
   const [index, setIndex] = useState<OnboardingStepIndex>(0);
   const leaving = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -77,8 +80,8 @@ function Onboarding() {
   const finished = onboardingFinished(preferences.onboarding);
   const profile = useProfileEditor(active ?? SIGNED_OUT);
   useEffect(() => {
-    if (ready && finished && !leaving.current) router.replace(START_PAGE);
-  }, [ready, finished, router]);
+    if (ready && finished && !leaving.current) router.replace(startPage);
+  }, [ready, finished, router, startPage]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus follows the step change.
   useEffect(() => {
     if (moved.current) heading.current?.focus();
@@ -111,7 +114,7 @@ function Onboarding() {
           variant="ghost"
           onClick={() => {
             finish("skipped");
-            router.replace(START_PAGE);
+            router.replace(startPage);
           }}
         >
           Skip<span className="suite-sr-only"> setup</span>
@@ -317,10 +320,22 @@ const CHOICES = [
 const EXTENSION = companionApps.find((app) => app.id === "extension");
 
 function DataStep({ onChoose }: { onChoose: () => void }) {
+  // "Start fresh" opens the account's chosen start page (Settings › Appearance).
+  const startPage = useStartPage();
+  const startName = appForPath(startPage)?.name ?? START_PAGE_NAME;
+  const choices = CHOICES.map((choice) =>
+    choice.href === START_PAGE
+      ? {
+          ...choice,
+          href: startPage,
+          body: `Skip importing for now and go to ${startName}.`,
+        }
+      : choice,
+  );
   return (
     <>
       <ul className={styles.choices}>
-        {CHOICES.map(({ href, title, body, Icon }) => (
+        {choices.map(({ href, title, body, Icon }) => (
           <li key={title}>
             <Link href={href} className={styles.choice} onClick={onChoose}>
               <Icon aria-hidden="true" size={24} />
