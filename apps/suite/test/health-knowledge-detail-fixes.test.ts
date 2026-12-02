@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 // Set up the DOM before Radix chooses its browser layout effects.
 import "./drive-ui-dom";
 
@@ -135,4 +136,42 @@ it("K5: the sheet does not print epoch milliseconds or internal fields", async (
 it("K2: the sheet states that a later update could not be read", async () => {
   await open(condition(1, { affectedBySkipped: true }));
   expect(dialog().textContent).toContain("A later update to this could not be read");
+});
+
+it("K-E: a note whose property repeats a fixed label renders both rows without a key clash", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await open(
+    condition(9, { kind: "note", property: "kind", value: "Fictional note value" } as never),
+  );
+  const labels = [...dialog().querySelectorAll("dt")].map((dt) => dt.textContent);
+  expect(labels.filter((label) => label === "Kind")).toHaveLength(2);
+  expect(dialog().textContent).toContain("Fictional note value");
+  expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+  errors.mockRestore();
+});
+
+it("K14: hostile strings from a file render as text and an unsafe source URL gives no link", async () => {
+  const markup = '<img src=x onerror="globalThis.hostile=1">';
+  const base = condition(10, { label: markup });
+  await open({
+    ...base,
+    provenance: {
+      ...base.provenance,
+      sources: [
+        {
+          iri: "https://example.org/fictional/source#1",
+          title: markup,
+          url: "javascript:globalThis.hostile=1",
+        },
+      ],
+    },
+  } as HealthFact);
+  expect(dialog().querySelector("img")).toBeNull();
+  expect(dialog().textContent).toContain(markup);
+  expect(
+    [...dialog().querySelectorAll("a")].some((a) =>
+      a.getAttribute("href")?.startsWith("javascript"),
+    ),
+  ).toBe(false);
+  expect(dialog().textContent).not.toContain("Open source");
 });

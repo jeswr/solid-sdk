@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.5
 import { buildMeal, buildProtocol, buildSymptom, parseMealTtl } from "@jeswr/solid-health-diary";
 import { NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
 import { Authorization } from "@solid/object";
@@ -13,6 +14,7 @@ import {
   type DiaryEntry,
   diaryLabel,
   diaryPatterns,
+  isDiaryTime,
   matchDiaryItems,
 } from "../src/apps/health/lib/data/diary";
 import { createDiaryPreferencesStore } from "../src/apps/health/lib/data/diary-preferences";
@@ -845,5 +847,27 @@ describe("descriptive diary patterns", () => {
     ])
       expect(() => diaryPatterns([], min, max)).toThrow("window");
     expect(() => diaryPatterns([], 2, 48, new Date("bad"))).toThrow("window");
+  });
+});
+
+describe("diary years (F14)", () => {
+  it("accepts four-digit years from 1900 to 2100 only", () => {
+    expect(isDiaryTime(new Date("1900-06-01T12:00:00Z"))).toBe(true);
+    expect(isDiaryTime(new Date("2100-06-01T12:00:00Z"))).toBe(true);
+    expect(isDiaryTime(new Date("1899-06-01T12:00:00Z"))).toBe(false);
+    expect(isDiaryTime(new Date("+020266-11-01T09:30:00Z"))).toBe(false);
+    expect(isDiaryTime(new Date(Number.NaN))).toBe(false);
+  });
+
+  it("refuses a five-digit year before writing anything", async () => {
+    const puts: string[] = [];
+    const { diary } = fixture(async (input, init, fetch) => {
+      if (init?.method === "PUT") puts.push(String(input));
+      return fetch(input, init);
+    });
+    await expect(
+      diary.save({ ...meal, at: new Date("+020266-11-01T09:30:00Z") }, "far"),
+    ).rejects.toThrow("between 1900 and 2100");
+    expect(puts).toEqual([]);
   });
 });

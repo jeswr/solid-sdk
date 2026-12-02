@@ -26,7 +26,7 @@ import {
 } from "../lib/data/albums";
 import { preferenceStore, setFavourites } from "../lib/data/favourites";
 import { createKeywordWriter, type LibraryPhoto, listLibrary } from "../lib/data/library";
-import { destinationGuard } from "../lib/data/private-destination";
+import { destinationGuard, rememberVerifiedDestinations } from "../lib/data/private-destination";
 import { type Failure, statusOf } from "../lib/data/shared";
 import { photoDataStorage } from "../lib/data/storage";
 import type { TakeoutItem, TakeoutPlan } from "../lib/data/takeout";
@@ -70,7 +70,12 @@ const Context = createContext<ReturnType<typeof usePhotosState> | null>(null);
 
 function usePhotosState(session: PodSession) {
   const io = useMemo(() => photoDataStorage(session.fetch, session.storageUrl), [session]);
-  const verifyDestination = useMemo(() => destinationGuard(session), [session]);
+  // One upload per file: reuse a recent positive owner-only result instead of re-walking all
+  // three containers for every file (Photos N12).
+  const verifyDestination = useMemo(
+    () => rememberVerifiedDestinations(destinationGuard(session)),
+    [session],
+  );
   const preferences = useMemo(() => preferenceStore(session.fetch, session.storageUrl), [session]);
   const writeKeywords = useMemo(() => createKeywordWriter(io), [io]);
   const writeAlbum = useMemo(() => createAlbumWriter(io), [io]);

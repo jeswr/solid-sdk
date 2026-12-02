@@ -3,6 +3,11 @@
 // no app flow may write the listed copy anywhere or delete the source's quads behind it.
 import { describe, expect, it, vi } from "vitest";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
+import {
+  CATEGORY_IN_UNREADABLE_RECORD,
+  deleteCategory,
+  saveCategories,
+} from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
 import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
 import {
@@ -162,5 +167,36 @@ describe("Money records with unreadable optional links", () => {
     const plainListed = must((await allTransactions(client)).find((row) => row.id === plain.id));
     await deleteTransaction(client, plainListed);
     expect((await allTransactions(client)).some((row) => row.id === plain.id)).toBe(false);
+  });
+});
+
+describe("deleting a category used by a record with unreadable links (int6 money F1)", () => {
+  const H = `${root}money/categories.ttl#household`;
+  async function withCategories() {
+    const context = await setup();
+    await saveCategories(context.client, () => [...categories, { id: H, label: "Household" }]);
+    return context;
+  }
+  it("refuses with a category message when a record using it has another unreadable link", async () => {
+    const { client, add } = await withCategories();
+    const row = await add("bad", "Tesco", "2026-10-31");
+    await bulkCategorise(client, [row.id], G);
+    await inject(client, row.id, `<${V.derivedFrom}> <#stmtA>, <#stmtB>`);
+    await expect(deleteCategory(client, G, H)).rejects.toThrow(CATEGORY_IN_UNREADABLE_RECORD);
+    expect((await storeOf(client).read("categories.ttl")).document.categories()).toHaveLength(2);
+  });
+  it("refuses when an ambiguous category link still names the category", async () => {
+    const { client, add } = await withCategories();
+    const row = await add("two", "Two categories", "2026-10-31");
+    await inject(client, row.id, `<${V.category}> <${G}>, <${H}>`);
+    const listed = must((await allTransactions(client)).find((r) => r.id === row.id));
+    expect(listed.category).toBeUndefined();
+    await expect(deleteCategory(client, G)).rejects.toThrow(CATEGORY_IN_UNREADABLE_RECORD);
+    // A category the ambiguous record does not name can still be deleted.
+    await saveCategories(client, (current) => [
+      ...current,
+      { id: `${root}money/categories.ttl#other`, label: "Other" },
+    ]);
+    await deleteCategory(client, `${root}money/categories.ttl#other`);
   });
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore-all assist/source/organizeImports: Establish the DOM before Radix imports.
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 import { expect, it, vi } from "vitest";
@@ -367,6 +368,40 @@ it("keeps strict library reads strict when a listed child fails", async () => {
         : pod.fetch(input, init);
   await expect(loadLibrary(fail(500), root)).rejects.toMatchObject({ status: 500 });
   expect((await loadLibrary(fail(404), root)).tracks).toHaveLength(1);
+});
+
+it("keeps a failed library member's last readable copy on refresh (F9)", async () => {
+  let broken = false;
+  const { pod } = await open({
+    songs: true,
+    wrap: (fetch) => async (input, init) =>
+      broken && String(input).endsWith("Broken.ttl")
+        ? new Response(null, { status: 500 })
+        : fetch(input, init),
+  });
+  await loaded("ready");
+  const titles = () => music.snapshot?.library.tracks.map((track) => track.title).sort();
+  expect(titles()).toEqual(["Broken", "Good"]);
+  broken = true;
+  await act(() => music.refresh());
+  expect(music.snapshot?.failures).toHaveLength(1);
+  expect(titles()).toEqual(["Broken", "Good"]);
+  // Without a previous copy (first read), the failed member is skipped, as before.
+  const failures: MusicReadFailure[] = [];
+  const failing: typeof fetch = async (input, init) =>
+    String(input).endsWith("Broken.ttl")
+      ? new Response(null, { status: 500 })
+      : pod.fetch(input, init);
+  const cold = await loadLibrary(failing, root, (failure) => failures.push(failure));
+  expect(cold.tracks.map((track) => track.title)).toEqual(["Good"]);
+  // A failed container keeps every last readable document beneath it.
+  const previous = await loadLibrary(pod.fetch, root);
+  const containerDown: typeof fetch = async (input, init) =>
+    String(input) === `${base}tracks/`
+      ? new Response(null, { status: 500 })
+      : pod.fetch(input, init);
+  const kept = await loadLibrary(containerDown, root, () => {}, previous.documents);
+  expect(kept.tracks.map((track) => track.title).sort()).toEqual(["Broken", "Good"]);
 });
 
 it("offers sign-in recovery for an access failure", async () => {

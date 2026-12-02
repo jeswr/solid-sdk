@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { buildMeal, SYMPTOM_TYPES, storeToTurtle } from "@jeswr/solid-health-diary";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createDiaryStore, MANUAL_EXPOSURE_NOTE } from "../src/apps/health/lib/data/diary";
@@ -460,6 +461,9 @@ it("shows legacy Coeliac entries with their source note and no edit or delete ac
     article.textContent?.includes("Legacy toast"),
   );
   expect(legacy?.textContent).toContain("Logged in the Coeliac app");
+  // The suite never checks access on legacy entries, so it must not call them private (F18).
+  expect(legacy?.textContent).toContain("not checked here");
+  expect(view.host.textContent).not.toContain("day by day. Private to you.");
   expect(legacy?.querySelectorAll("button")).toHaveLength(0);
 });
 
@@ -793,20 +797,21 @@ async function logRefusedMeal(session: PodSession) {
 it("tells the user a new entry was removed because it could not be confirmed private", async () => {
   const { session } = await refusedSession(false);
   await logRefusedMeal(session);
+  const text = "Not saved: we removed it because we couldn't confirm it is private to you.";
   await eventually(() =>
-    expect(
-      [...document.querySelectorAll('[role="dialog"] [role="alert"]')].map((e) => e.textContent),
-    ).toContain("Not saved: we removed it because we couldn't confirm it is private to you."),
+    expect(document.querySelector('[role="dialog"] .hlt-diary-failure')?.textContent).toBe(text),
   );
+  // The save toast announces the same words; the sheet does not announce them a second time (D3).
+  expect(
+    [...document.querySelectorAll('[role="dialog"] [role="alert"]')].map((e) => e.textContent),
+  ).not.toContain(text);
   expect(document.body.textContent).not.toContain("check your connection");
 });
 it("tells the user a stored entry could not be confirmed private when it was not removed", async () => {
   const { session } = await refusedSession(true);
   await logRefusedMeal(session);
   await eventually(() =>
-    expect(
-      [...document.querySelectorAll('[role="dialog"] [role="alert"]')].map((e) => e.textContent),
-    ).toContain(
+    expect(document.querySelector('[role="dialog"] .hlt-diary-failure')?.textContent).toBe(
       "Saved, but we couldn't confirm it is private to you. Check who can access your Health folder.",
     ),
   );
@@ -833,4 +838,135 @@ it("shows the pre-diagnosis gluten warning above the likely triggers", async () 
       "Don't cut out gluten yet",
     ),
   );
+});
+
+it("refuses a date outside 1900 to 2100 in the sheet instead of failing the save (Diary F14)", async () => {
+  const { session, diary } = await setup();
+  const view = await mount(h(HealthProvider, { session, children: h(DiaryView) }));
+  await eventually(() => expect(view.host.querySelectorAll("article")).toHaveLength(2));
+  const before = (await diary.list()).length;
+  await click(button("Log symptom", view.host));
+  await fill("#hlt-diary-at", "1850-01-01T09:30");
+  await submit();
+  expect(document.querySelector("#hlt-diary-at-error")?.textContent).toBe(
+    "Choose a date between the years 1900 and 2100.",
+  );
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(await diary.list()).toHaveLength(before);
+});
+
+it("keeps another writer's manual absent exposure when the box stays unchecked (Diary F15)", async () => {
+  const { session, diary, pod } = await setup();
+  await createDiaryPreferencesStore(pod.fetch, ROOT, OWNER).save({
+    enabled: true,
+    trigger: "lactose",
+  });
+  await diary.save(
+    {
+      kind: "meal",
+      at: new Date(),
+      foods: ["Checked milk"],
+      ingredients: "",
+      tags: [],
+      note: "",
+      exposures: [{ trigger: "lactose", exposureLevel: "absent", note: MANUAL_EXPOSURE_NOTE }],
+    },
+    "absent",
+  );
+  const view = await mount(h(HealthProvider, { session, children: h(DiaryView) }));
+  await eventually(() => expect(button("Edit Checked milk", view.host).disabled).toBe(false));
+  await click(button("Edit Checked milk", view.host));
+  await fill("#hlt-diary-note", "Edited");
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  const saved = (await diary.list()).find(
+    (entry) => entry.kind === "meal" && entry.foods[0] === "Checked milk",
+  );
+  expect(saved?.note).toBe("Edited");
+  expect(saved?.kind === "meal" && saved.exposures).toMatchObject([
+    { trigger: "lactose", exposureLevel: "absent", note: MANUAL_EXPOSURE_NOTE },
+  ]);
+});
+
+it("offers a reset instead of a connection error for settings this build cannot read (Diary F13)", async () => {
+  const { session, pod } = await setup();
+  const preferences = createDiaryPreferencesStore(pod.fetch, ROOT, OWNER);
+  await preferences.save({ enabled: true, trigger: "lactose" });
+  // A trigger slug from a newer build (or a hand edit) in an otherwise readable file.
+  const stored = await pod.fetch(preferences.url, { headers: { accept: "text/turtle" } });
+  const turtle = (await stored.text()).replace('"lactose"', '"future-class"');
+  expect(turtle).toContain('"future-class"');
+  const put = await pod.fetch(preferences.url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-match": stored.headers.get("etag") ?? "" },
+    body: turtle,
+  });
+  expect(put.ok).toBe(true);
+  await expect(preferences.read()).rejects.toThrow("Invalid diary trigger class");
+  const view = await mount(h(HealthProvider, { session, children: h(DiaryView) }));
+  await eventually(() => expect(view.host.textContent).toContain("doesn't recognise"));
+  expect(view.host.textContent).not.toContain("Check your connection");
+  expect(checkbox("Track a food intolerance").disabled).toBe(true);
+  await click(button("Reset diary settings", view.host));
+  await eventually(() => expect(checkbox("Track a food intolerance").disabled).toBe(false));
+  expect(await preferences.read()).toEqual({ enabled: false, trigger: "gluten" });
+  expect(view.host.textContent).not.toContain("doesn't recognise");
+});
+
+it("shows emergency guidance on Patterns with intolerance tracking off (H6)", async () => {
+  const { session, diary } = await setup();
+  await diary.save(
+    {
+      kind: "symptom",
+      at: new Date(Date.now() - 86400000),
+      symptomType: "anaphylaxis",
+      severity: 9,
+      durationMinutes: 30,
+      note: "",
+    },
+    "emergency",
+  );
+  route.query = "";
+  const view = await mount(h(HealthProvider, { session, children: h(DiaryPatterns) }));
+  await eventually(() =>
+    expect(view.host.querySelector('[aria-label="Medical emergency guidance"]')).not.toBeNull(),
+  );
+  expect(view.host.querySelector('[aria-label="Likely triggers"]')).toBeNull();
+});
+
+it("shows the stored settings after a save that was kept but not confirmed private (D1)", async () => {
+  const { session, pod } = await setup();
+  const preferences = createDiaryPreferencesStore(pod.fetch, ROOT, OWNER);
+  await preferences.save({ enabled: true, trigger: "lactose" });
+  let loosened = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    const response = await session.fetch(input, init);
+    if (init?.method === "PUT" && url === preferences.url && !loosened) {
+      loosened = true;
+      await session.fetch(`${url}.acl`, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>.
+<${url}.acl#p> a acl:Authorization; acl:agentClass foaf:Agent; acl:accessTo <${url}>; acl:mode acl:Read.`,
+      });
+    }
+    return response;
+  };
+  const view = await mount(
+    h(HealthProvider, { session: { ...session, fetch }, children: h(DiaryView) }),
+  );
+  const select = () => view.host.querySelector<HTMLSelectElement>("#hlt-diary-trigger");
+  await eventually(() => expect(select()?.disabled).toBe(false));
+  await act(async () => {
+    const element = select();
+    if (!element) throw new Error("Missing trigger selector");
+    element.value = "gluten";
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await eventually(() =>
+    expect(view.host.textContent).toContain("Saved, but we couldn't confirm it is private to you"),
+  );
+  expect((await preferences.read()).trigger).toBe("gluten");
+  expect(select()?.value).toBe("gluten");
 });
