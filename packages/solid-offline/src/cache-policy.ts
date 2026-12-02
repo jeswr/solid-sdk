@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Pure cache-policy decisions for §2 of the offline-first architecture.
  *
@@ -34,6 +35,18 @@ export function withCacheProvenance(
   const clone = response.clone();
   const headers = new Headers(clone.headers);
   headers.set(CACHE_PROVENANCE_HEADER, provenance);
+  // A cross-origin page reads only CORS-safelisted and explicitly exposed headers, so
+  // the provenance header is exposed too, keeping whatever the pod already exposes.
+  const exposed = headers.get('Access-Control-Expose-Headers');
+  const names = (exposed ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  if (!names.includes(CACHE_PROVENANCE_HEADER.toLowerCase()))
+    headers.set(
+      'Access-Control-Expose-Headers',
+      names.length ? `${exposed}, ${CACHE_PROVENANCE_HEADER}` : CACHE_PROVENANCE_HEADER,
+    );
   return new Response(clone.body, {
     status: clone.status,
     statusText: clone.statusText,
