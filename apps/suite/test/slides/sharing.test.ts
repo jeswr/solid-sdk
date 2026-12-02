@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import { expect, it, vi } from "vitest";
 
@@ -15,6 +16,7 @@ vi.mock("../../src/shell/share/verified-wac-adapter", () => ({
 
 import {
   DeckSharingAdapter,
+  deckDrawings,
   deckFromSearch,
   deckHref,
   deckImages,
@@ -54,6 +56,20 @@ it("lists each pod image a deck shows once, leaving out images held elsewhere", 
       "https://pod.example/",
     ),
   ).toEqual(["https://pod.example/slides/images/a.png", "https://pod.example/photos/e.png"]);
+});
+it("lists each pod drawing a deck links to once, so sharing can name them (review M2)", () => {
+  const board = "https://pod.example/whiteboard/board.ttl";
+  const slides = [
+    { ...newSlide("a"), drawing: board, image: "https://pod.example/slides/images/a.png" },
+    { ...newSlide("b"), drawing: "https://elsewhere.example/board.ttl" },
+    { ...newSlide("c"), drawing: board },
+    newSlide("d"),
+  ];
+  const linked = { ...newDeck("d", new Date(0)), slides };
+  expect(deckDrawings(linked, "https://pod.example/")).toEqual([board]);
+  expect(deckImages(linked, "https://pod.example/")).toEqual([
+    "https://pod.example/slides/images/a.png",
+  ]);
 });
 it("round-trips a presentation link and ignores anything that is not a web address", () => {
   const href = deckHref(`${deck}?a=1&b=2`);

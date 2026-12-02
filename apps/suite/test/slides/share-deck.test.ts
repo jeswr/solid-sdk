@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { newDeck, newSlide } from "@jeswr/solid-slides";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -29,6 +30,7 @@ vi.mock("../../src/apps/slides/state/slides-context", () => ({
 }));
 
 import {
+  SHARE_DRAWINGS_NOTICE,
   SHARE_IMAGES_NOTICE,
   SHARE_OPEN_NOTICE,
   ShareDeck,
@@ -73,7 +75,25 @@ it("leaves out the image notice for a deck without pod images, or one no longer 
     await act(async () => {});
     const notice = renderToStaticMarkup(fixtures.props?.notice as ReactNode);
     expect(notice).not.toContain("<ul");
+    expect(notice).not.toContain("Drawings are separate");
     expect(notice).toContain("another person");
     await ui.unmount();
   }
+});
+it("lists the deck's pod drawings so the owner knows to share them too (review M2)", async () => {
+  const drawing = "https://pod.example/whiteboard/board.ttl";
+  fixtures.slides = {
+    session,
+    decks: [
+      { url, etag: '"1"', deck: { ...newDeck("Deck"), slides: [{ ...newSlide(), drawing }] } },
+    ],
+  };
+  const ui = await mount(h(ShareDeck, { url, title: "Deck", onClose: vi.fn() }));
+  await act(async () => {});
+  const notice = renderToStaticMarkup(fixtures.props?.notice as ReactNode);
+  expect(notice).toContain(SHARE_DRAWINGS_NOTICE);
+  expect(notice).toContain('aria-label="Drawings to share separately"');
+  expect(notice).toContain(`<li>${drawing}</li>`);
+  expect(notice).not.toContain("Images to share separately");
+  await ui.unmount();
 });

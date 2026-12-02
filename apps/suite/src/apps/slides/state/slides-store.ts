@@ -365,12 +365,15 @@ export class SlidesStore {
           version = latestVersion;
           continue;
         }
+        // Edits typed during the comparisons above are part of the local copy too: read the
+        // deck again now, after the last await, so the conflict keeps them.
+        const local = this.state.decks.find((entry) => entry.url === url)?.deck ?? latest;
         this.dirty.delete(url);
         // The pod's version replaces the deck on screen, so its earlier steps no longer apply.
         this.history.delete(url);
         const conflicts = this.withConflict(this.state.conflicts, {
           url,
-          local: latest,
+          local,
           remote: error.remote,
         });
         this.publish({

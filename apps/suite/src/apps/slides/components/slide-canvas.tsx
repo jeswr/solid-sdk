@@ -5,7 +5,7 @@
 import { type Deck, readSlideImage, renderSlideMarkdown, type Slide } from "@jeswr/solid-slides";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { readSlideDrawing } from "../lib/data/drawing";
+import { loadSlideDrawing, type SlideDrawing } from "../lib/data/drawing";
 import { slideImageFetch } from "../lib/data/image-transport";
 
 /** The pod session images load through. The presenter window supplies it without the store. */
@@ -17,11 +17,36 @@ function Markdown({ text }: { text: string }) {
   // biome-ignore lint/security/noDangerouslySetInnerHtml: package helper sanitises the marked output with a strict allowlist.
   return <div className="sld-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
 }
+/** Shown on the canvas when a linked board has no title of its own. */
+export const DRAWING_ALT = "Drawing linked to this slide";
+/**
+ * Whether an element is on screen yet. A thumbnail waits for this before it loads anything,
+ * so a long sorter or library reads only the drawings in view. Without IntersectionObserver
+ * everything counts as visible.
+ */
+function useVisible(element: Element | null, wait: boolean): boolean {
+  const [visible, setVisible] = useState(
+    () => !wait || typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    if (visible || !element) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element, visible]);
+  return visible;
+}
 /**
  * A picture loaded through the pod session: a slide's raster image, or its linked drawing
  * rendered as SVG. Both are shown through an <img> on a temporary blob URL, where an SVG can
- * neither run scripts nor load anything else. A `quiet` picture (a thumbnail) shows nothing
- * while it loads or when it fails.
+ * neither run scripts nor load anything else. A `quiet` picture (a thumbnail) is decorative:
+ * it loads only once it scrolls into view, has empty alt text, and shows nothing while it
+ * loads or when it fails. Drawings come from the session's shared cache (`loadSlideDrawing`).
  */
 function SlidePicture({
   url,
@@ -35,23 +60,30 @@ function SlidePicture({
   quiet?: boolean;
 }) {
   const session = useContext(SlideSessionContext);
+  const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
+  const visible = useVisible(slot, quiet);
   const [source, setSource] = useState<string>();
+  const [title, setTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let objectUrl: string | undefined;
     let active = true;
     setFailed(false);
     setSource(undefined);
-    if (!session) return;
+    setTitle(undefined);
+    if (!session || !visible) return;
     const controller = new AbortController();
     void (
       drawing
-        ? readSlideDrawing(session, url, controller.signal)
-        : readSlideImage(slideImageFetch(session, url), url, controller.signal)
+        ? loadSlideDrawing(session, url)
+        : readSlideImage(slideImageFetch(session, url), url, controller.signal).then(
+            (picture): SlideDrawing => ({ picture }),
+          )
     )
-      .then((blob) => {
+      .then(({ picture, title }) => {
         if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
+        objectUrl = URL.createObjectURL(picture);
+        setTitle(title);
         setSource(objectUrl);
       })
       .catch(() => {
@@ -62,18 +94,18 @@ function SlidePicture({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [session, url, drawing]);
+  }, [session, url, drawing, visible]);
   if (source && !failed)
     return (
       // biome-ignore lint/performance/noImgElement: authenticated pod images use temporary blob URLs.
       <img
         src={source}
-        alt={alt}
+        alt={quiet ? "" : drawing && title ? `Drawing: ${title}` : alt}
         className={drawing ? "sld-drawing" : undefined}
         onError={() => setFailed(true)}
       />
     );
-  if (quiet) return null;
+  if (quiet) return <span ref={setSlot} className="sld-picture-slot" />;
   const what = drawing ? "Drawing" : "Image";
   return (
     <p role="status">
@@ -101,7 +133,7 @@ export function SlideCanvas({
       >
         <strong>{slide.title}</strong>
         <span>{slide.body?.slice(0, 120)}</span>
-        {slide.drawing && <SlidePicture url={slide.drawing} alt="Drawing" drawing quiet />}
+        {slide.drawing && <SlidePicture url={slide.drawing} alt="" drawing quiet />}
       </span>
     );
   return (
@@ -127,7 +159,7 @@ export function SlideCanvas({
           </div>
         </>
       )}
-      {slide.drawing && <SlidePicture url={slide.drawing} alt="Drawing" drawing />}
+      {slide.drawing && <SlidePicture url={slide.drawing} alt={DRAWING_ALT} drawing />}
     </div>
   );
 }

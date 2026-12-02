@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { type Deck, newDeck, newSlide, type Slide } from "@jeswr/solid-slides";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, it } from "vitest";
@@ -9,6 +10,7 @@ import {
   isPptxImageType,
   markdownParagraphs,
   type PptxImage,
+  pptxExportWarning,
   xmlText,
 } from "../../src/apps/slides/lib/pptx";
 import "../drive-ui-dom";
@@ -134,8 +136,20 @@ it("reduces Markdown to headings, bullets with levels and plain lines", () => {
     { text: "One bold and strong", bullet: true, level: 0, bold: false },
     { text: "Nested em em", bullet: true, level: 1, bold: false },
     { text: "Deep", bullet: true, level: 4, bold: false },
-    { text: "First", bullet: true, level: 0, bold: false },
-    { text: "Second", bullet: true, level: 0, bold: false },
+    {
+      text: "First",
+      bullet: true,
+      level: 0,
+      bold: false,
+      numbered: { style: "arabicPeriod", start: 1 },
+    },
+    {
+      text: "Second",
+      bullet: true,
+      level: 0,
+      bold: false,
+      numbered: { style: "arabicParenR", start: 2 },
+    },
     { text: "Quote code", bullet: false, level: 0, bold: false },
     { text: "See the site alt", bullet: false, level: 0, bold: false },
   ]);
@@ -426,4 +440,75 @@ it("collects each needed picture once and counts the ones it has to skip", async
   expect(imageSize(result.images.get(image) as PptxImage)).toEqual({ width: 8, height: 4 });
   expect(result.skipped).toBe(3);
   expect(await collectPptxImages(deck([]), read)).toEqual({ images: new Map(), skipped: 0 });
+});
+it("keeps underscores and asterisks that are not emphasis (review L2)", () => {
+  const texts = (markdown: string) => markdownParagraphs(markdown).map(({ text }) => text);
+  expect(
+    texts(
+      "Call snake_case_name\n2 * 3 * 4 = 24\nA **strong** and __bold__ word\n*em* and _em_ and **_both_**\nfile_*name*",
+    ),
+  ).toEqual([
+    "Call snake_case_name",
+    "2 * 3 * 4 = 24",
+    "A strong and bold word",
+    "em and em and both",
+    "file_*name*",
+  ]);
+});
+it("numbers ordered items and continues a run (review L2)", () => {
+  const numbered = (markdown: string) =>
+    markdownParagraphs(markdown).map(({ text, level, numbered }) => ({ text, level, numbered }));
+  expect(numbered("3. Three\n4. Four\n   1. Nested\n5. Five\n- Bullet\n0. Zero")).toEqual([
+    { text: "Three", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
+    { text: "Four", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
+    { text: "Nested", level: 1, numbered: { style: "arabicPeriod", start: 1 } },
+    { text: "Five", level: 0, numbered: { style: "arabicPeriod", start: 3 } },
+    { text: "Bullet", level: 0, numbered: undefined },
+    { text: "Zero", level: 0, numbered: { style: "arabicPeriod", start: 1 } },
+  ]);
+  expect(markdownParagraphs("99999. Big")[0]?.numbered?.start).toBe(32767);
+  const file = open(
+    deckToPptx(deck([slide("a", 0, { body: "1. One\n2. Two\n\n4) Four\n- Dot" })])),
+  );
+  const xml = file.text("ppt/slides/slide1.xml");
+  expect(xml.match(/<a:buAutoNum type="arabicPeriod"\/>/g)).toHaveLength(2);
+  expect(xml).toContain('<a:buAutoNum type="arabicParenR" startAt="4"/>');
+  expect(xml).toContain('<a:buChar char="&#x2022;"/>');
+  expect(file.texts("ppt/slides/slide1.xml")).toEqual(["One", "Two", "Four", "Dot"]);
+});
+it("drops code fences and keeps the code inside verbatim (review L2)", () => {
+  expect(
+    markdownParagraphs(
+      "Before\n```ts\nconst a_b_c = 2 * 3 * 4;\n\n- not a bullet\n~~~\n````\nAfter **bold**\n~~~\n# kept\n~~~",
+    ),
+  ).toEqual([
+    { text: "Before", bullet: false, level: 0, bold: false },
+    { text: "const a_b_c = 2 * 3 * 4;", bullet: false, level: 0, bold: false },
+    { text: "- not a bullet", bullet: false, level: 0, bold: false },
+    { text: "~~~", bullet: false, level: 0, bold: false },
+    { text: "After bold", bullet: false, level: 0, bold: false },
+    { text: "# kept", bullet: false, level: 0, bold: false },
+  ]);
+});
+it("warns about skipped images and drawings the export leaves out (review L3)", () => {
+  const board = "https://pod.example/whiteboard/board.ttl";
+  const plain = deck([slide("a", 0)]);
+  expect(pptxExportWarning(plain, 0)).toBeUndefined();
+  expect(pptxExportWarning(plain, 1)).toBe(
+    "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images.",
+  );
+  expect(pptxExportWarning(plain, 3)).toBe(
+    "3 images couldn't be included. PowerPoint export supports PNG, JPEG and GIF images.",
+  );
+  expect(pptxExportWarning(deck([slide("a", 0, { drawing: board })]), 0)).toBe(
+    "1 slide's drawing isn't included. Linked drawings aren't exported to PowerPoint.",
+  );
+  expect(
+    pptxExportWarning(
+      deck([slide("a", 0, { drawing: board }), slide("b", 1, { drawing: board })]),
+      1,
+    ),
+  ).toBe(
+    "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images. 2 slides' drawings aren't included. Linked drawings aren't exported to PowerPoint.",
+  );
 });

@@ -59,7 +59,7 @@ import type { PodSession } from "@/lib/session/pod-session";
 import { AppFrame, AppHeading } from "@/shell/app-frame";
 import { useConnectionState } from "@/shell/sync/connection-state";
 import { slideImageFetch } from "../lib/data/image-transport";
-import { collectPptxImages, deckToPptx, PPTX_TYPE } from "../lib/pptx";
+import { collectPptxImages, deckToPptx, PPTX_TYPE, pptxExportWarning } from "../lib/pptx";
 import { deckFromSearch } from "../lib/sharing";
 import { changedSlide, DECK_FIELD, historyShortcut } from "../state/history";
 import { useSlides } from "../state/slides-context";
@@ -133,12 +133,8 @@ async function downloadPptx(deck: Deck, session: PodSession) {
       readSlideImage(slideImageFetch(session, url), url),
     );
     saveFile(new Blob([deckToPptx(deck, images).slice()], { type: PPTX_TYPE }), deck, "pptx");
-    if (skipped)
-      toast.warning(
-        skipped === 1
-          ? "1 image couldn't be included. PowerPoint export supports PNG, JPEG and GIF images."
-          : `${skipped} images couldn't be included. PowerPoint export supports PNG, JPEG and GIF images.`,
-      );
+    const warning = pptxExportWarning(deck, skipped);
+    if (warning) toast.warning(warning);
   } catch {
     toast.error("Couldn't export this presentation to PowerPoint. Try again.");
   }
@@ -230,10 +226,29 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
   const [images, setImages] = useState(false);
   const [presenting, setPresenting] = useState<string>();
   const [sharing, setSharing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportingNow = useRef(false);
+  const shareHelp = useId();
+  // Undo and redo change text or the selection silently, so a polite live region says what
+  // happened. Repeating a message toggles a trailing space so it is announced again.
+  const [announcement, setAnnouncement] = useState("");
+  const announce = (text: string) =>
+    setAnnouncement((previous) => (previous === text ? `${text}\u00a0` : text));
   const step = (direction: "undo" | "redo") => {
     const change = direction === "undo" ? store.undoEdit(url) : store.redoEdit(url);
-    const shown = change && changedSlide(change.before, change.after);
+    if (!change) {
+      announce(direction === "undo" ? "Nothing to undo" : "Nothing to redo");
+      return;
+    }
+    const shown = changedSlide(change.before, change.after);
     if (shown) setSelected(shown);
+    const position = change.after.slides.findIndex((entry) => entry.id === shown);
+    const done = direction === "undo" ? "Undid" : "Redid";
+    announce(
+      position < 0
+        ? `${done} change to the presentation`
+        : `${done} change on slide ${position + 1}`,
+    );
   };
   // The listener is attached once; the ref lets it reach the latest deck and selection.
   const shortcut = useRef({ step, idle: true });
@@ -261,6 +276,17 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
       />
     );
   const { deck } = item;
+  const saved = store.isSaved(item.url);
+  const exportPptx = () => {
+    // The ref stops a second click that lands before the disabled state renders.
+    if (exportingNow.current) return;
+    exportingNow.current = true;
+    setExporting(true);
+    void downloadPptx(deck, session).finally(() => {
+      exportingNow.current = false;
+      setExporting(false);
+    });
+  };
   const slide = deck.slides.find((entry) => entry.id === selected) ?? deck.slides[0];
   // `typing` names the text field being typed in, so a burst of keystrokes is one undo step.
   const edit = (patch: Partial<Deck>, typing?: string) =>
@@ -330,11 +356,15 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
           >
             Presenter view
           </Button>
+          {/* Stays focusable while unavailable, so keyboard and screen-reader users reach the reason. */}
           <Button
             variant="outline"
-            disabled={!store.isSaved(item.url)}
-            title={store.isSaved(item.url) ? undefined : "Available once this presentation saves"}
-            onClick={() => setSharing(true)}
+            aria-disabled={saved ? undefined : true}
+            aria-describedby={saved ? undefined : shareHelp}
+            onClick={() => {
+              if (saved) setSharing(true);
+              else toast.info("You can share this presentation once it has saved to your pod.");
+            }}
           >
             <Share2 size={16} />
             Share
@@ -344,9 +374,9 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
           </IconButton>
           <IconButton
             label="Export PowerPoint"
-            onClick={() => {
-              void downloadPptx(deck, session);
-            }}
+            disabled={exporting}
+            aria-busy={exporting || undefined}
+            onClick={exportPptx}
           >
             <FileDown size={17} />
           </IconButton>
@@ -354,6 +384,14 @@ function Editor({ url, onBack }: { url: string; onBack: () => void }) {
             <Printer size={17} />
           </IconButton>
         </div>
+        {!saved && (
+          <p id={shareHelp} className="sld-muted sld-share-help">
+            Sharing is available once this presentation saves.
+          </p>
+        )}
+        <p className="sld-visually-hidden" role="status" aria-live="polite">
+          {announcement}
+        </p>
       </div>
       <div className="sld-editor-toolbar">
         <IconButton

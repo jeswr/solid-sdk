@@ -275,6 +275,29 @@ it("reconciles a duplicate-save conflict when the pod already holds the latest l
   expect(store.getSnapshot().pending).toBe(0);
   store.dispose();
 });
+it("keeps edits typed while a conflict is being processed in the local copy (review L1)", async () => {
+  const { store, repo } = setup();
+  store.edit(item().url, newDeck("Mine"));
+  const remote = item("Remote");
+  let typed = false;
+  // The store reads the pod's deck after it has noted the local one; typing lands then.
+  const racing = {
+    ...remote,
+    get deck() {
+      if (!typed) {
+        typed = true;
+        store.edit(item().url, newDeck("Mine, still typing"));
+      }
+      return remote.deck;
+    },
+  };
+  vi.mocked(repo.save).mockRejectedValueOnce(new DeckConflictError(newDeck("Mine"), racing));
+  await store.flush();
+  expect(typed).toBe(true);
+  expect(store.getSnapshot().conflict?.local.name).toBe("Mine, still typing");
+  expect(store.getSnapshot().decks[0]?.deck.name).toBe("Remote");
+  store.dispose();
+});
 it("ignores corrupt deletion intents and preserves other records while restoring or editing", async () => {
   const second = { ...item("Other"), url: `${container}two.ttl` };
   const { store } = setup([item(), second]);

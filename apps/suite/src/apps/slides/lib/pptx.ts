@@ -1,11 +1,14 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 /**
  * PowerPoint export: hand-written OOXML (ECMA-376 PresentationML), zipped with fflate.
  *
  * What is exported: each slide's title, body text (both columns), speaker notes, image and
  * hidden flag, plus the deck's name, aspect ratio and theme colours. Markdown bodies become
- * plain paragraphs and bullets; inline emphasis, links and code keep their text only. Linked
- * drawings are not exported. Every string passes through `xmlText` before it reaches a part.
+ * plain paragraphs, bullets and numbered items; inline emphasis, links and code keep their text
+ * only, and fenced code keeps its lines verbatim without the fences. Linked drawings are not
+ * exported: `pptxExportWarning` tells the user which slides lose one. Every string passes
+ * through `xmlText` before it reaches a part.
  */
 import type { Deck, Slide } from "@jeswr/solid-slides";
 import { strToU8, zipSync } from "fflate";
@@ -52,28 +55,62 @@ export interface PptxParagraph {
   bullet: boolean;
   level: number;
   bold: boolean;
+  /** A numbered list item: PowerPoint numbers it, starting from `start` in its run. */
+  numbered?: { style: "arabicPeriod" | "arabicParenR"; start: number };
 }
+// Emphasis markers count only at word edges, so `snake_case_name` and `2 * 3 * 4` keep theirs.
+const STRONG = /(?<![\w*_])(\*\*|__)(?!\s)(.+?)(?<!\s)\1(?![\w*_])/g;
+const EMPHASIS = /(?<![\w*_])(\*|_)(?!\s)(.+?)(?<!\s)\1(?![\w*_])/g;
 const inline = (text: string) =>
   text
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/(\*|_)(.+?)\1/g, "$2")
+    .replace(STRONG, "$2")
+    .replace(EMPHASIS, "$2")
     .replace(/`([^`]+)`/g, "$1");
-/** Markdown reduced to the paragraphs PowerPoint text can hold: headings, bullets, plain lines. */
+const FENCE = /^\s*(`{3,}|~{3,})/;
+/**
+ * Markdown reduced to the paragraphs PowerPoint text can hold: headings, bullets, numbered
+ * items and plain lines. Lines inside a fenced code block are kept as they are.
+ */
 export function markdownParagraphs(markdown: string): PptxParagraph[] {
   const paragraphs: PptxParagraph[] = [];
+  let fence: string | undefined;
   for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const marker = FENCE.exec(line)?.[1];
+    if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
+      fence = fence ? undefined : marker;
+      continue;
+    }
     if (!line.trim()) continue;
-    const item = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (fence) {
+      paragraphs.push({ text: line, bullet: false, level: 0, bold: false });
+      continue;
+    }
+    const item = /^(\s*)(?:[-*+]|(\d{1,9})([.)]))\s+(.*)$/.exec(line);
     const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
-    paragraphs.push({
-      text: inline((item?.[2] ?? heading?.[1] ?? line.replace(/^\s*>\s?/, "")).trim()),
+    const level = item
+      ? Math.min(4, Math.floor((item[1] as string).replace(/\t/g, "  ").length / 2))
+      : 0;
+    const paragraph: PptxParagraph = {
+      text: inline((item?.[4] ?? heading?.[1] ?? line.replace(/^\s*>\s?/, "")).trim()),
       bullet: Boolean(item),
-      level: item
-        ? Math.min(4, Math.floor((item[1] as string).replace(/\t/g, "  ").length / 2))
-        : 0,
+      level,
       bold: Boolean(heading),
-    });
+    };
+    if (item?.[2]) {
+      const style = item[3] === ")" ? "arabicParenR" : "arabicPeriod";
+      // A run continues the numbering of the item before it at this level, past any nested
+      // items; a new run starts where Markdown does, within the range PowerPoint accepts.
+      const last = paragraphs.findLast((earlier) => earlier.level <= level);
+      paragraph.numbered = {
+        style,
+        start:
+          last?.numbered?.style === style && last.level === level
+            ? last.numbered.start
+            : Math.min(32767, Math.max(1, Number(item[2]))),
+      };
+    }
+    paragraphs.push(paragraph);
   }
   return paragraphs;
 }
@@ -137,8 +174,12 @@ const COLOUR_MAP =
   '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>';
 
 function paragraphXml(paragraph: PptxParagraph, size: number, centred: boolean): string {
+  const { numbered } = paragraph;
+  const marker = numbered
+    ? `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${numbered.style}"${numbered.start === 1 ? "" : ` startAt="${numbered.start}"`}/>`
+    : '<a:buFont typeface="Arial"/><a:buChar char="&#x2022;"/>';
   const properties = paragraph.bullet
-    ? `<a:pPr marL="${342900 * (paragraph.level + 1)}" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="&#8226;"/></a:pPr>`
+    ? `<a:pPr marL="${342900 * (paragraph.level + 1)}" indent="-342900">${marker}</a:pPr>`
     : `<a:pPr${centred ? ' algn="ctr"' : ""}><a:buNone/></a:pPr>`;
   return `<a:p>${properties}<a:r><a:rPr lang="en-GB" sz="${size}"${paragraph.bold ? ' b="1"' : ""} dirty="0"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr><a:t>${xmlText(paragraph.text)}</a:t></a:r></a:p>`;
 }
@@ -247,12 +288,13 @@ function notesXml(notes: string, number: number): string {
   return `${DECLARATION}<p:notes ${NS}><p:cSld><p:spTree>${GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide image"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>${textShape(3, "Notes", '<p:ph type="body" idx="1"/>', { x: 685800, y: 4400550, w: 5486400, h: 3600450 }, plain(notes), 1200)}<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${number}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
 }
 function themeXml(name: string, colours: (typeof THEME_COLOURS)[Deck["theme"]]): string {
-  const rgb = (tag: string, value: string) => `<a:${tag}><a:srgbClr val="${value}"/></a:${tag}>`;
+  const schemeColour = (tag: string, value: string) =>
+    `<a:${tag}><a:srgbClr val="${value}"/></a:${tag}>`;
   const fonts = '<a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/>';
   const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
   const line = `<a:ln w="9525">${fill}</a:ln>`;
   const effect = "<a:effectStyle><a:effectLst/></a:effectStyle>";
-  return `${DECLARATION}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${xmlText(name)}"><a:themeElements><a:clrScheme name="${xmlText(name)}">${rgb("dk1", colours.ink)}${rgb("lt1", colours.paper)}${rgb("dk2", colours.ink)}${rgb("lt2", colours.paper)}${rgb("accent1", colours.accent)}${rgb("accent2", "7C3AED")}${rgb("accent3", "059669")}${rgb("accent4", "D97706")}${rgb("accent5", "DC2626")}${rgb("accent6", "0891B2")}${rgb("hlink", colours.accent)}${rgb("folHlink", "7C3AED")}</a:clrScheme><a:fontScheme name="Suite"><a:majorFont>${fonts}</a:majorFont><a:minorFont>${fonts}</a:minorFont></a:fontScheme><a:fmtScheme name="Suite"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+  return `${DECLARATION}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${xmlText(name)}"><a:themeElements><a:clrScheme name="${xmlText(name)}">${schemeColour("dk1", colours.ink)}${schemeColour("lt1", colours.paper)}${schemeColour("dk2", colours.ink)}${schemeColour("lt2", colours.paper)}${schemeColour("accent1", colours.accent)}${schemeColour("accent2", "7C3AED")}${schemeColour("accent3", "059669")}${schemeColour("accent4", "D97706")}${schemeColour("accent5", "DC2626")}${schemeColour("accent6", "0891B2")}${schemeColour("hlink", colours.accent)}${schemeColour("folHlink", "7C3AED")}</a:clrScheme><a:fontScheme name="Suite"><a:majorFont>${fonts}</a:majorFont><a:minorFont>${fonts}</a:minorFont></a:fontScheme><a:fmtScheme name="Suite"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
 }
 const relationships = (entries: [type: string, target: string][]) =>
   `${DECLARATION}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries
@@ -462,4 +504,22 @@ export async function collectPptxImages(
     }),
   );
   return { images, skipped: urls.size - images.size };
+}
+/**
+ * What the PowerPoint file leaves out, as one sentence or two for the export toast: images in a
+ * format PowerPoint export cannot embed (or that failed to load), and slides whose linked
+ * drawing is not exported. Undefined when nothing was left out.
+ */
+export function pptxExportWarning(deck: Deck, skippedImages: number): string | undefined {
+  const drawings = deck.slides.filter((slide) => slide.drawing).length;
+  const parts: string[] = [];
+  if (skippedImages)
+    parts.push(
+      `${skippedImages === 1 ? "1 image couldn't" : `${skippedImages} images couldn't`} be included. PowerPoint export supports PNG, JPEG and GIF images.`,
+    );
+  if (drawings)
+    parts.push(
+      `${drawings === 1 ? "1 slide's drawing isn't" : `${drawings} slides' drawings aren't`} included. Linked drawings aren't exported to PowerPoint.`,
+    );
+  return parts.length ? parts.join(" ") : undefined;
 }
