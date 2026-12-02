@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { isRoleError } from "@jeswr/pod-access/roles";

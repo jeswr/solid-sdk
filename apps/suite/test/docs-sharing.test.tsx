@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { type GrantSnapshot, readGrants } from "@jeswr/pod-access/roles";
 import { Editor } from "@tiptap/react";

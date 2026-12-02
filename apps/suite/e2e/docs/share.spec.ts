@@ -118,6 +118,7 @@ test("shares a saved document from its header and File menu, persisting document
     "Viewer",
   );
   await expect(general).toBeEnabled();
+  await expect(dialog.getByText("Sharing saved", { exact: true })).toBeVisible();
   expect(await companionGrants(page, "http://xmlns.com/foaf/0.1/Agent")).toEqual([
     {
       accessTo: companion,

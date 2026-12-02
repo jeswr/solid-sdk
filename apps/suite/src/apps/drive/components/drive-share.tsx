@@ -19,6 +19,20 @@ import {
 import { DriveSharingAdapter } from "../lib/sharing/share-adapter";
 import { ScopedSharing } from "./share-scoped";
 
+export const SCOPES_DIFFER =
+  "This folder's own access differs from the access of the items inside it. Change each below.";
+const OUTCOMES = { saved: "Sharing saved", incomplete: "Sharing not saved as chosen" } as const;
+
+/** A snapshot's group grants, to notice a group change on reload. */
+function groupKey(snapshot: SharingSnapshot): string {
+  return JSON.stringify([
+    snapshot.state.groups ?? [],
+    snapshot.grants.grants.flatMap(({ agent, role, source }) =>
+      agent.type === "group" ? [[agent.id, role, source]] : [],
+    ),
+  ]);
+}
+
 export interface DriveShareDialogProps {
   item: Pick<DriveItem, "name" | "url">;
   session: SharingSession;
@@ -47,31 +61,56 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
   const latest = useRef(props);
   latest.current = props;
   const [revision, setRevision] = useState(0);
-  const [snapshot, setSnapshot] = useState<SharingSnapshot>();
+  // The snapshot belongs to the adapter that loaded it; a replaced adapter's is never shown.
+  const [view, setView] = useState<{ adapter?: DriveSharingAdapter; snapshot?: SharingSnapshot }>(
+    {},
+  );
   const [scoped, setScoped] = useState(false);
   const [scopedSaving, setScopedSaving] = useState(false);
-  const [handBack, setHandBack] = useState("");
+  const [announcement, setAnnouncement] = useState("");
   const focusDone = useRef(false);
+  const active = useRef<DriveSharingAdapter>(undefined);
   const folder = item.url.endsWith("/");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a hand-back reloads through a new adapter
-  const adapter = useMemo(
-    () =>
-      new DriveSharingAdapter(session, {
-        ...(load ? { load } : {}),
-        ...(apply ? { apply } : {}),
-        onChanged: () => {
-          setHandBack("");
-          latest.current.onSaved();
-        },
-        onSnapshot: (_url, next) => {
-          setSnapshot(next);
-          if (next) setScoped(false);
-        },
-        onPartialScope: () => setScoped(scopedEditor && folder),
-        blocked: () => latest.current.disabledReason,
-      }),
-    [session, load, apply, item.url, scopedEditor, folder, revision],
-  );
+  const scopes = scopedEditor && folder;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a hand-back or a lost snapshot reloads through a new adapter
+  const adapter = useMemo(() => {
+    let last: SharingSnapshot | undefined;
+    const created: DriveSharingAdapter = new DriveSharingAdapter(session, {
+      ...(load ? { load } : {}),
+      ...(apply ? { apply } : {}),
+      ...(scopes ? { partialScopeMessage: SCOPES_DIFFER } : {}),
+      onChanged: (outcome) => {
+        if (active.current !== created) return;
+        if (outcome !== "unconfirmed") setAnnouncement(OUTCOMES[outcome]);
+        latest.current.onSaved();
+      },
+      onSnapshot: (_url, next, message) => {
+        if (active.current !== created) return;
+        if (next) {
+          // A group grant reloads the dialog; Drive's cached access must follow it.
+          if (last && groupKey(last) !== groupKey(next)) latest.current.onSaved();
+          last = next;
+          setView({ adapter: created, snapshot: next });
+          setScoped(false);
+          return;
+        }
+        const shown = last;
+        last = undefined;
+        setView({ adapter: created });
+        if (message) setAnnouncement(message);
+        // Controls over access that can no longer be confirmed are cleared: reload from scratch,
+        // which shows Retry if the access still can't be read.
+        if (shown) setRevision((value) => value + 1);
+      },
+      onPartialScope: () => {
+        if (active.current === created) setScoped(scopes);
+      },
+      blocked: () => latest.current.disabledReason,
+    });
+    return created;
+  }, [session, load, apply, item.url, scopes, revision]);
+  active.current = adapter;
+  const snapshot = view.adapter === adapter ? view.snapshot : undefined;
   // Once the scope-aware editor hands back, its controls are gone: focus lands on Done.
   useEffect(() => {
     if (!snapshot || !focusDone.current) return;
@@ -103,7 +142,8 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
       adapter={adapter}
       caps={wacShareCapabilities}
       suiteHref={new URL(link, window.location.href).href}
-      groupSession={session}
+      // Group grants cover every target of the loaded snapshot, so they wait for one.
+      groupSession={snapshot ? session : undefined}
       groupTargets={snapshot && props.groupTargets ? props.groupTargets(snapshot) : undefined}
       {...(snapshot?.needsSave && snapshot.canManage
         ? { additionalAction: { label: "Save", run: () => adapter.repair(item.url) } }
@@ -126,7 +166,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
               disabledReason={disabledReason}
               onSaved={() => latest.current.onSaved()}
               onMatched={(message) => {
-                setHandBack(message);
+                setAnnouncement(message);
                 setScoped(false);
                 focusDone.current = true;
                 setRevision((value) => value + 1);
@@ -134,7 +174,7 @@ export function DriveShareDialog(props: DriveShareDialogProps) {
               onSavingChange={setScopedSaving}
             />
           )}
-          {handBack && <p role="status">{handBack}</p>}
+          <p role="status">{announcement}</p>
         </div>
       }
     />

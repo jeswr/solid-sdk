@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
-import { DriveShareDialog } from "../src/apps/drive/components/drive-share";
+import { DriveShareDialog, SCOPES_DIFFER } from "../src/apps/drive/components/drive-share";
 import { ScopedSharing, scopesMatch } from "../src/apps/drive/components/share-scoped";
 import {
   applyScopedSharing,
@@ -162,6 +162,9 @@ it("opens the scope-aware editor for a folder shared differently inside, and cha
   apply.mockImplementation(saves);
   show();
   await editor();
+  // The dialog's load error points at the editor below instead of another sharing tool.
+  expect(screen.getByRole("alert").textContent).toBe(SCOPES_DIFFER);
+  expect(screen.queryByText("different sharing")).toBeNull();
   expect(screen.getByRole("note").textContent).toContain("shared differently");
   const inside = within(screen.getByRole("region", { name: "Items inside" }));
   const own = within(screen.getByRole("region", { name: "This folder" }));
@@ -688,5 +691,40 @@ it("opens the scope-aware editor only for a folder whose dialog allows it", asyn
     />,
   );
   await screen.findByText("different sharing");
+  expect(loadScoped).not.toHaveBeenCalled();
+});
+
+it("ignores a replaced adapter's late save, reload and partial scope", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
+  HTMLElement.prototype.setPointerCapture = () => {};
+  HTMLElement.prototype.releasePointerCapture = () => {};
+  load.mockResolvedValueOnce(ordinary);
+  load.mockResolvedValueOnce(ordinary);
+  let finish!: (value: SharingSnapshot) => void;
+  const pending = vi.fn(() => new Promise<SharingSnapshot>((resolve) => (finish = resolve)));
+  const props = {
+    item: { name: "drop", url: FOLDER },
+    link: "/drive/p/drop",
+    onClose,
+    onSaved,
+    apply: pending,
+  };
+  const view = render(<DriveShareDialog {...props} session={session} />);
+  await screen.findByRole("heading", { name: "People with access" });
+  const general = screen.getByRole("combobox", { name: "General access" });
+  fireEvent.keyDown(general, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Anyone with the link" }));
+  await waitFor(() => expect(pending).toHaveBeenCalledOnce());
+  // Another account replaces the adapter while the first one's write is still in flight.
+  view.rerender(<DriveShareDialog {...props} session={{ ...session }} />);
+  await screen.findByRole("heading", { name: "People with access" });
+  // The first adapter's save stores a snapshot, and its reload then reports a partial scope.
+  finish({ ...ordinary, state: { ...folder, link: "viewer", public: "viewer" } });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(screen.queryByText("Sharing saved")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Items inside" })).toBeNull();
   expect(loadScoped).not.toHaveBeenCalled();
 });

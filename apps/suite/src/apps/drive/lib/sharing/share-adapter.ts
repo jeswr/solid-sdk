@@ -51,12 +51,17 @@ export interface DriveSharingAdapterOptions {
     snapshot: SharingSnapshot,
     selection: SharingSelection,
   ) => Promise<SharingSnapshot>;
-  /** Any write that may have stored access, confirmed or not. */
-  onChanged?: () => void;
-  /** Each load's snapshot, or undefined once a load or write left no trustworthy snapshot. */
-  onSnapshot?: (url: string, snapshot: SharingSnapshot | undefined) => void;
+  /** A write that may have stored access: verified, verified but not as chosen, or unconfirmed. */
+  onChanged?: (outcome: "saved" | "incomplete" | "unconfirmed") => void;
+  /**
+   * Each load's snapshot, or undefined once a load or write left no trustworthy snapshot.
+   * `message` says why a write dropped it.
+   */
+  onSnapshot?: (url: string, snapshot: SharingSnapshot | undefined, message?: string) => void;
   /** A folder load failed only because its own and contents access differ. */
   onPartialScope?: (url: string) => void;
+  /** The load error to show for such a folder, e.g. when an editor for each scope is shown. */
+  partialScopeMessage?: string;
   /** Why writes are refused right now, if they are. */
   blocked?: () => string | undefined;
 }
@@ -106,10 +111,10 @@ export class DriveSharingAdapter implements SharingAdapter {
     return this.snapshots.get(url);
   }
 
-  private store(url: string, snapshot: SharingSnapshot | undefined) {
+  private store(url: string, snapshot: SharingSnapshot | undefined, message?: string) {
     if (snapshot) this.snapshots.set(url, snapshot);
     else this.snapshots.delete(url);
-    this.options.onSnapshot?.(url, snapshot);
+    this.options.onSnapshot?.(url, snapshot, message);
   }
 
   async load(url: string, signal: AbortSignal): Promise<ShellSharingState> {
@@ -119,10 +124,17 @@ export class DriveSharingAdapter implements SharingAdapter {
     } catch (reason) {
       // A failed read revokes the previous snapshot's write permission.
       if (!signal.aborted) this.store(url, undefined);
-      if (isPartialScope(reason) && !signal.aborted) this.options.onPartialScope?.(url);
-      // A partial-scope refusal is an SDK error (or Drive's mapping of one), so it has a message.
-      if (reason instanceof SharingError || isPartialScope(reason))
-        throw new DriveShareError("unsupported", (reason as Error).message, { cause: reason });
+      if (isPartialScope(reason)) {
+        if (!signal.aborted) this.options.onPartialScope?.(url);
+        // A partial-scope refusal is an SDK error (or Drive's mapping of one): it has a message.
+        throw new DriveShareError(
+          "unsupported",
+          this.options.partialScopeMessage ?? (reason as Error).message,
+          { cause: reason },
+        );
+      }
+      if (reason instanceof SharingError)
+        throw new DriveShareError("unsupported", reason.message, { cause: reason });
       throw new DriveShareError("network", "Couldn't load sharing. Try again.", { cause: reason });
     }
     signal.throwIfAborted();
@@ -193,7 +205,7 @@ export class DriveSharingAdapter implements SharingAdapter {
     try {
       const fresh = await (this.options.apply ?? applySharing)(this.session, snapshot, selection);
       this.store(url, fresh);
-      if (fresh !== snapshot) this.options.onChanged?.();
+      if (fresh !== snapshot) this.options.onChanged?.("saved");
     } catch (reason) {
       throw this.failure(url, reason);
     } finally {
@@ -203,18 +215,18 @@ export class DriveSharingAdapter implements SharingAdapter {
 
   private failure(url: string, reason: unknown): Error {
     if (reason instanceof SharingConflictError) {
-      this.store(url, reason.snapshot);
+      this.store(url, reason.snapshot, reason.message);
       return new DriveShareError("conflict", reason.message, { cause: reason });
     }
     // Part of the selection, or all of it, may be stored: never report "not saved".
     if (reason instanceof SharingIncompleteError) {
       this.store(url, reason.snapshot);
-      this.options.onChanged?.();
+      this.options.onChanged?.("incomplete");
       return new DriveShareError("conflict", reason.message, { cause: reason });
     }
     if (reason instanceof SharingRefreshError) {
-      this.store(url, undefined);
-      this.options.onChanged?.();
+      this.store(url, undefined, reason.message);
+      this.options.onChanged?.("unconfirmed");
       return new DriveShareError("network", reason.message, { cause: reason });
     }
     if (reason instanceof Error)

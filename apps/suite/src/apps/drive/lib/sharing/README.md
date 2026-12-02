@@ -154,7 +154,12 @@ over `loadSharing` / `applySharing` (or an app's own pair, as Docs passes):
 `DriveShareDialog` adds what the shell dialog does not know: the scope-aware folder editor
 (`share-scoped.tsx`) in the dialog's notice when a folder's own and contents access differ,
 the snapshot's notes, the repair Save, Docs' group targets, and Drive's focus restoration.
-Every dismissal waits for a write in flight.
+Every dismissal waits for a write in flight. Group sharing is offered only while a snapshot
+is loaded, so a Docs group grant always covers every companion target. When a write leaves
+no confirmed snapshot (an unconfirmed save, or a conflict whose access could not be read),
+the dialog reloads from scratch through a new adapter: no control stays on access that
+can't be confirmed, and Retry is shown while it still can't be read. A group change found
+on reload refreshes Drive's cached access. A replaced adapter's late results are ignored.
 
 ## Docs companion sharing
 

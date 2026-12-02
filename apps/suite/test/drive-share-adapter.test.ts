@@ -157,10 +157,14 @@ it("uses an app's own load and apply, and reports snapshots, changes and partial
     onPartialScope,
   });
   await adapter.load(FILE, signal());
-  expect(onSnapshot).toHaveBeenLastCalledWith(FILE, expect.objectContaining({ resource: FILE }));
+  expect(onSnapshot).toHaveBeenLastCalledWith(
+    FILE,
+    expect.objectContaining({ resource: FILE }),
+    undefined,
+  );
   await adapter.setPerson(FILE, BOB, "editor");
   expect(customApply).toHaveBeenCalledOnce();
-  expect(onChanged).toHaveBeenCalledOnce();
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith("saved");
   // An apply with nothing to change returns the same snapshot and stores nothing new.
   customApply.mockImplementationOnce(async () => adapter.snapshot(FILE) as SharingSnapshot);
   await adapter.setPerson(FILE, BOB, "viewer");
@@ -171,8 +175,17 @@ it("uses an app's own load and apply, and reports snapshots, changes and partial
     message: "different sharing",
   });
   expect(onPartialScope).toHaveBeenCalledWith(FILE);
-  expect(onSnapshot).toHaveBeenLastCalledWith(FILE, undefined);
+  expect(onSnapshot).toHaveBeenLastCalledWith(FILE, undefined, undefined);
   expect(adapter.snapshot(FILE)).toBeUndefined();
+});
+
+it("uses an editor's message for a folder whose scopes differ", async () => {
+  const adapter = new DriveSharingAdapter(session, { partialScopeMessage: "Change each below." });
+  load.mockRejectedValueOnce(partial);
+  await expect(adapter.load(FILE, signal())).rejects.toMatchObject({
+    code: "unsupported",
+    message: "Change each below.",
+  });
 });
 
 it("maps load failures and ignores aborted loads", async () => {
@@ -285,7 +298,8 @@ it("reports a write in flight", async () => {
 
 it("maps save failures without claiming a save, and keeps only a verified snapshot", async () => {
   const onChanged = vi.fn();
-  const adapter = new DriveSharingAdapter(session, { onChanged });
+  const onSnapshot = vi.fn();
+  const adapter = new DriveSharingAdapter(session, { onChanged, onSnapshot });
   await adapter.load(FILE, signal());
   const fresh = snapshot({ link: "viewer", public: "viewer" });
 
@@ -301,6 +315,12 @@ it("maps save failures without claiming a save, and keeps only a verified snapsh
   await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({ code: "conflict" });
   expect(adapter.snapshot(FILE)).toBeUndefined();
   expect(onChanged).not.toHaveBeenCalled();
+  // A dropped snapshot says why, so the dialog can keep the reason after it reloads.
+  expect(onSnapshot).toHaveBeenLastCalledWith(
+    FILE,
+    undefined,
+    expect.stringMatching(/Reload to see the current access/),
+  );
 
   await adapter.load(FILE, signal());
   apply.mockRejectedValueOnce(new SharingIncompleteError(fresh, [BOB]));
@@ -309,7 +329,7 @@ it("maps save failures without claiming a save, and keeps only a verified snapsh
     message: expect.stringContaining(`Sharing wasn't saved as chosen for ${BOB}`),
   });
   expect(adapter.snapshot(FILE)).toBe(fresh);
-  expect(onChanged).toHaveBeenCalledOnce();
+  expect(onChanged).toHaveBeenCalledExactlyOnceWith("incomplete");
 
   apply.mockRejectedValueOnce(new SharingRefreshError(new Error("503"), false));
   await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({
@@ -317,7 +337,12 @@ it("maps save failures without claiming a save, and keeps only a verified snapsh
     message: expect.stringMatching(/write outcome is unknown/),
   });
   expect(adapter.snapshot(FILE)).toBeUndefined();
-  expect(onChanged).toHaveBeenCalledTimes(2);
+  expect(onChanged).toHaveBeenLastCalledWith("unconfirmed");
+  expect(onSnapshot).toHaveBeenLastCalledWith(
+    FILE,
+    undefined,
+    expect.stringMatching(/write outcome is unknown/),
+  );
 
   await adapter.load(FILE, signal());
   apply.mockRejectedValueOnce(new SharingError("Owner rows are read-only"));

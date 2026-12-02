@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { readGrants } from "@jeswr/pod-access/roles";

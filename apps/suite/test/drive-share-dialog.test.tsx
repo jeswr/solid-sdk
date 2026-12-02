@@ -304,20 +304,64 @@ it("reports a partly applied selection and shows the reloaded access", async () 
   expect(onSaved).toHaveBeenCalledOnce();
 });
 
-it("refuses further writes after an unconfirmed save until access reloads", async () => {
+it("clears controls and group sharing after an unconfirmed save whose reload fails", async () => {
   apply.mockRejectedValueOnce(new SharingRefreshError(new Error("Refresh returned 503")));
   load.mockResolvedValueOnce(snapshot());
-  load.mockRejectedValueOnce(new Error("Still unavailable"));
-  show();
+  load.mockRejectedValue(new Error("Still unavailable"));
+  const groupTargets = vi.fn((loaded: SharingSnapshot) => [loaded.resource, `${FILE}-parts/`]);
+  show({ groupTargets });
   await ready();
+  expect(screen.getByRole("button", { name: "Share group fixture" })).toBeTruthy();
   choose(general(), "Anyone with the link");
   await screen.findByText(/sharing change was sent, but current access couldn't be reloaded/);
   expect(onSaved).toHaveBeenCalledOnce();
-  // The reload failed, so the last access stays visible but cannot be written from.
-  await waitFor(() => expect(general().disabled).toBe(false));
-  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
-  await screen.findByText(/Reload to see the current access before making changes/);
+  // No access that can't be confirmed stays editable, and groups never fall back to the item.
+  await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("heading", { name: "People with access" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Share group fixture" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "General access" })).toBeNull();
+  load.mockResolvedValue(snapshot({ ...state, link: "viewer", public: "viewer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await ready();
+  expect(general().textContent).toContain("Anyone with the link");
+  expect(
+    screen.getByRole("button", { name: "Share group fixture" }).getAttribute("data-targets"),
+  ).toBe(`${FILE} ${FILE}-parts/`);
   expect(apply).toHaveBeenCalledOnce();
+});
+
+it("refreshes Drive's access after a group change found on reload", async () => {
+  const grouped = { ...snapshot(), state: { ...state, groups: ["https://example.org/team#g"] } };
+  show();
+  await ready();
+  // A reload with the same groups is not a change.
+  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await ready();
+  expect(onSaved).not.toHaveBeenCalled();
+  load.mockResolvedValue(grouped);
+  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+});
+
+it("never shows a replaced account's snapshot, nor its late reloads", async () => {
+  load.mockResolvedValue({ ...snapshot(), notice: "First account notice" });
+  const view = show();
+  await screen.findByText("First account notice");
+  let finish!: (value: SharingSnapshot) => void;
+  load.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  view.rerender(
+    <DriveShareDialog
+      item={{ name: "report.txt", url: FILE }}
+      session={{ ...session, webId: BOB }}
+      link="/drive/p/shared-file"
+      onClose={onClose}
+      onSaved={onSaved}
+    />,
+  );
+  expect(screen.queryByText("First account notice")).toBeNull();
+  await act(async () => finish({ ...snapshot(), notice: "Second account notice" }));
+  await screen.findByText("Second account notice");
 });
 
 it("keeps every dismissal route closed while a write is in flight", async () => {
@@ -353,8 +397,7 @@ it("runs the app's repair Save and passes group targets from the loaded snapshot
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(apply).toHaveBeenCalledOnce());
   expect(apply.mock.lastCall?.[2]).toEqual(state);
-  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
-  await waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(3));
+  await screen.findByText("Sharing saved");
 });
 
 it("refuses writes and shows the reason an app blocks sharing for", async () => {

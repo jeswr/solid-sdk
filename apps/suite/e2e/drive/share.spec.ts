@@ -146,6 +146,7 @@ test("removes access copied from the folder's default once the file has its own 
   await expect(person(dialog, Seeded).getByRole("combobox")).toBeEnabled();
   await choose(page, person(dialog, Seeded).getByRole("combobox"), "Remove access");
   await expect(person(dialog, Seeded)).toHaveCount(0);
+  await expect(dialog.getByText("Sharing saved", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   await page.reload();
   dialog = await open();
