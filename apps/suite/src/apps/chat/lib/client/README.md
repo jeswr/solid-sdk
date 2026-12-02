@@ -57,6 +57,14 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   late navigation is fenced. Copy-link fallback is offered only for recipients within this
   pod's credential boundary. Reopened and competing DMs never re-invite; a resumed,
   interrupted DM invites its peer after its index and owner join complete.
+- `send(room, text, { inReplyTo })` sends a thread reply (`as:inReplyTo`); the parent must be
+  a message of the same room. The outbox stores `inReplyTo` in the queued intent. `attach(room,
+  file)` uploads a file (at most 25 MB, a safe prefixed name, never stored as RDF) into the
+  sender's member container (v2) or the room (v1) with `If-None-Match: *` and returns its URL;
+  messages link it in their text, which `has:attachment` matches. `addMembers(room, people)` (the
+  creator, v2 named rooms only) grants Read on the room and every member container and Write on
+  each new member's own container before listing them in the descriptor, then invites only the
+  added people. (Claude Opus 5.5)
 - `invitations({ signal? })` reads the current WebID's LDN inbox through pod-access and the
   session fetch and returns `{ invitations, truncated, ownUnchecked }`. It reads at most 300
   inbox children (in listing order), keeps Offers with HTTP(S) room containers or canonical index
