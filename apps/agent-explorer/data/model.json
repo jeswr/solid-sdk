@@ -1,4 +1,5 @@
 {
+  "x-authored-by": "Codex GPT-6 (Brief 60-39c)",
   "version": "0.9",
   "name": {
     "family": "Answerable",
@@ -42,8 +43,8 @@
     },
     {
       "id": "trust-store",
-      "name": "Trust store",
-      "summary": "Where the agent looks up who is accepted for what. It is not one list. It starts with the principal's own short list, such as friends trusted for particular tasks, and for everything else follows delegations out to registers and trust frameworks, the way a name lookup follows the domain name system. It also holds the rules for which source is an authority for which kind of claim."
+      "name": "Trust anchor store",
+      "summary": "Holds the principal’s own list with pinned keys, the roots they accept, and lookup answers the inbound gate caches until they expire."
     },
     {
       "id": "record",
@@ -68,33 +69,33 @@
     {
       "id": "source",
       "n": 2,
-      "name": "Source",
-      "short": "Source trusted for this?",
-      "question": "Do I accept this source for this kind of claim, for the task in hand?",
+      "name": "Trust framework",
+      "short": "Source accepted for this?",
+      "question": "Does my trust framework accept this source for this kind of claim and this task?",
       "detail": "A bank is an authority on a balance, not on a salary. Each claim is checked against the source the sector's rules accept for it."
     },
     {
       "id": "authority",
       "n": 3,
-      "name": "Authority",
-      "short": "Sender has authority here?",
+      "name": "Mandate",
+      "short": "Sender’s mandate covers this?",
       "question": "Is the sending agent acting for who it says, and may that party deal with me in this context?",
       "detail": "Follows the mandate back to the person who signed it and checks how that person approved it. The receiver can ask for a stronger approval."
     },
     {
       "id": "terms",
       "n": 4,
-      "name": "Terms",
-      "short": "Agreed terms for this use?",
+      "name": "Conditions of use",
+      "short": "Can I accept the terms?",
       "question": "Is there an agreement that covers this exchange, and what terms of use arrive with the data?",
       "detail": "The terms stay attached to the data as a label, and the outbound gate reads them before the data is passed on."
     },
     {
       "id": "fitness",
       "n": 5,
-      "name": "Fitness",
-      "short": "Good enough for the task?",
-      "question": "Is this data good enough for this task?",
+      "name": "Reliance",
+      "short": "Can I rely on this?",
+      "question": "Can I rely on this data for this task?",
       "detail": "Is it fresh and complete? How sure was the source? If two sources disagree, which one wins? Payroll outranks a self-reported income, and a doctor outranks the patient's own notes."
     }
   ],
@@ -120,9 +121,13 @@
       "id": "mandate",
       "n": 1,
       "name": "Mandate",
-      "short": "Allowed by the mandate?",
-      "question": "Does the principal's mandate allow this action, for this purpose, with this party?",
-      "detail": "The mandate is a signed policy. Anything it does not allow is held for the principal or stopped."
+      "short": "Allowed and within limits?",
+      "question": "Does the principal’s mandate allow this action, for this purpose and party, and is it within the spending, rate and step limits?",
+      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal to approve that exact action. A changed action needs fresh approval.",
+      "traceIds": [
+        "mandate",
+        "limits-approval"
+      ]
     },
     {
       "id": "recipient",
@@ -130,7 +135,7 @@
       "name": "Recipient",
       "short": "Recipient verified?",
       "question": "Is the other side who it claims to be, and accredited for this?",
-      "detail": "Looks the recipient up in the trust store: a pinned key, a sector register, or a federation."
+      "detail": "Checks the recipient using a pinned key or a lookup through a sector register or federation."
     },
     {
       "id": "disclosure",
@@ -143,24 +148,16 @@
     {
       "id": "data-terms",
       "n": 4,
-      "name": "Data terms",
-      "short": "Data's own terms allow it?",
+      "name": "Conditions of use",
+      "short": "Terms allow this use?",
       "question": "Do the terms on each piece of data, and the principal's own rules, allow it to go to this recipient for this purpose?",
       "detail": "Reads the labels in memory. Also decides which terms go out with the data."
     },
     {
-      "id": "limits-approval",
-      "n": 5,
-      "name": "Limits and approval",
-      "short": "Within limits? Ask first?",
-      "question": "Is it inside the spending and rate limits, and does it need the principal's approval?",
-      "detail": "An approval is bound to the exact terms, so a changed offer needs a new approval."
-    },
-    {
       "id": "evidence",
-      "n": 6,
-      "name": "Evidence",
-      "short": "Sign; add terms and origin",
+      "n": 5,
+      "name": "Accountability",
+      "short": "Sign and record the action",
       "question": "Is the message signed, with its terms and provenance attached, and is the decision recorded?",
       "detail": "The last step before anything leaves. It is what makes the action checkable later."
     }
@@ -173,8 +170,8 @@
     },
     {
       "id": "ask-principal",
-      "name": "Ask the principal",
-      "summary": "The action waits for the principal's approval of the exact terms."
+      "name": "Step-up authorization",
+      "summary": "The gate asks the principal to approve the exact action."
     },
     {
       "id": "stop",
@@ -204,7 +201,7 @@
         "id": "authority",
         "name": "Authority",
         "summary": "The mandate chain, and proof of how the person approved it.",
-        "readBy": "authority",
+        "readBy": "mandate",
         "signed": true
       },
       {
@@ -218,26 +215,391 @@
         "id": "evidence",
         "name": "Evidence",
         "summary": "Statements signed by the authority for each claim, or, for a derived answer, the record of how it was derived.",
-        "readBy": "source",
+        "readBy": "trust framework",
         "signed": true
       },
       {
         "id": "terms",
         "name": "Terms of use",
         "summary": "What the receiver may do with it, for what purpose, and for how long.",
-        "readBy": "terms",
+        "readBy": "conditions of use",
         "signed": true
       },
       {
         "id": "provenance",
         "name": "Provenance and quality",
         "summary": "Where each part came from, which activity produced it, how fresh it is and how sure the source was.",
-        "readBy": "fitness, record",
+        "readBy": "reliance, record",
         "signed": true
       }
     ]
   },
   "layers": [
+    {
+      "id": "identity",
+      "group": "plumbing",
+      "name": "Identity",
+      "question": "What names a party, and how is its key found?",
+      "suites": [
+        {
+          "id": "pinned-key",
+          "name": "Web address with a pinned key",
+          "baseline": true,
+          "summary": "Keys are exchanged in advance and looked up locally.",
+          "maturity": "standard",
+          "basis": "JWK thumbprints (RFC 7638)"
+        },
+        {
+          "id": "webid",
+          "name": "WebID",
+          "summary": "The key is published in the party's own profile document.",
+          "maturity": "community draft",
+          "basis": "WebID; W3C Controlled Identifiers 1.0"
+        },
+        {
+          "id": "did",
+          "name": "Decentralized identifier",
+          "summary": "The key is resolved from a DID document.",
+          "maturity": "standard",
+          "basis": "W3C Decentralized Identifiers 1.0"
+        },
+        {
+          "id": "email-endpoint",
+          "name": "Email address as an endpoint",
+          "summary": "An address names a mailbox, with separate evidence of who controls it.",
+          "maturity": "this work",
+          "basis": "mailto identifiers with separate control evidence"
+        },
+        {
+          "id": "anonymous",
+          "name": "No identifier",
+          "summary": "For public requests that need no identity.",
+          "maturity": "this work",
+          "basis": ""
+        }
+      ],
+      "label": "1"
+    },
+    {
+      "id": "meaning",
+      "n": 1,
+      "group": "gap",
+      "name": "Shared meaning",
+      "question": "Do both sides read the terms the same way?",
+      "suites": [
+        {
+          "id": "fixed-vocabulary",
+          "name": "Fixed vocabulary",
+          "baseline": true,
+          "summary": "Both sides use a versioned vocabulary published by one body.",
+          "maturity": "standard",
+          "basis": "RDF vocabularies with versions; W3C Profiles Vocabulary (draft)"
+        },
+        {
+          "id": "registry-lookup",
+          "name": "Registry lookup",
+          "summary": "Terms and mappings are looked up in a shared registry.",
+          "maturity": "this work",
+          "basis": "A term and mapping registry"
+        },
+        {
+          "id": "negotiated",
+          "name": "Negotiated",
+          "summary": "The agents propose and agree terms through a deliberation platform, and a person approves the result.",
+          "maturity": "research",
+          "basis": "Concord deliberation platform"
+        },
+        {
+          "id": "plain-language-upgrade",
+          "name": "Plain language, then upgrade",
+          "summary": "Start in plain language and move to structured terms once both sides support them.",
+          "maturity": "research",
+          "basis": "Plain text first, structured terms when both sides can"
+        }
+      ],
+      "label": "2"
+    },
+    {
+      "id": "authority",
+      "n": 2,
+      "group": "gap",
+      "name": "Delegated authority",
+      "question": "May this agent do this for this person?",
+      "suites": [
+        {
+          "id": "mandate-signed",
+          "name": "Signed mandate, stronger approval on request",
+          "baseline": true,
+          "summary": "A policy signed with a key the person controls. A receiver can ask for proof of how the person approved it, such as a certified face check attested by an identity provider, before it acts.",
+          "maturity": "standard",
+          "basis": "ODRL 2.2 policy in a JWS; step-up as in RFC 9470; WebAuthn"
+        },
+        {
+          "id": "mandate-credential",
+          "name": "Mandate as a verifiable credential",
+          "summary": "The same policy inside a verifiable credential, with a status list so it can be suspended or withdrawn.",
+          "maturity": "standard",
+          "basis": "ODRL 2.2 in a W3C Verifiable Credential 2.0; Bitstring Status List"
+        },
+        {
+          "id": "authorization-server",
+          "name": "Grant from an authorization server",
+          "summary": "The person approves at a server they already use, which issues a grant that names the actions allowed.",
+          "maturity": "standard",
+          "basis": "OAuth rich authorization requests (RFC 9396), token exchange (RFC 8693), or GNAP (RFC 9635)"
+        },
+        {
+          "id": "agent-registry",
+          "name": "Agent registry",
+          "summary": "A registry links each agent to the person or organization behind it, and says what it is registered to do.",
+          "maturity": "draft",
+          "basis": "Agent registries are at draft and vendor stage"
+        }
+      ],
+      "label": "3"
+    },
+    {
+      "id": "authenticity",
+      "n": 3,
+      "group": "gap",
+      "name": "Authenticity",
+      "question": "Is this statement really from its source?",
+      "suites": [
+        {
+          "id": "jws",
+          "name": "Signed statement (JWS)",
+          "baseline": true,
+          "summary": "A compact signature over the statement.",
+          "maturity": "standard",
+          "basis": "JWS (RFC 7515) with EdDSA or ES256; JCS (RFC 8785)"
+        },
+        {
+          "id": "data-integrity",
+          "name": "Data Integrity proof",
+          "summary": "A W3C Data Integrity proof over the statement as a graph.",
+          "maturity": "standard",
+          "basis": "W3C Data Integrity 1.0 with the EdDSA or ECDSA cryptosuites"
+        },
+        {
+          "id": "origin-hosted",
+          "name": "Served from the source's domain",
+          "summary": "The statement is trusted because it is fetched from the source's own web address.",
+          "maturity": "standard",
+          "basis": "HTTPS; a register that anchors each source to its address"
+        },
+        {
+          "id": "selective-disclosure",
+          "name": "Selective disclosure",
+          "summary": "The holder shows only some of the signed claims. The simplest proved derivation: the rule just picks claims.",
+          "maturity": "standard",
+          "basis": "SD-JWT VC or ecdsa-sd-2023; BBS is a candidate recommendation"
+        },
+        {
+          "id": "zk-query-proof",
+          "name": "Zero-knowledge proof of a query",
+          "summary": "A proof that a query over signed statements has a stated result, without showing the statements. A derived statement, proved.",
+          "maturity": "research",
+          "basis": "Zero-knowledge proofs of SPARQL query results over signed credentials"
+        }
+      ],
+      "label": "5"
+    },
+    {
+      "id": "trust",
+      "n": 4,
+      "group": "gap",
+      "name": "Trust framework",
+      "question": "Why should I accept this party or source at all?",
+      "suites": [
+        {
+          "id": "register-chain",
+          "name": "Own list, then a chain of registers",
+          "summary": "The principal's own list is checked first. Otherwise a lookup starts at a root the principal accepts, such as a national register, and follows its delegations to the register that answers for this kind of party.",
+          "baseline": true,
+          "maturity": "this work",
+          "basis": "Modeled on trusted lists (eIDAS), the UK trust framework register, GLEIF vLEI chains and OpenID Federation trust chains"
+        },
+        {
+          "id": "pinned-list",
+          "name": "Own list only",
+          "summary": "Only parties the principal has listed by hand, each with a pinned key. For closed groups and tests.",
+          "maturity": "this work",
+          "basis": ""
+        },
+        {
+          "id": "federation",
+          "name": "Federation membership",
+          "summary": "Membership of a federation, signed by the authority that runs it, with the federation's own rules.",
+          "maturity": "standard",
+          "basis": "OpenID Federation 1.0"
+        },
+        {
+          "id": "trusted-index",
+          "name": "Trusted index",
+          "summary": "Parties are found through an index of records that each source has signed. The index is trusted only for coverage and freshness, and gives a receipt for what it holds.",
+          "maturity": "standard",
+          "basis": "SCITT signed statements and receipts (RFC 9943); DCAT 3"
+        },
+        {
+          "id": "reputation",
+          "name": "Reputation",
+          "summary": "Scores for how a party's agents have behaved, from a rating service the principal accepts.",
+          "maturity": "research",
+          "basis": "No standards-track scheme exists"
+        }
+      ],
+      "label": "6"
+    },
+    {
+      "id": "reliance",
+      "group": "gap",
+      "n": 4.5,
+      "label": "7",
+      "name": "Reliance",
+      "question": "How far should I rely on this, for this task?",
+      "note": "Split out of the trust framework layer. Authenticity says who said it. The trust framework says whether to accept them. Reliance says how much weight their statement gets here.",
+      "suites": [
+        {
+          "id": "precedence-rules",
+          "name": "Precedence and freshness rules",
+          "baseline": true,
+          "summary": "For each kind of claim, rules say which kind of source wins when two disagree and how old is too old. The principal can mark their own facts, such as: take a professional's word over mine.",
+          "maturity": "this work",
+          "basis": "PROV-O for sources; ranked statements"
+        },
+        {
+          "id": "stated-confidence",
+          "name": "Stated confidence",
+          "summary": "Each claim carries how sure its source is and how that was worked out. The receiver sets a threshold per task. A model's own confidence counts as uncalibrated unless a method is given.",
+          "maturity": "draft",
+          "basis": "W3C Data Quality Vocabulary (a note); RDF 1.2 annotations (candidate recommendation)"
+        },
+        {
+          "id": "corroboration",
+          "name": "Two sources must agree",
+          "summary": "A claim is relied on only when independent sources agree within a tolerance.",
+          "maturity": "this work",
+          "basis": ""
+        },
+        {
+          "id": "quality-certificate",
+          "name": "Certified quality",
+          "summary": "A third party certifies that a data set or index meets a stated quality policy: accurate, up to date, complete.",
+          "maturity": "draft",
+          "basis": "W3C Data Quality Vocabulary quality certificates and policies"
+        }
+      ]
+    },
+    {
+      "id": "usage-control",
+      "n": 5,
+      "group": "gap",
+      "name": "Usage control",
+      "question": "What may be done with the data, and who enforces it?",
+      "suites": [
+        {
+          "id": "odrl-rules",
+          "name": "ODRL terms, rules only",
+          "baseline": true,
+          "summary": "Terms are ODRL policies checked by code.",
+          "maturity": "standard",
+          "basis": "ODRL 2.2, a stated subset, three-valued evaluation"
+        },
+        {
+          "id": "odrl-model-tighten",
+          "name": "Rules, and a model that may tighten",
+          "summary": "A model may make the answer stricter but never looser.",
+          "maturity": "research",
+          "basis": "ODRL 2.2 plus a model that can only narrow"
+        },
+        {
+          "id": "human-approval",
+          "name": "Human approval",
+          "summary": "Rules decide what they can. A person approves each use the rules do not settle.",
+          "maturity": "this work",
+          "basis": "ODRL 2.2 plus approvals bound to the exact action"
+        },
+        {
+          "id": "solid-access-control",
+          "name": "Solid access control",
+          "summary": "The terms are translated into access rules on a pod that grant no more than the mandate allows.",
+          "maturity": "community draft",
+          "basis": "Solid access control (WAC or ACP); Linked Web Storage access grants"
+        }
+      ],
+      "label": "8"
+    },
+    {
+      "id": "commitments",
+      "n": 6,
+      "group": "gap",
+      "name": "Commitments",
+      "question": "What was agreed, and is it binding?",
+      "suites": [
+        {
+          "id": "signed-offer-acceptance",
+          "name": "Signed offer and acceptance",
+          "baseline": true,
+          "summary": "Each side signs the exact terms. The acceptance refers to the offer by its digest.",
+          "maturity": "standard",
+          "basis": "ODRL Offer and Agreement; JWS over the terms digest"
+        },
+        {
+          "id": "agreement-credential",
+          "name": "Agreement credential",
+          "summary": "One countersigned record of what was agreed.",
+          "maturity": "standard",
+          "basis": "W3C Verifiable Credential 2.0 with two proofs"
+        }
+      ],
+      "label": "9"
+    },
+    {
+      "id": "accountability",
+      "n": 7,
+      "group": "gap",
+      "name": "Accountability and redress",
+      "question": "What happens when something goes wrong?",
+      "suites": [
+        {
+          "id": "local-ledger",
+          "name": "Signed ledger on each side",
+          "baseline": true,
+          "summary": "Each party keeps a hash-chained record of its own decisions.",
+          "maturity": "this work",
+          "basis": "Hash-chained signed entries"
+        },
+        {
+          "id": "pod-mirror",
+          "name": "Record mirrored to a pod",
+          "summary": "As the baseline, and the record is also kept in a pod the principal controls.",
+          "maturity": "community draft",
+          "basis": "Solid or Linked Web Storage"
+        },
+        {
+          "id": "regulator-claim",
+          "name": "Claim to a regulator",
+          "summary": "As the baseline, and a wronged party can file a claim with a regulator using its record. The person who delegated the act answers for it.",
+          "maturity": "this work",
+          "basis": "Follows sector complaint routes; EU AI Act logging and oversight duties"
+        },
+        {
+          "id": "vendor-fault",
+          "name": "Fault passed to the vendor",
+          "summary": "As the baseline, and when the record shows the act was outside the mandate, the claim moves to whoever built or runs the agent.",
+          "maturity": "this work",
+          "basis": "Product liability and contract terms"
+        },
+        {
+          "id": "reputation-post",
+          "name": "Public reputation",
+          "summary": "As the baseline, and a wronged party's agent can publish what happened, with evidence a reader can check.",
+          "maturity": "research",
+          "basis": ""
+        }
+      ],
+      "label": "10"
+    },
     {
       "id": "transport",
       "group": "plumbing",
@@ -320,371 +682,6 @@
         }
       ],
       "label": "·"
-    },
-    {
-      "id": "identity",
-      "group": "plumbing",
-      "name": "Identity",
-      "question": "What names a party, and how is its key found?",
-      "suites": [
-        {
-          "id": "pinned-key",
-          "name": "Web address with a pinned key",
-          "baseline": true,
-          "summary": "Keys are exchanged in advance and looked up locally.",
-          "maturity": "standard",
-          "basis": "JWK thumbprints (RFC 7638)"
-        },
-        {
-          "id": "webid",
-          "name": "WebID",
-          "summary": "The key is published in the party's own profile document.",
-          "maturity": "community draft",
-          "basis": "WebID; W3C Controlled Identifiers 1.0"
-        },
-        {
-          "id": "did",
-          "name": "Decentralized identifier",
-          "summary": "The key is resolved from a DID document.",
-          "maturity": "standard",
-          "basis": "W3C Decentralized Identifiers 1.0"
-        },
-        {
-          "id": "email-endpoint",
-          "name": "Email address as an endpoint",
-          "summary": "An address names a mailbox, with separate evidence of who controls it.",
-          "maturity": "this work",
-          "basis": "mailto identifiers with separate control evidence"
-        },
-        {
-          "id": "anonymous",
-          "name": "No identifier",
-          "summary": "For public requests that need no identity.",
-          "maturity": "this work",
-          "basis": ""
-        }
-      ],
-      "label": "·"
-    },
-    {
-      "id": "meaning",
-      "n": 1,
-      "group": "gap",
-      "name": "Shared meaning",
-      "question": "Do both sides read the terms the same way?",
-      "suites": [
-        {
-          "id": "fixed-vocabulary",
-          "name": "Fixed vocabulary",
-          "baseline": true,
-          "summary": "Both sides use a versioned vocabulary published by one body.",
-          "maturity": "standard",
-          "basis": "RDF vocabularies with versions; W3C Profiles Vocabulary (draft)"
-        },
-        {
-          "id": "registry-lookup",
-          "name": "Registry lookup",
-          "summary": "Terms and mappings are looked up in a shared registry.",
-          "maturity": "this work",
-          "basis": "A term and mapping registry"
-        },
-        {
-          "id": "negotiated",
-          "name": "Negotiated",
-          "summary": "The agents propose and agree terms through a deliberation platform, and a person approves the result.",
-          "maturity": "research",
-          "basis": "Concord deliberation platform"
-        },
-        {
-          "id": "plain-language-upgrade",
-          "name": "Plain language, then upgrade",
-          "summary": "Start in plain language and move to structured terms once both sides support them.",
-          "maturity": "research",
-          "basis": "Plain text first, structured terms when both sides can"
-        }
-      ],
-      "label": "1"
-    },
-    {
-      "id": "authority",
-      "n": 2,
-      "group": "gap",
-      "name": "Delegated authority",
-      "question": "May this agent do this for this person?",
-      "suites": [
-        {
-          "id": "mandate-signed",
-          "name": "Signed mandate, stronger approval on request",
-          "baseline": true,
-          "summary": "A policy signed with a key the person controls. A receiver can ask for proof of how the person approved it, such as a certified face check attested by an identity provider, before it acts.",
-          "maturity": "standard",
-          "basis": "ODRL 2.2 policy in a JWS; step-up as in RFC 9470; WebAuthn"
-        },
-        {
-          "id": "mandate-credential",
-          "name": "Mandate as a verifiable credential",
-          "summary": "The same policy inside a verifiable credential, with a status list so it can be suspended or withdrawn.",
-          "maturity": "standard",
-          "basis": "ODRL 2.2 in a W3C Verifiable Credential 2.0; Bitstring Status List"
-        },
-        {
-          "id": "authorization-server",
-          "name": "Grant from an authorization server",
-          "summary": "The person approves at a server they already use, which issues a grant that names the actions allowed.",
-          "maturity": "standard",
-          "basis": "OAuth rich authorization requests (RFC 9396), token exchange (RFC 8693), or GNAP (RFC 9635)"
-        },
-        {
-          "id": "agent-registry",
-          "name": "Agent registry",
-          "summary": "A registry links each agent to the person or organization behind it, and says what it is registered to do.",
-          "maturity": "draft",
-          "basis": "Agent registries are at draft and vendor stage"
-        }
-      ],
-      "label": "2"
-    },
-    {
-      "id": "authenticity",
-      "n": 3,
-      "group": "gap",
-      "name": "Authenticity",
-      "question": "Is this statement really from its source?",
-      "suites": [
-        {
-          "id": "jws",
-          "name": "Signed statement (JWS)",
-          "baseline": true,
-          "summary": "A compact signature over the statement.",
-          "maturity": "standard",
-          "basis": "JWS (RFC 7515) with EdDSA or ES256; JCS (RFC 8785)"
-        },
-        {
-          "id": "data-integrity",
-          "name": "Data Integrity proof",
-          "summary": "A W3C Data Integrity proof over the statement as a graph.",
-          "maturity": "standard",
-          "basis": "W3C Data Integrity 1.0 with the EdDSA or ECDSA cryptosuites"
-        },
-        {
-          "id": "origin-hosted",
-          "name": "Served from the source's domain",
-          "summary": "The statement is trusted because it is fetched from the source's own web address.",
-          "maturity": "standard",
-          "basis": "HTTPS; a register that anchors each source to its address"
-        },
-        {
-          "id": "selective-disclosure",
-          "name": "Selective disclosure",
-          "summary": "The holder shows only some of the signed claims. The simplest proved derivation: the rule just picks claims.",
-          "maturity": "standard",
-          "basis": "SD-JWT VC or ecdsa-sd-2023; BBS is a candidate recommendation"
-        },
-        {
-          "id": "zk-query-proof",
-          "name": "Zero-knowledge proof of a query",
-          "summary": "A proof that a query over signed statements has a stated result, without showing the statements. A derived statement, proved.",
-          "maturity": "research",
-          "basis": "Zero-knowledge proofs of SPARQL query results over signed credentials"
-        }
-      ],
-      "label": "3"
-    },
-    {
-      "id": "trust",
-      "n": 4,
-      "group": "gap",
-      "name": "Trust framework",
-      "question": "Why should I accept this party or source at all?",
-      "suites": [
-        {
-          "id": "register-chain",
-          "name": "Own list, then a chain of registers",
-          "summary": "The principal's own list is checked first. Otherwise a lookup starts at a root the principal accepts, such as a national register, and follows its delegations to the register that answers for this kind of party.",
-          "baseline": true,
-          "maturity": "this work",
-          "basis": "Modeled on trusted lists (eIDAS), the UK trust framework register, GLEIF vLEI chains and OpenID Federation trust chains"
-        },
-        {
-          "id": "pinned-list",
-          "name": "Own list only",
-          "summary": "Only parties the principal has listed by hand, each with a pinned key. For closed groups and tests.",
-          "maturity": "this work",
-          "basis": ""
-        },
-        {
-          "id": "federation",
-          "name": "Federation membership",
-          "summary": "Membership of a federation, signed by the authority that runs it, with the federation's own rules.",
-          "maturity": "standard",
-          "basis": "OpenID Federation 1.0"
-        },
-        {
-          "id": "trusted-index",
-          "name": "Trusted index",
-          "summary": "Parties are found through an index of records that each source has signed. The index is trusted only for coverage and freshness, and gives a receipt for what it holds.",
-          "maturity": "standard",
-          "basis": "SCITT signed statements and receipts (RFC 9943); DCAT 3"
-        },
-        {
-          "id": "reputation",
-          "name": "Reputation",
-          "summary": "Scores for how a party's agents have behaved, from a rating service the principal accepts.",
-          "maturity": "research",
-          "basis": "No standards-track scheme exists"
-        }
-      ],
-      "label": "4"
-    },
-    {
-      "id": "reliance",
-      "group": "gap",
-      "n": 4.5,
-      "label": "4b",
-      "name": "Reliance",
-      "question": "How far should I rely on this, for this task?",
-      "note": "Split out of the trust framework layer. Authenticity says who said it. The trust framework says whether to accept them. Reliance says how much weight their statement gets here.",
-      "suites": [
-        {
-          "id": "precedence-rules",
-          "name": "Precedence and freshness rules",
-          "baseline": true,
-          "summary": "For each kind of claim, rules say which kind of source wins when two disagree and how old is too old. The principal can mark their own facts, such as: take a professional's word over mine.",
-          "maturity": "this work",
-          "basis": "PROV-O for sources; ranked statements"
-        },
-        {
-          "id": "stated-confidence",
-          "name": "Stated confidence",
-          "summary": "Each claim carries how sure its source is and how that was worked out. The receiver sets a threshold per task. A model's own confidence counts as uncalibrated unless a method is given.",
-          "maturity": "draft",
-          "basis": "W3C Data Quality Vocabulary (a note); RDF 1.2 annotations (candidate recommendation)"
-        },
-        {
-          "id": "corroboration",
-          "name": "Two sources must agree",
-          "summary": "A claim is relied on only when independent sources agree within a tolerance.",
-          "maturity": "this work",
-          "basis": ""
-        },
-        {
-          "id": "quality-certificate",
-          "name": "Certified quality",
-          "summary": "A third party certifies that a data set or index meets a stated quality policy: accurate, up to date, complete.",
-          "maturity": "draft",
-          "basis": "W3C Data Quality Vocabulary quality certificates and policies"
-        }
-      ]
-    },
-    {
-      "id": "usage-control",
-      "n": 5,
-      "group": "gap",
-      "name": "Usage control",
-      "question": "What may be done with the data, and who enforces it?",
-      "suites": [
-        {
-          "id": "odrl-rules",
-          "name": "ODRL terms, rules only",
-          "baseline": true,
-          "summary": "Terms are ODRL policies checked by code.",
-          "maturity": "standard",
-          "basis": "ODRL 2.2, a stated subset, three-valued evaluation"
-        },
-        {
-          "id": "odrl-model-tighten",
-          "name": "Rules, and a model that may tighten",
-          "summary": "A model may make the answer stricter but never looser.",
-          "maturity": "research",
-          "basis": "ODRL 2.2 plus a model that can only narrow"
-        },
-        {
-          "id": "human-approval",
-          "name": "Human approval",
-          "summary": "Rules decide what they can. A person approves each use the rules do not settle.",
-          "maturity": "this work",
-          "basis": "ODRL 2.2 plus approvals bound to the exact action"
-        },
-        {
-          "id": "solid-access-control",
-          "name": "Solid access control",
-          "summary": "The terms are translated into access rules on a pod that grant no more than the mandate allows.",
-          "maturity": "community draft",
-          "basis": "Solid access control (WAC or ACP); Linked Web Storage access grants"
-        }
-      ],
-      "label": "5"
-    },
-    {
-      "id": "commitments",
-      "n": 6,
-      "group": "gap",
-      "name": "Commitments",
-      "question": "What was agreed, and is it binding?",
-      "suites": [
-        {
-          "id": "signed-offer-acceptance",
-          "name": "Signed offer and acceptance",
-          "baseline": true,
-          "summary": "Each side signs the exact terms. The acceptance refers to the offer by its digest.",
-          "maturity": "standard",
-          "basis": "ODRL Offer and Agreement; JWS over the terms digest"
-        },
-        {
-          "id": "agreement-credential",
-          "name": "Agreement credential",
-          "summary": "One countersigned record of what was agreed.",
-          "maturity": "standard",
-          "basis": "W3C Verifiable Credential 2.0 with two proofs"
-        }
-      ],
-      "label": "6"
-    },
-    {
-      "id": "accountability",
-      "n": 7,
-      "group": "gap",
-      "name": "Accountability and redress",
-      "question": "What happens when something goes wrong?",
-      "suites": [
-        {
-          "id": "local-ledger",
-          "name": "Signed ledger on each side",
-          "baseline": true,
-          "summary": "Each party keeps a hash-chained record of its own decisions.",
-          "maturity": "this work",
-          "basis": "Hash-chained signed entries"
-        },
-        {
-          "id": "pod-mirror",
-          "name": "Record mirrored to a pod",
-          "summary": "As the baseline, and the record is also kept in a pod the principal controls.",
-          "maturity": "community draft",
-          "basis": "Solid or Linked Web Storage"
-        },
-        {
-          "id": "regulator-claim",
-          "name": "Claim to a regulator",
-          "summary": "As the baseline, and a wronged party can file a claim with a regulator using its record. The person who delegated the act answers for it.",
-          "maturity": "this work",
-          "basis": "Follows sector complaint routes; EU AI Act logging and oversight duties"
-        },
-        {
-          "id": "vendor-fault",
-          "name": "Fault passed to the vendor",
-          "summary": "As the baseline, and when the record shows the act was outside the mandate, the claim moves to whoever built or runs the agent.",
-          "maturity": "this work",
-          "basis": "Product liability and contract terms"
-        },
-        {
-          "id": "reputation-post",
-          "name": "Public reputation",
-          "summary": "As the baseline, and a wronged party's agent can publish what happened, with evidence a reader can check.",
-          "maturity": "research",
-          "basis": ""
-        }
-      ],
-      "label": "7"
     }
   ],
   "parties": [
@@ -891,7 +888,7 @@
         "id": "ASI02",
         "name": "Tool misuse and exploitation",
         "risk": "The agent uses a tool it holds in a way nobody approved.",
-        "answer": "Every tool call is a proposed action. The mandate, limits and approval checks run on each one.",
+        "answer": "Every tool call is a proposed action. Every call passes the outbound mandate check, which applies the mandate’s limits.",
         "where": [
           "mandate",
           "limits-approval"
@@ -939,7 +936,7 @@
         "id": "ASI06",
         "name": "Memory and context poisoning",
         "risk": "A false fact is planted in memory and steers later decisions.",
-        "answer": "Only admitted items are stored. Each fact keeps its source, time, terms and confidence. The fitness check decides which source wins when two disagree.",
+        "answer": "Only admitted items are stored. Each fact keeps its source, time, terms and confidence. The reliance check decides which source wins when two disagree.",
         "where": [
           "fitness",
           "memory",
@@ -979,7 +976,7 @@
         "id": "ASI09",
         "name": "Human-agent trust exploitation",
         "risk": "The agent talks its principal into approving something they should not.",
-        "answer": "The approval request is built by the gate from the rule and the facts, not written by the model. High-risk approvals need a step-up check that the person is present.",
+        "answer": "The gate builds the approval request from the rule and the facts. High-risk approvals require confirmation that the principal is present.",
         "where": [
           "limits-approval",
           "human-approval",
@@ -1015,7 +1012,7 @@
       {
         "id": "R-status",
         "name": "Status and withdrawal",
-        "text": "Mandates, credentials and register entries can be withdrawn. The source and authority checks look up their status.",
+        "text": "Mandates, credentials and register entries can be withdrawn. The trust framework and mandate checks look up their status.",
         "check": "authority",
         "from": [
           "ASI03",
@@ -1107,7 +1104,7 @@
       {
         "ours": "The five inbound checks",
         "standard": "Verification and validation (W3C Verifiable Credentials 2.0)",
-        "note": "Integrity is verification: is it authentic and current. Source, authority, terms and fitness are validation: does it meet this receiver's rules."
+        "note": "Integrity is verification: is it authentic and current. Trust framework, mandate, conditions of use and reliance are validation: does it meet this receiver's rules."
       },
       {
         "ours": "Header and proof",
@@ -1145,6 +1142,16 @@
         "note": "Where data came from and what was done to it."
       },
       {
+        "ours": "Trust framework, register",
+        "standard": "Trust list, trust registry",
+        "note": "Who is accepted for what, and who says so."
+      },
+      {
+        "ours": "Reliance",
+        "standard": "No standard property for confidence exists. Builds on the W3C Data Quality Vocabulary, PROV and ranked statements",
+        "note": "How much weight a statement gets for a task. A new layer, split from the trust framework."
+      },
+      {
         "ours": "Terms of use",
         "standard": "termsOfUse (W3C Verifiable Credentials 2.0), expressed as an ODRL policy: permission, prohibition, duty",
         "note": "What the receiver may do with the data."
@@ -1155,9 +1162,14 @@
         "note": "Ordinary code that decides, outside the model."
       },
       {
-        "ours": "Trust framework, register",
-        "standard": "Trust list, trust registry",
-        "note": "Who is accepted for what, and who says so."
+        "ours": "Trust anchor store",
+        "standard": "Trust store",
+        "note": "Holds the principal’s own list with pinned keys, the roots they accept, and cached lookup answers."
+      },
+      {
+        "ours": "Step-up authorization",
+        "standard": "Transaction approval",
+        "note": "The outbound gate holds an action until the principal approves that exact action."
       },
       {
         "ours": "Agent description",
@@ -1168,22 +1180,17 @@
         "ours": "Record",
         "standard": "Audit log; signed statement and receipt (IETF SCITT)",
         "note": "The append-only account of each decision."
-      },
-      {
-        "ours": "Reliance",
-        "standard": "No standard property for confidence exists. Builds on the W3C Data Quality Vocabulary, PROV and ranked statements",
-        "note": "How much weight a statement gets for a task. A new layer, split from the trust framework."
       }
     ]
   },
   "trustResolution": {
-    "title": "Trust is looked up, not stored in one place",
-    "text": "An agent does not carry one list of everyone it trusts. It keeps a short list of its own: people and services its principal has chosen, each for particular tasks. For everyone else it asks. A lookup starts at a root the principal accepts and follows delegations until it reaches the register that can answer, much as a name lookup follows the domain name system. A national root can point to the business register for companies and to a regulator's register for lenders. An international root can link national ones. Every answer comes back signed, says how fresh it is, and is kept with the path that produced it.",
+    "title": "How the agent resolves trust",
+    "text": "The trust anchor store holds the principal’s own list with pinned keys and the roots they accept. For other parties, a lookup starts at an accepted root and follows delegations to the register that can answer. A national root can point to the business register for companies and to a regulator’s register for lenders. An international root can link national ones. Each answer is signed, and the inbound gate caches it with its lookup path until it expires.",
     "levels": [
       {
         "id": "own-list",
         "name": "The principal's own list",
-        "text": "Friends, family and services the principal trusts, each for named tasks. Checked first. Can also block."
+        "text": "Friends, family and services the principal trusts, each with a pinned key and named tasks. Checked first. Can also block."
       },
       {
         "id": "root",
@@ -1234,7 +1241,7 @@
       {
         "id": "sources",
         "name": "Source statements",
-        "summary": "Signed by whoever is the authority for each claim. The source check runs on these issuers, never on whoever worked out the answer."
+        "summary": "Signed by whoever is the authority for each claim. The trust framework check verifies that each issuer is accepted for its claim."
       },
       {
         "id": "rule",
@@ -1310,7 +1317,7 @@
     "partOf": "commitments",
     "name": "Settlement",
     "question": "How is money moved, and what shows that it was?",
-    "note": "A payment settles an agreement. Whichever is chosen, the same checks run: the amount, the payee, the mandate, the approval, and that it is paid once.",
+    "note": "A payment settles an agreement. Each method uses the same outbound checks. The mandate covers the amount and payee, and the gate holds the payment for step-up authorization when required. The record shows whether it was paid once.",
     "suites": [
       {
         "id": "rdf-order",

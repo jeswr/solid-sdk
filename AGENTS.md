@@ -57,7 +57,10 @@ package plan or explicit maintainer direction.
 4. **One Turbo gate:** `pnpm run gate` runs lint, dependency-first build, typecheck, and test for
    packages affected relative to `main` plus their dependents, with local caching. Use
    `pnpm run gate:full` at session close and before mirror publishing. Build precedes typecheck/test
-   because dist is not committed and workspace `.d.ts` resolution needs built output. roborev
+   because dist is not committed and workspace `.d.ts` resolution needs built output. In CI,
+   `.github/workflows/gate.yml` runs the same checks as parallel shards: each heavy test suite has
+   its own runner and `rest` takes every other package; a package moved into a heavy shard must be
+   excluded from `rest` in the same change. roborev
    reviews every commit (`.roborev.toml`: codex / gpt-5.6-sol, min severity low); read verdicts
    and address findings.
 

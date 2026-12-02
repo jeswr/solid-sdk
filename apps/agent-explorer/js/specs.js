@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // The Specifications view: spec documents bundled from docs/specs/agent/*.md. Classic script.
 (function () {
   'use strict';
@@ -7,7 +8,8 @@
   var R = (AX.render = AX.render || {});
   var GROUPS = [
     ['0', 'Overview and core'],
-    ['1', 'Layers'],
+    ['properties', 'Properties'],
+    ['1', 'Bindings'],
     ['2', 'Baseline'],
     ['3', 'Profiles'],
     ['4', 'Conformance'],
@@ -27,12 +29,13 @@
     var nav = '<nav class="spec-nav" aria-label="Specification documents">';
     var grouped = {};
     specs.forEach(function (s) {
-      var g = /^\d/.test(s.id) ? s.id[0] : '?';
+      var g = AX.propertySpecDocs.includes(s.id) ? 'properties' : /^\d/.test(s.id) ? s.id[0] : '?';
       (grouped[g] = grouped[g] || []).push(s);
     });
     GROUPS.concat([['?', 'Other']]).forEach(function (g) {
       var list = grouped[g[0]];
       if (!list) return;
+      list.sort(function (a, b) { return AX.specDocumentRank(a.id) - AX.specDocumentRank(b.id); });
       nav += '<h3>' + esc(g[1]) + '</h3><ul>' + list.map(function (s) {
         return '<li><a href="' + docHref(s.id) + '"' + (s.id === doc.id ? ' aria-current="page"' : '') + '>' + esc(s.title) + '</a></li>';
       }).join('') + '</ul>';

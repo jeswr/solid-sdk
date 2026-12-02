@@ -1,12 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import type { RdfReadResult, ReadResult, StorageClient } from "@jeswr/storage-client";
 import { isAuxiliaryResource, StorageError } from "@jeswr/storage-client";
 import { canonicalize } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
-import { documentUrl, error, requireScoped, scoped } from "./common.js";
+import { deadline, documentUrl, error, requireScoped, scoped, throwIfAborted } from "./common.js";
 import type { Resource } from "./rdf.js";
 import {
   addRegistration,
@@ -151,18 +152,20 @@ export function solidIndex(storage: StorageClient, webId: string) {
   async function findAll(
     classes: string[],
     sources: Set<TypeSource>,
+    callerSignal?: AbortSignal,
   ): Promise<Map<string, FoundRegistration[]>> {
     const output = new Map(classes.map((iri) => [iri, [] as FoundRegistration[]]));
     // Neither Solid index requested (e.g. only "lws-search"): no request, not even the profile.
     if (output.size === 0 || !(sources.has("private") || sources.has("public"))) return output;
     const wanted = new Map<string, Map<string, FoundRegistration>>();
     for (const iri of classes) wanted.set(canonicalize(iri), new Map());
-    const read = reader(storage, AbortSignal.timeout(30_000));
+    const read = reader(storage, deadline(callerSignal));
     const { indexes } = await discovery(read, sources);
     // The cap counts distinct locations per class, as before sources existed.
     const distinct = new Map<string, Set<string>>();
     let count = 0;
     for (const [url, source] of indexes) {
+      throwIfAborted(callerSignal, url);
       const document = await read(url);
       if (!document) continue;
       for (const reg of indexDataset(document).registrations) {
@@ -236,9 +239,11 @@ export function solidIndex(storage: StorageClient, webId: string) {
     container: boolean,
     visibility: "private" | "public",
     remove: boolean,
+    callerSignal?: AbortSignal,
   ) {
-    const signal = AbortSignal.timeout(30_000);
+    const signal = deadline(callerSignal);
     for (let attempt = 0; ; attempt++) {
+      throwIfAborted(callerSignal, profileUrl, remove ? "DELETE" : "PUT");
       try {
         const read = mutationReader(storage, signal);
         const card = await read(profileUrl);
@@ -328,7 +333,10 @@ export function solidIndex(storage: StorageClient, webId: string) {
         const retry =
           cause instanceof StorageError &&
           (cause.code === "precondition-failed" || cause.code === "conflict");
-        if (!retry || attempt >= 2) throw cause;
+        if (!retry) throw cause;
+        // A caller that aborted during the attempt gets the abort, not the conflict it would retry.
+        throwIfAborted(callerSignal, profileUrl, remove ? "DELETE" : "PUT");
+        if (attempt >= 2) throw cause;
       }
     }
   }

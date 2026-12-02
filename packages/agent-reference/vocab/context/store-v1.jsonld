@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)",
   "@context": {
     "@version": 1.1,
     "@protected": true,
@@ -441,6 +441,10 @@
       "@type": "@id"
     },
     "MemoryItem": "https://w3id.org/jeswr/awp#MemoryItem",
+    "provenanceVersion": {
+      "@id": "https://w3id.org/jeswr/awp#provenanceVersion",
+      "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
     "compactProofDigest": {
       "@id": "https://w3id.org/jeswr/awp#compactProofDigest"
     },

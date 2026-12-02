@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+import type { ResourceGrant } from "./grants.js";
+
 /** Structural key-value seam; values must support structured cloning, including CryptoKeys. */
 export interface KvStore<T extends {} = {}> {
   getItem(key: string): Promise<T | null>;
@@ -48,8 +50,11 @@ export interface PodAuthOptions {
   allowInsecureLoopback?: boolean;
   clock?: () => number;
   /**
-   * Largest body `auth.fetch` or `auth.fetchFor` buffers for replay after a 401 (default 16 MiB).
-   * Larger buffered bodies reject. Blob/File bodies supplied in init replay without buffering or this cap.
+   * Largest request body `auth.fetch` or `auth.fetchFor` buffers so it can replay a request after a
+   * 401 challenge (default 16 MiB, `16 * 1024 * 1024`). A larger body rejects with
+   * `ReplayBodyTooLargeError` before anything is sent; a streamed body is cancelled as soon as it
+   * passes the limit, so a stream of unknown length is never buffered whole. `Blob`/`File` bodies
+   * supplied in init replay without buffering and are not limited. `0` buffers only empty bodies.
    */
   maxReplayBodyBytes?: number;
 }
@@ -72,7 +77,45 @@ export interface Identity {
   clientId: string | null;
   protocol: "solid-oidc" | "lws";
   storages: readonly string[];
+  /**
+   * How the WebID's storages were found, or why none receives credentials automatically. Show
+   * `source: "none"` to the user: requests to their pod then go out anonymous (a private pod
+   * looks unreadable), and the fix is `pim:storage` in the profile or `boundary.roots`.
+   */
+  storageDiscovery?: StorageDiscovery;
 }
+
+/**
+ * Provenance of the automatic credential roots. `profile`: the profile's `pim:storage`.
+ * Otherwise only the server that served the WebID document can declare the storage, and only a
+ * container on the WebID's origin that holds the document, preferring the nearest:
+ * `storage-description` (claimed by the document's Solid storage description link) or
+ * `storage-type` (an ancestor container whose HEAD carries `Link: <pim:Storage>; rel="type"`).
+ * Reasons for `none`: `no-storage-declared` (no such evidence, an unreadable container that might
+ * itself be the storage stopped the search, or past a passed container the only candidate was not
+ * a typed, unclaimed pod nested in a claimed server storage), `profile-redirected` (the WebID
+ * document was reached through any redirect, same-origin included, or one the platform hid),
+ * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
+ * profile response carries several or a cross-origin storage description link, a claimed
+ * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a transient failure: network error, 5xx
+ * or 429; the next login or restore tries again), `storage-ineligible` (declared storages failed
+ * the scheme or `boundary.eligible` policy; `declaredBy` says whether the profile or the server
+ * declared them). `none` means no automatic root: requests outside the configured
+ * `boundary.roots` go out anonymous. Absent when no WebID was learned or `boundary.automatic` is
+ * false.
+ */
+export type StorageDiscovery =
+  | { source: "profile" }
+  | { source: "storage-description" | "storage-type"; root: string }
+  | {
+      source: "none";
+      reason:
+        | "no-storage-declared"
+        | "profile-redirected"
+        | "storage-unconfirmed"
+        | "discovery-failed";
+    }
+  | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" };
 
 /** Credential-free ownership snapshot from a pod-auth Identity. Missing identifiers fail closed. */
 export type GrantOwner = Pick<Identity, "webId" | "issuer" | "grantId">;
@@ -89,13 +132,20 @@ export interface LoginHint {
   webId?: string;
   issuer?: string;
 }
-export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge";
+export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge" | "grants";
 export interface AuthEvent {
   type: AuthEventType;
   identity: Identity | null;
   timestamp: number;
   /** Challenged resource; supplied for challenge events. */
   url?: string;
+  /** The account's resource grants after the change; supplied for grants events. */
+  grants?: readonly ResourceGrant[];
+}
+
+/** Options for one {@link PodAuth.grantResource} call. */
+export interface GrantResourceOptions {
+  signal?: AbortSignal;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -139,6 +189,15 @@ export interface FetchForOptions {
 export interface PodAuth {
   fetch: typeof fetch;
   /**
+   * `fetch` that never starts user interaction, for background readers such as thumbnail loaders.
+   * Cached credentials, refresh grants and UMA/LWS exchanges from an existing session still run.
+   * Where `fetch` would open `ui.getWebId`, `ui.chooseIssuer` or `ui.getCode` (including a
+   * `prompt=none` request), it resolves with the challenged 401 response instead. Requests outside
+   * the credential boundary behave exactly as with `fetch`. Requires an account selected by
+   * `login()` or `restore()`; agents never interact, so theirs equals `fetch`.
+   */
+  nonInteractiveFetch: typeof fetch;
+  /**
    * Pin a fetch to the current account/session. Extra resource origins receive only this session's
    * Solid-OIDC DPoP credentials; they never broaden `fetch`, grant storage access, run LWS/UMA
    * exchange or start sign-in. LWS sessions and agents reject extra origins. Redirects from extra
@@ -180,4 +239,21 @@ export interface PodAuth {
   /** Reports current claims without discovery, refresh or UI interaction. */
   identity(): Promise<Identity | null>;
   on(event: AuthEventType, handler: (event: AuthEvent) => void): () => void;
+  /**
+   * Let the signed-in account open one resource or container on someone else's storage, which
+   * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
+   * the browser reports user activation, a call without one is refused. The grant receives this
+   * account's credentials for reads and writes alike, and nothing else changes: it never becomes
+   * a storage, an authorization-server trust anchor or a login context, and redirects out of it
+   * get no credentials. Grants stay in memory for this account and end at logout, expiry or
+   * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
+   * returns the covering grant. Interactive cores only; agents and test doubles may omit it.
+   */
+  grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
+  /** Remove a grant by grant or exact root. Returns true on removal. Each credentialed send checks the current boundary. */
+  revokeResource?(grant: ResourceGrant | string): boolean;
+  /** This account's current resource grants, in the order they were made. */
+  grants?(): readonly ResourceGrant[];
+  /** Whether `url` is inside one of this account's resource grants. Synchronous. */
+  isWithinGrantedScope?(url: string | URL): boolean;
 }

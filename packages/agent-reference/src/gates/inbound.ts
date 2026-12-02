@@ -1,3 +1,16 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -146,6 +159,7 @@ import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../
 import { assessSourceAuthority, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
+  type AuthorityRefusal,
   alternativeInstalled,
   type ContentAdmissionScope,
   CURABLE_CLAIM_FAILURES,
@@ -153,11 +167,15 @@ import {
   claimRequest,
   contentScopesOf,
   defaultName,
+  factAuthorities,
+  factProvenance,
   type GateContext,
   type GateMemory,
   type ItemTerms,
+  MISSING_FACT_PROVENANCE,
   NOT_APPLICABLE,
   PASS_CODE,
+  recheckRetainedAuthorities,
   refsFor,
   resolutionTrace,
 } from "./common.js";
@@ -171,6 +189,10 @@ import {
 
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
+
+function isSubjectQueryAnswer(claim: Claim): boolean {
+  return typeof (claim.derivation as JsonObject | undefined)?.subjectConsent === "string";
+}
 
 export interface InboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
@@ -189,6 +211,10 @@ export interface InboundDeps {
     receipt: PaymentFacts,
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
+  readonly presentedSubjectGrant?: (
+    digest: string,
+    taskId: string | undefined,
+  ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
@@ -261,6 +287,25 @@ export const claimSchema = z
   .passthrough();
 type Claim = z.infer<typeof claimSchema>;
 
+type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };
+
+interface FactUseRequest {
+  readonly purpose?: string;
+  readonly retentionDays?: number;
+  readonly at: string;
+}
+
+type ClaimAssessment = Awaited<ReturnType<InboundGate["assessClaim"]>>;
+
+interface CorroborationCandidate {
+  readonly claim: Claim;
+  readonly authorities: readonly Iri[];
+}
+
+function sourceAuthorities(checked: ClaimAssessment): Iri[] {
+  return [...(checked.resolution?.authorities ?? []), ...(checked.authorities ?? [])];
+}
+
 const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
   admit: "pass",
   "ask-more": "ask-more",
@@ -270,6 +315,7 @@ const OUTCOME_VERDICT: Record<InboundOutcome, Verdict> = {
 
 export class InboundGate {
   private activePaymentDocument: unknown;
+  private deferredTrace?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
   private readonly unavailableLegacyCredentials = new Set<string>();
@@ -312,16 +358,14 @@ export class InboundGate {
   }
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
-  /** Authority settled per conversation (the representation statement accepted). */
-  private corroborationPool: Claim[] = [];
   private claimFailure: { outcome: "refuse" | "ask-more"; reason: string } | undefined;
   private getClaimFailure() {
     return this.claimFailure;
   }
-  setCorroborationPool(claims: Claim[]): void {
-    this.corroborationPool = claims;
-  }
+  /** Authority settled per conversation (the representation statement accepted). */
   private readonly authorityByConversation = new Map<string, { id: string; party: string }>();
+  /** A certificate can substitute for per-record fitness during the admission that verified it. */
+  private readonly certifiedAt = new WeakMap<AdmittedFact, string>();
 
   constructor(private readonly deps: InboundDeps) {}
 
@@ -348,13 +392,14 @@ export class InboundGate {
 
   /** Emit to the trace sink, if any. */
   emit(event: TraceEventInput, observation?: TraceObservation): void {
-    this.deps.gate.sink?.emit(
-      {
-        ...event,
-        ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
-      },
-      observation,
-    );
+    const sink = this.deps.gate.sink;
+    if (!sink) return;
+    const input = {
+      ...event,
+      ...(this.activePaymentDocument ? { settlementDocument: this.activePaymentDocument } : {}),
+    };
+    if (this.deferredTrace) this.deferredTrace.push(() => sink.emit(input, observation));
+    else sink.emit(input, observation);
   }
 
   /** A wire unit arrived over the carriage. Opens its admission. */
@@ -1250,23 +1295,79 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
+  /** Check usability independently of task coverage or precedence holds. */
+  assessFactUse(fact: AdmittedFact, request: FactUseRequest, fresh = false): FactUse {
+    const { gate, identity } = this.deps;
+    if (!fact.statement || fact.digest !== digestOf(fact.statement)) return { usable: false };
+    const quality = StatementQualityNode.from({
+      ...fact.statement,
+      method: fact.method ?? fact.statement.method,
+    } as Claim);
+    if (
+      !(fresh && this.certifiedAt.get(fact) === request.at) &&
+      this.statementFitness(quality, request.at).verdict !== "pass"
+    )
+      return { usable: false };
+    if (
+      evaluateItemTerms(fact.terms, {
+        ...request,
+        agent: identity.actor,
+        action: "use",
+        target: fact.id,
+      }).verdict !== "pass"
+    )
+      return { usable: false };
+
+    const authorities = factAuthorities(fact);
+    // The current admission checked the source trust store even without an own-list resolver.
+    if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
+    const authorityRefusal = recheckRetainedAuthorities(gate.resolver, authorities, request.at);
+    return authorityRefusal ? { usable: false, authorityRefusal } : { usable: true };
+  }
+
   resolvePrecedence(
     purpose: string | undefined,
     task = this.deps.gate.taskId ?? "*",
+    fresh: ReadonlySet<string> = new Set(),
+    at = this.deps.now(),
+    retentionDays?: number,
   ): string | undefined {
-    for (const rule of this.deps.gate.reliance?.rules ?? []) {
+    const { reliance } = this.deps.gate;
+    const { memory } = this.deps;
+    const request = { purpose, at, retentionDays };
+    for (const rule of reliance?.rules ?? []) {
       if (!rule.precedence) continue;
-      const facts = [...this.deps.memory.facts.values()].filter(
-        (f) =>
-          f.claimType === rule.claimType &&
-          f.admittedPurpose === purpose &&
-          f.statement &&
-          fitnessOf(
-            StatementQualityNode.from(f.statement as Claim),
-            this.deps.gate.reliance,
-            this.deps.now(),
-          ).verdict === "pass",
-      );
+      const inScope = (fact: AdmittedFact) =>
+        fact.claimType === rule.claimType && fact.admittedPurpose === purpose;
+      const reopened = new Set<string>();
+      const facts: AdmittedFact[] = [];
+      for (const fact of memory.facts.values()) {
+        if (!inScope(fact)) continue;
+        const use = this.assessFactUse(fact, request, fresh.has(fact.id));
+        if (use.usable) facts.push(fact);
+        else reopened.add(fact.id);
+      }
+      const eligibleHolds: AdmittedFact[] = [];
+      const heldBy = new Map<string, string[]>();
+      for (const fact of Object.values(memory.precedenceHolds)) {
+        if (!inScope(fact) || memory.facts.has(fact.id)) continue;
+        const use = this.assessFactUse(fact, request);
+        if (use.usable) eligibleHolds.push(fact);
+        else reopened.add(fact.id);
+        const dependencies = [...(fact.disputedWith ?? [])];
+        if (fact.supersededBy) dependencies.push(fact.supersededBy);
+        for (const id of dependencies) {
+          const dependents = heldBy.get(id) ?? [];
+          dependents.push(fact.id);
+          heldBy.set(id, dependents);
+        }
+      }
+      // Follow the holds even through ineligible intermediates. The set visits each ID once.
+      for (const id of reopened) {
+        for (const dependent of heldBy.get(id) ?? []) reopened.add(dependent);
+      }
+      const alternatives = new Set(eligibleHolds.filter((fact) => reopened.has(fact.id)));
+      facts.push(...alternatives);
       const groups = new Map<string, AdmittedFact[]>();
       for (const fact of facts) {
         const key = digestOf({ subject: fact.subject, period: fact.statement?.period ?? null });
@@ -1294,7 +1395,10 @@ export class InboundGate {
           ),
         );
       for (const group of groups.values()) {
-        if (new Set(group.map((f) => digestOf(value(f)))).size < 2) continue;
+        if (new Set(group.map((f) => digestOf(value(f)))).size < 2) {
+          for (const fact of group) if (alternatives.has(fact)) memory.resumePrecedence(fact);
+          continue;
+        }
         const policy = rule.precedence;
         const compare = (a: AdmittedFact, b: AdmittedFact) => {
           const ar = policy.sources.indexOf(a.source),
@@ -1328,7 +1432,10 @@ export class InboundGate {
           return detail;
         }
         for (const fact of group) {
-          if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) continue;
+          if (fact.id === winner.id || digestOf(value(fact)) === digestOf(value(winner))) {
+            if (alternatives.has(fact)) memory.resumePrecedence(fact);
+            continue;
+          }
           this.deps.memory.holdForPrecedence(
             fact,
             {
@@ -1449,10 +1556,37 @@ export class InboundGate {
   }
 
   /** Source: who stands behind one relayed claim, and is that source accepted for it? */
+  private queryBindingFailure(claim: Claim, taskId: string | undefined) {
+    const derivation = claim.derivation as JsonObject | undefined;
+    const presented =
+      typeof derivation?.queryGrant === "string"
+        ? this.deps.presentedSubjectGrant?.(derivation.queryGrant, taskId)
+        : undefined;
+    if (derivation?.subjectConsent === undefined && !presented) return;
+    if (
+      presented &&
+      presented.taskMatches &&
+      presented.issuer === claim.issuer &&
+      presented.subject === claim.subject &&
+      presented.consent === derivation?.subjectConsent
+    )
+      return;
+    return {
+      verdict: "fail" as const,
+      reason: "source-not-authoritative",
+      claim,
+      rule: {
+        id: "DA-13",
+        text: "A subject query answer must match the grant the reader presented.",
+      },
+    };
+  }
+
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
     subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
+    taskId = this.deps.gate.taskId,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1461,6 +1595,7 @@ export class InboundGate {
     indexReceiptFailed?: true;
     verifiedCondition?: false;
     methodOverride?: string;
+    authorities?: readonly Iri[];
     resolution?: Resolution;
     rule?: { id: string; text: string };
   }> {
@@ -1481,6 +1616,8 @@ export class InboundGate {
         issuer = node.string("issuer")!,
         kind = node.string("claimType")!,
         about = node.string("subject") ?? subject;
+      const bindingFailure = this.queryBindingFailure(claim, taskId);
+      if (bindingFailure) return bindingFailure;
       const input = {
         evaluator: this.deps.identity.actor,
         source: issuer,
@@ -1567,6 +1704,8 @@ export class InboundGate {
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
     if (check.signer?.subject !== issuer)
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
+    const bindingFailure = this.queryBindingFailure(s, taskId);
+    if (bindingFailure) return bindingFailure;
     this.observeVerified(s, item);
     if (this.deps.gate.organizations && check.signer) {
       const current = await this.organizations()?.key(
@@ -1656,6 +1795,12 @@ export class InboundGate {
       verdict,
       reason,
       claim: s,
+      ...(outcome === "accepted" &&
+      signerParty &&
+      metadata.method === "derived" &&
+      (s.derivation as JsonObject | undefined)?.assurance === "attested"
+        ? { authorities: [signerParty] }
+        : {}),
       ...(resolution ? { resolution } : {}),
       ...(resolution?.rule
         ? {
@@ -1820,23 +1965,30 @@ export class InboundGate {
   }
 
   /** Brief 26e seam: certification also precedes optional admission-batch quality work. */
-  private async qualityIsCertified(
+  private async qualityCertifier(
     claim: unknown,
     at: string,
     carriedBy?: string,
-  ): Promise<boolean> {
+  ): Promise<Iri | undefined> {
     const certificate = this.deps.gate.qualityCertificate;
-    return certificate
-      ? certifiedQuality(claim, {
-          ...certificate,
-          trust: this.deps.trust,
-          at,
-          verifier: this.deps.identity.actor,
-          evaluatorParty: this.deps.identity.party,
-          carriedBy,
-          record: this.deps.record,
-        })
-      : false;
+    if (!certificate) return undefined;
+    const accepted = await certifiedQuality(claim, {
+      ...certificate,
+      trust: this.deps.trust,
+      at,
+      verifier: this.deps.identity.actor,
+      evaluatorParty: this.deps.identity.party,
+      carriedBy,
+      blockPolicy: this.deps.gate.resolver,
+      currentTime: () => this.deps.now(),
+      onBlock: (block) =>
+        this.verdictEvent("source", "fail", "The receiver cannot rely on this quality certifier.", {
+          reason: "source-not-authoritative",
+          ...resolutionTrace(block, this.deps.gate),
+        }),
+      record: this.deps.record,
+    });
+    return accepted ? certificate.policy.certifier : undefined;
   }
 
   /** Source, terms and fitness of one claim: one event each. Returns whether all passed. */
@@ -1965,7 +2117,7 @@ export class InboundGate {
     return result;
   }
 
-  private derivationSourceCheck() {
+  private derivationSourceCheck(authorities = new Set<Iri>()) {
     const recordedBlocks = new Set<string>();
     return (issuer: string, claimType: string, subject: string | undefined): boolean => {
       const lookup = {
@@ -1991,7 +2143,13 @@ export class InboundGate {
       }
       const assessed = resolution ?? this.deps.trust.assessSource(lookup);
       const permitted = this.deps.gate.claimSources?.[claimType];
-      return assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
+      const accepted =
+        assessed.outcome === "accepted" && (!permitted || permitted.includes(issuer));
+      if (accepted) {
+        authorities.add(issuer);
+        for (const party of resolution?.authorities ?? []) authorities.add(party);
+      }
+      return accepted;
     };
   }
 
@@ -2009,12 +2167,50 @@ export class InboundGate {
     return assessment;
   };
 
+  /** A corroboration input contributes only after its source and terms checks pass. */
+  async corroborationCandidate(
+    assessment: ClaimAssessment | undefined,
+    carriedBy?: Iri,
+    requestAt?: string,
+  ): Promise<CorroborationCandidate | undefined> {
+    const claim = assessment?.claim;
+    if (!claim || assessment.verdict !== "pass") return undefined;
+    const rules = this.deps.gate.reliance?.rules ?? [];
+    if (
+      !(this.deps.gate.incomeCorroboration && claim.claimType === "deposit.balance") &&
+      !rules.some(
+        (rule) =>
+          rule.completeness === claim.claimType ||
+          (rule.corroboration && rule.claimType === claim.claimType),
+      )
+    )
+      return undefined;
+    const at = requestAt ?? this.deps.now();
+    const quality = StatementQualityNode.from({
+      ...claim,
+      method: assessment.methodOverride ?? claim.method,
+    });
+    if (!qualityTimesWellFormed(quality)) return undefined;
+    const fit = this.statementFitness(quality, at).verdict === "pass";
+    const certifier = fit ? undefined : await this.qualityCertifier(claim, at, carriedBy);
+    if (!fit && !certifier) return undefined;
+    return {
+      claim,
+      authorities: [
+        claim.issuer,
+        ...sourceAuthorities(assessment),
+        ...(certifier ? [certifier] : []),
+      ],
+    };
+  }
+
   async claimChecks(
     item: EvidenceItem,
     subject: Iri | undefined,
     need: {
       purpose?: Iri;
       retentionDays?: number;
+      at?: string;
       task: string;
       taskId?: string;
       carriedBy?: string;
@@ -2026,12 +2222,13 @@ export class InboundGate {
       contentTask?: string;
     },
     phase: "source" | "terms" | "fitness",
-    cache: Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>,
+    cache: Map<string, ClaimAssessment>,
     termsOk: Map<string, boolean> = new Map(),
+    candidates: readonly CorroborationCandidate[] = [],
   ): Promise<boolean> {
     let r = cache.get(item.value);
     if (!r) {
-      r = await this.assessClaim(item, subject);
+      r = await this.assessClaim(item, subject, undefined, need.taskId);
       cache.set(item.value, r);
     }
     if (
@@ -2068,6 +2265,9 @@ export class InboundGate {
           claim: r.claim,
           resolution: indexBlock,
         };
+        cache.set(item.value, r);
+      } else {
+        r = { ...r, authorities: [...(r.authorities ?? []), this.deps.gate.trustedIndex.source] };
         cache.set(item.value, r);
       }
     }
@@ -2218,7 +2418,8 @@ export class InboundGate {
       }
     }
     if (phase === "source" && r.verdict === "pass" && c?.derivation && opaque) {
-      const acceptsSource = this.derivationSourceCheck();
+      const authorities = new Set(r.authorities);
+      const acceptsSource = this.derivationSourceCheck(authorities);
       const result = await verifyOpaqueDerivation({
         statement: c as JsonObject,
         signerParty: r.signerParty,
@@ -2276,6 +2477,7 @@ export class InboundGate {
         claim: c,
         verdict: "pass",
         reason: "source-accepted",
+        authorities: [...authorities],
         ...(result.reportedBySubject ? { methodOverride: "reported-by-subject" } : {}),
       });
       return true;
@@ -2304,6 +2506,19 @@ export class InboundGate {
         return false;
       }
       const record = c.derivation as JsonObject;
+      const authorities = new Set(r.authorities);
+      for (const input of derived.inputs) {
+        const current = this.deps.memory.facts.get(input.id);
+        const provenance = current?.digest === input.digest ? factAuthorities(current) : undefined;
+        if (!provenance) {
+          const reason = "source-not-authoritative";
+          cache.set(item.value, { ...r, verdict: "fail", reason });
+          this.failedClaim(c, reason, need.taskId ?? need.task);
+          this.verdictEvent("source", "fail", MISSING_FACT_PROVENANCE, { reason });
+          return false;
+        }
+        for (const party of provenance) authorities.add(party);
+      }
       for (const input of (record.inputs ?? []) as JsonObject[]) {
         const lookup = {
           evaluator: this.deps.identity.actor,
@@ -2345,21 +2560,27 @@ export class InboundGate {
           );
           return false;
         }
+        authorities.add(lookup.source);
+        for (const party of resolution?.authorities ?? []) authorities.add(party);
       }
+      r = { ...r, authorities: [...authorities] };
+      cache.set(item.value, r);
     }
     if (phase === "source") {
       this.verdictEvent(
         "source",
         r.verdict,
-        r.indexReceiptFailed
-          ? r.resolution
-            ? "The receiver cannot rely on the blocked index."
-            : "The index receipt does not establish the lender statement's inclusion in an accepted index history."
-          : r.reason === "evidence-invalid"
-            ? `${label} does not verify against its issuer's pinned key.`
-            : r.verdict === "pass"
-              ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
-              : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
+        r.rule?.id === "DA-13" && r.verdict === "fail"
+          ? "The signed query answer does not match the reader’s presented grant."
+          : r.indexReceiptFailed
+            ? r.resolution
+              ? "The receiver cannot rely on the blocked index."
+              : "The index receipt does not establish the lender statement's inclusion in an accepted index history."
+            : r.reason === "evidence-invalid"
+              ? `${label} does not verify against its issuer's pinned key.`
+              : r.verdict === "pass"
+                ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
+                : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
         {
           ...(r.reason ? { reason: r.reason } : {}),
           ...(r.rule ? { rule: r.rule } : {}),
@@ -2368,7 +2589,7 @@ export class InboundGate {
         r.verdict !== "pass" ? { kind: "withheld-statement", evidence: item, claim: c } : undefined,
       );
       if (c && r.reason === "source-unknown" && this.deps.gate.resolver?.pinnedOnly)
-        this.deps.gate.sink?.emit({
+        this.emit({
           part: "principal",
           kind: "ask-principal",
           reason: "source-unknown",
@@ -2384,7 +2605,8 @@ export class InboundGate {
     }
     if (!c || r.verdict !== "pass") return false;
     const receivedClaim = c;
-    const at = this.deps.now();
+    const authorities = new Set(sourceAuthorities(r));
+    const at = need.at ?? this.deps.now();
     const terms = c.terms as ItemTerms | undefined;
     if (phase === "terms") {
       const t = evaluateItemTerms(terms, {
@@ -2470,6 +2692,7 @@ export class InboundGate {
       const interpretation = await interpretEmployment(c, {
         ...this.deps.gate.registryMeaning,
         publisherBlock: this.mappingPublisherBlock,
+        onPublisher: (publisher) => authorities.add(publisher),
         seenVersions: this.mappingVersions,
         trust: this.deps.trust,
         at,
@@ -2525,16 +2748,16 @@ export class InboundGate {
     const quality = StatementQualityNode.from({ ...c, method: r.methodOverride ?? c.method });
     // A certificate exempts per-record freshness, never the timestamp syntax (sst-ans.113).
     const wellFormed = qualityTimesWellFormed(quality);
-    const certified = wellFormed && (await this.qualityIsCertified(c, at, need.carriedBy));
+    const certifier = wellFormed ? await this.qualityCertifier(c, at, need.carriedBy) : undefined;
     const f = !wellFormed
       ? { verdict: "fail" as const, ageDays: undefined, reason: "malformed", rule: undefined }
-      : certified
+      : certifier
         ? { verdict: "pass" as const, ageDays: undefined, reason: undefined, rule: undefined }
         : this.statementFitness(quality, at);
     this.verdictEvent(
       "fitness",
       f.verdict,
-      certified
+      certifier
         ? "An accepted current certificate covers this index, dataset, product category and quality policy; no per-record freshness check is applied."
         : f.verdict === "pass"
           ? `${label} is fit for ${need.task}: ${c.method ?? "method unstated"}, ${f.ageDays} days old.`
@@ -2556,15 +2779,19 @@ export class InboundGate {
       this.deps.gate.incomeCorroboration &&
       StatementQualityNode.from(c).claimType === "income.gross.monthly-series"
     ) {
-      const corroborated = corroborateIncome(c, this.corroborationPool, {
-        settings: this.deps.gate.incomeCorroboration,
-        trust: this.deps.trust,
-        reliance: this.deps.gate.reliance,
-        at,
-        verifier: this.deps.identity.actor,
-        purpose: need.purpose,
-        record: this.deps.record,
-      });
+      const corroborated = corroborateIncome(
+        c,
+        candidates.map(({ claim }) => claim),
+        {
+          settings: this.deps.gate.incomeCorroboration,
+          trust: this.deps.trust,
+          reliance: this.deps.gate.reliance,
+          at,
+          verifier: this.deps.identity.actor,
+          purpose: need.purpose,
+          record: this.deps.record,
+        },
+      );
       this.verdictEvent(
         "fitness",
         corroborated.ok ? "pass" : "ask-more",
@@ -2578,22 +2805,29 @@ export class InboundGate {
         this.claimFailure = { outcome: "ask-more", reason: corroborated.reason };
         return false;
       }
+      for (const party of candidates[corroborated.candidateIndex]!.authorities)
+        authorities.add(party);
     }
     const completeness = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
     )?.completeness;
-    if (
-      completeness &&
-      !this.corroborationPool.some(
-        (candidate) =>
-          candidate.claimType === completeness &&
-          candidate.subject === receivedClaim.subject &&
-          candidate.complete === true &&
-          candidate.forClaim === receivedClaim.claimType &&
-          this.deps.memory.facts.get(candidate.id ?? "")?.digest === digestOf(candidate) &&
-          digestOf(candidate.period ?? null) === digestOf(receivedClaim.period ?? null),
-      )
-    ) {
+    const completenessAuthorities = completeness
+      ? candidates
+          .filter(
+            ({ claim: candidate }) =>
+              candidate.claimType === completeness &&
+              candidate.subject === receivedClaim.subject &&
+              candidate.complete === true &&
+              candidate.forClaim === receivedClaim.claimType &&
+              digestOf(candidate.period ?? null) === digestOf(receivedClaim.period ?? null),
+          )
+          .map(({ claim: candidate }) => {
+            const fact = this.deps.memory.facts.get(candidate.id ?? "");
+            return fact && fact.digest === digestOf(candidate) ? factAuthorities(fact) : undefined;
+          })
+          .find((authorities) => authorities !== undefined)
+      : undefined;
+    if (completeness && !completenessAuthorities) {
       this.verdictEvent(
         "fitness",
         "ask-more",
@@ -2604,27 +2838,29 @@ export class InboundGate {
       this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
       return false;
     }
+    for (const party of completenessAuthorities ?? []) authorities.add(party);
     const corroboration = this.deps.gate.reliance?.rules.find(
       (r) => r.claimType === receivedClaim.claimType,
     )?.corroboration;
     if (corroboration) {
-      const comparable = (claim: JsonObject) =>
+      const comparable = (claim: Claim) =>
         Object.fromEntries(
           Object.entries(claim).filter(
             ([key]) =>
               !["id", "issuer", "method", "asOf", "issuedAt", "terms", "validUntil"].includes(key),
           ),
         );
-      const matches = this.corroborationPool.filter(
-        (candidate) =>
+      const valueDigest = digestOf(comparable(c));
+      const matches = candidates.filter(
+        ({ claim: candidate }) =>
           candidate.subject === receivedClaim.subject &&
           candidate.claimType === receivedClaim.claimType &&
-          digestOf(comparable(candidate as JsonObject)) === digestOf(comparable(c as JsonObject)),
+          digestOf(comparable(candidate)) === valueDigest,
       );
-      const issuers = new Set(matches.map((claim) => claim.issuer));
+      const issuers = new Set(matches.map(({ claim }) => claim.issuer));
       const controllers = new Set(
         matches
-          .map((claim) => this.deps.trust.data.controllers?.[claim.issuer])
+          .map(({ claim }) => this.deps.trust.data.controllers?.[claim.issuer])
           .filter((controller) => typeof controller === "string" && controller.length > 0),
       );
       const count = corroboration.independent
@@ -2641,6 +2877,7 @@ export class InboundGate {
         this.claimFailure = { outcome: "ask-more", reason: "completeness-not-established" };
         return false;
       }
+      for (const match of matches) for (const party of match.authorities) authorities.add(party);
     }
 
     let mapped = false;
@@ -2654,6 +2891,7 @@ export class InboundGate {
       const result = await mapCodeClaim(c as JsonObject, {
         ...this.deps.gate.codeMappings,
         publisherBlock: this.mappingPublisherBlock,
+        onPublisher: (publisher) => authorities.add(publisher),
         attestedDerivers: this.deps.gate.attestedDerivers,
         purpose: need.purpose ?? "",
         trust: this.deps.trust,
@@ -2708,12 +2946,31 @@ export class InboundGate {
         { reason: "fit-for-use" },
       );
     }
+    if (receivedClaim.issuer !== c.issuer) authorities.add(receivedClaim.issuer);
+    if (certifier) authorities.add(certifier);
+    const block = this.deps.gate.resolver?.resolveAuthorityBlock(
+      [c.issuer, ...authorities],
+      at,
+      (party) => `May the agent rely on ${party} for this statement?`,
+    );
+    if (block) {
+      const reason = "source-not-authoritative";
+      this.failedClaim(receivedClaim, reason, need.taskId ?? need.task);
+      this.verdictEvent("source", "fail", block.path[0]?.says ?? block.answer, {
+        reason,
+        ...resolutionTrace(block, this.deps.gate),
+      });
+      return false;
+    }
     const fact: AdmittedFact = {
       ...(original ? { original } : {}),
       ...(this.deps.memory.receivingReceipt && {
         admittingDelivery: {
           receipt: this.deps.memory.receivingReceipt,
-          task: this.deps.gate.taskId ?? need.taskId ?? need.task,
+          task:
+            (isSubjectQueryAnswer(c) ? need.taskId : this.deps.gate.taskId) ??
+            need.taskId ??
+            need.task,
         },
       }),
       admittedPurpose: need.purpose,
@@ -2729,12 +2986,13 @@ export class InboundGate {
         : {}),
       label,
       claimType: c.claimType,
-      source: c.issuer,
+      ...factProvenance(c.issuer, authorities),
       subject: c.subject ?? "unknown",
       ...((r.methodOverride ?? c.method) ? { method: r.methodOverride ?? c.method } : {}),
       ...(c.asOf ? { asOf: c.asOf } : {}),
       ...(c.terms ? { terms: c.terms as ItemTerms } : {}),
     };
+    if (certifier) this.certifiedAt.set(fact, at);
     this.deps.memory.facts.set(fact.id, fact);
     if (mapped)
       this.deps.memory.enter(this.deps.gate.taskId ?? need.taskId ?? need.task, {
@@ -2772,13 +3030,17 @@ export class InboundGate {
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
-  storeEvent(c: Claim, chat?: string): void {
+  storeEvent(c: Claim, chat?: string, includeAnswer = false): void {
     const terms = c.terms as ItemTerms | undefined;
-    const method = this.deps.memory.facts.get(c.id ?? digestOf(c))?.method ?? c.method;
+    const stored = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const method = stored?.method ?? c.method;
     this.emit(
       {
         part: "memory",
         kind: "store",
+        ...(includeAnswer && stored && this.deps.gate.sink?.linked
+          ? { linkedInputs: [memoryLink(stored)] }
+          : {}),
         fact: {
           id: c.id ?? digestOf(c),
           label: this.labelOf(c),
@@ -2787,12 +3049,14 @@ export class InboundGate {
           value:
             ((c as JsonObject).derivation as JsonObject | undefined)?.type === "code-mapping"
               ? { codeList: c.codeList, code: c.code, derivation: c.derivation }
-              : ((c as JsonObject).balance ??
-                (c as JsonObject).monthly ??
-                (c as JsonObject).decision ??
-                (c as JsonObject).product ??
-                (c as JsonObject).level ??
-                null),
+              : includeAnswer && (typeof c.value === "number" || typeof c.value === "boolean")
+                ? c.value
+                : ((c as JsonObject).balance ??
+                  (c as JsonObject).monthly ??
+                  (c as JsonObject).decision ??
+                  (c as JsonObject).product ??
+                  (c as JsonObject).level ??
+                  null),
           source: c.issuer,
           ...(method ? { method } : {}),
           ...(c.asOf ? { asOf: c.asOf } : {}),
@@ -2827,6 +3091,7 @@ export class InboundGate {
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
       readonly task: string;
       readonly purpose?: Iri;
       readonly taskId?: Iri;
@@ -2887,49 +3152,64 @@ export class InboundGate {
         );
       }
     }
-    const candidates: Claim[] = [];
-    for (const item of reference ? [] : items) {
+    const assess = async (item: EvidenceItem) => {
       const checked = await this.assessClaim(
-        { role: "credential", format: item.format ?? "jws-compact", value: item.jws },
-        opts.subject,
+        item,
+        opts.expectedSubject ?? opts.subject,
+        undefined,
+        opts.taskId ?? opts.task,
       );
-      if (checked.verdict !== "pass" || !checked.claim) continue;
-      const c = checked.claim;
       if (
-        evaluateItemTerms(c.terms as ItemTerms | undefined, {
-          name: this.deps.gate.name,
-          agent: this.deps.identity.actor,
-          action: "use",
-          target: c.id ?? "",
-          purpose: opts.purpose,
-          at: this.deps.now(),
-        }).verdict === "pass" &&
-        qualityTimesWellFormed(StatementQualityNode.from(c)) &&
-        ((await this.qualityIsCertified(c, this.deps.now())) ||
-          fitnessOf(StatementQualityNode.from(c), this.deps.gate.reliance, this.deps.now())
-            .verdict === "pass")
+        checked.verdict === "pass" &&
+        opts.expectedSubject !== undefined &&
+        checked.claim?.subject !== opts.expectedSubject
       )
-        candidates.push(c);
+        return {
+          ...checked,
+          verdict: "fail" as const,
+          reason: "source-not-authoritative",
+          rule: { id: "DA-13", text: "A query answer must be about the requested subject." },
+        };
+      return checked;
+    };
+    const evidence: EvidenceItem[] = items.map(({ format, jws }) => ({
+      role: "credential",
+      format: format ?? "jws-compact",
+      value: jws,
+    }));
+    // Preserve the direct-read verification record. Only the full gate passes below
+    // can supply corroboration or stamp an admission's provenance.
+    let needsBatch = false;
+    for (const item of reference ? [] : evidence) {
+      const checked = await assess(item);
+      const kind = checked.claim?.claimType;
+      needsBatch ||=
+        checked.verdict === "pass" &&
+        ((kind === "income.gross.monthly-series" && !!this.deps.gate.incomeCorroboration) ||
+          (this.deps.gate.reliance?.rules.some(
+            (rule) => rule.claimType === kind && (rule.corroboration || rule.completeness),
+          ) ??
+            false));
     }
-    this.corroborationPool = candidates;
-    for (const item of items) {
+    const batched = needsBatch && items.length > 1;
+    const candidates: CorroborationCandidate[] = [];
+    const fresh = new Set<string>();
+    const prepare = async (ev: EvidenceItem) => {
       this.claimFailure = undefined;
-      const ev: EvidenceItem = {
-        role: "credential",
-        format: item.format ?? "jws-compact",
-        value: item.jws,
-      };
-      const cache = new Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>();
-      const r = await this.assessClaim(ev, opts.subject);
+      const checked = new Map<string, ClaimAssessment>();
+      const termsOk = new Map<string, boolean>();
+      const r = await assess(ev);
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
-      cache.set(item.jws, r);
+      checked.set(ev.value, r);
       const label = r.claim ? this.labelOf(r.claim) : "A statement";
       if (reference && (r.reason === "evidence-invalid" || r.reason === "unknown-key" || !r.claim))
-        return refuseReference(
-          "integrity",
-          "bad-signature",
-          "The referenced statement’s own signature could not be verified.",
-        );
+        return {
+          refusal: refuseReference(
+            "integrity",
+            "bad-signature",
+            "The referenced statement’s own signature could not be verified.",
+          ),
+        };
       if (r.reason === "evidence-invalid" || r.reason === "unknown-key") {
         this.verdictEvent("integrity", "fail", `${label} does not verify against a pinned key.`, {
           reason: r.reason,
@@ -2943,7 +3223,7 @@ export class InboundGate {
           refusedStatement,
         );
         refused++;
-        continue;
+        return {};
       }
       this.verdictEvent(
         "integrity",
@@ -2969,13 +3249,15 @@ export class InboundGate {
             (v) => v.claimType === r.claim?.claimType && v.currency === r.claim?.currency,
           )
         )
-          return refuseReference(
-            "source",
-            "source-not-authoritative",
-            "The statement the pod returned is outside the signed reference or agreed request.",
-          );
+          return {
+            refusal: refuseReference(
+              "source",
+              "source-not-authoritative",
+              "The statement the pod returned is outside the signed reference or agreed request.",
+            ),
+          };
       }
-      const sourceOk = await this.claimChecks(ev, opts.subject, opts, "source", cache);
+      const sourceOk = await this.claimChecks(ev, opts.subject, opts, "source", checked);
       if (!sourceOk && r.claim)
         this.deps.memory.refusals[
           `${this.deps.gate.taskId ?? opts.taskId ?? opts.task}|${r.claim.claimType}|${r.claim.subject ?? ""}`
@@ -2987,15 +3269,19 @@ export class InboundGate {
             "The reference read is refused.",
             "source-not-authoritative",
           );
-          return { admitted: 0, refused: 1, reason: "source-not-authoritative" };
+          return {
+            refusal: { admitted: 0, refused: 1, reason: "source-not-authoritative" as const },
+          };
         }
         const earlier = this.authorityByConversation.get(reference.conversation);
         if (!earlier || earlier.party !== reference.pointer.owner)
-          return refuseReference(
-            "authority",
-            "representation-invalid",
-            "No accepted representation in this conversation covers the reference.",
-          );
+          return {
+            refusal: refuseReference(
+              "authority",
+              "representation-invalid",
+              "No accepted representation in this conversation covers the reference.",
+            ),
+          };
         this.verdictEvent(
           "authority",
           "pass",
@@ -3018,11 +3304,13 @@ export class InboundGate {
           opts.purpose !== p.purpose ||
           (translated && (!p.policies?.length || !p.policies.every((id) => policyIds.has(id))))
         )
-          return refuseReference(
-            "terms",
-            "terms-not-acceptable",
-            "The statement terms, policy provenance or effective access do not match the signed reference.",
-          );
+          return {
+            refusal: refuseReference(
+              "terms",
+              "terms-not-acceptable",
+              "The statement terms, policy provenance or effective access do not match the signed reference.",
+            ),
+          };
       } else {
         this.verdictEvent(
           "authority",
@@ -3031,7 +3319,6 @@ export class InboundGate {
           { reason: NOT_APPLICABLE.noAction },
         );
       }
-      const termsOk = new Map<string, boolean>();
       const termsNeed = reference
         ? {
             ...opts,
@@ -3042,65 +3329,112 @@ export class InboundGate {
           }
         : opts;
       const termsPassed =
-        sourceOk && (await this.claimChecks(ev, opts.subject, termsNeed, "terms", cache, termsOk));
+        sourceOk &&
+        (await this.claimChecks(ev, opts.subject, termsNeed, "terms", checked, termsOk));
       if (reference && termsPassed && !reference.evidenceSchema?.safeParse(r.claim).success)
-        return refuseReference(
-          "fitness",
-          "evidence-invalid",
-          "The signed statement does not match the operation's evidence schema.",
-        );
-      const ok =
-        termsPassed && (await this.claimChecks(ev, opts.subject, opts, "fitness", cache, termsOk));
-      if (!ok) {
-        refused++;
-        const reason =
-          this.getClaimFailure()?.reason ??
-          (r.claim
-            ? this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`]
-            : r.reason);
-        const request =
-          r.claim && reason ? this.requiredFailure(r.claim, reason, opts.operation) : undefined;
+        return {
+          refusal: refuseReference(
+            "fitness",
+            "evidence-invalid",
+            "The signed statement does not match the operation's evidence schema.",
+          ),
+        };
+      const sourceFailure = this.claimFailure;
+      const finish = async () => {
+        this.claimFailure = sourceFailure;
+        const ok =
+          termsPassed &&
+          (await this.claimChecks(ev, opts.subject, opts, "fitness", checked, termsOk, candidates));
+        if (!ok) {
+          refused++;
+          const reason =
+            this.getClaimFailure()?.reason ??
+            (r.claim
+              ? this.deps.memory.refusals[`statement:${r.claim.id ?? digestOf(r.claim)}`]
+              : r.reason);
+          const request =
+            r.claim && reason ? this.requiredFailure(r.claim, reason, opts.operation) : undefined;
+          this.decisionEvent(
+            reference
+              ? "refuse"
+              : request
+                ? "ask-more"
+                : (this.getClaimFailure()?.outcome ?? "refuse"),
+            request ?? `${label} is refused and kept out of memory.`,
+            reason,
+            undefined,
+            undefined,
+            reference ? undefined : refusedStatement,
+          );
+          return reference ? (reason as ReasonCode) : undefined;
+        }
+        const claim = (checked.get(ev.value)?.claim ?? r.claim) as Claim;
         this.decisionEvent(
-          reference
-            ? "refuse"
-            : request
-              ? "ask-more"
-              : (this.getClaimFailure()?.outcome ?? "refuse"),
-          request ?? `${label} is refused and kept out of memory.`,
-          reason,
+          "admit",
+          `${label} is admitted.`,
           undefined,
           undefined,
-          reference ? undefined : refusedStatement,
+          undefined,
+          this.admissionObservation([claim]),
         );
-        if (reference) return { admitted: 0, refused: 1, reason: reason as ReasonCode };
-        continue;
+        this.storeEvent(
+          claim,
+          undefined,
+          opts.expectedSubject !== undefined || isSubjectQueryAnswer(claim),
+        );
+        const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
+        if (fact && !opts.policyMetadata) {
+          const granted = reference
+            ? { ...fact, dataUseGrant: reference.pointer.terms.grant }
+            : fact;
+          if (reference) this.deps.memory.facts.set(fact.id, granted);
+          const task = isSubjectQueryAnswer(r.claim ?? claim)
+            ? (opts.taskId ?? opts.task)
+            : (this.deps.gate.taskId ?? opts.taskId ?? "*");
+          this.deps.memory.enter(task, {
+            ...granted,
+            accepted: true,
+            kind: "statement",
+            digest: digestOf(claim),
+          });
+        }
+        fresh.add(claim.id ?? digestOf(claim));
+        admitted++;
+        return undefined;
+      };
+      if (needsBatch && termsPassed) {
+        const candidate = await this.corroborationCandidate(checked.get(ev.value));
+        if (candidate) candidates.push(candidate);
       }
-      const claim = (cache.get(item.jws)?.claim ?? r.claim) as Claim;
-      this.decisionEvent(
-        "admit",
-        `${label} is admitted.`,
-        undefined,
-        undefined,
-        undefined,
-        this.admissionObservation([claim]),
-      );
-      this.storeEvent(claim);
-      const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
-      if (fact && !opts.policyMetadata) {
-        const granted = reference ? { ...fact, dataUseGrant: reference.pointer.terms.grant } : fact;
-        if (reference) this.deps.memory.facts.set(fact.id, granted);
-        this.deps.memory.enter(this.deps.gate.taskId ?? opts.taskId ?? "*", {
-          ...granted,
-          accepted: true,
-          kind: "statement",
-          digest: digestOf(claim),
+      return { finish };
+    };
+
+    const finishBatch: (() => Promise<ReasonCode | undefined>)[] = [];
+    for (const ev of evidence) {
+      const trace: (() => void)[] = [];
+      // Corroboration needs all source results before fitness. Present each direct read's
+      // checks in its original order, including refusals.
+      const previousTrace = this.deferredTrace;
+      if (batched) this.deferredTrace = trace;
+      const prepared = await prepare(ev).finally(() => {
+        this.deferredTrace = previousTrace;
+      });
+      if (prepared.refusal) return prepared.refusal;
+      if (batched) {
+        finishBatch.push(async () => {
+          for (const present of trace) present();
+          return prepared.finish?.();
         });
+      } else {
+        const reason = await prepared.finish?.();
+        if (reason) return { admitted: 0, refused: 1, reason };
       }
-      admitted++;
     }
+    for (const finish of finishBatch) await finish();
     const conflict = this.resolvePrecedence(
       opts.purpose,
       this.deps.gate.taskId ?? opts.taskId ?? "*",
+      fresh,
     );
     if (conflict) this.decisionEvent("ask-more", conflict, "completeness-not-established");
     return { admitted, refused };
@@ -3115,15 +3449,22 @@ export class Admission {
   private signedBy?: VerifiedSender;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
-  private readonly claimCache = new Map<string, Awaited<ReturnType<InboundGate["assessClaim"]>>>();
+  private readonly claimCache = new Map<string, ClaimAssessment>();
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
+  private readonly unusableEvidence = new Set<string>();
+  private useAt?: string;
   private readonly pointers = new Map<string, AccessPointer>();
 
   get admittedPointers(): readonly AccessPointer[] {
     return this.outcome === "admit" ? [...this.pointers.values()] : [];
   }
+
+  allowsEvidence(item: EvidenceItem): boolean {
+    return !this.unusableEvidence.has(item.value);
+  }
+
   /** Set when the authority check asks the sender for a stronger approval. */
   askedFor: { approval: Iri; label: string } | undefined;
 
@@ -3226,49 +3567,62 @@ export class Admission {
     };
   }
 
+  private restrictCarriedClaims(request: FactUseRequest, freshClaims: ReadonlySet<Claim>): void {
+    const { memory } = this.deps;
+    const usableClaims = new Set<Claim>();
+    for (const [value, { claim }] of this.claimCache) {
+      if (!claim) continue;
+      const digest = digestOf(claim);
+      const fact = memory.facts.get(claim.id ?? digest);
+      if (!fact || fact.digest !== digest) continue;
+      const fresh = freshClaims.has(claim);
+      if (!this.gate.assessFactUse(fact, request, fresh).usable) {
+        this.unusableEvidence.add(value);
+        this.claimsAdmitted = false;
+      } else if (fresh && !this.unusableEvidence.has(value)) usableClaims.add(claim);
+    }
+    this.admittedClaims = this.admittedClaims.filter((claim) => usableClaims.has(claim));
+  }
+
   /** Current admissions or still-fit admitted support, scoped to this task and subject. */
   private missingClaims(
     required: readonly string[],
     task: string,
     subject: string | undefined,
-    purpose?: string,
-  ): string[] {
+    request: FactUseRequest,
+  ): { missing: string[]; blocked: ReadonlyMap<string, AuthorityRefusal> } {
     const covered = new Set(
       this.admittedClaims
         .filter((c) => subject !== undefined && c.subject === subject)
         .map((c) => c.claimType),
     );
+    const blocked = new Map<string, AuthorityRefusal>();
     for (const item of this.deps.memory.contexts[task] ?? []) {
       const fact = this.deps.memory.facts.get(item.id);
       if (
         !subject ||
         item.subject !== subject ||
         !item.accepted ||
-        !fact?.statement ||
+        !fact ||
         fact.supersededBy ||
         fact.disputedWith?.length ||
-        item.digest !== fact.digest ||
-        fact.digest !== digestOf(fact.statement)
+        item.digest !== fact.digest
       )
         continue;
-      const quality = StatementQualityNode.from({
-        ...fact.statement,
-        method: fact.method ?? fact.statement.method,
-      } as Claim);
-      if (fitnessOf(quality, this.deps.gate.reliance, this.deps.now()).verdict !== "pass") continue;
-      if (
-        evaluateItemTerms(fact.terms, {
-          agent: this.deps.identity.actor,
-          action: "use",
-          target: fact.id,
-          purpose,
-          at: this.deps.now(),
-        }).verdict !== "pass"
-      )
-        continue;
-      covered.add(fact.claimType);
+      const use = this.gate.assessFactUse(fact, request);
+      if (use.usable) covered.add(fact.claimType);
+      else if (use.authorityRefusal) blocked.set(fact.claimType, use.authorityRefusal);
     }
-    return required.filter((kind) => !covered.has(kind));
+    const missing = required.filter((kind) => !covered.has(kind));
+    for (const kind of missing) {
+      const block = blocked.get(kind);
+      if (block)
+        this.gate.verdictEvent("source", "fail", block.detail, {
+          reason: "source-not-authoritative",
+          ...(block.block ? resolutionTrace(block.block, this.deps.gate) : {}),
+        });
+    }
+    return { missing, blocked };
   }
 
   /** The operation may concern a referenced item (for example a material lot), not its sender. */
@@ -3310,6 +3664,12 @@ export class Admission {
       subjects.values().next().value ??
       (msg.kind === "deliver" ? this.deps.identity.party : msg.from.onBehalfOf)
     );
+  }
+
+  private coverageRequest(kind: string, block?: AuthorityRefusal): string {
+    return block
+      ? `Required claim: ${kind}. ${block.detail}`
+      : claimRequest(this.deps.gate, kind, undefined, "label");
   }
 
   private coverageRefs(kinds: readonly string[]): NonNullable<TraceEventInput["refs"]> {
@@ -3359,7 +3719,14 @@ export class Admission {
         reason: result.reason,
       };
       this.deps.record(evaluation);
-      if (msg.from.onBehalfOf === federation.policy.subject) {
+      if (msg.from.onBehalfOf === federation.policy.subject && result.block) {
+        const detail = result.block.path[0]?.says ?? result.block.answer;
+        this.gate.verdictEvent("source", "fail", detail, {
+          ...resolutionTrace(result.block, { ...this.deps.gate, resolver: federation }),
+          reason: "not-authorised",
+        });
+        this.sourceFailure = { reason: "not-authorised", detail };
+      } else if (msg.from.onBehalfOf === federation.policy.subject) {
         this.gate.verdictEvent(
           "source",
           result.ok ? "pass" : result.reason === "lookup-failed" ? "indeterminate" : "fail",
@@ -3552,6 +3919,8 @@ export class Admission {
     }
     const need = handler.requiredApproval;
     if (ok && need) {
+      this.useAt ??= this.deps.now();
+      const at = this.useAt;
       // CORE-IN-8: the mandate is verified, but this operation needs a stronger approval,
       // shown by an accepted statement of that level about the principal.
       const shown = [...this.claimCache.values()].find(
@@ -3560,15 +3929,14 @@ export class Admission {
           r.claim?.claimType === need.claimType &&
           r.claim.subject === rep.party &&
           (r.claim as JsonObject).level === need.level &&
-          fitnessOf(StatementQualityNode.from(r.claim), this.deps.gate.reliance, this.deps.now())
-            .verdict === "pass" &&
+          this.gate.statementFitness(StatementQualityNode.from(r.claim), at).verdict === "pass" &&
           evaluateItemTerms(r.claim.terms as ItemTerms | undefined, {
             name: this.deps.gate.name,
             agent: this.deps.identity.actor,
             action: "use",
             target: r.claim.id ?? "",
             purpose: this.need(conv, msg).purpose,
-            at: this.deps.now(),
+            at,
           }).verdict === "pass" &&
           (!conv.challenge ||
             (() => {
@@ -3582,7 +3950,7 @@ export class Admission {
                 approves?.actor === msg.from.actor &&
                 approves?.operation === handler.description.id &&
                 typeof r.claim.validUntil === "string" &&
-                Date.parse(r.claim.validUntil) > Date.parse(this.deps.now())
+                Date.parse(r.claim.validUntil) > Date.parse(at)
               );
             })()),
       )?.claim;
@@ -3689,8 +4057,10 @@ export class Admission {
       }
     }
     const claims = this.claims(msg);
-    const need = this.need(conv, msg);
-    const terms = this.messageTerms(conv, msg, claims.length > 0);
+    this.useAt ??= this.deps.now();
+    const at = this.useAt;
+    const need = { ...this.need(conv, msg), at };
+    const terms = this.messageTerms(conv, msg, claims.length > 0, at);
     if (terms.verdict === "fail") {
       this.refuse(terms.reason, "no agreement covers this exchange");
       return { ok: false, reason: terms.reason, detail: "no agreement covers this exchange" };
@@ -3740,12 +4110,16 @@ export class Admission {
           return { ok: false, reason, detail: "An attached term has no supported rule." };
         }
       }
-      this.gate.setCorroborationPool(
-        passed
-          .filter((item) => termsOk.get(item.value) === true)
-          .map((item) => this.claimCache.get(item.value)?.claim)
-          .filter((claim): claim is Claim => !!claim),
-      );
+      const candidates: CorroborationCandidate[] = [];
+      for (const item of passed) {
+        if (termsOk.get(item.value) !== true || this.pointers.has(item.value)) continue;
+        const candidate = await this.gate.corroborationCandidate(
+          this.claimCache.get(item.value),
+          need.carriedBy,
+          at,
+        );
+        if (candidate) candidates.push(candidate);
+      }
       for (const item of passed) {
         if (this.pointers.has(item.value)) {
           this.gate.verdictEvent(
@@ -3766,6 +4140,7 @@ export class Admission {
           "fitness",
           this.claimCache,
           termsOk,
+          candidates,
         );
         if (!ok) this.claimsAdmitted = false;
         else {
@@ -3775,6 +4150,9 @@ export class Admission {
       }
       this.admittedClaims = admitted;
     }
+    const freshClaims = new Set(this.admittedClaims);
+    const fresh = new Set(this.admittedClaims.map((claim) => claim.id ?? digestOf(claim)));
+    this.restrictCarriedClaims(need, freshClaims);
     // Operation support remains admitted when claim coverage needs more evidence.
     // Other message paths keep their existing runtime admission boundary.
     const task = this.deps.gate.taskId ?? conv.id;
@@ -3783,7 +4161,7 @@ export class Admission {
       for (const c of this.admittedClaims) {
         const fact = this.deps.memory.facts.get(c.id ?? digestOf(c));
         if (fact)
-          this.deps.memory.enter(task, {
+          this.deps.memory.enter(isSubjectQueryAnswer(c) ? conv.id : task, {
             ...fact,
             kind: "statement",
             accepted: true,
@@ -3800,7 +4178,7 @@ export class Admission {
         ? this.deps.agreementTerms(conv.id)?.evidenceRequest
         : undefined;
     for (const r of this.claimCache.values()) {
-      if (!r.claim || this.admittedClaims.includes(r.claim)) continue;
+      if (!r.claim || freshClaims.has(r.claim)) continue;
       const claimType = r.claim.claimType;
       const agreementDisclosure =
         Array.isArray(evidenceRequest) &&
@@ -3819,10 +4197,10 @@ export class Admission {
       if (detail) {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
-        const missing = this.missingClaims(required, task, subject, need.purpose);
+        const { missing, blocked } = this.missingClaims(required, task, subject, need);
         const other = missing.filter((kind) => kind !== claimType);
         if (other.length) {
-          detail += ` ${other.map((kind) => claimRequest(this.deps.gate, kind, undefined, "label")).join(" ")}`;
+          detail += ` ${other.map((kind) => this.coverageRequest(kind, blocked.get(kind))).join(" ")}`;
           this.gate.verdictEvent("fitness", "ask-more", detail, {
             reason,
             refs: this.coverageRefs(missing),
@@ -3843,17 +4221,15 @@ export class Admission {
         };
       }
     }
-    const conflict = this.gate.resolvePrecedence(need.purpose, task);
+    const conflict = this.gate.resolvePrecedence(need.purpose, task, fresh, at, need.retentionDays);
     if (conflict) {
       this.outcome = "ask-more";
       this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
       return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
     }
-    this.admittedClaims = this.admittedClaims.filter((c) =>
-      this.deps.memory.facts.has(c.id ?? digestOf(c)),
-    );
+    this.restrictCarriedClaims(need, freshClaims);
     if (required.length > 0) {
-      const missing = this.missingClaims(required, task, subject, need.purpose);
+      const { missing, blocked } = this.missingClaims(required, task, subject, need);
       const sources = this.deps.gate.claimSources;
       const content = new Map(
         missing.flatMap((kind) => {
@@ -3864,13 +4240,18 @@ export class Admission {
           return letter ? [[kind, letter] as const] : [];
         }),
       );
-      const reason = content.size ? "structured-form-required" : "evidence-missing";
+      const reason = missing.some((kind) => blocked.has(kind))
+        ? "source-not-authoritative"
+        : content.size
+          ? "structured-form-required"
+          : "evidence-missing";
       const detail = missing
         .map((kind) => {
+          const block = blocked.get(kind);
           const letter = content.get(kind);
-          return letter
+          return letter && !block
             ? `Ask ${letter.issuer} for structured evidence. ${claimRequest(this.deps.gate, kind, [letter.issuer])}`
-            : claimRequest(this.deps.gate, kind, undefined, "label");
+            : this.coverageRequest(kind, block);
         })
         .join(" ");
       const refs = this.coverageRefs([
@@ -4026,6 +4407,7 @@ export class Admission {
     conv: ConversationState,
     msg: AnyMessage,
     hasClaims: boolean,
+    at: string,
   ): { verdict: "pass" | "not-applicable" } | { verdict: "fail"; reason: ReasonCode } {
     const body = msg.body as unknown as JsonObject;
     const basis = body.basis as JsonObject | undefined;
@@ -4056,7 +4438,7 @@ export class Admission {
         action: "use",
         target: "",
         purpose: msg.kind === "invoke" ? msg.body.purpose : undefined,
-        at: this.deps.now(),
+        at,
       });
       const unsupported =
         evaluated.reason === "unsupported-term" || evaluated.reason === "indeterminate-policy";
