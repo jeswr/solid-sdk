@@ -119,22 +119,32 @@ test("start refuses a relative or non-executable binary", async () => {
 
 test("a started binary that cannot authenticate is stopped and its data removed", async () => {
   const { bin, log } = await fakeBinary(200);
-  const before = (await readdir(tmpdir())).filter((name) =>
-    name.startsWith("storage-conformance-sparq-lws-"),
-  );
-  const report = await runTarget(
-    sparqLwsTarget({ [SPARQ_LWS_BIN]: bin, PATH: process.env.PATH }),
-    casesFor("sparq-lws"),
-  );
-  expect(report.results).toEqual([
-    { test: "start", status: "fail", feature: null, reason: "start-failed" },
-  ]);
-  const env = JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(log, "utf8")));
-  expect(env.SOLID_SERVER_PROTOCOL).toBe("lws");
-  const after = (await readdir(tmpdir())).filter((name) =>
-    name.startsWith("storage-conformance-sparq-lws-"),
-  );
-  expect(after.sort()).toEqual(before.sort());
+  // A private temp root: other test files create and remove the same prefix in parallel.
+  const savedTmp = process.env.TMPDIR;
+  const privateTmp = await mkdtemp(join(tmpdir(), "sc-sparq-lws-cleanup-"));
+  process.env.TMPDIR = privateTmp;
+  try {
+    const before = (await readdir(tmpdir())).filter((name) =>
+      name.startsWith("storage-conformance-sparq-lws-"),
+    );
+    const report = await runTarget(
+      sparqLwsTarget({ [SPARQ_LWS_BIN]: bin, PATH: process.env.PATH }),
+      casesFor("sparq-lws"),
+    );
+    expect(report.results).toEqual([
+      { test: "start", status: "fail", feature: null, reason: "start-failed" },
+    ]);
+    const env = JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(log, "utf8")));
+    expect(env.SOLID_SERVER_PROTOCOL).toBe("lws");
+    const after = (await readdir(tmpdir())).filter((name) =>
+      name.startsWith("storage-conformance-sparq-lws-"),
+    );
+    expect(after.sort()).toEqual(before.sort());
+  } finally {
+    if (savedTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = savedTmp;
+    await rm(privateTmp, { recursive: true, force: true });
+  }
 }, 60_000);
 
 test("readiness waits for 200 and fails fast when the process exits", async () => {
