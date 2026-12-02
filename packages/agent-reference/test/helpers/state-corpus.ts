@@ -67,10 +67,11 @@ export function stateCorpusPartLabels(part: number, parts = STATE_CORPUS_PARTS):
   return allCases.filter((_, index) => index % parts === part).map(({ label }) => label);
 }
 
-/** Declares the corpus tests for part `part` (0-based) of `parts`. */
-export function describeStateCorpus(part: number, parts = STATE_CORPUS_PARTS): void {
-  const cases = allCases.filter((_, index) => index % parts === part);
-  describe(`native state and policy projections, part ${part + 1}`, () => {
+/** Declares the corpus tests for part `slice` (0-based) of `parts`. The name differs from
+ * the module's `part` (STATE_CORPUS_PART), which the afterAll guard below still reads. */
+export function describeStateCorpus(slice: number, parts = STATE_CORPUS_PARTS): void {
+  const cases = allCases.filter((_, index) => index % parts === slice);
+  describe(`native state and policy projections, part ${slice + 1}`, () => {
     let registry: Awaited<ReturnType<typeof availableAdapters>>;
     let compared = 0;
     let outlines = 0;
