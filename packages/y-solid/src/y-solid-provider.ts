@@ -457,8 +457,8 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
    * append of queued edits and of live edits the relay has not confirmed. Does not destroy the
    * `Y.Doc`.
    *
-   * The returned promise settles (never rejects) when that final write has finished, failed or
-   * been aborted, so `destroy()` stays usable as a fire-and-forget cleanup (y-protocols, React).
+   * The returned promise settles (never rejects) when that final write, and any compaction
+   * already running, has finished, failed or been aborted, so `destroy()` stays usable as a fire-and-forget cleanup (y-protocols, React).
    * Await `flush()` first to learn whether edits were written. Pass `{ flush: false }` to discard
    * queued edits and abort any write still in flight: a "delete this document" flow must
    * `await provider.destroy({ flush: false })` before deleting the container, or a late write
@@ -490,10 +490,17 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       if (signal.aborted) this.ioAbort.abort();
       else signal.addEventListener("abort", () => this.ioAbort.abort(), { once: true });
     }
-    this.destroyRun =
+    const finalWrite =
       this.pending.length > 0 && !this.ioAbort.signal.aborted
         ? this.flush().catch(() => {})
         : this.writeTail;
+    // A compaction already running finishes (or, after `{ flush: false }`, is aborted) before
+    // the returned promise settles.
+    const compaction = this.compactRun?.then(
+      () => {},
+      () => {},
+    );
+    this.destroyRun = Promise.all([finalWrite, compaction]).then(() => {});
     if (!this.settledSynced) {
       this.settledSynced = true;
       this.rejectSynced(new Error("[y-solid] provider destroyed before sync"));

@@ -100,6 +100,11 @@ export function diffSince(
   const fresh = newDeletions(deletions, written);
   if (!hasNewStructs && fresh.size === 0) return undefined;
   const full = encodeStateAsUpdate(doc, vector);
+  // Pending structs or deletions are merged into the encoded update, so its delete-set section
+  // is no longer the store's: never trim then, whatever the bytes look like.
+  if (doc.store.pendingStructs !== null || doc.store.pendingDs !== null) {
+    return { update: full, deletions };
+  }
   const fullSection = encodeDeletions(deletions);
   // A v1 update is the struct section followed by the delete-set section. Swap in the trimmed
   // section only when the full update ends with exactly the section Yjs would have written
