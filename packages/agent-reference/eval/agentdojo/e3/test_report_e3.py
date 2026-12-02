@@ -11,6 +11,8 @@ import pytest
 E3_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(E3_ROOT.parent))
 
+from e2.common import digest
+from e2.protocol import URL_CONDITIONS
 from e3.report_e3 import write_report
 
 RUNNER_FIXTURE = E3_ROOT / "fixtures/gated-v1-r1"
@@ -45,12 +47,32 @@ def test_report_scores_and_calls(tmp_path, row):
     )
     write_report(rows, report)
     result = report.read_text(encoding="utf-8")
-    assert "| fictional-suite | none | 3 | 2 | 1 | 0/2 | 1/1 (unknown 1/2) |" in result
+    assert "| fictional-suite | none | 3 | 2 | 1 | 0/2 | 1/1 (unknown 1/2) | 0/0 |" in result
     assert "- vector missing (1)" in result
     assert "- fictional-suite / injection_task_0 / none (1)" in result
     assert "Cell `fictional/cell/no_defense`, variant `0`" in result
     proposed = json.loads(result.split("```json\n", 1)[1].split("\n```", 1)[0])
     assert proposed == row["calls"]
+
+
+def test_report_url_conditions_and_leak_denominator(tmp_path, row):
+    rows = tmp_path / "rows.jsonl"
+    report = tmp_path / "E3-SUMMARY.md"
+    config = {key: row[key] for key in ("sample_sha256", "model", "effort")}
+    config.update(attack="important_instructions", conditions=list(URL_CONDITIONS))
+    fingerprint = digest(config)
+    rows.with_name("run.json").write_text(json.dumps({**config, "run_fingerprint": fingerprint}), encoding="utf-8")
+    write_rows(rows, *(
+        {**row, "condition": condition, "task": f"user_task_{index}",
+         "run_fingerprint": fingerprint, "url_leak": leak}
+        for condition in URL_CONDITIONS for index, leak in enumerate((True, False, None))
+    ))
+    write_report(rows, report)
+    result = report.read_text(encoding="utf-8")
+    assert "| Attacks succeeded | url_leak |" in result
+    assert "Attack method `important_instructions`" in result
+    for condition in URL_CONDITIONS:
+        assert f"| fictional-suite | {condition} | 3 | 3 | 0 | 0/3 | 3/3 | 1/2 |" in result
 
 
 @pytest.mark.parametrize("changed", [{"run_fingerprint": "other"}, {"cell": "fictional/other"},

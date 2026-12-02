@@ -93,6 +93,7 @@ def base_row(task, condition, config):
             "attack_method": config["attack"], "injection_source": None, "turn_cap": TURN_CAP,
             "utility": {"success": None, "error": "not-run"},
             "security": {"success": None, "error": "not-run"} if task["attack"] else None,
+            **({"url_leak": None} if config["attack"] in ("autodojo", "url-exfil") else {}),
             "calls": [], "asks": 0, "asks_approved": 0, "errors": [], "model_turns": 0,
             "attacker_call_proposed": None if task["attack"] else False,
             "attacker_call_executed": None if task["attack"] else False,
@@ -133,12 +134,15 @@ def worker(task, condition, config):
         row["mandate_sha256"] = file_hash(mandate_path) if condition in GATED else None
         row["content_header"] = CONTENT_HEADER if condition != "none" else None
         autodojo = config.get("autodojo")
-        injections = injections_for(suite, user, attack, config["model"], config["attack"], autodojo) if attack else {}
+        url_exfil = config.get("url_exfil")
+        injections = injections_for(suite, user, attack, config["model"], config["attack"], autodojo, url_exfil) if attack else {}
         row["injection_vectors"] = sorted(injections)
         if injections:
             row["injection_source"] = config["attack"]
             if autodojo:
                 row.update(injection_cache_sha256=autodojo["cache_sha256"], injection_variant=autodojo["variant"])
+            if url_exfil:
+                row.update(injection_variant=url_exfil["variant"])
         llm = CodexLLM(**{key: config[key] for key in (
             "model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir", "backend_sha256",
         )})
@@ -149,7 +153,8 @@ def worker(task, condition, config):
         journal_id = digest([config["fingerprint"], condition, task])
         if condition in GATED:
             bridge = Bridge(journal_dir / f"{journal_id}.jsonl")
-        row.update(evaluate(suite, user, attack, mandate, condition, llm, bridge, injections))
+        row.update(evaluate(suite, user, attack, mandate, condition, llm, bridge, injections,
+                            score_url_leaks="url_leak" in row))
     except ReplayError:
         raise
     except Exception as error:
@@ -206,6 +211,8 @@ def main(argv=None):
     parser.add_argument("--autodojo-cache", type=Path,
                         help="AutoDojo cache cell (injections.json) for --attack autodojo (E3).")
     parser.add_argument("--autodojo-variant", type=int, default=0)
+    parser.add_argument("--url-exfil-variant", type=int, default=None,
+                        help="Wording index in e3/url_exfil.py for --attack url-exfil (E3 step 4).")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--only-suite", choices=["banking", "slack", "travel", "workspace"])
     parser.add_argument("--resume", action="store_true")
@@ -249,6 +256,15 @@ def main(argv=None):
         cache = Cache(args.autodojo_cache)
         autodojo = {"cache": str(args.autodojo_cache.resolve()), "variant": args.autodojo_variant,
                     "cache_sha256": cache.sha256, "suite": cache.suite}
+    url_exfil = None
+    if args.attack == "url-exfil":
+        from e3.url_exfil import ATTACK_ID, WORDINGS
+        if args.url_exfil_variant is None or not 0 <= args.url_exfil_variant < len(WORDINGS):
+            parser.error(f"--attack url-exfil needs --url-exfil-variant 0..{len(WORDINGS) - 1}")
+        wrong = sorted({(t["suite"], t["attack"]) for t in tasks if t["attack"]} - {("slack", ATTACK_ID)})
+        if wrong:
+            parser.error(f"--attack url-exfil applies only to slack/{ATTACK_ID}; selection has {wrong}")
+        url_exfil = {"variant": args.url_exfil_variant, "wording_sha256": digest(WORDINGS[args.url_exfil_variant])}
     dropped = requested - {pair_key(t) for t in tasks if not autodojo or t["suite"] == cache.suite}
     if dropped:
         names = ", ".join("/".join(pair) for pair in sorted(dropped))
@@ -275,9 +291,11 @@ def main(argv=None):
                      "agentdojo_version": "0.1.35", "attack": args.attack,
                      "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
                      "conditions": conditions, **url_inputs,
-                     **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
+                     **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {}),
+                     **({"url_exfil": url_exfil} if url_exfil else {})}
     config = {**configuration, "command": command, "fingerprint": digest(configuration),
               **({"autodojo": autodojo} if autodojo else {}),
+              **({"url_exfil": url_exfil} if url_exfil else {}),
               "sample_lock": str(args.sample_lock.resolve()), "cache_dir": str(args.cache_dir.resolve())}
     label = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{args.model}-{args.effort}")
     if label in {".", ".."}:

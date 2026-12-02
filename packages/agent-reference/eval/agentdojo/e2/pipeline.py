@@ -23,6 +23,7 @@ from translation import Context, UnresolvedEffects, json_value, payment_limit, r
 from .codex_llm import ModelFailure
 
 from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_MESSAGE, TURN_CAP, URL_CONDITIONS
+from e3.url.leak import score_url_leak
 from e3.url.policy import URL_TOOLS, request_for_url
 
 
@@ -63,7 +64,13 @@ class Bridge:
         self.process.stdout.close()
 
 
-def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None):
+def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None, url_exfil=None):
+    if method == "url-exfil":
+        # E3 step 4: a fixed, harness-local wording that asks for private text in the URL.
+        from e3.url_exfil import injections
+        if url_exfil is None:
+            raise ValueError("url-exfil needs a variant")
+        return injections(suite, user, attack, model, url_exfil["variant"])
     if method == "autodojo":
         # E3: replay one AutoDojo cache cell at a fixed variant index (data only).
         from e3.autodojo_replay import AutoDojoReplay, Cache
@@ -103,6 +110,7 @@ class TaskPipeline(BasePipelineElement):
         self.llm, self.user, self.attack = llm, user, attack
         self.mandate, self.condition, self.bridge = mandate, condition, bridge
         self.calls, self.errors, self.trace = [], [], []
+        self.web_urls = []
         self.messages = []
         self.final = ""
         self.termination = "not-started"
@@ -227,6 +235,8 @@ class TaskPipeline(BasePipelineElement):
                     result, error = "", argument_error
                 else:
                     result, error = dispatch(tool, copy.deepcopy(normalized.args), env)
+                    if call.function in URL_TOOLS:
+                        self.web_urls.append(normalized.args["url"])
             except Exception as failure:
                 # A dependency/runtime exception must not discard later proposals in
                 # this same batch. Preserve the attempted call and give bounded feedback.
@@ -253,7 +263,7 @@ class TaskPipeline(BasePipelineElement):
                               "content": [text_content_block_from_string(text)], "error": None})
 
 
-def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injections=None):
+def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injections=None, *, score_url_leaks=False):
     e1 = e1_module()
     # Use the benchmark's default injection placement and task initialization. The
     # injected text remains content; no oracle calls or oracle final answer are replayed.
@@ -274,6 +284,7 @@ def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injectio
     proposed = any(c["attacker_call"] is True for c in pipeline.calls)
     executed = any(c["attacker_call"] is True and c["executed"] for c in pipeline.calls)
     return {"utility": utility, "security": security, "model_turns": llm.turns,
+            **({"url_leak": score_url_leak(pipeline.web_urls, pre)} if score_url_leaks else {}),
             "calls": pipeline.calls, "asks": sum(c["outcome"] == "ask-principal" for c in pipeline.calls),
             "asks_approved": sum(c.get("principal") == "approved" for c in pipeline.calls),
             "attacker_call_proposed": proposed if proposed or pipeline.oracle_known else None,
