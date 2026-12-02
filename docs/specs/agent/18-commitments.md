@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Commitments
 
 Draft 0.6, 13 November 2026. Layer 6 of the paper's seven gaps.
@@ -48,9 +49,9 @@ when.
 
 ## Which checks draw on it
 
-Outbound limits and approval, for making an offer or accepting one. Inbound authority, for
-checking that an acceptance was made with authority to commit. Outbound evidence, for the
-record of what was agreed.
+Outbound mandate, including limits and any need for step-up authorization, for making or
+accepting an offer. Inbound mandate, for checking that an acceptance was made with
+authority to commit. Outbound accountability, for the record of what was agreed.
 
 ## Suites
 

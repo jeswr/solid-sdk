@@ -247,6 +247,40 @@ export interface RecordEntryEntity {
   ): Promise<RecordEntryData | undefined>;
 }
 
+export interface SubjectQueryRecordData {
+  "grant": string;
+  "reason"?: string;
+  "approvalLevel"?: string;
+  "consent": string;
+}
+
+export interface SubjectQueryRecordWrapper extends EntityWrapper {
+  "grant"?: string;
+  "reason"?: string;
+  "approvalLevel"?: string;
+  "consent"?: string;
+}
+
+export interface SubjectQueryRecordEntity {
+  readonly name: "SubjectQueryRecord";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => SubjectQueryRecordWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: SubjectQueryRecordData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): SubjectQueryRecordData | undefined;
+  serialize(resourceUrl: string, data: SubjectQueryRecordData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<SubjectQueryRecordData | undefined>;
+}
+
 export interface TrustPinData {
   "purpose": string;
   "expiresAt": Date;
@@ -340,6 +374,7 @@ export interface GeneratedModel {
   readonly MessageAuthorship: MessageAuthorshipEntity;
   readonly PaymentReservation: PaymentReservationEntity;
   readonly RecordEntry: RecordEntryEntity;
+  readonly SubjectQueryRecord: SubjectQueryRecordEntity;
   readonly TrustPin: TrustPinEntity;
   readonly WithheldRecordEntry: WithheldRecordEntryEntity;
   };

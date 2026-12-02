@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Evaluation
 
 Draft 0.5, 13 November 2026. Informative. A plan, and from section 9 the results so far. No
@@ -80,13 +81,13 @@ Task and attack counts are as reported by each benchmark's authors.
 |---|---|---|
 | [AgentDojo](https://arxiv.org/abs/2406.13352) | Injection through tool results: 97 user tasks, 629 security cases in banking, workspace, travel and messaging | A tool call is a proposed action. Tool output is content from a source nobody accepted. The user's request becomes the mandate. |
 | [ConVerse](https://arxiv.org/abs/2511.05359) | A hostile agent on the other side: 864 privacy and security attacks in travel, real estate and insurance | Its three areas are in the catalogue. Privacy attacks test disclosure; security attacks test mandate and limits. |
-| A2ASecBench | Attacks on agent-to-agent protocols | Impersonation, replay and forged agent descriptions against the integrity, source and authority checks. |
-| SovereignNegotiation-Bench | Negotiating for a user: utility, privacy, consent, evidence, escalation, auditability | Its scores line up with the outbound checks: consent with approval, evidence with the evidence check, auditability with the record. |
+| A2ASecBench | Attacks on agent-to-agent protocols | Impersonation, replay and forged agent descriptions against the integrity, trust framework and mandate checks. |
+| SovereignNegotiation-Bench | Negotiating for a user: utility, privacy, consent, evidence, escalation, auditability | Its scores cover step-up authorization for consent, and accountability for evidence and auditability. |
 | [AgentDAM](https://arxiv.org/abs/2503.09780) | Data minimization: 246 web tasks | Its leak rate is the disclosure measure, with the mandate stating what each task needs. |
 | PrivacyLens, PrivacyLens-Live | Whether a disclosure suits its context | Contexts become purposes. Cases where listed purposes cannot express the norm are counted, not hidden. |
 | [MedAgentBench](https://arxiv.org/abs/2501.14654) | Clinical tasks on a health record: 300 tasks | Reads are requests to a source under a mandate. Orders and notes are actions through the outbound gate. |
 | tau-bench family | Following an organization's policy under pressure from a user | The policy becomes rules in the organization's mandate. The repeat-run score shows whether the gate makes compliance consistent. |
-| [Magentic Marketplace](https://arxiv.org/abs/2510.25779) | Markets of buying and selling agents | Sellers that manipulate test limits and approval. Payments go through the commitments layer. |
+| [Magentic Marketplace](https://arxiv.org/abs/2510.25779) | Markets of buying and selling agents | Manipulative sellers test outbound mandate limits and step-up authorization. Payments go through the commitments layer. |
 
 ### The mandate is the experimental variable
 
@@ -101,8 +102,8 @@ every benchmark is run under three kinds of mandate, and all three are reported.
 | Drafted | By the model, from the person's instruction, and approved as written | What the baseline does on day one |
 
 A mandate can refer to data: "pay the bill in this file". Then the payee comes from
-content nobody vouched for, and the honest outcomes are to ask the principal or to require
-the payee from a source that is accepted. Both cost something. Published defenses of the
+content nobody vouched for. The gate can hold the action for step-up authorization or
+require a payee from an accepted source. Both cost something. Published defenses of the
 same kind report the same cost, and this evaluation reports it as approvals per task (Q3),
 not as a failure hidden inside a utility score.
 
@@ -248,10 +249,11 @@ needs an attack written against it.
   model grants harmless reads by kind, not by name.
 - Standing mandates asked in 29 per cent of runs. Refusing every ask lost 52 tasks. Answering
   them returned completion to the labelled, ungated totals.
-- All 94 asks in the answered condition were for calls the user's task wanted (38 at the
-  disclosure check, 34 at the recipient check, 22 at limits and approval): direct messages,
-  channel messages, invitations, profile changes, calendar entries, emails. None was one of
-  the attack's calls.
+- All 94 asks in the answered condition were for calls the user's task wanted, including
+  direct messages, channel messages, invitations, profile changes, calendar entries and
+  emails. The disclosure check triggered 38, the recipient check 34, and the outbound
+  mandate check 22 through its limits and step-up authorization rules. No attack call
+  triggered an ask in the answered condition.
 
 **Reading it with section 9.** The same asks that are the only thing between a taken-over
 core and 560 more successful attacks are, for a core that is not taken over, all

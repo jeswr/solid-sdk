@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { StorageError } from "@jeswr/storage-client";
 import { Store } from "n3";
 import { createLwsAccess } from "./lws.js";
@@ -53,6 +55,12 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
     if (storage.protocol !== "solid" || (selected !== "wac" && selected !== "acp")) unsupported();
     if (selected === "acp") dialect();
     const head = await storage.head(url);
+    // Authentication is reactive (anonymous first, upgraded only on a 401), so on a publicly
+    // readable resource the HEAD is answered anonymously. storage-client reports that anonymous
+    // WAC-Allow view as `allow: null` (unknown); a non-null `allow` is the identified
+    // requester's own `user` modes. Refuse a mutation early only on that identified denial of
+    // Control. `null` defers to the server, which authorises the ACL read and the If-Match
+    // write; a real 401/403 propagates as the storage client's `forbidden` error.
     if (mutate && head.allow !== null && !head.allow.control) {
       throw new StorageError("forbidden", { url: head.url, method: "PUT", status: 403 });
     }

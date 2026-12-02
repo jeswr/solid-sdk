@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // Scenario trace coverage and the reference implementation's optional requirement matrix.
 (function () {
   'use strict';
@@ -80,12 +81,17 @@
   function matrix(documents, specs) {
     if (!documents || !documents.length) return '';
     var h = '<h2>Reference implementation requirements</h2>';
-    documents.forEach(function (document) {
-      var id = document.document.replace(/\.md$/, '');
+    var groups = documents.map(function (document) {
+      return { id: document.document.replace(/\.md$/, ''), requirements: document.requirements };
+    }).sort(function (a, b) {
+      return AX.specDocumentRank(a.id) - AX.specDocumentRank(b.id);
+    });
+    groups.forEach(function (group) {
+      var id = group.id;
       var spec = specs.find(function (s) { return s.id === id; });
       var counts = {};
       var outstanding = [];
-      document.requirements.forEach(function (row) {
+      group.requirements.forEach(function (row) {
         counts[row.status] = (counts[row.status] || 0) + 1;
         if (row.status === 'met') return;
         var href = AX.buildHash('specs', { doc: id, at: row.id.toLowerCase() });

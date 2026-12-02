@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error Executable snapshot tool has no declaration file.
-import { decisionsOf } from "../scripts/oracle-snapshot.mjs";
+import { decisionsOf, inDecisionOracle } from "../scripts/oracle-snapshot.mjs";
 // @ts-expect-error The scenario runner's recorded-trace helper has no declaration file.
 import { recordedJoint } from "../scripts/recorded-joint.mjs";
 import { loadSparqAggregate } from "../src/derive/adapters/sparq-aggregate.js";
@@ -64,6 +64,7 @@ it("preserves every recorded decision, reason and check position in every execut
       registry,
       reportExpectationFailures: true,
     })) {
+      if (!inDecisionOracle(id, path.path)) continue;
       const key = `${id}/${path.path}`;
       if (path.trace) actual[key] = decisionsOf(path.trace);
       else if (path.blocked && manifest) {

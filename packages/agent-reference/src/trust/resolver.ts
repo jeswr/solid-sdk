@@ -1,3 +1,7 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -82,6 +86,8 @@ export interface Resolution {
   readonly outcome: ResolutionOutcome;
   readonly checkedAt: string;
   readonly expires?: string;
+  /** Supporting parties whose authority an accepted answer depends on. */
+  readonly authorities?: readonly Iri[];
   /** The rule or register entry the answer rests on. */
   readonly rule?: { readonly id: string; readonly version?: string };
 }
@@ -174,6 +180,7 @@ export interface TrustResolverOptions {
   /** Display name of the principal whose list this is ("Sam"). */
   readonly principal: string;
   readonly trust: TrustStore;
+  /** Principal entries for recipient acceptance and authority blocks. Defaults to an empty list. */
   readonly ownList?: readonly OwnListEntry[];
   readonly root?: TrustRoot;
   readonly name: (iri: string | undefined) => string;
@@ -284,6 +291,10 @@ export class TrustResolver {
     return `${this.opts.principal}'s own list`;
   }
 
+  protected blockingEntry(party: Iri, at: string): OwnListEntry | undefined {
+    return ownListBlock(this.opts.ownList, party, at);
+  }
+
   /**
    * CORE-K-3: the principal's block of `party`, if a live entry of the own list blocks it
    * (see `ownListBlock`). A block is not scoped by task or claim type, and one blocking entry
@@ -291,7 +302,7 @@ export class TrustResolver {
    * presented federation chain) call this before their own answer.
    */
   protected blockedBy(party: Iri, question: string, at: string): Resolution | undefined {
-    const entry = ownListBlock(this.opts.ownList, party, at);
+    const entry = this.blockingEntry(party, at);
     if (!entry) return undefined;
     return this.traced(
       {
@@ -393,6 +404,22 @@ export class TrustResolver {
       input.question ?? `Is ${this.opts.name(input.party)} a party I can send this message to?`,
       input.at,
     );
+  }
+
+  /** Check the declared sender and the exact binding of the key that verified the envelope. */
+  resolveSenderBlock(input: {
+    actor?: Iri;
+    party?: Iri;
+    signedBy: { readonly kid: string; readonly subject: Iri; readonly party?: Iri };
+    at: string;
+  }): { party: Iri; resolution: Resolution } | undefined {
+    const { actor, party, signedBy, at } = input;
+    const question = `Is ${party ?? actor ?? "this sender"} allowed to send me this message?`;
+    for (const identity of new Set([party, actor, signedBy.subject, signedBy.party])) {
+      if (!identity) continue;
+      const resolution = this.resolveBlock({ party: identity, at, question });
+      if (resolution) return { party: identity, resolution };
+    }
   }
 
   /** The current veto, if any, across the identities required for one reliance decision. */
@@ -586,6 +613,7 @@ export class TrustResolver {
         expires:
           entry.expiresAt ?? new Date(Date.parse(input.at) + register.answerTtlMs).toISOString(),
         rule: { id: entry.id },
+        ...(ok ? { authorities: [root.id, register.id] } : {}),
       },
       entry,
     );
@@ -713,6 +741,9 @@ export class TrustResolver {
           checkedAt: input.at,
           expires: registration.expiresAt,
           rule: { id: registration.id },
+          ...(valid && registration.root && registration.register
+            ? { authorities: [registration.root, registration.register] }
+            : {}),
         },
         registration,
       );
@@ -777,6 +808,7 @@ export class TrustResolver {
         checkedAt: input.at,
         expires,
         rule: { id: entry.id },
+        ...(ok ? { authorities: [root.id, register.id] } : {}),
       },
       entry,
     );
