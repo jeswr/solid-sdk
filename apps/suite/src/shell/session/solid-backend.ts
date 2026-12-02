@@ -4,10 +4,12 @@
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import {
   AmbiguousIssuerError,
+  createPodAuth,
   type FetchForOptions,
   type Identity,
   IssuerNotAuthorizedError,
   OwnershipChangedError,
+  type PodAuth,
   type PodAuthOptions,
 } from "@jeswr/pod-auth";
 import {
@@ -41,6 +43,11 @@ export const nativeNotificationPath = "/.notifications/";
 export interface SolidBackendOptions {
   /** Tests inject storage or a mock OP's client here; the default is pod-auth's account manager. */
   createManager?: (options: PodAuthOptions) => AccountManager;
+  /**
+   * The pre-SH-03 single-session core, used only to purge its stored credentials once. Defaults
+   * to `createPodAuth` when the manager is the default; tests that inject a manager opt in.
+   */
+  createLegacyAuth?: (options: PodAuthOptions) => PodAuth;
   resolveTarget?: typeof resolveLoginTarget;
   publicFetch?: typeof fetch;
   openPopup?: (redirectUri: string) => SolidLoginPopup;
@@ -132,6 +139,9 @@ function inStorage(url: string, storageUrl: string): boolean {
   }
 }
 
+/** Set once the pre-SH-03 single-session credentials have been purged from this browser. */
+export const LEGACY_PURGED_KEY = "suite.auth.legacy-purged.v1";
+
 const signInAgain = () => new Error("Sign in to continue");
 
 /**
@@ -152,6 +162,7 @@ export class SolidBackend implements SessionBackend {
   readonly #epochs = new Map<string, number>();
   #manager: AccountManager | undefined;
   #restoring: Promise<SuiteAccount[]> | undefined;
+  #legacyPurge: Promise<void> | undefined;
   #attempt: AbortController | undefined;
   #authorizing = false;
   #popup: SolidLoginPopup | undefined;
@@ -178,7 +189,7 @@ export class SolidBackend implements SessionBackend {
     this.#redirectUri = this.#native
       ? MOBILE_REDIRECT_URI
       : new URL("/auth/callback.html", location.origin).href;
-    const manager = (this.#options.createManager ?? createAccountManager)({
+    const options: PodAuthOptions = {
       // Native identity stays on the public deployment, independently of the local WebView origin.
       clientId: this.#native
         ? CLIENT_ID_URL
@@ -219,7 +230,9 @@ export class SolidBackend implements SessionBackend {
           return this.#popup.getCode(url, signal);
         },
       },
-    });
+    };
+    const manager = (this.#options.createManager ?? createAccountManager)(options);
+    void this.#purgeLegacySessions(options);
     manager.on("expired", (webId) => this.#drop(webId));
     // Logout in another tab, retirement or replacement: drop every account whose exact grant
     // the manager no longer holds.
@@ -229,6 +242,75 @@ export class SolidBackend implements SessionBackend {
     });
     this.#manager = manager;
     return manager;
+  }
+
+  /**
+   * Once per browser profile: revoke and delete the credentials the single-session backend kept
+   * in pod-auth's unscoped namespace for this client, which the account manager never reads. The
+   * legacy core has its own namespace and storage, so this cannot touch the manager's sessions.
+   * It never prompts; a failure is logged and retried on a later start, never surfaced.
+   */
+  #purgeLegacySessions(options: PodAuthOptions): Promise<void> {
+    if (this.#legacyPurge) return this.#legacyPurge;
+    const create =
+      this.#options.createLegacyAuth ?? (this.#options.createManager ? undefined : createPodAuth);
+    const storage = (() => {
+      try {
+        return globalThis.localStorage;
+      } catch {
+        return undefined;
+      }
+    })();
+    const done = () => {
+      try {
+        return storage?.getItem(LEGACY_PURGED_KEY) === "1";
+      } catch {
+        return false;
+      }
+    };
+    if (!create || done()) {
+      this.#legacyPurge = Promise.resolve();
+      return this.#legacyPurge;
+    }
+    this.#legacyPurge = (async () => {
+      let legacy: PodAuth | undefined;
+      try {
+        legacy = create({
+          clientId: options.clientId,
+          redirectUri: options.redirectUri,
+          ...(options.allowInsecureLoopback ? { allowInsecureLoopback: true } : {}),
+          ...(options.nativeRedirect ? { nativeRedirect: true as const } : {}),
+          ui: {
+            getWebId: async () => {
+              throw new SignInError("cancelled");
+            },
+            getCode: async () => {
+              throw new SignInError("cancelled");
+            },
+          },
+        });
+        // Unscoped logout revokes and deletes every grant catalogued in the legacy namespace,
+        // including superseded ones that no longer have a pointer; it is a no-op when empty.
+        await legacy.logout();
+        try {
+          storage?.setItem(LEGACY_PURGED_KEY, "1");
+        } catch {
+          /* Without storage the purge repeats harmlessly on the next start. */
+        }
+      } catch (error) {
+        console.warn("Legacy Solid session cleanup failed; it will be retried", {
+          name: error instanceof Error ? error.name : typeof error,
+        });
+      } finally {
+        legacy?.dispose?.();
+      }
+    })();
+    return this.#legacyPurge;
+  }
+
+  /** The one-time legacy cleanup started with this backend's first use (resolved if none). */
+  legacyCleanup(): Promise<void> {
+    return this.#legacyPurge ?? Promise.resolve();
   }
 
   /** The manager still holds this exact grant (WebID, issuer and grant ID). */

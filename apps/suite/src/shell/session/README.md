@@ -37,7 +37,14 @@ Lifecycle:
   removed.
 
 Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
-the account manager does not read: after this change each person signs in once more.
+the account manager does not read: after this change each person signs in once more. On the
+first start, the backend purges that namespace once with an unscoped legacy core's `logout()`
+(revocation plus local deletion; it never prompts and has its own storage namespace, so the
+manager's sessions are untouched). Success sets `suite.auth.legacy-purged.v1` in
+`localStorage`; a failure is logged, never shown, and retried on a later start.
+
+The app pod session (`lib/session/shell-pod-session.tsx`) sends through
+`fetchFor(account)` for its own account, never the provider's active-account `fetch`.
 
 ## Sign-out cleanup
 

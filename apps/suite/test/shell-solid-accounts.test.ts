@@ -1,8 +1,14 @@
 // AUTHORED-BY Claude Opus 5.5
+import { createPodAuth, type PodAuth } from "@jeswr/pod-auth";
 import { createAccountManager } from "@jeswr/pod-auth/accounts";
 import { createMemoryStore, createMockOp } from "@jeswr/pod-auth/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountId, SolidBackend } from "../src/shell/session/solid-backend";
+import {
+  accountId,
+  LEGACY_PURGED_KEY,
+  SolidBackend,
+  type SolidBackendOptions,
+} from "../src/shell/session/solid-backend";
 import { SignInError, type SuiteAccount } from "../src/shell/session/types";
 
 // Two real accounts signed in at once (SH-03), over pod-auth's real account manager and two mock
@@ -111,7 +117,7 @@ function fixture({ sharedIssuer = false } = {}) {
     close: vi.fn(),
   };
   // A fresh backend over the same storage is a reload (or another tab) of this browser profile.
-  const backend = () =>
+  const backend = (extra: SolidBackendOptions = {}) =>
     new SolidBackend({
       createManager: (options) =>
         createAccountManager({
@@ -127,6 +133,7 @@ function fixture({ sharedIssuer = false } = {}) {
       publicFetch: transport,
       isNativeApp: () => false,
       openPopup: () => popup,
+      ...extra,
     });
   const signIn = async (shell: SolidBackend, name: Name, signal?: AbortSignal) => {
     signingIn = name;
@@ -472,5 +479,109 @@ describe("fails closed", () => {
       f.webIds.alice,
     ]);
     expect((await shell.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+  });
+});
+
+describe("purging the single-session backend's credentials", () => {
+  function storageStub() {
+    const values = new Map<string, string>();
+    const local = {
+      getItem: vi.fn((key: string) => values.get(key) ?? null),
+      setItem: vi.fn((key: string, value: string) => {
+        values.set(key, value);
+      }),
+    };
+    vi.stubGlobal("localStorage", local);
+    return { values, local };
+  }
+
+  it("revokes the legacy grant once, without touching the manager's accounts", async () => {
+    const { values } = storageStub();
+    const f = fixture();
+    // The pre-SH-03 core: unscoped, in the same browser storage as the manager.
+    const legacyCore = (options: Parameters<typeof createPodAuth>[0]) =>
+      createPodAuth({
+        ...options,
+        clientId: f.ops.alice.clientId,
+        redirectUri: f.ops.alice.redirectUri,
+        storage: f.storage,
+      });
+    const old = legacyCore({
+      clientId: "",
+      redirectUri: "",
+      ui: {
+        getWebId: async () => f.webIds.bob,
+        getCode: (url, signal) => f.ops.bob.getCode(url, signal),
+      },
+    });
+    await old.login({ webId: f.webIds.bob });
+    expect(await old.remembered()).toHaveLength(1);
+    old.dispose?.();
+    // Alice is already in the manager's namespace (signed in by an earlier start).
+    const first = f.backend();
+    await f.signIn(first, "alice");
+
+    const createLegacyAuth = vi.fn(legacyCore);
+    const revocations = f.ops.bob.stats.revocations;
+    const shell = f.backend({ createLegacyAuth });
+    const restored = await shell.restoreAll();
+    await shell.legacyCleanup();
+    expect(createLegacyAuth).toHaveBeenCalledOnce();
+    expect(f.ops.bob.stats.revocations).toBe(revocations + 1);
+    expect(values.get(LEGACY_PURGED_KEY)).toBe("1");
+    const reread = legacyCore({
+      clientId: "",
+      redirectUri: "",
+      ui: { getWebId: async () => "", getCode: async () => "" },
+    });
+    expect(await reread.remembered()).toEqual([]);
+    expect(await reread.restore()).toBeNull();
+    // The manager's account is untouched, before and after a reload.
+    expect(restored.map((account) => account.webId)).toEqual([f.webIds.alice]);
+    for (const shellAfter of [shell, f.backend({ createLegacyAuth })]) {
+      const [alice] = await shellAfter.restoreAll();
+      if (!alice) throw new Error("Alice was not restored");
+      onlyFrom(
+        await f.during(async () => {
+          expect((await shellAfter.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+        }),
+        "alice",
+      );
+      await shellAfter.legacyCleanup();
+    }
+    // Once per browser profile: the marker stops later starts from creating a legacy core.
+    expect(createLegacyAuth).toHaveBeenCalledOnce();
+  });
+
+  it("treats a failed cleanup as non-fatal and retries it on a later start", async () => {
+    const { values } = storageStub();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = fixture();
+    const failing = {
+      logout: vi.fn(async () => {
+        throw new Error("revocation endpoint unreachable");
+      }),
+      dispose: vi.fn(),
+    } as unknown as PodAuth;
+    const createLegacyAuth = vi.fn(() => failing);
+    const shell = f.backend({ createLegacyAuth });
+    const alice = await f.signIn(shell, "alice");
+    await shell.legacyCleanup();
+    expect(failing.logout).toHaveBeenCalledOnce();
+    expect(failing.dispose).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(values.has(LEGACY_PURGED_KEY)).toBe(false);
+    // Signing in and requests were unaffected.
+    expect((await shell.fetchFor(alice)(`${f.roots.alice}x`)).status).toBe(200);
+    // A construction failure is just as harmless; the next start tries again.
+    const throwing = vi.fn(() => {
+      throw new TypeError("storage blocked");
+    });
+    const next = f.backend({ createLegacyAuth: throwing });
+    expect((await next.restoreAll()).map((account) => account.webId)).toEqual([f.webIds.alice]);
+    await next.legacyCleanup();
+    expect(throwing).toHaveBeenCalledOnce();
+    expect(values.has(LEGACY_PURGED_KEY)).toBe(false);
+    warn.mockRestore();
   });
 });
