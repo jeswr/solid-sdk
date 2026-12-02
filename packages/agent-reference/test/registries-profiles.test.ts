@@ -872,6 +872,33 @@ describe("profiles and configurations in RDF", () => {
         (version) => objects(data, version, `${DCT}isVersionOf`)[0],
       );
       if (new Set(fixed).size !== fixed.length) problems.push(`two versions in ${config.value}`);
+      // Each version the configuration selects has the IRI its profile and version give it.
+      for (const selected of objects(data, config.value, `${ANS}selects`)) {
+        const of = objects(data, selected, `${DCT}isVersionOf`)[0];
+        const info = objects(data, selected, `${OWL}versionInfo`)[0];
+        if (selected !== `${of}/${info}`) problems.push(`${config.value} selects ${selected}`);
+      }
+      problems.push(...parameterProblems(data, config.value));
+    }
+    return problems;
+  }
+
+  /** CORE-L-16: every parameter a selected version leaves open has exactly one allowed value. */
+  function parameterProblems(data: ReturnType<typeof parseRdfSync>, config: string): string[] {
+    const problems: string[] = [];
+    const open = new Set(
+      objects(data, config, `${ANS}selects`).flatMap((selected) =>
+        objects(data, selected, `${ANS}leavesOpen`),
+      ),
+    );
+    for (const parameter of open) {
+      const values = objects(data, config, `${ANS}parameter`)
+        .filter((node) => objects(data, node, "https://schema.org/propertyID").includes(parameter))
+        .flatMap((node) => objects(data, node, "https://schema.org/value"));
+      if (values.length === 0) problems.push(`${config} leaves ${parameter} open`);
+      else if (values.length > 1) problems.push(`${config} fixes ${parameter} twice`);
+      else if (!objects(data, parameter, `${ANS}allowedValue`).includes(values[0] as string))
+        problems.push(`${config} fixes ${parameter} to a value it does not allow`);
     }
     return problems;
   }
@@ -892,13 +919,17 @@ describe("profiles and configurations in RDF", () => {
     expect(
       identifierProblems(`${profilesTtl}\n${stray(`${NS}profile/identity/pinned-key/9`)}`),
     ).toEqual([`version IRI ${NS}profile/identity/pinned-key/9`]);
-    // A version with no fixed text to point at.
-    expect(
-      await conforms(
-        `${profilesTtl}\n${stray(`${NS}profile/identity/pinned-key/0.2`).replace("ans:definedAt <https://example.org/spec>", 'rdfs:label "Second"')}
-        <${NS}profile/identity/pinned-key> dcterms:hasVersion <${NS}profile/identity/pinned-key/0.2> .`,
-      ),
-    ).toBe(false);
+    // A configuration that selects a /9 version node whose stated version is 0.1. The
+    // profile lists the node, so the shapes pass it; the identifier check does not.
+    const pinnedNine = `${NS}profile/identity/pinned-key/9`;
+    const selectsNine = `${configuration(`; ans:selects ${ten}, <${pinnedNine}>`)}\n${stray(pinnedNine)}
+      <${NS}profile/identity/pinned-key> dcterms:hasVersion <${pinnedNine}> .`;
+    expect(await conforms(selectsNine)).toBe(true);
+    expect(identifierProblems(selectsNine)).toEqual([
+      `version IRI ${pinnedNine}`,
+      `${Test} selects ${pinnedNine}`,
+    ]);
+    expect(identifierProblems(configuration(`; ans:selects ${eleven}`))).toEqual([]);
     // Two versions of a vocabulary the shapes do not list by name.
     const domain = (
       version: string,
@@ -910,43 +941,67 @@ describe("profiles and configurations in RDF", () => {
     expect(identifierProblems(two)).toEqual([`two versions in ${Test}`]);
   });
 
-  it("points each version at text that cannot change", () => {
-    const commit =
-      /^https:\/\/github\.com\/jeswr\/solid-sdk\/blob\/[0-9a-f]{40}\/docs\/specs\/agent\//;
-    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}ProfileVersion`, null)) {
-      const defined = objects(profiles, version.value, `${ANS}definedAt`);
-      expect(defined, version.value).toHaveLength(1);
-      expect(defined[0], version.value).toMatch(commit);
-      // The same section the profile's specification resource names, at a fixed commit.
-      const profile = objects(profiles, version.value, `${DCT}isVersionOf`)[0] as string;
-      const current = objects(
-        profiles,
-        `${profile}/resource/specification`,
-        `${PROF}hasArtifact`,
-      )[0];
-      expect(defined[0]?.replace(/blob\/[0-9a-f]{40}\//, "blob/main/")).toBe(current);
-    }
-    // A version of a vocabulary states the digest of the file that defines it, where the
-    // file is not the one that holds the statement.
+  it("fixes every parameter that any selected profile version leaves open (CORE-L-16)", async () => {
+    // A transport profile, added by someone else, that leaves the framing to the configuration.
+    const framed = "https://example.org/profile/transport/framed";
+    const framing = "https://example.org/parameter/framing";
+    const added = `<${framed}> a ans:LayerProfile, prof:Profile ;
+        rdfs:label "Framed" ; dcterms:identifier "framed" ; ans:layer <${NS}layer/transport> ;
+        ans:status <${NS}profile-status/sketch> ; prof:isProfileOf <${NS}spec/core/0.7> ;
+        dcterms:hasVersion <${framed}/0.1> ; prof:hasResource <${framed}/resource> .
+      <${framed}/resource> a prof:ResourceDescriptor ;
+        prof:hasRole <${PROF}role/specification> ; prof:hasArtifact <https://example.org/spec> .
+      <${framed}/0.1> a ans:ProfileVersion ; dcterms:isVersionOf <${framed}> ;
+        owl:versionInfo "0.1" ; ans:leavesOpen <${framing}> .
+      <${framing}> a ans:Parameter ; rdfs:label "Framing" ;
+        ans:allowedValue "ndjson", "length-prefixed" .`;
+    const value = (name: string, text: string) =>
+      `<${Test}/${name}> a <https://schema.org/PropertyValue> ;
+        <https://schema.org/propertyID> <${framing}> ; <https://schema.org/value> "${text}" .`;
+    const selects = eleven.replace(`<${NS}profile/transport/direct-http/0.1>`, `<${framed}/0.1>`);
+    const framedConfiguration = (parameters: string, values: string) =>
+      `${configuration(`; ans:selects ${selects}${parameters}`)}\n${added}\n${values}`;
+    // No value, a value the parameter does not allow, and two values. The shapes do not know
+    // this parameter by name, so they pass all three; the check outside them does not.
+    const missing = framedConfiguration("", "");
+    expect(await conforms(missing)).toBe(true);
+    expect(identifierProblems(missing)).toEqual([`${Test} leaves ${framing} open`]);
+    const unsupported = framedConfiguration(`; ans:parameter <${Test}/f>`, value("f", "xml"));
+    expect(await conforms(unsupported)).toBe(true);
+    expect(identifierProblems(unsupported)).toEqual([
+      `${Test} fixes ${framing} to a value it does not allow`,
+    ]);
+    const twice = framedConfiguration(
+      `; ans:parameter <${Test}/f>, <${Test}/g>`,
+      `${value("f", "ndjson")}\n${value("g", "length-prefixed")}`,
+    );
+    expect(await conforms(twice)).toBe(true);
+    expect(identifierProblems(twice)).toEqual([`${Test} fixes ${framing} twice`]);
+    const once = framedConfiguration(`; ans:parameter <${Test}/f>`, value("f", "ndjson"));
+    expect(await conforms(once)).toBe(true);
+    expect(identifierProblems(once)).toEqual([]);
+    // The same check covers the signature algorithm, which the shapes also state.
+    const none = configuration(`; ans:selects ${eleven}`, Test, pins(Required));
+    expect(identifierProblems(none)).toEqual([
+      `${Test} leaves ${NS}parameter/signature-algorithm open`,
+    ]);
+    // Every published configuration passes it.
+    expect(profiles.countQuads(null, `${RDF}type`, `${AWP}Configuration`, null)).toBe(3);
+    expect(identifierProblems(profilesTtl)).toEqual([]);
+  });
+
+  it("states a digest only for a vocabulary that is a file of its own", () => {
+    // No version names its defining text yet: each will, at the commit that publishes it.
+    expect(profiles.countQuads(null, `${ANS}definedAt`, null, null)).toBe(0);
     const files: Record<string, string> = {
-      "answerable-registries.ttl": "answerable-registries.ttl",
-      "context/v1.jsonld": "context/v1.jsonld",
+      "https://w3id.org/jeswr/awp/context/v1": "context/v1.jsonld",
     };
-    let digests = 0;
-    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}VocabularyVersion`, null)) {
-      const defined = objects(profiles, version.value, `${ANS}definedAt`)[0] as string;
-      const file = defined.split("/packages/agent-reference/vocab/")[1] as string;
-      const digest = objects(profiles, version.value, `${ANS}sha256`);
-      if (file === "answerable-profiles.ttl") {
-        expect(digest, version.value).toEqual([]);
-        continue;
-      }
-      expect(digest, version.value).toEqual([
-        digestBytes(vocab(files[file] as string)).replace("sha-256:", ""),
+    const stated = profiles.getSubjects(`${ANS}sha256`, null, null).map((node) => node.value);
+    expect(stated).toEqual(Object.keys(files));
+    for (const version of stated)
+      expect(objects(profiles, version, `${ANS}sha256`), version).toEqual([
+        digestBytes(vocab(files[version] as string)).replace("sha-256:", ""),
       ]);
-      digests++;
-    }
-    expect(digests).toBe(13);
   });
 
   it("refuses a description of an agent with no claims, or that accepts what it does not implement", async () => {

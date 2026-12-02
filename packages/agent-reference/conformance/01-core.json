@@ -1032,7 +1032,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Each profile has version 0.1 at the IRI the clause gives, and each version names its section at a fixed commit; the test, not the shape, compares each version IRI with the stated version. No profile has a second version yet."
+      "note": "Each profile has version 0.1 at the IRI the clause gives, but no version names its fixed text yet, since the commit that publishes it does not exist yet; the test, not the shape, compares each version IRI with the stated version. No profile has a second version yet."
     },
     {
       "id": "CORE-L-16",
@@ -1041,7 +1041,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, one version of each vocabulary and one signature algorithm, and meet the configuration shape; the shape rejects a missing or doubled pin and a missing or doubled parameter value, and the test rejects two versions of a vocabulary the shape does not list. But the engine selects configurations from its own registry and does not read the description."
+      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, one version of each vocabulary and one signature algorithm, and meet the configuration shape; the shape rejects a missing or doubled pin and a missing or doubled parameter value, and the test rejects, for every configuration, a selected version whose IRI and stated version disagree, two versions of a vocabulary the shape does not list, and any open parameter without exactly one allowed value. But the engine selects configurations from its own registry and does not read the description."
     },
     {
       "id": "CORE-L-17",

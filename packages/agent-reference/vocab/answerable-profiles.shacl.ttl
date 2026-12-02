@@ -3,11 +3,14 @@
 # profiles, profile versions, vocabulary versions and specification versions a configuration
 # names, because their layer and what they are a version of are read from those descriptions.
 #
-# Two rules are outside what SHACL Core can state, and this package's validator has no
+# Three rules are outside what SHACL Core can state, and this package's validator has no
 # SHACL-SPARQL. CORE-L-15: the IRI of a version is the IRI of what it is a version of, then a
 # slash and its version. CORE-L-16: no vocabulary is fixed at two versions, for vocabularies
-# other than the ones listed here. test/registries-profiles.test.ts checks both, and a
-# description that fails either MUST NOT be used.
+# other than the ones listed here. CORE-L-16 again: each parameter that a selected profile
+# version leaves open has exactly one value, and the parameter allows it. The shapes state
+# that last rule for the signature algorithm only, because SHACL Core cannot follow a
+# parameter it is not told by name. test/registries-profiles.test.ts checks all three for
+# every configuration, and a description that fails any of them MUST NOT be used.
 @prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix prof: <http://www.w3.org/ns/dx/prof/> .
@@ -45,8 +48,7 @@ ans:ProfileVersionShape a sh:NodeShape ;
     sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:LayerProfile ] ;
     sh:property [ sh:path [ sh:inversePath dcterms:hasVersion ] ; sh:minCount 1 ; sh:maxCount 1 ; sh:equals dcterms:isVersionOf ;
         sh:message "A version is listed by the one profile it is a version of (CORE-L-15)." ] ;
-    sh:property [ sh:path ans:definedAt ; sh:minCount 1 ; sh:nodeKind sh:IRI ;
-        sh:message "A version names where its fixed text is (CORE-L-15)." ] ;
+    sh:property [ sh:path ans:definedAt ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
     sh:property [ sh:path ans:leavesOpen ; sh:class ans:Parameter ] ;
     sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9]+(\\.[0-9]+)*$" ] .
 
@@ -55,8 +57,7 @@ ans:VocabularyVersionShape a sh:NodeShape ;
     sh:targetClass ans:VocabularyVersion ;
     sh:nodeKind sh:IRI ;
     sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
-    sh:property [ sh:path ans:definedAt ; sh:minCount 1 ; sh:nodeKind sh:IRI ;
-        sh:message "A version of a vocabulary names the file that defines it." ] ;
+    sh:property [ sh:path ans:definedAt ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
     sh:property [ sh:path ans:sha256 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9a-f]{64}$" ] ;
     sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
 

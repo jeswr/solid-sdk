@@ -544,10 +544,12 @@ with shapes in
 - **CORE-L-15.** A profile's IRI does not change. A change to what the profile requires is a
   new version. The IRI of one version is the profile's IRI followed by `/` and the version,
   and a description whose version IRI and stated version disagree MUST NOT be used. A
-  published version MUST NOT change. Its description says where its fixed text is
-  (`ans:definedAt`): the specifying section at a named commit. A version of a vocabulary
-  names the file that defines it and, where it can, that file's SHA-256 digest
-  (`ans:sha256`).
+  published version MUST NOT change. The description of a version names its fixed text
+  (`ans:definedAt`): the specifying section, or the defining file, at the commit that
+  publishes the version. That commit does not exist until the version is published, so a
+  description written before then does not carry the statement yet. A vocabulary that is a
+  file of its own also states that file's SHA-256 digest (`ans:sha256`). Vocabularies that
+  share a file do not, because the digest would change with any one of them.
 - **CORE-L-16.** A configuration MUST have an IRI that ends with its version, and a
   description in RDF. The description is one instantiation of this specification. It names:
   the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version
@@ -564,8 +566,12 @@ with shapes in
   names at most one settlement profile beside its commitments profile. A profile IRI
   without a version MUST NOT be selected. A description that does not meet the
   configuration shape MUST NOT be used. The shape cannot compare the text of an IRI with a
-  stated version, or count the versions of a vocabulary it does not list. Those two rules
-  are checked apart from the shape, and bind all the same.
+  stated version, count the versions of a vocabulary it does not list, or follow a
+  parameter it is not told by name. So three rules are checked apart from the shape, for
+  every configuration, and bind all the same: each selected version has the IRI that
+  CORE-L-15 gives it; no vocabulary is fixed at two versions; and every parameter that any
+  selected profile version leaves open (`ans:leavesOpen`) has exactly one value, one the
+  parameter allows (`ans:allowedValue`).
 - **CORE-L-17.** A published version of a configuration MUST NOT change. A different choice
   in any layer, a different version of a profile or of a vocabulary, or a different value
   of a parameter is a different configuration or a new version. Two agents that name the
