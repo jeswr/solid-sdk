@@ -122,6 +122,10 @@ describe("external provenance names", () => {
     ["Spotlight", "Spotlight"],
     ["Mealie", "Mealie"],
     ["Younger Notes", "Younger Notes"],
+    // Pronouns are reserved only as the whole name; a brand label stays a prefix match.
+    ["You.", "agent.example"],
+    ["You Need A Budget", "You Need A Budget"],
+    ["Me & Co", "Me & Co"],
     ["\u042f\u043d\u0434\u0435\u043a\u0441 Music", "\u042f\u043d\u0434\u0435\u043a\u0441 Music"],
     ["Caf\u00e9 Notes", "Caf\u00e9 Notes"],
     ["  Note   Nest\u00a0 app  ", "Note Nest app"],

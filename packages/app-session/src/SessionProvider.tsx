@@ -439,12 +439,14 @@ export function SessionProvider({
   // Pinned to the ACCOUNT, not to one identity snapshot: the function keeps its identity while
   // the same account stays signed in (pod-auth hands out a fresh snapshot per event), and every
   // request asks pod-auth for that account's handle, which it refuses once the account signed
-  // out or another replaced it. It never falls back to `auth.fetch` or the public fetch.
+  // out or another replaced it. It never falls back to `auth.fetch` or the public fetch. An
+  // identity without a WebID gets the public fetch: pod-auth tells accounts apart by WebID and
+  // issuer, so two WebID-less subjects at one issuer would share a handle.
   const signedIn = identity !== null;
   const accountWebId = identity?.webId ?? null;
   const accountIssuer = identity?.issuer ?? "";
   const accountFetch = useMemo<typeof fetch>(() => {
-    if (!auth || !signedIn) return publicFetch;
+    if (!auth || !signedIn || accountWebId === null) return publicFetch;
     const account = { webId: accountWebId, issuer: accountIssuer };
     return async (input, init) => auth.fetchFor(account)(input, init);
   }, [auth, signedIn, accountWebId, accountIssuer]);

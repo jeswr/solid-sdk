@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 // AUTHORED-BY Claude Fable 5.2 (private thumbnails through the session fetch)
+// AUTHORED-BY Claude Opus 5.5 (thumbnail scope check through guarded-fetch)
 //
 // The Pod Photos gallery VIEW — one photo-grid screen over a Solid container:
 // folder tiles first (click to descend), then a thumbnail grid of the photos in
@@ -16,6 +17,7 @@
 // AUTH SEAM: the `fetch` prop is the injected authenticated fetch, threaded to
 // `usePhotoGallery` → the data layer. See usePhotoGallery.ts for the full note.
 
+import { podScopedUrl } from '@jeswr/guarded-fetch';
 import { useEffect, useState } from 'react';
 import { breadcrumbFor } from './breadcrumb.js';
 import { photoAltText, photoDimensions, photoTitle } from './format.js';
@@ -83,7 +85,8 @@ async function loadImage(
  * A thumbnail. The browser loads it directly first (public images need nothing
  * else); an `<img>` request never carries the session's DPoP credential, so if
  * that fails and the image lies inside the gallery root, it is read once with the
- * session fetch into an object URL. Images elsewhere are never requested with it.
+ * session fetch into an object URL. Images elsewhere (checked on the parsed URL by
+ * guarded-fetch's `podScopedUrl`) are never requested with it.
  */
 function PhotoThumbnail(props: {
   src: string;
@@ -94,14 +97,15 @@ function PhotoThumbnail(props: {
   const { src, alt, rootUrl, fetch: sessionFetch } = props;
   const [failed, setFailed] = useState(false);
   const [objectUrl, setObjectUrl] = useState<string>();
-  const root = rootUrl.endsWith('/') ? rootUrl : `${rootUrl}/`;
-  const eligible = failed && sessionFetch !== undefined && src.startsWith(root);
+  // The parsed, dot-segment-resolved address, or undefined when it leaves the gallery root (other
+  // origin, `../`, `%2e%2e`, an encoded `/` or `\`, userinfo). The checked URL is the one fetched.
+  const scoped = failed && sessionFetch !== undefined ? podScopedUrl(rootUrl, src) : undefined;
 
   useEffect(() => {
-    if (!eligible || !sessionFetch) return;
+    if (!scoped || !sessionFetch) return;
     const controller = new AbortController();
     let created: string | undefined;
-    loadImage(src, sessionFetch, controller.signal)
+    loadImage(scoped, sessionFetch, controller.signal)
       .then((blob) => {
         if (!blob || controller.signal.aborted) return;
         created = URL.createObjectURL(blob);
@@ -113,7 +117,7 @@ function PhotoThumbnail(props: {
       controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [eligible, sessionFetch, src]);
+  }, [scoped, sessionFetch]);
 
   return (
     <img

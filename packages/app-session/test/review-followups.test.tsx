@@ -154,13 +154,12 @@ describe("account-pinned fetch", () => {
     expect(value.accountFetch).toBe(publicFetch);
   });
 
-  it("pins an identity that has no WebID by its issuer", async () => {
+  it("never pins an identity that has no WebID: two such subjects at one issuer look alike", async () => {
     const fake = fakePodAuth();
     mount(fake, { restored: { ...identity, webId: null } });
     await waitFor(() => expect(value.ready).toBe(true));
-    expect(value.accountFetch).not.toBe(publicFetch);
-    await value.accountFetch(`${POD_ROOT}x`);
-    expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: null, issuer: ISSUER });
+    expect(value.accountFetch).toBe(publicFetch);
+    expect(fake.auth.fetchFor).not.toHaveBeenCalled();
   });
 });
 

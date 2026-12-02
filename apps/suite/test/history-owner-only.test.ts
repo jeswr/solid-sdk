@@ -95,6 +95,13 @@ describe("History and the owner-only records folder", () => {
       `${RECORDS}`,
       `${RECORDS}grant.ttl?x=1`,
       "https://elsewhere.example/settings/access-records/grant.ttl",
+      `${RECORDS}..`,
+      `${RECORDS}.`,
+      `${RECORDS}%2e%2e`,
+      `${RECORDS}%2E%2e#it`,
+      `${RECORDS}..%2fgrant.ttl`,
+      `${RECORDS}..%5Cgrant.ttl`,
+      `${RECORDS}..\\grant.ttl`,
     ]) {
       await expect(
         assertTrustedRecords({ ...entry, grant: { ...entry.grant, url } }, DEMO_ROOT, check),

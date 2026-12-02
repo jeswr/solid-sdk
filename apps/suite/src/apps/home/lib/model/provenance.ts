@@ -92,9 +92,9 @@ function providedBy(connector: Connector): Provenance {
   return { kind: "source", label: connector.label, logoId: connector.id };
 }
 
+/** Home's pronouns: reserved only as the whole name, so "You Need A Budget" stays a name. */
+const RESERVED_PRONOUNS = ["you", "me"];
 const RESERVED_LABELS = [
-  "you",
-  "me",
   DEMO_CONNECTOR.label,
   ...CONNECTORS.map(({ label }) => label),
   ...allCatalogEntries().map(({ name }) => name),
@@ -126,9 +126,11 @@ const MIXED_SCRIPT_WORD =
 /**
  * Whether a name reads as one of Home's own labels: the label itself, the label with a decoration
  * after it ("Spotify.", "Spotify Inc"), or either spelled with look-alike letters or accents.
+ * "You" and "me" count only as the whole name ("You." is reserved, "You Need A Budget" is not).
  */
 function readsAsReserved(name: string): boolean {
   const words = visibleWords(name);
+  if (words.length === 1 && RESERVED_PRONOUNS.includes(words[0] as string)) return true;
   return RESERVED_WORDS.some((reserved) => reserved.every((word, index) => words[index] === word));
 }
 

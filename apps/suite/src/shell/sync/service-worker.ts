@@ -138,14 +138,19 @@ export async function reconcileRememberedPages(
     /* Treated as unknown owner: clear to be safe. */
   }
   const owner = await ownerToken(activeId, storage);
-  tabOwner = owner;
-  if (previous === owner) return false;
+  if (previous === owner) {
+    tabOwner = owner;
+    return false;
+  }
   await clearRememberedPages(cacheStorage);
   try {
     storage?.setItem(PAGES_OWNER_KEY, owner);
   } catch {
     /* Blocked storage: cleared on every load, which is only slower. */
   }
+  // Claimed only once the caches are cleared and the owner recorded, so a page remembered during
+  // the switch is neither dropped as foreign nor kept under the old owner.
+  tabOwner = owner;
   return true;
 }
 
