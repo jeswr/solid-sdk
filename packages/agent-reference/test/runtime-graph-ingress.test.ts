@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f)
 import { DataFactory } from "n3";
@@ -22,12 +23,15 @@ import { testKey } from "../src/reference/keys.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import { sign } from "../src/wire/authenticity.js";
 import { signCompact } from "../src/wire/jws-compact.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 
 const at = "2026-11-13T09:00:00.000Z";
+const ownListResolver = (trust: TrustStore) =>
+  new TrustResolver({ principal: trust.data.owner, trust, name: String, ownList: [] });
 
 async function unsignedRequestFixture() {
   const receiver = "urn:test:receiver";
@@ -184,6 +188,7 @@ it("a profile-refused opener leaves the conversation available to a different pi
       accepted: [CONFIG_ED25519],
       handlers: [],
       trust,
+      gates: { resolver: ownListResolver(trust) },
       store,
       ledger: new MemoryLedger(),
       now: () => new Date(at),
@@ -392,6 +397,7 @@ it("leaves credential references unresolved after a refused message and restores
       accepted: [CONFIG_ED25519],
       handlers: [],
       trust,
+      gates: { resolver: ownListResolver(trust) },
       store: state,
       ledger: evidenceLedger,
       now: () => new Date(at),
@@ -577,6 +583,7 @@ async function legacyMessageFixture(initial = legacyNow) {
     accepted: [CONFIG_ED25519],
     handlers: [],
     trust,
+    gates: { resolver: ownListResolver(trust) },
     store: new MemoryStateStore(),
     ledger: new MemoryLedger(),
     now: () => new Date(now),
@@ -693,6 +700,20 @@ it("signs fresh message IDs, the exact audience and a 15-minute clock window", a
   const { gate, setClock } = await legacyMessageFixture();
   const key = await testKey("legacy-errand/store:stride");
   const principalKey = await testKey("legacy-errand/receiver");
+  const trust = await TrustStore.load({
+    version: 1,
+    owner: "store:stride",
+    keys: [
+      {
+        role: "actor",
+        subject: legacyRecipient,
+        kid: principalKey.kid,
+        alg: principalKey.alg,
+        publicJwk: principalKey.publicJwk,
+      },
+    ],
+    sourceAuthority: [],
+  });
   const sender = await AgentRuntime.create({
     identity: { actor: "store:stride" },
     actorKeys: [key],
@@ -700,20 +721,8 @@ it("signs fresh message IDs, the exact audience and a 15-minute clock window", a
     handlers: [],
     now: () => new Date(legacyNow),
     messageLifetimeMs: 15 * 60_000,
-    trust: await TrustStore.load({
-      version: 1,
-      owner: "store:stride",
-      keys: [
-        {
-          role: "actor",
-          subject: legacyRecipient,
-          kid: principalKey.kid,
-          alg: principalKey.alg,
-          publicJwk: principalKey.publicJwk,
-        },
-      ],
-      sourceAuthority: [],
-    }),
+    trust,
+    gates: { resolver: ownListResolver(trust) },
     store: new MemoryStateStore(),
     ledger: new MemoryLedger(),
   });

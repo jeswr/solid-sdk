@@ -32,7 +32,13 @@ function pod(aclBody: string, model: "wac" | "acp" = "wac", rootAcr?: string) {
       ];
       if (url === root) link.push(`<${PIM}>; rel="type"`);
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // A WAC server (CSS) always reports the requester's permissions.
+          ...(model === "wac" ? { "wac-allow": 'user="read write append control"' } : {}),
+        },
       });
     }
     if (url === `${root}${suffix}`) {

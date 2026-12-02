@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
@@ -49,7 +50,7 @@ import {
 import { signApproval } from "./mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "./mechanisms/policy-engine.js";
 import { signStatement, TYP } from "./mechanisms/statements.js";
-import { TrustStore, type TrustStoreData } from "./mechanisms/trust.js";
+import { pilotTrustResolver, TrustStore, type TrustStoreData } from "./mechanisms/trust.js";
 import {
   choosePolicyEngine,
   currentStatus,
@@ -365,6 +366,7 @@ export async function openAgent(
       trust: stored.trust as TrustStoreData,
       ...(issuerKey ? { issuerKey } : {}),
     });
+    const trust = await TrustStore.load(stored.trust);
     const rt = await AgentRuntime.create({
       identity: {
         actor: identity.actor,
@@ -373,7 +375,15 @@ export async function openAgent(
         ...(identity.descriptionUrl ? { descriptionUrl: identity.descriptionUrl } : {}),
       },
       actorKeys: [stored.actorKey],
-      trust: await TrustStore.load(stored.trust),
+      trust,
+      gates: {
+        resolver: pilotTrustResolver(
+          trust,
+          identity.name,
+          role.representationOperations,
+          role.ownList,
+        ),
+      },
       mandateJws: stored.mandateJws,
       representationJws: stored.representationJws,
       accepted: identity.accepted,
@@ -411,7 +421,7 @@ export async function openAgent(
     const associations = new AssociationStore(join(stored.dir, "associations.json"));
     const scheduler = new ConventionalScheduler({
       runtime: rt,
-      trust: await TrustStore.load(stored.trust),
+      trust,
       store: associations,
       clients,
       owner: {

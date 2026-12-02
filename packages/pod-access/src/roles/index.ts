@@ -1,7 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.5
 /** Role mapping and conditional Solid sharing; the offline root API remains independent. */
 
 export {
@@ -26,7 +25,7 @@ export type {
 export { movePreservingAccess } from "./move.js";
 export type { PrivateAccessSession, PrivateContainerOptions } from "./private-access.js";
 export { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "./private-access.js";
-export { isSealed, sealAccess, sealDataset, unsealAccess } from "./seal.js";
+export { isSealed, isSecuring, sealAccess, sealDataset, unsealAccess } from "./seal.js";
 export { isGrantableTarget } from "./targets.js";
 export type {
   AccessModesSnapshot,

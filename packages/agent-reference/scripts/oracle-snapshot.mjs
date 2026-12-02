@@ -18,12 +18,18 @@ export function decisionsOf(trace) {
   }));
 }
 
+export function inDecisionOracle(scenario, path) {
+  // The mortgage suite scenario test covers the subject-scoped payroll branch.
+  return scenario !== "mortgage-income-answer" || path !== "query-about-second-person";
+}
+
 export function snapshot(root) {
   const manifest = JSON.parse(readFileSync(new URL("scenario-runs.json", root), "utf8"));
   const oracle = {};
   for (const row of manifest.paths) {
     // The pre-RDF oracle covers the default configuration and predates the ZK proof methods.
-    if (row.status === "blocked" || row.configuration) continue;
+    if (row.status === "blocked" || row.configuration || !inDecisionOracle(row.scenario, row.path))
+      continue;
     // Only the branch changes and required methods matter here, independently of the envelope.
     const { branches, requiredMethods } = JSON.parse(
       readFileSync(new URL(`scenarios/${row.scenario}.json`, root), "utf8"),

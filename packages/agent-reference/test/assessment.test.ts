@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
@@ -82,10 +83,11 @@ it("assesses only under agreed purpose, retains only output, evidences discard a
   const store = new MemoryStateStore(),
     ledger = new MemoryLedger();
   const p = cast.get("lender");
+  const trust = await TrustStore.load(cast.trust.get("lender"));
   const lender = await AgentRuntime.create({
     identity: { actor: p.identity.actor, party: p.identity.party },
     actorKeys: [p.actorKey],
-    trust: await TrustStore.load(cast.trust.get("lender")),
+    trust,
     mandateJws: p.mandateJws,
     representationJws: p.representationJws,
     accepted: [CONFIG_ED25519],
@@ -94,6 +96,7 @@ it("assesses only under agreed purpose, retains only output, evidences discard a
     ledger,
     now: () => new Date(at),
     gates: {
+      resolver: cast.ownListResolver("lender", trust),
       taskId: task,
       rules,
       assessments: [

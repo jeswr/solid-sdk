@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Two separately configured personal agents (Alice, Bob) with their own owners, keys,
@@ -16,7 +17,7 @@ import {
 import { schedulingMandate } from "../mandates.js";
 import type { KeyAlg } from "../mechanisms/jws.js";
 import type { OwnerMandate } from "../mechanisms/mandate.js";
-import { TrustStore } from "../mechanisms/trust.js";
+import { pilotTrustResolver, TrustStore } from "../mechanisms/trust.js";
 import { CONFIG_ED25519, CONFIG_P256 } from "../profile/configurations.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../runtime/agent.js";
 import type { EffectAdapter } from "../runtime/operations.js";
@@ -154,6 +155,7 @@ export async function startAgent(
     opts.store ??
     (opts.dir ? new FileStateStore(join(opts.dir, `${name}-state.json`)) : new MemoryStateStore());
   const adapter = new CalendarHoldAdapter(calendar);
+  const trust = await TrustStore.load(p.trust);
   const runtime = await AgentRuntime.create({
     identity: {
       actor: p.identity.actor,
@@ -162,7 +164,8 @@ export async function startAgent(
       ...(p.identity.descriptionUrl ? { descriptionUrl: p.identity.descriptionUrl } : {}),
     },
     actorKeys: [p.actorKey],
-    trust: await TrustStore.load(p.trust),
+    trust,
+    gates: { resolver: pilotTrustResolver(trust, name, [SCHEDULE_OP.id]) },
     mandateJws: p.mandateJws,
     representationJws: p.representationJws,
     accepted: opts.accepted,
