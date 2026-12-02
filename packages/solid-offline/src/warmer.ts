@@ -136,8 +136,8 @@ function isBinaryType(contentType: string | null): boolean {
   return BINARY_TYPE_PREFIXES.some((p) => ct.startsWith(p));
 }
 
-function bodyBytes(buf: ArrayBuffer | null, contentLength: string | null): number {
-  if (buf) return buf.byteLength;
+/** The declared size of a response whose body was not read. */
+function bodyBytes(contentLength: string | null): number {
   const n = contentLength ? Number.parseInt(contentLength, 10) : 0;
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
@@ -207,14 +207,16 @@ async function crawl(
   let profile = profileTurtle;
   if (profile === undefined && !deps.signal?.aborted) {
     try {
-      const res = await deps.storage.read(webId.split('#')[0] ?? webId, {
+      // split always yields a first element: the WebID without its fragment.
+      const res = await deps.storage.read(webId.split('#')[0] as string, {
         accept: 'text/turtle',
         signal: deps.signal,
       });
       if (res.status === 200) {
         const body = await boundedBody(res, state, budget, deps.signal);
         if (body.skipped) throw new Error('Profile body was not warmed');
-        profile = decodeBody(body.buffer ?? null);
+        // boundedBody returns a buffer whenever it reports no skip.
+        profile = decodeBody(body.buffer as ArrayBuffer);
         recordVisit(state, deps, {
           url: webId,
           kind: 'profile',
@@ -377,7 +379,7 @@ async function probeHeadForSkip(
     const length =
       warmContentLength(head) ?? policyResponse(head)?.headers.get('content-length') ?? null;
     let skipped = sizeSkipReason(head.contentType, length);
-    if (!skipped && bodyBytes(null, length) > budget.maxBytes - state.bytes) {
+    if (!skipped && bodyBytes(length) > budget.maxBytes - state.bytes) {
       skipped = 'large-resource';
       state.budgetHit = true;
     }
@@ -386,7 +388,7 @@ async function probeHeadForSkip(
     recordVisit(state, deps, {
       ...item,
       status: head.status,
-      bytes: bodyBytes(null, length),
+      bytes: bodyBytes(length),
       skipped,
     });
     return true;
@@ -437,7 +439,7 @@ async function warmGetResponse(
       kind: item.kind,
       depth: item.depth,
       status: res.status,
-      bytes: bodyBytes(null, contentLength),
+      bytes: bodyBytes(contentLength),
       skipped: skipReason,
     });
     return discovered;
@@ -461,7 +463,8 @@ async function warmGetResponse(
     return discovered;
   }
 
-  const buf = body.buffer ?? null;
+  // boundedBody returns a buffer whenever it reports no skip.
+  const buf = body.buffer as ArrayBuffer;
   state.warmed += 1;
   // A successful GET establishes readability. StorageClient's allow describes
   // user modes only, and is null when WAC-Allow may describe an anonymous
@@ -493,13 +496,13 @@ function sizeSkipReason(
   contentLength: string | null,
 ): 'large-binary' | 'large-resource' | undefined {
   if (isBinaryType(contentType)) return 'large-binary';
-  if (bodyBytes(null, contentLength) > LARGE_RESOURCE_BYTES) return 'large-resource';
+  if (bodyBytes(contentLength) > LARGE_RESOURCE_BYTES) return 'large-resource';
   return undefined;
 }
 
-/** Decode a fetched body buffer to text (empty string when the buffer is null). */
-function decodeBody(buf: ArrayBuffer | null): string {
-  return buf ? new TextDecoder().decode(buf) : '';
+/** Decode a fetched body buffer to text. */
+function decodeBody(buf: ArrayBuffer): string {
+  return new TextDecoder().decode(buf);
 }
 
 /** A `fetch-error` visit record (a network error or a non-2xx non-403/404 status). */
@@ -586,9 +589,9 @@ function budgetExceeded(state: CrawlState, budget: ResolvedWarmBudget): boolean 
   if (state.budgetHit) return true;
   // Check RESERVATIONS, not just completed `warmed` (the #10 LOW corrective): once
   // `reserved` hits the cap, admitting more frontier items would only generate
-  // more HEAD probes for resources we'll never warm. `reserved >= warmed` always,
-  // so this is the tighter (correct) gate.
-  if (state.reserved >= budget.maxResources || state.warmed >= budget.maxResources) {
+  // more HEAD probes for resources we'll never warm. `reserved >= warmed` always
+  // (a resource is warmed only after reserveSlot), so this gate also covers `warmed`.
+  if (state.reserved >= budget.maxResources) {
     state.budgetHit = true;
     return true;
   }
@@ -637,12 +640,13 @@ async function boundedBody(
     }
     return { buffer: buffer.buffer, bytes };
   } catch {
-    return { bytes, skipped: 'fetch-error' };
+    // A failed or aborted stream is not warmed; reported below, after cleanup.
   } finally {
     signal?.removeEventListener('abort', cancel);
     cancel();
     reader.releaseLock();
   }
+  return { bytes, skipped: 'fetch-error' };
 }
 
 function recordVisit(state: CrawlState, deps: WarmDeps, visit: WarmVisit): void {
@@ -677,9 +681,8 @@ async function drain<T>(
     while (cursor < items.length) {
       const idx = cursor;
       cursor += 1;
-      const item = items[idx];
-      if (item === undefined) continue;
-      await worker(item);
+      // idx < items.length was checked above, so the element exists.
+      await worker(items[idx] as T);
     }
   }
   for (let i = 0; i < Math.min(limit, items.length); i++) {
@@ -840,8 +843,9 @@ export function createWarmController(opts: WarmControllerOptions): WarmControlle
   if (opts.rewarmOnReconnect !== false && typeof globalThis.addEventListener === 'function') {
     // P3: prefer the dedicated ETag-resync sweep; only fall back to a full BFS
     // re-warm when no sweep was wired (no notifications path).
-    onlineHandler = opts.onReconnect
-      ? () => opts.onReconnect?.()
+    const onReconnect = opts.onReconnect;
+    onlineHandler = onReconnect
+      ? () => onReconnect()
       : () => {
           void run();
         };

@@ -57,4 +57,67 @@ describe('useOfflineResource edges', () => {
     expect(result.current.state).toBe('idle');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it('reads through the global fetch with the caller headers kept', async () => {
+    const global = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('accept')).toBe('application/ld+json');
+      return new Response('g');
+    });
+    vi.stubGlobal('fetch', global);
+    const { result } = renderHook(() =>
+      useOfflineResource('https://pod.example/doc', {
+        init: { headers: { accept: 'application/ld+json' } },
+      }),
+    );
+    await waitFor(() => expect(result.current.state).toBe('success'));
+    expect(global).toHaveBeenCalledTimes(1);
+  });
+
+  it('assumes online when rendered without a navigator', async () => {
+    vi.stubGlobal('navigator', undefined);
+    const { result } = renderHook(() =>
+      useOfflineResource('https://pod.example/doc', { fetch: async () => new Response('x') }),
+    );
+    expect(result.current.online).toBe(true);
+    await waitFor(() => expect(result.current.state).toBe('success'));
+  });
+
+  it.each([
+    'fetch resolves',
+    'select resolves',
+    'fetch rejects',
+  ] as const)('ignores a read superseded before its %s', async (stage) => {
+    let settle: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/old') && stage !== 'select resolves') {
+        await gate;
+        if (stage === 'fetch rejects') throw new Error('late failure');
+      }
+      return new Response(url);
+    });
+    const select = vi.fn(async (response: Response) => {
+      const text = await response.text();
+      if (text.endsWith('/old') && stage === 'select resolves') await gate;
+      return text;
+    });
+    const { result, rerender } = renderHook(
+      ({ url }: { url: string }) => useOfflineResource(url, { fetch: fetcher, select }),
+      { initialProps: { url: 'https://pod.example/old' } },
+    );
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    if (stage === 'select resolves') await waitFor(() => expect(select).toHaveBeenCalledTimes(1));
+    rerender({ url: 'https://pod.example/new' });
+    await waitFor(() => expect(result.current.data).toBe('https://pod.example/new'));
+    await act(async () => {
+      settle?.();
+      await gate;
+    });
+    expect(result.current.state).toBe('success');
+    expect(result.current.data).toBe('https://pod.example/new');
+    expect(result.current.error).toBeUndefined();
+  });
 });

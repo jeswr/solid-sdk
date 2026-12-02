@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6
@@ -237,38 +238,31 @@ async function readResource(
     return { kind: '304-confirmed' };
   }
 
-  if (fresh.status >= 200 && fresh.status < 300) {
-    const decision = classifyResponse(rl, resLike(fresh));
-    const newEtag = fresh.headers.get('etag') ?? undefined;
-    if (decision.cacheable) {
-      // Replace the whole resource: drop stale OTHER variants before writing the
-      // new canonical one (so lookup can't keep matching an old Vary row).
-      await purgeStaleVariants(url, records, computeVaryKey(rl, resLike(fresh)), deps);
-      await putCanonicalBytes(deps.cache, rl, fresh, {
-        store: deps.meta,
-        record: metadataFromResponse(
-          rl,
-          resLike(fresh),
-          deps.now(),
-          decision.negative,
-          state ?? newEtag,
-        ),
-      });
-      return { kind: 'updated', etag: newEtag };
-    }
-    // 2xx but NOT cacheable (Cache-Control: no-store / private). The resource is
-    // now uncacheable, so leaving the OLD bytes + metadata in place would keep
-    // serving a stale entry (the re-review corrective). Purge everything for this
-    // URL and broadcast so views re-read live.
-    return purge(url, records, deps);
+  // ReadResult.status is 200 | 206 | 304, and 304 is handled above, so this is a 2xx.
+  // A 403/404 (or any other failure) arrives as a StorageError, handled in the catch.
+  const decision = classifyResponse(rl, resLike(fresh));
+  const newEtag = fresh.headers.get('etag') ?? undefined;
+  if (decision.cacheable) {
+    // Replace the whole resource: drop stale OTHER variants before writing the
+    // new canonical one (so lookup can't keep matching an old Vary row).
+    await purgeStaleVariants(url, records, computeVaryKey(rl, resLike(fresh)), deps);
+    await putCanonicalBytes(deps.cache, rl, fresh, {
+      store: deps.meta,
+      record: metadataFromResponse(
+        rl,
+        resLike(fresh),
+        deps.now(),
+        decision.negative,
+        state ?? newEtag,
+      ),
+    });
+    return { kind: 'updated', etag: newEtag };
   }
-
-  if (fresh.status === 403 || fresh.status === 404) {
-    return purge(url, records, deps);
-  }
-
-  // Anything else (5xx, etc.): leave the provisional entry alone; report failure.
-  return { kind: 'skipped' };
+  // 2xx but NOT cacheable (Cache-Control: no-store / private). The resource is
+  // now uncacheable, so leaving the OLD bytes + metadata in place would keep
+  // serving a stale entry (the re-review corrective). Purge everything for this
+  // URL and broadcast so views re-read live.
+  return purge(url, records, deps);
 }
 
 /**
@@ -340,10 +334,8 @@ async function refreshListing(
       // We don't eagerly pull it: the warm budget owns proactive byte-warming.)
       return { kind: 'listing-refreshed' };
     }
-
-    if (fresh.status === 403 || fresh.status === 404) {
-      return purge(container, records, deps);
-    }
+    // ReadResult.status is 200 | 206 | 304 (403/404 throw StorageError, handled above):
+    // an unrequested 304 carries no listing to store.
     return { kind: 'skipped' };
   });
 }

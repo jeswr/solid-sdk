@@ -117,3 +117,25 @@ describe('MetadataStore CRUD', () => {
     expect(await s.get('https://pod/a accept=text/turtle')).toBeUndefined();
   });
 });
+
+describe('MetadataStore request failures', () => {
+  it('rejects a read whose transaction aborts before the request completes', async () => {
+    const s = await freshStore();
+    await s.put(record());
+    const proto = IDBObjectStore.prototype;
+    const original = proto.getAll;
+    // Abort the transaction right after the request is issued, as the browser does on
+    // quota exhaustion or a closing connection: the pending request fires `error`.
+    proto.getAll = function (this: IDBObjectStore, ...args: Parameters<typeof original>) {
+      const request = original.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+    try {
+      await expect(s.getAll()).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      proto.getAll = original;
+    }
+    expect(await s.getAll()).toHaveLength(1);
+  });
+});

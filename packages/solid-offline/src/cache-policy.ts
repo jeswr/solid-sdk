@@ -143,6 +143,7 @@ export function isNeverCacheEndpoint(url: string): boolean {
   let path: string;
   try {
     const parsed = new URL(url);
+    // Only http(s) is ever cached: this also refuses ws:/wss: notification upgrade URLs.
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
       return true;
     if (
@@ -154,10 +155,6 @@ export function isNeverCacheEndpoint(url: string): boolean {
     path = decodeURIComponent(parsed.pathname).toLowerCase();
   } catch {
     // Unparseable URL → be conservative, do not cache.
-    return true;
-  }
-  // notification transport upgrade URLs.
-  if (url.toLowerCase().startsWith('ws://') || url.toLowerCase().startsWith('wss://')) {
     return true;
   }
   return NEVER_CACHE_PATH_HINTS.some((hint) => path.includes(hint));
@@ -282,7 +279,8 @@ export function canonicalAccept(accept: string | null): string {
   const asksForRdf = RDF_ACCEPT_HINTS.some((t) => lower.includes(t));
   if (asksForRdf) return CANONICAL_RDF_ACCEPT;
   // Non-RDF (e.g. image/png, text/html) — key on what was actually requested.
-  return accept.split(',')[0]?.trim() ?? CANONICAL_RDF_ACCEPT;
+  // split always yields at least one element.
+  return (accept.split(',')[0] as string).trim();
 }
 
 /**

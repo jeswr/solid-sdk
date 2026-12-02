@@ -42,6 +42,14 @@ describe('warmer RDF edges', () => {
     ]);
   });
 
+  it('falls back to ldp:contains on any subject and drops members that are not URLs', () => {
+    // Some servers anchor the listing on a fragment of the container.
+    const listing = `<https://pod.example/c/#it> <http://www.w3.org/ns/ldp#contains> <https://pod.example/c/b>, <http://[bad> .`;
+    expect(containerChildren('https://pod.example/c/', listing)).toEqual([
+      'https://pod.example/c/b',
+    ]);
+  });
+
   it('accepts a profile whose WebID has no fragment, or cannot be parsed', () => {
     const profile = `<https://alice.example/profile> <http://www.w3.org/ns/pim/space#storage> <https://alice.example/>, <https://alice.example/> .`;
     expect(deriveSeeds('https://alice.example/profile', profile).map((seed) => seed.url)).toContain(
