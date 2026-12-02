@@ -317,3 +317,87 @@ it("caps the people one call may add", async () => {
   });
   expect(fetch).not.toHaveBeenCalled();
 });
+
+/** Whether a person has any grant on the room or a member container. */
+function granted(pod: ReturnType<typeof wacPod>, containers: string[], person: string) {
+  return containers.filter((url) => rules(pod, url).some((rule) => rule.agent.has(person)));
+}
+
+it("reconciles grants from every attempt when a retry fails early", async () => {
+  const pod = wacPod();
+  await createRoom(pod.as(ALICE), ROOT, "team", input);
+  const alice = await memberContainer(ROOM, ALICE);
+  const bob = await memberContainer(ROOM, BOB);
+  const carol = await memberContainer(ROOM, CAROL);
+  let indexReads = 0;
+  // Attempt 1 rewrites every ACL and loses the descriptor write; attempt 2 cannot even read it.
+  pod.fail((url, method) => {
+    if (url !== roomIndex(ROOM)) return undefined;
+    if (method === "PUT") return new Response(null, { status: 412 });
+    if (method === "GET" && ++indexReads === 2) return new Response(null, { status: 503 });
+    return undefined;
+  });
+  await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
+    status: 503,
+  });
+  expect(granted(pod, [ROOM, alice, bob, carol], CAROL)).toEqual([]);
+  expect(rules(pod, bob).some((rule) => rule.agent.has(BOB) && rule.canWrite)).toBe(true);
+});
+
+it("repairs ACLs written from a stale list when a retry finds nobody left to add", async () => {
+  const X = CAROL;
+  const Z = "https://zed.example/#me";
+  const pod = wacPod();
+  await createRoom(pod.as(ALICE), ROOT, "team", input);
+  const alice = pod.as(ALICE);
+  let interleaved = false;
+  // Tab A adds X; tab B adds X and Z completely just before A's first ACL write.
+  const tabA: typeof fetch = async (target, init) => {
+    if (!interleaved && init?.method === "PUT" && String(target).endsWith(".acl")) {
+      interleaved = true;
+      await addRoomMembers(alice, ROOT, ROOM, ALICE, [X, Z]);
+    }
+    return alice(target, init);
+  };
+  const { added } = await addRoomMembers(tabA, ROOT, ROOM, ALICE, [X]);
+  expect(interleaved).toBe(true);
+  expect(added).toEqual([]);
+  const layout = await readRoomLayout(ROOM, (await loadChat(alice, ROOT, roomIndex(ROOM))).dataset);
+  expect(layout?.members).toEqual([ALICE, BOB, X, Z].sort());
+  const containers = [ROOM, ...(layout?.memberContainers ?? []).map(({ url }) => url)];
+  for (const person of [BOB, X, Z]) expect(granted(pod, containers, person)).toEqual(containers);
+  const own = await memberContainer(ROOM, Z);
+  expect(rules(pod, own).some((rule) => rule.agent.has(Z) && rule.canWrite)).toBe(true);
+});
+
+it("reconciles again when another add lands during the rollback", async () => {
+  const Z = "https://zed.example/#me";
+  const pod = wacPod();
+  await createRoom(pod.as(ALICE), ROOT, "team", input);
+  const alice = pod.as(ALICE);
+  let failedIndex = false;
+  let interleaved = false;
+  // Tab A's descriptor write fails; during its rollback, tab B adds Z completely.
+  const tabA: typeof fetch = async (target, init) => {
+    const url = String(target);
+    if (init?.method === "PUT" && url === roomIndex(ROOM)) {
+      failedIndex = true;
+      return new Response(null, { status: 500 });
+    }
+    if (failedIndex && !interleaved && init?.method === "PUT" && url.endsWith(".acl")) {
+      interleaved = true;
+      await addRoomMembers(alice, ROOT, ROOM, ALICE, [Z]);
+    }
+    return alice(target, init);
+  };
+  await expect(addRoomMembers(tabA, ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
+    status: 500,
+  });
+  expect(interleaved).toBe(true);
+  const layout = await readRoomLayout(ROOM, (await loadChat(alice, ROOT, roomIndex(ROOM))).dataset);
+  expect(layout?.members).toEqual([ALICE, BOB, Z].sort());
+  const containers = [ROOM, ...(layout?.memberContainers ?? []).map(({ url }) => url)];
+  for (const person of [BOB, Z]) expect(granted(pod, containers, person)).toEqual(containers);
+  const carol = await memberContainer(ROOM, CAROL);
+  expect(granted(pod, [...containers, carol], CAROL)).toEqual([]);
+});

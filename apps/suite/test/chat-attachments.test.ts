@@ -102,12 +102,21 @@ it("uploads into the sender's own container, lists the file and refuses unsafe u
     "image/svg+xml",
     "text/xml",
     "text/javascript",
+    "application/atom+xml",
     "bad type",
   ]) {
     await client.attach(room.url, new File(["x"], "data", { type }));
     expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("content-type")).toBe(
       "application/octet-stream",
     );
+  }
+  // Office documents and other ordinary types keep their type.
+  for (const type of [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/pdf",
+  ]) {
+    await client.attach(room.url, new File(["x"], "doc", { type }));
+    expect(new Headers(fetch.mock.calls.at(-1)?.[1]?.headers).get("content-type")).toBe(type);
   }
   fetch.mockClear();
   const big = new File(["x"], "big.bin");

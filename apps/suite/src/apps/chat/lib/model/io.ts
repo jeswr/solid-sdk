@@ -227,7 +227,7 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const DATA_EXTENSION = /\.(?:ttl|acl|acr|meta|jsonld|nt|nq|n3|rdf|owl|trig)$/i;
 /** Media types a pod could parse as data or a browser could run as a page or script. */
 const ACTIVE_TYPE =
-  /turtle|rdf|ld\+json|n3|n-triples|n-quads|trig|html|xml|svg|javascript|ecmascript/i;
+  /^(?:text\/(?:html|xml|javascript|ecmascript|turtle|n3)|application\/(?:xhtml\+xml|xml|javascript|ecmascript|ld\+json|n-triples|n-quads|trig|rdf\+xml|x-turtle)|image\/svg\+xml)$|\+xml$/i;
 /** A file name that is safe as one path segment and never mistaken for chat data or an ACL. */
 export function attachmentName(name: string): string {
   const clean = name
@@ -733,11 +733,13 @@ async function replaceAcl(
 export const MAX_PEOPLE_PER_ADD = 50;
 /** Attempts when a concurrent change wins a conditional write (HTTP 412). */
 const ADD_ATTEMPTS = 3;
-/** A member container or the room whose ACL an add rewrote; `writer` owns a member container. */
-interface Granted {
-  url: string;
-  writer: string | undefined;
-}
+/** Passes of the reconcile sweep while the descriptor keeps changing underneath it. */
+const RECONCILE_PASSES = 3;
+/**
+ * The ACLs an add rewrote, across every attempt: member container or room URL to the owner of
+ * the member container (undefined for the room).
+ */
+type Granted = Map<string, string | undefined>;
 /**
  * Add people to a member-container (v2) room the actor created. Access comes first: each new
  * member gets their own container (Write for them, Read for everyone), every existing member
@@ -745,10 +747,10 @@ interface Granted {
  * them, so a listed member can always read and post.
  *
  * Every write is conditional. When a concurrent change wins one (412), the whole add reruns from
- * a fresh descriptor, so the grants are recomputed from the people listed now and nobody listed
- * loses access. Any other failure (or running out of attempts) rolls the rewritten ACLs back to
- * the people the descriptor lists at that point, best effort, so a failed add leaves access as it
- * was rather than leaving readers who are not listed.
+ * a fresh descriptor. A rerun that finds nobody left to add (another tab listed them) repairs the
+ * ACLs that earlier attempts wrote from a stale list. Any other failure, or running out of
+ * attempts, reconciles every ACL any attempt rewrote to the people the descriptor lists then,
+ * best effort, so a failed add leaves no reader or writer who is not listed.
  */
 export async function addRoomMembers(
   fetch: typeof globalThis.fetch,
@@ -761,14 +763,17 @@ export async function addRoomMembers(
   const wanted = [...new Set(people.map(httpIri))];
   const base = roomContainer(storage);
   const container = assertWithinPodScope(base, roomContainer(room));
+  const granted: Granted = new Map();
   for (let attempt = 1; ; attempt++) {
-    const granted: Granted[] = [];
     try {
-      return await addOnce(fetch, base, container, actor, wanted, granted);
+      const result = await addOnce(fetch, base, container, actor, wanted, granted);
+      if (!result.added.length && granted.size)
+        await reconcile(fetch, base, container, actor, granted);
+      return result;
     } catch (error) {
       const conflict = error instanceof ChatIoError && error.status === 412;
       if (conflict && attempt < ADD_ATTEMPTS) continue;
-      if (granted.length) await rollBack(fetch, base, container, actor, granted);
+      if (granted.size) await reconcile(fetch, base, container, actor, granted);
       throw error;
     }
   }
@@ -779,7 +784,7 @@ async function addOnce(
   container: string,
   actor: string,
   wanted: readonly string[],
-  granted: Granted[],
+  granted: Granted,
 ): Promise<{ document: ChatDocument; added: string[] }> {
   const index = await loadChat(fetch, base, roomIndex(container));
   const layout = await readRoomLayout(container, index.dataset);
@@ -796,18 +801,18 @@ async function addOnce(
   for (const member of added) {
     const own = await memberContainer(container, member);
     await ensureContainer(fetch, base, own);
-    granted.push({ url: own, writer: member });
+    granted.set(own, member);
     await replaceAcl(fetch, base, own, (acl) =>
       buildRoomAcl(own, acl, actor, members, "v2", member),
     );
   }
   for (const { url, owner } of layout.memberContainers) {
-    granted.push({ url, writer: owner });
+    granted.set(url, owner);
     await replaceAcl(fetch, base, url, (acl) =>
       buildRoomAcl(url, acl, actor, members, "v2", owner),
     );
   }
-  granted.push({ url: container, writer: undefined });
+  granted.set(container, undefined);
   await replaceAcl(fetch, base, container, (acl) =>
     buildRoomAcl(container, acl, actor, members, "v2"),
   );
@@ -817,42 +822,54 @@ async function addOnce(
   return { document: { url: index.url, dataset, etag }, added };
 }
 /**
- * Rewrite each ACL an add touched to the people the descriptor lists now (read afresh, so a
- * concurrent add that did succeed keeps its grants). A new member who is not listed loses Write
- * on their container. Best effort: when the descriptor cannot be read nothing is rewritten, since
- * guessing the list could remove a listed member's access.
+ * Rewrite the given ACLs, the room's and every listed member container's to the people the
+ * descriptor lists now (read afresh, so a concurrent add that succeeded keeps its grants). A
+ * member container's owner keeps Write only while listed. When the descriptor changed during
+ * the sweep, it runs again with the new list (bounded). Best effort: when the descriptor cannot
+ * be read nothing is rewritten, since guessing the list could remove a listed member's access.
  */
-async function rollBack(
+async function reconcile(
   fetch: typeof globalThis.fetch,
   base: string,
   container: string,
   actor: string,
-  granted: readonly Granted[],
+  granted: Granted,
 ): Promise<void> {
-  let listed: Set<string>;
-  try {
-    const index = await loadChat(fetch, base, roomIndex(container));
-    const layout = await readRoomLayout(container, index.dataset);
-    if (!layout) return;
-    listed = new Set(layout.members);
-  } catch {
-    return;
-  }
-  const members = [...listed].filter((member) => member !== actor);
-  for (const { url, writer } of [...granted].reverse()) {
+  const described = async () => {
     try {
-      await replaceAcl(fetch, base, url, (acl) =>
-        buildRoomAcl(
-          url,
-          acl,
-          actor,
-          members,
-          "v2",
-          writer !== undefined && listed.has(writer) ? writer : undefined,
-        ),
-      );
+      const index = await loadChat(fetch, base, roomIndex(container));
+      const layout = await readRoomLayout(container, index.dataset);
+      const containers = layout?.memberContainers;
+      return layout && containers ? { etag: index.etag, layout, containers } : undefined;
     } catch {
-      // Best effort: the remaining ACLs are still restored.
+      return undefined;
     }
+  };
+  let current = await described();
+  for (let pass = 0; current && pass < RECONCILE_PASSES; pass++) {
+    const listed = new Set(current.layout.members);
+    const members = [...listed].filter((member) => member !== actor);
+    const targets: Granted = new Map(granted);
+    targets.set(container, undefined);
+    for (const { url, owner } of current.containers) targets.set(url, owner);
+    for (const [url, writer] of targets) {
+      try {
+        await replaceAcl(fetch, base, url, (acl) =>
+          buildRoomAcl(
+            url,
+            acl,
+            actor,
+            members,
+            "v2",
+            writer !== undefined && listed.has(writer) ? writer : undefined,
+          ),
+        );
+      } catch {
+        // Best effort: the remaining ACLs are still reconciled.
+      }
+    }
+    const next = await described();
+    if (next?.etag === current.etag) return;
+    current = next;
   }
 }
