@@ -218,8 +218,10 @@ A run of inbound checks ends in one of three outcomes: **admit**, **ask for more
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
 the principal to approve that exact action.
 
-- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. A later check
-  MUST NOT run on a message whose integrity check did not pass.
+- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. The outbound
+  mandate check runs in two parts, as section 5.3 states: its limits part runs after the
+  conditions of use check and before the accountability check. A later check MUST NOT run on
+  a message whose integrity check did not pass.
 - **CORE-C-2.** The outcome is admit, or go, only when every check gave `pass` or
   `not-applicable`.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
@@ -352,7 +354,10 @@ tool, changing who can read something, making a payment, accepting an offer.
 | 4 | Conditions of use | Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver? |
 | 5 | Accountability | Is everything the receiver will need to check attached, and is the decision written to the record? |
 
-The mandate check applies the limits in CORE-OUT-6. Where the mandate permits an exception
+The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
+allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
+conditions of use check and before the accountability check. A trace records the two parts
+under the check ids `mandate` and `limits-approval`. Where the mandate permits an exception
 or requires exact-action approval, the gate holds the action for step-up authorization under
 CORE-OUT-7. A prohibition still stops the action.
 

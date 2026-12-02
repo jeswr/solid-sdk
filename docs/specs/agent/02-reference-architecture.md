@@ -70,7 +70,8 @@ than the sender needs.
 
 **Out.** The core proposes an action: send this, ask for that, accept an offer. The gate
 runs mandate, recipient, disclosure, conditions of use and accountability, in that order.
-The mandate check covers spending, rate and step limits. If the mandate says the principal
+The mandate check also covers spending, rate and step limits. That part runs after the
+conditions of use check and before accountability. If the mandate says the principal
 must approve, the gate holds the action for step-up authorization and asks the principal
 to approve that exact action. The gate builds the request from the action itself. If
 everything passes, the gate writes the decision to the record, signs the message and hands
