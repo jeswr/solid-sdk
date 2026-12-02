@@ -30,9 +30,13 @@ Lifecycle:
 - `restoreAll()` restores every remembered account on load; the shell keeps its own
   active-account pointer.
 - `signIn({ webId })` for an account with a live session returns it without authorization
-  (switching). A remembered account that did not restore at start-up (offline, say) is restored
-  again before any window opens, and is returned without authorization if pod-auth can still
-  renew it. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
+  (switching). A grant the manager already holds for that WebID is accepted without
+  authorization. When no account is live, a remembered account that did not restore at
+  start-up (offline, say) is restored again before any window opens. While another account is
+  live this retry does not run: the manager restores every remembered core at once, and
+  restoring a live core starts a new session epoch for it, which fails its in-flight and
+  relay-scoped requests. Signing in then authorizes again. A relay-scoped handle that fails is
+  rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
   leaves the other accounts alone. Switching accounts while the window is open does not discard
   the sign-in: the backend has already committed the session, so the shell records it and makes
   it active. A sign-out or a newer sign-in during the attempt still discards it.

@@ -440,8 +440,13 @@ export class SolidBackend implements SessionBackend {
           this.#holds(identity) &&
           !(this.#ended.has(webId) && this.#ended.get(webId) === identity.grantId),
       );
-    let identity = find(manager.accounts());
-    if (!identity) {
+    const held = manager.accounts();
+    let identity = find(held);
+    // The manager can only restore every remembered core at once, and restoring a live core
+    // starts a new session epoch for it: in-flight and relay-scoped requests of that account
+    // fail, and a failed restore releases it. So the retry runs only while no core is live,
+    // and never for a WebID whose session ended in this tab.
+    if (!identity && held.length === 0 && this.#live.size === 0 && !this.#ended.has(webId)) {
       let stop = () => {};
       const aborted = new Promise<never>((_resolve, reject) => {
         stop = () => reject(new SignInError("cancelled"));
@@ -662,7 +667,14 @@ export class SolidBackend implements SessionBackend {
       } catch {
         throw signInAgain();
       }
-      const response = await transport(input, init);
+      let response: Response;
+      try {
+        response = await transport(input, init);
+      } catch (error) {
+        // A scoped handle is bound to its core's session epoch; make a fresh one next time.
+        if (transport === scoped) scoped = undefined;
+        throw error;
+      }
       if (!this.#check(account, live)) throw signInAgain();
       // The account's own storage refused its credentials, and requests never prompt: the
       // session needs a new sign-in. Elsewhere a 401 is just that resource's answer.

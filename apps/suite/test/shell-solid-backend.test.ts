@@ -771,15 +771,10 @@ describe("Solid shell over the account manager", () => {
 
   it("revives a remembered account that missed start-up restore instead of authorizing it", async () => {
     const h = harness();
-    h.remembered.set(alice.webId, alice);
     h.remembered.set(bob.webId, bob);
     // Bob's refresh failed transiently at start-up; the restore itself succeeded.
-    h.manager.restoreAll.mockImplementationOnce(async () => {
-      h.held.set(alice.webId, alice);
-      h.emitChange();
-      return [alice];
-    });
-    expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([alice.webId]);
+    h.manager.restoreAll.mockImplementationOnce(async () => []);
+    expect(await h.backend.restoreAll()).toEqual([]);
     const account = await h.backend.signIn({ webId: bob.webId });
     expect(account).toMatchObject({ webId: bob.webId });
     expect(h.manager.add).not.toHaveBeenCalled();
@@ -787,6 +782,56 @@ describe("Solid shell over the account manager", () => {
     expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
     await h.backend.fetchFor(account)(`${account.storageUrl}x`);
     expect(h.manager.fetchFor).toHaveBeenLastCalledWith(bob.webId, { interactive: false });
+  });
+
+  it("never restores again while another account is live, so its cores are not disturbed", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    h.remembered.set(bob.webId, bob);
+    h.manager.restoreAll.mockImplementationOnce(async () => {
+      h.held.set(alice.webId, alice);
+      h.emitChange();
+      return [alice];
+    });
+    const [first] = await h.backend.restoreAll();
+    if (!first) throw new Error("Expected Alice to restore");
+    const relay = h.backend.fetchFor(first, { extraResourceOrigins: ["https://relay.example"] });
+    await relay("https://relay.example/push");
+    // Bob missed start-up restore, and a brand-new WebID was never remembered: neither restores
+    // Alice's core again (which would start a new session epoch for it).
+    const carol = {
+      ...bob,
+      grantId: "carol-grant",
+      webId: "https://pod.example/carol/profile#me",
+      subject: "carol",
+      storages: ["https://pod.example/carol/"],
+    };
+    h.manager.add
+      .mockImplementationOnce(async () => h.commit(bob))
+      .mockImplementationOnce(async () => h.commit(carol));
+    await h.backend.signIn({ webId: bob.webId });
+    await h.backend.signIn({ webId: carol.webId });
+    expect(h.manager.restoreAll).toHaveBeenCalledOnce();
+    expect(h.manager.add).toHaveBeenCalledTimes(2);
+    await relay("https://relay.example/push");
+    expect(h.core.fetchFor).toHaveBeenCalledOnce();
+    expect(h.scopedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes a fresh relay-scoped fetch after the cached one fails", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const relay = h.backend.fetchFor(account, { extraResourceOrigins: ["https://relay.example"] });
+    h.scopedFetch.mockRejectedValueOnce(new Error("Session changed during authentication"));
+    await expect(relay("https://relay.example/push")).rejects.toThrow("Session changed");
+    expect((await relay("https://relay.example/push")).status).toBe(204);
+    expect(h.core.fetchFor).toHaveBeenCalledTimes(2);
+    for (const nth of [1, 2])
+      expect(h.core.fetchFor).toHaveBeenNthCalledWith(
+        nth,
+        { webId: alice.webId, issuer: alice.issuer },
+        { extraResourceOrigins: ["https://relay.example"] },
+      );
   });
 
   it("authorizes afresh for a grant whose session ended here, even though the manager holds it", async () => {
