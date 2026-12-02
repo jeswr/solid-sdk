@@ -501,3 +501,52 @@
   align-items: center;
   gap: var(--space-2);
 }
+/* AUTHORED-BY Claude Opus 5.5: recipient suggestions and reply actions. */
+.mail-recipient {
+  position: relative;
+}
+.mail-suggestions {
+  position: absolute;
+  z-index: 20;
+  inset-inline: 0;
+  top: calc(100% + var(--space-1));
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.mail-suggestions [role="option"] {
+  display: block;
+  width: 100%;
+  text-align: start;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mail-suggestions [aria-selected="true"] {
+  background: var(--primary-soft);
+}
+.mail-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.mail-compose-files ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.mail-compose-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}

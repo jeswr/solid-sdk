@@ -201,11 +201,13 @@ describe("MailClient demo pod integration", () => {
   });
 });
 describe("Mailbox streaming and recovery", () => {
-  it("supports blobs, file chunks, ZIP errors and invalid chunk sizes", async () => {
+  it("supports blobs, file chunks, unreadable ZIPs and invalid chunk sizes", async () => {
     const chunks = [];
-    for await (const chunk of fileChunks(new Blob(["abcdef"]), 2))
+    const read = vi.fn();
+    for await (const chunk of fileChunks(new Blob(["abcdef"]), 2, read))
       chunks.push(new TextDecoder().decode(chunk));
     expect(chunks).toEqual(["ab", "cd", "ef"]);
+    expect(read.mock.calls).toEqual([[2], [4], [6]]);
     for (const blob of [
       new File(["zip"], "Takeout.ZIP"),
       new Blob(["zip"], { type: "application/zip" }),
@@ -214,7 +216,7 @@ describe("Mailbox streaming and recovery", () => {
         for await (const _ of fileChunks(blob)) {
           /* consume */
         }
-      }).rejects.toThrow("Unzip your Takeout");
+      }).rejects.toThrow(MailFileError);
     }
     await expect(async () => {
       for await (const _ of fileChunks(new Blob(), 0)) {
@@ -332,7 +334,7 @@ describe("Folder keys and error copy", () => {
       queryError = error;
     }
     expect(mailErrorMessage(queryError)).toBe((queryError as Error).message);
-    expect(mailErrorMessage(new MailFileError())).toContain("Unzip your Takeout");
+    expect(mailErrorMessage(new MailFileError())).toContain("Takeout .zip");
     expect(mailErrorMessage(new RangeError("Mail message exceeds import limit"))).toContain(
       "25 MiB",
     );
