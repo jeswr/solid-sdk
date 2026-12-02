@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
 process.env.TZ = "Europe/London";
@@ -16,7 +18,17 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    server: { deps: { inline: ["@jeswr/y-solid"] } },
+    server: {
+      deps: {
+        inline: ["@jeswr/y-solid"],
+        // Load workspace packages no test mocks into as plain Node modules; see
+        // vitest.workspace-deps.ts.
+        external: externalWorkspaceDists(
+          fileURLToPath(new URL(".", import.meta.url)),
+          fileURLToPath(new URL("../../packages", import.meta.url)),
+        ),
+      },
+    },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
     setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
