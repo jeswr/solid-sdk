@@ -236,13 +236,20 @@ export default defineConfig({
       ],
       exclude: ["src/apps/contacts/state/**/*.tsx"],
       reporter: ["text", "json", "json-summary"],
-      thresholds: {
-        perFile: true,
-        statements: 100,
-        branches: 100,
-        functions: 100,
-        lines: 100,
-      },
+      // A CI shard (SUITE_TEST_SHARD=<index>/<count>) runs part of the files, so it only
+      // records coverage in its blob report; the gate's suite-coverage job merges the
+      // shards (`vitest --merge-reports`) and applies these thresholds to the whole.
+      ...(process.env.SUITE_TEST_SHARD
+        ? {}
+        : {
+            thresholds: {
+              perFile: true,
+              statements: 100,
+              branches: 100,
+              functions: 100,
+              lines: 100,
+            },
+          }),
     },
   },
 });

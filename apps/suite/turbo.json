@@ -1,0 +1,14 @@
+// AUTHORED-BY Claude Opus 5.5
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // CI splits the tests across runners with SUITE_TEST_SHARD=<index>/<count>; it is part
+    // of the hash, and each shard's blob report is an output so a cache hit restores it
+    // for the merged coverage check.
+    "test": {
+      "env": ["SUITE_TEST_SHARD"],
+      "outputs": [".vitest-reports/**"]
+    }
+  }
+}
