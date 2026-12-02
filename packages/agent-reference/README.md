@@ -87,8 +87,9 @@ The browser map substitutes loaders that report the archives are unavailable.
 - `reference/` — reproducible runs (fixed test keys, deterministic ids, fixed clock,
   scripted core) of the mortgage flow and its branches.
 
-`pnpm run build` writes every trace to `traces/<scenario>--<configuration>.json` (plus
-`traces/index.json`). Expected outlines are committed in `outlines/`; a test fails when a
+`pnpm run traces` (after `pnpm run build`) writes every trace to
+`traces/<scenario>--<configuration>.json` (plus `traces/index.json`); the Turbo `test` task
+runs it first. Expected outlines are committed in `outlines/`; a test fails when a
 run departs from them. After an intended change, use `pnpm run scenarios --record-outlines`
 and review the diff. The five maintained mortgage outlines retain their original array format.
 
