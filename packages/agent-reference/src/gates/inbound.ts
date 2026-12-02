@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
@@ -187,6 +190,10 @@ import {
 const QUERY_CONDITION_FALSE =
   "The verified query released false. The requested condition is unmet.";
 
+function isSubjectQueryAnswer(claim: Claim): boolean {
+  return typeof (claim.derivation as JsonObject | undefined)?.subjectConsent === "string";
+}
+
 export interface InboundDeps {
   readonly identity: { readonly actor: Iri; readonly party?: Iri };
   readonly trust: TrustStore;
@@ -204,6 +211,10 @@ export interface InboundDeps {
     receipt: PaymentFacts,
   ) => { order: PaymentFacts; provider: string } | undefined;
   readonly recordReceipt?: (receipt: PaymentFacts, document: unknown) => void;
+  readonly presentedSubjectGrant?: (
+    digest: string,
+    taskId: string | undefined,
+  ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
   readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
@@ -1545,10 +1556,37 @@ export class InboundGate {
   }
 
   /** Source: who stands behind one relayed claim, and is that source accepted for it? */
+  private queryBindingFailure(claim: Claim, taskId: string | undefined) {
+    const derivation = claim.derivation as JsonObject | undefined;
+    const presented =
+      typeof derivation?.queryGrant === "string"
+        ? this.deps.presentedSubjectGrant?.(derivation.queryGrant, taskId)
+        : undefined;
+    if (derivation?.subjectConsent === undefined && !presented) return;
+    if (
+      presented &&
+      presented.taskMatches &&
+      presented.issuer === claim.issuer &&
+      presented.subject === claim.subject &&
+      presented.consent === derivation?.subjectConsent
+    )
+      return;
+    return {
+      verdict: "fail" as const,
+      reason: "source-not-authoritative",
+      claim,
+      rule: {
+        id: "DA-13",
+        text: "A subject query answer must match the grant the reader presented.",
+      },
+    };
+  }
+
   async assessClaim(
     item: EvidenceItem,
     subject: Iri | undefined,
     subjectOfOrRequiredRole?: ((claim: Claim) => Iri | undefined) | "party",
+    taskId = this.deps.gate.taskId,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1578,6 +1616,8 @@ export class InboundGate {
         issuer = node.string("issuer")!,
         kind = node.string("claimType")!,
         about = node.string("subject") ?? subject;
+      const bindingFailure = this.queryBindingFailure(claim, taskId);
+      if (bindingFailure) return bindingFailure;
       const input = {
         evaluator: this.deps.identity.actor,
         source: issuer,
@@ -1664,6 +1704,8 @@ export class InboundGate {
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
     if (check.signer?.subject !== issuer)
       return { verdict: "fail", reason: "evidence-invalid", claim: s };
+    const bindingFailure = this.queryBindingFailure(s, taskId);
+    if (bindingFailure) return bindingFailure;
     this.observeVerified(s, item);
     if (this.deps.gate.organizations && check.signer) {
       const current = await this.organizations()?.key(
@@ -2186,7 +2228,7 @@ export class InboundGate {
   ): Promise<boolean> {
     let r = cache.get(item.value);
     if (!r) {
-      r = await this.assessClaim(item, subject);
+      r = await this.assessClaim(item, subject, undefined, need.taskId);
       cache.set(item.value, r);
     }
     if (
@@ -2528,15 +2570,17 @@ export class InboundGate {
       this.verdictEvent(
         "source",
         r.verdict,
-        r.indexReceiptFailed
-          ? r.resolution
-            ? "The receiver cannot rely on the blocked index."
-            : "The index receipt does not establish the lender statement's inclusion in an accepted index history."
-          : r.reason === "evidence-invalid"
-            ? `${label} does not verify against its issuer's pinned key.`
-            : r.verdict === "pass"
-              ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
-              : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
+        r.rule?.id === "DA-13" && r.verdict === "fail"
+          ? "The signed query answer does not match the reader’s presented grant."
+          : r.indexReceiptFailed
+            ? r.resolution
+              ? "The receiver cannot rely on the blocked index."
+              : "The index receipt does not establish the lender statement's inclusion in an accepted index history."
+            : r.reason === "evidence-invalid"
+              ? `${label} does not verify against its issuer's pinned key.`
+              : r.verdict === "pass"
+                ? `${label}: ${this.name(c?.issuer)} is an accepted source for this kind of claim.`
+                : `${label}: ${this.name(c?.issuer)} is not accepted as a source for this kind of claim.`,
         {
           ...(r.reason ? { reason: r.reason } : {}),
           ...(r.rule ? { rule: r.rule } : {}),
@@ -2923,7 +2967,10 @@ export class InboundGate {
       ...(this.deps.memory.receivingReceipt && {
         admittingDelivery: {
           receipt: this.deps.memory.receivingReceipt,
-          task: this.deps.gate.taskId ?? need.taskId ?? need.task,
+          task:
+            (isSubjectQueryAnswer(c) ? need.taskId : this.deps.gate.taskId) ??
+            need.taskId ??
+            need.task,
         },
       }),
       admittedPurpose: need.purpose,
@@ -2983,13 +3030,17 @@ export class InboundGate {
   }
 
   /** The memory event for an admitted claim, labelled with source, method, age and terms. */
-  storeEvent(c: Claim, chat?: string): void {
+  storeEvent(c: Claim, chat?: string, includeAnswer = false): void {
     const terms = c.terms as ItemTerms | undefined;
-    const method = this.deps.memory.facts.get(c.id ?? digestOf(c))?.method ?? c.method;
+    const stored = this.deps.memory.facts.get(c.id ?? digestOf(c));
+    const method = stored?.method ?? c.method;
     this.emit(
       {
         part: "memory",
         kind: "store",
+        ...(includeAnswer && stored && this.deps.gate.sink?.linked
+          ? { linkedInputs: [memoryLink(stored)] }
+          : {}),
         fact: {
           id: c.id ?? digestOf(c),
           label: this.labelOf(c),
@@ -2998,12 +3049,14 @@ export class InboundGate {
           value:
             ((c as JsonObject).derivation as JsonObject | undefined)?.type === "code-mapping"
               ? { codeList: c.codeList, code: c.code, derivation: c.derivation }
-              : ((c as JsonObject).balance ??
-                (c as JsonObject).monthly ??
-                (c as JsonObject).decision ??
-                (c as JsonObject).product ??
-                (c as JsonObject).level ??
-                null),
+              : includeAnswer && (typeof c.value === "number" || typeof c.value === "boolean")
+                ? c.value
+                : ((c as JsonObject).balance ??
+                  (c as JsonObject).monthly ??
+                  (c as JsonObject).decision ??
+                  (c as JsonObject).product ??
+                  (c as JsonObject).level ??
+                  null),
           source: c.issuer,
           ...(method ? { method } : {}),
           ...(c.asOf ? { asOf: c.asOf } : {}),
@@ -3038,6 +3091,7 @@ export class InboundGate {
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
       readonly task: string;
       readonly purpose?: Iri;
       readonly taskId?: Iri;
@@ -3098,6 +3152,26 @@ export class InboundGate {
         );
       }
     }
+    const assess = async (item: EvidenceItem) => {
+      const checked = await this.assessClaim(
+        item,
+        opts.expectedSubject ?? opts.subject,
+        undefined,
+        opts.taskId ?? opts.task,
+      );
+      if (
+        checked.verdict === "pass" &&
+        opts.expectedSubject !== undefined &&
+        checked.claim?.subject !== opts.expectedSubject
+      )
+        return {
+          ...checked,
+          verdict: "fail" as const,
+          reason: "source-not-authoritative",
+          rule: { id: "DA-13", text: "A query answer must be about the requested subject." },
+        };
+      return checked;
+    };
     const evidence: EvidenceItem[] = items.map(({ format, jws }) => ({
       role: "credential",
       format: format ?? "jws-compact",
@@ -3107,7 +3181,7 @@ export class InboundGate {
     // can supply corroboration or stamp an admission's provenance.
     let needsBatch = false;
     for (const item of reference ? [] : evidence) {
-      const checked = await this.assessClaim(item, opts.subject);
+      const checked = await assess(item);
       const kind = checked.claim?.claimType;
       needsBatch ||=
         checked.verdict === "pass" &&
@@ -3124,7 +3198,7 @@ export class InboundGate {
       this.claimFailure = undefined;
       const checked = new Map<string, ClaimAssessment>();
       const termsOk = new Map<string, boolean>();
-      const r = await this.assessClaim(ev, opts.subject);
+      const r = await assess(ev);
       const refusedStatement = { kind: "refused-statement" as const, evidence: ev, claim: r.claim };
       checked.set(ev.value, r);
       const label = r.claim ? this.labelOf(r.claim) : "A statement";
@@ -3303,14 +3377,21 @@ export class InboundGate {
           undefined,
           this.admissionObservation([claim]),
         );
-        this.storeEvent(claim);
+        this.storeEvent(
+          claim,
+          undefined,
+          opts.expectedSubject !== undefined || isSubjectQueryAnswer(claim),
+        );
         const fact = this.deps.memory.facts.get(claim.id ?? digestOf(claim));
         if (fact && !opts.policyMetadata) {
           const granted = reference
             ? { ...fact, dataUseGrant: reference.pointer.terms.grant }
             : fact;
           if (reference) this.deps.memory.facts.set(fact.id, granted);
-          this.deps.memory.enter(this.deps.gate.taskId ?? opts.taskId ?? "*", {
+          const task = isSubjectQueryAnswer(r.claim ?? claim)
+            ? (opts.taskId ?? opts.task)
+            : (this.deps.gate.taskId ?? opts.taskId ?? "*");
+          this.deps.memory.enter(task, {
             ...granted,
             accepted: true,
             kind: "statement",
@@ -4080,7 +4161,7 @@ export class Admission {
       for (const c of this.admittedClaims) {
         const fact = this.deps.memory.facts.get(c.id ?? digestOf(c));
         if (fact)
-          this.deps.memory.enter(task, {
+          this.deps.memory.enter(isSubjectQueryAnswer(c) ? conv.id : task, {
             ...fact,
             kind: "statement",
             accepted: true,

@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
@@ -144,6 +147,12 @@ import {
 import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
+import {
+  DATASET_QUERY_OPERATION,
+  DATASET_QUERY_TYP,
+  datasetRequestSchema,
+  presentedSubjectGrant,
+} from "../mechanisms/dataset-query.js";
 import {
   anchorReceiptSchema,
   forumAnswerSchema,
@@ -1066,6 +1075,17 @@ export class AgentRuntime {
           configuration,
           this.admission?.approvedUnknownConfigurationFloor,
         ),
+      presentedSubjectGrant: (digest, taskId) => {
+        const key = `_presentedSubjectGrant:${digest}`;
+        const binding = this.getDomain(key) as
+          | { issuer: string; subject: string; consent: string }
+          | undefined;
+        if (binding)
+          return {
+            ...binding,
+            taskMatches: taskId !== undefined && this.getDomain(`${key}:${taskId}`) === true,
+          };
+      },
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
@@ -3254,6 +3274,7 @@ export class AgentRuntime {
     items: readonly { readonly jws: string; readonly format?: string }[],
     opts: {
       readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
       readonly task: string;
       readonly purpose?: Iri;
       readonly taskId?: Iri;
@@ -10266,6 +10287,12 @@ export class AgentRuntime {
       if (expiryGrant) return [];
       return this.conclude(planned, { conclusion: "not-executed", reason }, "direct-response");
     };
+    // Verify a dataset query's presented grant before the authority checks, so no await
+    // separates the last check from recording the grant and invoking the adapter.
+    const queryGrant =
+      plan.intent.operation === DATASET_QUERY_OPERATION
+        ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+        : undefined;
     if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
       return refused(authorityRefusal ?? "single-use check refused");
     const recordReady = await this.outbound.ensureRecord(plan.key);
@@ -10287,11 +10314,43 @@ export class AgentRuntime {
       attempts: planned.attempts + 1,
       startedAt: at,
     };
+    if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
     const result = await this.callAdapter(() => adapter.execute(plan.key, plan.params), "adapter");
     return this.conclude(attempting, result, "direct-response");
+  }
+
+  private async verifyDatasetQueryGrant(recipient: string | undefined, requestJws: unknown) {
+    if (typeof requestJws !== "string") return;
+    const verified = await verifyCompact(requestJws, {
+      typ: DATASET_QUERY_TYP,
+      limits: this.limits,
+      allowedAlgs: ["EdDSA", "ES256"],
+      resolve: (kid) => [...this.keysByAlg.values()].find((key) => key.kid === kid),
+    });
+    if (verified.outcome !== "valid") return;
+    const parsed = datasetRequestSchema.safeParse(verified.payload);
+    if (!parsed.success) return;
+    const request = parsed.data;
+    if (request.actor !== this.identity.actor || request.party !== this.identity.party) return;
+    const grant = presentedSubjectGrant(request);
+    if (!grant || grant.issuer !== recipient) return;
+    return grant;
+  }
+
+  private recordDatasetQueryGrant(
+    taskId: string,
+    grant: NonNullable<ReturnType<typeof presentedSubjectGrant>>,
+  ) {
+    const key = `_presentedSubjectGrant:${grant.grant}`;
+    this.setDomain(key, {
+      issuer: grant.issuer,
+      subject: grant.subject,
+      consent: grant.consent,
+    });
+    this.setDomain(`${key}:${taskId}`, true, taskId);
   }
 
   /**
@@ -10485,6 +10544,10 @@ export class AgentRuntime {
             ...this.outbound.actionAuthorities(plan.intent),
           ]),
         ];
+        const queryGrant =
+          plan.intent.operation === DATASET_QUERY_OPERATION
+            ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+            : undefined;
         const authorityRefusal = this.effectAuthorityRefusal(plan, authorities);
         if (authorityRefusal)
           return this.conclude(
@@ -10492,6 +10555,7 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: authorityRefusal },
             "reconciliation",
           );
+        if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;

@@ -686,3 +686,11 @@ awp:MandateRevokedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:digest; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:SubjectQueryRecordShape a sh:NodeShape;
+    sh:targetClass awp:SubjectQueryRecord;
+    sh:name "SubjectQueryRecord";
+    sh:property [ sh:path awp:queryGrantDigest; sh:name "grant"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:subjectConsentDigest; sh:name "consent"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:subjectConsentApprovalLevel; sh:name "approvalLevel"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:reason; sh:name "reason"; sh:maxCount 1; sh:nodeKind sh:IRI ] .

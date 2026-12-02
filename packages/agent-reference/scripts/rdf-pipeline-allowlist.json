@@ -204,7 +204,7 @@
   },
   {
     "file": "src/mechanisms/dataset-query.ts",
-    "function": "LocalDatasetHolder.query.enter",
+    "function": "LocalDatasetHolder.answer.enter",
     "rule": "json-signature",
     "count": 1,
     "reason": "The local query holder still evaluates its validated native dataset/query records and produces legacy signed answers. Graph-backed dataset/answer models are unfinished."
