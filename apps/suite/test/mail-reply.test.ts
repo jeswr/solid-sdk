@@ -1,0 +1,403 @@
+// AUTHORED-BY Claude Opus 5.5
+// biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
+import { DataFactory, Store } from "n3";
+import { describe, expect, it, vi } from "vitest";
+import {
+  bareAddress,
+  draftThreading,
+  folderIriFromKey,
+  isReplyMode,
+  MailClient,
+  OwnerTally,
+  originalOf,
+  recentCorrespondents,
+  replyDraft,
+  replyPrefill,
+} from "../src/apps/mail/lib/client";
+import {
+  accountDocument,
+  type ImportedMail,
+  MAX_OWNER_ADDRESSES,
+  MailboxDataset,
+  MailError,
+  readOwnerAddresses,
+  recordOwnerAddresses,
+} from "../src/apps/mail/lib/model";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+
+const root = "https://reply.demo.pod/";
+const account = "personal";
+interface Mail {
+  id: string;
+  from: string;
+  to: string;
+  cc?: string;
+  subject: string;
+  labels: string;
+  date: number;
+  deliveredTo?: string;
+  inReplyTo?: string;
+  body?: string;
+}
+function mbox(mails: Mail[]): string {
+  return mails
+    .map((m) =>
+      [
+        "From sender@example.org Thu Jan 01 00:00:00 2026",
+        `Message-ID: <${m.id}@example.org>`,
+        ...(m.deliveredTo ? [`Delivered-To: ${m.deliveredTo}`] : []),
+        `From: ${m.from}`,
+        `To: ${m.to}`,
+        ...(m.cc ? [`Cc: ${m.cc}`] : []),
+        `Date: ${new Date(Date.UTC(2026, 2, 1, m.date)).toUTCString()}`,
+        `Subject: ${m.subject}`,
+        `X-Gmail-Labels: ${m.labels}`,
+        ...(m.inReplyTo
+          ? [
+              `In-Reply-To: <${m.inReplyTo}@example.org>`,
+              `References: <${m.inReplyTo}@example.org>`,
+            ]
+          : []),
+        "",
+        m.body ?? `Body of ${m.id}`,
+        "",
+      ].join("\n"),
+    )
+    .join("\n");
+}
+const MAILS: Mail[] = [
+  {
+    id: "first",
+    from: "Mira Vale <mira@example.org>",
+    to: "Sam Owner <sam@example.net>",
+    cc: "Alex Moss <alex@example.org>, Noel Reed <noel@example.org>",
+    subject: "Garden rota",
+    labels: "Inbox",
+    date: 1,
+    deliveredTo: "sam@example.net",
+    body: "Who waters on Thursday?",
+  },
+  {
+    id: "second",
+    from: "Sam Owner <sam@example.net>",
+    to: "Mira Vale <mira@example.org>",
+    subject: "Re: Garden rota",
+    labels: "Sent",
+    date: 2,
+    inReplyTo: "first",
+  },
+  {
+    id: "third",
+    from: "Noel Reed <noel@example.org>",
+    to: "Sam Owner <sam.alias@example.net>",
+    subject: "Seeds",
+    labels: "Inbox",
+    date: 3,
+  },
+];
+async function* chunks(text: string) {
+  yield new TextEncoder().encode(text);
+}
+async function setup(mails = MAILS) {
+  const pod = createDemoPod({ root });
+  const client = new MailClient(pod.fetch, root, `${root}profile/card#me`, "demo");
+  const result = await client.importMailbox(account, chunks(mbox(mails)), {
+    mintId: () => crypto.randomUUID(),
+  });
+  expect(result.failed).toBe(0);
+  const inbox = folderIriFromKey(client.root(account), "inbox");
+  const rows = (await client.threads(account, inbox)).items;
+  const thread = rows.find((row) => row.subject.endsWith("Garden rota"))!;
+  const view = await client.thread(thread.iri);
+  const first = view.messages[0]!.iri;
+  return { pod, client, thread: thread.iri, first, rows };
+}
+
+describe("own addresses", () => {
+  it("learns Delivered-To and Sent senders at import and keeps them in account.ttl", async () => {
+    const { client, pod } = await setup();
+    expect(await client.ownerAddresses(account)).toEqual(["sam@example.net"]);
+    const stored = await pod.fetch(accountDocument(client.root(account)));
+    expect(await stored.text()).toContain("sam@example.net");
+  });
+  it("tallies most frequent first, ignores non-mailto senders and caps the list", () => {
+    const tally = new OwnerTally();
+    const mailbox = new MailboxDataset(new Store(), DataFactory);
+    const message = mailbox.createMessage("https://x.example/m#it");
+    message.sender = "https://not-mail.example/#me";
+    const item = (deliveredTo: string[], sent: boolean) =>
+      ({
+        mailbox,
+        message: message.value,
+        deliveredTo,
+        folders: sent ? [{ iri: "x", title: "Sent" }] : [],
+      }) as unknown as ImportedMail;
+    tally.observe(item(["B@example.org"], true));
+    tally.observe(item(["a@example.org", "b@example.org"], false));
+    tally.observe({ ...item([], true), message: "https://x.example/missing#it" });
+    expect(tally.addresses()).toEqual(["b@example.org", "a@example.org"]);
+    for (let i = 0; i < 30; i++) tally.observe(item([`p${i}@example.org`], false));
+    expect(tally.addresses()).toHaveLength(MAX_OWNER_ADDRESSES);
+    expect(bareAddress("mailto:Bob%40x@Example.org")).toBe("bob@x@example.org");
+  });
+  it("records without duplicates, retries a conflict once and stops at the cap", async () => {
+    const pod = createDemoPod({ root });
+    const client = new MailClient(pod.fetch, root);
+    const mailRoot = client.root(account);
+    await recordOwnerAddresses(client.store, mailRoot, [" ", ""]);
+    expect(await readOwnerAddresses(client.store, mailRoot)).toEqual([]);
+    await recordOwnerAddresses(client.store, mailRoot, ["A@example.org", "a@example.org"]);
+    await recordOwnerAddresses(client.store, mailRoot, ["a@example.org"]);
+    expect(await readOwnerAddresses(client.store, mailRoot)).toEqual(["a@example.org"]);
+    const save = vi
+      .spyOn(client.store, "save")
+      .mockRejectedValueOnce(new MailError("conflict", 412));
+    await recordOwnerAddresses(client.store, mailRoot, ["b@example.org"]);
+    expect(save).toHaveBeenCalledTimes(2);
+    save.mockRejectedValue(new MailError("conflict", 412));
+    await expect(recordOwnerAddresses(client.store, mailRoot, ["c@example.org"])).rejects.toThrow(
+      MailError,
+    );
+    save.mockRejectedValueOnce(new Error("offline"));
+    await expect(recordOwnerAddresses(client.store, mailRoot, ["c@example.org"])).rejects.toThrow(
+      "offline",
+    );
+    save.mockRestore();
+    await recordOwnerAddresses(
+      client.store,
+      mailRoot,
+      Array.from({ length: 30 }, (_, i) => `p${i}@example.org`),
+    );
+    expect(await readOwnerAddresses(client.store, mailRoot)).toHaveLength(MAX_OWNER_ADDRESSES);
+  });
+  it("does not fail an import when own addresses can't be saved", async () => {
+    const pod = createDemoPod({ root });
+    const client = new MailClient(pod.fetch, root);
+    const save = client.store.save.bind(client.store);
+    vi.spyOn(client.store, "save").mockImplementation(async (loaded, dataset) => {
+      if (loaded.url.endsWith("/account.ttl")) throw new Error("denied");
+      return save(loaded, dataset);
+    });
+    const result = await client.importMailbox(account, chunks(mbox(MAILS.slice(0, 1))));
+    expect(result).toMatchObject({ messages: 1, failed: 0 });
+  });
+});
+
+describe("reply prefill", () => {
+  it("recognises reply modes", () => {
+    expect(["reply", "all", "forward"].every(isReplyMode)).toBe(true);
+    expect(isReplyMode("bcc")).toBe(false);
+  });
+  it("replies to the sender, replies to all without the owner, and forwards", async () => {
+    const { client, first } = await setup();
+    expect(client.accountOf(first)).toBe(account);
+    const one = await replyPrefill(client, first, "reply");
+    expect(one).toMatchObject({
+      account,
+      to: ["mira@example.org"],
+      cc: [],
+      subject: "Re: Garden rota",
+      inReplyTo: first,
+    });
+    expect(one.text).toContain("> Who waters on Thursday?");
+    expect(one.text).not.toContain("\r");
+    const all = await replyPrefill(client, first, "all");
+    expect(all.to).toEqual(["mira@example.org"]);
+    expect(all.cc).toEqual(["alex@example.org", "noel@example.org"]);
+    const forward = await replyPrefill(client, first, "forward");
+    expect(forward).toMatchObject({ to: [], cc: [], subject: "Fwd: Garden rota" });
+    expect(forward.inReplyTo).toBeUndefined();
+    expect(forward.text).toContain("Forwarded message");
+  });
+  it("answers one's own Sent mail to its recipients; unknown aliases stay", async () => {
+    const { client, rows, thread } = await setup();
+    const sent = await client.thread(rows.find((row) => row.subject === "Seeds")!.iri);
+    const own = (await client.thread(thread)).messages[1]!.iri;
+    expect((await replyPrefill(client, own, "reply")).to).toEqual(["mira@example.org"]);
+    expect((await replyPrefill(client, sent.messages[0]!.iri, "all")).to).toEqual([
+      "noel@example.org",
+      "sam.alias@example.net",
+    ]);
+  });
+  it("refuses a missing message", async () => {
+    const { client, first } = await setup();
+    await expect(
+      replyPrefill(client, first.replace(/[^/]+\.ttl#it$/, "gone.ttl#it"), "reply"),
+    ).rejects.toThrow();
+    const exists = first.replace("#it", "#other");
+    await expect(replyPrefill(client, exists, "reply")).rejects.toThrow(MailError);
+  });
+});
+
+describe("reply drafts from unusual imported data", () => {
+  function message(fill: (m: ReturnType<MailboxDataset["createMessage"]>) => void) {
+    const mailbox = new MailboxDataset(new Store(), DataFactory);
+    const m = mailbox.createMessage("https://x.example/mail/a/messages/m.ttl#it");
+    fill(m);
+    return m;
+  }
+  it("substitutes an unknown sender, a safe subject, text and date", () => {
+    const m = message((m) => {
+      m.sender = "mailto:not%20an%20address";
+      m.to.add("mailto:b%C3%BCro@example.org");
+      m.to.add("https://not-mail.example/#me");
+      m.subjectLine = "Line\u0007bell";
+      m.dateSent = new Date(Date.UTC(1800, 0, 1));
+      m.identifier = "no-brackets";
+    });
+    const original = originalOf(m);
+    expect(original).toMatchObject({
+      from: { email: "unknown-sender@invalid" },
+      to: [],
+      subject: "Line bell",
+      text: "",
+      date: new Date(0),
+    });
+    expect(original.messageId).toBeUndefined();
+    const draft = replyDraft(original, "reply", ["not valid", "me@example.org"]);
+    expect(draft.to).toEqual([]);
+    expect(replyDraft(original, "all", []).to).toEqual([]);
+  });
+  it("keeps names, drops unusable names and gives threading headers", () => {
+    const parent = message((m) => {
+      m.sender = "mailto:mira@example.org";
+      m.identifier = "<parent@example.org>";
+      m.dateSent = new Date(Date.UTC(2026, 0, 1));
+    });
+    const earlier = message((m) => {
+      m.identifier = "<root@example.org>";
+    });
+    expect(originalOf(parent)).toMatchObject({
+      from: { email: "mira@example.org" },
+      messageId: "<parent@example.org>",
+    });
+    expect(draftThreading(parent, [earlier, parent])).toEqual({
+      inReplyTo: "<parent@example.org>",
+      references: ["<root@example.org>", "<parent@example.org>"],
+    });
+    expect(
+      draftThreading(
+        message(() => {}),
+        [earlier],
+      ),
+    ).toEqual({});
+  });
+  it("rethrows unexpected composition failures", () => {
+    const original = originalOf(message((m) => (m.sender = "mailto:a@example.org")));
+    expect(() => replyDraft({ ...original, date: new Date(Number.NaN) }, "reply", [])).toThrow(
+      /date/,
+    );
+  });
+});
+
+describe("recipient suggestions", () => {
+  it("lists people from recent mail without the owner, with counts and names", async () => {
+    const { client } = await setup();
+    const people = await recentCorrespondents(client, account);
+    const byEmail = Object.fromEntries(people.map((p) => [p.email, p]));
+    expect(byEmail["sam@example.net"]).toBeUndefined();
+    expect(byEmail["mira@example.org"]).toMatchObject({ name: "Mira Vale", frequency: 2 });
+    expect(byEmail["noel@example.org"]).toMatchObject({ name: "Noel Reed", frequency: 2 });
+    expect(byEmail["sam.alias@example.net"]?.frequency).toBe(1);
+  });
+  it("drops invalid names and addresses", async () => {
+    const { client } = await setup([
+      {
+        id: "odd",
+        from: '"Bad\u0001Name" <odd@example.org>',
+        to: "plain@example.org",
+        subject: "Odd",
+        labels: "Inbox",
+        date: 1,
+      },
+    ]);
+    vi.spyOn(client, "newestMessages").mockImplementation(async () => {
+      const mailbox = new MailboxDataset(new Store(), DataFactory);
+      const m = mailbox.createMessage("https://x.example/m#it");
+      m.sender = "mailto:odd@example.org";
+      m.to.add("mailto:nobody");
+      m.to.add("mailto:%20spaced%20out@example.org");
+      new (await import("../src/apps/mail/lib/model/client-support")).MailContact(
+        "mailto:odd@example.org",
+        mailbox,
+        DataFactory,
+      ).name = "Bad\u0001Name";
+      return [m];
+    });
+    const people = await recentCorrespondents(client, account);
+    expect(people).toEqual([{ email: "odd@example.org", frequency: 1, lastUsed: 0 }]);
+  });
+});
+
+describe("reply drafts", () => {
+  const input = (inReplyTo: string) => ({
+    to: ["mira@example.org"],
+    cc: [],
+    subject: "Re: Garden rota",
+    text: "I will.",
+    inReplyTo,
+  });
+  it("join, stay in, send within and leave the answered conversation", async () => {
+    const { client, first, thread } = await setup();
+    const saved = await client.saveDraft(account, input(first));
+    const draft = await client.draft(saved.iri);
+    expect(draft).toMatchObject({ thread, inReplyTo: first });
+    expect((await client.thread(thread)).messages.map((m) => m.draft)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const updated = await client.saveDraft(account, { ...input(first), text: "Yes." }, saved);
+    expect((await client.draft(saved.iri)).inReplyTo).toBe(first);
+    const sent = await client.sendDemo(saved.iri, updated.etag);
+    expect(sent.thread).toBe(thread);
+    const view = await client.thread(thread);
+    expect(view.subject).toBe("Garden rota");
+    expect(view.messages.at(-1)).toMatchObject({ demoSent: true, draft: false });
+
+    const second = await client.saveDraft(account, input(first));
+    await client.discardDraft(second);
+    expect((await client.thread(thread)).messages).toHaveLength(3);
+  });
+  it("retries a conflicting conversation write and refuses answers across accounts", async () => {
+    const { client, first, thread } = await setup();
+    const save = client.store.save.bind(client.store);
+    let conflicts = 1;
+    vi.spyOn(client.store, "save").mockImplementation(async (loaded, dataset) => {
+      if (loaded.url === thread.split("#")[0] && conflicts-- > 0)
+        throw new MailError("conflict", 412);
+      return save(loaded, dataset);
+    });
+    const saved = await client.saveDraft(account, input(first));
+    expect((await client.draft(saved.iri)).thread).toBe(thread);
+    conflicts = 3;
+    await expect(client.saveDraft(account, input(first))).rejects.toThrow(MailError);
+    vi.restoreAllMocks();
+    await expect(client.saveDraft("elsewhere", input(first))).rejects.toThrow(
+      "Replies must answer a message in the same account",
+    );
+    await expect(client.saveDraft(account, input(first.replace("#it", "#other")))).rejects.toThrow(
+      MailError,
+    );
+  });
+  it("keeps its own conversation when the answered message has none", async () => {
+    const { client, first } = await setup();
+    const loaded = await client.store.load(first.split("#")[0] as string);
+    loaded.mailbox.findMessage(first)!.partOfThread = undefined;
+    await client.store.save(loaded);
+    const saved = await client.saveDraft(account, input(first));
+    const draft = await client.draft(saved.iri);
+    expect(draft.thread).toMatch(/threads\/draft-/);
+    expect(draft.inReplyTo).toBe(first);
+    await client.discardDraft({ iri: saved.iri, etag: draft.etag });
+  });
+  it("refuses to send a draft filed in a conversation it does not answer", async () => {
+    const { client, thread } = await setup();
+    const { inReplyTo: _answer, ...plain } = input("");
+    const saved = await client.saveDraft(account, plain);
+    const loaded = await client.store.load(saved.iri.split("#")[0] as string);
+    loaded.mailbox.findMessage(saved.iri)!.partOfThread = thread;
+    await client.store.save(loaded);
+    await expect(client.sendDemo(saved.iri, loaded.etag)).rejects.toThrow("Invalid draft thread");
+  });
+});

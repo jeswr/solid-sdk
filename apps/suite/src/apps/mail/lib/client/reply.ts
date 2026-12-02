@@ -1,0 +1,142 @@
+// AUTHORED-BY Claude Opus 5.5
+import {
+  ComposeError,
+  forward,
+  type MailAddress,
+  type MessageDraft,
+  type OriginalMessage,
+  reply,
+  replyAll,
+} from "../compose";
+import {
+  address as validAddress,
+  mailbox as validMailbox,
+  messageId as validMessageId,
+} from "../compose/validation";
+import { type DraftInput, documentOf, MailError, type Message } from "../model";
+import { mailAddressName } from "../model/client-support";
+import type { MailClient } from "./client";
+import { bareAddress } from "./owner";
+
+export type ReplyMode = "reply" | "all" | "forward";
+export const REPLY_MODES: readonly ReplyMode[] = ["reply", "all", "forward"];
+export function isReplyMode(value: unknown): value is ReplyMode {
+  return REPLY_MODES.includes(value as ReplyMode);
+}
+export interface ReplyPrefill extends DraftInput {
+  account: string;
+}
+
+/** Stands in for an unusable sender so the composition library can still build the draft. */
+const PLACEHOLDER = "unknown-sender@invalid";
+
+function mailAddress(message: Message, iri: string | undefined): MailAddress | undefined {
+  if (!iri?.toLowerCase().startsWith("mailto:")) return undefined;
+  const name = mailAddressName(message, iri)
+    ?.replace(/\p{Cc}+/gu, " ")
+    .trim();
+  const value: MailAddress = { email: bareAddress(iri), ...(name ? { name } : {}) };
+  try {
+    validAddress(value);
+    return value;
+  } catch (error) {
+    if (!(error instanceof ComposeError)) throw error;
+    return undefined;
+  }
+}
+function list(message: Message, iris: Iterable<string>): MailAddress[] {
+  return [...iris]
+    .map((iri) => mailAddress(message, iri))
+    .filter((value): value is MailAddress => value !== undefined);
+}
+/** A plain-text source the composition library accepts, whatever the imported data held. */
+export function originalOf(message: Message): OriginalMessage {
+  const date = message.dateSent;
+  const id = message.identifier;
+  let messageId: string | undefined;
+  try {
+    validMessageId(id);
+    messageId = id;
+  } catch {
+    messageId = undefined;
+  }
+  return {
+    from: mailAddress(message, message.sender) ?? { email: PLACEHOLDER },
+    to: list(message, message.to),
+    cc: list(message, message.cc),
+    subject: (message.subjectLine ?? "").replace(/\p{Cc}+/gu, " ").trim(),
+    text: (message.body ?? "").toWellFormed(),
+    date:
+      date && date.getUTCFullYear() >= 1900 && date.getUTCFullYear() <= 9999 ? date : new Date(0),
+    ...(messageId ? { messageId } : {}),
+  };
+}
+function bare(values: readonly MailAddress[]): string[] {
+  return values.map((value) => value.email).filter((email) => email !== PLACEHOLDER);
+}
+
+/** Builds the reply, reply-all or forward draft for a message, from the library's rules. */
+export function replyDraft(
+  original: OriginalMessage,
+  mode: ReplyMode,
+  identities: readonly string[],
+): MessageDraft {
+  if (mode === "forward") return forward(original);
+  const own = [
+    ...identities.filter((email) => {
+      try {
+        validMailbox(email);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+    PLACEHOLDER,
+  ];
+  const build = mode === "all" ? replyAll : reply;
+  try {
+    return build(original, own);
+  } catch (error) {
+    if (!(error instanceof ComposeError) || error.field !== "recipients") throw error;
+    // Everyone was the writer (or unknown): the person picks the recipients.
+    const draft = build({ ...original, replyTo: [{ email: "recipient@invalid" }] }, own);
+    return { ...draft, to: draft.to.filter((value) => value.email !== "recipient@invalid") };
+  }
+}
+
+/** Compose fields for answering or forwarding a message, in the message's own account. */
+export async function replyPrefill(
+  client: MailClient,
+  messageIri: string,
+  mode: ReplyMode,
+): Promise<ReplyPrefill> {
+  const account = client.accountOf(messageIri);
+  const loaded = await client.store.load(documentOf(messageIri));
+  const message = loaded.mailbox.findMessage(messageIri);
+  if (!message) throw new MailError("not-found", 404);
+  const identities = mode === "forward" ? [] : await client.ownerAddresses(account);
+  const draft = replyDraft(originalOf(message), mode, identities);
+  return {
+    account,
+    to: bare(draft.to),
+    cc: bare(draft.cc),
+    subject: draft.subject,
+    text: draft.text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
+    ...(mode === "forward" ? {} : { inReplyTo: messageIri }),
+  };
+}
+
+/**
+ * In-Reply-To and References for sending a reply draft with `composeMessage`: the answered
+ * message's Message-ID, after the IDs of the earlier messages of its conversation.
+ */
+export function draftThreading(
+  answered: Message,
+  earlier: readonly Message[],
+): { inReplyTo?: string; references?: string[] } {
+  const ids = (messages: readonly Message[]) =>
+    messages.map((m) => originalOf(m).messageId).filter((id): id is string => id !== undefined);
+  const parent = ids([answered])[0];
+  if (parent === undefined) return {};
+  return { inReplyTo: parent, references: [...new Set([...ids(earlier), parent])] };
+}

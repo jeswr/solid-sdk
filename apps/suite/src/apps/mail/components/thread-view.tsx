@@ -23,6 +23,7 @@ import { type MessageView, mailErrorMessage } from "../lib/client";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
 import { MailAttachment } from "./attachment";
+import { ReplyActions } from "./reply-actions";
 
 /**
  * The raw .eml lives in the (access-controlled, cross-origin) pod, where a plain link would
@@ -186,6 +187,12 @@ function MessageCard({
                 <MailAttachment attachment={a} key={a.url} />
               ))}
             </section>
+          )}
+          {!message.draft && (
+            <ReplyActions
+              iri={message.iri}
+              others={[message.from, ...message.to, ...message.cc].filter((p) => p !== "me").length}
+            />
           )}
         </div>
       )}

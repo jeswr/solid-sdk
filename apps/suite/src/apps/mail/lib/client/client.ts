@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -23,6 +24,8 @@ import {
   mailRoot,
   persistImportedMail,
   readDraft,
+  readOwnerAddresses,
+  recordOwnerAddresses,
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
@@ -37,6 +40,7 @@ import { type QuotedText, QuoteError, splitQuotedText } from "../quotes";
 import { evaluateQuery, parseQuery } from "../search";
 import { isMissing } from "./errors";
 import { folderIriFromKey, folderKey, SYSTEM_KEYS } from "./keys";
+import { OwnerTally } from "./owner";
 import type {
   BatchResult,
   FolderView,
@@ -130,6 +134,17 @@ export class MailClient {
     if (account === "attachments")
       throw new TypeError("The account name attachments is reserved. Choose another name.");
     return mailRoot(this.storageUrl, account);
+  }
+  /** The account a mail resource belongs to, for example the account of a message to answer. */
+  accountOf(iri: string): string {
+    const root = this.rootOf(iri);
+    return decodeURIComponent(
+      (new URL(root).pathname.split("/").at(-2) as string).replace(/~([0-9A-F]{2})/g, "%$1"),
+    );
+  }
+  /** The account owner's own addresses, as learned at import; empty when none are known. */
+  ownerAddresses(account: string): Promise<string[]> {
+    return readOwnerAddresses(this.store, this.root(account));
   }
   private rootOf(iri: string): string {
     const url = new URL(iri);
@@ -355,9 +370,8 @@ export class MailClient {
     await this.store.save(loaded);
     return iri;
   }
-  async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
-    const ast = parseQuery(query);
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
+  /** The account's newest messages across its folders, at most `cap`, newest first. */
+  async newestMessages(account: string, cap: number): Promise<Message[]> {
     const folders = await this.folders(account);
     const snapshot = await this.store.snapshot(
       folders
@@ -369,9 +383,14 @@ export class MailClient {
         ),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    const messages = [...(await this.store.snapshot(iris)).messages]
+    return [...(await this.store.snapshot(iris)).messages]
       .sort((a, b) => (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0))
-      .slice(0, 5000);
+      .slice(0, cap);
+  }
+  async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
+    const ast = parseQuery(query);
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
+    const messages = await this.newestMessages(account, 5000);
     const matches = messages.filter((m) =>
       evaluateQuery(ast, {
         from: m.sender ? searchAddress(m, m.sender) : "",
@@ -436,6 +455,7 @@ export class MailClient {
         failed: result.failed,
       });
     const mint = options.mintId ?? (() => crypto.randomUUID());
+    const owner = new OwnerTally();
     const storage = this.storageUrl;
     async function* counted() {
       for await (const chunk of source) {
@@ -455,6 +475,7 @@ export class MailClient {
       if (options.signal?.aborted) break;
       try {
         await persistImportedMail(this.store, item);
+        owner.observe(item);
         result.messages++;
         result.attachments += item.attachments.length;
       } catch (error) {
@@ -464,6 +485,11 @@ export class MailClient {
       progress();
     }
     result.aborted = options.signal?.aborted === true;
+    try {
+      await recordOwnerAddresses(this.store, this.root(account), owner.addresses());
+    } catch {
+      // Own addresses only refine Reply all; the imported mail is complete without them.
+    }
     try {
       result.typeIndex = await this.registerTypeIndex(account);
     } catch (error) {

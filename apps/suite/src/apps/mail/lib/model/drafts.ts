@@ -12,6 +12,11 @@ export interface DraftInput {
   cc: readonly string[];
   subject: string;
   text: string;
+  /**
+   * The message this draft answers, in the same account. Set when the draft is created; the
+   * draft then joins that message's conversation. Later saves keep it.
+   */
+  inReplyTo?: string;
 }
 export interface Draft extends DraftInput {
   iri: string;
@@ -50,7 +55,9 @@ export function draftFields(input: DraftInput): DraftInput {
   const text = String(input.text);
   if (subject.length > MAX_SUBJECT) throw new TypeError("Subject is too long");
   if (text.length > MAX_TEXT) throw new TypeError("Message is too long");
-  return { to: list(input.to), cc: list(input.cc), subject, text };
+  const fields: DraftInput = { to: list(input.to), cc: list(input.cc), subject, text };
+  if (input.inReplyTo !== undefined) fields.inReplyTo = String(input.inReplyTo);
+  return fields;
 }
 const DRAFT_ID = "draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** True only for drafts this app created: a UUID draft document under the account's messages. */
@@ -65,6 +72,36 @@ function draftsFolder(root: string): string {
 }
 function address(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, ""));
+}
+function inThreads(root: string, iri: string): boolean {
+  return iri.startsWith(`${root}threads/`) && iri.endsWith("#it");
+}
+
+/** Adds or removes a draft in a shared conversation, re-reading after a concurrent change. */
+async function joinThread(store: MailStore, thread: string, iri: string, on: boolean) {
+  for (let attempt = 0; ; attempt++) {
+    const loaded = await store.load(documentOf(thread), true);
+    const found = loaded.mailbox.findThread(thread);
+    if (on === Boolean(found?.messageIris.has(iri))) return;
+    if (on) (found ?? loaded.mailbox.createThread(thread)).addMessage(iri);
+    else found?.removeMessage(iri);
+    try {
+      await store.save(loaded);
+      return;
+    } catch (error) {
+      if (!(error instanceof MailError && error.code === "conflict") || attempt === 2) throw error;
+    }
+  }
+}
+/** The conversation a reply joins: the answered message's thread, when it is in this account. */
+async function answeredThread(store: MailStore, root: string, original: string) {
+  if (!original.startsWith(`${root}messages/`) || !original.endsWith("#it"))
+    throw new TypeError("Replies must answer a message in the same account");
+  const loaded = await store.load(documentOf(original));
+  const message = loaded.mailbox.findMessage(original);
+  if (!message) throw new MailError("not-found", 404);
+  const thread = message.partOfThread;
+  return thread !== undefined && inThreads(root, thread) ? thread : undefined;
 }
 
 /** Re-reads and retries shared folder membership when another tab changed the folder. */
@@ -111,8 +148,12 @@ export async function createDraft(
   const url = mailDocument(root, "messages", `draft-${id}`);
   const threadUrl = mailDocument(root, "threads", `draft-${id}`);
   const iri = `${url}#it`;
-  const thread = `${threadUrl}#it`;
   if (!isAppDraft(root, iri)) throw new TypeError("Invalid draft identifier");
+  const joined =
+    fields.inReplyTo === undefined
+      ? undefined
+      : await answeredThread(store, root, fields.inReplyTo);
+  const thread = joined ?? `${threadUrl}#it`;
   const loaded = await store.load(url, true);
   if (loaded.exists) throw new MailError("conflict", 412);
   const message = loaded.mailbox.createMessage(iri);
@@ -121,14 +162,18 @@ export async function createDraft(
   message.partOfThread = thread;
   message.dateRead = at;
   message.folderIris.add(draftsFolder(root));
+  if (fields.inReplyTo !== undefined) message.inReplyTo = fields.inReplyTo;
   write(message, fields, at);
   await store.save(loaded);
-  const threadDoc = await store.load(threadUrl, true);
-  if (threadDoc.exists) throw new MailError("conflict", 412);
-  const created = threadDoc.mailbox.createThread(thread);
-  created.title = fields.subject || "(No subject)";
-  created.addMessage(iri);
-  await store.save(threadDoc);
+  if (joined) await joinThread(store, joined, iri, true);
+  else {
+    const threadDoc = await store.load(threadUrl, true);
+    if (threadDoc.exists) throw new MailError("conflict", 412);
+    const created = threadDoc.mailbox.createThread(thread);
+    created.title = fields.subject || "(No subject)";
+    created.addMessage(iri);
+    await store.save(threadDoc);
+  }
   await fileUnderFolder(store, root, "drafts", iri, true);
   return { iri, etag: loaded.etag };
 }
@@ -167,6 +212,7 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     cc: [...message.cc].map(address),
     subject: message.subjectLine ?? "",
     text: message.body ?? "",
+    ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
     updated: message.dateSent ?? new Date(0),
     etag: loaded.etag,
   };
@@ -223,11 +269,14 @@ export async function sendDemoDraft(
   if (fields.to.length + fields.cc.length === 0) throw new TypeError("Add at least one recipient");
   const threadIri =
     message.partOfThread ?? `${root}threads/${draft.iri.slice(`${root}messages/`.length)}`;
-  if (!isAppDraft(root, threadIri, "threads")) throw new TypeError("Invalid draft thread");
+  const own = isAppDraft(root, threadIri, "threads");
+  // A reply joined the answered conversation, which keeps its own title.
+  if (!own && !(message.inReplyTo !== undefined && inThreads(root, threadIri)))
+    throw new TypeError("Invalid draft thread");
   const threadDoc = await store.load(documentOf(threadIri), true);
   const thread = threadDoc.mailbox.createThread(threadIri);
   const sentAt = resuming ? message.dateSent : now;
-  thread.title = fields.subject || "(No subject)";
+  if (own || thread.title === undefined) thread.title = fields.subject || "(No subject)";
   thread.created ??= sentAt;
   thread.modified = sentAt;
   thread.addMessage(draft.iri);
@@ -257,7 +306,10 @@ export async function discardDraft(
 ): Promise<void> {
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   await fileUnderFolder(store, root, "drafts", draft.iri, false);
-  await remove(documentOf(draft.iri), loaded.etag);
   const thread = message.partOfThread;
+  // A reply leaves the shared conversation before its document goes.
+  if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
+    await joinThread(store, thread, draft.iri, false);
+  await remove(documentOf(draft.iri), loaded.etag);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
 }

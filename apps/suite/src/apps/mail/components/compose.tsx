@@ -8,9 +8,17 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { mailErrorMessage } from "../lib/client";
+import type { RecentRecipient } from "../lib/address";
+import {
+  isReplyMode,
+  mailErrorMessage,
+  type ReplyMode,
+  recentCorrespondents,
+  replyPrefill,
+} from "../lib/client";
 import type { SavedDraft } from "../lib/model";
 import { useMail } from "../state/mail-context";
+import { RecipientField } from "./recipient-field";
 
 /**
  * Comma, semicolon or newline separated addresses; a `Name <a@b>` form keeps the address, and
@@ -48,21 +56,50 @@ interface Fields {
 }
 const EMPTY: Fields = { to: "", cc: "", subject: "", text: "" };
 
+const HEADINGS: Record<ReplyMode, string> = {
+  reply: "Reply",
+  all: "Reply all",
+  forward: "Forward",
+};
+
 /** Remounts the form whenever the draft changes, so a new message never inherits an old one. */
 export function ComposePage() {
-  const requested = useSearchParams().get("draft");
-  return <ComposeForm key={requested ?? "new"} requested={requested} />;
+  const params = useSearchParams();
+  const requested = params.get("draft");
+  const reply = requested ? null : params.get("reply");
+  const mode = params.get("mode") ?? "reply";
+  return (
+    <ComposeForm
+      key={requested ?? (reply ? `${mode}:${reply}` : "new")}
+      requested={requested}
+      reply={reply}
+      mode={mode}
+    />
+  );
 }
-function ComposeForm({ requested }: { requested: string | null }) {
-  const { client, account, invalidate, session } = useMail();
+function ComposeForm({
+  requested,
+  reply,
+  mode,
+}: {
+  requested: string | null;
+  reply: string | null;
+  mode: string;
+}) {
+  const { client, account: current, invalidate, session } = useMail();
   const router = useRouter();
   const editing = draftRef(requested);
+  const answering = isReplyMode(mode) ? draftRef(reply) : null;
   const [saved, setSaved] = useState<SavedDraft | null>(null);
+  /** A reply is saved in the answered message's account; it joins that conversation. */
+  const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
+  const [people, setPeople] = useState<readonly RecentRecipient[]>([]);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [savedFields, setSavedFields] = useState<Fields>(EMPTY);
-  const [status, setStatus] = useState<"loading" | "ready" | "missing">(
-    editing ? "loading" : requested ? "missing" : "ready",
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "unanswerable">(
+    editing || answering ? "loading" : requested ? "missing" : reply ? "unanswerable" : "ready",
   );
+  const account = target?.account ?? current;
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const [error, setError] = useState("");
@@ -80,11 +117,47 @@ function ComposeForm({ requested }: { requested: string | null }) {
   };
   const described = error ? ids.error : undefined;
   useEffect(() => {
+    if (!answering || !isReplyMode(mode)) return;
+    let live = true;
+    void replyPrefill(client, answering, mode).then(
+      (prefill) => {
+        if (!live) return;
+        setTarget({
+          account: prefill.account,
+          ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
+        });
+        setFields({
+          to: prefill.to.join(", "),
+          cc: prefill.cc.join(", "),
+          subject: prefill.subject,
+          text: prefill.text,
+        });
+        setStatus("ready");
+      },
+      () => live && setStatus("unanswerable"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, answering, mode]);
+  useEffect(() => {
+    let live = true;
+    void recentCorrespondents(client, account).then(
+      (found) => live && setPeople(found),
+      // Suggestions are optional; the fields still take typed addresses.
+      () => live && setPeople([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, account]);
+  useEffect(() => {
     if (!editing) return;
     let live = true;
     void client.draft(editing).then(
       (draft) => {
         if (!live) return;
+        setTarget({ account: client.accountOf(draft.iri) });
         setSaved({ iri: draft.iri, etag: draft.etag });
         const next = {
           to: draft.to.join(", "),
@@ -117,6 +190,7 @@ function ComposeForm({ requested }: { requested: string | null }) {
         cc: parseRecipients(fields.cc),
         subject: fields.subject,
         text: fields.text,
+        ...(!saved && target?.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
       },
       saved ?? undefined,
     );
@@ -182,6 +256,16 @@ function ComposeForm({ requested }: { requested: string | null }) {
       setBusy(false);
     }
   };
+  if (status === "unanswerable")
+    return (
+      <div className="mail-page mail-compose">
+        <AppHeading className="mail-page-title">This message isn't here any more</AppHeading>
+        <p className="mail-muted">It may have been deleted, or the link is incomplete.</p>
+        <a className="mail-action-link" href="/mail/compose">
+          Start a new message
+        </a>
+      </div>
+    );
   if (status === "missing")
     return (
       <div className="mail-page mail-compose">
@@ -195,7 +279,11 @@ function ComposeForm({ requested }: { requested: string | null }) {
   return (
     <div className="mail-page mail-compose">
       <AppHeading className="mail-page-title">
-        {saved || editing ? "Edit draft" : "New message"}
+        {saved || editing
+          ? "Edit draft"
+          : answering && isReplyMode(mode)
+            ? HEADINGS[mode]
+            : "New message"}
       </AppHeading>
       {status === "loading" ? (
         <p className="mail-muted" role="status">
@@ -214,25 +302,25 @@ function ComposeForm({ requested }: { requested: string | null }) {
           }}
         >
           <Label htmlFor={ids.to}>To</Label>
-          <Input
+          <RecipientField
             id={ids.to}
             readOnly={busy}
             aria-invalid={error ? true : undefined}
             aria-describedby={described}
             value={fields.to}
-            onChange={(event) => change("to")(event.target.value)}
+            onValueChange={change("to")}
+            people={people}
             placeholder="name@example.org, …"
-            autoComplete="off"
           />
           <Label htmlFor={ids.cc}>Cc</Label>
-          <Input
+          <RecipientField
             id={ids.cc}
             readOnly={busy}
             aria-invalid={error ? true : undefined}
             aria-describedby={described}
             value={fields.cc}
-            onChange={(event) => change("cc")(event.target.value)}
-            autoComplete="off"
+            onValueChange={change("cc")}
+            people={people}
           />
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
