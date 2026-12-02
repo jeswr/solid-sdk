@@ -1,8 +1,12 @@
 // AUTHORED-BY Claude Fable 5.2 (Brief 60-46)
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { readdirSync, readFileSync } from "fs";
+import { spawnSync } from "child_process";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { existsSync, readdirSync, readFileSync } from "fs";
 import SHACLValidator from "rdf-validate-shacl";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { fileURLToPath } from "url";
 import { describe, expect, it } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
 import { MESSAGE_KINDS, REASON_CODES } from "../src/core/types.js";
@@ -980,7 +984,8 @@ describe("profiles and configurations in RDF", () => {
       <${framed}/resource> a prof:ResourceDescriptor ;
         prof:hasRole <${PROF}role/specification> ; prof:hasArtifact <https://example.org/spec> .
       <${framed}/0.1> a ans:ProfileVersion ; dcterms:isVersionOf <${framed}> ;
-        owl:versionInfo "0.1" ; ans:leavesOpen <${framing}> .
+        owl:versionInfo "0.1" ; ans:leavesOpen <${framing}> ;
+        ans:definedAt <https://example.org/spec> .
       <${framing}> a ans:Parameter ; rdfs:label "Framing" ;
         ans:allowedValue "ndjson", "length-prefixed" .`;
     const literal = (name: string, term: string) =>
@@ -1039,9 +1044,68 @@ describe("profiles and configurations in RDF", () => {
     expect(identifierProblems(profilesTtl)).toEqual([]);
   });
 
+  it("names the text of each version at a commit, by a path that exists there (CORE-L-15)", async () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 1 << 26 });
+    const blob =
+      /^https:\/\/github\.com\/jeswr\/solid-sdk\/blob\/([0-9a-f]{40})\/([^#]+)(#[a-z0-9-]+)?$/;
+    const versions = ["ProfileVersion", "VocabularyVersion"].flatMap((type) =>
+      profiles.getSubjects(`${RDF}type`, ANS + type, null).map((node) => node.value),
+    );
+    expect(versions).toHaveLength(67);
+    let inGit = 0;
+    for (const version of versions) {
+      const defined = objects(profiles, version, `${ANS}definedAt`);
+      expect(defined, version).toHaveLength(1);
+      const [, commit, path, anchor] = (defined[0] as string).match(blob) ?? [];
+      expect(commit && path, version).toBeTruthy();
+      // The path exists in the working tree, and in git at the named commit. A shallow
+      // checkout may not hold that commit; then only the working tree is checked.
+      expect(existsSync(`${root}${path}`), `${version} ${path}`).toBe(true);
+      if (git("cat-file", "-e", `${commit}^{commit}`).status !== 0) continue;
+      const shown = git("show", `${commit}:${path}`);
+      expect(shown.status, `${version} ${commit}:${path}`).toBe(0);
+      inGit++;
+      const text = shown.stdout.toString("utf8");
+      // A profile version names the section of its own row, and a section of that name is there.
+      if (anchor) expect(text, `${version} ${anchor}`).toContain(`\`${anchor.slice(1)}\``);
+      // A stated digest is the digest of the bytes at that commit.
+      const digest = objects(profiles, version, `${ANS}sha256`);
+      if (digest.length)
+        expect(digest, version).toEqual([
+          digestBytes(new Uint8Array(shown.stdout)).replace("sha-256:", ""),
+        ]);
+    }
+    expect([0, 67]).toContain(inGit);
+    // A profile version names the same section its specification resource names.
+    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}ProfileVersion`, null)) {
+      const profile = objects(profiles, version.value, `${DCT}isVersionOf`)[0] as string;
+      const current = objects(
+        profiles,
+        `${profile}/resource/specification`,
+        `${PROF}hasArtifact`,
+      )[0];
+      expect(
+        objects(profiles, version.value, `${ANS}definedAt`)[0]?.replace(
+          /blob\/[0-9a-f]{40}\//,
+          "blob/main/",
+        ),
+      ).toBe(current);
+    }
+    // A version with no defining text, or two, does not meet the shapes.
+    const pinned = `${NS}profile/identity/pinned-key/0.1`;
+    expect(
+      await conforms(
+        `${profilesTtl}\n${prefixes}<${pinned}> ans:definedAt <https://example.org/other> .`,
+      ),
+    ).toBe(false);
+    const without = profilesTtl.replace(/ {4}ans:definedAt <[^>]+> ;\n/, "");
+    expect(without).not.toBe(profilesTtl);
+    expect(await conforms(without)).toBe(false);
+  });
+
   it("states a digest only for a vocabulary that is a file of its own", () => {
-    // No version names its defining text yet: each will, at the commit that publishes it.
-    expect(profiles.countQuads(null, `${ANS}definedAt`, null, null)).toBe(0);
     const files: Record<string, string> = {
       "https://w3id.org/jeswr/awp/context/v1": "context/v1.jsonld",
     };
