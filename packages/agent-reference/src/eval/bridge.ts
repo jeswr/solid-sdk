@@ -257,7 +257,8 @@ export function decide(request: BridgeRequest): BridgeDecision {
       : "stop"
     : "go";
   if (outcome === "go") {
-    gate.sealEffect(intent);
+    // The simulated effect has no transport release: the action digest stands for the release id.
+    gate.sealEffect(intent, digestOf(intent), request.call.args);
     const evidence = events.find((e) => e.check === "evidence");
     if (evidence?.verdict) {
       const v: EvalCheck = {
