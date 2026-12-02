@@ -154,15 +154,28 @@ export const NOTE_REVISION_LIMIT = 20;
 export const NOTE_REVISION_BYTES = 4 * 1024 * 1024;
 
 const utf8 = new TextEncoder();
-/** Keep the newest revisions within the count and byte budget; the newest one always stays. */
-function withinRevisionBudget(revisions: NoteRevision[], newTitle: string): NoteRevision[] {
+/**
+ * Keep the newest revisions within the count and byte budget; the newest one always stays, and so
+ * does the first revision matching `pinned` (a restore's copy of the content it replaced, so the
+ * restore can always be undone), even when it takes the history past the budget.
+ */
+function withinRevisionBudget(
+  revisions: NoteRevision[],
+  newTitle: string,
+  pinned?: (revision: NoteRevision) => boolean,
+): NoteRevision[] {
   const kept: NoteRevision[] = [];
   let bytes = 0;
+  let found = !pinned;
   for (const revision of revisions.slice(0, NOTE_REVISION_LIMIT)) {
     // A revision new to this save takes the note's title below.
     const title = revision.title ?? newTitle;
-    bytes += utf8.encode(revision.body).length + utf8.encode(title).length;
-    if (kept.length && bytes > NOTE_REVISION_BYTES) break;
+    const size = utf8.encode(revision.body).length + utf8.encode(title).length;
+    const isPinned = !found && !!pinned?.(revision);
+    if (isPinned) found = true;
+    // The pinned copy is the newest or second-newest revision, so stopping here never skips it.
+    if (kept.length && !isPinned && bytes + size > NOTE_REVISION_BYTES) break;
+    bytes += size;
     kept.push(revision);
   }
   return kept;
@@ -201,6 +214,7 @@ export function buildNote(url: string, input: BuildNoteInput): Store {
       label: input.revisionLabel,
     }),
     input.title,
+    replaced ? same : undefined,
   );
   const priorIds = new Set(prior.map((revision) => revision.id));
   for (const revision of revisions) if (!priorIds.has(revision.id)) revision.title = input.title;

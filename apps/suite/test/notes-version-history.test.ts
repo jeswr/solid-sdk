@@ -165,6 +165,34 @@ it("drops the oldest revisions once their bodies pass the byte budget, keeping t
   expect(single?.map((revision) => revision.title)).toEqual(["big"]);
 });
 
+it("never lets the byte budget drop a restore's copy of the content it replaced", () => {
+  const current = "c".repeat(Math.ceil(NOTE_REVISION_BYTES * 0.6));
+  const older = "o".repeat(Math.ceil(NOTE_REVISION_BYTES * 0.5));
+  let revisions = parseNote(url, buildNote(url, { title: "Older", body: older, now }), "active")
+    ?.revisions as NoteRevision[];
+  const later = new Date(now.getTime() + 600_000);
+  revisions = parseNote(
+    url,
+    buildNote(url, { title: "Current", body: current, now: later, priorRevisions: revisions }),
+    "active",
+  )?.revisions as NoteRevision[];
+  // The newest revision already holds the current body and is older than the interval, so no
+  // separate "Before restore" copy is added; restoring the older body must still keep it.
+  const restored = parseNote(
+    url,
+    buildNote(url, {
+      title: "Older",
+      body: older,
+      now: new Date(later.getTime() + 3_600_000),
+      priorRevisions: revisions,
+      beforeRestore: { title: "Current", body: current },
+    }),
+    "active",
+  )?.revisions as NoteRevision[];
+  expect(restored.map((revision) => revision.body.length)).toEqual([older.length, current.length]);
+  expect(restored[0]?.wasRevisionOf).toBe(restored[1]?.id);
+});
+
 it("persists restore intent and revision titles across draft-registry recovery", () => {
   const parsed = parseNote(url, buildNote(url, { title: "Current", now }), "active");
   assert(parsed);
