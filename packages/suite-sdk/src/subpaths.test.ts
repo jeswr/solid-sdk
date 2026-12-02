@@ -18,7 +18,7 @@ describe("pure subpaths", () => {
       refs,
       ["RefError", "decodeIdentifierRef", "decodeRef", "encodeIdentifierRef", "encodeRef"],
     ],
-    ["./errors", "errors", errors, ["classifyError"]],
+    ["./errors", "errors", errors, ["SessionExpiredError", "classifyError"]],
   ] as const)("%s exports exactly the helpers ./react re-exports", (subpath, file, module, names) => {
     expect(manifest.exports[subpath]).toEqual({
       types: `./dist/${file}.d.ts`,
