@@ -458,8 +458,10 @@ export interface ShellDeps {
  * the offline path it is NOT read from the cache — it goes straight to the fallback.
  */
 function canonicalShellUrl(requestUrl: string, config: ResolvedAppShellConfig): string | undefined {
-  // `requestUrl` is a Request's absolute URL, so its pathname is never empty.
+  // An opaque request URL (for example `foo:`) has an empty pathname, as does a configured
+  // entry that does not parse: never let the two match (the Cache API would reject the key).
   const reqPath = pathOf(requestUrl);
+  if (!reqPath) return undefined;
   if (config.fallback && pathOf(config.fallback) === reqPath) return config.fallback;
   for (const url of config.precache) {
     if (pathOf(url) === reqPath) return url;
@@ -495,7 +497,8 @@ function pathAndSearchOf(url: string): string | null {
  * it and is served live only.
  */
 function isExactConfiguredShellUrl(requestUrl: string, config: ResolvedAppShellConfig): boolean {
-  // `requestUrl` is a Request's absolute URL, so it always parses (never null).
+  // `requestUrl` is a Request's absolute URL, so it always parses: `reqPS` is never null,
+  // and an unparseable configured entry (null) can never equal it.
   const reqPS = pathAndSearchOf(requestUrl);
   if (config.fallback && pathAndSearchOf(config.fallback) === reqPS) return true;
   for (const url of config.precache) {

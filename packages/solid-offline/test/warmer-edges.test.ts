@@ -279,4 +279,27 @@ describe('warm controller', () => {
     expect(onReconnect).toHaveBeenCalledOnce();
     expect(read).not.toHaveBeenCalled();
   });
+
+  it('calls onReconnect as a method of the options, read at event time', async () => {
+    const target = new EventTarget();
+    vi.stubGlobal('addEventListener', target.addEventListener.bind(target));
+    vi.stubGlobal('removeEventListener', target.removeEventListener.bind(target));
+    const receivers: unknown[] = [];
+    const options = {
+      webId: WEBID,
+      deps: { storage: solid({}) },
+      warmOnLogin: false,
+      onReconnect(this: unknown) {
+        receivers.push(this);
+      },
+    };
+    const controller = createWarmController(options);
+    target.dispatchEvent(new Event('online'));
+    expect(receivers).toEqual([options]);
+    // A cleared callback is honoured: the reconnect becomes a no-op, not a stale call.
+    (options as { onReconnect?: () => void }).onReconnect = undefined;
+    target.dispatchEvent(new Event('online'));
+    expect(receivers).toHaveLength(1);
+    controller.stop();
+  });
 });

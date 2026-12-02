@@ -843,9 +843,10 @@ export function createWarmController(opts: WarmControllerOptions): WarmControlle
   if (opts.rewarmOnReconnect !== false && typeof globalThis.addEventListener === 'function') {
     // P3: prefer the dedicated ETag-resync sweep; only fall back to a full BFS
     // re-warm when no sweep was wired (no notifications path).
-    const onReconnect = opts.onReconnect;
-    onlineHandler = onReconnect
-      ? () => onReconnect()
+    // Read `opts.onReconnect` at event time and call it as a method, as before: the
+    // callback keeps `opts` as its `this`, and a later reassignment on `opts` is honoured.
+    onlineHandler = opts.onReconnect
+      ? () => opts.onReconnect?.()
       : () => {
           void run();
         };
