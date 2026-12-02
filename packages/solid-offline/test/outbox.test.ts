@@ -339,6 +339,30 @@ describe('conflict resolution', () => {
     expect(create.mock.calls[1]?.[2]).toMatchObject({ contentType: 'text/plain' });
   });
 
+  it('mine keeps the stored create content type when the item has none', async () => {
+    const outbox = box();
+    const { client, create, write } = storage();
+    await outbox.enqueue({
+      op: 'create',
+      url: root,
+      container: root,
+      body: 'local',
+      createOptions: { contentType: 'text/csv', name: 'data.csv' },
+    });
+    create.mockRejectedValueOnce(failure('precondition-failed', { status: 412 }));
+    await outbox.replay(client);
+    vi.spyOn(client, 'head').mockResolvedValue({ etag: '"latest"' } as Awaited<
+      ReturnType<StorageClient['head']>
+    >);
+    await outbox.resolve(outbox.conflicts()[0]?.id as string, 'mine');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[2]).toMatchObject({
+      contentType: 'text/csv',
+      ifMatch: '"latest"',
+    });
+    expect(outbox.conflicts()).toEqual([]);
+  });
+
   it('a failed copy never drops the queued body', async () => {
     const outbox = box();
     const { client, create } = storage();

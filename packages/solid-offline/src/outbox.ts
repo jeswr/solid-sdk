@@ -1383,7 +1383,7 @@ export function createOutbox(options: {
                 url: delivery.url,
                 container: item.container,
                 name: item.name,
-                contentType: item.contentType ?? 'application/octet-stream',
+                contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
                 body,
                 ifMatch: head.etag,
                 keepalive,
@@ -1396,7 +1396,7 @@ export function createOutbox(options: {
             await storage.delete(delivery.url, { ...deleteOptions, ifMatch: head.etag });
           } else {
             await storage.write(delivery.url, body ?? new Uint8Array(), {
-              contentType: item.contentType ?? 'application/octet-stream',
+              contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
               ifMatch: head.etag,
               keepalive,
             });
