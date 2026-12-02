@@ -106,9 +106,9 @@ export function endpointPrefix(endpoint: string): string {
     .split("/")
     .map((segment) => segment.replace(/;.*$/, ""))
     .join("/")
-    .replace(/%([0-9a-f]{2})/gi, (escape, hex: string) => {
+    .replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
       const char = String.fromCharCode(Number.parseInt(hex, 16));
-      return /[A-Za-z0-9\-._~]/.test(char) ? char : escape;
+      return /[A-Za-z0-9\-._~]/.test(char) ? char : encoded;
     })
     .replace(/\/+$/, "");
   return foldTarget(`${url.origin}${path}`);
