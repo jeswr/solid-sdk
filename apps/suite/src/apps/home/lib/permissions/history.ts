@@ -207,7 +207,10 @@ export async function assertTrustedRecords(
   const folder = recordsFolder(storage);
   for (const url of [entry.receipt, entry.grant.url]) {
     const name = url.startsWith(folder) ? url.slice(folder.length).split("#")[0] : "";
-    if (!name || /[/?]/.test(name)) throw new HistoryUntrustedError();
+    // `.`/`..` (or their encodings) would resolve to the folder or above it, and an encoded
+    // separator to somewhere a decoding server reads as another path.
+    if (!name || /[/?\\]|%(2e|2f|5c)/i.test(name) || name === "." || name === "..")
+      throw new HistoryUntrustedError();
   }
   await requireOwnerOnly(storage, ownerOnly);
 }

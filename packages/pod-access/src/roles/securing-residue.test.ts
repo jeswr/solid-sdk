@@ -33,7 +33,13 @@ function pod(aclBody: string) {
       ];
       if (url === root) link.push(`<${PIM}>; rel="type"`);
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // WAC evidence: checkOwnerOnly proves privacy under WAC only when the server sends it.
+          "wac-allow": 'user="read write append control"',
+        },
       });
     }
     if (url === `${root}.acl`)

@@ -31,6 +31,8 @@ export function registerServiceWorker(): void {
 
 /** The owner token this tab last reconciled for its own account; undefined before the first check. */
 let tabOwner: string | undefined;
+/** Bumped by each reconcile, so a slower, superseded switch never records its owner last. */
+let reconcileGeneration = 0;
 
 /**
  * False when another tab has since made a different account the owner. This tab may still hold
@@ -131,6 +133,8 @@ export async function reconcileRememberedPages(
   storage: Pick<Storage, "getItem" | "setItem"> | undefined,
   cacheStorage?: Pick<CacheStorage, "keys" | "delete">,
 ): Promise<boolean> {
+  const generation = ++reconcileGeneration;
+  const superseded = () => generation !== reconcileGeneration;
   let previous: string | null = null;
   try {
     previous = storage?.getItem(PAGES_OWNER_KEY) ?? null;
@@ -138,14 +142,22 @@ export async function reconcileRememberedPages(
     /* Treated as unknown owner: clear to be safe. */
   }
   const owner = await ownerToken(activeId, storage);
-  tabOwner = owner;
-  if (previous === owner) return false;
+  // A later switch owns the outcome; this one must not claim or record a stale account.
+  if (superseded()) return false;
+  if (previous === owner) {
+    tabOwner = owner;
+    return false;
+  }
   await clearRememberedPages(cacheStorage);
+  if (superseded()) return true;
   try {
     storage?.setItem(PAGES_OWNER_KEY, owner);
   } catch {
     /* Blocked storage: cleared on every load, which is only slower. */
   }
+  // Claimed only once the caches are cleared and the owner recorded, so a page remembered during
+  // the switch is neither dropped as foreign nor kept under the old owner.
+  tabOwner = owner;
   return true;
 }
 

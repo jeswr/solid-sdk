@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5 (dot-segment and encoded-separator cases)
 //
 // Private thumbnails: an <img> request carries no session credential, so a private
 // image binary fails to load. The gallery then reads it once with the injected
@@ -96,12 +97,40 @@ describe('private thumbnails', () => {
     'https://other.example/sunset.jpg',
     'https://pod.example/private/sunset.jpg',
     'https://pod.example/photos-evil/sunset.jpg',
+    // Raw-string prefixes that leave the root once the URL is parsed or decoded.
+    'https://pod.example/photos/../../bob/private/secret.jpg',
+    'https://pod.example/photos/x/../../../.well-known/whoami?x=.jpg',
+    'https://pod.example/photos/%2e%2e/private/sunset.jpg',
+    'https://pod.example/photos/..%2f..%2fprivate/sunset.jpg',
+    'https://pod.example/photos/..%5cprivate/sunset.jpg',
+    'https://user:pass@pod.example/photos/sunset.jpg',
+    'http://pod.example/photos/sunset.jpg',
   ])('never requests an image outside the gallery root with the session fetch: %s', async (url) => {
     const fetch = sessionFetch(url, () => jpeg(4));
     const { img } = await brokenThumbnail(fetch);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(imageRequests(fetch)).toEqual([]);
     expect(img).toHaveAttribute('src', url);
+  });
+
+  it('requests the resolved address of an image whose dot segments stay inside the root', async () => {
+    const fetch = sessionFetch(`${ROOT}album/../sunset.jpg`, () => jpeg(4));
+    const { img } = await brokenThumbnail(fetch);
+    await waitFor(() => expect(img).toHaveAttribute('src', 'blob:thumbnail'));
+    expect(imageRequests(fetch).map(([input]) => String(input))).toEqual([IMAGE]);
+  });
+
+  it('does not follow a redirect that leaves the gallery root', async () => {
+    const fetch = sessionFetch(IMAGE, () =>
+      new Response(null, { status: 302, headers: { location: 'https://pod.example/private/x.jpg' } }),
+    );
+    const { img } = await brokenThumbnail(fetch);
+    await waitFor(() => expect(imageRequests(fetch)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(imageRequests(fetch).map(([input]) => String(input))).toEqual([IMAGE]);
+    expect(imageRequests(fetch)[0]?.[1]?.redirect).toBe('manual');
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(img).toHaveAttribute('src', IMAGE);
   });
 
   it('does nothing without an injected session fetch', async () => {
