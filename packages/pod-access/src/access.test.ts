@@ -536,13 +536,31 @@ describe("conditional writes and discovery", () => {
   test.each([
     "share",
     "revoke",
-  ] as const)("%s ignores a WAC-Allow without Control: the server authorises the conditional write", async (operation) => {
-    // Under reactive auth `allow` can describe the anonymous caller of a publicly readable resource.
-    const { client, target, storage, head, accessUrl } = await setup();
+  ] as const)("refuses %s when the identified requester's WAC-Allow lacks Control", async (operation) => {
+    // A non-null `allow` is the identified requester's own modes; storage-client reports the
+    // anonymous view of a publicly readable resource as null (see reactive-allow.test.ts).
+    const { client, target, storage, head } = await setup();
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    vi.mocked(storage.readRdf).mockClear();
+    vi.mocked(storage.writeRdf).mockClear();
     head.mockResolvedValue({
       ...(await head(target)),
-      allow: { read: true, write: false, append: false, control: false },
+      allow: { read: true, write: true, append: true, control: false },
     });
+    await expect(
+      operation === "share"
+        ? client.share(target, { agent: BOB, modes: ["write"] }, {})
+        : client.revoke(target, grant.id as string),
+    ).rejects.toMatchObject({ code: "forbidden", status: 403 });
+    expect(storage.readRdf).not.toHaveBeenCalled();
+    expect(storage.writeRdf).not.toHaveBeenCalled();
+  });
+  test.each([
+    "share",
+    "revoke",
+  ] as const)("%s with an unknown (anonymous) WAC-Allow defers to the server's conditional write", async (operation) => {
+    const { client, target, storage, head, accessUrl } = await setup();
+    head.mockResolvedValue({ ...(await head(target)), allow: null });
     const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
     vi.mocked(storage.writeRdf).mockClear();
     await (operation === "share"
@@ -558,10 +576,7 @@ describe("conditional writes and discovery", () => {
     "revoke",
   ] as const)("a real server 403 on %s propagates as forbidden", async (operation) => {
     const { client, target, storage, head, accessUrl } = await setup();
-    head.mockResolvedValue({
-      ...(await head(target)),
-      allow: { read: true, write: false, append: false, control: false },
-    });
+    head.mockResolvedValue({ ...(await head(target)), allow: null });
     const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
     const denied = new StorageError("forbidden", { status: 403, method: "PUT", url: accessUrl });
     vi.mocked(storage.writeRdf).mockRejectedValue(denied);
@@ -570,6 +585,16 @@ describe("conditional writes and discovery", () => {
         ? client.share(target, { agent: BOB, modes: ["write"] }, {})
         : client.revoke(target, grant.id as string),
     ).rejects.toBe(denied);
+  });
+  test("grants() lists even when the requester's WAC-Allow lacks Control", async () => {
+    const { client, target, storage, head } = await setup();
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    head.mockResolvedValue({
+      ...(await head(target)),
+      allow: { read: true, write: false, append: false, control: false },
+    });
+    expect(await client.grants(target)).toEqual([grant]);
+    expect(storage.readRdf).toHaveBeenCalled();
   });
   test("defers authorization to the server when WAC-Allow is absent, preserves forbidden mapping", async () => {
     const { client, target, storage, head, accessUrl } = await setup();

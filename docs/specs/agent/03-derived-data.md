@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Derived data and inference
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix DER.
@@ -150,7 +151,7 @@ rely on besides the sources and the rule.
 - **DER-14c. Quality comes from the attestations.** For a `joint` derivation the record's
   inputs are the attested inputs: one per holder, with the holder as issuer, the item as
   the kind of claim, the attested method and observation time, and the commitment as the
-  reference. The receiver MUST run the source check on each holder for the item and the
+  reference. The receiver MUST run the trust framework check on each holder for the item and the
   subject (DER-18), and MUST take the output's quality from these inputs under DER-20:
   its time is the oldest attested observation time and its basis is the weakest attested
   method. Attested currencies or units MUST all be the same, and the output states that
@@ -160,7 +161,7 @@ rely on besides the sources and the rule.
   the holder is not an accepted source for that kind, the receiver MUST refuse with
   `completeness-not-established`. The reference states its method and observation time,
   and is checked as any input is: the receiver MUST refuse a reference observed before the
-  question's `notBefore`, and MUST run the fitness check for the reference's kind on its
+  question's `notBefore`, and MUST run the reliance check for the reference's kind on its
   method, time and any expiry, refusing with the check's reason (`stale-data` when it is
   too old or below the floor). A reference the profile has no rule for is refused.
   Joint result records omit `partial`. The output expires at the earliest expiry among
@@ -192,13 +193,13 @@ Nothing new is checked. Each existing check has one more case.
   verified by its own mechanism: digests compared, proof verified, attestations verified,
   deriver's signature verified. A failure is `fail` with `derivation-not-verified`.
 - **DER-18. Source.** The sources of a derived statement are the issuers of its inputs, not
-  the deriver. The source check MUST run for each input issuer, for the kind of claim read
+  the deriver. The trust framework check MUST run for each input issuer, for the kind of claim read
   from it, by the same lookup as for an original statement (CORE-IN-6), and each path is
   kept. For `attested`, the deriver is looked up as well. The rule MUST be one the receiver
   accepts for the claim (DER-6); otherwise `fail` with `rule-not-accepted`.
 - **DER-19. Terms.** The terms of a derived statement are worked out from the terms of its
   inputs (DER-22) and stated in the terms part. The receiver reads them as any other terms.
-- **DER-20. Fitness.** A derived claim has the method `derived`, and takes its quality from
+- **DER-20. Reliance.** A derived claim has the method `derived`, and takes its quality from
   its inputs, weakest first:
   - its time is the time of its oldest input;
   - its basis is the lowest-ranked method among its inputs, in the profile's order, so a
@@ -217,7 +218,7 @@ Nothing new is checked. Each existing check has one more case.
   party, the gate MUST check the rule's declared outputs against the mandate, run it, and
   check the actual output as well. A rule whose outputs are not bounded by its declaration
   is refused.
-- **DER-22. Data terms.** Unless an input's terms say otherwise, a derived statement
+- **DER-22. Conditions of use.** Unless an input's terms say otherwise, a derived statement
   carries every prohibition and every duty of every input, the permissions common to all of
   them, the narrowest purpose and the shortest retention. An input's terms MAY grant a
   derivation: under a named rule or class of rule, the output may carry stated, lighter
@@ -242,7 +243,7 @@ A receiver accepts a claim *c* from a derived statement for a task when all of t
 5. The receiver can keep the terms.
 6. The claim, with the quality it takes from its inputs, is fit for the task.
 
-Points 2, 5 and 6 are the ordinary source, terms and fitness checks, applied to the inputs.
+Points 2, 5 and 6 are the ordinary trust framework, conditions of use and reliance checks, applied to the inputs.
 Points 1, 3 and 4 are what derivation adds.
 
 ## 7. What a derivation cannot show
@@ -257,7 +258,7 @@ A rule runs on the inputs it is given. The holder chooses what to give.
 - **DER-25. Completeness is a claim.** Where a rule needs complete inputs, completeness
   MUST itself be a claim made by a party in a position to know: "these are all the accounts
   this customer holds here, as of this date", signed by the bank; "this person has no other
-  employer on record", signed by the tax authority. It is checked by the source check like
+  employer on record", signed by the tax authority. It is checked by the trust framework check like
   any other claim. When it is missing, DER-14c governs joint results. Other results are
   `partial` (DER-20), and their records say "over the inputs supplied".
 - **DER-26. One subject.** Every input MUST be bound to the same subject, or the rule MUST
@@ -317,7 +318,7 @@ data is sensitive.
 - Which party's rule wins when the receiver's rule and the profile's rule for the same claim
   differ.
 - Hiding which issuer signed an input, by proving only that the issuer is on a register.
-  The source check would then run on the register's list as a whole.
+  The trust framework check would then run on the register's list as a whole.
 - Limits on repeated questions (DER-27). Query auditing and differential privacy are the
   known approaches; neither is drafted.
 - Rules over data that is not a graph: a scan, a recording, free text. Today these can be

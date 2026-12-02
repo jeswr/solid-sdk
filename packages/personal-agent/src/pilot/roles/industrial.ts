@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 /**
  * SYNTHETIC EU industrial maintenance data exchange (UC-05) as durable, independently
  * initialised agents of three organisations. Every role composes the EXISTING domain handlers
@@ -63,6 +64,7 @@ import {
   ALPINE,
   ALPINE_ISSUER,
   AUTHORITY,
+  AUTHORITY_OWN_LIST,
   authorityMandate,
   contractingMandate,
   diagnosticMandate,
@@ -267,6 +269,7 @@ export const INDUSTRIAL_AUTHORITY_ROLE: RoleDefinition = {
   identity: { party: AUTHORITY.party, actor: AUTHORITY.actor, operator: AUTHORITY.operator },
   mandate: authorityMandate,
   representationOperations: REPRESENTATION.authority,
+  ownList: AUTHORITY_OWN_LIST,
   issuingKey: {
     subject: ALPINE_ISSUER,
     note: "Alpine third-party-access authorisation issuer key: separate from the organisation owner key and the agent's actor key",

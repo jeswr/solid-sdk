@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 /**
  * UC-05 executable workflow: Alpine (user: planner + data-authority agent), Orbis (data
  * holder: telemetry provider) and NordWerk (recipient: contracting + diagnostic agents).
@@ -36,6 +37,7 @@ import {
   ALPINE,
   ALPINE_ISSUER,
   AUTHORITY,
+  AUTHORITY_OWN_LIST,
   authorityMandate,
   CHEAPFIX,
   contractingMandate,
@@ -56,6 +58,7 @@ import {
 } from "../fixtures/industrial.js";
 import { generateSigningKey } from "../mechanisms/jws.js";
 import { signStatement, TYP } from "../mechanisms/statements.js";
+import { pilotTrustResolver, TrustStore } from "../mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../profile/configurations.js";
 import { PILOT_PROFILE, PURPOSE } from "../profile/vocabulary.js";
 import { verifyLedger } from "../store/ledger.js";
@@ -160,9 +163,23 @@ export async function runIndustrial(clock: { now: () => Date; advance: (ms: numb
     [plannerTpa, new AlpinePlannerHandler(RECOMMENDATION_OP)],
     [workOrders],
   );
-  const authority = await cast.runtime("alpine-authority", [
-    new AlpineAuthorityHandler({ user: ALPINE, issuer: ALPINE_ISSUER, issuerKey: alpineIssuer }),
-  ]);
+  const authorityTrust = await TrustStore.load(cast.trust.get("alpine-authority"));
+  const authority = await cast.runtime(
+    "alpine-authority",
+    [new AlpineAuthorityHandler({ user: ALPINE, issuer: ALPINE_ISSUER, issuerKey: alpineIssuer })],
+    [],
+    [CONFIG_ED25519],
+    {
+      gates: {
+        resolver: pilotTrustResolver(
+          authorityTrust,
+          AUTHORITY.name,
+          [INTERNAL_TPA_OP.id],
+          AUTHORITY_OWN_LIST,
+        ),
+      },
+    },
+  );
   const orbis = await cast.runtime("orbis-telemetry", [orbisOffer, orbisTransfer]);
   const nw = await cast.runtime("nordwerk-contracting", [
     nwOffer,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
@@ -160,12 +161,13 @@ async function signedEmail() {
   const senderActor = "urn:test:sender";
   const senderParty = "urn:test:principal";
   const peer = { actor: "urn:test:receiver", party: "urn:test:lender" };
+  const operation = { id: "urn:test:operation", version: "1" };
   await cast.add(
     { name: senderId, actor: senderActor, party: senderParty },
     mandateOf(senderId, []),
-    [],
+    [operation.id],
   );
-  await cast.add({ name: receiverId, ...peer }, mandateOf(receiverId, []), []);
+  await cast.add({ name: receiverId, ...peer }, mandateOf(receiverId, []), [operation.id]);
   cast.introduce(senderId, receiverId);
   const name = (iri: string | undefined) =>
     iri === senderActor
@@ -195,7 +197,7 @@ async function signedEmail() {
   });
   const start = await sender.startNegotiation({
     peer,
-    operation: { id: "urn:test:operation", version: "1" },
+    operation,
     terms: {},
     models: [],
   });

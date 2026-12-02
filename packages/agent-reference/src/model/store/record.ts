@@ -159,6 +159,19 @@ export const configurationEvictionFields = Object.fromEntries(
     field(kind === "iri" ? "iri" : "time", predicate, !minCount),
   ]),
 );
+const subjectQueryEntity = entities.SubjectQueryRecord;
+const subjectQueryShape = model.manifest.entities.find(
+  ({ name }) => name === subjectQueryEntity.name,
+);
+if (!subjectQueryShape || subjectQueryShape.kind === "composite")
+  throw new TypeError("Expected a flat subject query record model");
+const subjectQueryFields = Object.fromEntries(
+  subjectQueryShape.fields.map(({ name, predicate, minCount }) => [
+    name,
+    name === "reason" ? reason : text(predicate, !minCount),
+  ]),
+);
+
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
   "offer-withdrawn": {
@@ -381,6 +394,10 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   "configuration-memory-evicted": {
     className: evictionEntity.name,
     fields: configurationEvictionFields,
+  },
+  "subject-query-consent": {
+    className: subjectQueryEntity.name,
+    fields: subjectQueryFields,
   },
   "approval-requested": approval,
   approval,

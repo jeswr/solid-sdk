@@ -17573,6 +17573,25 @@
       }
     },
     {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "query-about-second-person",
+      "settlement": "rdf-order",
+      "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--query-about-second-person--baseline.json"
+    },
+    {
       "scenario": "mortgage-envelope-refusals",
       "useCase": "mortgage-in-principle",
       "path": "main",

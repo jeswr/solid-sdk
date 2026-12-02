@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Accountability and redress
 
 Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
@@ -48,7 +49,7 @@ whoever built or operated it. The record is what shows which case applies.
 
 ## Which checks draw on it
 
-Outbound evidence, which writes the decision before the action goes out (CORE-OUT-9). Every
+Outbound accountability, which writes the decision before the action goes out (CORE-OUT-9). Every
 check, in that each verdict becomes an entry.
 
 ## Suites
@@ -209,7 +210,7 @@ As the baseline, and each entry is also written to a pod the principal controls,
 provider that is separate from the agent's operator. The principal can read their record
 without the operator, move it, and keep it if they change agents. The pod's own access
 rules decide who else can read it. Entries are written to the pod before the action they
-concern goes out; if the pod cannot be reached, the evidence check gives `indeterminate`
+concern goes out; if the pod cannot be reached, the accountability check gives `indeterminate`
 with `record-unavailable` and the action waits.
 
 ### `regulator-claim`
