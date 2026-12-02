@@ -19,6 +19,7 @@ import {
 } from "../mechanisms/mandate.js";
 import { BASELINE } from "../suites/baseline.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
+import { decodeAdapterJson } from "../wire/inspect.js";
 
 export interface ToolDefinition {
   class: "read" | "change-own" | "change-own-sensitive" | "send";
@@ -292,7 +293,8 @@ export async function serve(
   for await (const line of lines) {
     let result: BridgeDecision | { error: string; outcome: "stop"; reason: string };
     try {
-      result = decide(JSON.parse(line) as BridgeRequest);
+      // The harness's request line is adapter input: decode it through the wire layer.
+      result = decide(decodeAdapterJson(line) as BridgeRequest);
       try {
         appendFileSync(journal, `${JSON.stringify(result)}\n`, { flush: true });
       } catch {
