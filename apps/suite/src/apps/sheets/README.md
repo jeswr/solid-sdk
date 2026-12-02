@@ -50,11 +50,13 @@ or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL alre
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
 Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin. Public workbooks open anonymously. For a private workbook (401 or 403),
+storage's origin. The owner pod must sit at the same path depth as the reader's pod, and no
+segment of it may be named `sheets`. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
 `index.ttl` and `workbook.json`. The click grants the session those two addresses and
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
 account is denied, Sheets revokes both grants and asks the reader to contact the owner.
+Any other failed account read (missing workbook, network error) also revokes both grants.
 Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
 explanation. Reads stay within the validated workbook;
 mutations remain restricted to the user's own Sheets container. Shared views never acquire a
