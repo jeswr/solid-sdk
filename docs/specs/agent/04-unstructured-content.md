@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
@@ -14,8 +15,8 @@ vocabulary can carry?**
 
 ## 1. Why this document
 
-The checks in Answerable Core work on claims: statements in terms both sides know, that a rule
-can test. Much of what people send each other is not that. A doctor's letter hedges. A
+The checks in Answerable Core and Answerable Decision Semantics work on claims: statements
+in terms both sides know, that a rule can test. Much of what people send each other is not that. A doctor's letter hedges. A
 photograph shows damage. A reference is an opinion. A borrower explains why they need time.
 
 The design does not require everything to be structured, and it does not pretend a model's

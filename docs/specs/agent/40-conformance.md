@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
@@ -12,8 +13,19 @@ Draft 0.5, 13 November 2026.
 
 ## What a claim of conformance means
 
-An implementation conforms to Answerable Core **under a named configuration**. It shows
-this by running named scenarios and producing traces that match their expected outlines.
+An implementation conforms **under a named configuration**. It shows this by running named
+scenarios and producing traces that match their expected outlines.
+
+There are two claims, and a configuration claim says which it makes.
+
+| Claim | What it covers | What is compared with the outline |
+|---|---|---|
+| Answerable Core | What other parties can observe or rely on: the messages sent and accepted, the outcomes, the refusals and their reason codes, and the record ([Answerable Core](01-core.md), section 11) | The `message-in`, `message-out`, `decision` and `ask-principal` entries |
+| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | Every entry (CF-7) |
+
+The second claim includes the first. An agent can make the first claim with any engine. The
+reference implementation makes the second, and every published trace and outline is
+evidence for it. No separate tool yet checks the first claim on its own.
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
 verdict and decision in a run. It is the unit of evidence in this family. A profile with no
@@ -47,7 +59,7 @@ Each event has:
 | `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
 | `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
-| `reason` | A reason code from the Answerable Core registry or the domain profile |
+| `reason` | A reason code from the Answerable Core registry (its section 9) or the domain profile |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
@@ -136,7 +148,13 @@ configuration, it is the ordered list of `{ agent, part, kind, check, verdict, r
 every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event.
 
 - **CF-7.** A trace conforms when its events of those kinds match the outline in order and
-  in every listed field.
+  in every listed field. This is the test for a claim to Answerable Decision Semantics.
+
+For a claim to Answerable Core alone, the `check` entries of the outline are left out of the
+comparison. The trace's `message-in`, `message-out`, `decision` and `ask-principal` events
+match the outline's in order, with one allowance: the reason code on a `decision` may be the
+code of any check that the outline shows as not passed for that message or action
+(CORE-E-9). CF-8 applies to both claims.
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
@@ -206,7 +224,10 @@ interoperate, and nothing here should be read as claiming that.
 ## 4. Making a claim
 
 - **CF-10.** A claim of conformance names the configuration and its version, the scenarios
-  run, the level of evidence, and the commit of the implementation.
+  run, the level of evidence, and the commit of the implementation. It also says whether it
+  is a claim to Answerable Core alone or to Answerable Decision Semantics as well. A claim
+  that does not say is read as a claim to both, which is what every claim made before this
+  distinction was drawn meant.
 - **CF-11.** The claim is part of the agent's signed statement of what it runs (CORE-L-13)
   and of its description (CORE-L-9). Like any description, it is a claim that a receiver
   verifies and may decline to rely on.
@@ -215,10 +236,13 @@ interoperate, and nothing here should be read as claiming that.
 
 ## 5. What conformance does not cover
 
-Not normative. Conformance shows that the checks run in order and give the stated verdicts
-on stated inputs. It does not show that an implementation's keys are well kept, that its
-core cannot reach the network by some other path, or that its rules are wise. Those need
-review of the implementation, and the requirements document lists what to look for.
+Not normative. Conformance to Answerable Decision Semantics shows that the checks run in
+order and give the stated verdicts on stated inputs. Conformance to Answerable Core shows
+that the stated messages, outcomes and reason codes follow from stated inputs. Neither
+shows that an implementation's keys are well kept, that its core cannot reach the network
+by some other path, or that its rules are wise. Those need review of the implementation.
+The requirements document lists what to look for, and the reference architecture gives the
+recommendations (CORE-C-6, CORE-K-5).
 
 ## Open questions
 

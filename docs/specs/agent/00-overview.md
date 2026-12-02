@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -15,9 +16,10 @@ agent under that configuration.
 This family of documents describes how software agents that act for people and organizations
 can deal with each other, and with ordinary services, in a way that can be checked afterwards.
 It builds on the September 2026 framework draft (0.3) and its outline (0.2). Those set out the
-concepts. This revision adds three things: a processing model (the checks an agent runs on
-every message in and every action out), a layered set of interchangeable profiles, and a
-conformance method based on recorded traces.
+concepts. This revision adds three things: a statement of what an agent must establish
+before it admits a message or takes an action, with a standard set of checks that
+establishes it, a layered set of interchangeable profiles, and a conformance method based on
+recorded traces.
 
 ## Status
 
@@ -38,14 +40,23 @@ the way it arrived. It carries who sent it and a proof, the sender's authority, 
 the evidence behind the content, the terms for using it, and where it came from and how good
 it is.
 
-Every message that arrives passes five **inbound checks**, in order, before the agent's
-reasoning sees it: integrity, trust framework, mandate, conditions of use, reliance. Every
-action the agent proposes passes five **outbound checks**, in order, before anything leaves:
+Answerable Core says what an agent must establish before it admits a message or takes an
+action, and what its **record** must show. It does not say how the agent decides. An
+undecided question never permits anything.
+
+Answerable Decision Semantics defines a standard engine that establishes those things. It
+is a separate and optional specification. In it, every message that arrives passes five
+**inbound checks**, in order: integrity, trust framework, mandate, conditions of use,
+reliance. Every action the agent proposes passes five **outbound checks**, in order:
 mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
-covers spending, rate and other limits. When the gate holds an action for **step-up
-authorization**, it asks the principal, or a **designated approver** the mandate names, to
-approve that exact action. The checks are
-ordinary code. Each check writes its verdict and the rule that decided it to a **record**.
+covers spending, rate and other limits. When an action is held for **step-up
+authorization**, the principal, or a **designated approver** the mandate names, is asked to
+approve that exact action. Each check writes its verdict and the rule that decided it to the
+record.
+
+The reference architecture is a guide to building an agent around that engine. In it the
+checks are ordinary code at two gates, and they run before the agent's reasoning sees a
+message and before anything leaves.
 
 This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
 architecture, in the spirit of Kautz's taxonomy as set out by Garcez and Lamb ("Neurosymbolic
@@ -78,8 +89,9 @@ they are what the explorer site replays.
 | Document | What it is | Part of the September outline |
 |---|---|---|
 | [00 Overview and map](00-overview.md) | This page | |
-| [01 Answerable Core](01-core.md) | Terms, the verifiable message, the checks and their outcomes, the record, configurations. Normative. | A. Conceptual framework |
-| [02 Reference architecture](02-reference-architecture.md) | Two gates around a black-box core, and its variants. Not normative. | A (informative) |
+| [01 Answerable Core](01-core.md) | Terms, the verifiable message, what an agent must establish before it acts, the record, configurations, reason codes. Normative. | A. Conceptual framework |
+| [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: the ten checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
+| [02 Reference architecture](02-reference-architecture.md) | A guide to building the engine: two gates around a black-box core, what an agent keeps, and the variants. Not normative. | A (informative) |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |
 | [05 The model and the wire](05-model-and-wire.md) | What a message is made of as data: one RDF model, its JSON-LD and Turtle forms, the signed document and attachments. Normative. | A. Conceptual framework |
 | [12 Identity](12-identity.md) | What names a party, and how its key is found | C. Mechanism profiles |
@@ -97,9 +109,15 @@ they are what the explorer site replays.
 | [20 Baseline configuration](20-baseline.md) | The recommended default, one profile per layer, and the path up from plain email | D. Descriptions |
 | [30 Mortgage domain profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
 | [35 Use cases](35-use-cases.md) | Seventy situations in fifteen sectors: what makes each hard, what goes wrong, and where messages in agreed terms stop working. Informative. | A. Use cases |
-| [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means | G. Conformance |
-| [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards | G. Governance |
+| [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means. Normative. | G. Conformance |
+| [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards. Not normative. | G. Governance |
 | [60 Evaluation](60-evaluation.md) | How the design is tested: the questions, the methods, the published benchmarks and how each is adapted. Informative. | G. Conformance |
+
+Answerable Core, the documents that are part of it (03, 04 and 05), the layer documents (10
+to 19), the baseline, the domain profile and conformance are normative. Answerable Decision
+Semantics is normative only for an implementation that claims it. An agent can conform to
+Answerable Core without it. The reference architecture, the use cases, requirements and
+alignment, and evaluation are not normative.
 
 The property documents follow the paper’s order for identifiers, semantic interoperability,
 mandate, provenance, integrity, trust framework, reliance, conditions of use, commitment,
@@ -111,7 +129,9 @@ how much weight its statement gets for the task in hand.
 ## How the layers and the checks fit together
 
 A check is a question an agent asks at a point in time. A layer is a place where communities
-choose a mechanism. Most checks draw on more than one layer.
+choose a mechanism. Most checks draw on more than one layer. The check names and numbers
+below are those of Answerable Decision Semantics. Answerable Core states the same questions
+as things to establish, without an order.
 
 | Check | Layers it mainly draws on |
 |---|---|
@@ -133,6 +153,12 @@ Earlier drafts called profiles "suites".
 The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119 and RFC 8174.
 Each requirement has an identifier, such as `CORE-IN-3`, so that a trace can cite the clause a
 check applied. Sections marked "not normative" explain and do not add requirements.
+
+An identifier never changes, and it does not say which document defines the clause. The
+`CORE-E`, `CORE-D`, `CORE-M`, `CORE-S`, `CORE-K-1` to `CORE-K-4`, `CORE-R`, `CORE-L` and
+`CORE-X` clauses are in Answerable Core. The `CORE-C-1` to `CORE-C-5`, `CORE-IN` and
+`CORE-OUT` clauses are in Answerable Decision Semantics. `CORE-C-6` and `CORE-K-5` are
+recommendations in the reference architecture.
 
 Examples use fictional people and organizations: Sam, Sam's agent, North Bank, Harbour Bank,
 Canal Bank, Paywell, a mortgage product index and a sector register.

@@ -1,13 +1,19 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
-Draft 0.5, 13 November 2026. Not normative, except where it cites a requirement of
-Answerable Core. This document describes one way to build a conforming agent and the
-variants that fit different settings. An implementation may be built differently, as
-long as its traces conform.
+Draft 0.6, 2 December 2026. Not normative. This document is a guide to building an agent
+that meets [Answerable Core](01-core.md) with the engine of
+[Answerable Decision Semantics](06-decision-semantics.md). It describes one way to build
+such an agent and the variants that fit different settings. Where it cites a requirement of
+either specification, the requirement is in that specification and not here. An
+implementation may be built differently, as long as it meets Answerable Core's obligations.
+
+Sections 8 and 9 carry text that was once normative in Answerable Core. Its clauses keep
+their identifiers so that earlier citations still resolve. They are now recommendations.
 
 ## 1. The shape
 
@@ -172,8 +178,9 @@ The assistant can only propose through the adapter, and only sees what the adapt
 This is the easiest way to adopt the design, and it has a limit that must be stated: the
 adapter controls the channel it provides and nothing else. If the assistant has other tools
 that reach the network or the person's data, the boundary around the core does not hold,
-and the deployment does not meet CORE-C-6. An honest adapter says so in its description,
-and claims conformance only for the channel it controls.
+and the deployment does not follow CORE-C-6 (section 9). Nothing then ensures that every
+action meets Answerable Core's obligations (CORE-E-5). An honest adapter says so in its
+description, and claims conformance only for the channel it controls.
 
 ## 5. Where each store's contents come from
 
@@ -225,3 +232,58 @@ section 1. Playing a trace lights each part as it acts, fills each check with it
 shows each message with its parts, and shows what the principal saw. It draws nothing that
 is not in a trace, and it marks which traces came from the implementation and which are
 development fixtures (CF-5).
+
+## 8. What an agent keeps
+
+An agent keeps four kinds of thing. They need not be four databases, and some are not held
+locally at all.
+
+**Policies.** The mandate, the principal's own rules, and agreements made with other parties.
+
+**Memory.** Facts the agent has admitted or been given by its principal. Every fact carries
+its source, the time it was obtained, its terms, its quality information, and, when it was
+derived, what it was derived from.
+
+**Trust lookup.** How the agent finds out who is accepted for what. This is not one list. It
+starts with the principal's own list: people and services the principal has chosen, each for
+named tasks. For everyone else, the agent asks: a lookup starts at a root the principal
+accepts and follows delegations to the register that can answer, in the way a name lookup
+follows the domain name system. The trust framework layer defines how. The agent also keeps
+the rules for which kind of source is an authority for which kind of claim; these usually
+come from a domain profile.
+
+**Record.** Section 7 of Answerable Core.
+
+Four requirements on these stores stay in Answerable Core, in its section 6, because the
+principal and other parties rely on them: entries in the principal's own list are scoped
+(CORE-K-1), a lookup answer is verified, expires and keeps its path (CORE-K-2), a block
+prevails over any register (CORE-K-3), and each principal's memory, policies and record are
+kept apart (CORE-K-4).
+
+The reference engine applies CORE-K-4 when it adopts saved state that has no ownership
+marker. It establishes the actor and party through local signed evidence. A verified
+description in the checkpointed ledger that names only the actor can establish that actor
+as its own party. A different party needs independent proof, such as a locally signed
+outgoing envelope in the saved state that names the party. We recommend the same of any
+engine that restores state.
+
+## 9. Keeping the core contained
+
+The two clauses below were requirements of Answerable Core. They say how an engine is
+protected, which another party cannot observe, so they are now recommendations. What
+Answerable Core requires is the result: every action meets its obligations whatever proposed
+it (CORE-E-5), and content that was not admitted has no effect (CORE-E-2).
+
+In this design an agent runs the inbound checks on every message before its core sees the
+content, and the outbound checks on every action its core proposes before anything leaves.
+The checks are run by ordinary code outside the core.
+
+- **CORE-C-6.** Not normative. We recommend that the checks are implemented so that the core
+  cannot change their inputs, their rules or their verdicts, and that the core has no access
+  to signing keys. The reference engine is built this way.
+- **CORE-K-5.** Not normative. We recommend that the checks do not depend on any rule
+  staying secret from the core or from the other party. Secrets, such as keys, are kept out
+  of the core's reach altogether. The reference engine is built this way.
+
+An agent built otherwise can still conform to Answerable Core. It then has to show by other
+means that a deceived core cannot cause an action that was not checked.
