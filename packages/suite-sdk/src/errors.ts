@@ -92,9 +92,24 @@ function needsSignIn(error: object): boolean {
   return (
     error instanceof IssuerNotAuthorizedError ||
     error instanceof UnknownAccountError ||
+    // A storage `unauthenticated` anywhere in the chain, including the façade's "session ended"
+    // rejection that storage-client wraps as `network` (review L4).
+    (error as { code?: unknown }).code === "unauthenticated" ||
     (error instanceof Error &&
       (error.name === "SessionExpiredError" || error.message === "Session expired"))
   );
+}
+
+/**
+ * A failed transport without a status: fetch's `TypeError` ("Failed to fetch", "NetworkError
+ * when attempting to fetch resource.", "Load failed", "fetch failed") or fetch-rdf's
+ * `RdfFetchError`. Other code-less errors (a bad route ref, a programming error) are not
+ * connectivity problems (review L4).
+ */
+function isTransportFailure(error: object): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "RdfFetchError") return true;
+  return error instanceof TypeError && /fetch|network|load failed/i.test(error.message);
 }
 
 /**
@@ -118,9 +133,11 @@ function causesSignIn(error: unknown): boolean {
  * `StorageError` (by `code`), `CapabilitiesError`, the pod-auth sign-in errors and any error
  * object carrying a storage `code` or an HTTP `status`. A sign-in error anywhere in the
  * `cause` chain (for example pod-auth's "Session expired" inside a storage `network` error) is
- * `reauth`. An error with neither `code` nor `status` is `offline` while offline; a fetch-rdf
- * transport failure (`RdfFetchError` without a status) is `unreachable` while online. Everything
- * else is `unknown`. `online` defaults to `navigator.onLine`.
+ * `reauth`, as is a storage `unauthenticated` in the chain (the façade's "session ended"
+ * rejection, even when storage-client wrapped it as `network`). An error with neither `code` nor
+ * `status` is a connectivity error only when it is transport-shaped (fetch's network
+ * `TypeError` or fetch-rdf's `RdfFetchError`): `offline` while offline, `unreachable` while
+ * online. Everything else is `unknown`. `online` defaults to `navigator.onLine`.
  */
 export function classifyError(error: unknown, online = currentlyOnline()): ErrorCategory {
   if (causesSignIn(error)) return "reauth";
@@ -137,8 +154,6 @@ export function classifyError(error: unknown, online = currentlyOnline()): Error
   const { code, status } = error as { code?: unknown; status?: unknown };
   if (isStorageCode(code)) return fromCode(code, online);
   if (typeof status === "number") return fromStatus(status, online);
-  if (code !== undefined) return "unknown";
-  if (!online) return "offline";
-  // fetch-rdf reports a transport failure as an RdfFetchError with no status and no code.
-  return error instanceof Error && error.name === "RdfFetchError" ? "unreachable" : "unknown";
+  if (code !== undefined || !isTransportFailure(error)) return "unknown";
+  return online ? "unreachable" : "offline";
 }

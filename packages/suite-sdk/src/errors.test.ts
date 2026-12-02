@@ -98,7 +98,7 @@ describe("classifyError", () => {
     "boom",
     42,
     new Error("plain"),
-    new TypeError("Failed to fetch"),
+    new TypeError("x is not a function"),
   ])("treats %s as unknown", (value) => {
     expect(classifyError(value, true)).toBe("unknown");
   });
@@ -147,7 +147,7 @@ describe("classifyError", () => {
   // Review L7: bare transport failures are offline while offline.
   it("reports a bare fetch failure as offline while offline", () => {
     expect(classifyError(new TypeError("Failed to fetch"), false)).toBe("offline");
-    expect(classifyError(new Error("plain"), false)).toBe("offline");
+    expect(classifyError(new TypeError("Failed to fetch"), true)).toBe("unreachable");
     const network = new RdfFetchError("GET failed", { cause: new TypeError("Failed to fetch") });
     expect(classifyError(network, false)).toBe("offline");
     expect(classifyError(network, true)).toBe("unreachable");

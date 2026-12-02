@@ -77,13 +77,25 @@ remembered account, and connects the active account's storage (`storageUrl` pick
 Expiry is recoverable in place: when the active account expires, `status` is `expired` even if
 another signed-in account was selected by the manager, `session.expired` lists the WebID, and
 nothing is read or written as another account until the user signs in again
-(`signIn({ webId })`), switches explicitly, or signs out. Writes through `useStorage()` queue
+(`signIn({ webId })`), switches explicitly, dismisses the expiry, or signs out. The same holds
+at start-up: an account whose session expires during restore is reported as `expired` even when
+another remembered account restored, because pod-auth does not say which one was active last.
+An inactive account expiring only adds it to `session.expired`: the active account's
+connection, data, subscriptions and outbox are kept. Writes through `useStorage()` queue
 offline by default; pass `requiresOnline: true` to send directly.
+
+Calls the app makes through `useStorage()`, `useResource`, `useContainer` and `useSearch` use the
+account's `fetch`. Work the user did not start (outbox replay, notifications, the type index,
+inbox detection and `useProfile`) uses its `nonInteractiveFetch`, so it never opens a sign-in
+popup; other people's profiles are read without credentials.
 
 For unit tests, `createFakeSuite()` from `@jeswr/suite-sdk/testing` gives a `Provider` with
 in-memory storages (Solid or LWS), fake accounts (`manager.expire(webId)`), an offline switch,
-worker cache provenance, fake notifications and profiles read from the memory storage. Install
-`fake-indexeddb/auto` in the test to exercise queued writes.
+worker cache provenance, fake notifications and profiles read from the memory storage. Each
+account has its own transport, with a distinct `nonInteractiveFetch`; `fake.requests` records
+`{ method, url, account, interactive, headers }`, and an account's request into another
+account's storage is answered 403 (`forbidden`). Install `fake-indexeddb/auto` in the test to
+exercise queued writes.
 
 ## PWA installation
 

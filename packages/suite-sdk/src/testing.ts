@@ -18,7 +18,7 @@ import { createMemoryStorage, type MemoryStorageOptions } from "@jeswr/storage-c
 import { createElement, type ReactNode } from "react";
 import { defaultAdapters, type SuiteAdapters } from "./react/connection.js";
 import { type ProfileData, profileFromDataset } from "./react/profile.js";
-import { SuiteSdkProvider } from "./react/provider.js";
+import { SuiteSdkProvider, type SuiteSdkProviderProps } from "./react/provider.js";
 
 /** Tests can provide a caller-owned fetch to the real notifier without a network service. */
 export { createNotify } from "@jeswr/pod-access/notify";
@@ -65,10 +65,28 @@ export interface FakeNotifyInit {
   actor?: string;
 }
 
+/** One request the fake transport saw. */
+export interface FakeRequest {
+  method: string;
+  url: string;
+  /** The WebID whose session sent it; null for the anonymous (signed-out) fetch. */
+  account: string | null;
+  /** Sent through `fetch` (true) or `nonInteractiveFetch` (false). */
+  interactive: boolean;
+  /** The request headers as sent, lower-cased names. */
+  headers: Record<string, string>;
+}
+
+/** `fake.Provider` props: the `SuiteSdkProvider` props that do not configure auth. */
+export type FakeProviderProps = Pick<
+  SuiteSdkProviderProps,
+  "children" | "storageUrl" | "idp" | "clientIdDocument" | "selfRegistration"
+>;
+
 export interface FakeSuite {
-  /** `<SuiteSdkProvider>` wired to the fakes. Props: `children`, `storageUrl`, `idp`. */
+  /** `<SuiteSdkProvider>` wired to the fake manager and adapters. */
   // biome-ignore lint/style/useNamingConvention: a React component is used as <fake.Provider>.
-  Provider(props: { children?: ReactNode; storageUrl?: string; idp?: string }): ReactNode;
+  Provider(props: FakeProviderProps): ReactNode;
   manager: FakeAccountManager;
   adapters: SuiteAdapters;
   /** The memory storage behind an account's storage root (seed data here). */
@@ -86,8 +104,12 @@ export interface FakeSuite {
   closeSubscriptions(reason?: string): void;
   /** Topics of the open subscriptions. */
   subscriptions(): string[][];
-  /** Requests the fake transport has seen: method and URL. */
-  requests: { method: string; url: string }[];
+  /**
+   * Requests the fake transport has seen. A signed-in account's request into a storage root that
+   * belongs to another fake account is answered 403 (`forbidden`), so a wrong-account access
+   * fails the test instead of silently reading the other account's data.
+   */
+  requests: FakeRequest[];
 }
 
 const DEFAULT_ACCOUNT: FakeAccount = { webId: "https://alice.example/profile/card#me" };
@@ -107,11 +129,9 @@ class FakeAuth implements PodAuth {
   constructor(
     identity: Identity | null,
     readonly fetch: typeof globalThis.fetch,
+    readonly nonInteractiveFetch: typeof globalThis.fetch,
   ) {
     this.identityValue = identity;
-  }
-  get nonInteractiveFetch() {
-    return this.fetch;
   }
   fetchFor = () => this.fetch;
   login = async () => {
@@ -207,11 +227,15 @@ function storageDescription(storage: StorageClient, owner: string): StorageDescr
 /** A memory storage whose every call first goes through `transport`, like an HTTP backend. */
 function throughTransport(memory: StorageClient, transport: typeof fetch): StorageClient {
   const send = async (method: string, url: string, headers?: RequestInit["headers"]) => {
+    // Like storage-client: a URL outside the storage fails `scope` without a request.
+    if (!memory.isWithinStorage(url)) return;
+    let response: Response;
     try {
-      await transport(url, { method, ...(headers === undefined ? {} : { headers }) });
+      response = await transport(url, { method, ...(headers === undefined ? {} : { headers }) });
     } catch (cause) {
       throw new StorageError("network", { url, method, cause, retryable: true });
     }
+    if (response.status === 403) throw new StorageError("forbidden", { url, method, status: 403 });
   };
   // Bytes from another realm (jsdom tests) fail `instanceof Uint8Array`; copy them.
   const local = <T>(body: T): T =>
@@ -293,13 +317,28 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
   const provenance = new Map<string, string>();
   let online = true;
   let grants = 0;
+  const ownerOf = (url: string) =>
+    configured.find((account) =>
+      storagesOf(account).some((root) => memories.get(root)?.isWithinStorage(url) === true),
+    )?.webId;
   const transport =
-    (isExpired: () => boolean): typeof fetch =>
+    (account: string | null, interactive: boolean, isExpired: () => boolean): typeof fetch =>
     async (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      requests.push({ method: init?.method ?? "GET", url });
+      const request = input instanceof Request ? input : null;
+      const url = request === null ? String(input) : request.url;
+      const headers = new Headers(init?.headers ?? request?.headers);
+      requests.push({
+        method: init?.method ?? request?.method ?? "GET",
+        url,
+        account,
+        interactive,
+        headers: Object.fromEntries(headers),
+      });
       if (isExpired()) throw new Error("Session expired");
       if (!online) throw new TypeError("Failed to fetch");
+      const owner = ownerOf(url);
+      if (account !== null && owner !== undefined && owner !== account)
+        return new Response(null, { status: 403 });
       const value = provenance.get(url);
       return new Response(null, {
         status: 204,
@@ -321,7 +360,8 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
   };
   const anonymous = new FakeAuth(
     null,
-    transport(() => false),
+    transport(null, true, () => false),
+    transport(null, false, () => false),
   );
   const require = (webId: string) => {
     const entry = live.get(webId);
@@ -344,7 +384,8 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
       expired: false,
       auth: new FakeAuth(
         identity,
-        transport(() => entry.expired),
+        transport(account.webId, true, () => entry.expired),
+        transport(account.webId, false, () => entry.expired),
       ),
     };
     live.set(account.webId, entry);
@@ -407,10 +448,13 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
       drop(webId);
       emitChange();
     },
-    fetchFor: (webId) => require(webId).auth.fetch,
+    fetchFor: (webId, fetchOptions) =>
+      fetchOptions?.interactive === false
+        ? require(webId).auth.nonInteractiveFetch
+        : require(webId).auth.fetch,
     fetch: (input, init) => (active === null ? anonymous : require(active).auth).fetch(input, init),
     nonInteractiveFetch: (input, init) =>
-      (active === null ? anonymous : require(active).auth).fetch(input, init),
+      (active === null ? anonymous : require(active).auth).nonInteractiveFetch(input, init),
     authFor: (webId) => (webId === null ? anonymous : require(webId).auth),
     on: ((event: "change" | "expired", handler: (value: never) => void) => {
       const set = listeners[event] as Set<(value: never) => void>;
@@ -481,8 +525,8 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
   };
 
   return {
-    Provider: ({ children, storageUrl, idp }) =>
-      createElement(SuiteSdkProvider, { manager, adapters, storageUrl, idp }, children),
+    Provider: ({ children, ...props }) =>
+      createElement(SuiteSdkProvider, { ...props, manager, adapters }, children),
     manager,
     adapters,
     storage: (webIdOrRoot) =>

@@ -49,16 +49,12 @@ export interface Session {
   dismissExpired(webId?: string): void;
 }
 
-/** Shared state across account switches (the provider's outer component). */
-export interface ShellValue {
+/**
+ * The provider's services: created once per provider and never replaced, so nothing that depends
+ * on them (above all the active connection) is rebuilt when shell state changes (review M1).
+ */
+export interface ServicesValue {
   manager: AccountManager;
-  restoring: boolean;
-  expired: readonly string[];
-  activeExpired: string | null;
-  idp: string | undefined;
-  clientId: ClientIdInfo;
-  selfRegistration: boolean;
-  storageUrl: string | undefined;
   adapters: SuiteAdapters;
   cache: DescriptionCache;
   profiles: ProfileCache;
@@ -66,6 +62,20 @@ export interface ShellValue {
   adopt(connection: Connection): void;
   release(connection: Connection): void;
   dismissExpired(webId?: string): void;
+  /** The WebID whose expiry is the active one now, read at call time. */
+  activeExpired(): string | null;
+}
+
+/** Shell state that changes over the provider's life (the provider's outer component). */
+export interface ShellValue {
+  restoring: boolean;
+  expired: readonly string[];
+  activeExpired: string | null;
+  idp: string | undefined;
+  /** Memoised by its fields, not by the identity of the prop object. */
+  clientId: ClientIdInfo;
+  selfRegistration: boolean;
+  storageUrl: string | undefined;
 }
 
 /** Per-account-session state below the accounts boundary. */
@@ -73,6 +83,8 @@ export interface ConnectionValue {
   slot: Slot;
   connection: Connection | null;
   session: Session;
+  /** The session's non-interactive fetch: rejects while expired, anonymous while signed out. */
+  background: typeof fetch;
   /** Set when the active account has no storage to connect to. */
   storageError: Error | undefined;
   search: Search;
@@ -125,8 +137,15 @@ export class ProfileCache {
   };
 }
 
+export const ServicesContext = createContext<ServicesValue | null>(null);
 export const ShellContext = createContext<ShellValue | null>(null);
 export const ConnectionContext = createContext<ConnectionValue | null>(null);
+
+export function useServices(): ServicesValue {
+  const services = useContext(ServicesContext);
+  if (services === null) throw new Error("Suite hooks must be used inside a <SuiteSdkProvider>");
+  return services;
+}
 
 export function useShell(): ShellValue {
   const shell = useContext(ShellContext);
@@ -143,6 +162,7 @@ export function useConnectionValue(): ConnectionValue {
 const IDLE: ConnectionSnapshot = {
   status: "connecting",
   refreshing: false,
+  attempt: 0,
   outbox: null,
   hasInbox: false,
 };

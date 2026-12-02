@@ -320,17 +320,21 @@ describe("Connection", () => {
         close: () => {},
       }) as unknown as Outbox;
     const connection = new Connection(init({ createOutbox: () => outbox(Promise.resolve()) }));
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     await connection.client();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
     expect(replays).toHaveLength(1);
     vi.stubGlobal("navigator", { onLine: false });
     window.dispatchEvent(new Event("online"));
+    await tick();
     expect(replays).toHaveLength(1);
     vi.stubGlobal("navigator", { onLine: true });
     window.dispatchEvent(new Event("online"));
+    await tick();
     expect(replays).toHaveLength(2);
     connection.close();
     window.dispatchEvent(new Event("online"));
+    await tick();
     expect(replays).toHaveLength(2);
     const failed = new Connection(
       init({ createOutbox: () => outbox(Promise.reject(new Error("idb"))) }),

@@ -29,6 +29,7 @@ import {
   type Session,
   useConnectionSnapshot,
   useConnectionValue,
+  useServices,
   useShell,
 } from "./context.js";
 import { type Provenance, READ_TAG_HEADER } from "./provenance.js";
@@ -278,6 +279,8 @@ function useRead<T>(
   ) => Promise<{ data: T; etag: string | null }>,
 ): ReadState & { data?: T } {
   const { connection, session, storageError } = useConnectionValue();
+  // A retried connection (`useCapabilities().refresh()` after a failure) reads again (review L3).
+  const { attempt } = useConnectionSnapshot(connection);
   const loader = useRef(load);
   useLayoutEffect(() => {
     loader.current = load;
@@ -286,6 +289,7 @@ function useRead<T>(
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     void nonce;
+    void attempt;
     if (connection === null || url === undefined) return;
     const abort = new AbortController();
     setHeld((previous) =>
@@ -318,7 +322,7 @@ function useRead<T>(
       },
     );
     return () => abort.abort();
-  }, [connection, url, nonce]);
+  }, [connection, url, nonce, attempt]);
   const refresh = useMemo(() => () => setNonce((value) => value + 1), []);
   if (url === undefined) {
     return { etag: null, loading: false, stale: false, fromCache: false, refresh };
@@ -435,12 +439,15 @@ export function useSubscription(
   options: UseSubscriptionOptions = {},
 ): void {
   const { connection } = useConnectionValue();
+  // A retried connection subscribes again (review L3).
+  const { attempt } = useConnectionSnapshot(connection);
   const latest = useRef({ handler, options });
   useLayoutEffect(() => {
     latest.current = { handler, options };
   });
   const recursive = options.recursive === true;
   useEffect(() => {
+    void attempt;
     if (connection === null || url === undefined) return;
     let generation = 0;
     let active: Subscription | null = null;
@@ -503,7 +510,7 @@ export function useSubscription(
       document.removeEventListener("visibilitychange", visibility);
       stop();
     };
-  }, [connection, url, recursive]);
+  }, [connection, url, recursive, attempt]);
 }
 
 export interface UseProfileResult {
@@ -522,11 +529,20 @@ interface ProfileState {
   error?: unknown;
 }
 
-/** A-19: name and avatar with the profile fallback chains, cached per WebID and session. */
+/** Reads another agent's public profile: no credentials are sent for a foreign WebID. */
+const anonymousFetch: typeof globalThis.fetch = (input, init) =>
+  globalThis.fetch(input, { ...init, credentials: "omit" });
+
+/**
+ * A-19: name and avatar with the profile fallback chains, cached per WebID and session. A profile
+ * read is background work (review L1): the active account's own profile is read with its
+ * non-interactive fetch, every other WebID without credentials.
+ */
 export function useProfile(webId: string | undefined): UseProfileResult {
-  const { session } = useConnectionValue();
-  const { profiles, adapters } = useShell();
-  const fetch = session.fetch;
+  const { session, background } = useConnectionValue();
+  const { profiles, adapters } = useServices();
+  const fetch =
+    webId !== undefined && webId === session.account?.webId ? background : anonymousFetch;
   const version = useSyncExternalStore(
     profiles.subscribe,
     () => (webId === undefined ? 0 : profiles.version(webId)),

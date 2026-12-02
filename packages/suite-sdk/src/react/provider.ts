@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -24,10 +25,13 @@ import {
   ConnectionContext,
   type ConnectionValue,
   ProfileCache,
+  ServicesContext,
+  type ServicesValue,
   type Session,
   type SessionStatus,
   ShellContext,
   type ShellValue,
+  useServices,
   useShell,
 } from "./context.js";
 
@@ -92,10 +96,14 @@ export class ExpiryTracker {
     this.#publish();
   }
 
-  /** After start-up restore: no account active but some expired means the session expired. */
+  /**
+   * After start-up restore, an account that expired while restoring is the active expiry, even
+   * when another account restored (review L2). pod-auth does not say which account was active
+   * last time, so the user chooses: sign in again, switch, or dismiss. Nothing is read or written
+   * as the other account until then.
+   */
   restored(): void {
-    if (this.manager.active() === null && this.#records.size > 0)
-      this.#active = this.#records.keys().next().value as string;
+    if (this.#records.size > 0) this.#active = this.#records.keys().next().value as string;
     this.#publish();
   }
 
@@ -180,19 +188,21 @@ export type SuiteSdkProviderProps = Common &
   );
 
 function useManager(props: SuiteSdkProviderProps): AccountManager {
-  const [owned] = useState(() =>
-    props.manager === undefined
-      ? {
-          manager: createAccountManager({
-            ...props.authOptions,
-            clientId: props.clientId,
-            redirectUri: props.redirectUri,
-            ui: props.ui,
-          }),
-          mounted: 0,
-        }
-      : null,
-  );
+  // A ref, not a state initialiser: StrictMode calls initialisers twice and would leave the
+  // discarded manager undisposed (review L6); the ref survives the double render.
+  const ref = useRef<{ manager: AccountManager; mounted: number } | null>(null);
+  if (props.manager === undefined) {
+    ref.current ??= {
+      manager: createAccountManager({
+        ...props.authOptions,
+        clientId: props.clientId,
+        redirectUri: props.redirectUri,
+        ui: props.ui,
+      }),
+      mounted: 0,
+    };
+  }
+  const owned = ref.current;
   useEffect(() => {
     if (owned === null) return;
     owned.mounted++;
@@ -254,16 +264,10 @@ export function SuiteSdkProvider(props: SuiteSdkProviderProps): ReactNode {
   }, [manager, tracker, gate]);
 
   const dismissExpired = useCallback((webId?: string) => tracker.dismiss(webId), [tracker]);
-  const shell = useMemo<ShellValue>(
+  // Stable for the provider's life: the connection effect depends on these (review M1).
+  const services = useMemo<ServicesValue>(
     () => ({
       manager: observed,
-      restoring,
-      expired: expiry.expired,
-      activeExpired: expiry.activeExpired,
-      idp: props.idp,
-      clientId: { url: props.clientId, ...props.clientIdDocument },
-      selfRegistration: props.selfRegistration === true,
-      storageUrl: props.storageUrl,
       adapters,
       cache,
       profiles,
@@ -275,30 +279,40 @@ export function SuiteSdkProvider(props: SuiteSdkProviderProps): ReactNode {
         if (gate.current === connection) gate.close();
       },
       dismissExpired,
+      activeExpired: () => tracker.snapshot().activeExpired,
     }),
-    [
-      observed,
+    [observed, adapters, cache, profiles, gate, dismissExpired, tracker],
+  );
+  const url = props.clientIdDocument?.url ?? props.clientId;
+  const name = props.clientIdDocument?.name;
+  const logo = props.clientIdDocument?.logo;
+  const shell = useMemo<ShellValue>(
+    () => ({
       restoring,
-      expiry,
-      props.idp,
-      props.clientId,
-      props.clientIdDocument,
-      props.selfRegistration,
-      props.storageUrl,
-      adapters,
-      cache,
-      profiles,
-      gate,
-      dismissExpired,
-    ],
+      expired: expiry.expired,
+      activeExpired: expiry.activeExpired,
+      idp: props.idp,
+      clientId: {
+        ...(url === undefined ? {} : { url }),
+        ...(name === undefined ? {} : { name }),
+        ...(logo === undefined ? {} : { logo }),
+      },
+      selfRegistration: props.selfRegistration === true,
+      storageUrl: props.storageUrl,
+    }),
+    [restoring, expiry, props.idp, url, name, logo, props.selfRegistration, props.storageUrl],
   );
   return createElement(
-    ShellContext.Provider,
-    { value: shell },
+    ServicesContext.Provider,
+    { value: services },
     createElement(
-      AccountsProvider,
-      { manager: observed },
-      createElement(AccountSession, null, props.children),
+      ShellContext.Provider,
+      { value: shell },
+      createElement(
+        AccountsProvider,
+        { manager: observed },
+        createElement(AccountSession, null, props.children),
+      ),
     ),
   );
 }
@@ -319,6 +333,7 @@ function chooseStorage(storages: readonly string[], preferred: string | undefine
 /** One mount per active account core (the accounts boundary remounts it on every switch). */
 function AccountSession({ children }: { children?: ReactNode }): ReactNode {
   const shell = useShell();
+  const services = useServices();
   const pod = usePodAuth();
   const { active } = useAccounts();
   const status: SessionStatus = shell.restoring
@@ -332,10 +347,10 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
   const storage =
     status === "signed-in" ? chooseStorage((active as Identity).storages, shell.storageUrl) : null;
   const [slot] = useState(
-    () => new Slot(storage ?? "about:session", shell.restoring ? shell.gate : null),
+    () => new Slot(storage ?? "about:session", shell.restoring ? services.gate : null),
   );
   useEffect(() => slot.retain(), [slot]);
-  const { adapters, cache, profiles, adopt, release, gate } = shell;
+  const { adapters, cache, profiles, adopt, release, gate } = services;
   const available = status === "restoring" || (storage !== null && storage !== undefined);
   const restoring = status === "restoring";
   useEffect(() => {
@@ -345,7 +360,10 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
   }, [slot, available, restoring, gate]);
   const [connection, setConnection] = useState<Connection | null>(null);
   const fetch = pod.fetch;
+  const background = pod.nonInteractiveFetch;
 
+  // Depends only on the account, its storage and the stable services: shell state changes (an
+  // inactive account expiring, a dismissal, a parent re-render) keep the connection (review M1).
   useEffect(() => {
     if (webId === null || storage === undefined || storage === null) {
       setConnection(null);
@@ -355,9 +373,11 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
       webId,
       storage,
       fetch,
+      background,
       adapters,
       cache,
-      profile: (target) => profiles.get(fetch, target, adapters.readProfile),
+      // Inbox detection is background work (review L1).
+      profile: (target) => profiles.get(background, target, adapters.readProfile),
     });
     slot.attach(opened);
     adopt(opened);
@@ -367,7 +387,7 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
       slot.detach(opened);
       release(opened);
     };
-  }, [webId, storage, fetch, slot, adapters, cache, profiles, adopt, release]);
+  }, [webId, storage, fetch, background, slot, adapters, cache, profiles, adopt, release]);
 
   const expiredWebId = shell.activeExpired;
   const expiredFetch = useMemo<typeof globalThis.fetch>(
@@ -377,7 +397,8 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
     },
     [expiredWebId],
   );
-  const { manager, idp, dismissExpired, expired } = shell;
+  const { manager, dismissExpired, activeExpired } = services;
+  const { idp, expired } = shell;
   const session = useMemo<Session>(
     () => ({
       status,
@@ -396,22 +417,27 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
               : { issuer: idp };
         await manager.add(hint);
       },
+      // Reads the live state, not this render's: a handler kept across a switch acts on the
+      // account that is active when it runs (review I3).
       signOut: async (options = {}) => {
         if (options.all === true) {
           for (const identity of manager.accounts()) await manager.remove(identity.webId as string);
           dismissExpired();
           return;
         }
-        if (status === "expired") {
-          dismissExpired(expiredWebId as string);
+        const expiredNow = activeExpired();
+        if (expiredNow !== null) {
+          dismissExpired(expiredNow);
           return;
         }
-        if (active !== null) await manager.remove(active.webId as string);
+        const current = manager.active();
+        if (current !== null) await manager.remove(current.webId as string);
       },
       dismissExpired,
     }),
-    [status, active, expiredFetch, fetch, expired, idp, manager, dismissExpired, expiredWebId],
+    [status, active, expiredFetch, fetch, expired, idp, manager, dismissExpired, activeExpired],
   );
+  const backgroundFetch = status === "expired" ? expiredFetch : background;
   const search = useMemo<Search>(
     () => async (query, options) => (await slot.get()).search(query, options),
     [slot],
@@ -424,8 +450,8 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
     [status, storage],
   );
   const value = useMemo<ConnectionValue>(
-    () => ({ slot, connection, session, storageError, search }),
-    [slot, connection, session, storageError, search],
+    () => ({ slot, connection, session, background: backgroundFetch, storageError, search }),
+    [slot, connection, session, backgroundFetch, storageError, search],
   );
   return createElement(ConnectionContext.Provider, { value }, children);
 }

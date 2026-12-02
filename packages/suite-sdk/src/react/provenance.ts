@@ -24,12 +24,14 @@ interface Collected {
  * so two overlapping reads of one URL can never see each other's provenance.
  */
 export class ProvenanceTracker {
-  #next = 0;
   readonly #reads = new Map<string, Collected>();
 
-  /** Start a read; pass the returned tag as the `READ_TAG_HEADER` request header. */
+  /**
+   * Start a read; pass the returned tag as the `READ_TAG_HEADER` request header. Tags are
+   * random, so a caller-supplied header cannot name another read (review I1).
+   */
   open(): string {
-    const tag = `r${++this.#next}`;
+    const tag = crypto.randomUUID();
     this.#reads.set(tag, { fromCache: false, stale: false });
     return tag;
   }
@@ -41,21 +43,33 @@ export class ProvenanceTracker {
     return collected;
   }
 
-  /** Wrap a fetch so tagged responses are recorded and the tag header is removed. */
+  /**
+   * Wrap a fetch so tagged responses are recorded and the tag header is removed, from `init`
+   * and from a `Request` input alike (review I1). Tags this tracker did not open are removed and
+   * ignored.
+   */
   wrap(transport: typeof fetch): typeof fetch {
     return async (input, init) => {
-      const headers = new Headers(init?.headers);
+      const request = input instanceof Request ? input : null;
+      const headers = new Headers(init?.headers ?? request?.headers);
       const tag = headers.get(READ_TAG_HEADER);
       if (tag === null) return transport(input, init);
       headers.delete(READ_TAG_HEADER);
-      const response = await transport(input, { ...init, headers });
-      const collected = this.#reads.get(tag);
-      const value = cacheProvenance(response);
-      if (collected !== undefined && value !== null && value !== "miss") {
-        collected.fromCache = true;
-        if (value === "stale") collected.stale = true;
-      }
+      // A Request keeps its own headers object; rebuild it so the tag is not on it either.
+      const response =
+        request === null
+          ? await transport(input, { ...init, headers })
+          : await transport(new Request(request, { ...init, headers }));
+      this.#record(tag, response);
       return response;
     };
+  }
+
+  #record(tag: string, response: Response): void {
+    const collected = this.#reads.get(tag);
+    const value = cacheProvenance(response);
+    if (collected === undefined || value === null || value === "miss") return;
+    collected.fromCache = true;
+    if (value === "stale") collected.stale = true;
   }
 }

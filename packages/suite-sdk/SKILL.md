@@ -47,11 +47,16 @@ search); `./react` keeps re-exporting the same bindings.
   - pod-auth `IssuerNotAuthorizedError`, `UnknownAccountError`, the façade's
     `SessionExpiredError` and any error named `SessionExpiredError` or with the message
     `Session expired` become `reauth`, **checked first and through `error.cause`** (up to 8 levels,
-    cycles stop): storage-client wraps pod-auth's thrown expiry as `StorageError("network")`;
+    cycles stop): storage-client wraps pod-auth's thrown expiry as `StorageError("network")`.
+    A `code: "unauthenticated"` anywhere in the chain is `reauth` too, so the façade's "session
+    ended" rejection (`StorageError("unauthenticated")`) is `reauth` whether it is raised
+    directly or wrapped as `network`;
   - objects with a storage `code`, then an HTTP `status` (0 = network);
-  - an error with neither `code` nor `status` is `offline` while offline; an `RdfFetchError`
-    without a status (a fetch-rdf transport failure) is `unreachable` while online; everything
-    else is `unknown`.
+  - an error with neither `code` nor `status` is a connectivity error only when transport-shaped:
+    a `TypeError` whose message names a fetch/network failure ("Failed to fetch", "NetworkError
+    …", "Load failed", "fetch failed") or an `RdfFetchError`; these are `offline` while offline
+    and `unreachable` while online. Everything else (`RefError`, `SubscriptionClosedError`,
+    programming errors) is `unknown`.
   Never inspect raw errors in UI code.
 - `deriveSuiteCaps(features, { hasInbox?, selfRegistration? })` is the pure boolean view of the
   ADR-002 `Features`. Every feature-backed boolean is `state === "available"` (unknown and
@@ -81,7 +86,13 @@ storages; default `storages[0]`), `clientIdDocument` (`useClientId()`), `selfReg
 `AccountsProvider`, so `useAccounts()` (unchanged, `Identity` snapshots) and `usePodAuth()` work
 below it; everything below the accounts boundary remounts when the active account's core
 changes. The description cache and the profile cache live above that boundary and are shared
-across switches (one discovery per storage, not per switch).
+across switches (one discovery per storage, not per switch). The provider splits its context
+into stable services (manager, adapters, caches, restore gate; created once) and changing shell
+state (restoring, expiries, `clientId` memoised by its `url`/`name`/`logo` fields, idp, …). The
+active connection depends only on the account, its storage and the services, so an inactive
+account expiring, `dismissExpired` or a parent re-render (even with an inline
+`clientIdDocument`) never rebuilds it. A provider-owned manager is created in a ref, so
+StrictMode's double render creates one manager, disposed on real unmount.
 
 **`useSession()`** → `{ status, account?, fetch, expired, signIn, signOut, dismissExpired }`.
 `account` (`{ webId, issuer, storages, protocol }`, no name/avatar: use `useProfile`) is set
@@ -90,21 +101,34 @@ only while `signed-in`. Expiry state is derived from data, never a latch:
   accounts that failed start-up restore. A WebID leaves the set when it signs in again (it was
   absent from the manager since expiring, or its `grantId` changed), on `dismissExpired(webId?)`,
   or on `signOut({ all: true })`;
-- `status === "expired"` iff the account that was **active** expired (or start-up restore left
-  no account but some expired). pod-auth's manager auto-selects another account on expiry; the
+- `status === "expired"` iff the account that was **active** expired, or any account expired
+  during start-up restore (even if another restored: pod-auth does not expose which account was
+  active last, so the user chooses; `dismissExpired` carries on as the restored account). An
+  inactive account expiring only extends `session.expired`. pod-auth's manager auto-selects another account on expiry; the
   façade does NOT follow it: no connection is made, `fetch` rejects `SessionExpiredError`, and
   storage calls reject `unauthenticated` until an explicit action: `signIn({ webId })`
   (re-auth in place), `useAccounts().switchTo/add/remove`, or `signOut()` (which, while expired,
   only dismisses that expiry). Explicit actions acknowledge the active expiry; the set is kept.
 - `signIn({ issuer?, webId? })` = manager `add(hint)` (defaults to `{ issuer: idp }`);
-  `signOut()` removes the active account, `signOut({ all: true })` every account.
+  `signOut()` removes the account active when it runs (live state, not the render's),
+  `signOut({ all: true })` every account.
+
+**Interactive vs background fetch (pod-auth `nonInteractiveFetch`).** Discovery and calls the app
+makes (`useStorage`, `useResource`, `useContainer`, `useSearch`) use the account's `fetch`.
+Outbox replay, notifications (subscribe and poll), the type index, inbox detection and
+`useProfile` use a second client over `nonInteractiveFetch` (built per discovered client from the
+shared description cache; a failed build is retried by the next caller), so they never open a
+sign-in or authorization popup without a user gesture. `useProfile` reads the active account's
+own profile with its `nonInteractiveFetch` and any other WebID with `credentials: "omit"`.
 
 **`useCapabilities()`** → `{ caps?, features?, loading, error?, refresh }`. `caps` is undefined
 until features are known (gate on `=== true`). `hasInbox` comes from the active profile's
 `ldp:inbox` (Solid only; unreadable profile = false). `refresh()` re-resolves in place
 (`cache.delete` + discovery) on the same connection: data, outbox and subscriptions are kept and
 the previous `caps` stay until the new ones arrive; a failed refresh keeps them and sets
-`error`; on a connection that failed it retries. An account with no storage reports an error.
+`error`; on a connection that failed it retries, and every `useResource`/`useContainer`/
+`useSubscription` of that connection reads or subscribes again (snapshot `attempt`). An account
+with no storage reports an error.
 `caps.move` is false on Solid (emulated move): do not gate the move action on it.
 
 **`useStorage()`** returns one stable façade per account session (identity does not change on
@@ -129,8 +153,9 @@ connection is ready and on `online`; stops on close. `useOutbox()` without an ar
 `refresh()` keeps data while loading; a failed refresh keeps data and sets `error`. State is
 tagged with its target, so another account's data is never rendered. `fromCache`/`stale` come
 from the worker's `X-Solid-Offline-Cache` header **of this read's own responses**: each read
-sends a private tag header (`x-suite-sdk-read`) that the connection's fetch wrapper strips
-before the request leaves the page and uses to record provenance per read. Overlapping reads of
+sends a private tag header (`x-suite-sdk-read`, a random UUID per read) that the connection's
+fetch wrapper strips before the request leaves the page (from `init` and from a `Request` input)
+and uses to record provenance per read; tags it did not open are stripped and ignored. Overlapping reads of
 one URL (another hook, `useStorage().read`, a model's `readRdf`) cannot change it. `parse` may be
 async and may change between renders.
 
@@ -142,11 +167,12 @@ refusals and a `SubscriptionClosedError(reason)` when the server closes an estab
 subscription (never for the hook's own close).
 
 **`useProfile(webId)`** → `{ displayName?, avatarUrl?, loading, error?, refresh }`, cached per
-(session fetch, WebID); failures are not cached; `refresh()` reloads every reader of that WebID.
+(fetch, WebID); failures are not cached; `refresh()` reloads every reader of that WebID.
 Chains: name `vcard:fn` → `foaf:name` → `schema:name`; avatar `vcard:hasPhoto` → `foaf:img` →
 `schema:image` (http(s) named nodes without userinfo); names lose bidi/zero-width characters
-and are capped at 80 code points. The default reader uses fetch-rdf over the session fetch (no
-redirects, 256 KiB, 10 s).
+and are capped at 80 code points. The default reader uses fetch-rdf (no redirects, 256 KiB,
+10 s). The profile model is a local `ProfileAgent` over `@rdfjs/wrapper`'s `TermWrapper`, not
+`@solid/object`'s `ProfileAgent`: a recorded deviation from SDK-APP-01's wording.
 
 **`useSearch(query)`** without a second argument searches the active storage: server ACQ when
 `serverSearch` is available, else `adapters.createLocalSearch` (default: none, empty results).
@@ -155,7 +181,12 @@ rules as `useStorage`). **`useClientId()`** → `{ url?, name?, logo? }`.
 
 **Testing (`./testing`).** `createFakeSuite({ protocol?, accounts?, signedIn?, expiredOnRestore?,
 memory?, adapters? })` → `{ Provider, manager, adapters, storage(webIdOrRoot?), setOnline,
-setCacheProvenance, notify, closeSubscriptions, subscriptions, requests }`. Every storage call
+setCacheProvenance, notify, closeSubscriptions, subscriptions, requests }`. `Provider` takes
+`storageUrl`, `idp`, `clientIdDocument` and `selfRegistration`. Each account has its own
+transport and a distinct `nonInteractiveFetch`; `requests` records `{ method, url, account
+(null = anonymous), interactive, headers }`; a signed-in account's request into another fake
+account's storage gets 403 (the fake client throws `forbidden`), so tests can assert that no
+request for one account carries another's session. Every storage call
 of the fake client first goes through the account's fake transport, so offline
 (`setOnline(false)` → `network`), cache provenance and expiry (`manager.expire(webId)` emits
 `expired`, then removes and auto-selects like pod-auth) behave as in production. Profiles are
@@ -164,7 +195,9 @@ IndexedDB: install `fake-indexeddb/auto`. In jsdom, stub `Blob` with Node's and 
 with `TextEncoder`'s constructor so bytes and streams share one realm.
 
 Keep `src/react/*` at 100% coverage; every review finding (M1–M4, L1–L10) has a named test in
-`src/react/{facade,hooks,units}.test.ts`, `errors.test.ts` or `refs.test.ts`.
+`src/react/{facade,hooks,units}.test.ts`, `errors.test.ts` or `refs.test.ts`; the second
+review's findings (M1, L1–L6, I1, I3, probes 1–5) are in `src/react/regressions.test.ts` and
+`src/react/manager.test.ts` (StrictMode manager).
 
 ## PWA installation (`./pwa`)
 

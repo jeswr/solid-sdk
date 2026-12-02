@@ -93,6 +93,8 @@ export interface ConnectionSnapshot {
   error?: unknown;
   /** A `refresh()` is resolving; `features` still holds the previous snapshot. */
   refreshing: boolean;
+  /** How many times a failed connection was retried; resource hooks read again on change. */
+  attempt: number;
   outbox: Outbox | null;
   hasInbox: boolean;
 }
@@ -100,13 +102,19 @@ export interface ConnectionSnapshot {
 export interface ConnectionInit {
   webId: string;
   storage: string;
+  /** The account's interactive fetch, for discovery and calls the app makes (`useStorage`). */
   fetch: typeof fetch;
+  /**
+   * The account's `nonInteractiveFetch`, for work the user did not start: outbox replay,
+   * notifications and the type index (review L1). Default: `fetch`.
+   */
+  background?: typeof fetch;
   adapters: SuiteAdapters;
   cache: DescriptionCache;
   profile(webId: string): Promise<ProfileData>;
 }
 
-function closedError(url: string): StorageError {
+export function closedError(url: string): StorageError {
   return new StorageError("unauthenticated", {
     url,
     method: "GET",
@@ -118,12 +126,15 @@ function closedError(url: string): StorageError {
 export class Connection {
   readonly provenance = new ProvenanceTracker();
   readonly fetch: typeof fetch;
+  /** The wrapped non-interactive fetch (never starts a sign-in). */
+  readonly background: typeof fetch;
   readonly #init: ConnectionInit;
   readonly #lifetime = new AbortController();
   readonly #listeners = new Set<() => void>();
   #snapshot: ConnectionSnapshot = {
     status: "connecting",
     refreshing: false,
+    attempt: 0,
     outbox: null,
     hasInbox: false,
   };
@@ -131,19 +142,27 @@ export class Connection {
   #queueing: StorageClient | null = null;
   #services = new WeakMap<
     PodClient,
-    { notifications?: NotificationsClient; search?: SearchClient; typeIndex?: TypeIndex }
+    {
+      background?: Promise<PodClient>;
+      notifications?: NotificationsClient;
+      search?: SearchClient;
+      typeIndex?: TypeIndex;
+    }
   >();
   #refreshing: Promise<void> | null = null;
 
   constructor(init: ConnectionInit) {
     this.#init = init;
     const signal = this.#lifetime.signal;
-    const transport = init.fetch;
-    this.fetch = this.provenance.wrap((input, requestInit) => {
-      // Defence in depth: a paged read still running at sign-out never sends another request.
-      if (signal.aborted) return Promise.reject(closedError(init.storage));
-      return transport(input, requestInit);
-    });
+    const guarded =
+      (transport: typeof fetch): typeof fetch =>
+      (input, requestInit) => {
+        // Defence in depth: a paged read still running at sign-out never sends another request.
+        if (signal.aborted) return Promise.reject(closedError(init.storage));
+        return transport(input, requestInit);
+      };
+    this.fetch = this.provenance.wrap(guarded(init.fetch));
+    this.background = this.provenance.wrap(guarded(init.background ?? init.fetch));
     this.#ready = this.#connect();
     this.#ready.catch(() => undefined);
   }
@@ -169,15 +188,32 @@ export class Connection {
     if (this.closed) throw closedError(this.#init.storage);
   }
 
-  async #discover(): Promise<PodClient> {
+  async #discover(fetch = this.fetch): Promise<PodClient> {
     const client = await this.#init.adapters.createClient({
       storage: this.#init.storage,
-      fetch: this.fetch,
+      fetch,
       capabilities: this.#init.cache,
       signal: this.#lifetime.signal,
     });
     this.#assertOpen();
     return client;
+  }
+
+  /**
+   * The same storage over the non-interactive fetch, for background work (review L1). Built
+   * once per discovered client; its discovery is answered from the shared description cache.
+   */
+  async #background(client: PodClient): Promise<PodClient> {
+    const services = this.#service(client);
+    if (services.background === undefined) {
+      const pending = this.#discover(this.background);
+      services.background = pending;
+      // A failed build is not remembered: the next background caller tries again.
+      pending.catch(() => {
+        services.background = undefined;
+      });
+    }
+    return services.background;
   }
 
   async #connect(): Promise<PodClient> {
@@ -213,11 +249,11 @@ export class Connection {
       if (signal.aborted) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const client = this.#snapshot.client as PodClient;
+      // Replay is never something the user just asked for: it must not start a sign-in.
       // Failures stay on the queued items (status 'failed'); the outbox reports them.
-      void outbox
-        .replay(client.storage, { signal })
-        .catch(() => undefined)
-        .then(() => undefined);
+      void this.#background(client)
+        .then((background) => outbox.replay(background.storage, { signal }))
+        .catch(() => undefined);
     };
     void outbox.ready.then(replay, () => undefined);
     // Connections exist only in the browser (they are created in effects). Removed on close;
@@ -251,12 +287,15 @@ export class Connection {
     return services;
   }
 
+  /** Notifications over the non-interactive fetch (subscribing and polling are background). */
   async notifications(): Promise<NotificationsClient> {
     const client = await this.client();
+    const background = await this.#background(client);
+    this.#assertOpen();
     const services = this.#service(client);
     services.notifications ??= this.#init.adapters.createNotifications({
-      fetch: this.fetch,
-      storage: client.storage,
+      fetch: this.background,
+      storage: background.storage,
     });
     return services.notifications;
   }
@@ -276,14 +315,17 @@ export class Connection {
     return services.search.search(query, options);
   };
 
+  /** The type index over the non-interactive fetch. */
   async typeIndex(): Promise<TypeIndex> {
     const client = await this.client();
+    const background = await this.#background(client);
+    this.#assertOpen();
     const services = this.#service(client);
     services.typeIndex ??= createTypeIndex({
-      storage: client.storage,
+      storage: background.storage,
       features: client.features,
       profile: this.#init.webId,
-      fetch: this.fetch,
+      fetch: this.background,
     });
     return services.typeIndex;
   }
@@ -298,7 +340,7 @@ export class Connection {
     const current = this.#snapshot.client;
     if (current === undefined) {
       if (this.#snapshot.status === "error") {
-        this.#set({ status: "connecting", error: undefined });
+        this.#set({ status: "connecting", error: undefined, attempt: this.#snapshot.attempt + 1 });
         // The rejection is handled by the chain returned below.
         this.#ready = this.#connect();
       }
