@@ -110,6 +110,8 @@ For existing chat data requested with `If-None-Match: *`, report WRITE_CONFLICT 
 Never expose that capability to generic pod_write/solid_write or guess ACL URLs.
 
 Use fetch-rdf and typed wrappers for RDF reads, rdf-serialize for serialization.
+On a PodPort-only server, register chat tools only when the port has `head` and a WebID;
+discover chat ACLs through `PodPort.head` with the same scope/shape checks as the fetch path.
 Chat saves explicitly use channel `mcp` and scope source IDs with
 `chatConversationId(id, account)` before saving. Validate optional account inputs
 with `normalizeChatAccount`; use ChatWriter for label redaction and immutable
