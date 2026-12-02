@@ -42,7 +42,10 @@ import {
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
+import { DefaultReminderSetting } from "./default-reminder";
 import { CalendarEditingProvider } from "./event-editor";
+import { EventZoneLine } from "./event-time-zone";
+import { ShowTasksSetting } from "./task-due-lane";
 
 export function useCalendarNavigation() {
   const pathname = usePathname();
@@ -175,6 +178,7 @@ function Sidebar() {
             <CalendarMenu calendar={calendar} />
           </div>
         ))}
+      <ShowTasksSetting />
       <h3>Shared with me</h3>
       <Link href="/shared?app=calendar">View shared calendars</Link>
       <label className="cal-week-preference">
@@ -195,6 +199,7 @@ function Sidebar() {
           )}
         </select>
       </label>
+      <DefaultReminderSetting />
       <footer>
         <DesktopRemindersButton />
       </footer>
@@ -224,6 +229,7 @@ function Details() {
         {selected.calendar.title}
       </p>
       <p>{eventDateRange(event)}</p>
+      <EventZoneLine event={event} />
       {event.recurrence && <p>{recurrenceSummary(event.recurrence)}</p>}
       {event.location && (
         <>

@@ -1464,7 +1464,10 @@ it("keeps a zoned series when editing its title from a London occurrence", async
   await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(url) }) }));
   await settle();
   const editor = document.querySelector(".cal-editor-page") as HTMLElement;
-  expect(editor.textContent).toContain("Time zone: America/New_York");
+  expect((editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement).value).toBe(
+    "America/New_York",
+  );
+  expect(editor.textContent).toContain("Sun 1 Nov, 09:00–10:00 New York time (5 hours behind)");
   await changeField(
     editor.querySelector('[aria-label="Title"]') as HTMLInputElement,
     "Renamed New York weekly",

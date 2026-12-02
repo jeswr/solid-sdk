@@ -44,6 +44,7 @@ import {
   validateEvent,
 } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
+import { useDefaultReminder, withDefaultReminder } from "../state/default-reminder";
 import {
   applySeriesPlan,
   decodeEventRef,
@@ -55,9 +56,11 @@ import {
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
+import { localZone } from "../state/time-zone";
 import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
+import { EventTimeZoneField } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
 interface Quick {
@@ -196,7 +199,8 @@ function QuickCreate({
   const [calendar, setCalendar] = useState(quick.data.inCalendar ?? "");
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
-  const { calendars } = useCalendarState();
+  const { calendars, session } = useCalendarState();
+  const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
   const router = useRouter();
@@ -247,7 +251,7 @@ function QuickCreate({
               editing?.remember(target.url);
               void mutations
                 .create(new URL(`${crypto.randomUUID()}.ttl`, target.container).href, {
-                  ...data,
+                  ...withDefaultReminder(data, defaultReminder),
                   uid: crypto.randomUUID(),
                 })
                 .catch(() => {});
@@ -342,6 +346,7 @@ function modelRule(value: UiRule | null, data: CalendarEvent) {
 }
 export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const { session, calendars, writes, prefs } = useCalendarState();
+  const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const { view: backgroundView } = useCalendarNavigation();
   const params = useSearchParams();
@@ -375,7 +380,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         if (data.end !== undefined) asDate(data.end);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey(data.start)))
           throw new Error("Invalid event dates");
-        setLoaded({ url: "", etag: null, data });
+        setLoaded({ url: "", etag: null, data: withDefaultReminder(data, defaultReminder) });
         editing?.consumeDraft();
       } else {
         const url = decodeEventRef(eventRef, session.storageUrl, calendars.calendars);
@@ -501,7 +506,7 @@ function EventEditor({
       name: data.name.trim(),
       start: begin,
       end: finish,
-      recurrence: editorRecurrence(data.recurrence, begin, zone),
+      recurrence: editorRecurrence(data.recurrence, begin, data.timeZone ?? localZone()),
     };
     validateEvent(result);
     if (!calendar) throw new Error("Choose a calendar.");
@@ -600,7 +605,16 @@ function EventEditor({
           value={data.inCalendar ?? ""}
           onChange={(inCalendar) => setData({ ...data, inCalendar })}
         />
-        {data.timeZone && <p>Time zone: {data.timeZone}</p>}
+        {!allDay && (
+          <EventTimeZoneField
+            event={{
+              ...data,
+              start: modelDate(start, allDay) ?? data.start,
+              end: modelDate(end, allDay),
+            }}
+            onChange={(timeZone) => setData({ ...data, timeZone })}
+          />
+        )}
         <RecurrenceEditor
           locale="en-GB"
           value={rule}
