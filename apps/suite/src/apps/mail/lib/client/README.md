@@ -68,7 +68,8 @@ callbacks are fenced by wizard lifetime and import generation.
 - The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
   `owner.ts`) and keeps them in `mail/<account>/account.ttl` (`schema:email`); Reply all
   leaves them out. `client.ownerAddresses(account)` reads them.
-- `recentCorrespondents` (`correspondents.ts`) lists people from the newest 500 messages for
+- `recentCorrespondents` (`correspondents.ts`) lists people from at most 500 message documents
+  of Sent and Inbox (`client.folderSample`; only those documents are read) for
   `rankRecipients`; Compose reads it only once an address is typed.
 - `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
   them on the draft; discarding a draft deletes its files. Nothing is sent from here.

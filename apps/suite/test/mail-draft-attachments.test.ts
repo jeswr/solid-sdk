@@ -119,3 +119,53 @@ describe("draft attachments", () => {
     save.mockRestore();
   });
 });
+
+describe("draft attachment clean-up", () => {
+  it("keeps the new version when deleting a removed file fails, retrying once", async () => {
+    const { client, pod, saved } = await setup();
+    const next = await client.attachToDraft(saved, file("a.txt"));
+    const url = (await client.draft(saved.iri)).attachments[0]?.url as string;
+    const original = pod.fetch;
+    let failures = 2;
+    const spy = vi.spyOn(client, "binaryFetch").mockImplementation((input, init) => {
+      if (init?.method === "DELETE" && failures-- > 0) return Promise.reject(new Error("offline"));
+      return original(input, init);
+    });
+    const removed = await client.detachFromDraft(next, url);
+    expect(removed.leftover).toBe(true);
+    expect(removed.etag).toBe((await client.draft(saved.iri)).etag);
+    expect((await pod.fetch(url)).status).toBe(200);
+    // The leftover name is skipped by the next attach; the version is usable.
+    const again = await client.attachToDraft(removed, file("b.txt"));
+    const files = (await client.draft(saved.iri)).attachments;
+    expect(files.map((f) => f.url.at(-1))).toEqual(["1"]);
+    failures = 1;
+    const second = await client.detachFromDraft(again, files[0]?.url as string);
+    expect(second.leftover).toBe(false);
+    expect((await pod.fetch(files[0]?.url as string)).status).toBe(404);
+    spy.mockRestore();
+  });
+  it("never deletes a listed URL outside the draft's own files", async () => {
+    const { client, pod, saved } = await setup();
+    const foreign = `${root}notes/keep.txt`;
+    await pod.fetch(foreign, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "k",
+    });
+    const add = async (etag: string | null) => {
+      const loaded = await client.store.load(saved.iri.split("#")[0] as string);
+      expect(loaded.etag).toBe(etag);
+      loaded.mailbox.findMessage(saved.iri)?.attachments.add(foreign);
+      await client.store.save(loaded);
+      return { iri: saved.iri, etag: loaded.etag };
+    };
+    const listed = await add(saved.etag);
+    const detached = await client.detachFromDraft(listed, foreign);
+    expect(detached.leftover).toBe(false);
+    expect((await pod.fetch(foreign)).status).toBe(200);
+    await client.discardDraft(await add(detached.etag));
+    expect((await pod.fetch(foreign)).status).toBe(200);
+    expect((await pod.fetch(saved.iri.split("#")[0] as string)).status).toBe(404);
+  });
+});

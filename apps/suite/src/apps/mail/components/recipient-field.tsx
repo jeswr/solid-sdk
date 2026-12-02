@@ -44,6 +44,8 @@ export function RecipientField({ id, value, onValueChange, people, ...rest }: Pr
   const suggestions = useMemo(() => suggestionsFor(value, people), [value, people]);
   const shown = open && suggestions.length > 0;
   const accept = (email: string) => {
+    // A read-only (busy) field never changes, by keyboard or by click.
+    if (rest.readOnly) return;
     const { start } = currentToken(value);
     const before = value.slice(0, start).trimEnd();
     onValueChange(`${before ? `${before} ` : ""}${email}, `);
@@ -68,7 +70,7 @@ export function RecipientField({ id, value, onValueChange, people, ...rest }: Pr
         }}
         onBlur={() => setOpen(false)}
         onKeyDown={(event) => {
-          if (!shown) return;
+          if (!shown || rest.readOnly) return;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             const step = event.key === "ArrowDown" ? 1 : -1;

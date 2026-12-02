@@ -92,9 +92,7 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
   }
 }
 function row(iri: string, messages: Message[], owner: string): ThreadRow {
-  const newest = [...messages].sort(
-    (a, b) => (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0),
-  );
+  const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
   return {
     iri,
@@ -115,6 +113,9 @@ function row(iri: string, messages: Message[], owner: string): ThreadRow {
     starred: messages.some((m) => [...m.folderIris].some((f) => folderKey(f) === "starred")),
     hasAttachment: messages.some((m) => m.attachments.size > 0),
   };
+}
+function newestFirst(a: Message, b: Message): number {
+  return (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0);
 }
 export class MailClient {
   readonly store: MailStore;
@@ -366,7 +367,10 @@ export class MailClient {
     );
     return saved;
   }
-  async detachFromDraft(draft: SavedDraft, url: string): Promise<SavedDraft> {
+  async detachFromDraft(
+    draft: SavedDraft,
+    url: string,
+  ): Promise<SavedDraft & { leftover: boolean }> {
     return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
   async createLabel(account: string, title: string): Promise<string> {
@@ -389,6 +393,33 @@ export class MailClient {
     await this.store.save(loaded);
     return iri;
   }
+  /**
+   * At most `cap` messages from the given folders, in folder order, newest first. Only those
+   * documents are read; members that no longer exist are skipped. Folder membership has no
+   * date order, so this is a bounded sample rather than the newest mail.
+   */
+  async folderSample(account: string, keys: readonly string[], cap: number): Promise<Message[]> {
+    const root = this.root(account);
+    const documents = new Set<string>();
+    for (const key of keys) {
+      const iri = folderIriFromKey(root, key);
+      const folder = await this.store.load(documentOf(iri), true);
+      for (const member of folder.mailbox.findFolder(iri)?.messageIris ?? []) {
+        if (documents.size >= cap) break;
+        documents.add(documentOf(member));
+      }
+    }
+    const messages: Message[] = [];
+    const urls = [...documents];
+    // A few reads at a time, as the browser would allow per host.
+    for (let start = 0; start < urls.length; start += 6) {
+      const loaded = await Promise.all(
+        urls.slice(start, start + 6).map((url) => this.store.load(url, true)),
+      );
+      for (const document of loaded) messages.push(...document.mailbox.messages);
+    }
+    return messages.sort(newestFirst);
+  }
   /** The account's newest messages across its folders, at most `cap`, newest first. */
   async newestMessages(account: string, cap: number): Promise<Message[]> {
     const folders = await this.folders(account);
@@ -402,9 +433,7 @@ export class MailClient {
         ),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    return [...(await this.store.snapshot(iris)).messages]
-      .sort((a, b) => (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0))
-      .slice(0, cap);
+    return [...(await this.store.snapshot(iris)).messages].sort(newestFirst).slice(0, cap);
   }
   async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
     const ast = parseQuery(query);

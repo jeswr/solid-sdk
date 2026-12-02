@@ -533,3 +533,25 @@ it.each([
   expect(message.labels).toBe(originalLabels);
   expect(message.demoSent).toBe(originalDemoSent);
 });
+// AUTHORED-BY Claude Opus 5.5
+it("leaves a reply draft out of Archive, Mark unread and Star on the thread", async () => {
+  const sent = conversation.messages[0]!;
+  const draft = {
+    ...sent,
+    iri: `${client.root("imported")}messages/draft-1.ttl#it`,
+    read: true,
+    starred: true,
+    draft: true,
+  };
+  conversation.messages.push(draft);
+  const view = await mount(h(ThreadView, { iri: conversation.iri }));
+  await click(view.host.querySelector('[aria-label="Archive thread"]')!);
+  expect(mocks.actions.archive).toHaveBeenCalledWith([sent.iri], conversation.iri);
+  await click(view.host.querySelector('[aria-label="Mark unread"]')!);
+  expect(mocks.actions.markRead).toHaveBeenLastCalledWith([sent.iri], false, conversation.iri);
+  // The draft's own star does not make the thread starred.
+  await click(view.host.querySelector('[aria-label="Star thread"]')!);
+  expect(mocks.actions.star).toHaveBeenCalledWith([sent.iri], true, conversation.iri);
+  expect(view.host.textContent).toContain("Edit draft");
+  await view.unmount();
+});

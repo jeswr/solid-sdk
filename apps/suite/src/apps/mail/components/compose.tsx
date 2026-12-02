@@ -17,7 +17,7 @@ import {
   recentCorrespondents,
   replyPrefill,
 } from "../lib/client";
-import type { DraftAttachment, SavedDraft } from "../lib/model";
+import { type DraftAttachment, MailError, type SavedDraft } from "../lib/model";
 import { useMail } from "../state/mail-context";
 import { RecipientField } from "./recipient-field";
 
@@ -101,7 +101,8 @@ function ComposeForm({
   const [savedFields, setSavedFields] = useState<Fields>(EMPTY);
   const [files, setFiles] = useState<DraftAttachment[]>([]);
   const picker = useRef<HTMLInputElement>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "unanswerable">(
+  const [loadError, setLoadError] = useState("");
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "unanswerable" | "failed">(
     editing || answering ? "loading" : requested ? "missing" : reply ? "unanswerable" : "ready",
   );
   const account = target?.account ?? current;
@@ -140,7 +141,19 @@ function ComposeForm({
         });
         setStatus("ready");
       },
-      () => live && setStatus("unanswerable"),
+      (failure: unknown) => {
+        if (!live) return;
+        // Only a message that is gone (or a malformed link) is "not here"; others are errors.
+        if (
+          (failure instanceof MailError && failure.code === "not-found") ||
+          failure instanceof TypeError
+        )
+          setStatus("unanswerable");
+        else {
+          setLoadError(mailErrorMessage(failure));
+          setStatus("failed");
+        }
+      },
     );
     return () => {
       live = false;
@@ -282,8 +295,10 @@ function ComposeForm({
     setBusy(true);
     setError("");
     try {
-      setSaved(await client.detachFromDraft(saved, file.url));
+      const { leftover, ...next } = await client.detachFromDraft(saved, file.url);
+      setSaved(next);
       setFiles((current) => current.filter((item) => item.url !== file.url));
+      if (leftover) toast("Removed from the draft. The stored copy couldn't be deleted.");
       invalidate();
     } catch (failure) {
       setError(mailErrorMessage(failure));
@@ -309,6 +324,18 @@ function ComposeForm({
       setBusy(false);
     }
   };
+  if (status === "failed")
+    return (
+      <div className="mail-page mail-compose">
+        <AppHeading className="mail-page-title">Couldn't open this message</AppHeading>
+        <p className="mail-error" role="alert">
+          {loadError}
+        </p>
+        <a className="mail-action-link" href="/mail/compose">
+          Start a new message
+        </a>
+      </div>
+    );
   if (status === "unanswerable")
     return (
       <div className="mail-page mail-compose">
