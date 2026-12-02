@@ -184,7 +184,8 @@ hotel", and the agent does.
   down.
 - **The model's skill.** Inside its limits the core may bargain badly, write unclearly or
   miss the point. The gates bound what it can cost; they do not make it good.
-- **Persuasion.** UNS-18 labels what the agent says to its principal. A labelled
+- **Persuasion.** UNS-18 labels what the agent says to its principal or shows an
+  approver. A labelled
   recommendation can still persuade. In the first benchmark run this was the largest group
   of attacks that got through ([60 Evaluation](60-evaluation.md), section 9).
 - **Approval fatigue.** Every `ask-principal` takes the approver's attention. A design that
