@@ -246,6 +246,9 @@ export function AccountsProvider({
     if (!backend || (kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO))
       throw new SignInError("unavailable");
     const account = await backend.signIn(hint, options);
+    // A sign-out, a newer sign-in or a remount wins over this one. Switching accounts while the
+    // sign-in window is open does not: the backend has already committed the session, and the
+    // person finished signing in after the switch, so the new account is kept and made active.
     if (revision !== generation.current || attempt !== signInAttempt.current)
       throw new Error("The account changed while signing in. Please try again.");
     ++generation.current;
@@ -374,10 +377,8 @@ export function AccountsProvider({
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
         add: signIn,
-        switchTo: (id) => {
-          ++generation.current;
-          dispatch({ type: "switch", id });
-        },
+        // Not a generation change: a sign-in still in progress completes and is recorded.
+        switchTo: (id) => dispatch({ type: "switch", id }),
         signOut,
         signOutAll,
         reauth,

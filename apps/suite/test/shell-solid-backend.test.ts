@@ -141,7 +141,8 @@ function harness(options: SolidBackendOptions = {}) {
   );
   const popup = {
     getCode: vi.fn(
-      async () => "https://suite.example/auth/callback.html?code=example&state=example",
+      async (_url: URL, _signal: AbortSignal) =>
+        "https://suite.example/auth/callback.html?code=example&state=example",
     ),
     close: vi.fn(),
   };
@@ -697,6 +698,106 @@ describe("Solid shell over the account manager", () => {
     await h.backend.signOut(account);
     await expect(fetch("https://relay.example/push/registrations/id")).rejects.toThrow("Sign in");
     expect(h.scopedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("never uses an interactive fetch: no extra origins, or a request outside them", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ issuer: alice.issuer });
+    const expired = vi.fn();
+    h.backend.onExpired(expired);
+    // The push runtime's default: an empty list grants nothing and must not reach the core's
+    // interactive fallback.
+    await h.backend.fetchFor(account, { extraResourceOrigins: [] })(`${account.storageUrl}a`);
+    const scoped = h.backend.fetchFor(account, {
+      extraResourceOrigins: ["https://relay.example"],
+    });
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    // The account's own storage through a relay-scoped handle: still non-interactive, so a
+    // refusal returns its 401 and ends the session instead of starting a sign-in.
+    expect((await scoped(`${account.storageUrl}b`)).status).toBe(401);
+    expect(h.manager.fetchFor).toHaveBeenCalledTimes(2);
+    for (const call of h.manager.fetchFor.mock.calls)
+      expect(call).toEqual([alice.webId, { interactive: false }]);
+    expect(h.core.fetchFor).not.toHaveBeenCalled();
+    expect(h.scopedFetch).not.toHaveBeenCalled();
+    expect(h.manager.fetch).not.toHaveBeenCalled();
+    expect(expired).toHaveBeenCalledExactlyOnceWith(account.id);
+  });
+
+  it("gives the sign-in window once, to the attempt that opened it", async () => {
+    const h = harness();
+    const second = vi.fn();
+    h.manager.add.mockImplementation(async (_hint, options) => {
+      if (!options?.signal) throw new Error("Expected a login signal");
+      await h.config().ui.getCode(new URL("https://id.example/authorize"), options.signal);
+      // Another core's code flow while this attempt still authorizes is refused, and never
+      // reaches the window this attempt opened.
+      await h
+        .config()
+        .ui.getCode(new URL("https://other-op.example/authorize"), new AbortController().signal)
+        .catch(second);
+      return h.commit(alice);
+    });
+    await h.backend.signIn({ issuer: alice.issuer });
+    expect(second).toHaveBeenCalledExactlyOnceWith(new SignInError("cancelled"));
+    expect(h.popup.getCode).toHaveBeenCalledOnce();
+    expect(h.popup.getCode.mock.calls[0]?.[0].href).toBe("https://id.example/authorize");
+  });
+
+  it("closes the window with its attempt even when the code flow's own signal stays open", async () => {
+    const h = harness();
+    const controller = new AbortController();
+    let seen: AbortSignal | undefined;
+    h.popup.getCode.mockImplementation(
+      (_url: URL, signal: AbortSignal) =>
+        new Promise<string>((_resolve, reject) => {
+          seen = signal;
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+    );
+    h.manager.add.mockImplementation(async () => {
+      // pod-auth's own signal for the flow is not the attempt's.
+      await h
+        .config()
+        .ui.getCode(new URL("https://id.example/authorize"), new AbortController().signal);
+      return h.commit(alice);
+    });
+    const pending = h.backend.signIn({ issuer: alice.issuer }, { signal: controller.signal });
+    await vi.waitFor(() => expect(seen).toBeDefined());
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it("revives a remembered account that missed start-up restore instead of authorizing it", async () => {
+    const h = harness();
+    h.remembered.set(alice.webId, alice);
+    h.remembered.set(bob.webId, bob);
+    // Bob's refresh failed transiently at start-up; the restore itself succeeded.
+    h.manager.restoreAll.mockImplementationOnce(async () => {
+      h.held.set(alice.webId, alice);
+      h.emitChange();
+      return [alice];
+    });
+    expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([alice.webId]);
+    const account = await h.backend.signIn({ webId: bob.webId });
+    expect(account).toMatchObject({ webId: bob.webId });
+    expect(h.manager.add).not.toHaveBeenCalled();
+    expect(h.popup.getCode).not.toHaveBeenCalled();
+    expect(h.manager.restoreAll).toHaveBeenCalledTimes(2);
+    await h.backend.fetchFor(account)(`${account.storageUrl}x`);
+    expect(h.manager.fetchFor).toHaveBeenLastCalledWith(bob.webId, { interactive: false });
+  });
+
+  it("authorizes afresh for a grant whose session ended here, even though the manager holds it", async () => {
+    const h = harness();
+    const account = await h.backend.signIn({ webId: alice.webId });
+    h.resourceFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await h.backend.fetchFor(account)(`${account.storageUrl}x`)).status).toBe(401);
+    expect(h.held.has(alice.webId)).toBe(true);
+    h.manager.add.mockImplementationOnce(async () => h.commit({ ...alice, grantId: "renewed" }));
+    await h.backend.signIn({ webId: alice.webId });
+    expect(h.manager.add).toHaveBeenCalledTimes(2);
   });
 
   it("grants a shared address to the live account only, and drops a grant that outlives it", async () => {

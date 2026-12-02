@@ -453,6 +453,34 @@ describe("fails closed", () => {
     expect(f.popup.getCode.mock.calls.length).toBe(calls);
   });
 
+  it("never lends another account's sign-in window to a request with no extra origins", async () => {
+    const f = fixture();
+    const shell = f.backend();
+    const expired = vi.fn();
+    shell.onExpired(expired);
+    const alice = await f.signIn(shell, "alice");
+    const release = Promise.withResolvers<void>();
+    f.popup.getCode.mockImplementationOnce(async (url, signal) => {
+      await release.promise;
+      return await f.ops.bob.getCode(url, signal);
+    });
+    const calls = f.popup.getCode.mock.calls.length;
+    const adding = f.signIn(shell, "bob");
+    await vi.waitFor(() => expect(f.popup.getCode.mock.calls.length).toBe(calls + 1));
+    // Bob's window is open. Alice's storage refuses her credentials on a push-style request and
+    // her provider will not renew them: only an interactive fetch would start a code flow.
+    f.refuse.add(f.roots.alice);
+    f.ops.alice.failRefresh("invalid_grant");
+    // Her session ends (pod-auth reports the failed renewal) instead of starting a code flow.
+    await expect(
+      shell.fetchFor(alice, { extraResourceOrigins: [] })(`${f.roots.alice}x`),
+    ).rejects.toThrow("Sign in to continue");
+    expect(expired).toHaveBeenCalledExactlyOnceWith(alice.id);
+    expect(f.popup.getCode.mock.calls.length).toBe(calls + 1);
+    release.resolve();
+    await expect(adding).resolves.toMatchObject({ webId: f.webIds.bob });
+  });
+
   it("refuses a second sign-in while one is in progress", async () => {
     const f = fixture();
     const shell = f.backend();

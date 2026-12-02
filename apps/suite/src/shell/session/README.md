@@ -11,28 +11,42 @@ boundary, so signing in to a second account never signs the first one out.
 Credential isolation rules:
 
 - Every request names its account. `fetchFor(account)` sends through
-  `manager.fetchFor(webId, { interactive: false })` (or that account's core `fetchFor` for
-  build-time extra origins). Nothing in the shell uses the manager's `fetch`, which follows
-  whichever account is active when it is called.
+  `manager.fetchFor(webId, { interactive: false })`. Only a request to one of the build-time
+  extra origins (the push relay) goes through that account's core `fetchFor`; an empty list,
+  and every other URL on a relay-scoped handle, takes the non-interactive path, because the
+  core's scoped fetch sends those URLs through the account's interactive fetch. Nothing in the
+  shell uses the manager's `fetch`, which follows whichever account is active when it is called.
 - A handle is bound to the exact grant (WebID, issuer, grant ID) that was live when it was made.
   If that account signs out, expires, or signs in again, the old handle fails with "Sign in to
   continue" instead of using the new grant. An unknown account or a missing session fails closed.
-- Requests never start sign-in. Only an explicit sign-in owns the popup (one attempt at a time),
-  and restore's `prompt=none` is refused, so one account's request cannot open a login for
-  another.
+- Requests never start sign-in. Only an explicit sign-in owns the popup or native auth session
+  (one attempt at a time), and restore's `prompt=none` is refused, so one account's request
+  cannot open a login for another. All cores share one `getCode`: it serves the window once, to
+  the attempt that is authorizing, and the window closes when that attempt ends. A second code
+  flow during the same attempt (another account's core) is refused.
 
 Lifecycle:
 
 - `restoreAll()` restores every remembered account on load; the shell keeps its own
   active-account pointer.
 - `signIn({ webId })` for an account with a live session returns it without authorization
-  (switching). Any other sign-in adds an account in a fresh scope; a failed or cancelled
-  attempt leaves the other accounts alone.
+  (switching). A remembered account that did not restore at start-up (offline, say) is restored
+  again before any window opens, and is returned without authorization if pod-auth can still
+  renew it. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
+  leaves the other accounts alone. Switching accounts while the window is open does not discard
+  the sign-in: the backend has already committed the session, so the shell records it and makes
+  it active. A sign-out or a newer sign-in during the attempt still discards it.
 - `signOut(account)` removes that account's scope (revocation, credentials, key) only.
 - Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
   dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
   signs in again with that account's WebID, never a provider hint, so it cannot land in a
   different account.
+- A 401 from the account's own storage ends only the shell's session for that account. The
+  manager keeps the grant (only an explicit sign-out revokes it) and its stored refresh token is
+  unchanged. This tab never revives that grant: signing in again authorizes afresh. After a
+  reload, `restoreAll()` brings the account back if its refresh still works; a 401 that
+  persists ends it again on the first request to its storage. A 401 outside the account's
+  storage is that resource's answer and ends nothing.
 - An identity without exactly one verified storage is refused, and only its new grant is
   removed.
 
