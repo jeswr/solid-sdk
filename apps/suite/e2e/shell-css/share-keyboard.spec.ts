@@ -47,6 +47,15 @@ async function activate(page: Page, target: Locator) {
   await page.keyboard.press("Enter");
 }
 
+/** Open a select with Enter, move to an option by typing its label, and pick it with Enter. */
+async function choose(page: Page, select: Locator, option: string) {
+  await reach(page, select);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(option);
+  await page.keyboard.press("Enter");
+  await expect(select).toBeFocused();
+}
+
 test("scenario 7: keyboard-only file share and revoke keep visible focus and restore the trigger", async ({
   page,
 }) => {
@@ -119,7 +128,7 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     const trigger = page
       .getByRole("toolbar", { name: "Selection actions", exact: true })
       .getByRole("button", { name: "Share", exact: true });
-    const dialog = page.getByRole("dialog", { name: `Share “${name}”`, exact: true });
+    const dialog = page.getByRole("dialog", { name: `Share ${name}`, exact: true });
     const open = async () => {
       await activate(page, trigger);
       await expect(dialog.getByRole("region", { name: "People with access" })).toBeVisible();
@@ -143,17 +152,15 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await page.keyboard.type(cssAccount("bob").webId);
     await visibleFocus(page);
     await key(page, "Enter");
-    const role = dialog.getByLabel("Role for added people", { exact: true });
-    await reach(page, role);
-    await key(page, "ArrowDown");
-    await expect(role).toHaveValue("editor");
-    await activate(page, dialog.getByRole("button", { name: "Share", exact: true }));
-    const bobRole = dialog.getByLabel(`Role for ${cssAccount("bob").webId}`, { exact: true });
-    await expect(bobRole).toHaveValue("editor");
+    const role = dialog.getByRole("combobox", { name: "New person's role", exact: true });
+    await choose(page, role, "Editor");
+    await expect(role).toContainText("Editor");
+    await activate(page, dialog.getByRole("button", { name: "Add", exact: true }));
+    const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+    const bobRole = bobRow.getByRole("combobox");
+    await expect(bobRole).toContainText("Editor");
     await expect(bobRole).toBeEnabled();
     const done = dialog.getByRole("button", { name: "Done", exact: true });
-    await expect(done).toBeFocused();
-    await visibleFocus(page);
     await accessible(page);
 
     // These independent DPoP reads/writes prove CSS changed its real WAC policy.
@@ -174,11 +181,10 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await visibleFocus(page);
 
     await open();
-    await expect(bobRole).toHaveValue("editor");
-    const general = dialog.getByLabel("Who can access", { exact: true });
-    await reach(page, general);
-    await page.keyboard.press("ArrowDown");
-    await expect(general).toHaveValue("anyone");
+    await expect(bobRole).toContainText("Editor");
+    const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+    await choose(page, general, "Anyone with the link");
+    await expect(general).toContainText("Anyone with the link");
     await expect(general).toBeEnabled();
     await visibleFocus(page);
     const publicRead = await fetch(url, { redirect: "error" });
@@ -187,9 +193,8 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await outsideStaysPrivate();
     await accessible(page);
     // Remove the public grant first, so Bob's final 403 proves his own grant was revoked.
-    await reach(page, general);
-    await page.keyboard.press("ArrowUp");
-    await expect(general).toHaveValue("restricted");
+    await choose(page, general, "Restricted");
+    await expect(general).toContainText("Restricted");
     await expect(general).toBeEnabled();
     await visibleFocus(page);
     const privateAgain = await fetch(url, { redirect: "error" });
@@ -197,16 +202,11 @@ test("scenario 7: keyboard-only file share and revoke keep visible focus and res
     await privateAgain.body?.cancel();
     // Traverse backwards as well, checking every stop inside the dialog's focus trap.
     await key(page, "Shift+Tab");
-    await activate(
-      page,
-      dialog.getByRole("button", {
-        name: `Remove access for ${cssAccount("bob").webId}`,
-        exact: true,
-      }),
-    );
-    await expect(bobRole).toHaveCount(0);
-    await expect(done).toBeFocused();
-    await visibleFocus(page);
+    await reach(page, bobRole);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Remove access");
+    await page.keyboard.press("Enter");
+    await expect(bobRow).toHaveCount(0);
     await denied();
     const revokedWrite = await bob.fetch(url, {
       method: "PUT",

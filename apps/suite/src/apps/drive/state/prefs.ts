@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 "use client";
@@ -8,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
+import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 
 export const drivePreferencesSchema = z.object({
   starred: z.array(z.string()).default([]),
@@ -30,6 +32,11 @@ export const drivePreferencesSchema = z.object({
   sort: z
     .object({ key: z.enum(["name", "modified", "size"]), dir: z.enum(["asc", "desc"]) })
     .default({ key: "name", dir: "asc" }),
+  /**
+   * Folder address to colour token (04-drive §1.1). A stored value this build does not know
+   * drops the colours only, never the rest of the preferences.
+   */
+  colours: z.record(z.string(), z.enum(FOLDER_COLOURS)).default({}).catch({}),
 });
 export type DrivePreferences = z.infer<typeof drivePreferencesSchema>;
 
@@ -41,7 +48,24 @@ export function pruneDeleted(prefs: DrivePreferences, urls: readonly string[]): 
     ...prefs,
     starred: prefs.starred.filter(keep),
     openedShared: prefs.openedShared.filter(({ url }) => keep(url)),
+    ...(prefs.colours
+      ? { colours: Object.fromEntries(Object.entries(prefs.colours).filter(([url]) => keep(url))) }
+      : {}),
   };
+}
+
+/** Set, or with `undefined` clear, the colour of each folder. */
+export function withFolderColour(
+  prefs: DrivePreferences,
+  urls: readonly string[],
+  colour: FolderColour | undefined,
+): DrivePreferences {
+  const colours = { ...prefs.colours };
+  for (const url of urls) {
+    if (colour) colours[url] = colour;
+    else delete colours[url];
+  }
+  return { ...prefs, colours };
 }
 
 const DEFAULTS = drivePreferencesSchema.parse({});

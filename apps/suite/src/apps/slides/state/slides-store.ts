@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   type BrokenDeck,
   type Deck,
@@ -11,6 +12,7 @@ import {
   type StoredDeck,
   serializeDeck,
 } from "@jeswr/solid-slides";
+import { DeckHistory } from "./history";
 export interface DeckConflict {
   url: string;
   local: Deck;
@@ -52,6 +54,12 @@ export class SlidesStore {
   private sent = new Map<string, Deck[]>();
   /** Creations not yet on the pod: they use temporary URLs until the pod names them. */
   private unsaved = new Set<string>();
+  /**
+   * Edit history per presentation, for this visit only. It is never written to device storage,
+   * and a presentation replaced by the pod's version starts a fresh history: the remembered
+   * steps describe a deck that is no longer the one on screen.
+   */
+  private history = new Map<string, DeckHistory>();
   constructor(
     private repository: DeckRepository,
     decks: StoredDeck[],
@@ -209,9 +217,51 @@ export class SlidesStore {
     this.schedule();
     return created.url;
   }
-  edit(url: string, deck: Deck) {
+  /**
+   * `coalesce` names the field being typed in; rapid edits under one name share an undo step.
+   */
+  edit(url: string, deck: Deck, coalesce?: string) {
     url = this.resolveUrl(url);
-    if (!this.state.decks.some((entry) => entry.url === url)) return;
+    const current = this.state.decks.find((entry) => entry.url === url);
+    if (!current) return;
+    let history = this.history.get(url);
+    if (!history) {
+      history = new DeckHistory();
+      this.history.set(url, history);
+    }
+    history.record(current.deck, coalesce);
+    this.apply(url, deck);
+  }
+  /** Whether a presentation is on the pod yet, rather than waiting for its first save. */
+  isSaved(url: string): boolean {
+    return !this.unsaved.has(this.resolveUrl(url));
+  }
+  canUndoEdit(url: string): boolean {
+    return this.history.get(this.resolveUrl(url))?.canUndo ?? false;
+  }
+  canRedoEdit(url: string): boolean {
+    return this.history.get(this.resolveUrl(url))?.canRedo ?? false;
+  }
+  /**
+   * Steps a presentation's edits back or forward. The restored deck is an ordinary unsaved
+   * edit, so autosave, retries and conflict handling treat it like any other change.
+   * Returns the deck before and after the step, or undefined when there is nothing to do.
+   */
+  private step(url: string, direction: "undo" | "redo") {
+    url = this.resolveUrl(url);
+    const before = this.state.decks.find((entry) => entry.url === url)?.deck;
+    const after = before && this.history.get(url)?.[direction](before);
+    if (!before || !after) return;
+    this.apply(url, after);
+    return { before, after };
+  }
+  undoEdit(url: string) {
+    return this.step(url, "undo");
+  }
+  redoEdit(url: string) {
+    return this.step(url, "redo");
+  }
+  private apply(url: string, deck: Deck) {
     this.dirty.set(url, ++this.generation);
     this.publish({
       decks: this.state.decks.map((entry) =>
@@ -315,10 +365,15 @@ export class SlidesStore {
           version = latestVersion;
           continue;
         }
+        // Edits typed during the comparisons above are part of the local copy too: read the
+        // deck again now, after the last await, so the conflict keeps them.
+        const local = this.state.decks.find((entry) => entry.url === url)?.deck ?? latest;
         this.dirty.delete(url);
+        // The pod's version replaces the deck on screen, so its earlier steps no longer apply.
+        this.history.delete(url);
         const conflicts = this.withConflict(this.state.conflicts, {
           url,
-          local: latest,
+          local,
           remote: error.remote,
         });
         this.publish({
@@ -335,6 +390,11 @@ export class SlidesStore {
   private settleSaved(url: string, saved: StoredDeck, version: number | undefined) {
     if (url !== saved.url) {
       this.aliases.set(url, saved.url);
+      const history = this.history.get(url);
+      if (history) {
+        this.history.delete(url);
+        this.history.set(saved.url, history);
+      }
     }
     this.unsaved.delete(url);
     if (this.dirty.get(url) === version || !this.dirty.has(url)) this.dirty.delete(url);
@@ -391,6 +451,8 @@ export class SlidesStore {
       this.dirty.delete(url);
       this.dirty.delete(removed.item.url);
       this.unsaved.delete(removed.item.url);
+      this.history.delete(url);
+      this.history.delete(removed.item.url);
       this.trash.delete(url);
       this.publish({});
     } catch {

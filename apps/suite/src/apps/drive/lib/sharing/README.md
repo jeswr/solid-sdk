@@ -132,9 +132,38 @@ see the comment above `options` in `adapter.ts`.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
+## The suite share dialog (`share-adapter.ts`)
+
+Drive and Docs use the suite's one share dialog (`shell/share/share-dialog.tsx`, through
+`components/drive-share.tsx`). `DriveSharingAdapter` implements the shell `SharingAdapter`
+over `loadSharing` / `applySharing` (or an app's own pair, as Docs passes):
+
+- `load` keeps the loaded `SharingSnapshot` per URL and projects it (`toShellState`): owners
+  stay read-only, inherited rows carry their sources, `link` becomes general access, and a
+  snapshot the user cannot manage disables grants with its read-only reason. A failed load
+  drops the snapshot, so no later write can use stale access.
+- `setPerson` / `setGeneral` / `repair` turn each change into the full selection the snapshot
+  showed, applied conditionally on that snapshot, so conflict detection and post-write
+  verification are unchanged. `narrowOnly` refuses any change that would widen access
+  (`would-grant`). Commenter, Manager, signed-in access, expiry and purpose are refused
+  (`unsupported`): a Drive item has no comments resource and WAC holds none of the others.
+- Drive's errors keep their copy (`DriveShareError`): a conflict stores the reloaded
+  snapshot, an incomplete save stores the verified access, and an unconfirmed save drops the
+  snapshot until access reloads.
+
+`DriveShareDialog` adds what the shell dialog does not know: the scope-aware folder editor
+(`share-scoped.tsx`) in the dialog's notice when a folder's own and contents access differ,
+the snapshot's notes, the repair Save, Docs' group targets, and Drive's focus restoration.
+Every dismissal waits for a write in flight. Group sharing is offered only while a snapshot
+is loaded, so a Docs group grant always covers every companion target. When a write leaves
+no confirmed snapshot (an unconfirmed save, or a conflict whose access could not be read),
+the dialog reloads from scratch through a new adapter: no control stays on access that
+can't be confirmed, and Retry is shown while it still can't be read. A group change found
+on reload refreshes Drive's cached access. A replaced adapter's late results are ignored.
+
 ## Docs companion sharing
 
-Docs injects `loadDocumentSharing` / `applyDocumentSharing` into `ShareDialog`; Drive's
+Docs injects `loadDocumentSharing` / `applyDocumentSharing` into `DriveShareDialog`; Drive's
 file/folder adapter and behavior are unchanged. One selection covers the `.ttl` resource
 (resource scope) and its sibling `<slug>/` (folder scope). Viewer is Read on both;
 Editor is Read+Write on both, with Write also permitting Append. Public Viewer/Editor
