@@ -153,6 +153,24 @@ describe("removeCopiedGrants", () => {
     expect(await agentsOn(mem, nested)).toEqual([bob, owner].sort());
   });
 
+  it("leaves a copy that does not apply to the place it is stored on", async () => {
+    const { mem, options } = setup(acl(ownerRule));
+    // A role edit can leave a copy scoped to another resource: it grants nothing here.
+    mem.put(
+      `${file}.acl`,
+      acl(
+        `${rule("owner", [owner], "acl:Read, acl:Write, acl:Control", false, "a.ttl")}` +
+          `<#elsewhere> a acl:Authorization; acl:agent <${bob}>; acl:accessTo <b.ttl>; acl:mode acl:Read; <${MATERIALIZED_FROM}> <${folder}.acl>.\n`,
+      ),
+    );
+    const writes = mem.writes().length;
+    const result = await removeCopiedGrants(folder, bobRef, options);
+    expect(result.removed).toEqual([]);
+    expect(result.failed).toEqual([]);
+    expect(mem.writes()).toHaveLength(writes);
+    expect(await agentsOn(mem, file)).toEqual([bob, owner].sort());
+  });
+
   it("walks a folder that inherits, and skips access documents in listings", async () => {
     const mem = memoryAccess("wac");
     mem.attach(root, acl(ownerRule));
