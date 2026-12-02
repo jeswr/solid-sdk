@@ -5,6 +5,14 @@
 /** `/permissions/requests` (03-home-permissions §2.5): pending requests and 30 days of decisions. */
 
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Avatar,
   AvatarFallback,
   Button,
@@ -15,6 +23,8 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  TooltipProvider,
+  toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -30,8 +40,10 @@ import {
   requestCards,
   requesterHost,
   requesterName,
+  type UnreadableRequest,
 } from "../../lib/requests/model";
 import { useRequests } from "../../state/requests";
+import { DisabledHint } from "../permissions/permission-access";
 import { RequestReview } from "./request-review";
 
 export const EMPTY_PENDING =
@@ -103,6 +115,78 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
   );
 }
 
+export const UNREADABLE_TITLE = "Couldn't read this request";
+export const DENY_UNREADABLE_UNAVAILABLE =
+  "Denying a request that couldn't be read isn't available yet";
+
+/**
+ * One inbox item nothing here could read (§5.4): it can only be denied. Its sender wrote it, so
+ * nothing from it is shown. Without an SDK call that can deny such an item, Deny says why not.
+ */
+export function UnreadableRow({
+  entry,
+  onDeny,
+}: {
+  entry: UnreadableRequest;
+  onDeny?: ((entry: UnreadableRequest) => Promise<void>) | undefined;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const deny = async () => {
+    if (!onDeny) return;
+    setSaving(true);
+    try {
+      await onDeny(entry);
+      toast.success("Request denied");
+      setConfirming(false);
+    } catch {
+      toast.error("Couldn't deny this request", { duration: Infinity });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <li className="hm-request-unreadable" aria-label={UNREADABLE_TITLE}>
+      <div className="hm-request-details">
+        <h3 className="hm-request-name">{UNREADABLE_TITLE}</h3>
+        <p className="hm-request-muted">
+          It may not be an access request. Nothing in it can be shared.
+        </p>
+      </div>
+      <TooltipProvider>
+        <DisabledHint reason={onDeny ? "" : DENY_UNREADABLE_UNAVAILABLE}>
+          <Button variant="outline" disabled={!onDeny} onClick={() => setConfirming(true)}>
+            Deny
+          </Button>
+        </DisabledHint>
+      </TooltipProvider>
+      <AlertDialog open={confirming} onOpenChange={(open) => !saving && setConfirming(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Deny this request?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Nothing will be shared, and it leaves your requests.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>Keep reviewing</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={saving}
+              onClick={(event) => {
+                event.preventDefault();
+                void deny();
+              }}
+            >
+              Deny
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </li>
+  );
+}
+
 export function RequestsPage() {
   const requests = useRequests();
   const [tab, setTab] = useState("pending");
@@ -162,10 +246,17 @@ export function RequestsPage() {
           {requests.status === "ready" &&
             requests.unreadable.length > 0 &&
             !requests.unreadableDismissed && (
-              <UnreadableNote
-                count={requests.unreadable.length}
-                onDismiss={requests.dismissUnreadable}
-              />
+              <>
+                <UnreadableNote
+                  count={requests.unreadable.length}
+                  onDismiss={requests.dismissUnreadable}
+                />
+                <ul className="hm-request-list" aria-label="Items that couldn't be read">
+                  {requests.unreadable.map((entry) => (
+                    <UnreadableRow key={entry.id} entry={entry} onDeny={requests.denyUnreadable} />
+                  ))}
+                </ul>
+              </>
             )}
         </TabsContent>
         <TabsContent value="decided">{list(requests.decided, false)}</TabsContent>
