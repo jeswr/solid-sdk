@@ -97,6 +97,16 @@ export function malformedDate(doc: TermWrapper, predicate: string): Date | undef
   return Number.isNaN(Date.parse(object.value)) ? new Date(Number.NaN) : undefined;
 }
 
+/**
+ * Whether a predicate holds a lone literal that the original `LiteralAs.date` read as a valid
+ * Date (an `xsd:date`, a lenient non-XSD form) although the generated guard drops it. Closing
+ * a task keeps such a completion time instead of stamping "now" over it (int6 pr502 F6).
+ */
+export function hasLegacyReadableDate(doc: TermWrapper, predicate: string): boolean {
+  const object = soleObject(doc, predicate);
+  return object?.termType === "Literal" && !Number.isNaN(Date.parse(object.value));
+}
+
 /** Keep the original Store iteration and Turtle property order. */
 export function orderTaskStore(store: Store): Store {
   const order = [

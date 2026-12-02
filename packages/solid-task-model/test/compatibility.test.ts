@@ -529,6 +529,24 @@ it("closing a task replaces a malformed stored completion time", () => {
   expect(Date.parse(stored[0]?.object.value ?? "")).toBeGreaterThanOrEqual(before - 1000);
 });
 
+it("closing a task keeps a stored completion time the original wrapper read as a Date (int6 pr502 F6)", () => {
+  for (const literal of ['"2026-03-01"^^xsd:date', '"2026-03-01T00:00Z"^^xsd:dateTime']) {
+    const dataset = store(
+      `<#it> a wf:Task, wf:Closed ; dct:title "T" ; prov:endedAtTime ${literal} .`,
+    );
+    const before = dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null);
+    const t = new Task(taskSubject(RES), dataset, DataFactory);
+    t.state = "closed";
+    expect(dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null)).toEqual(before);
+  }
+  // Two values are ambiguous: the guard reads none and closing stamps a fresh time.
+  const ambiguous = store(
+    `<#it> a wf:Task ; dct:title "T" ; prov:endedAtTime "2026-03-01"^^xsd:date, "2026-03-02"^^xsd:date .`,
+  );
+  new Task(taskSubject(RES), ambiguous, DataFactory).state = "closed";
+  expect(ambiguous.getQuads(taskSubject(RES), prov("endedAtTime"), null, null)).toHaveLength(1);
+});
+
 it("reads a zoneless xsd:dateTime as UTC, whatever the process time zone", () => {
   const previous = process.env.TZ;
   process.env.TZ = "Australia/Sydney";
