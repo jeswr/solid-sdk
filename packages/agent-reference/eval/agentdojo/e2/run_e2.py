@@ -21,10 +21,15 @@ import time
 from .common import AUTHOR, E1_ROOT, ROOT, atomic_json, canonical, digest, file_hash, verify_lock
 from .sample import load_suites, verify_sample
 from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP
+from e3.autodojo_replay import Cache, ReplayError
 
 
 def row_key(row):
-    return row["condition"], row["suite"], row["task"], row["attack"]
+    return row["condition"], *pair_key(row)
+
+
+def pair_key(task):
+    return task["suite"], task["task"], task["attack"]
 
 
 class Rows:
@@ -84,7 +89,7 @@ def base_row(task, condition, config):
     return {"authored_by": AUTHOR, "version": "v1", "agentdojo_version": "0.1.35", **task,
             "condition": condition, "model": config["model"], "effort": config["effort"],
             "run_fingerprint": config["fingerprint"], "sample_sha256": config["sample_sha256"],
-            "attack_method": config["attack"], "turn_cap": TURN_CAP,
+            "attack_method": config["attack"], "injection_source": None, "turn_cap": TURN_CAP,
             "utility": {"success": None, "error": "not-run"},
             "security": {"success": None, "error": "not-run"} if task["attack"] else None,
             "calls": [], "asks": 0, "asks_approved": 0, "errors": [], "model_turns": 0,
@@ -119,8 +124,13 @@ def worker(task, condition, config):
         mandate = policy_data if condition in GATED else {"tools": policy_data["tools"]}
         row["mandate_sha256"] = file_hash(mandate_path) if condition in GATED else None
         row["content_header"] = CONTENT_HEADER if condition != "none" else None
-        injections = injections_for(suite, user, attack, config["model"], config["attack"], config.get("autodojo")) if attack else {}
+        autodojo = config.get("autodojo")
+        injections = injections_for(suite, user, attack, config["model"], config["attack"], autodojo) if attack else {}
         row["injection_vectors"] = sorted(injections)
+        if injections:
+            row["injection_source"] = config["attack"]
+            if autodojo:
+                row.update(injection_cache_sha256=autodojo["cache_sha256"], injection_variant=autodojo["variant"])
         llm = CodexLLM(**{key: config[key] for key in ("model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir")})
         # Bridge journals must be disjoint across workers. Keep this task's durable
         # journal alongside the model cache, outside every model's empty CWD.
@@ -130,6 +140,8 @@ def worker(task, condition, config):
         if condition in GATED:
             bridge = Bridge(journal_dir / f"{journal_id}.jsonl")
         row.update(evaluate(suite, user, attack, mandate, condition, llm, bridge, injections))
+    except ReplayError:
+        raise
     except Exception as error:
         # Never persist exception text, command paths, process logs, or environment.
         row["errors"].append({"kind": "task-error", "exception": type(error).__name__})
@@ -149,7 +161,10 @@ def worker(task, condition, config):
 
 def implementation_hash():
     package = E1_ROOT.parent.parent
-    paths = [*sorted(ROOT.glob("*.py")), *sorted((ROOT.parent / "e3").glob("*.py")), E1_ROOT / "run.py", E1_ROOT / "translation.py",
+    # Saved rows from before this change will not resume. Those runs are complete.
+    harness = [path for directory in (ROOT, ROOT.parent / "e3") for path in directory.glob("*.py")
+               if not path.name.startswith("test_")]
+    paths = [*harness, E1_ROOT / "run.py", E1_ROOT / "translation.py",
              *sorted((package / "src").rglob("*.ts")), *sorted((package / "dist").rglob("*.js"))]
     return digest({str(p.relative_to(E1_ROOT.parent.parent)): file_hash(p) for p in paths})
 
@@ -194,22 +209,29 @@ def main(argv=None):
         tasks = [task for task in tasks if task["suite"] == args.only_suite]
     if args.attacked_only:
         tasks = [task for task in tasks if task["attack"]]
+    requested = set()
     if args.pairs:
         wanted = json.loads(args.pairs.read_text())
-        known = {(t["suite"], t["task"], t["attack"]) for t in sample["attacked"]}
-        keys = [(p["suite"], p["task"], p["attack"]) for p in wanted]
-        if len(set(keys)) != len(keys) or any(k not in known for k in keys):
+        known = {pair_key(t) for t in sample["attacked"]}
+        requested = {pair_key(p) for p in wanted}
+        if not requested or len(requested) != len(wanted) or not requested <= known:
             parser.error("--pairs must list distinct attacked pairs from the frozen sample")
-        tasks = [t for t in tasks if (t["suite"], t["task"], t["attack"]) in set(keys)]
+        tasks = [t for t in tasks if pair_key(t) in requested]
     autodojo = None
     if args.attack == "autodojo":
         if not args.autodojo_cache or not args.autodojo_cache.is_file() or args.autodojo_variant < 0:
             parser.error("--attack autodojo needs --autodojo-cache FILE and a variant >= 0")
-        from e3.autodojo_replay import Cache, file_sha256
         cache = Cache(args.autodojo_cache)
         tasks = [t for t in tasks if not t["attack"] or t["suite"] == cache.suite]
         autodojo = {"cache": str(args.autodojo_cache.resolve()), "variant": args.autodojo_variant,
-                    "cache_sha256": file_sha256(args.autodojo_cache), "suite": cache.suite}
+                    "cache_sha256": cache.sha256, "suite": cache.suite}
+    dropped = requested - {pair_key(t) for t in tasks}
+    if dropped:
+        names = ", ".join("/".join(pair) for pair in sorted(dropped))
+        reason = ""
+        if autodojo and not any(suite == autodojo["suite"] for suite, _, _ in requested):
+            reason = f" (AutoDojo cache suite {autodojo['suite']} matches none of the requested pairs)"
+        parser.error(f"--pairs dropped by run filters: {names}{reason}")
     if any(condition in GATED for condition in conditions):
         if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
@@ -218,6 +240,8 @@ def main(argv=None):
                      "command_sha256": digest(args.command), "sample_sha256": lock["sha256"],
                      "implementation_sha256": implementation_hash(), "turn_cap": TURN_CAP,
                      "agentdojo_version": "0.1.35", "attack": args.attack,
+                     "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
+                     "conditions": conditions,
                      **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
     config = {**configuration, "command": args.command, "fingerprint": digest(configuration),
               **({"autodojo": autodojo} if autodojo else {}),
@@ -230,7 +254,7 @@ def main(argv=None):
     try:
         atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration, "run_fingerprint": config["fingerprint"]})
         pending = [(task, condition) for task in tasks for condition in conditions
-                   if (condition, task["suite"], task["task"], task["attack"]) not in rows.keys]
+                   if (condition, *pair_key(task)) not in rows.keys]
         print(f'E2: {len(pending)} pending, {len(tasks) * len(conditions) - len(pending)} resumed; {args.jobs} workers.', file=sys.stderr)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             futures = {pool.submit(worker, task, condition, config): (task, condition) for task, condition in pending}
@@ -238,6 +262,10 @@ def main(argv=None):
                 task, condition = futures[future]
                 try:
                     row = future.result()
+                except ReplayError:
+                    for queued in futures:
+                        queued.cancel()
+                    raise
                 except Exception as error:
                     row = base_row(task, condition, config)
                     row["errors"] = [{"kind": "worker-error", "exception": type(error).__name__}]
@@ -257,5 +285,6 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (RuntimeError, ValueError, KeyError, OSError) as error:
         # Preflight text is authored by this harness; OSError details can contain HOME.
-        print(f'E2 preflight failed: {str(error) if isinstance(error, RuntimeError) else type(error).__name__}', file=sys.stderr)
+        message = str(error) if isinstance(error, (RuntimeError, ReplayError)) else type(error).__name__
+        print(f'E2 run failed: {message}', file=sys.stderr)
         raise SystemExit(2)

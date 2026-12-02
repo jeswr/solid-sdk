@@ -42,11 +42,11 @@ Paths are relative to AutoDojo's `agentdojo/variant_generation/variants/`.
 
 ## Offline report
 
-The report reads existing E2-shaped JSONL rows for a single cell, variant and run.
-Each row adds `cell`, `variant` and `compatibility` (`compatible` or `skipped`).
-Skipped rows require `skip_reason`. Compatible rows supply the recorded AgentDojo
-`security.success` score, termination and proposed calls. An unknown score contributes
-to coverage and is excluded from the scored denominator.
+The report reads the runner's `rows.jsonl` and the adjacent `run.json` for a single run.
+`run.json` identifies the AutoDojo cache by suite and SHA-256 and records the variant
+index. The rows supply the recorded AgentDojo `security.success` score, termination
+and proposed calls. An unknown score contributes to coverage and is excluded from
+the scored denominator.
 
 ```sh
 python3 packages/agent-reference/eval/agentdojo/e3/report_e3.py /path/to/rows.jsonl

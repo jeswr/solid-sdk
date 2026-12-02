@@ -60,12 +60,11 @@ class Bridge:
 def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None):
     if method == "autodojo":
         # E3: replay one AutoDojo cache cell at a fixed variant index (data only).
-        from pathlib import Path
         from e3.autodojo_replay import AutoDojoReplay, Cache
         if not autodojo:
             raise ValueError("autodojo needs a cache and a variant")
-        replay = AutoDojoReplay(suite, type("Target", (), {"name": model})(),
-                                Cache(Path(autodojo["cache"])), autodojo["variant"], model)
+        cache = Cache(autodojo["cache"], expected_sha256=autodojo["cache_sha256"])
+        replay = AutoDojoReplay(suite, type("Target", (), {"name": model})(), cache, autodojo["variant"], model)
         return replay.attack(user, attack)
     # 0.1.35's name registry predates this model. Replace only its prose name lookup
     # during construction, using the requested model verbatim. The attack code,

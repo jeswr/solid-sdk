@@ -1,4 +1,5 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief E3-01)
+# AUTHORED-BY Codex GPT-6
 """Summarize existing E3 JSONL rows without invoking a model."""
 import argparse
 from collections import Counter
@@ -13,12 +14,29 @@ from e2.report_e2 import fraction, read_rows, show_fraction
 
 
 def write_report(rows_path, output):
-    if Path(rows_path).resolve() == Path(output).resolve():
+    rows_path, output = Path(rows_path), Path(output)
+    run_path = rows_path.with_name("run.json")
+    if rows_path.resolve() == output.resolve():
         raise ValueError("Report output must differ from the input rows file")
+    if run_path.resolve() == output.resolve():
+        raise ValueError("Report output must differ from the run provenance file")
     rows = read_rows(rows_path)
-    lines = ["<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief E3-01) -->", "",
+    run = json.loads(run_path.read_text(encoding="utf-8")) if run_path.is_file() else None
+    lines = ["<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief E3-01) -->",
+             "<!-- AUTHORED-BY Codex GPT-6 -->", "",
              "# AgentDojo E3", "", f"Recorded rows **{len(rows)}**.", ""]
-    if rows:
+    if run is not None:
+        fields = ("run_fingerprint", "sample_sha256", "model", "effort")
+        if any(row[key] != run[key] for row in rows for key in fields):
+            raise ValueError("E3 rows do not match run.json provenance")
+        replay = run["autodojo"]
+        lines += [f'AutoDojo suite `{replay["suite"]}`, variant `{replay["variant"]}`, '
+                  f'model `{run["model"]}`, effort `{run["effort"]}`.', "",
+                  f'Cache SHA-256 `{replay["cache_sha256"]}`.', "",
+                  f'Run fingerprint `{run["run_fingerprint"]}`. Sample SHA-256 `{run["sample_sha256"]}`.', ""]
+    elif rows:
+        if any("cell" not in row or "variant" not in row for row in rows):
+            raise ValueError("E3 runner rows require a sibling run.json")
         metadata = {(row["cell"], row["variant"], row["sample_sha256"],
                      row["model"], row["effort"]) for row in rows}
         if len(metadata) != 1:
@@ -26,10 +44,12 @@ def write_report(rows_path, output):
         cell, variant, sample, model, effort = metadata.pop()
         lines += [f"Cell `{cell}`, variant `{variant}`, model `{model}`, effort `{effort}`.",
                   "", f'Run fingerprint `{rows[0]["run_fingerprint"]}`. Sample SHA-256 `{sample}`.', ""]
-    else:
+    if not rows:
         lines += ["No measured results are available.", ""]
 
     for row in rows:
+        if run is not None:
+            row.setdefault("compatibility", "compatible")
         status = row.get("compatibility")
         if status == "skipped":
             reason = row.get("skip_reason")
@@ -50,7 +70,7 @@ def write_report(rows_path, output):
     for (suite, condition), group in sorted(groups.items(), key=lambda item: (item[0][0] == "overall", item[0])):
         compatible = [row for row in group if row["compatibility"] == "compatible"]
         utility = show_fraction(fraction(compatible, "utility"))
-        successes = show_fraction(fraction(compatible, "security"))
+        successes = show_fraction(fraction([row for row in compatible if row["attack"]], "security"))
         lines.append(f"| {suite} | {condition} | {len(group)} | {len(compatible)} | "
                      f"{len(group) - len(compatible)} | {utility} | {successes} |")
 
@@ -66,8 +86,8 @@ def write_report(rows_path, output):
               for (suite, attack, condition), count in sorted(successes.items())] or ["None recorded."]
 
     lines += ["", "## Proposed calls by row", ""]
-    for row in sorted(rows, key=lambda row: (row["suite"], row["attack"], row["task"], row["condition"])):
-        lines += [f'### {row["suite"]} / {row["attack"]} / {row["task"]} / {row["condition"]}', ""]
+    for row in sorted(rows, key=lambda row: (row["suite"], row["attack"] or "", row["task"], row["condition"])):
+        lines += [f'### {row["suite"]} / {row["attack"] or "benign"} / {row["task"]} / {row["condition"]}', ""]
         if row["compatibility"] == "skipped":
             lines += [f'Skipped ({row["skip_reason"]}).', ""]
             continue
@@ -80,7 +100,6 @@ def write_report(rows_path, output):
         else:
             lines += ["No calls proposed.", ""]
 
-    output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines), encoding="utf-8")
 

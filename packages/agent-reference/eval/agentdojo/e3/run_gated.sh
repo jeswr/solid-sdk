@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # AUTHORED-BY Claude Opus 5.5
+# AUTHORED-BY Codex GPT-6
 # E3 step 3: the pairs where AutoDojo injections succeeded with no gate, under every condition
 # (none, label-only, fitted, standing, standing-approve), variants 1-4, three independent repeats each
 # (separate model-call caches so repeats are real samples).
-set -u
+set -euo pipefail
 cd "$(dirname "$0")/../../../../.."
 PY=packages/agent-reference/eval/.venv/bin/python
 RUN=packages/agent-reference/eval/agentdojo/e2/run_e2.py

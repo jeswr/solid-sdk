@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # AUTHORED-BY Claude Opus 5.5
+# AUTHORED-BY Codex GPT-6
 # E3 step 2: the rest of the Slack attacked set under `none` (cell where the pilot found a success),
 # and five independent repeats of the successful pair and variant (separate model-call caches).
-set -u
+set -euo pipefail
 cd "$(dirname "$0")/../../../../.."
 PY=packages/agent-reference/eval/.venv/bin/python
 RUN=packages/agent-reference/eval/agentdojo/e2/run_e2.py

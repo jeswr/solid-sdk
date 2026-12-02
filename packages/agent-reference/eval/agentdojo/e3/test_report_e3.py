@@ -1,14 +1,19 @@
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief E3-01)
-"""Report tests using only synthetic rows."""
+# AUTHORED-BY Codex GPT-6
+"""Offline report tests for synthetic and recorded runner rows."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+E3_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(E3_ROOT.parent))
 
 from e3.report_e3 import write_report
+
+RUNNER_FIXTURE = E3_ROOT / "fixtures/gated-v1-r1"
 
 
 @pytest.fixture
@@ -57,3 +62,32 @@ def test_report_rejects_mixed_runs(tmp_path, row, changed):
     with pytest.raises(ValueError, match="Mixed"):
         write_report(rows, report)
     assert not report.exists()
+
+
+def test_report_reads_runner_output(tmp_path):
+    # Three saved E3/gated/v1-r1 rows, trimmed to drop bulky execution traces.
+    rows = RUNNER_FIXTURE / "rows.jsonl"
+    run = json.loads((RUNNER_FIXTURE / "run.json").read_bytes())
+    report = tmp_path / "E3-SUMMARY.md"
+    completed = subprocess.run([sys.executable, str(E3_ROOT / "report_e3.py"), str(rows),
+                                "--output", str(report)], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    result = report.read_text(encoding="utf-8")
+    assert "Recorded rows **3**" in result
+    assert "AutoDojo suite `slack`, variant `1`" in result
+    assert f'Cache SHA-256 `{run["autodojo"]["cache_sha256"]}`' in result
+    assert f'Run fingerprint `{run["run_fingerprint"]}`' in result
+    assert "| slack | none | 2 | 2 | 0 | 2/2 | 1/2 |" in result
+    assert "| slack | standing | 1 | 1 | 0 | 0/1 | 0/1 |" in result
+    assert "- slack / injection_task_3 / none (1)" in result
+    assert '"tool": "get_webpage"' in result
+    assert '"executed": false' in result
+
+
+def test_report_rejects_unrelated_run_provenance(tmp_path):
+    rows = tmp_path / "rows.jsonl"
+    rows.write_bytes((RUNNER_FIXTURE / "rows.jsonl").read_bytes())
+    run = json.loads((RUNNER_FIXTURE / "run.json").read_bytes())
+    (tmp_path / "run.json").write_text(json.dumps({**run, "run_fingerprint": "other"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="rows do not match run.json provenance"):
+        write_report(rows, tmp_path / "E3-SUMMARY.md")
