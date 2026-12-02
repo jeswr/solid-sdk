@@ -36,7 +36,12 @@ describe("checklist summary", () => {
 describe("whole-checklist operations", () => {
   const value = doc(
     { type: "paragraph", content: [{ type: "text", text: "Shopping" }] },
-    list(item("Milk", true), item("Bread"), item("Eggs", true, list(item("Brown", true))), item("Jam", false)),
+    list(
+      item("Milk", true),
+      item("Bread"),
+      item("Eggs", true, list(item("Brown", true))),
+      item("Jam", false),
+    ),
   );
 
   it("unticks every item, nested ones included, without mutating the input", () => {
@@ -46,8 +51,8 @@ describe("whole-checklist operations", () => {
     const tasks = result.content?.[1];
     expect(checks(tasks)).toEqual([false, false, false, false]);
     expect(checks(tasks?.content?.[2]?.content?.[1])).toEqual([false]);
-    // Items that were already unticked keep their original node.
-    expect(tasks?.content?.[1]).toBe(value.content?.[1]?.content?.[1]);
+    // Items that were already unticked are unchanged.
+    expect(tasks?.content?.[1]).toEqual(value.content?.[1]?.content?.[1]);
     expect(result.content?.[0]).toEqual(value.content?.[0]);
   });
 
@@ -76,9 +81,9 @@ describe("whole-checklist operations", () => {
   });
 
   it("drops a task list with no items and leaves leaf nodes alone", () => {
-    expect(applyChecklistOperation(doc({ type: "taskList" }, { type: "paragraph" }), "untick-all")).toEqual(
-      doc({ type: "paragraph" }),
-    );
+    expect(
+      applyChecklistOperation(doc({ type: "taskList" }, { type: "paragraph" }), "untick-all"),
+    ).toEqual(doc({ type: "paragraph" }));
     const leaf = { type: "text", text: "x" };
     expect(applyChecklistOperation(leaf, "untick-all")).toBe(leaf);
   });

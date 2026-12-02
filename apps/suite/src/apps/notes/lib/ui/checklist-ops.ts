@@ -59,12 +59,14 @@ export function applyChecklistOperation(
   return transform(document, operation);
 }
 
-export const checklistOperationLabels: Record<ChecklistOperation, { action: string; done: string }> =
-  {
-    "untick-all": { action: "Untick all items", done: "All items unticked" },
-    "move-ticked-down": {
-      action: "Move ticked items to the bottom",
-      done: "Ticked items moved to the bottom",
-    },
-    "delete-ticked": { action: "Delete ticked items", done: "Ticked items deleted" },
-  };
+export const checklistOperationLabels: Record<
+  ChecklistOperation,
+  { action: string; done: string }
+> = {
+  "untick-all": { action: "Untick all items", done: "All items unticked" },
+  "move-ticked-down": {
+    action: "Move ticked items to the bottom",
+    done: "Ticked items moved to the bottom",
+  },
+  "delete-ticked": { action: "Delete ticked items", done: "Ticked items deleted" },
+};
