@@ -9,7 +9,7 @@ import { execFile, fork } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { availableParallelism } from "os";
+import { availableParallelism, totalmem } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -75,7 +75,10 @@ const files = readdirSync(join(root, "scenarios"))
 // consumed in the same order as a sequential run, so every written file is identical, and at
 // most a few results wait in memory: the full matrix includes large traces.
 const jobsArg = process.argv.find((arg) => arg.startsWith("--jobs="))?.slice(7);
-const jobCount = Math.max(1, Number(jobsArg ?? availableParallelism()) || 1);
+// Each child holds about 2 GB on the largest scenarios, so the default is also capped by
+// memory (2.5 GiB per child) and at four.
+const defaultJobs = Math.min(availableParallelism(), 4, Math.floor(totalmem() / 2.5 / 2 ** 30));
+const jobCount = Math.max(1, Number(jobsArg ?? defaultJobs) || 1);
 const queue = files.flatMap((file) => {
   const id = file.slice(0, -5);
   return configurationsOf(loadCase(root, id).scenario).map((configuration) => ({
@@ -94,32 +97,21 @@ const lookahead = workers * 2;
 function submit() {
   while (idle.length && submitted < queue.length && submitted < consumed + lookahead) {
     const child = idle.pop();
+    if (child.dead || !child.connected) continue;
     const job = submitted++;
     child.job = job;
-    child.send({
-      job,
-      scenario: queue[job].id,
-      configuration: queue[job].configuration,
-      options: runOptions,
-    });
+    try {
+      child.send({
+        job,
+        scenario: queue[job].id,
+        configuration: queue[job].configuration,
+        options: runOptions,
+      });
+    } catch (error) {
+      child.job = undefined;
+      results[job].settle({ error: `could not reach a scenario worker: ${error.message}` });
+    }
   }
-}
-const children = [];
-for (let i = 0; i < workers; i++) {
-  const child = fork(fileURLToPath(new URL("./run-scenarios-worker.mjs", import.meta.url)), [], {
-    serialization: "advanced",
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
-  });
-  children.push(child);
-  child.on("message", (message) => {
-    if (!message.ready) results[message.job].settle(message);
-    idle.push(child);
-    submit();
-  });
-  child.on("exit", (code) => {
-    if (code && child.job !== undefined && submitted <= queue.length)
-      results[child.job]?.settle({ error: `scenario worker exited with code ${code}` });
-  });
 }
 for (let job = 0; job < queue.length; job++) {
   let settle;
@@ -127,6 +119,38 @@ for (let job = 0; job < queue.length; job++) {
     settle = resolve;
   });
   results[job] = { promise, settle };
+}
+const children = [];
+let finished = false;
+for (let i = 0; i < workers; i++) {
+  const child = fork(fileURLToPath(new URL("./run-scenarios-worker.mjs", import.meta.url)), [], {
+    serialization: "advanced",
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+  children.push(child);
+  child.on("message", (message) => {
+    if (!message.ready) {
+      child.job = undefined;
+      results[message.job]?.settle(message);
+    }
+    idle.push(child);
+    submit();
+  });
+  // A send to a child that has just died must not crash the run without saying why;
+  // its exit below fails the job instead.
+  child.on("error", () => {});
+  // Any exit before the run ends (a crash, a signal such as an out-of-memory kill) fails the
+  // job the child held. When no child is left, every job not yet settled fails too, so
+  // the run never waits forever.
+  child.on("exit", (code, signal) => {
+    child.dead = true;
+    if (finished) return;
+    const reason = `scenario worker exited (${signal ?? `code ${code}`})`;
+    if (child.job !== undefined) results[child.job]?.settle({ error: reason });
+    child.job = undefined;
+    if (children.every((other) => other.dead))
+      for (const result of results) result?.settle({ error: reason });
+  });
 }
 const proofCache = new ProofCache(join(root, "proofs"));
 async function pathsOf(job, profile, scenario) {
@@ -272,6 +296,7 @@ try {
     }
   }
 } finally {
+  finished = true;
   for (const child of children) child.kill();
 }
 const paths = publishScenarioRuns(root, status, index, {
