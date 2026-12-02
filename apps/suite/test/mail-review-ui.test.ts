@@ -326,7 +326,7 @@ it("shows cancellation results while the current wizard is still mounted", async
   expect(mocks.setAccount).toHaveBeenCalledWith("imported");
   await view.unmount();
 });
-it("has a single hidden file picker, a named form and scoped ZIP guidance", async () => {
+it("has a single hidden file picker, a named form and accepts a Takeout ZIP", async () => {
   const view = await mount(h(ImportWizard));
   const form = view.host.querySelector('form[aria-label="Mailbox import"]')!;
   expect(form.querySelectorAll('input[type="file"]')).toHaveLength(1);
@@ -339,8 +339,16 @@ it("has a single hidden file picker, a named form and scoped ZIP guidance", asyn
     value: [new File(["PK"], "Takeout.zip")],
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(form.querySelector('[role="alert"]')).toBeNull();
+  expect(view.host.textContent).toContain("Takeout.zip");
+  expect(button(view.host, "Import mailbox").disabled).toBe(false);
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [new File(["notes"], "notes.txt")],
+  });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(form.querySelector('[role="alert"]')?.textContent).toBe(
-    "Unzip your Takeout and choose the .mbox file inside",
+    "Choose an .mbox, .mbx or Takeout .zip mailbox export.",
   );
   expect(button(view.host, "Import mailbox").disabled).toBe(true);
   await view.unmount();

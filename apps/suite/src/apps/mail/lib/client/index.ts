@@ -2,4 +2,5 @@
 export * from "./client";
 export * from "./errors";
 export * from "./keys";
+export * from "./takeout";
 export * from "./types";
