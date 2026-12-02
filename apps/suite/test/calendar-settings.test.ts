@@ -95,6 +95,12 @@ it("saves default view, week start, default reminder and the tasks lane", async 
   const tasks = host.querySelector(
     '.cal-settings [aria-label="Show tasks with due dates"]',
   ) as HTMLElement;
+  const ids = [...host.querySelectorAll('[aria-label="Show tasks with due dates"]')].map(
+    (box) => box.id,
+  );
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
+  expect(host.querySelector(`label[for="${CSS.escape(tasks.id)}"]`)?.contains(tasks)).toBe(true);
   await act(() => tasks.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(localStorage.getItem(showTasksKey(DEMO_WEBID))).toBe("off");
   await mounted.unmount();

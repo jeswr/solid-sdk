@@ -1,9 +1,51 @@
 // AUTHORED-BY Claude Opus 5.5
-import type { CalendarEvent } from "../lib/model";
+import { type CalendarDate, type CalendarEvent, fromWallClock, wallClock } from "../lib/model";
 import { secondaryZoneDisplay } from "../lib/tz";
 
 export function localZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * The editor's date-time fields show and accept wall-clock time in the event's zone. The
+ * field holds an instant whose browser-local reading is that wall clock. Dates (all-day)
+ * and events without a zone pass through unchanged.
+ */
+export function zoneFieldDate<T extends CalendarDate | undefined>(date: T, zone?: string): T {
+  if (!(date instanceof Date) || !zone) return date;
+  const wall = wallClock(date, zone);
+  return new Date(
+    wall.getUTCFullYear(),
+    wall.getUTCMonth(),
+    wall.getUTCDate(),
+    wall.getUTCHours(),
+    wall.getUTCMinutes(),
+    wall.getUTCSeconds(),
+  ) as T;
+}
+
+/** The error for a typed time that a clock change skips in the event's zone. */
+export const SKIPPED_TIME =
+  "That time is skipped by a clock change in the event's time zone. Choose another time.";
+
+/** Read a field's wall-clock time in the event's zone; throws `SKIPPED_TIME` in a DST gap. */
+export function zoneInstant<T extends CalendarDate | undefined>(field: T, zone?: string): T {
+  if (!(field instanceof Date) || !zone) return field;
+  const wall = new Date(
+    Date.UTC(
+      field.getFullYear(),
+      field.getMonth(),
+      field.getDate(),
+      field.getHours(),
+      field.getMinutes(),
+      field.getSeconds(),
+    ),
+  );
+  try {
+    return fromWallClock(wall, zone) as T;
+  } catch {
+    throw new Error(SKIPPED_TIME);
+  }
 }
 
 /** The zones the runtime knows, plus the local and current ones, sorted and unique. */

@@ -3,6 +3,7 @@
 import { Checkbox } from "@jeswr/suite-ui";
 import { ListChecks } from "lucide-react";
 import Link from "next/link";
+import { useId } from "react";
 import { useDueTasks, useShowTasks } from "../state/task-due";
 import { localDate } from "../state/view";
 
@@ -51,10 +52,12 @@ export function TaskDueLane({ from, to }: { from: string; to: string }) {
 /** Sidebar switch for the tasks lane. */
 export function ShowTasksSetting() {
   const [show, setShow] = useShowTasks();
+  // The switch appears in both the sidebar and the settings page.
+  const id = useId();
   return (
-    <label className="cal-calendar-choice" htmlFor="cal-show-tasks">
+    <label className="cal-calendar-choice" htmlFor={id}>
       <Checkbox
-        id="cal-show-tasks"
+        id={id}
         checked={show}
         onCheckedChange={(checked) => setShow(checked === true)}
         aria-label="Show tasks with due dates"
