@@ -375,9 +375,10 @@ jobs:
         run: node apps/mobile/e2e/ios-e2e.mjs
       # MOB-P3c / MOB-07b: re-sync the Debug shell in bundled mode with a fixture export and probe
       # capacitor://localhost (startup features, build-time CSP, hostile device files). It runs even
-      # when the remote fixture step failed, so both verdicts reach the log.
+      # when the remote fixture step failed (once a simulator was selected), so both verdicts reach
+      # the log.
       - name: Exercise the bundled origin with hostile local files
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         env:
           TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
         run: node apps/mobile/e2e/ios-bundled.mjs

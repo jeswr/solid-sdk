@@ -32,6 +32,7 @@ const files = Object.fromEntries(
 const config: ProbeConfig = {
   files,
   staged: nativeFileUrl("android", "/data/user/0/x/cache/share/b/item-0"),
+  content: "https://localhost/_capacitor_content_/x.fileprovider/pdf_preview/h.html",
   notFound: NOT_FOUND_PATHS,
   html: ["/tasks/l/work.2026/"],
   observeMs: 5,
@@ -46,11 +47,19 @@ function passing(): ProbeResult {
     platform: { secureContext: true, webCrypto: true, webLocks: true, indexedDb: true },
     csp: "frame-src 'none'",
     control: { image: "load", fetch: 200 },
-    fetches: { "hostile.html": 403, "hostile.svg": 403, "hostile.js": 403, staged: 403 },
+    fetches: {
+      "hostile.html": 403,
+      "hostile.svg": 403,
+      "hostile.js": 403,
+      "hostile.css": 403,
+      staged: 403,
+      content: 403,
+    },
     frames: {
       html: { href: null, title: null, hostile: false },
       svg: { href: "about:blank", title: "", hostile: false },
       staged: { href: null, title: null, hostile: false },
+      content: { href: null, title: null, hostile: false },
     },
     code: { script: "error", module: "error", worker: "threw", stylesheet: "error", css: "error" },
     applied: { style: "", css: "" },
@@ -59,7 +68,7 @@ function passing(): ProbeResult {
       notFound: NOT_FOUND_PATHS.map((path) => ({ path, status: 404 })),
       html: [{ path: "/tasks/l/work.2026/", status: 200, type: "text/html; charset=utf-8" }],
     },
-    navigation: { html: true, svg: true, staged: true },
+    navigation: { html: true, svg: true, staged: true, content: true, settled: true },
     violations: ["frame-src native-file"],
   };
 }
@@ -78,6 +87,23 @@ describe("hostile local-file verdicts (MOB-07b)", () => {
       /hostile\.html was served/,
     ],
     ["staged fetch evidence missing", (r) => delete r.fetches.staged, /fetch evidence for staged/],
+    ["css is served to fetch", (r) => (r.fetches["hostile.css"] = 200), /hostile\.css was served/],
+    ["content URI is served to fetch", (r) => (r.fetches.content = 200), /content was served/],
+    [
+      "content URI loads as a frame",
+      (r) => (r.frames.content = { href: null, title: "mob07b-hostile", hostile: false }),
+      /content loaded/,
+    ],
+    [
+      "content navigation evidence missing",
+      (r) => delete r.navigation.content,
+      /navigation to hostile content/,
+    ],
+    [
+      "the document changed after the navigations",
+      (r) => (r.navigation.settled = false),
+      /changed after the hostile navigations settled/,
+    ],
     [
       "frame loaded by title",
       (r) => (r.frames.svg = { href: null, title: "mob07b-hostile", hostile: false }),
@@ -127,10 +153,17 @@ describe("hostile local-file verdicts (MOB-07b)", () => {
     const result = passing();
     delete result.fetches.staged;
     delete result.frames.staged;
+    delete result.fetches.content;
+    delete result.frames.content;
     result.navigation = {};
-    expect(checkHostileProbes(result, { ...config, staged: undefined, navigate: false })).toEqual(
-      [],
-    );
+    expect(
+      checkHostileProbes(result, {
+        ...config,
+        staged: undefined,
+        content: undefined,
+        navigate: false,
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -350,6 +383,9 @@ describe("deep link, client navigation and offline start (MOB-P3c)", () => {
     webIdForm: true,
     updateScreen: false,
     sameDocument: true,
+    onLine: false,
+    externalFetch: "failed",
+    podFetch: "failed",
   };
   test("an offline cold start reaches the sign-in card", () => {
     expect(checkOfflineStart(offline)).toEqual([]);
@@ -361,6 +397,11 @@ describe("deep link, client navigation and offline start (MOB-P3c)", () => {
       { webIdForm: false },
       { updateScreen: true },
       { sameDocument: false },
+      { onLine: true },
+      { onLine: undefined },
+      { externalFetch: "reached" },
+      { podFetch: "reached" },
+      { podFetch: undefined },
     ])
       expect(checkOfflineStart({ ...offline, ...change })).not.toEqual([]);
   });

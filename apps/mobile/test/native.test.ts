@@ -843,7 +843,7 @@ describe("mobile CI iOS fixture guardrails", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(step).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
-    expect(step).toContain("if: ${{ !cancelled() }}");
+    expect(step).toContain("if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}");
     expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
     const driver = read("e2e/ios-bundled.mjs");
     expect(driver).toContain('"-only-testing:AppUITests/FixtureTests/testBundledOrigin"');

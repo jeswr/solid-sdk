@@ -9,7 +9,7 @@
  * textarea, which the AppUITests read through accessibility only.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -125,11 +125,36 @@ export function checkBundledResult(result, config) {
 }
 
 /**
+ * Copies the iOS shell files a sync rewrites (Info.plist, capacitor.config.json, public/) and
+ * returns a function that puts them back exactly, removing any that did not exist before.
+ * @param {string} appDir
+ * @param {string} store
+ */
+export async function snapshotShell(appDir, store) {
+  const names = ["Info.plist", "capacitor.config.json", "public"];
+  const present = new Map();
+  for (const name of names) {
+    const exists = await stat(join(appDir, name)).then(
+      () => true,
+      () => false,
+    );
+    present.set(name, exists);
+    if (exists) await cp(join(appDir, name), join(store, name), { recursive: true });
+  }
+  return async () => {
+    for (const name of names) {
+      await rm(join(appDir, name), { recursive: true, force: true });
+      if (present.get(name)) await cp(join(store, name), join(appDir, name), { recursive: true });
+    }
+  };
+}
+
+/**
  * @param {{
  *   destination?: string,
  *   artifacts?: string,
  *   run?: typeof command,
- *   plist?: string,
+ *   appDir?: string,
  *   sync?: (env: NodeJS.ProcessEnv) => Promise<unknown>,
  * }} [options]
  */
@@ -137,7 +162,7 @@ export async function runIOSBundled({
   destination = process.env.TEST_DESTINATION,
   artifacts = defaultArtifacts,
   run = command,
-  plist = join(mobile, "ios/App/App/Info.plist"),
+  appDir = join(mobile, "ios/App/App"),
   sync = (env) =>
     execute("pnpm", ["--filter", "@jeswr/app-mobile", "run", "sync:ios"], {
       cwd: root,
@@ -157,8 +182,8 @@ export async function runIOSBundled({
   };
   const bundle = join(artifacts, "AppUITests-bundled.xcresult");
   const attachments = join(artifacts, "ios-bundled-attachments");
-  const plistBefore = await readFile(plist);
   const work = await mkdtemp(join(tmpdir(), "mob-p3c-"));
+  const restore = await snapshotShell(appDir, join(work, "snapshot"));
   await mkdir(artifacts, { recursive: true });
   try {
     if (!/^platform=iOS Simulator,id=[A-Fa-f0-9-]{36}$/.test(destination ?? ""))
@@ -248,8 +273,9 @@ export async function runIOSBundled({
     report.status = "failed";
     report.error = error.stack ?? String(error);
   } finally {
-    // Bundled sync drops the app-bound domain list; put the checked-in plist back.
-    await writeFile(plist, plistBefore);
+    // Bundled sync rewrites Info.plist (no app-bound domains), capacitor.config.json and public/;
+    // put the shell back as it was so a local run does not leave it in bundled mode.
+    await restore();
     await rm(work, { recursive: true, force: true });
     report.finishedAt = new Date().toISOString();
     await writeFile(

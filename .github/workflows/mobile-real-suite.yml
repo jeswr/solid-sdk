@@ -1,10 +1,11 @@
 # AUTHORED-BY Codex GPT-6
+# AUTHORED-BY Claude Opus 5.5
 name: Mobile real-suite Android E2E
 
 on:
-  # The emulator run takes up to an hour and has not yet passed in CI, so pull requests start it
-  # only when they change the mobile host itself. Suite, auth and lockfile changes reach it on main
-  # and by manual dispatch until the lane is green; then widen these paths again.
+  # The emulator run takes up to an hour (it first passed in CI on PR #771), so pull requests start
+  # it only when they change the mobile host itself. Suite, auth and lockfile changes reach it on
+  # main and by manual dispatch; widening these paths is a separate decision.
   pull_request:
     paths:
       - "apps/mobile/**"

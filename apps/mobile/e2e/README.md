@@ -274,10 +274,10 @@ pnpm exec turbo run build --filter='@jeswr/app-suite^...'
 ANDROID_SERIAL=emulator-5554 node apps/mobile/e2e/android-real-suite.mjs
 ```
 
-The driver owns these twelve scenarios, each with bounded readiness/result waits and a report
-entry. It runs 8 right after launch, 9 right after the Drive read, and 10 to 12 last. Scenarios
-8 to 12 are the bundled-mode checks of MOB-P3c
-and the hostile local-file tests of MOB-07b (P3-BUNDLED-EXPORT E4-E6, §6):
+The driver owns these thirteen scenarios, each with bounded readiness/result waits and a report
+entry. It runs 8 to 10 right after launch and before sign-in (they need no session), 11 right
+after the Drive read, and 12 and 13 last. Scenarios 8 to 13 are the bundled-mode checks of
+MOB-P3c and the hostile local-file tests of MOB-07b (P3-BUNDLED-EXPORT E4-E6, §6):
 
 1. Start the existing **CSS 7.2.0** pin from `tools/storage-conformance`, isolated using the web
    suite's Components.js dependency-closure approach. Its in-memory backend listens on a private
@@ -325,38 +325,52 @@ and the hostile local-file tests of MOB-07b (P3-BUNDLED-EXPORT E4-E6, §6):
    build-time CSP `<meta>` with `frame-src 'none'`, `object-src 'none'`, no bare `'self'` and no
    device-file or any-origin source in `script-src`/`worker-src`/`style-src`. The driver installs
    a `securitypolicyviolation` recorder with `Page.addScriptToEvaluateOnNewDocument` (directive and
-   blocked origin only) before that load; startup must record no violation.
-9. **Deep link and client navigation** (after the Drive read, whose `Page.navigate` to
-   `/drive/p/<ref>` is the cold deep link): mark the document, follow the preview's back link (a
-   Next `Link`), then `history.back()`. Both must change the route in the same document and render
-   their destination; the deep-link document must record no CSP violation.
-10. **Hostile local files (MOB-07b).** `run-as` stages `hostile.html`, `hostile.svg`, a
-    `hostile.js` script/stylesheet polyglot, `hostile.css` and a PNG control in the app's cache.
-    The sender app then shares hostile HTML under the display name `../../../files/<evil>.html`;
-    the native inbox must record it as one sanitised segment (`ShareStore.sanitiseName`), keep only
-    `<batch>/item-N` and `batch.properties` under `cache/share`, and no file anywhere in the app's
-    data may carry the evil name. The shared probe (`bundled-checks.ts`, evaluated over CDP) then
-    loads each staged file and the staged share item through
-    `https://localhost/_capacitor_file_/…`: the PNG must load as an image and fetch with 200 (so
-    the refusals are not vacuous); HTML, SVG and the staged item must not be served to `fetch`,
-    must not load in an iframe, and main-frame navigations to them must leave the same document in
-    place; `hostile.js` must not run as a classic script, module or worker, and neither it nor
-    `hostile.css` may apply as a stylesheet. Encoded traversal paths (`%2F`, `%5C`, `%00`) must
-    reach the resolver's 404, and the dotted route `/tasks/l/work.2026/` must be served as HTML.
-    `readChunk` for the staged item must succeed while traversal batch ids, bad indexes and a
-    negative offset are rejected. The batch is discarded through the UI.
-11. **Refused share sources (MOB-07b).** Four shares carry a text sentinel each: the sender's own
+   blocked origin only) and then re-navigates, so the recorder sees that load and every later
+   one, but not the very first launch document; startup must record no violation.
+9. **Hostile local files (MOB-07b, before sign-in).** `run-as` stages `hostile.html`,
+   `hostile.svg`, a `hostile.js` script/stylesheet polyglot, `hostile.css` and a PNG control in
+   the app's cache, plus hostile HTML in the cache folder the app's own `FileProvider` exposes
+   (`pdf_preview`), reached as
+   `https://localhost/_capacitor_content_/org.jeswr.suite.fileprovider/pdf_preview/…`. The shared
+   probe (`bundled-checks.ts`, evaluated over CDP) loads each file through
+   `https://localhost/_capacitor_file_/…` and the content URI: the PNG must load as an image and
+   fetch with 200 (so the refusals are not vacuous); HTML, SVG, JS, CSS and the content URI must
+   not be served to `fetch`; HTML, SVG and the content URI must not load in an iframe, and
+   main-frame navigations to them must leave the same document in place, re-checked once more
+   after a final settling wait; `hostile.js` must not run as a classic script, module or worker,
+   and neither it nor `hostile.css` may apply as a stylesheet. Encoded traversal paths (`%2F`,
+   `%5C`, `%00`) must reach the resolver's 404, and the dotted route `/tasks/l/work.2026/` must be
+   served as HTML. The probe runs twice: once under the page's CSP, and once with CDP
+   `Page.setBypassCSP` enabled (after a re-navigation, disabled again in `finally`) so every
+   request reaches `SuiteWebViewClient`. The second pass must record no CSP violation, so its
+   refusals come from the native sub-frame 403 and media-only MIME filter alone.
+10. **Offline cold start** (before sign-in). Remove the 8443 reverse (confirmed absent from
+    `adb reverse --list`), enable airplane mode (confirmed by `airplane_mode_on`), clear the
+    app's data and launch it. From `/` the bundle must reach `/welcome`, and its "Sign in" link
+    must reach the WebID sign-in card (its form present) in the same document, with no update
+    screen and no CSP violation. The WebView must report `navigator.onLine === false`, and
+    `no-cors` fetches of `https://example.com/` and the pod origin must both fail. The driver
+    then turns airplane mode off, restores the reverse and returns to `/signin` before sign-in.
+    The spec's "You're offline. Connect to sign in." copy is not implemented in the suite yet, so
+    the card itself is the evidence.
+11. **Client navigation from the Drive deep link** (after the Drive read, whose
+    `Page.navigate` to `/drive/p/<ref>` stands in for a deep link): mark the document, follow the
+    preview's back link (a Next `Link`), then `history.back()`. Both must change the route in the
+    same document and render their destination; the deep-link document must record no CSP
+    violation.
+12. **Hostile staged share (MOB-07b).** The sender app shares hostile HTML under the display
+    name `../../../files/<evil>.html`; the native inbox must record it as one sanitised segment
+    (`ShareStore.sanitiseName`), keep only `<batch>/item-N` and `batch.properties` under
+    `cache/share`, and no file anywhere in the app's data may carry the evil name. The probe of
+    scenario 9 runs again with the staged item added: it must not be served to `fetch`, framed or
+    navigated to. `readChunk` for the staged item must succeed while traversal batch ids, bad
+    indexes and a negative offset are rejected. The batch is discarded through the UI.
+13. **Refused share sources (MOB-07b).** Four shares carry a text sentinel each: the sender's own
     non-exported provider **without** a grant (another app's `content://`), `file://` into the
     suite's private storage, the suite's own `FileProvider` (confused deputy), and a
     user-qualified `content://0@…` authority. A control text share follows through the same
     single-thread receiver. After a further two-second window the inbox, read through the real
     `SuiteShareIntake.getPending`, must hold exactly the control batch and no sentinel.
-12. **Offline cold start.** Remove the 8443 reverse, enable airplane mode (confirmed by
-    `airplane_mode_on`), clear the app's data and launch it. From `/` the bundle must reach
-    `/welcome`, and its "Sign in" link must reach the WebID sign-in card in the same document, with
-    no update screen and no CSP violation. Airplane mode is turned off in `finally`.
-    `navigator.onLine` is recorded but not required. The spec's "You're offline. Connect to sign
-    in." copy is not implemented in the suite yet, so the card itself is the evidence.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
@@ -377,7 +391,7 @@ and disposable secrets are removed. The independent
 runs on pull requests that change `apps/mobile`, `packages/suite-native` or the workflow, on
 main pushes that also cover `apps/suite`, `packages/pod-auth` and the lockfile, and by manual
 dispatch. It uploads the report, emulator log and sanitized logcat, and collects logcat when the
-40-minute run step fails or the job is cancelled.
+50-minute run step fails or the job is cancelled.
 
 If a local run is killed before its cleanup, uninstall the sender with
 `adb uninstall org.jeswr.suite.e2e.sharesender` (the next run removes a stale `tcp:8443` reverse
@@ -403,7 +417,7 @@ intent arguments/quoting, signed-in share DOM verdicts, report completion and lo
 `node:vm` page that refuses every hostile load.
 
 This lane proves the native browser leg, scheme return, authenticated private pod read and
-Android text/file intake, and on Android the bundled-mode properties of scenarios 8 to 12,
+Android text/file intake, and on Android the bundled-mode properties of scenarios 8 to 13,
 **only when its emulator run passes**. Host tests and seed-only runs
 cannot establish those properties. It does not prove refresh/restore across process death,
 secure-store biometric behavior (covered separately by the fixture), saving incoming shares to
@@ -422,7 +436,9 @@ serves the page through `SuiteSchemeHandler` at `capacitor://localhost` with **n
 the page runs the shared `bundled-checks.ts` probe against `capacitor://localhost/_capacitor_file_<host path>`
 and publishes its result in the `e2e-result` textarea. The UI test attaches it as
 `e2e-bundled.json`; the host applies the platform-feature, CSP and hostile-file verdicts and writes
-`artifacts/report-ios-bundled.json`. The driver restores the checked-in `Info.plist` afterwards.
+`artifacts/report-ios-bundled.json`. The driver snapshots the shell files the sync rewrites
+(`Info.plist`, `capacitor.config.json` and `public/`) and restores them exactly afterwards. The
+workflow runs this step only when the simulator-selection step succeeded.
 
 ```sh
 TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' node apps/mobile/e2e/ios-bundled.mjs

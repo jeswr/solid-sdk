@@ -134,8 +134,8 @@ export function refusedStreamIntent(stream: string, sentinel: string): string[] 
   ];
 }
 
-/** Scenario count of a complete real-suite run (MOB-07 seven, plus the MOB-P3c/MOB-07b five). */
-export const REAL_SUITE_STEPS = 12;
+/** Scenario count of a complete real-suite run (MOB-07 seven, plus the MOB-P3c/MOB-07b six). */
+export const REAL_SUITE_STEPS = 13;
 
 export interface ShareObservation {
   path: string;

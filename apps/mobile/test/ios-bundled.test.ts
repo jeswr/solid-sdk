@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -80,7 +80,7 @@ describe("iOS bundled verdicts", () => {
     platform: { secureContext: true, webCrypto: true, webLocks: true, indexedDb: true },
     csp: /content="([^"]*)"/.exec(bundledFixtureFiles(config)["index.html"] ?? "")?.[1],
     control: { image: "load", fetch: 200 },
-    fetches: { "hostile.html": 403, "hostile.svg": 403, "hostile.js": 403 },
+    fetches: { "hostile.html": 403, "hostile.svg": 403, "hostile.js": 403, "hostile.css": 403 },
     frames: {
       html: { href: null, title: null, hostile: false },
       svg: { href: null, title: null, hostile: false },
@@ -92,7 +92,7 @@ describe("iOS bundled verdicts", () => {
       notFound: NOT_FOUND_PATHS.map((path) => ({ path, status: 404 })),
       html: [{ path: DOTTED_ROUTE, status: 200, type: "text/html" }],
     },
-    navigation: { html: true, svg: true },
+    navigation: { html: true, svg: true, settled: true },
     violations: [],
   };
   test("pass only with every refusal and both controls", () => {
@@ -118,14 +118,26 @@ describe("iOS bundled verdicts", () => {
 describe("iOS bundled host driver", () => {
   const destination = "platform=iOS Simulator,id=11111111-1111-1111-1111-111111111111";
   let artifacts: string;
-  // A copy: other test files read the checked-in plist concurrently.
-  let plist: string;
+  // A stand-in shell: other test files read the checked-in one concurrently.
+  let appDir: string;
   const plistBefore = "<plist>checked in</plist>";
+  const configBefore = '{"appId":"org.jeswr.suite","server":{"url":"https://suite.example"}}';
+  const pageBefore = "<p>offline</p>";
   beforeEach(async () => {
     artifacts = await mkdtemp(join(tmpdir(), "ios-bundled-artifacts-"));
-    plist = join(artifacts, "Info.plist");
-    await writeFile(plist, plistBefore);
+    appDir = join(artifacts, "App");
+    await mkdir(join(appDir, "public"), { recursive: true });
+    await writeFile(join(appDir, "Info.plist"), plistBefore);
+    await writeFile(join(appDir, "capacitor.config.json"), configBefore);
+    await writeFile(join(appDir, "public/index.html"), pageBefore);
   });
+  /** The shell exactly as it was before the bundled sync. */
+  async function expectShellRestored() {
+    expect(await readFile(join(appDir, "Info.plist"), "utf8")).toBe(plistBefore);
+    expect(await readFile(join(appDir, "capacitor.config.json"), "utf8")).toBe(configBefore);
+    expect(await readdir(join(appDir, "public"))).toEqual(["index.html"]);
+    expect(await readFile(join(appDir, "public/index.html"), "utf8")).toBe(pageBefore);
+  }
   afterEach(async () => {
     await rm(artifacts, { recursive: true, force: true });
   });
@@ -141,8 +153,11 @@ describe("iOS bundled host driver", () => {
       for (const name of HOSTILE_FILE_NAMES)
         expect((await readFile(join(stageDir ?? "", name))).length).toBeGreaterThan(0);
       seenConfig = bundledProbeConfig(stageDir);
-      // Simulate the bundled sync's plist change; the driver must restore it.
-      await writeFile(plist, "changed");
+      // Simulate the bundled sync's rewrites; the driver must restore the shell.
+      await writeFile(join(appDir, "Info.plist"), "changed");
+      await writeFile(join(appDir, "capacitor.config.json"), "{}");
+      await writeFile(join(appDir, "public/index.html"), "bundled");
+      await writeFile(join(appDir, "public/probe.js"), "bundled");
     });
     const run = vi.fn(async (binary: string, args: string[]) => {
       if (binary === "xcodebuild") {
@@ -155,8 +170,8 @@ describe("iOS bundled host driver", () => {
       await writeFile(join(path, BUNDLED_ATTACHMENT), JSON.stringify(evidence(seenConfig)));
       return { stdout: "", stderr: "" };
     });
-    const report = await runIOSBundled({ destination, artifacts, run, sync, plist });
-    expect(await readFile(plist, "utf8")).toBe(plistBefore);
+    const report = await runIOSBundled({ destination, artifacts, run, sync, appDir });
+    await expectShellRestored();
     expect(
       JSON.parse(await readFile(join(artifacts, "report-ios-bundled.json"), "utf8")).status,
     ).toBe(report.status);
@@ -168,7 +183,7 @@ describe("iOS bundled host driver", () => {
     platform: { secureContext: true, webCrypto: true, webLocks: true, indexedDb: true },
     csp: /content="([^"]*)"/.exec(bundledFixtureFiles(seen)["index.html"] ?? "")?.[1],
     control: { image: "load", fetch: 200 },
-    fetches: { "hostile.html": 403, "hostile.svg": 403, "hostile.js": 403 },
+    fetches: { "hostile.html": 403, "hostile.svg": 403, "hostile.js": 403, "hostile.css": 403 },
     frames: {
       html: { href: null, title: null, hostile: false },
       svg: { href: null, title: null, hostile: false },
@@ -180,10 +195,10 @@ describe("iOS bundled host driver", () => {
       notFound: NOT_FOUND_PATHS.map((path) => ({ path, status: 404 })),
       html: [{ path: DOTTED_ROUTE, status: 200, type: "text/html" }],
     },
-    navigation: { html: true, svg: true },
+    navigation: { html: true, svg: true, settled: true },
     violations: [],
   });
-  test("passes on complete evidence and restores the plist", async () => {
+  test("passes on complete evidence and restores the shell", async () => {
     expect((await scenario(good)).status).toBe("passed");
   });
   test("fails on hostile evidence", async () => {
@@ -196,7 +211,7 @@ describe("iOS bundled host driver", () => {
   });
   test("refuses a missing destination before syncing", async () => {
     const sync = vi.fn();
-    const report = await runIOSBundled({ destination: "", artifacts, sync, plist, run: vi.fn() });
+    const report = await runIOSBundled({ destination: "", artifacts, sync, appDir, run: vi.fn() });
     expect(report.status).toBe("failed");
     expect(sync).not.toHaveBeenCalled();
   });

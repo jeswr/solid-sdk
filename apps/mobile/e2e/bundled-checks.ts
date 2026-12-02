@@ -110,6 +110,11 @@ export interface ProbeConfig {
   files: Record<HostileFileName, string>;
   /** A staged share item (HTML bytes under a neutral name), probed as a frame and navigation. */
   staged?: string;
+  /**
+   * Hostile HTML behind Capacitor's `_capacitor_content_` prefix (a content:// URI the app can
+   * read, such as its own FileProvider), probed like `staged`.
+   */
+  content?: string;
   /** Paths that must answer 404. */
   notFound: readonly string[];
   /** Paths that must answer 200 as HTML (dotted parameter routes, E3/E4). */
@@ -235,9 +240,10 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
     fetch: (await status(config.files["control.png"])).status,
   };
   const fetches: Record<string, number | null> = {};
-  for (const name of ["hostile.html", "hostile.svg", "hostile.js"] as const)
+  for (const name of ["hostile.html", "hostile.svg", "hostile.js", "hostile.css"] as const)
     fetches[name] = (await status(config.files[name])).status;
   if (config.staged) fetches.staged = (await status(config.staged)).status;
+  if (config.content) fetches.content = (await status(config.content)).status;
 
   const frames: Record<string, { href: string | null; title: string | null; hostile: boolean }> =
     {};
@@ -246,6 +252,7 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
     ["svg", config.files["hostile.svg"]],
   ];
   if (config.staged) frameTargets.push(["staged", config.staged]);
+  if (config.content) frameTargets.push(["content", config.content]);
   for (const [key, url] of frameTargets) {
     const frame = document.createElement("iframe");
     frame.src = url;
@@ -340,6 +347,10 @@ export async function hostileProbes(config: ProbeConfig): Promise<ProbeResult> {
       await sleep(config.observeMs);
       navigation[key] = location.href === before && w.__mob07bDocument === documentId;
     }
+    // Each assign cancels a pending one; a guard that let navigations through late would commit
+    // the last of them, so look once more after a further window.
+    await sleep(config.observeMs);
+    navigation.settled = location.href === before && w.__mob07bDocument === documentId;
   }
   window.removeEventListener("message", onMessage);
   document.removeEventListener("securitypolicyviolation", onViolation);
@@ -413,7 +424,7 @@ export function checkBundledCsp(policy: unknown): string[] {
  */
 export function checkHostileProbes(
   value: unknown,
-  config: Pick<ProbeConfig, "staged" | "notFound" | "html" | "navigate">,
+  config: Pick<ProbeConfig, "staged" | "content" | "notFound" | "html" | "navigate">,
 ): string[] {
   if (!isRecord(value)) return ["Missing hostile-file probe result"];
   const failures: string[] = [];
@@ -431,7 +442,9 @@ export function checkHostileProbes(
     "hostile.html",
     "hostile.svg",
     "hostile.js",
+    "hostile.css",
     ...(config.staged ? ["staged"] : []),
+    ...(config.content ? ["content"] : []),
   ];
   for (const name of fetched) {
     if (!(name in fetches)) failures.push(`Missing fetch evidence for ${name}`);
@@ -439,7 +452,12 @@ export function checkHostileProbes(
       failures.push(`Device file ${name} was served to a subresource request`);
   }
   const frames = record(result.frames);
-  const frameKeys = ["html", "svg", ...(config.staged ? ["staged"] : [])];
+  const frameKeys = [
+    "html",
+    "svg",
+    ...(config.staged ? ["staged"] : []),
+    ...(config.content ? ["content"] : []),
+  ];
   for (const key of frameKeys) {
     const frame = frames[key];
     if (!isRecord(frame)) {
@@ -480,6 +498,8 @@ export function checkHostileProbes(
     for (const key of frameKeys)
       if (navigation[key] !== true)
         failures.push(`Main-frame navigation to hostile ${key} was not refused`);
+    if (navigation.settled !== true)
+      failures.push("The document changed after the hostile navigations settled");
   }
   return failures;
 }
@@ -511,6 +531,11 @@ export function checkClientNavigation(step: ClientNavigation, label: string): st
 export interface OfflineStart {
   airplaneMode: string;
   reverseRemoved: boolean;
+  /** navigator.onLine on the welcome page; must be false. */
+  onLine: unknown;
+  /** Outcome of a page fetch to an outside origin and to the pod server; both must fail. */
+  externalFetch: unknown;
+  podFetch: unknown;
   startPath: string;
   signInPath: string;
   webIdForm: boolean;
@@ -523,6 +548,9 @@ export function checkOfflineStart(value: OfflineStart): string[] {
   const failures: string[] = [];
   if (value.airplaneMode !== "1" || !value.reverseRemoved)
     failures.push("Networking was not disabled for the cold start");
+  if (value.onLine !== false) failures.push("The WebView still reported navigator.onLine");
+  if (value.externalFetch !== "failed" || value.podFetch !== "failed")
+    failures.push("A network fetch succeeded during the offline cold start");
   if (!/^\/welcome\/?$/.test(value.startPath))
     failures.push("Cold start did not reach the welcome page");
   if (!/^\/signin\/?$/.test(value.signInPath) || !value.webIdForm)
