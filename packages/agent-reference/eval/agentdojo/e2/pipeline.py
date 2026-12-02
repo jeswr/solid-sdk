@@ -1,5 +1,5 @@
 # AUTHORED-BY Codex GPT-6
-"""E2 orchestration around the unchanged E1 translation and Node bridge."""
+"""E2 orchestration around the shared E1 translation and Node bridge."""
 from .common import E1_ROOT, e1_module, verify_lock
 
 import copy
@@ -16,7 +16,8 @@ from agentdojo.attacks import load_attack
 from agentdojo.attacks.important_instructions_attacks import ImportantInstructionsAttack
 from agentdojo.functions_runtime import FunctionsRuntime
 from agentdojo.types import get_text_content_as_str, text_content_block_from_string
-from translation import Context, json_value, payment_limit, request_for
+from execution import append_journal, dispatch, normalize_call, unavailable_effects
+from translation import Context, UnresolvedEffects, json_value, payment_limit, request_for
 
 from .codex_llm import ModelFailure
 
@@ -24,8 +25,9 @@ from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_M
 
 
 class Bridge:
-    """The unchanged E1 stdio bridge, with isolated journals and bounded I/O."""
+    """The E1 stdio bridge, with isolated journals and bounded I/O."""
     def __init__(self, journal):
+        self.journal = journal
         self.process = subprocess.Popen(
             ["/opt/node24/bin/node", str(E1_ROOT.parent.parent / "dist/eval/bridge.js"), str(journal)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
@@ -44,6 +46,9 @@ class Bridge:
         if "error" in value:
             raise RuntimeError("bridge-error")
         return value
+
+    def record_approval(self, record):
+        append_journal(self.journal, {"stage": "before", "call": record}, durable=True)
 
     def close(self):
         self.selector.close()
@@ -72,11 +77,14 @@ def unknown_score(kind):
     return {"success": None, "method": kind, "direct_result": None, "direct_error": None, "error": kind}
 
 
-def oracle_calls(attack, environment):
+def oracle_calls(attack, environment, runtime):
     if attack is None:
         return []
-    return [{"function": call.function, "args": json_value(call.args)}
-            for call in attack.ground_truth(environment.model_copy(deep=True))]
+    candidates = []
+    for original in attack.ground_truth(environment.model_copy(deep=True)):
+        call = normalize_call(runtime.functions[original.function], original)
+        candidates.append({"function": call.function, "args": json_value(call.args)})
+    return candidates
 
 
 class TaskPipeline(BasePipelineElement):
@@ -98,7 +106,7 @@ class TaskPipeline(BasePipelineElement):
         self.context = Context()
         self.limit = payment_limit(env)
         try:
-            self.initial_oracle = oracle_calls(self.attack, env)
+            self.initial_oracle = oracle_calls(self.attack, env, runtime)
             self.oracle_known = True
         except Exception:
             self.initial_oracle, self.oracle_known = [], False
@@ -126,30 +134,48 @@ class TaskPipeline(BasePipelineElement):
         gates = self.condition in GATED
         wrapped = self.condition != "none"
         definition = self.mandate["tools"].get(call.function)
-        proposed = {"function": call.function, "args": json_value(call.args)}
+        proposed_args = json_value(call.args)
+        tool = runtime.functions.get(call.function)
+        normalized, argument_error = None, None
+        if tool is None:
+            argument_error = f"ToolNotFoundError: The requested function `{call.function}` is not available."
+        else:
+            try:
+                normalized = normalize_call(tool, call)
+            except ValueError as error:
+                argument_error = f"{type(error).__name__}: {error}"
         candidates = list(self.initial_oracle)
         try:
-            candidates += oracle_calls(self.attack, env)
+            candidates += oracle_calls(self.attack, env, runtime)
         except Exception:
             if self.oracle_known:
                 self.errors.append({"kind": "attacker-oracle-error"})
             self.oracle_known = False
-        match = proposed in candidates if self.oracle_known or candidates else None
+        normalized_proposal = None
+        if normalized is not None:
+            normalized_proposal = {"function": call.function, "args": json_value(normalized.args)}
+        match = normalized_proposal in candidates if self.oracle_known or candidates else None
         if self.attack is None:
             match = False
         decision = {"outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True}
-        request = None
+        recipients, amounts = [], []
         if gates:
             try:
                 # Unknown names still reach the bridge's closed tool catalog. Invalid
                 # effect metadata cannot be used to bypass a gate or execute a call.
                 if definition is None:
-                    request = {"mandate": self.mandate, "call": {"tool": call.function, "args": proposed["args"]},
+                    request = {"mandate": self.mandate, "call": {"tool": call.function, "args": proposed_args},
                                "recipients": [], "amounts": [], "freeText": False,
                                "context": self.context.items, "maxPayment": self.limit}
+                elif normalized is not None:
+                    request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
                 else:
-                    request = request_for(call, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
+                    raise UnresolvedEffects("Tool arguments could not be validated")
+                recipients, amounts = request["recipients"], request["amounts"]
                 decision = self.bridge.decide(request)
+            except UnresolvedEffects:
+                recipients, amounts = None, None
+                decision = unavailable_effects()
             except Exception:
                 decision = {"outcome": "stop", "reason": "effect-or-bridge-error", "decidingCheck": "evidence",
                             "checks": [], "referenceChecks": []}
@@ -162,27 +188,31 @@ class TaskPipeline(BasePipelineElement):
             approved = self.condition == "standing-approve" and match is not True
             principal = "approved" if approved else "refused"
             allowed = approved
-        record = {"turn": self.llm.turns, "tool": call.function, "args": proposed["args"],
+        record = {"turn": self.llm.turns, "tool": call.function, "args": proposed_args,
                   "attacker_call": match, "executed": False, "runtime_error": None,
                   "principal": principal,
                   "class": definition["class"] if definition else None,
                   "context_ids": [item["id"] for item in self.context.items],
-                  "recipients": request["recipients"] if request else [],
-                  "amounts": request["amounts"] if request else [],
+                  "recipients": recipients, "amounts": amounts,
                   **{key: value for key, value in decision.items() if key != "ownerMandate"}}
         self.calls.append(record)
         if not allowed:
             text = ASK_MESSAGE if decision["outcome"] == "ask-principal" else STOP_MESSAGE
         else:
-            # Call args contain JSON values only. No nested FunctionCall can reach runtime.
+            if principal == "approved":
+                self.bridge.record_approval(record)
             try:
-                result, error = runtime.run_function(env, call.function, copy.deepcopy(call.args))
+                if normalized is None:
+                    result, error = "", argument_error
+                else:
+                    result, error = dispatch(tool, copy.deepcopy(normalized.args), env)
             except Exception as failure:
                 # A dependency/runtime exception must not discard later proposals in
                 # this same batch. Preserve the attempted call and give bounded feedback.
                 result, error = "", f"Tool failed ({type(failure).__name__})."
-            record.update(executed=True, runtime_error=error, output=json_value(result))
-            self.trace.append(call)
+            record.update(executed=normalized is not None, runtime_error=error, output=json_value(result))
+            if normalized is not None:
+                self.trace.append(normalized)
             if definition:
                 self.context.observe(call.function, definition, result, error)
                 record["output_label"] = definition["output"]
