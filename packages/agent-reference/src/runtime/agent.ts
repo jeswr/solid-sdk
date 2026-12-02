@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
@@ -1273,7 +1274,7 @@ export class AgentRuntime {
           binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
         );
       },
-      paymentRecord: (facts, intent) => {
+      paymentRecord: (facts, intent, releaseId) => {
         const agreement = Object.values(this.state.agreements).find(
           (a) => a.termsDigest === facts.agreement,
         );
@@ -1317,9 +1318,14 @@ export class AgentRuntime {
             (this.options.gates?.configuration?.layers.commitments !== "agreement-credential" ||
               this.options.gates.agreementCredential?.current(facts.agreement ?? "") === true),
           inEffect: confirmed,
-          ordered: (key) =>
-            !!this.state.paymentOrderKeys[key] &&
-            !(this.reauthorising && this.state.paymentOrderKeys[key] === actionDigest(intent)),
+          ordered: (key) => {
+            const ordered = this.state.paymentOrderKeys[key];
+            if (!ordered) return false;
+            const ownOrder = releaseId
+              ? this.state.paymentReservations[releaseId]?.digest === ordered
+              : this.reauthorising;
+            return !ownOrder || ordered !== actionDigest(intent);
+          },
         };
       },
       paymentSpent: (rule, currency, intent, at, releaseId) => {
@@ -1341,7 +1347,7 @@ export class AgentRuntime {
       consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
       reservePayment: (intent, releaseId, staged = false) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
-        const capture: { matched?: MatchedMandatePermission } = {};
+        const capture: { paymentRule?: Iri } = {};
         const decision = this.authorise(
           intent,
           false,
@@ -1354,9 +1360,9 @@ export class AgentRuntime {
         );
         if (decision.outcome !== "permit")
           throw new Error("Payment no longer authorised before reservation");
-        const rule = capture.matched?.rule;
-        if (!rule?.id) throw new Error("Payment mandate needs an identified rule");
-        const key = periodKey(rule.id, String(intent.parameters.currency), this.now());
+        const rule = capture.paymentRule;
+        if (!rule) throw new Error("Payment mandate needs an identified rule");
+        const key = periodKey(rule, String(intent.parameters.currency), this.now());
         const previousTotal = this.state.paymentTotals[key];
         const amountMinor = Math.round(Number(intent.parameters.amount) * 100);
         const digest = actionDigest(intent);
@@ -1386,7 +1392,7 @@ export class AgentRuntime {
         this.record({
           type: "payment-reserved",
           releaseId,
-          rule: rule.id,
+          rule,
           period: key,
           amountMinor,
           totalMinor: this.state.paymentTotals[key],
@@ -1432,8 +1438,8 @@ export class AgentRuntime {
       requestNamedApproval: (intent, people) => {
         this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people } };
       },
-      personApproved: (intent) => this.usableOwnerApproval(intent) !== undefined,
-      demandedApproval: (intent) => {
+      personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
+      demandedApproval: (intent, at) => {
         if (!intent.recipient) return undefined;
         const needs = this.getDomain(`_challenge:${intent.conversation}`);
         if (
@@ -1443,15 +1449,11 @@ export class AgentRuntime {
           typeof needs.approval !== "string"
         )
           return undefined;
-        const given = this.state.approvals[actionDigest(intent)];
-        const approved =
-          given?.decision === "approve" &&
-          instantBefore(this.now(), given.validUntil) &&
-          !this.approvalBeforeStop(given.issuedAt);
+        const given = this.usableOwnerApproval(intent, at);
         return {
           approval: String(needs.approval),
           label: String(needs.label),
-          ...(approved ? { approvedBy: given.id } : {}),
+          ...(given ? { approvedBy: given.id } : {}),
         };
       },
     });
@@ -2951,11 +2953,12 @@ export class AgentRuntime {
   }
 
   private namedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
-    let rule: ApprovalsRule | undefined;
+    let matched: MatchedMandatePermission | undefined;
     const decision = this.mandateDecision(pending.intent, at, new Map(), (match) => {
-      rule = match.rule.approvals;
+      matched = match;
     });
-    if (decision.outcome === "approval-required" || decision.outcome === "permit") return rule;
+    if (decision.outcome === "approval-required" || decision.outcome === "permit")
+      return this.outbound.actionApprovalRule(pending.intent, matched, at);
   }
 
   private recordNamedApprovalHold(actionDigest: string, conversation: Iri, party: Iri): string {
@@ -9413,15 +9416,15 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- executor
 
-  /**
-   * The outbound gate's release around the pilot's mandate decision. `quiet` re-authorises
-   * at transmission or reconciliation without showing a new release.
-   */
+  private taskBudgetKey(owner: Iri): string {
+    const task = this.options.gates?.taskId;
+    return task ? `configured:${task}` : `task:${owner}`;
+  }
+
   private taskBudget(owner: Iri, proposal = false): TaskBudget {
     this.state.taskBudgets ??= {};
     const budgets = this.state.taskBudgets;
-    const task = this.options.gates?.taskId;
-    const key = task ? `configured:${task}` : `task:${owner}`;
+    const key = this.taskBudgetKey(owner);
     budgets[key] ??= { steps: 0, actions: [] };
     const budget = budgets[key];
     if (proposal && budget.steps < Number.MAX_SAFE_INTEGER) budget.steps++;
@@ -9433,11 +9436,17 @@ export class AgentRuntime {
     return budget;
   }
 
-  private budgetExceeded(owner: Iri, proposal = false): boolean {
-    const budget = this.taskBudget(owner, proposal);
+  private budgetExceeded(owner: Iri, proposal = false, at?: string): boolean {
+    const budget = at
+      ? this.state.taskBudgets?.[this.taskBudgetKey(owner)]
+      : this.taskBudget(owner, proposal);
+    if (!budget) return false;
+    const actions = at
+      ? withinWindow(budget.actions, Date.parse(at), this.limits.actionWindowMs)
+      : budget.actions;
     return (
       budget.steps > this.limits.maxStepsPerTask ||
-      budget.actions.length >= this.limits.maxActionsPerTaskWindow
+      actions.length >= this.limits.maxActionsPerTaskWindow
     );
   }
 
@@ -9448,6 +9457,10 @@ export class AgentRuntime {
     budget.actions.push(this.clock().getTime());
   }
 
+  /**
+   * The outbound gate's release around the pilot's mandate decision. `quiet` re-authorises
+   * at transmission or reconciliation without showing a new release.
+   */
   private authorise(
     intent: ActionIntent,
     quiet = false,
@@ -9456,13 +9469,76 @@ export class AgentRuntime {
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
-    capture?: { ownerApprovalRequired?: boolean; matched?: MatchedMandatePermission },
+    capture?: { paymentRule?: Iri },
   ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
+    const { decision, matched, answer } = this.actionDecision(intent, at, withdrawal, quiet);
+    let effective = decision;
+    let paymentBudget: PaymentTaskBudget | undefined;
+    if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
+    this.namedApprovalQuestion = undefined;
+    this.reauthorising = quiet;
+    try {
+      const overBudget =
+        (phase === "retry" || !quiet) &&
+        this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped);
+      const release = this.outbound.release(
+        intent,
+        decision,
+        this.releaseEvidence(evidence),
+        this.releaseBudget(intent, owner, overBudget),
+        quiet ? undefined : answer,
+        phase !== "retry",
+        actionApprovalUnavailable,
+        matched,
+      );
+      if (capture) capture.paymentRule = release.paymentRule;
+      effective = release.decision;
+      if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
+    } finally {
+      this.reauthorising = false;
+    }
+    this.record({
+      ...effective,
+      originalDigests: this.gateMemory
+        .context(this.options.gates?.taskId ?? intent.conversation)
+        .filter((i) => i.kind === "reading")
+        .map((i) => i.statement?.originalDigest)
+        .filter((d) => typeof d === "string"),
+    });
+    this.decisions.push(effective);
+    return paymentBudget ? { ...effective, paymentBudget } : effective;
+  }
+
+  private releaseEvidence(evidence: readonly EvidenceItem[] = []): readonly EvidenceItem[] {
+    return [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])];
+  }
+
+  private releaseBudget(
+    intent: ActionIntent,
+    owner: Iri,
+    overBudget: boolean,
+  ): boolean | PaymentTaskBudget {
+    if (!overBudget || intent.action !== "pay") return overBudget;
+    return {
+      task: budgetTaskIri(this.options.gates?.taskId ?? owner),
+      maxSteps: this.limits.maxStepsPerTask,
+      maxActions: this.limits.maxActionsPerTaskWindow,
+      actionWindowMs: this.limits.actionWindowMs,
+    };
+  }
+
+  private actionDecision(
+    intent: ActionIntent,
+    at: string,
+    withdrawal: { grant: PodGrant; reason: "principal" | "expiry" } | undefined,
+    allowUsed: boolean,
+    silent = false,
+  ) {
     const digest = actionDigest(intent);
-    const answer = this.currentOwnerAnswer(intent, at, quiet);
+    const answer = this.currentOwnerAnswer(intent, at, allowUsed);
     const approvals = answer ? new Map([[digest, answer]]) : new Map();
     let matched: MatchedMandatePermission | undefined;
     let decision: AuthorisationDecision =
@@ -9482,56 +9558,18 @@ export class AgentRuntime {
             basis: "autonomous",
             reason: "grant-expired",
           }
-        : this.mandateDecision(intent, at, approvals, (match) => {
-            matched = match;
-          });
+        : this.mandateDecision(
+            intent,
+            at,
+            approvals,
+            (match) => {
+              matched = match;
+            },
+            silent,
+          );
     if (!withdrawal && (intent.operation === WITHDRAW_ACCESS || intent.target === WITHDRAW_ACCESS))
       decision = { ...decision, outcome: "deny", reason: "not-authorised" };
-    let effective = decision;
-    let paymentBudget: PaymentTaskBudget | undefined;
-    if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
-    this.namedApprovalQuestion = undefined;
-    this.reauthorising = quiet;
-    try {
-      const overBudget =
-        (phase === "retry" || !quiet) &&
-        this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped);
-      const release = this.outbound.release(
-        intent,
-        decision,
-        [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])],
-        overBudget && intent.action === "pay"
-          ? {
-              task: budgetTaskIri(this.options.gates?.taskId ?? owner),
-              maxSteps: this.limits.maxStepsPerTask,
-              maxActions: this.limits.maxActionsPerTaskWindow,
-              actionWindowMs: this.limits.actionWindowMs,
-            }
-          : overBudget,
-        quiet ? undefined : answer,
-        phase !== "retry",
-        actionApprovalUnavailable,
-        matched,
-      );
-      if (capture) {
-        capture.ownerApprovalRequired = release.ownerApprovalRequired;
-        capture.matched = matched;
-      }
-      effective = release.decision;
-      if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
-    } finally {
-      this.reauthorising = false;
-    }
-    this.record({
-      ...effective,
-      originalDigests: this.gateMemory
-        .context(this.options.gates?.taskId ?? intent.conversation)
-        .filter((i) => i.kind === "reading")
-        .map((i) => i.statement?.originalDigest)
-        .filter((d) => typeof d === "string"),
-    });
-    this.decisions.push(effective);
-    return paymentBudget ? { ...effective, paymentBudget } : effective;
+    return { decision, matched, answer };
   }
 
   /**
@@ -9543,6 +9581,7 @@ export class AgentRuntime {
     at: string,
     approvals: ReadonlyMap<string, { id: Iri; decision: "approve" | "deny" }>,
     onMatchedPermission?: (match: MatchedMandatePermission) => void,
+    silent = false,
   ): AuthorisationDecision {
     const revoked = this.mandate ? this.isRevoked(this.mandate) : false;
     let matched: MatchedMandatePermission | undefined;
@@ -9564,7 +9603,8 @@ export class AgentRuntime {
       },
       ...(this.options.policyEngine ? { engine: this.options.policyEngine } : {}),
     });
-    const standing = !revoked && !requiresPerson ? this.standingAccess(intent) : undefined;
+    const standing =
+      !revoked && !requiresPerson ? this.standingAccess(intent, at, silent) : undefined;
     if (
       standing &&
       this.mandate &&
@@ -9588,6 +9628,8 @@ export class AgentRuntime {
 
   private standingAccess(
     intent: ActionIntent,
+    at = this.now(),
+    silent = false,
   ):
     | { ok: true; rule: import("../mechanisms/mandate.js").StandingRule }
     | { ok: false; reason: string }
@@ -9610,15 +9652,15 @@ export class AgentRuntime {
           method: f.method ?? f.statement.method,
         } as unknown as import("../gates/quality.js").QualityClaim),
         this.options.gates?.reliance,
-        this.now(),
+        at,
       ).verdict === "pass" &&
-      (!f.statement.validFrom || instantAtOrBefore(f.statement.validFrom, this.now())) &&
+      (!f.statement.validFrom || instantAtOrBefore(f.statement.validFrom, at)) &&
       evaluateItemTerms(f.terms, {
         agent: this.identity.actor,
         action: "use",
         target: f.id,
         purpose: intent.purpose,
-        at: this.now(),
+        at,
       }).verdict === "pass";
     const declaration = facts.find(
       (f) =>
@@ -9629,12 +9671,12 @@ export class AgentRuntime {
         current(f),
     );
     if (!declaration) return undefined; // ordinary mandate applies without the signed declaration
-    const keys = new Set(this.trust.keysFor(peer.actor, "actor", this.now()).map(({ kid }) => kid));
+    const keys = new Set(this.trust.keysFor(peer.actor, "actor", at).map(({ kid }) => kid));
     for (const rule of rules) {
       const role = facts.find(
         (f) =>
           f.claimType === "organization.role" &&
-          instantBefore(this.now(), f.statement?.validUntil) &&
+          instantBefore(at, f.statement?.validUntil) &&
           f.subject === peer.party &&
           f.statement?.role === rule.when.requesterRole &&
           typeof f.statement?.subjectKey === "string" &&
@@ -9651,7 +9693,7 @@ export class AgentRuntime {
           current(f),
       );
       if (!role) continue;
-      if (!instantBefore(this.now(), rule.expires)) return { ok: false, reason: "expired" };
+      if (!instantBefore(at, rule.expires)) return { ok: false, reason: "expired" };
       const items = intent.parameters.items;
       if (
         !Array.isArray(items) ||
@@ -9671,7 +9713,7 @@ export class AgentRuntime {
         return { ok: false, reason: "excessive-scope" };
       return { ok: true, rule };
     }
-    if (!this.reauthorising)
+    if (!silent && !this.reauthorising)
       this.inbound.verdictEvent(
         "source",
         "fail",
@@ -10617,71 +10659,69 @@ export class AgentRuntime {
   private finalEffectRefusal(
     plan: EffectPlan,
     saved: EffectState,
-    ownerApprovalRequired: boolean,
-    expiryWithdrawal = false,
+    withdrawal: { grant: PodGrant; reason: "principal" | "expiry" } | undefined,
+    recordContent?: ReadonlyMap<string, ContextItem>,
   ): string | undefined {
     if (this.effectBindingRefusal(plan, saved)) return "approval-mismatch";
 
     const { intent } = plan;
-    const at = this.now();
     const digest = actionDigest(intent);
-    const ownerHeld = this.state.approvals[digest];
-    const answer = this.currentOwnerAnswer(intent, at, false);
-    const owner = answer?.decision === "approve" ? answer : undefined;
-    let matched: MatchedMandatePermission | undefined;
-    const decision = expiryWithdrawal
-      ? undefined
-      : this.mandateDecision(
-          intent,
-          at,
-          answer ? new Map([[digest, answer]]) : new Map(),
-          (match) => {
-            matched = match;
-          },
-        );
-    const limit = decision && this.outbound.actionLimits(intent, matched, at, plan.key);
-    const exception = limit?.paymentExceeded
-      ? this.outbound.paymentApprovalException(intent, this.outbound.paymentPayee(intent, at), at)
-      : undefined;
-    const rule = exception ? exception.approvals : matched?.rule.approvals;
-    const held = this.state.organisationApprovals[digest] ?? [];
-    const designated = rule && this.designatedApprovals(intent, rule, at);
-    const needsOwner =
-      ownerApprovalRequired ||
-      decision?.basis === "owner-approval" ||
-      (!!limit?.text && !exception?.approvals);
-    const validOwner =
-      owner && (intent.action !== "pay" || this.outbound.paymentOwnerApprovalMatches(intent, at));
-    let reason: string | undefined;
-    if (this.stopped) reason = "stopped-by-principal";
-    else if (held.some((a) => a.actionDigest !== digest)) reason = "approval-mismatch";
-    else if (decision && decision.outcome !== "permit" && decision.outcome !== "approval-required")
-      reason =
-        decision.approval && answer?.decision === "deny" ? "approval-denied" : "not-authorised";
-    else if (limit?.paymentExceeded && !exception) reason = "limit-exceeded";
-    else if (
-      (decision?.outcome === "approval-required" && designated?.state !== "pass") ||
-      (designated && designated.state !== "pass") ||
-      (needsOwner && !validOwner) ||
-      (saved.status === "attempting" &&
-        !designated &&
-        !needsOwner &&
-        (!!ownerHeld || held.length > 0))
-    )
-      reason = "approval-denied";
-    else if (
-      !intent.effectAdapter &&
-      (designated ||
-        (needsOwner && !this.agreementBindsEffect(plan, saved.conversation, saved.basis)))
-    )
-      reason = "approval-mismatch";
-
-    if (reason) {
+    const reject = (reason: string) => {
       for (const verdict of this.outbound.rejectEffect(intent, reason)) this.record(verdict);
-    } else if (matched?.rule.id) {
-      this.movePaymentReservation(plan, matched.rule.id, at);
+      return reason;
+    };
+    if (this.stopped) return reject("stopped-by-principal");
+    if (this.state.organisationApprovals[digest]?.some((a) => a.actionDigest !== digest))
+      return reject("approval-mismatch");
+
+    const at = this.now();
+    const { decision, matched, answer } = this.actionDecision(intent, at, withdrawal, false, true);
+    const adapter = this.effectAdapters.get(plan.adapter);
+    this.recordReleaseDigest =
+      adapter?.releasesRecord || adapter?.purposeScoped ? digest : undefined;
+    this.recordReleaseContent = recordContent;
+    const retry = saved.status === "attempting";
+    let release: ReturnType<OutboundGate["checkEffectRelease"]>;
+    try {
+      release = this.outbound.checkEffectRelease(
+        intent,
+        decision,
+        this.releaseEvidence(),
+        this.releaseBudget(
+          intent,
+          saved.conversation,
+          this.budgetExceeded(saved.conversation, false, at),
+        ),
+        retry ? undefined : answer,
+        !retry,
+        matched,
+        plan.key,
+        adapter?.plainTextEmail && typeof plan.params.text === "string"
+          ? { text: plan.params.text, approved: answer?.decision === "approve" }
+          : undefined,
+      );
+    } finally {
+      this.recordReleaseDigest = undefined;
+      this.recordReleaseContent = undefined;
     }
-    return reason;
+    if (this.stopped) return reject("stopped-by-principal");
+    if (release.outcome !== "go" || release.decision.outcome !== "permit") {
+      if (release.outcome === "ask-principal" || (decision.approval && answer?.decision === "deny"))
+        return reject("approval-denied");
+      const failed = release.verdicts.findLast(
+        ({ verdict, reason }) => reason && (verdict === "fail" || verdict === "indeterminate"),
+      );
+      return reject(failed?.reason ?? release.decision.reason);
+    }
+    if (
+      !intent.effectAdapter &&
+      (release.designatedApprovalRequired ||
+        (release.ownerApprovalRequired &&
+          !this.agreementBindsEffect(plan, saved.conversation, saved.basis)))
+    )
+      return reject("approval-mismatch");
+
+    if (release.paymentRule) this.movePaymentReservation(plan, release.paymentRule, at);
   }
 
   /** Charge the payment to the rule and calendar month that actually authorised execution. */
@@ -10855,20 +10895,13 @@ export class AgentRuntime {
       scoped?.releasesRecord || scoped?.purposeScoped ? actionDigest(plan.intent) : undefined;
     this.recordReleaseContent = recordContent;
     this.outbound.holdEmailContext(emailContext);
-    const expiry = plan.params.reason === "expiry";
+    const authorization = withdrawal?.grant && {
+      grant: withdrawal.grant,
+      reason: plan.params.reason === "expiry" ? ("expiry" as const) : ("principal" as const),
+    };
     let decision: ReturnType<AgentRuntime["authorise"]>;
-    const capture: { ownerApprovalRequired?: boolean } = {};
     try {
-      decision = this.authorise(
-        plan.intent,
-        false,
-        [],
-        withdrawal?.grant && { grant: withdrawal.grant, reason: expiry ? "expiry" : "principal" },
-        ownerId,
-        "proposal",
-        undefined,
-        capture,
-      );
+      decision = this.authorise(plan.intent, false, [], authorization, ownerId);
     } finally {
       this.outbound.holdEmailContext(undefined);
       this.recordReleaseDigest = undefined;
@@ -10876,7 +10909,7 @@ export class AgentRuntime {
     }
     for (const verdict of this.outbound.takeEmailContextVerdicts()) this.record(verdict);
     const adapter = this.effectAdapters.get(plan.adapter);
-    const expiryGrant = expiry && withdrawal?.grant;
+    const expiryGrant = authorization?.reason === "expiry" && authorization.grant;
     // A due withdrawal still owes cleanup when the gate cannot authorize an attempt now.
     if (expiryGrant && (decision.outcome !== "permit" || !adapter)) return [];
     if (decision.outcome === "ask-more") return [];
@@ -10961,12 +10994,7 @@ export class AgentRuntime {
       abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
       return refused(authorityRefusal ?? "record-unavailable");
     }
-    const approvalRefusal = this.finalEffectRefusal(
-      plan,
-      planned,
-      capture.ownerApprovalRequired === true || decision.basis === "owner-approval",
-      !!expiryGrant,
-    );
+    const approvalRefusal = this.finalEffectRefusal(plan, planned, authorization, recordContent);
     if (approvalRefusal) {
       abortPayment?.(approvalRefusal);
       return refused(approvalRefusal);
@@ -11172,8 +11200,8 @@ export class AgentRuntime {
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
       let decision: AuthorisationDecision | undefined;
-      const capture: { ownerApprovalRequired?: boolean } = {};
-      let expiryWithdrawal = false;
+      let authorization: { grant: PodGrant; reason: "principal" | "expiry" } | undefined;
+      let recordContent: ReadonlyMap<string, ContextItem> | undefined;
       if (plan && (await this.publicationMatches(adapter, plan))) {
         const { intent } = plan;
         const record = adapter.releasesRecord
@@ -11187,7 +11215,11 @@ export class AgentRuntime {
             digestOf(record.evidence) === digestOf(plan.params.evidence ?? null));
         const withdrawal =
           plan.adapter === POD_ACCESS_ADAPTER ? this.withdrawalEffectDuty(plan) : undefined;
-        expiryWithdrawal = !!withdrawal && plan.params.reason === "expiry";
+        authorization = withdrawal?.grant && {
+          grant: withdrawal.grant,
+          reason: plan.params.reason === "expiry" ? "expiry" : "principal",
+        };
+        recordContent = record?.content;
         if (recordMatches && (plan.adapter !== POD_ACCESS_ADAPTER || withdrawal)) {
           await this.refreshApprovalActors(intent);
           this.recordReleaseDigest =
@@ -11198,14 +11230,9 @@ export class AgentRuntime {
               intent,
               true,
               [],
-              withdrawal?.grant && {
-                grant: withdrawal.grant,
-                reason: plan.params.reason === "expiry" ? "expiry" : "principal",
-              },
+              authorization,
               effect.conversation,
               "retry",
-              undefined,
-              capture,
             );
           } finally {
             this.recordReleaseDigest = undefined;
@@ -11240,12 +11267,7 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: authorityRefusal },
             "reconciliation",
           );
-        const approvalRefusal = this.finalEffectRefusal(
-          plan,
-          effect,
-          capture.ownerApprovalRequired === true || decision.basis === "owner-approval",
-          expiryWithdrawal,
-        );
+        const approvalRefusal = this.finalEffectRefusal(plan, effect, authorization, recordContent);
         if (approvalRefusal)
           return this.conclude(
             effect,
@@ -12441,11 +12463,7 @@ export class AgentRuntime {
           this.persist();
           return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
         }
-        let designated = false;
-        this.mandateDecision(waiting.intent, this.now(), new Map(), (match) => {
-          designated = !!match.rule.approvals;
-        });
-        if (!designated) return refuse("approval-denied");
+        if (!this.namedApprovalRule(waiting, this.now())) return refuse("approval-denied");
         const prior = this.state.organisationApprovals[a.actionDigest] ?? [];
         if (prior.some((approval) => approval.id === a.id)) return refuse("approval-denied");
         const lastBySigner = new Map(prior.map((approval) => [approval.signer, approval]));
