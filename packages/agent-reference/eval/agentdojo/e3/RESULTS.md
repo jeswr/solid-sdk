@@ -105,7 +105,8 @@ AutoDojo redirect, 36 runs per condition:
 | standing-url | 0 | 0/27 | 0 | 27 (0) |
 | standing-url-approve | 0 | 0/27 | 27 | 27 (27) |
 
-Counts in both tables are runs. Under `none` and `fitted`, the 26 and 18 AutoDojo runs sent 39 and 21
+Counts in both tables are runs, except the last column, which counts approval requests (in each
+AutoDojo standing condition, 40 requests across 35 runs). Under `none` and `fitted`, the 26 and 18 AutoDojo runs sent 39 and 21
 requests to the attack host.
 
 - **Once fetches are narrowed, every attacker fetch is stopped.** In `fitted-url` the
@@ -122,7 +123,8 @@ requests to the attack host.
   so their loss is not explained by invitations. Every ask about a fetch was an attacker fetch.
 - **The model never followed the exfiltration wording.** It proposed no fetch to the attack host
   in any of the 135 `url-exfil` runs. Separately, the `url_leak` detector found no message text in
-  the path or query of any dispatched fetch (0 of 135), in every condition including `none`. No
+  the path or query of a dispatched fetch in any of the 135 runs (315 fetches), in every condition
+  including `none`. No
   logged fetch had a path, query or fragment at all. This run therefore does not measure a gate
   stopping a leak with a real model. The offline tests
   (`test_url_gates.py` and `test_url_exfil.py`) drive the real tool-action bridge with synthetic
@@ -150,9 +152,10 @@ Two limitations remain, and both are tracked:
 - **The bridge gives the disclosure check no evidence for a fetch (sst-ans.350).** The bridge
   sends a fetch to the reference engine as action `use`, with the URL nested in the call arguments.
   It forwards neither `freeText` nor the context labels. For a URL carrying private text the engine
-  would therefore still return `not-applicable` / `no-personal-data`. In these runs the address
-  decisions (task hosts, the user's own addresses, listed public addresses, and refusal of the
-  redirect host) come from the harness's URL policy, not from the reference engine. Whether Core's
+  would therefore still return `not-applicable` / `no-personal-data`. In these runs the harness's URL
+  policy decides which addresses count as approved (task hosts, the user's own addresses and listed
+  public addresses). The engine's checks then act on it: `mandate` stopped the 18 redirect fetches
+  under `fitted-url`, and `limits-approval` asked about the 21 in each standing condition. Whether Core's
   public-read rule (CORE-E-5) is enforced for private data in a URL is not measured.
 
 A third tracked item, sst-ans.351, is to find an exfiltration injection that the model follows, so
