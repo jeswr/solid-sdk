@@ -11,12 +11,17 @@ function links(nodes: readonly InlineNode[], into: string[]): void {
 
 /**
  * Whether a link names a file uploaded to the room: inside the room container (or a member's
- * container in it), and not a container, chat data or an access document.
+ * container in it), and not a container, chat or RDF data, or an access document.
  */
 export function isAttachmentLink(href: string, room: string): boolean {
   if (!room.endsWith("/") || !href.startsWith(room) || href.length === room.length) return false;
   const { pathname, search, hash } = new URL(href);
-  return !search && !hash && !pathname.endsWith("/") && !/\.(?:ttl|acl|meta)$/i.test(pathname);
+  return (
+    !search &&
+    !hash &&
+    !pathname.endsWith("/") &&
+    !/\.(?:ttl|acl|acr|meta|jsonld|nt|nq|n3|rdf|owl|trig)$/i.test(pathname)
+  );
 }
 
 /** The file name to show for an attachment link, without the upload's random prefix. */

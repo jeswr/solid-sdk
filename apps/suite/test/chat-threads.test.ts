@@ -42,6 +42,12 @@ it("summarises live replies: count, newest reply time and authors in order of fi
 });
 
 it("orders replies by time, then identifier, whatever order they arrive in", () => {
+  const timeless: ThreadMessage = { id: "t", inReplyTo: "r" };
+  for (const order of [
+    [root, first, timeless],
+    [root, timeless, first],
+  ])
+    expect(threadMessages(order, "r").map((message) => message.id)).toEqual(["r", "t", "a"]);
   const twin = { ...first, id: "a2" };
   expect(threadMessages([twin, again, root, first], "r").map((message) => message.id)).toEqual([
     "r",

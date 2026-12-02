@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message } from "../src/apps/chat/lib/client";
 import { PreferencesStore } from "../src/apps/chat/lib/client/preferences-store";
+import { ChatModelError } from "../src/apps/chat/lib/model";
 import { ChatProvider, type ChatSession } from "../src/apps/chat/state/chat-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeIdentifierRef, encodeRef } from "../src/lib/refs";
@@ -453,6 +454,13 @@ it("lets the room's creator add people from the header, and nobody else", async 
   await settle();
   expect(again.querySelector('[role="alert"]')?.textContent).toBe(
     "Couldn't add these people. Try again.",
+  );
+  // Too many people at once gets its own plain message.
+  added.mockRejectedValueOnce(new ChatModelError("too-many"));
+  await click(again.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(again.querySelector('[role="alert"]')?.textContent).toBe(
+    "Add at most 50 people at a time.",
   );
   const cancel = [...again.querySelectorAll("button")].find(
     (node) => node.textContent === "Cancel",

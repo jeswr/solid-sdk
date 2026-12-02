@@ -14,6 +14,7 @@ import {
 } from "@jeswr/suite-ui";
 import { useState } from "react";
 import type { Room } from "../lib/client";
+import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useChat, useChatActions } from "../state/chat-context";
 import { useProfile } from "./chat-app";
 
@@ -74,7 +75,12 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                     );
                   onClose();
                 },
-                () => setError("Couldn't add these people. Try again."),
+                (failure: unknown) =>
+                  setError(
+                    failure instanceof ChatModelError && failure.code === "too-many"
+                      ? `Add at most ${MAX_PEOPLE_PER_ADD} people at a time.`
+                      : "Couldn't add these people. Try again.",
+                  ),
               )
               .finally(() => setBusy(false));
           }}
