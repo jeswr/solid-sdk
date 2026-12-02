@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-42b) -->
 # Trust roots (draft)
 
 Draft 0.1, 2 December 2026. Normative once adopted. This document states the
@@ -52,10 +53,12 @@ The agent's own keys are held in separate local key custody.
 
 ## 3. Resolution at check time
 
-- **TA-1. Starting a resolution.** The gate MUST start from the current principal's accepted
-  roots and apply the suites and profile in force. The suite MUST bound retrieval, including
-  the number of hops, time and response size, and define permitted endpoints and redirects.
-  Roots and resolution caches MUST be isolated between principals.
+- **TA-1. Starting a resolution.** For a fresh decision, the gate MUST start from the
+  principal's current accepted roots and apply the suites and profile in force. TA-11 permits
+  a provisional root only for the exact retry. TA-13 governs re-checking a recorded item.
+  The suite MUST bound retrieval, including the number of hops, time and response size, and
+  define permitted endpoints and redirects. Roots, including provisional roots, resolution
+  caches, pending holds and first-contact approvals MUST be isolated between principals.
 - **TA-2. Authenticating the root.** **Proposed** (open question 1). A suite MUST state how it
   authenticates each supported kind of root. For WebID or `did:web`, it MUST authenticate the
   configured HTTPS origin and verify the binding to the expected identifier under the suite's
@@ -92,14 +95,18 @@ The agent's own keys are held in separate local key custody.
 - **TA-7. Lifetime and invalidation.** Reuse MUST end by the earliest expiry of the root, any hop,
   status assertion or verification method on the path, or the local freshness limit. The gate MUST
   apply current vetoes on every use and invalidate affected entries on a known change to the root,
-  scope, key or status. It MUST recheck mutable conditions before an action with lasting effect
-  under CORE-S-2. Historical receipt evidence MUST be kept apart from evidence eligible for a fresh
-  decision.
+  scope, key or status. Authenticated supersession of any path element MUST invalidate the
+  affected entries. For example, a root may replace its delegation to a register. The gate
+  MUST NOT reuse a superseded route, even during an outage. It MUST recheck mutable conditions
+  before an action with lasting effect under CORE-S-2. Historical receipt evidence MUST be kept
+  apart from evidence eligible for a fresh decision.
 - **TA-8. Reuse during an outage.** **Proposed** (open question 2). When a lookup is unavailable,
   the gate MAY reuse a still-current verified entry only if the profile permits it and TA-6 and
-  TA-7 are satisfied. The profile MAY set tighter freshness limits or require an online check,
-  for example for regulated disclosure or payment. When the entry is absent, stale or cannot be
-  verified for reuse, the gate MUST give `indeterminate` with `lookup-failed`.
+  TA-7 are satisfied. Current denials, withdrawals and unresolved conflicts MUST take precedence
+  over cached positive answers, even during an outage. Their verdicts follow TA-9 and TA-10.
+  The profile MAY set tighter freshness limits or require an online check, for example for
+  regulated disclosure or payment. If an unavailable lookup still prevents a decision and no
+  entry qualifies for reuse, the gate MUST give `indeterminate` with `lookup-failed`.
 
 ## 5. Failure
 
@@ -136,12 +143,17 @@ reason codes cover these cases.
   provenance, requested scope and expiry. The record MUST name `source-unknown` and the question
   put to the principal.
 
-  The gate MUST bind approval to the held message digest, actor, party, fingerprint, purpose and
-  expiry. Approval adds an expiring direct-party root scoped to the approved purpose and kinds of
-  claim or action. The fingerprint is evidence for that approval and its exact retry only. On the
-  retry the gate MUST resolve the method afresh under the current rules, confirm the approved
-  bindings and rerun every check from the start before consuming the approval. The gate MUST make
-  the root available beyond that retry only after the retry passes and the approval is consumed.
+  The gate MUST authenticate the approval as coming from the receiving principal. The approval
+  MUST bind that principal, the sender's actor and party, the held message digest, the verified
+  fingerprint, the expiry and the exact scope shown in the prompt. That scope MUST name the
+  purposes and kinds of claim or action. The approval permits a provisional direct-party root
+  with that scope and expiry for the exact retry only. The fingerprint is evidence only for
+  that approval and retry.
+
+  On retry the gate MUST resolve the method afresh under the current rules, confirm all approval
+  bindings, check that the approval is unexpired and rerun every check from the start. The gate
+  MUST commit the successful retry, consume the approval and publish the root to the receiving
+  principal's store in one atomic operation. A failed retry consumes nothing and adds no root.
   A refusal by the principal ends the hold. Where the profile requires regulated authority, the
   gate MUST still establish it through the applicable framework.
 - **TA-12. Evidence issuers.** A prompt about an unknown evidence issuer MUST be separate from
@@ -150,12 +162,17 @@ reason codes cover these cases.
 
 ## 7. Historical evidence
 
-- **TA-13. Checking the exact recorded item.** **Proposed** (open question 4). The verifier MUST
-  retain the item's digest and local first receipt or recording time, the receipt-bound public
-  verification method and its validity, and the delegations and supporting path evidence needed
-  to re-check that item after ordinary rotation. It MUST use the locally recorded time to check
-  historical validity and apply current compromise blocks to the key and path. A new action MUST
-  use current evidence.
+- **TA-13. Checking the exact recorded item.** **Proposed** (open question 4). The receipt record
+  MUST bind the item's digest and local first receipt or recording time to the principal, the
+  configuration in force and the authenticated path. The record MUST retain the principal's root
+  acceptance in effect at that time, the public verification method and its validity, and the
+  delegations and supporting path evidence needed to re-check the item after ordinary rotation.
+  The verifier MUST match the item to the exact recorded digest and verify the recorded path
+  under the recorded configuration. It MUST check validity at the locally recorded time,
+  including the scope and validity of the principal's root acceptance. A root accepted only
+  after that time cannot validate the item. The verifier MUST apply current compromise blocks
+  to the key and path. A fresh decision, including a new action, MUST use current evidence
+  under TA-1.
 
 ## 8. Designated approvers
 
@@ -179,15 +196,15 @@ reason codes cover these cases.
 
 | Clause id(s) | Document | Change when adopted |
 |---|---|---|
-| CORE-IN-19, section 6, CORE-K-1 to CORE-K-4 | [Core](01-core.md) | First contact adds a scoped, expiring direct party after a retry bound to the held digest, actor, party and verified fingerprint. K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots and caches. |
+| CORE-IN-19, section 6, CORE-K-1 to CORE-K-4 | [Core](01-core.md) | First contact binds authenticated approval to the receiving principal, sender's actor and party, held digest, verified fingerprint, exact scope and expiry. The successful retry consumes the approval and publishes the root atomically. K-1 scopes direct roots. K-2 separates verified lookup evidence from its reuse in a cache. K-3 puts party and route vetoes in policy. K-4 extends principal isolation to roots, caches, pending holds and first-contact approvals. |
 | CORE-IN-1, CORE-IN-3 to CORE-IN-7, CORE-OUT-3, CORE-S-1 and CORE-S-2, section 9 | [Core](01-core.md) | Integrity resolves the signer independently and keeps failed content from the core and memory. Source acceptance is decided for each claim, subject and purpose, and acceptance cannot carry to another kind of claim. Records show both paths and their freshness and the key used. Mandate issuers and actual outbound recipients use the same binding rules. Status, expiry and policy changes govern evidence and reuse. The reasons distinguish no route, missing key, unavailable or invalid resolution, and verified denial or withdrawal. |
 | TF-2 to TF-7, opening definition, checks and suites | [Trust framework](16-trust-framework.md) | TF-2 records scoped direct-party roots. TF-3 authenticates root identifiers. TF-4 authenticates each delegation and discovers the next method. TF-5 binds the signed party, scope, status, validity and method. An authenticated register may serve a method under the suite. TF-6 records identity and authority evidence and freshness per hop. TF-7 covers conflict, outage and cache use. The register-chain steps and North Bank example follow the register's binding to the bank's key. The new direct-contact suite replaces `pinned-list` in the new configuration. Presented federation chains use the same root bootstrap. For `trusted-index`, the index signs for its own properties and each source signature has its own path. |
 | ID-1 to ID-5, `pinned-key`, `webid`, `did`, `email-endpoint` | [Identity](12-identity.md) | Parties are named by identifiers, with `kid` selecting a method within an authenticated binding. The new baseline uses resolvable methods and their validity history. Exact historical items use local receipt time and current key blocks. First-contact fingerprint evidence applies to one approval and retry. Record-key delegations have independently verified provisioning records. For legacy undated Turtle and JSON, the verifier checks the signer at local load time and logs a setup warning. The suites state accepted DID methods, WebID retrieval rules and evidence that binds a mailbox to an identity. |
 | AY-4 and AY-7, introduction, `jws`, `data-integrity`, `origin-hosted` | [Authenticity](15-authenticity.md) | Results include the resolved method and evidence path, fingerprint and verification time. Unavailable resolution and invalid bindings have distinct outcomes. JWS and Data Integrity resolve keys independently of message-supplied keys or URLs. Origin-hosted verification fetches the address authenticated by the register and records that path. |
 | RL-8 and the certifier example | [Reliance](16b-reliance.md) | A direct contact is accepted within the approved scope. Approval to rely on a particular statement still covers one action. A certifier's authority comes from the applicable framework path. |
 | AC-10 and AC-14, witnessed ranges and ledger inputs | [Accountability](19-accountability.md) | The forum independently resolves role-bound methods for the witness, subject actor, dedicated gate key and segment proofs. Ledger inputs identify the resolution evidence. The verifier keeps historical key and delegation evidence for ranges checked after ordinary rotation. Witness independence and actor and party checks still apply. |
-| BL-1 and BL-2, BL-6 and BL-8, baseline and entry-email prose | [Baseline](20-baseline.md) | New versions name the supported identifier methods and authenticated resolution rules and have their own conformance claims. Closed groups can use direct contact. Public reads can stay anonymous on the requesting side. Linkability depends on reused identifiers and keys. The entry-email table and first-contact question describe mailbox evidence and whether the configuration permits register lookup. BL-6 and BL-8 refer to resolution when verifying descriptions and keep transport hints advisory. |
-| CF-2 to CF-4 and CF-7 to CF-12, trace fields and suite scenarios | [Conformance](40-conformance.md) | Checks record the evidence in section 11 using deterministic fixture lookups and an injected clock. The gates generate descriptions from the rules and resolution evidence. Lookup hops stay on existing checks where possible. New configuration versions get their own expected outlines, trace evidence and clause coverage, with scenarios for forged bindings, unresolved keys and outages. CF-7 still compares events, verdicts and reasons even when the final disposition matches. CF-8 still requires evidence of no release or store after refusal or stop. Claims name the configuration version and the evidence for it. |
+| BL-1 and BL-2, BL-6 and BL-8, baseline and entry-email prose | [Baseline](20-baseline.md) | New versions name the supported identifier methods and authenticated resolution rules and have their own conformance claims. BL-1 still requires implementations claiming baseline support to implement the public-read configuration. Public reads can stay anonymous on the requesting side. Closed groups can use direct contact. Linkability depends on reused identifiers and keys. The entry-email table and first-contact question describe mailbox evidence and whether the configuration permits register lookup. BL-6 and BL-8 refer to resolution when verifying descriptions and keep transport hints advisory. |
+| CF-2 to CF-4 and CF-7 to CF-12, trace fields and suite scenarios | [Conformance](40-conformance.md) | Checks record the evidence in section 11 using deterministic fixture lookups and an injected clock. The gates generate descriptions from the rules and resolution evidence. Lookup hops stay on existing checks where possible. New configuration versions get their own expected outlines, trace evidence and clause coverage, with scenarios for forged bindings, unresolved keys and outages. CF-7 still compares events, verdicts and reasons even when the final disposition matches. After a refusal or stop, CF-8 still requires the trace to show no later `message-out` carrying the refused action and no `store` of the refused content. Claims name the configuration version and the evidence for it. |
 | Diagram, store row, personal-agent variant, store provenance and comparison captions | [Reference architecture](02-reference-architecture.md) | The diagram and store descriptions show who accepts roots and who resolves and caches evidence. The provenance table and historical captions distinguish these roles. |
 | Actor table, steps 3, 4, 10 and 12, forged-source case | [Mortgage profile](30-profile-mortgage.md) | The register's answer on authority is separate from discovery of a signer's method. The forged-source case shows the lack of a valid signer binding. |
 | Design summary and spec map | [Overview](00-overview.md) | The summary describes direct and framework roots and check-time resolution. The map links to this draft. |
