@@ -26,6 +26,12 @@ describe("draft attachments", () => {
     const { client, pod, saved } = await setup();
     let next = await client.attachToDraft(saved, file("notes.txt"));
     next = await client.attachToDraft(next, file("bad/\u0001name", "x", "not a type"));
+    const unnamed = await client.attachToDraft(next, file("", "y"));
+    expect((await client.draft(saved.iri)).attachments[2]?.name).toBe("attachment");
+    next = await client.detachFromDraft(
+      unnamed,
+      (await client.draft(saved.iri)).attachments[2]?.url as string,
+    );
     const draft = await client.draft(saved.iri);
     expect(draft.etag).toBe(next.etag);
     expect(draft.attachments).toEqual([

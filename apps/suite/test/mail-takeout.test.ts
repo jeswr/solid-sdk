@@ -71,6 +71,11 @@ describe("Takeout ZIP import", () => {
     await expect(drain(takeoutChunks(new Blob([damaged as BlobPart])))).rejects.toThrow(
       "Couldn't read this ZIP file",
     );
+    const unknown = zip({ "a.mbox": "From x\n" });
+    unknown[8] = 99; // An unsupported compression method.
+    await expect(drain(takeoutChunks(new Blob([unknown as BlobPart])))).rejects.toThrow(
+      "Couldn't read this ZIP file",
+    );
     await expect(drain(takeoutChunks(new Blob([]), { chunkSize: 0 }))).rejects.toThrow(
       "Invalid chunk size",
     );

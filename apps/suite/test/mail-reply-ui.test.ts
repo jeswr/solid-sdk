@@ -168,19 +168,22 @@ it("forwards without recipients and shows a plain message for a missing or bad r
 });
 
 it("suggests people from recent mail and completes the typed address by keyboard", async () => {
+  // Forwarding works in the message's own account, so its people are suggested.
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode: "forward" });
   const view = await mount(h(ComposePage));
   await settle();
   const to = field(view.host, "To") as HTMLInputElement;
   expect(to.getAttribute("role")).toBe("combobox");
   await type(to, "Bob <bob@example.org>, mi");
+  await settle();
   const options = () => [...view.host.querySelectorAll('[role="option"]')];
-  expect(options().map((o) => o.textContent)).toEqual(["Mira Valemira@example.org"]);
+  expect(options().map((o) => o.textContent)).toEqual(["Mira Vale mira@example.org"]);
   expect(to.getAttribute("aria-expanded")).toBe("true");
   await key(to, "Enter");
   expect(to.value).toBe("Bob <bob@example.org>, mira@example.org, ");
   expect(options()).toHaveLength(0);
   await type(to, "a");
-  expect(options().map((o) => o.textContent)).toEqual(["Alex Mossalex@example.org"]);
+  expect(options().map((o) => o.textContent)).toEqual(["Alex Moss alex@example.org"]);
   await key(to, "Escape");
   expect(options()).toHaveLength(0);
   await view.unmount();
@@ -205,15 +208,16 @@ it("moves through suggestions with the arrows and accepts a click", async () => 
   const selected = () => view.host.querySelector('[aria-selected="true"]')?.textContent;
   expect(selected()).toBe("ann@example.org");
   await key(input, "ArrowDown");
-  expect(selected()).toBe("Amyamy@example.org");
+  expect(selected()).toBe("Amy amy@example.org");
   expect(input.getAttribute("aria-activedescendant")).toMatch(/-1$/);
   await key(input, "ArrowDown");
   expect(selected()).toBe("ann@example.org");
   await key(input, "ArrowUp");
-  expect(selected()).toBe("Amyamy@example.org");
+  expect(selected()).toBe("Amy amy@example.org");
   await key(input, "x");
   await key(input, "Tab");
   expect(value).toBe("amy@example.org, ");
+  await view.render(render());
   await type(input, "a");
   await view.render(render());
   await act(() =>
@@ -222,6 +226,7 @@ it("moves through suggestions with the arrows and accepts a click", async () => 
       .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })),
   );
   expect(value).toBe("ann@example.org, ");
+  await view.render(render());
   await type(input, "a");
   await view.render(render());
   await act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
@@ -235,4 +240,53 @@ it("finds the address being typed and tolerates text the address library refuses
   expect(suggestionsFor("", [{ email: "a@x.org", frequency: 1, lastUsed: 1 }])).toEqual([]);
   expect(suggestionsFor("a\u0007", [{ email: "a@x.org", frequency: 1, lastUsed: 1 }])).toEqual([]);
   expect(suggestionsFor("a", null as never)).toEqual([]);
+});
+
+it("attaches files to a new message by saving it as a draft, and removes them", async () => {
+  const view = await mount(h(ComposePage));
+  await settle();
+  const picker = view.host.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!picker) throw new Error("Missing file picker");
+  expect(view.host.querySelector(`label[for="${picker.id}"]`)?.textContent).toBe("Files to attach");
+  const choose = async (files: File[]) => {
+    Object.defineProperty(picker, "files", { configurable: true, value: files });
+    await act(() => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    await settle();
+  };
+  await choose([]);
+  expect(mocks.router.replace).not.toHaveBeenCalled();
+  await choose([new File(["a"], "a.txt"), new File(["bb"], "b.txt")]);
+  expect(mocks.toast).toHaveBeenCalledWith("2 files attached");
+  const target = mocks.router.replace.mock.calls[0]?.[0] as string;
+  const iri = decodeRef(decodeURIComponent(target.split("draft=")[1] as string));
+  expect(client.accountOf(iri)).toBe("other");
+  expect(view.host.textContent).toContain("a.txt");
+  await view.unmount();
+
+  mocks.params = new URLSearchParams({ draft: encodeRef(iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  expect(edit.host.textContent).toContain("b.txt");
+  const editPicker = edit.host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(editPicker, "files", {
+    configurable: true,
+    value: [new File(["c"], "c.txt")],
+  });
+  await act(() => editPicker.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith("File attached");
+  await click(edit.host.querySelector('[aria-label="Remove a.txt"]')!);
+  await settle();
+  expect(edit.host.textContent).not.toContain("a.txt");
+  expect((await client.draft(iri)).attachments.map((a) => a.name)).toEqual(["b.txt", "c.txt"]);
+  vi.spyOn(client, "detachFromDraft").mockRejectedValueOnce(new Error("offline"));
+  await click(edit.host.querySelector('[aria-label="Remove b.txt"]')!);
+  await settle();
+  expect(edit.host.querySelector('[role="alert"]')?.textContent).toContain("Couldn't finish");
+  vi.spyOn(client, "attachToDraft").mockRejectedValueOnce(new TypeError("Too big"));
+  Object.defineProperty(editPicker, "files", { configurable: true, value: [new File([""], "d")] });
+  await act(() => editPicker.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+  expect(edit.host.querySelector('[role="alert"]')?.textContent).toBe("Too big");
+  await edit.unmount();
 });

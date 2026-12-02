@@ -301,16 +301,7 @@ describe("recipient suggestions", () => {
     expect(byEmail["sam.alias@example.net"]?.frequency).toBe(1);
   });
   it("drops invalid names and addresses", async () => {
-    const { client } = await setup([
-      {
-        id: "odd",
-        from: '"Bad\u0001Name" <odd@example.org>',
-        to: "plain@example.org",
-        subject: "Odd",
-        labels: "Inbox",
-        date: 1,
-      },
-    ]);
+    const client = new MailClient(createDemoPod({ root }).fetch, root);
     vi.spyOn(client, "newestMessages").mockImplementation(async () => {
       const mailbox = new MailboxDataset(new Store(), DataFactory);
       const m = mailbox.createMessage("https://x.example/m#it");
@@ -376,9 +367,24 @@ describe("reply drafts", () => {
     await expect(client.saveDraft("elsewhere", input(first))).rejects.toThrow(
       "Replies must answer a message in the same account",
     );
-    await expect(client.saveDraft(account, input(first.replace("#it", "#other")))).rejects.toThrow(
-      MailError,
-    );
+    await expect(
+      client.saveDraft(account, input(first.replace(/[^/]+\.ttl#it$/, "gone.ttl#it"))),
+    ).rejects.toThrow(MailError);
+  });
+  it("creates the answered conversation's document when it is missing", async () => {
+    const { client, first } = await setup();
+    const loaded = await client.store.load(first.split("#")[0] as string);
+    const fresh = `${client.root(account)}threads/fresh.ttl#it`;
+    loaded.mailbox.findMessage(first)!.partOfThread = fresh;
+    await client.store.save(loaded);
+    const saved = await client.saveDraft(account, input(first));
+    expect((await client.draft(saved.iri)).thread).toBe(fresh);
+    expect((await client.thread(fresh)).messages.map((m) => m.draft)).toEqual([true]);
+    const empty = await client.store.load(`${client.root(account)}messages/empty.ttl`, true);
+    await client.store.save(empty);
+    await expect(
+      client.saveDraft(account, input(`${client.root(account)}messages/empty.ttl#it`)),
+    ).rejects.toMatchObject({ code: "not-found" });
   });
   it("keeps its own conversation when the answered message has none", async () => {
     const { client, first } = await setup();

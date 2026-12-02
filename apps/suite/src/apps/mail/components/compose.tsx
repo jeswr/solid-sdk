@@ -95,6 +95,8 @@ function ComposeForm({
   /** A reply is saved in the answered message's account; it joins that conversation. */
   const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
   const [people, setPeople] = useState<readonly RecentRecipient[]>([]);
+  /** Recent mail is read only once someone types an address; it can be a large read. */
+  const [wantPeople, setWantPeople] = useState(false);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [savedFields, setSavedFields] = useState<Fields>(EMPTY);
   const [files, setFiles] = useState<DraftAttachment[]>([]);
@@ -145,6 +147,7 @@ function ComposeForm({
     };
   }, [client, answering, mode]);
   useEffect(() => {
+    if (!wantPeople) return;
     let live = true;
     void recentCorrespondents(client, account).then(
       (found) => live && setPeople(found),
@@ -154,7 +157,7 @@ function ComposeForm({
     return () => {
       live = false;
     };
-  }, [client, account]);
+  }, [client, account, wantPeople]);
   useEffect(() => {
     if (!editing) return;
     let live = true;
@@ -180,8 +183,10 @@ function ComposeForm({
       live = false;
     };
   }, [client, editing]);
-  const change = (key: keyof Fields) => (value: string) =>
+  const change = (key: keyof Fields) => (value: string) => {
+    if (key === "to" || key === "cc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
+  };
   const sendAvailable =
     session.mode === "demo" &&
     status === "ready" &&

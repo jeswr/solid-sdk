@@ -39,8 +39,8 @@ function mailAddress(message: Message, iri: string | undefined): MailAddress | u
   try {
     validAddress(value);
     return value;
-  } catch (error) {
-    if (!(error instanceof ComposeError)) throw error;
+  } catch {
+    // Unusual imported addresses (non-ASCII, malformed) can't be answered from here.
     return undefined;
   }
 }
