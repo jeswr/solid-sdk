@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -25,6 +26,7 @@ import type { HandlerContext, OperationHandler } from "../src/runtime/operations
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
@@ -121,6 +123,7 @@ async function fixture(
     onProposal: (ctx) => ({ type: "accept", intent: intent(ctx) }),
   };
   const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger }>();
+  const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
   const open = async (who: typeof offeror, discoveryKey?: PinnedKey) => {
     const saved = stores.get(who.name) ?? {
       store: new MemoryStateStore(),
@@ -128,6 +131,7 @@ async function fixture(
     };
     stores.set(who.name, saved);
     const p = cast.get(who.name);
+    const trust = await TrustStore.load(cast.trust.get(who.name));
     const mirror = who.name === offeror.name ? recordMirror : undefined;
     return AgentRuntime.create({
       identity: { actor: who.actor, party: who.party },
@@ -135,7 +139,7 @@ async function fixture(
       mandateJws: p.mandateJws,
       representationJws: p.representationJws,
       accepted: [CONFIG_ED25519],
-      trust: await TrustStore.load(cast.trust.get(who.name)),
+      trust,
       handlers: [handler],
       core: { id: "urn:test:withdrawal", version: "1", kind: "scripted" },
       store: saved.store,
@@ -143,6 +147,15 @@ async function fixture(
       now,
       trackHandOff: !!mirror,
       gates: {
+        resolver: new TrustResolver({
+          principal: who.name,
+          trust,
+          ownList:
+            who.name === offeror.name
+              ? offerorList
+              : [{ party: offeror.party, tasks: [operation.id] }],
+          name: String,
+        }),
         recordMirror: mirror,
         ...(relay ? { purposes: { [relayPurpose]: [relayClaimType] } } : {}),
         ...(discoveryKey && {
@@ -191,6 +204,7 @@ async function fixture(
     approveAccept,
     open,
     stores,
+    offerorList,
     advance: (ms: number) => {
       time += ms;
     },
@@ -201,6 +215,45 @@ async function fixture(
 const snapshot = (value: unknown) => JSON.parse(JSON.stringify(value));
 const records = (ledger: MemoryLedger, type: string) =>
   ledger.entries().filter((entry) => entry.record.type === type);
+
+it("compensates a staged withdrawal when the recipient is blocked during mirroring", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush });
+  const { ledger } = required(f.stores.get(offeror.name));
+  try {
+    let mirroredAbort: unknown;
+    flush.mockImplementation(async () => {
+      if (records(ledger, "offer-withdrawn").length === 1) {
+        f.offerorList.push({ party: offeree.party, tasks: [], block: true });
+        mirroredAbort = records(ledger, "message-release-aborted").at(-1)?.record;
+      }
+      return true;
+    });
+
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "rejected",
+      reason: "not-authorised",
+      detail: expect.stringContaining(offeree.party),
+      outbound: [],
+    });
+    const staged = required(records(ledger, "offer-withdrawn")[0]).record.withdrawal;
+    expect(mirroredAbort).toMatchObject({
+      type: "message-release-aborted",
+      id: staged,
+      detail: expect.stringContaining(offeree.party),
+    });
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+
+    flush.mockResolvedValue(true);
+    f.offerorList.splice(1);
+    const retried = required((await f.a.withdrawOffer(f.conversation)).outbound[0]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id, retried.id]);
+    expect(f.a.conversation(f.conversation)?.phase).toBe("refused");
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
 
 it("admits the offeror's withdrawal of its open offer, records it, and refuses a later accept", async () => {
   const f = await fixture();

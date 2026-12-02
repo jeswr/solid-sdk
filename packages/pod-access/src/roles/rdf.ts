@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // Adapted from Drive sharing/{rdf,sharing,apply}.ts (Codex GPT-6.1-Sol / Codex),
 // origin/main and claude/project-thread-okz5l7. No dependency on the application.
@@ -8,13 +9,13 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { DatasetWrapper, SetFrom } from "@rdfjs/wrapper";
 import { AccessControlResource, AclResource, type Matcher, Policy } from "@solid/object";
 import { type BlankNode, DataFactory, type NamedNode, Store } from "n3";
-import { ACL, ACP, FOAF, modeIri, RDF, RdfNode, readModes } from "../rdf.js";
+import { ACL, ACP, FOAF, MATERIALIZED_FROM, modeIri, RDF, RdfNode, readModes } from "../rdf.js";
 import { readWac } from "../systems/wac.js";
 import type { EffectivePolicy, Grant, Mode, PodImplementation, Subject } from "../types.js";
 import { roleError } from "./errors.js";
 import type { AgentRef } from "./types.js";
 
-export const MATERIALIZED_FROM = "https://jeswr.org/ns/pod-access#materializedFrom";
+export { MATERIALIZED_FROM };
 
 /** Role-local provenance; the offline policy API keeps its existing grant shape. */
 export interface RolePolicy extends EffectivePolicy {
@@ -66,8 +67,8 @@ export function roots(dataset: DatasetCore): AccessControlResource[] {
   return [...values.values()];
 }
 /** Clone via typed setters, retaining annotations and foreign targets without building quads. */
-function clone(term: Term, from: DatasetCore, to: DatasetCore, exclude: string[]): Properties {
-  const result = properties(DataFactory.blankNode(), to);
+function clone(term: Term, from: DatasetCore, to: Store, exclude: string[]): Properties {
+  const result = properties(to.createBlankNode(), to);
   const original = properties(term, from);
   for (const predicate of new Set([...from.match(term)].map((q) => q.predicate.value)))
     if (!exclude.includes(predicate))
@@ -375,16 +376,19 @@ export function replaceWac(
       rule.values(ACL + name).has(resource),
     );
     if (!scopes.length || !rule.values(ACL + selector).has(principal)) continue;
-    const copy = clone(auth as Term, dataset, dataset, [
-      `${ACL}accessTo`,
-      `${ACL}default`,
-      `${ACL}defaultForNew`,
-    ]);
-    for (const scope of scopes) {
-      rule.values(ACL + scope).delete(resource);
-      copy.add(ACL + scope, resource);
+    const targets = [`${ACL}accessTo`, `${ACL}default`, `${ACL}defaultForNew`];
+    if (auth.agent.size + rule.terms(`${ACL}agentGroup`).size + auth.agentClass.size > 1) {
+      const copy = clone(auth as Term, dataset, dataset, targets);
+      copy.values(ACL + selector).delete(principal);
+      for (const scope of scopes) copy.add(ACL + scope, resource);
     }
-    copy.values(ACL + selector).delete(principal);
+    for (const scope of scopes) rule.values(ACL + scope).delete(resource);
+    if (!targets.some((predicate) => rule.terms(predicate).size > 0)) {
+      // Remove the authorization while preserving unrelated statements on its subject.
+      rule.values(`${RDF}type`).delete(`${ACL}Authorization`);
+      for (const name of ["agent", "agentGroup", "agentClass", "mode", "origin"])
+        rule.terms(ACL + name).clear();
+    }
   }
   const same =
     modes.length === memberModes.length && modes.every((mode) => memberModes.includes(mode));
@@ -397,7 +401,7 @@ export function replaceWac(
         ];
   for (const [ruleModes, scopes] of rules) {
     if (!ruleModes.length) continue;
-    const rule = properties(DataFactory.blankNode(), dataset);
+    const rule = properties(dataset.createBlankNode(), dataset);
     rule.add(`${RDF}type`, `${ACL}Authorization`);
     for (const scope of scopes) rule.add(ACL + scope, resource);
     rule.add(ACL + selector, principal);

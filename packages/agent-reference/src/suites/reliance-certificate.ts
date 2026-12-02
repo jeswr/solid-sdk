@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 /** A certificate can replace quality checks only within its authenticated dataset scope. */
 import { z } from "zod";
@@ -6,6 +7,7 @@ import type { DocumentResolver } from "../mechanisms/organizations.js";
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { SuiteValuesNode } from "../model/suite-values.js";
+import { assessSourceAuthority, type Resolution, type TrustResolver } from "../trust/resolver.js";
 
 export const qualityCertificatePolicySchema = z.strictObject({
   references: z.record(z.string(), z.string().url()),
@@ -41,6 +43,9 @@ async function checkCertifiedQuality(
     reference: string;
     resolver: DocumentResolver;
     trust: TrustStore;
+    blockPolicy?: TrustResolver;
+    currentTime?: () => string;
+    onBlock?: (block: Resolution) => void;
     at: string;
     verifier: string;
     evaluatorParty?: string;
@@ -62,6 +67,16 @@ async function checkCertifiedQuality(
       options.evaluatorParty !== options.policy.source)
   )
     return false;
+  if (!options.blockPolicy) return false;
+  const blocked = options.blockPolicy.resolveBlock({
+    party: options.policy.certifier,
+    at: options.currentTime?.() ?? options.at,
+    question: `May the agent rely on ${options.policy.certifier} for dataset quality?`,
+  });
+  if (blocked) {
+    options.onBlock?.(blocked);
+    return false;
+  }
   let jws: string | undefined;
   try {
     jws = await options.resolver.resolve(options.reference);
@@ -101,13 +116,18 @@ async function checkCertifiedQuality(
     });
     return false;
   }
-  const authority = options.trust.assessSource({
-    evaluator: options.verifier,
-    source: certificate.string("issuer")!,
-    claimType: "dataset.quality",
-    subject: certificate.string("dataset")!,
-    at: options.at,
-  });
+  const { assessment: authority, resolution } = assessSourceAuthority(
+    {
+      evaluator: options.verifier,
+      source: certificate.string("issuer")!,
+      claimType: "dataset.quality",
+      subject: certificate.string("dataset")!,
+      at: options.currentTime?.() ?? options.at,
+    },
+    options.trust,
+    options.blockPolicy,
+  );
+  if (resolution) options.onBlock?.(resolution);
   options.record(authority);
   if (authority.outcome !== "accepted") return false;
   options.record({

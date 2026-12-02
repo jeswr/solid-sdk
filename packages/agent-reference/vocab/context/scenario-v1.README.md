@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
 
 # Scenario JSON-LD context v1
 
@@ -56,6 +58,7 @@ scopes. The credentials context, when explicitly used, has its own pinned term d
 | `from` | Open interval start expression under a witness anchor. |
 | `identityNames` | Map from identity IRIs to names represented by IRIs. |
 | `input` | Open invocation input supplied by a script. |
+| `inputSources` | Dataset map from raw input kinds to stable source IRIs. |
 | `inputs` | Joint-session map from contributor slugs to statement-slug arrays. |
 | `intent` | Open action intent, including its structured parameters. |
 | `jws` | Script value or reference to a compact JWS. |
@@ -108,3 +111,8 @@ containing profile, scenario or path.
   `roleStatement`, `statement` and `store` in their slug scopes. `attachments`,
   `evidence`, `records` and `statements` can list local references. `$ref` is an
   engine expression rather than an RDF identifier.
+
+A `withdraw-subject-consent` step names the holder and the consent by their
+fixture slugs. An `admit-derived` step can name an earlier dataset query in
+`queryStep` to submit a forwarded answer to that query's task. A direct
+`steps.<slug>.jws` reference to a subject query uses the query's task by default.

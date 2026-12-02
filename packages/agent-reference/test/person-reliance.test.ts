@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
@@ -18,12 +19,18 @@ import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
 const OP = { id: "urn:test:introduction", version: "0.1" };
 const TASK = "urn:test:reliance-task";
 const PURPOSE = "urn:test:introduction-purpose";
-async function fixture(enabled = true, requiredAtIntake = false, unsafeAction?: string) {
+async function fixture(
+  enabled = true,
+  requiredAtIntake = false,
+  unsafeAction?: string,
+  ownList?: OwnListEntry[],
+) {
   const cast = new Cast(() => new Date(AT));
   await cast.add(
     { name: "author", party: "urn:test:author", actor: "urn:test:author-agent" },
@@ -79,6 +86,11 @@ async function fixture(enabled = true, requiredAtIntake = false, unsafeAction?: 
     ledger: new MemoryLedger(),
     now: () => new Date(AT),
     gates: {
+      ...(ownList
+        ? { resolver: new TrustResolver({ principal: "Receiver", trust, ownList, name: String }) }
+        : requiredAtIntake
+          ? { resolver: cast.ownListResolver("receiver", trust) }
+          : {}),
       configuration: BASELINE,
       taskId: TASK,
       sink: recorder.sink("receiver"),
@@ -279,6 +291,32 @@ it("rejects personMayRelyOn at profile load for payment or unrestricted disclosu
     ).toThrow("personMayRelyOn");
 });
 
+it("does not use an RL-8 approval after the held statement's author is blocked", async () => {
+  const ownList: OwnListEntry[] = [];
+  const f = await fixture(true, false, undefined, ownList);
+  const asked = await f.act("block-after-question");
+  if (!asked.pendingApproval) throw new Error("missing reliance approval");
+  const approval = await f.cast.approval(
+    "receiver",
+    asked.pendingApproval,
+    `${TASK}:block-after-question`,
+  );
+  ownList.push({ party: String(f.statement.issuer), tasks: [], block: true });
+  const result = await f.runtime.submitApproval(approval);
+  expect(result.decisions.at(-1)).toMatchObject({
+    outcome: "deny",
+    reason: "source-not-authoritative",
+  });
+  expect(f.executions()).toBe(0);
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      kind: "check",
+      resolution: expect.objectContaining({ answer: "Blocked." }),
+      caption: `${f.statement.issuer} is blocked.`,
+    }),
+  );
+});
+
 it("sends a gate-built replacement-evidence challenge and admits a cured retry only", async () => {
   const f = await fixture(false, true);
   expect(f.core).toHaveLength(0);
@@ -333,7 +371,7 @@ it("rejects a payment or third-party disclosure hidden in a scenario at load", (
 });
 
 it("refuses an unknown offered term even when no optional acceptance policy is installed", async () => {
-  const f = await fixture();
+  const f = await fixture(true, false, undefined, []);
   const result = await f.runtime.receive({
     format: "awp-jws-compact/0.1",
     jws: await signCompact(f.cast.get("author").actorKey, TYP.message, {

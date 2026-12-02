@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
   "@context": {
     "@version": 1.1,
     "awps": "https://w3id.org/jeswr/awp/scenario#",
@@ -584,6 +584,14 @@
       "@container": "@list",
       "@context": {
         "id": "@id",
+        "inputSources": {
+          "@id": "awps:inputSources",
+          "@type": "@json"
+        },
+        "subjectPins": {
+          "@id": "awps:subjectPins",
+          "@container": "@list"
+        },
         "rows": {
           "@id": "awps:rows",
           "@container": "@list",
@@ -1091,6 +1099,7 @@
       "@container": "@list",
       "@context": {
         "id": "awps:slug",
+        "maxStepsPerTask": "awps:maxStepsPerTask",
         "configurations": {
           "@id": "awps:partyConfigurations",
           "@container": "@list"
@@ -1225,6 +1234,7 @@
           "@id": "awps:queryGrant",
           "@context": {
             "id": "@id",
+            "consent": "awps:consentReference",
             "protocol": {
               "@id": "awps:queryProtocol",
               "@context": {
@@ -1452,7 +1462,10 @@
           "@container": "@list"
         },
         "admit": "awps:AdmitStep",
-        "admit-derived": "awps:AdmitDerivedStep",
+        "admit-derived": {
+          "@id": "awps:AdmitDerivedStep",
+          "@context": { "queryStep": "awps:queryStep" }
+        },
         "advance": "awps:AdvanceStep",
         "agreement-present": "awps:AgreementPresentStep",
         "agreement-request": {
@@ -1473,7 +1486,16 @@
         "approve": "awps:ApproveStep",
         "assert": "awps:AssertStep",
         "assess": "awps:AssessStep",
-        "dataset-query": "awps:DatasetQueryStep",
+        "dataset-query": {
+          "@id": "awps:DatasetQueryStep",
+          "@context": {
+            "coConsents": { "@id": "awps:coConsents", "@container": "@list" }
+          }
+        },
+        "withdraw-subject-consent": {
+          "@id": "awps:WithdrawSubjectConsentStep",
+          "@context": { "consent": "awps:consentReference" }
+        },
         "derive": "awps:DeriveStep",
         "duties": "awps:DutiesStep",
         "effect": "awps:EffectStep",
@@ -1726,6 +1748,27 @@
     "structuredReply": {
       "@id": "awps:structuredReply",
       "@type": "@id"
+    },
+    "subjectConsents": {
+      "@id": "awps:subjectConsents",
+      "@container": "@list",
+      "@context": {
+        "id": "awps:slug",
+        "signer": "awps:signer",
+        "value": {
+          "@id": "awps:subjectConsent",
+          "@context": {
+            "id": "@id",
+            "holder": { "@id": "awps:consentHolder", "@type": "@id" },
+            "reader": {
+              "@id": "awps:reader",
+              "@context": { "party": { "@id": "awps:consentReaderParty", "@type": "@id" } }
+            },
+            "rules": { "@id": "awps:consentedRuleDigests", "@container": "@list", "@type": "@id" },
+            "maxAnswers": "awps:maxAnswers"
+          }
+        }
+      }
     },
     "subject": {
       "@id": "awp:subject",

@@ -9800,15 +9800,12 @@
       "id": "mortgage-income-answer",
       "title": "Paywell answers the lender’s annual-income query",
       "steps": {
-        "1": "Paywell reads its private payroll records for Sam.",
-        "2": "The lender asks for annual gross income under the income-annual rule.",
-        "3": "Paywell runs the annualisation rule and signs the answer.",
-        "4": "Paywell checks what can leave and delivers the signed annual income.",
-        "5": "The lender verifies and admits the by-source answer."
+        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
+        "2": "North Bank verifies and admits the by-source answer."
       }
     },
     "configuration": "mortgage-income-answer-local",
-    "events": 53
+    "events": 27
   },
   {
     "file": "mortgage-income-answer--answer-from-non-source--baseline.json",
@@ -9816,15 +9813,26 @@
       "id": "mortgage-income-answer--answer-from-non-source",
       "title": "Paywell answers the lender’s annual-income query: Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
       "steps": {
-        "1": "Paywell reads its private payroll records for Sam.",
-        "2": "The lender asks for annual gross income under the income-annual rule.",
-        "3": "Paywell runs the annualisation rule and signs the answer.",
-        "4": "Harbour Bank signs its own version of the answer.",
-        "5": "The lender checks the bank-signed answer against the payroll-source rule."
+        "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
+        "2": "Harbour Bank signs its own version of the answer.",
+        "3": "The lender checks the bank-signed answer against the payroll-source rule."
       }
     },
     "configuration": "mortgage-income-answer-local",
-    "events": 21
+    "events": 23
+  },
+  {
+    "file": "mortgage-income-answer--query-about-second-person--baseline.json",
+    "scenario": {
+      "id": "mortgage-income-answer--query-about-second-person",
+      "title": "Paywell answers the lender’s annual-income query: North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "steps": {
+        "1": "Paywell refuses the query under Sam’s grant.",
+        "2": "North Bank receives only the generic refusal."
+      }
+    },
+    "configuration": "mortgage-income-answer-local",
+    "events": 9
   },
   {
     "file": "mortgage-claim--baseline.json",
