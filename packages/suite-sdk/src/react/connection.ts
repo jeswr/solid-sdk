@@ -10,6 +10,7 @@ import {
   type StorageClient,
   StorageError,
 } from "@jeswr/storage-client";
+import { SessionEndedError } from "../errors.js";
 import { createSearch } from "../search/client.js";
 import type { Search, SearchClient } from "../search/types.js";
 import { type ProfileData, readProfile } from "./profile.js";
@@ -93,6 +94,8 @@ export interface ConnectionSnapshot {
   error?: unknown;
   /** A `refresh()` is resolving; `features` still holds the previous snapshot. */
   refreshing: boolean;
+  /** How many times a failed connection was retried; resource hooks read again on change. */
+  attempt: number;
   outbox: Outbox | null;
   hasInbox: boolean;
 }
@@ -100,17 +103,24 @@ export interface ConnectionSnapshot {
 export interface ConnectionInit {
   webId: string;
   storage: string;
+  /** The account's interactive fetch, for discovery and calls the app makes (`useStorage`). */
   fetch: typeof fetch;
+  /**
+   * The account's `nonInteractiveFetch`, for work the user did not start: discovery, reads on
+   * render, search, outbox replay, notifications and the type index (review L1). Default: `fetch`.
+   */
+  background?: typeof fetch;
   adapters: SuiteAdapters;
   cache: DescriptionCache;
   profile(webId: string): Promise<ProfileData>;
 }
 
-function closedError(url: string): StorageError {
+/** The session is unavailable (signed out, expired, restore ended without one): sign in. */
+export function closedError(url: string): StorageError {
   return new StorageError("unauthenticated", {
     url,
     method: "GET",
-    message: "The account session this call belongs to has ended",
+    message: "No account session is available for this call",
   });
 }
 
@@ -118,12 +128,15 @@ function closedError(url: string): StorageError {
 export class Connection {
   readonly provenance = new ProvenanceTracker();
   readonly fetch: typeof fetch;
+  /** The wrapped non-interactive fetch (never starts a sign-in). */
+  readonly background: typeof fetch;
   readonly #init: ConnectionInit;
   readonly #lifetime = new AbortController();
   readonly #listeners = new Set<() => void>();
   #snapshot: ConnectionSnapshot = {
     status: "connecting",
     refreshing: false,
+    attempt: 0,
     outbox: null,
     hasInbox: false,
   };
@@ -131,19 +144,27 @@ export class Connection {
   #queueing: StorageClient | null = null;
   #services = new WeakMap<
     PodClient,
-    { notifications?: NotificationsClient; search?: SearchClient; typeIndex?: TypeIndex }
+    {
+      background?: PodClient;
+      notifications?: NotificationsClient;
+      search?: SearchClient;
+      typeIndex?: TypeIndex;
+    }
   >();
   #refreshing: Promise<void> | null = null;
 
   constructor(init: ConnectionInit) {
     this.#init = init;
     const signal = this.#lifetime.signal;
-    const transport = init.fetch;
-    this.fetch = this.provenance.wrap((input, requestInit) => {
-      // Defence in depth: a paged read still running at sign-out never sends another request.
-      if (signal.aborted) return Promise.reject(closedError(init.storage));
-      return transport(input, requestInit);
-    });
+    const guarded =
+      (transport: typeof fetch): typeof fetch =>
+      (input, requestInit) => {
+        // Defence in depth: a paged read still running at sign-out never sends another request.
+        if (signal.aborted) return Promise.reject(new SessionEndedError(init.storage));
+        return transport(input, requestInit);
+      };
+    this.fetch = this.provenance.wrap(guarded(init.fetch));
+    this.background = this.provenance.wrap(guarded(init.background ?? init.fetch));
     this.#ready = this.#connect();
     this.#ready.catch(() => undefined);
   }
@@ -166,13 +187,13 @@ export class Connection {
   }
 
   #assertOpen(): void {
-    if (this.closed) throw closedError(this.#init.storage);
+    if (this.closed) throw new SessionEndedError(this.#init.storage);
   }
 
-  async #discover(): Promise<PodClient> {
+  async #discover(fetch: typeof globalThis.fetch): Promise<PodClient> {
     const client = await this.#init.adapters.createClient({
       storage: this.#init.storage,
-      fetch: this.fetch,
+      fetch,
       capabilities: this.#init.cache,
       signal: this.#lifetime.signal,
     });
@@ -180,9 +201,53 @@ export class Connection {
     return client;
   }
 
+  /**
+   * Discovery runs on mount (and on refresh) without a user gesture, so it goes over the
+   * non-interactive fetch, once. The interactive client is built from that discovery's own
+   * responses: while it is being built its transport replays them (falling back to the
+   * non-interactive fetch for anything not seen), and only once built does it switch to the
+   * interactive fetch. No request reaches the interactive fetch before the app's first call,
+   * whatever the description cache holds (review N1).
+   */
+  async #discoverBoth(): Promise<PodClient> {
+    const recorded = new Map<string, Response>();
+    let phase: "discover" | "build" | "done" = "discover";
+    const key = (input: RequestInfo | URL, init: RequestInit | undefined) => {
+      const request = input instanceof Request ? input : null;
+      const url = request === null ? String(input) : request.url;
+      return `${init?.method ?? request?.method ?? "GET"} ${url}`;
+    };
+    const background: typeof fetch = async (input, init) => {
+      if (phase !== "discover") return this.background(input, init);
+      const response = await this.background(input, init);
+      recorded.set(key(input, init), response.clone());
+      return response;
+    };
+    const interactive: typeof fetch = (input, init) => {
+      if (phase === "done") return this.fetch(input, init);
+      const replay = recorded.get(key(input, init));
+      return replay === undefined ? this.background(input, init) : Promise.resolve(replay.clone());
+    };
+    try {
+      const backgroundClient = await this.#discover(background);
+      phase = "build";
+      const client = await this.#discover(interactive);
+      this.#service(client).background = backgroundClient;
+      return client;
+    } finally {
+      phase = "done";
+      recorded.clear();
+    }
+  }
+
+  /** The same storage over the non-interactive fetch (set by `#discoverBoth`). */
+  #background(client: PodClient): PodClient {
+    return this.#service(client).background as PodClient;
+  }
+
   async #connect(): Promise<PodClient> {
     try {
-      const client = await this.#discover();
+      const client = await this.#discoverBoth();
       const outbox = this.#init.adapters.createOutbox({
         webId: this.#init.webId,
         storage: client.storage.root,
@@ -213,11 +278,9 @@ export class Connection {
       if (signal.aborted) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const client = this.#snapshot.client as PodClient;
+      // Replay is never something the user just asked for: it must not start a sign-in.
       // Failures stay on the queued items (status 'failed'); the outbox reports them.
-      void outbox
-        .replay(client.storage, { signal })
-        .catch(() => undefined)
-        .then(() => undefined);
+      void outbox.replay(this.#background(client).storage, { signal }).catch(() => undefined);
     };
     void outbox.ready.then(replay, () => undefined);
     // Connections exist only in the browser (they are created in effects). Removed on close;
@@ -232,6 +295,15 @@ export class Connection {
     const client = await this.#ready;
     this.#assertOpen();
     return client;
+  }
+
+  /**
+   * The current client over the non-interactive fetch, for reads the app did not ask for with a
+   * gesture (`useResource`, `useContainer`, `useSearch`). A read that would need a sign-in gets
+   * the server's 401 (`unauthenticated`, `classifyError` → `reauth`) instead of a popup.
+   */
+  async backgroundClient(): Promise<PodClient> {
+    return this.#background(await this.client());
   }
 
   /** The write client: queueing through the outbox unless the call must be online. */
@@ -251,39 +323,45 @@ export class Connection {
     return services;
   }
 
+  /** Notifications over the non-interactive fetch (subscribing and polling are background). */
   async notifications(): Promise<NotificationsClient> {
     const client = await this.client();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.notifications ??= this.#init.adapters.createNotifications({
-      fetch: this.fetch,
-      storage: client.storage,
+      fetch: this.background,
+      storage: background.storage,
     });
     return services.notifications;
   }
 
+  /** Search runs from an effect (debounced typing), so over the non-interactive fetch. */
   search: Search = async (query, options) => {
     const client = await this.client();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.search ??= createSearch({
-      capabilities: client.storage,
-      fetch: this.fetch,
+      capabilities: background.storage,
+      fetch: this.background,
       local:
         this.#init.adapters.createLocalSearch({
           webId: this.#init.webId,
-          storage: client.storage,
+          storage: background.storage,
         }) ?? searchNothing,
     });
     return services.search.search(query, options);
   };
 
+  /** The type index over the non-interactive fetch. */
   async typeIndex(): Promise<TypeIndex> {
     const client = await this.client();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.typeIndex ??= createTypeIndex({
-      storage: client.storage,
+      storage: background.storage,
       features: client.features,
       profile: this.#init.webId,
-      fetch: this.fetch,
+      fetch: this.background,
     });
     return services.typeIndex;
   }
@@ -298,7 +376,7 @@ export class Connection {
     const current = this.#snapshot.client;
     if (current === undefined) {
       if (this.#snapshot.status === "error") {
-        this.#set({ status: "connecting", error: undefined });
+        this.#set({ status: "connecting", error: undefined, attempt: this.#snapshot.attempt + 1 });
         // The rejection is handled by the chain returned below.
         this.#ready = this.#connect();
       }
@@ -311,7 +389,7 @@ export class Connection {
       this.#set({ refreshing: true });
       try {
         await this.#init.cache.delete(current.description.id);
-        const next = await this.#discover();
+        const next = await this.#discoverBoth();
         const outbox = this.#snapshot.outbox;
         this.#queueing = outbox ? withOutbox(next.storage, outbox) : null;
         this.#ready = Promise.resolve(next);
@@ -327,7 +405,7 @@ export class Connection {
 
   close(): void {
     if (this.closed) return;
-    this.#lifetime.abort(closedError(this.#init.storage));
+    this.#lifetime.abort(new SessionEndedError(this.#init.storage));
     this.#listeners.clear();
     this.#snapshot.outbox?.close();
   }
@@ -348,6 +426,7 @@ export class Slot {
   #connection: Connection | null = null;
   #waiters: Waiter[] = [];
   #closed = false;
+  #ended = true;
   #available = true;
   #mounted = 0;
 
@@ -366,7 +445,9 @@ export class Slot {
   #refuse(): Promise<Connection> {
     return this.fallback !== null && !this.fallback.closed
       ? this.fallback.get()
-      : Promise.reject(closedError(this.url));
+      : Promise.reject(
+          this.#closed && this.#ended ? new SessionEndedError(this.url) : closedError(this.url),
+        );
   }
 
   get(): Promise<Connection> {
@@ -398,9 +479,15 @@ export class Slot {
     if (!available) this.#flush();
   }
 
-  close(): void {
+  /**
+   * `ended` (default): the session this slot served is over (switch, sign-out, unmount), and
+   * calls reject `SessionEndedError`. `false`: there never was one to serve (start-up restore
+   * ended signed out or expired), and calls reject a plain `unauthenticated` (sign in).
+   */
+  close(ended = true): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#ended = ended;
     this.#connection = null;
     this.#flush();
   }

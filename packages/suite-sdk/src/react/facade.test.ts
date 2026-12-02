@@ -314,15 +314,39 @@ describe("expiry (review M1, M2)", () => {
     expect(seen.session.expired).toEqual([]);
   });
 
-  it("M2: a remembered account that fails restore is listed while the other restores", async () => {
+  it("L2: an account expiring during restore is reported, not silently replaced", async () => {
     const { fake, seen, Probe } = harness({ ...TWO, expiredOnRestore: [ALICE] });
     await mount(createElement(fake.Provider, null, createElement(Probe)));
+    // Bob restored, but nothing acts as Bob until the user chooses.
+    expect(seen.session.status).toBe("expired");
+    expect(seen.session.account).toBeUndefined();
+    expect(seen.session.expired).toEqual([ALICE]);
+    expect(seen.accounts.active?.webId).toBe(BOB);
+    const before = fake.requests.length;
+    await expect(seen.storage.list(BOB_ROOT)).rejects.toMatchObject({ code: "unauthenticated" });
+    await expect(seen.session.fetch(BOB_ROOT)).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(fake.requests.length).toBe(before);
+    // Dismissing the expiry is the explicit choice to carry on as Bob.
+    act(() => seen.session.dismissExpired(ALICE));
+    await settle();
     expect(seen.session.status).toBe("signed-in");
     expect(seen.session.account?.webId).toBe(BOB);
-    expect(seen.session.expired).toEqual([ALICE]);
+    expect((await seen.storage.list(BOB_ROOT)).items).toEqual([]);
     await act(async () => seen.accounts.remove(BOB));
     await settle();
     expect(seen.session.status).toBe("signed-out");
+  });
+
+  it("L2: switching to the restored account also acknowledges the expiry", async () => {
+    const { fake, seen, Probe } = harness({ ...TWO, expiredOnRestore: [ALICE] });
+    await mount(createElement(fake.Provider, null, createElement(Probe)));
+    expect(seen.session.status).toBe("expired");
+    await act(async () => seen.accounts.switchTo(BOB));
+    await settle();
+    expect(seen.session.status).toBe("signed-in");
+    expect(seen.session.account?.webId).toBe(BOB);
+    // Alice stays listed for a non-blocking re-auth.
+    expect(seen.session.expired).toEqual([ALICE]);
   });
 
   it("M2: the only remembered account failing restore is expired", async () => {

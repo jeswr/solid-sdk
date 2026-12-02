@@ -5,7 +5,7 @@
 // modules re-exported below carry their own directive.
 
 export type { ErrorCategory } from "./errors.js";
-export { classifyError, SessionExpiredError } from "./errors.js";
+export { classifyError, SessionEndedError, SessionExpiredError } from "./errors.js";
 export * from "./index.js";
 export * from "./offline.js";
 export * from "./preferences/index.js";

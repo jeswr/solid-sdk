@@ -291,11 +291,17 @@ describe("useCapabilities (review L3, L4)", () => {
     const fake = createFakeSuite();
     await seedDoc(fake);
     const second = deferred();
-    let calls = 0;
+    // The next discovery waits for `pause`, or fails once with `fail` (each used once).
+    let pause: Promise<void> | null = null;
+    let fail = false;
     const createClient: SuiteAdapters["createClient"] = async (options) => {
-      calls++;
-      if (calls === 2) await second.promise;
-      if (calls === 3) throw new Error("description unreachable");
+      const paused = pause;
+      pause = null;
+      if (paused !== null) await paused;
+      if (fail) {
+        fail = false;
+        throw new Error("description unreachable");
+      }
       return fake.adapters.createClient(options);
     };
     const history: { caps: boolean; data: unknown }[] = [];
@@ -318,6 +324,7 @@ describe("useCapabilities (review L3, L4)", () => {
     const before = caps.caps;
     const retry = outbox.retry;
     history.length = 0;
+    pause = second.promise;
     act(() => caps.refresh());
     expect(caps.loading).toBe(true);
     expect(caps.caps).toBe(before);
@@ -328,6 +335,7 @@ describe("useCapabilities (review L3, L4)", () => {
     expect(outbox.retry).toBe(retry);
     expect(history.every((entry) => entry.caps && entry.data === "cached")).toBe(true);
     // A failed refresh keeps the previous capabilities and reports the error.
+    fail = true;
     act(() => caps.refresh());
     await settle();
     expect(caps.caps).toEqual(before);
@@ -918,7 +926,7 @@ describe("the fake suite", () => {
     await auth.logout();
     expect(await auth.retireIfOwnedBy({} as never)).toEqual({ retired: false, reason: "no-grant" });
     expect(auth.fetchFor({} as never)).toBe(auth.fetch);
-    expect(auth.nonInteractiveFetch).toBe(auth.fetch);
+    expect(auth.nonInteractiveFetch).not.toBe(auth.fetch);
     const stop = auth.on("login", () => {});
     stop();
     expect(fake.manager.fetchFor).toThrow();

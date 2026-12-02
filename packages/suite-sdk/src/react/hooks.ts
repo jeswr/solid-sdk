@@ -22,6 +22,7 @@ import type {
 } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { classifyError, type ErrorCategory } from "../errors.js";
 import { deriveSuiteCaps, type SuiteCaps } from "../suite-caps.js";
 import type { Connection, Slot } from "./connection.js";
 import {
@@ -29,6 +30,7 @@ import {
   type Session,
   useConnectionSnapshot,
   useConnectionValue,
+  useServices,
   useShell,
 } from "./context.js";
 import { type Provenance, READ_TAG_HEADER } from "./provenance.js";
@@ -238,6 +240,14 @@ export function useStorage(): SuiteStorage {
 export interface ReadState {
   etag: string | null;
   error?: unknown;
+  /**
+   * `classifyError(error)` when there is an error. These reads use the non-interactive fetch, so
+   * a read that needs interaction is `reauth`. Offer a button (a user gesture): while signed in,
+   * its handler retries the read with `useStorage().read` (the interactive fetch authorizes a
+   * new credential context or asks for consent without a new login); while signed out or
+   * expired, it calls `useSession().signIn()`.
+   */
+  category?: ErrorCategory;
   loading: boolean;
   /** The worker answered from its cache and could not revalidate (`X-Solid-Offline-Cache: stale`). */
   stale: boolean;
@@ -278,6 +288,8 @@ function useRead<T>(
   ) => Promise<{ data: T; etag: string | null }>,
 ): ReadState & { data?: T } {
   const { connection, session, storageError } = useConnectionValue();
+  // A retried connection (`useCapabilities().refresh()` after a failure) reads again (review L3).
+  const { attempt } = useConnectionSnapshot(connection);
   const loader = useRef(load);
   useLayoutEffect(() => {
     loader.current = load;
@@ -286,6 +298,7 @@ function useRead<T>(
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     void nonce;
+    void attempt;
     if (connection === null || url === undefined) return;
     const abort = new AbortController();
     setHeld((previous) =>
@@ -294,7 +307,8 @@ function useRead<T>(
         : { connection, url, etag: null, loading: true, stale: false, fromCache: false },
     );
     void (async (): Promise<Loaded<T>> => {
-      const client = await connection.client();
+      // Reads on render have no user gesture: never start a sign-in (pod-auth guidance).
+      const client = await connection.backgroundClient();
       const tag = connection.provenance.open();
       let provenance: Provenance | undefined;
       try {
@@ -318,7 +332,7 @@ function useRead<T>(
       },
     );
     return () => abort.abort();
-  }, [connection, url, nonce]);
+  }, [connection, url, nonce, attempt]);
   const refresh = useMemo(() => () => setNonce((value) => value + 1), []);
   if (url === undefined) {
     return { etag: null, loading: false, stale: false, fromCache: false, refresh };
@@ -333,11 +347,17 @@ function useRead<T>(
       stale: false,
       fromCache: false,
       refresh,
-      ...(storageError === undefined ? {} : { error: storageError }),
+      ...(storageError === undefined
+        ? {}
+        : { error: storageError, category: classifyError(storageError) }),
     };
   }
   const { connection: _connection, url: _url, ...state } = held;
-  return { ...state, refresh };
+  return {
+    ...state,
+    ...(state.error === undefined ? {} : { category: classifyError(state.error) }),
+    refresh,
+  };
 }
 
 /** Read and parse one resource (A-13). `parse` may be async and may change between renders. */
@@ -435,12 +455,15 @@ export function useSubscription(
   options: UseSubscriptionOptions = {},
 ): void {
   const { connection } = useConnectionValue();
+  // A retried connection subscribes again (review L3).
+  const { attempt } = useConnectionSnapshot(connection);
   const latest = useRef({ handler, options });
   useLayoutEffect(() => {
     latest.current = { handler, options };
   });
   const recursive = options.recursive === true;
   useEffect(() => {
+    void attempt;
     if (connection === null || url === undefined) return;
     let generation = 0;
     let active: Subscription | null = null;
@@ -503,7 +526,7 @@ export function useSubscription(
       document.removeEventListener("visibilitychange", visibility);
       stop();
     };
-  }, [connection, url, recursive]);
+  }, [connection, url, recursive, attempt]);
 }
 
 export interface UseProfileResult {
@@ -522,11 +545,20 @@ interface ProfileState {
   error?: unknown;
 }
 
-/** A-19: name and avatar with the profile fallback chains, cached per WebID and session. */
+/** Reads another agent's public profile: no credentials are sent for a foreign WebID. */
+const anonymousFetch: typeof globalThis.fetch = (input, init) =>
+  globalThis.fetch(input, { ...init, credentials: "omit" });
+
+/**
+ * A-19: name and avatar with the profile fallback chains, cached per WebID and session. A profile
+ * read is background work (review L1): the active account's own profile is read with its
+ * non-interactive fetch, every other WebID without credentials.
+ */
 export function useProfile(webId: string | undefined): UseProfileResult {
-  const { session } = useConnectionValue();
-  const { profiles, adapters } = useShell();
-  const fetch = session.fetch;
+  const { session, background } = useConnectionValue();
+  const { profiles, adapters } = useServices();
+  const fetch =
+    webId !== undefined && webId === session.account?.webId ? background : anonymousFetch;
   const version = useSyncExternalStore(
     profiles.subscribe,
     () => (webId === undefined ? 0 : profiles.version(webId)),
