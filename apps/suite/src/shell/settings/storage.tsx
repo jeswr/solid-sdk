@@ -25,8 +25,8 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
   const id = active?.id;
   const kind = active?.kind;
   const storageUrl = active?.storageUrl;
-  // `fetchFor` throws once the session has ended (expired, retiring), so it is resolved per
-  // request, never during render: an ended session fails the walk, not the page.
+  // `fetchFor` throws once the session has ended (expired, retiring), so it is never called
+  // during render: an ended session fails the walk, not the page.
   const latest = useRef(accounts);
   latest.current = accounts;
   useEffect(() => {
@@ -46,15 +46,18 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
         .catch(() => {
           if (!signal.aborted) setUsage({ id, failed: true });
         });
-    else if (storageUrl && status === "ready")
-      void createPodClient({
-        storage: storageUrl,
-        fetch: async (input, init) => {
-          const { active: account, fetch, fetchFor } = latest.current;
-          return (account && fetchFor ? fetchFor(account) : fetch)(input, init);
-        },
-        signal,
-      })
+    else if (storageUrl && status === "ready") {
+      // The walk belongs to the account it started for: every request goes out as that account,
+      // even if another account becomes active meanwhile (the effect then aborts the walk).
+      const { active: account, fetch, fetchFor } = latest.current;
+      const accountFetch: typeof globalThis.fetch = async (input, init) => {
+        if (!account) throw new Error("Signed out");
+        if (fetchFor) return fetchFor(account)(input, init);
+        // Older adapters without fetchFor only offer the active account's fetch.
+        if (latest.current.active?.id !== id) throw new Error("Account changed");
+        return fetch(input, init);
+      };
+      void createPodClient({ storage: storageUrl, fetch: accountFetch, signal })
         .then(({ storage }) => measureUsage(storage, signal))
         .then((measurement) => {
           if (!signal.aborted) setUsage({ id, report: usageReport(measurement) });
@@ -62,6 +65,7 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
         .catch(() => {
           if (!signal.aborted) setUsage({ id, failed: true });
         });
+    }
     return () => controller.abort();
   }, [id, kind, storageUrl, status, attempt]);
   const current = usage && usage.id === id ? usage : null;

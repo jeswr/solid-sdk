@@ -38,7 +38,7 @@ import {
 
 /** Name and photo become editable once the profile turns out to be writable. */
 export function useProfileEditor(account: SuiteAccount): ProfileEditor {
-  const { fetchFor } = useAccounts();
+  const { fetchFor, status } = useAccounts();
   const [editor, setEditor] = useState<{ id: string; editor: ProfileEditor } | null>(null);
   // The provider hands out a new `fetchFor` (and account object) on each render; reading them
   // through a ref keys the profile read on the account itself, so re-renders don't re-read it.
@@ -60,7 +60,8 @@ export function useProfileEditor(account: SuiteAccount): ProfileEditor {
       if (!controller.signal.aborted) setEditor({ id: account.id, editor: loaded });
     });
     return () => controller.abort();
-  }, [account.id, account.kind, account.webId, account.storageUrl, hasFetchFor]);
+    // `status` re-reads after a re-sign-in when the session had ended at the first read.
+  }, [account.id, account.kind, account.webId, account.storageUrl, hasFetchFor, status]);
   return editor?.id === account.id ? editor.editor : READ_ONLY_PROFILE;
 }
 
