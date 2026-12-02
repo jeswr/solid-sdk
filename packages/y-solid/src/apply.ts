@@ -3,6 +3,15 @@
  * Applying untrusted Yjs bytes. Yjs transactions have no rollback, so bytes read from a pod or a
  * socket never touch a live document until they have decoded cleanly on a throwaway document.
  * Shared by the v1 {@link ../provider.js | SolidPersistence} and the v2 {@link ./y-solid-provider.js | YSolidProvider}.
+ *
+ * {@link applyUntrusted} goes further: the live document only ever receives a Yjs-generated
+ * diff, so it can never be left partly mutated. That stronger guarantee covers log members and
+ * relay sync step 2 payloads. Incremental relay updates (one per remote keystroke) are an
+ * exception: they are decoded on a throwaway document and then applied directly, because the
+ * scratch path costs O(document) per message. If such an update ever threw against live state,
+ * the transaction would not be rolled back; the provider then reconnects and sync step 2
+ * resynchronises. `review-delta2.test.ts` pins that known decodable-but-mismatched updates do
+ * not throw on the pinned Yjs version and give the same result as the scratch path.
  */
 
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector } from "yjs";

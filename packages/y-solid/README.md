@@ -137,23 +137,35 @@ ticket endpoint's host.
   document and then applied directly. The scratch path costs O(document): about 4 ms per
   update on a 1 MB document, against about 0.14 ms for the decode-then-apply path. Malformed or
   oversized messages close the socket and reconnect. `live.timeoutMs` (off by default) also
-  reconnects a socket that receives nothing for that long. Peers' awareness renewals (every
-  15 s) keep a healthy socket busy, so a value of about 30 000 suits y-websocket relays.
+  reconnects a socket that receives nothing for that long. Half-way through a silence the
+  provider sends a query-awareness ping, so a relay that answers it keeps even a solo client
+  connected; a relay that ignores pings relies on peers' awareness renewals (every 15 s). About
+  30 000 suits y-websocket relays.
 - *Drops.* The relay acknowledges nothing, so the state it is known to hold is its own sync
   step 1 state vector, or this client's state at socket open if step 1 never arrived. When the
   socket drops, and on every `flush()` while connected, everything beyond that (and beyond what
   this session already wrote) is appended to the log. A local deletion always forces such a
-  write, because state vectors do not show deletions. Later edits use log mode, and a reconnect
-  with backoff (reset only after a completed sync) resynchronises.
+  write, because state vectors do not show deletions. Only deletions this session has not
+  written yet travel with such a write, so a live-mode `flush()` costs the size of the new edits,
+  not of the document's whole delete set. It is a durability barrier rather than a save button:
+  remote edits the relay sent are also written once by each client that flushes. Later edits
+  use log mode, and a reconnect with backoff (reset only after a completed sync) resynchronises.
 - *Denial.* A `4403` close, an auth permission-denied message or a 401/403 ticket switches to log
   mode (status `denied`) until `connect()` is called again.
 
 **Lifecycle.** The methods are `connect()`, `disconnect()` (closes the socket and the
 subscription, then flushes), `flush()`, `sync()`, `compact()` and `destroy()`. `destroy()`
-releases every timer, socket, listener and subscription. It then starts one final best-effort
-append of queued and unconfirmed live edits. `await flush(); destroy()` (or `await
-disconnect()`) is the way to know they landed. A compaction already in flight still finishes
-its deletes.
+releases every timer, socket, listener and subscription. It then makes one final best-effort
+append of queued and unconfirmed live edits and returns a promise that settles (never rejects)
+when that write has finished, failed or been aborted. It can still be called without awaiting,
+as y-protocols and React cleanups do. `await flush()` first to learn whether edits were
+written. `destroy({ signal })` aborts the final write. `destroy({ flush: false })` discards
+queued edits and aborts any write in flight, including one an earlier `destroy()` started.
+
+**Deleting a document.** Call `await provider.destroy({ flush: false })` (or `await
+provider.destroy()` to keep the last edits) before deleting the container. A write still in
+flight could otherwise land after the deletion and, on Solid, recreate the container. A
+compaction already in flight is aborted by `{ flush: false }` as well.
 
 ## Links
 

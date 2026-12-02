@@ -41,7 +41,10 @@ directly from `@jeswr/guarded-fetch`; the existing public re-exports stay compat
 - LWS containment is three-state (`member`/`foreign`/`gone`): a 404 from `parentOf` is `gone`,
   so the vanished-member re-list still runs.
 - Live durability: `flush()` and socket drops queue `encodeStateAsUpdate(doc, max(relay vector,
-  logVector))`; local deletions force a write. `destroy()` starts a final flush of `pending`.
+  logVector))`; local deletions force a write, carrying only deletions not yet written
+  (`delete-set.ts`, self-checked with a full-update fallback). `destroy()` returns a
+  never-rejecting promise for its final flush of `pending`; `destroy({ flush: false })` discards
+  and aborts (`ioAbort` is passed to every store write); delete flows must await it.
 - Relay sync step 2 uses `applyUntrusted`; incremental updates use probe + direct apply (the
   scratch path is O(document) per keystroke). An over-budget compaction suspends auto
   compaction (`LoadBudgetError`).

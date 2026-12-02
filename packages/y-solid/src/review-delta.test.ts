@@ -290,9 +290,10 @@ describe("N6: an over-budget compaction is not retried automatically", () => {
 });
 
 describe("heartbeat (live.timeoutMs)", () => {
-  it("reconnects a socket that goes silent", async () => {
+  it("reconnects a socket that goes silent (relay ignores pings)", async () => {
     const { storage: plain, container } = await makeStorage();
     const relay = newRelay();
+    relay.answerQueries = false;
     const errors: Error[] = [];
     const a = open({
       storage: withRealtime(plain),
@@ -313,15 +314,34 @@ describe("heartbeat (live.timeoutMs)", () => {
     const a = open({
       storage: withRealtime(plain),
       container,
-      ...liveOptions(relay, { timeoutMs: 40 }),
+      ...liveOptions(relay, { timeoutMs: 200 }),
     });
     const b = open({ storage: withRealtime(plain), container, ...liveOptions(relay) });
     await vi.waitFor(() => expect(a.status === "connected" && b.status === "connected").toBe(true));
     const socket = relay.openSockets()[0];
     for (let i = 0; i < 8; i++) {
       b.doc.getText("t").insert(0, "k");
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise((r) => setTimeout(r, 50));
     }
     expect(relay.openSockets()[0]).toBe(socket);
+  });
+
+  it("keeps a solo, silent client connected by pinging with query-awareness", async () => {
+    const { storage: plain, container } = await makeStorage();
+    const relay = newRelay();
+    const errors: Error[] = [];
+    const a = open({
+      storage: withRealtime(plain),
+      container,
+      ...liveOptions(relay, { timeoutMs: 60 }),
+    });
+    a.awareness.setLocalState(null);
+    a.on("error", (e) => errors.push(e));
+    await vi.waitFor(() => expect(a.status).toBe("connected"));
+    const socket = relay.openSockets()[0];
+    await new Promise((r) => setTimeout(r, 300));
+    expect(relay.received.filter((bytes) => bytes[0] === 3).length).toBeGreaterThan(1);
+    expect(relay.openSockets()[0]).toBe(socket);
+    expect(errors).toEqual([]);
   });
 });

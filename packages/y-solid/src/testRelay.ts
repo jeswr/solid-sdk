@@ -133,6 +133,14 @@ class ServerConn {
     } else if (type === 1) {
       const update = decoding.readVarUint8Array(decoder);
       applyAwarenessUpdate(this.room.awareness, update, this);
+    } else if (type === 3 && this.relay.answerQueries) {
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, 1);
+      encoding.writeVarUint8Array(
+        encoder,
+        encodeAwarenessUpdate(this.room.awareness, [...this.room.awareness.getStates().keys()]),
+      );
+      this.sendBytes(encoding.toUint8Array(encoder));
     }
   }
 
@@ -164,6 +172,8 @@ export class FakeRelay {
   ticketResponses: (() => Response | Promise<Response>)[] = [];
   /** Refuse socket opens with this close code while set. */
   refuseOpen: number | undefined;
+  /** Answer query-awareness (type 3) messages. */
+  answerQueries = true;
   /** Do not send sync step 1 on accept; the test calls `sendStep1` later. */
   holdStep1 = false;
   readonly persisted: Promise<unknown>[] = [];

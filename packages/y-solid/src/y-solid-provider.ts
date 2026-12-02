@@ -38,6 +38,7 @@ import {
   mergeUpdates,
 } from "yjs";
 import { applyUntrusted, isDecodableUpdate, toError } from "./apply.js";
+import { type Deletions, diffSince } from "./delete-set.js";
 import { compareOrder } from "./header.js";
 import {
   CLOSE_FORBIDDEN,
@@ -233,8 +234,14 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
   private logVector: Uint8Array | undefined;
   /** A local deletion went to the relay since unconfirmed state was last queued. */
   private liveDeletes = false;
+  /** Deletions this session has already queued for the log. */
+  private writtenDeletions: Deletions = new Map();
+  /** Aborts storage writes after `destroy({ flush: false })` or the caller's signal. */
+  private readonly ioAbort = new AbortController();
+  private destroyRun: Promise<void> | undefined;
   private heartbeatTimer: unknown;
   private lastMessageAt = 0;
+  private pinged = false;
   private readonly heartbeatMs: number;
   private lastCompaction: number;
   private pending: Uint8Array[] = [];
@@ -439,16 +446,31 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     this.wantLive = false;
     this.stopLive("disconnect");
     await this.closeSubscription();
-    if (this.status !== "denied") this.setStatus(this.mode === "live" ? "disconnected" : "log");
+    if (this.baseStatus !== "denied") {
+      this.setStatus(this.mode === "live" ? "disconnected" : "log");
+    }
     await this.flush();
   }
 
   /**
-   * Release every timer, socket, subscription and listener. Unflushed edits are dropped: await
-   * {@link flush} (or {@link disconnect}) first to keep them. Does not destroy the `Y.Doc`.
+   * Release every timer, socket, subscription and listener, then make one final best-effort
+   * append of queued edits and of live edits the relay has not confirmed. Does not destroy the
+   * `Y.Doc`.
+   *
+   * The returned promise settles (never rejects) when that final write has finished, failed or
+   * been aborted, so `destroy()` stays usable as a fire-and-forget cleanup (y-protocols, React).
+   * Await `flush()` first to learn whether edits were written. Pass `{ flush: false }` to discard
+   * queued edits and abort any write still in flight: a "delete this document" flow must
+   * `await provider.destroy({ flush: false })` before deleting the container, or a late write
+   * can recreate it. `signal` aborts the final write. Calling `destroy({ flush: false })` again
+   * aborts a final write started by an earlier `destroy()`.
    */
-  override destroy(): void {
-    if (this.destroyed) return;
+  override destroy(options: { flush?: boolean; signal?: AbortSignal } = {}): Promise<void> {
+    if (options.flush === false) {
+      this.pending = [];
+      this.ioAbort.abort();
+    }
+    if (this.destroyed) return this.destroyRun ?? Promise.resolve();
     this.wantLive = false;
     this.stopLive("destroy");
     this.destroyed = true;
@@ -460,14 +482,24 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     this.doc.off("update", this.onDocUpdate);
     this.awareness.off("update", this.onAwarenessUpdate);
     if (this.ownsAwareness) this.awareness.destroy();
-    // Never drop queued edits (including the unconfirmed live diff `stopLive` just queued): start
-    // one final best-effort append. Await `flush()` before `destroy()` to know it landed.
-    if (this.pending.length > 0) this.flush().catch(() => {});
+    // Unless discarding, never drop queued edits (including the unconfirmed live diff `stopLive`
+    // just queued): one final best-effort append, abortable through the caller's signal.
+    if (options.flush === false) this.pending = [];
+    const signal = options.signal;
+    if (signal) {
+      if (signal.aborted) this.ioAbort.abort();
+      else signal.addEventListener("abort", () => this.ioAbort.abort(), { once: true });
+    }
+    this.destroyRun =
+      this.pending.length > 0 && !this.ioAbort.signal.aborted
+        ? this.flush().catch(() => {})
+        : this.writeTail;
     if (!this.settledSynced) {
       this.settledSynced = true;
       this.rejectSynced(new Error("[y-solid] provider destroyed before sync"));
     }
     super.destroy();
+    return this.destroyRun;
   }
 
   // ---------------------------------------------------------------- log mode
@@ -617,7 +649,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       this.pending = [];
       const merged = batch.length === 1 ? (batch[0] as Uint8Array) : mergeUpdates(batch);
       try {
-        const url = await this.store.append(merged);
+        const url = await this.store.append(merged, this.ioAbort.signal);
         this.known.add(url);
         this.logMembers.add(url);
         this.writeFailures = 0;
@@ -718,7 +750,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       this,
     );
     if (live.complete) for (const item of fresh) this.known.add(item.url);
-    const snapshot = await this.store.writeSnapshot(state);
+    const snapshot = await this.store.writeSnapshot(state, this.ioAbort.signal);
     this.known.add(snapshot);
     this.logMembers.add(snapshot);
     const failures: Error[] = [];
@@ -727,7 +759,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       // (empty) Yjs update, or a member without an ETag to condition the delete on.
       if (item.url === snapshot || item.etag === null || !item.recognised) continue;
       try {
-        const outcome = await this.store.remove(item.url, item.etag);
+        const outcome = await this.store.remove(item.url, item.etag, this.ioAbort.signal);
         if (outcome !== "changed") {
           this.known.delete(item.url);
           this.logMembers.delete(item.url);
@@ -911,21 +943,38 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     });
   }
 
+  /**
+   * Heartbeat: half-way through a silence, ask the relay for awareness states (any answer proves
+   * the socket alive, so a solo client with no presence traffic is not reconnected); after a
+   * full `timeoutMs` of silence, treat the socket as dead.
+   */
   private scheduleHeartbeat(ms: number): void {
     if (this.heartbeatMs === 0) return;
+    this.timers.clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = this.timers.setTimeout(() => {
       this.heartbeatTimer = undefined;
       if (!this.socketOpen()) return;
       const idle = this.clock() - this.lastMessageAt;
-      if (idle >= this.heartbeatMs) this.protocolError(`no message for ${idle} ms`);
-      else this.scheduleHeartbeat(this.heartbeatMs - idle);
+      if (idle >= this.heartbeatMs) {
+        this.protocolError(`no message for ${idle} ms`);
+        return;
+      }
+      const half = this.heartbeatMs / 2;
+      if (idle >= half && !this.pinged) {
+        this.pinged = true;
+        this.send(MESSAGE_QUERY_AWARENESS, () => {});
+      }
+      this.scheduleHeartbeat(
+        Math.max(1, Math.ceil((idle >= half ? this.heartbeatMs : half) - idle)),
+      );
     }, ms);
   }
 
   private onSocketOpen(): void {
     if (this.destroyed) return;
     this.lastMessageAt = this.clock();
-    this.scheduleHeartbeat(this.heartbeatMs);
+    this.pinged = false;
+    this.scheduleHeartbeat(Math.max(1, Math.ceil(this.heartbeatMs / 2)));
     this.liveBaseline = encodeStateVector(this.doc);
     this.setStatus("connected");
     this.send(MESSAGE_SYNC, (encoder) => writeSyncStep1(encoder, this.doc));
@@ -957,6 +1006,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
   private onSocketMessage(data: unknown): void {
     if (this.destroyed || !this.socket) return;
     this.lastMessageAt = this.clock();
+    this.pinged = false;
     let bytes: Uint8Array;
     if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
     else if (data instanceof Uint8Array) bytes = data;
@@ -1076,10 +1126,16 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     if (!baseline) return;
     const durable = maxVector(baseline, this.logVector);
     const vector = encodeStateVector(this.doc);
-    if (!this.liveDeletes && sameVector(durable, maxVector(durable, vector))) return;
-    this.pending.push(encodeStateAsUpdate(this.doc, durable));
-    this.logVector = vector;
+    const newStructs = !sameVector(durable, maxVector(durable, vector));
+    if (!this.liveDeletes && !newStructs) return;
+    // Only deletions this session has not written yet travel with the diff (P2): the full
+    // delete set would otherwise be rewritten by every flush that removed anything.
+    const diff = diffSince(this.doc, durable, this.writtenDeletions, newStructs);
     this.liveDeletes = false;
+    if (!diff) return;
+    this.pending.push(diff.update);
+    this.logVector = vector;
+    this.writtenDeletions = diff.deletions;
   }
 
   private stopLive(reason: string): void {
