@@ -2,7 +2,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
-// AUTHORED-BY Claude Opus 5.5
 import type { Mode, PodImplementation } from "../types.js";
 
 /** Application roles, ordered by the permissions they require. */
@@ -102,6 +101,12 @@ export interface SetGrantsOptions extends GrantMutationOptions {
   expected?: GrantSnapshot | Readonly<Record<string, GrantSnapshot["version"]>>;
   /** Replace/create own access, including empty ACP selections, without copying WAC defaults. */
   ownOnly?: boolean;
+  /**
+   * Also write the caller's securing mark (`pa:securingBy`, see `isSecuring`) into each own access
+   * document this call writes, in the same conditional write; `sealAccess` removes it. A document
+   * that would otherwise be unchanged is written to add the mark.
+   */
+  securing?: boolean;
 }
 /** A batch is not atomic. A failed URL may have earlier successful auxiliary writes. */
 export interface SetGrantsResult {

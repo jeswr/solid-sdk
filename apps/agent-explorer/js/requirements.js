@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // The Requirements view, driven entirely by model.requirements. Classic script.
 (function () {
   'use strict';
@@ -9,7 +10,8 @@
   var STATUS = { shown: 'Shown', partly: 'Partly', 'by-design': 'By design' };
 
   function whereChips(ids) {
-    return '<div class="chips">' + (ids || []).map(function (id) {
+    return '<div class="chips">' + AX.displayChecks(ids || []).map(function (check) {
+      var id = check.id || check;
       var r = AX.resolveId(id);
       if (!r) return '<span class="risk-chip" title="Not found in the model">' + esc(id) + '</span>';
       return '<a class="risk-chip" href="' + r.href + '" title="' + esc(r.kind) + '">' + esc(r.name) + '</a>';

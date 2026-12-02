@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Shared meaning
 
 Draft 0.5, 13 November 2026. Layer 1 of the paper's seven gaps (semantic interoperability).
@@ -35,7 +36,7 @@ use. It does not decide whether a statement is true or whether its source is acc
 
 ## Which checks draw on it
 
-Inbound terms (can I read these terms of use) and fitness (is this the quantity I need).
+Inbound conditions of use (can I read these terms of use) and reliance (is this the quantity I need).
 Outbound disclosure (am I sending what was asked for, in the form asked for).
 
 ## Suites
@@ -66,7 +67,7 @@ Terms and mappings between vocabularies are published in a shared registry. When
 meets a term it does not implement, it looks for a registered mapping to one it does. A
 mapping is a signed statement by its publisher and passes the receiver's inbound checks like
 any other claim: is this publisher accepted for mappings between these vocabularies. A value
-that arrived through a mapping carries that fact in its provenance, and the fitness check
+that arrived through a mapping carries that fact in its provenance, and the reliance check
 can take it into account.
 
 ### `negotiated`

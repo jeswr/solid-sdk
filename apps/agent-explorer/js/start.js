@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // The page behind the link in an agent's email footer (baseline BL-3 to BL-9): what the footer
 // means, what a reader can do, and the routes to an agent of one's own. Classic script.
 (function () {
@@ -57,7 +58,7 @@
     h += '</div>';
 
     h += '<h2>What an agent of your own would check</h2>';
-    h += '<p class="lede">It verifies the signed attachment, compares it with the readable copy, and runs the inbound checks before passing the message on.</p>';
+    h += '<p class="lede">It verifies the signed attachment, compares it with the readable copy, and runs the five inbound checks before passing the message on.</p>';
     h += '<ol class="start-checks">' + (M.inboundChecks || []).map(function (c) {
       return '<li><a href="' + AX.buildHash('architecture', { select: c.id }) + '"><span class="qn">' + esc(c.name) + '</span></a><span class="qq">' + esc(c.question || c.summary || '') + '</span></li>';
     }).join('') + '</ol>';

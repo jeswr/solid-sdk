@@ -41,7 +41,13 @@ function createMemoryPod() {
     const links = [`<${url}.acl>; rel="acl"`];
     if (url === TEST_POD_ROOT) links.push('<http://www.w3.org/ns/pim/space#Storage>; rel="type"');
     return new Response(init?.method === "HEAD" ? null : body, {
-      headers: { link: links.join(", "), etag: '"observed"', "content-type": "text/turtle" },
+      headers: {
+        link: links.join(", "),
+        etag: '"observed"',
+        "content-type": "text/turtle",
+        // A WAC server (CSS) always reports the requester's permissions.
+        "wac-allow": 'user="read write append control",public=""',
+      },
     });
   };
   return { fetch };
@@ -435,7 +441,11 @@ describe("owner-only destination verifier", () => {
       resourceHeads++;
       if (changedHeads.some((n) => n === resourceHeads))
         return new Response(null, {
-          headers: { etag: '"replacement"', link: `<${target}.acl>; rel="acl"` },
+          headers: {
+            etag: '"replacement"',
+            link: `<${target}.acl>; rel="acl"`,
+            "wac-allow": 'user="read write append control",public=""',
+          },
         });
     });
     await pod.fetch(target, { method: "PUT" });

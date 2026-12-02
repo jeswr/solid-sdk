@@ -5,6 +5,7 @@ import {
   CachingAuthorizationServerProvider,
   CachingClientProvider,
   CachingIssuerProvider,
+  type ChallengeContext,
   type Identity as Claims,
   ClientCredentialsTokenProvider,
   ClientIdClientProvider,
@@ -17,6 +18,7 @@ import {
   DPoPTokenProvider,
   DynamicRegistrationClientProvider,
   type HttpOptions,
+  interactionRequired,
   nonReactiveFetch,
   OidcIdTokenSource,
   oidcSessionKey,
@@ -32,10 +34,11 @@ import {
 } from "@jeswr/reactive-authentication";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
+import { ResourceGrantError } from "./grants.js";
 import { protectStore, scopedStore } from "./kv.js";
 import { createLwsProvider } from "./lws-provider.js";
 import { namespaceFence } from "./namespace.js";
-import { secureUrl } from "./options.js";
+import { sameServer, secureUrl } from "./options.js";
 import {
   type LoginOwnership,
   memoryStore,
@@ -238,8 +241,9 @@ export function createAgentProviders(
       hooks.challenge(request.url);
       return true;
     },
-    upgrade: async (request, challenge) => {
-      const upgraded = await provider.upgrade(request, challenge);
+    // Agents never interact; a non-interactive option is forwarded unchanged.
+    upgrade: async (request, challenge, upgradeOptions) => {
+      const upgraded = await provider.upgrade(request, challenge, upgradeOptions);
       hooks.session(upgraded.signal);
       return upgraded;
     },
@@ -273,6 +277,20 @@ export class AmbiguousIssuerError extends Error {
     super("WebID lists several issuers; supply ui.chooseIssuer");
     this.name = "AmbiguousIssuerError";
   }
+}
+
+/**
+ * Metadata documents for an issuer: Solid-OIDC's appended `/.well-known/openid-configuration`
+ * and the RFC 8414 / OIDC forms that insert the well-known segment before the issuer's path.
+ */
+function discoveryUrls(issuer: string) {
+  const url = new URL(issuer);
+  const path = url.pathname.replace(/\/$/, "");
+  return [
+    `${url.origin}${path}/.well-known/openid-configuration`,
+    `${url.origin}/.well-known/openid-configuration${path}`,
+    `${url.origin}/.well-known/oauth-authorization-server${path}`,
+  ];
 }
 
 export function createProviders(
@@ -346,6 +364,13 @@ export function createProviders(
   // first verified storage root, the context login would have used had the roots been known.
   let loginContext: { selected: LoginHint; context: string; root: string } | undefined;
   let sessionRequest: Request | undefined;
+  /** The URL whose context holds the account's session: login, restore or reactive sign-in. */
+  let established = bootstrapUri;
+  const setSession = (request: Request | undefined) => {
+    sessionRequest = request;
+    established = request?.url ?? bootstrapUri;
+  };
+  const establishedUrl = () => established;
   const selections = new Map<string, Promise<LoginHint>>();
   const requestSelections = new WeakMap<Request, Promise<LoginHint>>();
   const selectionFor = (request: Request, selected = hint) => {
@@ -378,7 +403,11 @@ export function createProviders(
     const selection = JSON.stringify(selected);
     if (restoredContext !== undefined && selection === JSON.stringify(restoredContext.selected))
       return restoredContext.context;
-    const key = await boundary.contextKey(request);
+    let key = await boundary.contextKey(request);
+    // A consented grant uses the account's own Solid-OIDC session (the context login or restore
+    // established), so opening a shared resource needs no second authorization. Its DPoP-bound
+    // token is the one every storage already receives; UMA and LWS keep their own contexts.
+    if (boundary.consented(key)) key = await boundary.contextKey(new Request(establishedUrl()));
     if (
       loginContext !== undefined &&
       selection === JSON.stringify(loginContext.selected) &&
@@ -387,13 +416,27 @@ export function createProviders(
       return loginContext.context;
     return JSON.stringify([key, selected.webId ?? null, selected.issuer ?? null]);
   };
-  const sessionContext: ContextKey = async (request) =>
-    await contextFor(request, await selectionFor(request));
+  /**
+   * The selection a non-interactive upgrade passed its picker check with, keyed by the challenge
+   * object. The engine re-wraps the request before resolving the account, but passes the challenge
+   * through unchanged, so the account lookup for that upgrade never reads a later (possibly empty)
+   * login hint and never opens or joins a WebID picker.
+   */
+  const pinnedSelections = new WeakMap<ChallengeContext, LoginHint>();
+  const upgradeSelection = (request: Request, challenge?: ChallengeContext) =>
+    selectionFor(request, (challenge && pinnedSelections.get(challenge)) ?? hint);
+  const sessionContext: ContextKey = async (request, challenge) =>
+    await contextFor(request, await upgradeSelection(request, challenge));
   // RPTs remain storage-scoped even when restore aliases every request to one OIDC session.
   // Retain the captured account selection so the shared-session read cannot adopt a later hint.
-  const umaContext: ContextKey = async (request) =>
-    JSON.stringify([await boundary.contextKey(request), await selectionFor(request)]);
+  const umaContext: ContextKey = async (request, challenge) =>
+    JSON.stringify([
+      await boundary.contextKey(request),
+      await upgradeSelection(request, challenge),
+    ]);
   const authorizationServers = new Map<string, CachingAuthorizationServerProvider>();
+  // Each selection's issuer cache, keyed by credential context; read by non-interactive upgrades.
+  const issuerCaches = new Map<string, KvStore<string>>();
   const asFor = (selected: LoginHint) => {
     const key = JSON.stringify(selected);
     let provider = authorizationServers.get(key);
@@ -415,12 +458,14 @@ export function createProviders(
         },
       );
       const context: ContextKey = async (request) => await contextFor(request, selected);
+      const issuers = metadata("issuer", browser?.issuer) ?? memoryStore<string>();
+      issuerCaches.set(key, issuers);
       const issuerProvider = new CachingIssuerProvider(
         // Explicit issuer selections must remain reusable when another storage context misses cache.
         selected.webId === undefined && selected.issuer !== undefined
           ? { getIssuer: async () => new URL(selected.issuer!) }
           : webIdProvider,
-        metadata("issuer", browser?.issuer),
+        issuers,
         context,
       );
       provider = new CachingAuthorizationServerProvider(
@@ -431,6 +476,20 @@ export function createProviders(
       authorizationServers.set(key, provider);
     }
     return provider;
+  };
+  /**
+   * Refuses a non-interactive upgrade before any picker could open. Without a selected account,
+   * `ui.getWebId` would run; a WebID selection without an issuer may need `ui.chooseIssuer` unless
+   * this context's issuer is already cached. The engine itself refuses token interaction.
+   */
+  const assertNoPicker = async (request: Request, selected: LoginHint) => {
+    if (selected.webId === undefined && selected.issuer === undefined)
+      throw interactionRequired("pod-auth account selection");
+    if (selected.issuer !== undefined) return;
+    asFor(selected);
+    const issuers = issuerCaches.get(JSON.stringify(selected))!;
+    if ((await issuers.getItem(await contextFor(request, selected))) === null)
+      throw interactionRequired("pod-auth issuer selection");
   };
   const es256 = (as: RefreshSessionRecord["authorizationServer"]) => {
     if (
@@ -443,8 +502,11 @@ export function createProviders(
   const asProvider = {
     getAuthorizationServer: async (
       request: Request,
+      challenge?: ChallengeContext,
     ): Promise<RefreshSessionRecord["authorizationServer"]> =>
-      es256(await asFor(await selectionFor(request)).getAuthorizationServer(request)),
+      es256(
+        await asFor(await upgradeSelection(request, challenge)).getAuthorizationServer(request),
+      ),
   };
   // Client registrations can contain secrets and always stay in memory.
   const clientProvider = new CachingClientProvider(
@@ -518,6 +580,9 @@ export function createProviders(
       const [url, selected] = JSON.parse(args[1]) as [string, LoginHint];
       args[1] = await contextFor(new Request(url), selected);
       const entry = await solidProvider.session.get(...args);
+      // A non-interactive read without a session: the UMA provider reports InteractionRequiredError.
+      // An interactive read always yields a session, so a missing one there stays a refusal.
+      if (entry === undefined && args[4] === "never") return entry;
       if (entry?.identity === undefined)
         throw new Error("Authentication did not establish an identity");
       await hooks.session(
@@ -556,8 +621,9 @@ export function createProviders(
     let binding = lwsContexts.get(key);
     if (binding === undefined) {
       let credentialContext: { oidc: OidcIdTokenSource; selected: LoginHint } | undefined;
-      const getOidc = async (signal: AbortSignal) => {
+      const getOidc = async (signal: AbortSignal, interactive = true) => {
         if (credentialContext === undefined) {
+          if (!interactive) await assertNoPicker(target, selectedHint);
           // Defer the picker until LWS has verified its challenge and authorization server.
           const selected = await selectionFor(target, selectedHint);
           const context = await contextFor(target, selected);
@@ -578,13 +644,13 @@ export function createProviders(
         const claims = await oidc.identity();
         if (claims === undefined) throw new Error("Authentication did not establish an identity");
         await hooks.session(new Request(target.url, { signal }), claims, "lws", selected);
-        sessionRequest = target;
+        setSession(target);
       };
       const source: CredentialSource = {
         id: key,
         fence,
         getCredential: async (request: CredentialRequest) => {
-          const { oidc } = await getOidc(request.signal);
+          const { oidc } = await getOidc(request.signal, request.interactive !== false);
           const credential = await oidc.getCredential(request);
           // Validate the identity of this exact credential context before it leaves the source.
           await validate(request.signal);
@@ -603,9 +669,9 @@ export function createProviders(
     fence,
     matches: async (request, challenge) =>
       await (await lwsFor(request)).provider.matches(request, challenge),
-    upgrade: async (request, challenge) => {
+    upgrade: async (request, challenge, upgradeOptions) => {
       const { provider, validate } = await lwsFor(request);
-      const upgraded = await provider.upgrade(request, challenge);
+      const upgraded = await provider.upgrade(request, challenge, upgradeOptions);
       // Cached tokens also use their original credential context, never the latest sessionRequest.
       await validate(request.signal);
       lwsRequests.set(upgraded, provider);
@@ -639,20 +705,43 @@ export function createProviders(
       hooks.challenge(request.url);
       return true;
     },
-    upgrade: async (request, challenge) => {
+    upgrade: async (request, challenge, upgradeOptions) => {
+      // Decided before any await: a grant revoked mid-upgrade is still not the account's session.
+      const granted = !boundary.allowsOwn(request.url);
       // UMA performs its trust check before resolving the selected account or requesting credentials.
       const attemptHint = hint;
-      const selected = solid ? await selectionFor(request) : undefined;
-      const upgraded = await provider.upgrade(request, challenge);
+      const interactive = upgradeOptions?.interactive !== false;
+      let attemptChallenge = challenge;
+      if (!interactive) {
+        // Reads caches only: no network, picker or credential use before UMA's trust check.
+        await assertNoPicker(request, attemptHint);
+        // Pin the checked selection for the rest of this upgrade: a concurrent login may reset the
+        // hint to {} at any await below. A pre-emptive upgrade has no challenge, so it gets an empty
+        // one (no challenges, no DPoP-Nonce: what the engine reads from an absent challenge).
+        attemptChallenge ??= { response: new Response(null), challenges: [] };
+        pinnedSelections.set(attemptChallenge, attemptHint);
+      }
+      const selected = solid ? await selectionFor(request, attemptHint) : undefined;
+      const upgraded = await provider.upgrade(request, attemptChallenge, upgradeOptions);
       if (solid && hint !== attemptHint)
         throw new Error("Login selection changed during authentication");
       const claims = await solidProvider.identity(request);
       if (claims === undefined) throw new Error("Authentication did not establish an identity");
-      await hooks.session(request, claims, protocol, selected ?? (await selectionFor(request)));
-      sessionRequest = request;
+      // A granted upgrade reports and remembers the established session, never the foreign URL.
+      await hooks.session(
+        granted ? new Request(establishedUrl(), { signal: request.signal }) : request,
+        claims,
+        protocol,
+        selected ?? (await selectionFor(request, interactive ? hint : attemptHint)),
+      );
+      if (!granted) setSession(request);
       return upgraded;
     },
-    invalidate: async (request, challenge) => await provider.invalidate!(request, challenge),
+    invalidate: async (request, challenge) => {
+      // A grant's server cannot force the account's shared session to renew by rejecting it.
+      if (!boundary.allowsOwn(request.url)) return;
+      await provider.invalidate!(request, challenge);
+    },
     forget: async () => await provider.forget!(),
   });
   const manager = new ReactiveFetchManager({
@@ -787,6 +876,42 @@ export function createProviders(
         );
       };
     },
+    /**
+     * Checks and records a consented resource grant for the signed-in account. The issuer's
+     * metadata names the endpoints a grant may not contain. `current` is checked synchronously
+     * just before the grant is recorded, after every await.
+     */
+    grant: async (
+      url: string,
+      issuer: string,
+      signal: AbortSignal,
+      created: () => number,
+      current: () => boolean,
+    ) => {
+      const started = boundary.generation();
+      const generation = fence.signal;
+      // Refuse malformed, origin-wide and own-storage grants before any network access.
+      boundary.grantRoot(url);
+      const as = await asProvider.getAuthorizationServer(
+        new Request(establishedUrl(), {
+          signal: AbortSignal.any([signal, lifetime, generation]),
+        }),
+      );
+      signal.throwIfAborted();
+      lifetime.throwIfAborted();
+      if (!current()) throw new ResourceGrantError("signed-out");
+      const endpoints = Object.entries(as)
+        .filter(([name, value]) => /(_endpoint|_uri)$/.test(name) && typeof value === "string")
+        .map(([, value]) => value as string)
+        .filter((value) => URL.canParse(value));
+      return boundary.consent(
+        url,
+        created(),
+        { issuer, endpoints: [as.issuer, ...discoveryUrls(issuer), ...endpoints] },
+        started,
+        generation,
+      );
+    },
     restore: async (account: import("./sessions.js").ActiveAccount, signal: AbortSignal) => {
       const selected = { ...account.selected, issuer: account.issuer };
       // Pin discovery to the remembered issuer while retaining the original credential key.
@@ -806,7 +931,7 @@ export function createProviders(
         throw new Error("Restored identity does not match the remembered account");
       }
       await hooks.session(request, claims, "solid-oidc", selected);
-      sessionRequest = request;
+      setSession(request);
       return claims;
     },
     logout: async () => await persistence.exclusive(logout),
@@ -889,9 +1014,10 @@ export function createProviders(
     hint = {};
     restoredContext = undefined;
     loginContext = undefined;
-    sessionRequest = undefined;
+    setSession(undefined);
     selections.clear();
     authorizationServers.clear();
+    issuerCaches.clear();
     if (failures.length > 0) throw new AggregateError(failures, "Logout cleanup failed");
   }
   async function loginAttempt(
@@ -932,12 +1058,6 @@ export function createProviders(
       loginContext = { selected, context, root: await boundary.contextKey(new Request(root)) };
     // Later requests keep the account login selected instead of asking for a WebID again.
     hint = selected;
-    sessionRequest = request;
+    setSession(request);
   }
-}
-
-/** Same scheme, port and host, treating a DNS trailing dot as the host it names. */
-function sameServer(a: URL, b: URL): boolean {
-  const host = (url: URL) => url.hostname.replace(/\.$/, "");
-  return a.protocol === b.protocol && a.port === b.port && host(a) === host(b);
 }
