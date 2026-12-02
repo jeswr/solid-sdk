@@ -122,8 +122,8 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
 export const UNREADABLE_TITLE = "Couldn't read this request";
 /**
  * `/permissions/requests?request=<id>` (the notifications tray's "Review request"): open that
- * pending request's ConsentSheet once the list is ready. Only an id in the owner's own listing
- * opens anything; a missing or decided id leaves the page as it is.
+ * pending request's ConsentSheet once it is in the list, once per id. Only an id in the owner's
+ * own pending listing opens anything; a missing or decided id leaves the page as it is.
  */
 function RequestDeepLink({
   pending,
@@ -138,9 +138,11 @@ function RequestDeepLink({
   const opened = useRef<string | null>(null);
   useEffect(() => {
     if (!ready || !id || opened.current === id) return;
-    opened.current = id;
+    // Only an id found in the list counts as handled, so a later listing can still open it.
     const entry = pending.find((candidate) => candidate.id === id);
-    if (entry) onOpen(entry);
+    if (!entry) return;
+    opened.current = id;
+    onOpen(entry);
   }, [id, pending, ready, onOpen]);
   return null;
 }
@@ -284,21 +286,22 @@ export function RequestsPage() {
         </TabsList>
         <TabsContent value="pending">
           {list(requests.pending, true)}
-          {requests.status === "ready" &&
-            requests.unreadable.length > 0 &&
-            !requests.unreadableDismissed && (
-              <>
+          {requests.status === "ready" && requests.unreadable.length > 0 && (
+            <>
+              {/* Dismissing hides the note only: each item keeps its Deny. */}
+              {!requests.unreadableDismissed && (
                 <UnreadableNote
                   count={requests.unreadable.length}
                   onDismiss={requests.dismissUnreadable}
                 />
-                <ul className="hm-request-list" aria-label="Items that couldn't be read">
-                  {requests.unreadable.map((entry) => (
-                    <UnreadableRow key={entry.id} entry={entry} onDeny={requests.denyUnreadable} />
-                  ))}
-                </ul>
-              </>
-            )}
+              )}
+              <ul className="hm-request-list" aria-label="Items that couldn't be read">
+                {requests.unreadable.map((entry) => (
+                  <UnreadableRow key={entry.id} entry={entry} onDeny={requests.denyUnreadable} />
+                ))}
+              </ul>
+            </>
+          )}
         </TabsContent>
         <TabsContent value="decided">{list(requests.decided, false)}</TabsContent>
       </Tabs>
