@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # CSV/TSV core (SHT-L4)
 
@@ -49,6 +50,9 @@ serialised output counts escaping, delimiters and terminators too. Sniffing exam
 bounded input in three linear passes. Row count is inherently bounded by the cell count while
 parsing. No partial results are returned on failure. `CsvError` codes are `syntax`, `delimiter`,
 `shape`, `limit` and `invalid-input`; messages do not echo input contents.
+`parseCsv` (`limits` option), `sniffDelimiter`, `inferColumnTypes`, `validateText` and
+`validateTable` accept another `CsvLimits`; the app's delimited import passes the Excel import
+limits (`DELIMITED_IMPORT_LIMITS` in `import.ts`).
 
 ## Import glue
 

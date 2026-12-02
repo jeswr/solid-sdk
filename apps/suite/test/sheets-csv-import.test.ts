@@ -1,19 +1,23 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import {
   CSV_LIMITS,
   CSV_TOO_LARGE,
+  DELIMITED_IMPORT_LIMITS,
   fileDelimiter,
   importTitle,
   readDelimited,
   tableCells,
 } from "../src/apps/sheets/lib/csv";
 import {
+  CSV_IMPORT_LIMITS,
   CsvLimitError,
   CsvSyntaxError,
   csvImportFailure,
   parseCsv,
 } from "../src/apps/sheets/lib/univer-spike/csv";
+import { workbookToCsv } from "../src/apps/sheets/lib/univer-spike/workbook";
 import { harness } from "./sheets-workbook-helpers";
 
 describe("delimited import", () => {
@@ -115,18 +119,21 @@ describe("delimited import", () => {
   });
 
   it("reports files over the cell or text limit with a clear message", () => {
-    const tooMany = `${"x,".repeat(9)}x\n`.repeat(CSV_LIMITS.maxCells / 10 + 1);
+    const limits = DELIMITED_IMPORT_LIMITS;
+    const tooMany = `${"x,".repeat(19)}x\n`.repeat(limits.maxCells / 20 + 1);
     for (const action of [
       () => readDelimited(tooMany),
-      () => readDelimited("x".repeat(CSV_LIMITS.maxCodeUnits + 1)),
+      () => readDelimited("x".repeat(limits.maxCodeUnits + 1)),
       // Padding a ragged file to a rectangle must not exceed the limit either.
-      () => readDelimited(`${",".repeat(999)}\n${"x\n".repeat(200)}`),
-      () => readDelimited(`a,b\n1\n${"x,y\n".repeat(CSV_LIMITS.maxCells / 2)}`),
+      () => readDelimited(`${",".repeat(9_999)}\n${"x\n".repeat(200)}`),
+      () => readDelimited(`a,b\n1\n${"x,y\n".repeat(limits.maxRows)}`),
+      // Rows the strict reader accepts are still bounded when typing the columns.
+      () => readDelimited("x\n".repeat(limits.maxRows + 1)),
     ]) {
       expect(action).toThrow(CsvLimitError);
     }
     expect(CSV_TOO_LARGE).toBe(
-      "This file is too large to import. Sheets can import up to 100,000 cells and 10,000,000 characters.",
+      "This file is too large to import. Sheets can import up to 2,000,000 cells and 20,000,000 characters.",
     );
     try {
       readDelimited(tooMany);
@@ -134,6 +141,40 @@ describe("delimited import", () => {
       expect(csvImportFailure(error)).toBe(CSV_TOO_LARGE);
     }
     expect(() => readDelimited('a,b\n"open')).toThrow(CsvSyntaxError);
+  });
+
+  it("imports what Excel import accepts, not only the csv library's own limits", () => {
+    expect(DELIMITED_IMPORT_LIMITS).toEqual({
+      maxCodeUnits: CSV_IMPORT_LIMITS.text,
+      maxCells: CSV_IMPORT_LIMITS.cells,
+      maxRows: CSV_IMPORT_LIMITS.rows,
+      maxColumns: CSV_IMPORT_LIMITS.columns,
+    });
+    expect(CSV_LIMITS.maxCells).toBe(100_000);
+    // 20,000 rows of 6 columns: 120,000 cells, over CSV_LIMITS but within the Excel limits.
+    const big = readDelimited(`${"1,2,3,4,5,6\n".repeat(20_000)}`);
+    expect(big.rows).toHaveLength(20_000);
+    expect(big.body).toEqual(Array(6).fill("number"));
+    // The same through the tolerant fallback (a ragged last row).
+    expect(readDelimited(`${"1,2,3,4,5,6\n".repeat(20_000)}7\n`).rows).toHaveLength(20_001);
+  });
+
+  it("treats commas between digits as decimal commas when the record also has semicolons", () => {
+    // Comma and semicolon both split every record evenly, so the strict sniffer can't choose.
+    expect(readDelimited("1,5;2,5\n3,5;4,5")).toMatchObject({
+      delimiter: ";",
+      rows: [
+        ["1,5", "2,5"],
+        ["3,5", "4,5"],
+      ],
+    });
+    // A comma that isn't between digits is a separator.
+    expect(readDelimited("a,1;2\nb,3;4").delimiter).toBe(",");
+    expect(readDelimited("1,;2\n3,;4").delimiter).toBe(",");
+    expect(readDelimited(",1;2\n,3;4").delimiter).toBe(",");
+    expect(readDelimited("1, 2;3\n4, 5;6").delimiter).toBe(",");
+    // Without commas, the commoner of semicolon and tab still wins.
+    expect(readDelimited("a;b\tc\td\n1;2\t3\t4\n").delimiter).toBe("\t");
   });
 
   it("lets the tolerant reader split on semicolons and tabs", () => {
@@ -169,7 +210,53 @@ describe("workbook creation from delimited files", () => {
       { cellData: {} },
     );
     await expect(
-      h.service.createFromCsv({ title: "Big", csv: "x".repeat(CSV_LIMITS.maxCodeUnits + 1) }),
+      h.service.createFromCsv({
+        title: "Big",
+        csv: "x".repeat(DELIMITED_IMPORT_LIMITS.maxCodeUnits + 1),
+      }),
     ).rejects.toThrow(CSV_TOO_LARGE);
+  });
+});
+
+describe("downloaded CSV files", () => {
+  const book = (cellData: Record<number, Record<number, unknown>>) =>
+    ({
+      id: "book",
+      name: "Book",
+      sheetOrder: ["s"],
+      sheets: { s: { id: "s", name: "S", cellData } },
+    }) as unknown as Parameters<typeof workbookToCsv>[0];
+
+  it("prefixes text that a spreadsheet application would run as a formula", () => {
+    const snapshot = book({
+      0: {
+        0: { v: '=HYPERLINK("http://evil","x")', t: 1 },
+        1: { v: "+3", t: 1 },
+        2: { v: "-4", t: 1 },
+        3: { v: "@SUM(A1)", t: 1 },
+        4: { v: "\tTab", t: 1 },
+        5: { v: "\rCR", t: 1 },
+        6: { v: "Safe = text", t: 1 },
+      },
+      1: {
+        // Numbers and booleans are values, not text: a negative number stays a number.
+        0: { v: -4, t: 2 },
+        1: { v: "-5", t: 2 },
+        2: { v: 1, t: 3 },
+        // A formula's cached text result is text too.
+        3: { v: "=1+2", t: 1, f: '="=1+2"' },
+        4: { v: "", p: { id: "rich", documentStyle: {}, body: { dataStream: "=cmd\r\n" } } },
+        5: { v: "-6" },
+      },
+    });
+    expect(workbookToCsv(snapshot, "s", { escapeFormulas: true })).toBe(
+      `"'=HYPERLINK(""http://evil"",""x"")",'+3,'-4,'@SUM(A1),'\tTab,"'\rCR",Safe = text\r\n` +
+        `-4,-5,true,'=1+2,'=cmd,'-6,\r\n`,
+    );
+    // The pod's CSV projection must round-trip, so it keeps the text as it is.
+    expect(workbookToCsv(snapshot, "s")).toBe(
+      `"=HYPERLINK(""http://evil"",""x"")",+3,-4,@SUM(A1),\tTab,"\rCR",Safe = text\r\n` +
+        `-4,-5,true,=1+2,=cmd,-6,\r\n`,
+    );
   });
 });

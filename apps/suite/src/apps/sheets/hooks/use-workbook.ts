@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionResourceGrant } from "@/shell/session/types";
@@ -105,6 +106,9 @@ export function useWorkbook(container: string) {
         const retry = () => setAttempt((value) => value + 1);
         window.addEventListener("online", retry);
         reconnect = () => window.removeEventListener("online", retry);
+        // The connection may have returned while the copy was being read, before this
+        // listener existed: then its `online` event has already fired.
+        if (navigator.onLine) retry();
       },
     );
     const flush = () => {

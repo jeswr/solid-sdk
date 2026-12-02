@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import type { OpenedWorkbook } from "../contract";
 
 /**
@@ -7,9 +8,29 @@ import type { OpenedWorkbook } from "../contract";
  * database scoped to the signed-in WebID and the workbook URL, and is removed when the
  * workbook is deleted. Every operation is best effort: storage that is missing, denied or
  * full never fails opening or saving.
+ *
+ * The name starts with `suite-` so Settings → Offline → "Clear saved copies" removes it with
+ * the suite's other saved copies.
  */
 export function offlineCopyName(webId: string, workbook: string) {
+  return `suite-sheets-offline:${JSON.stringify([webId, workbook])}`;
+}
+
+/**
+ * The name copies were stored under before they took the `suite-` prefix. "Clear saved
+ * copies" can't see it, so loading or clearing a copy also deletes any database left here.
+ */
+export function legacyOfflineCopyName(webId: string, workbook: string) {
   return `suite.sheets.offline:${JSON.stringify([webId, workbook])}`;
+}
+
+/** Best effort: an old copy that can't be removed now is removed on a later visit. */
+async function dropLegacyCopy(webId: string, container: string) {
+  try {
+    await settled(indexedDB.deleteDatabase(legacyOfflineCopyName(webId, container)));
+  } catch {
+    // Storage denial must not fail opening, saving or deleting a workbook.
+  }
 }
 
 export interface OfflineCopy {
@@ -65,6 +86,7 @@ export async function loadOfflineCopy(
   webId: string,
   container: string,
 ): Promise<OfflineCopy | undefined> {
+  await dropLegacyCopy(webId, container);
   try {
     const name = offlineCopyName(webId, container);
     const db = await database(name);
@@ -96,6 +118,7 @@ export async function loadOfflineCopy(
 }
 
 export async function clearOfflineCopy(webId: string, container: string): Promise<void> {
+  await dropLegacyCopy(webId, container);
   try {
     await settled(indexedDB.deleteDatabase(offlineCopyName(webId, container)));
   } catch {

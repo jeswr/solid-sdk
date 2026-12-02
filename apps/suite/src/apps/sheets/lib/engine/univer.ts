@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { CanceledError, ICommandService, IUndoRedoService, Rectangle } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
@@ -37,6 +38,7 @@ import {
   createUniver,
   type ICellData,
   type IWorkbookData,
+  type IWorksheetData,
   LocaleType,
   mergeLocales,
 } from "@univerjs/presets";
@@ -65,6 +67,8 @@ import { serializeSnapshot } from "../model/snapshot";
 import type { AxisRange, StructuralEdit } from "../refs/model";
 import { indexToColumn, parseA1 } from "../refs/notation";
 import { workbookToCsv } from "../univer-spike/workbook";
+import { LIMITS } from "../xlsx/common";
+import { renameSheetReferences } from "../xlsx/sheet-refs";
 
 /**
  * `formula.*` mutations are background calculation traffic, except these, which
@@ -869,10 +873,11 @@ export const mountUniver: MountEngine = async (container, options) => {
       const sheet = workbook.getActiveSheet();
       return { id: sheet.getSheetId(), name: sheet.getSheetName() };
     },
-    exportCsv(sheetId) {
+    exportCsv(sheetId, options) {
       return workbookToCsv(
         snapshot() as unknown as IWorkbookData,
         sheetId ?? workbook.getActiveSheet().getSheetId(),
+        options,
       );
     },
     importCsv(csv, config) {
@@ -913,23 +918,47 @@ export const mountUniver: MountEngine = async (container, options) => {
       if (readOnly) return { status: "blocked", reason: "read-only" };
       const incoming = source as unknown as IWorkbookData;
       const data = snapshot() as unknown as IWorkbookData;
+      // `readXlsx` limits each file; the merged workbook must stay within the same limits,
+      // or "Download as Excel" would write a file that can't be imported again.
+      const sources = incoming.sheetOrder.flatMap((id) => incoming.sheets[id] ?? []);
+      if (data.sheetOrder.length + sources.length > LIMITS.sheets)
+        return { status: "blocked", reason: "too-many-sheets" };
+      const cellCount = (sheets: Iterable<Partial<IWorksheetData>>) => {
+        let count = 0;
+        for (const sheet of sheets)
+          for (const row of Object.values(sheet.cellData ?? {})) count += Object.keys(row).length;
+        return count;
+      };
+      if (cellCount(Object.values(data.sheets)) + cellCount(sources) > LIMITS.cells)
+        return { status: "blocked", reason: "too-many-cells" };
       // Excel compares sheet names without case, so two names differing only by case clash.
       const names = new Set(Object.values(data.sheets).map((sheet) => sheet.name?.toLowerCase()));
       const added: string[] = [];
-      for (const sourceId of incoming.sheetOrder) {
-        const sheet = incoming.sheets[sourceId];
-        if (!sheet) continue;
+      // A renamed sheet's formulas (in any imported sheet) must follow it, or they would
+      // silently read the open workbook's sheet of the old name.
+      const renames = new Map<string, string>();
+      const placed = sources.map((sheet) => {
         const id = crypto.randomUUID();
         const base = sheet.name?.trim() || "Imported sheet";
         let name = base;
         for (let n = 2; names.has(name.toLowerCase()); n++) name = `${base} (${n})`;
         names.add(name.toLowerCase());
+        if (sheet.name && name !== sheet.name) renames.set(sheet.name.toLowerCase(), name);
+        return { id, name, sheet };
+      });
+      for (const { id, name, sheet } of placed) {
         // Shared-formula ids are only unique within the imported file.
         const cellData: Record<number, Record<number, ICellData>> = {};
         for (const [r, row] of Object.entries(sheet.cellData ?? {})) {
           const cells: Record<number, ICellData> = {};
-          for (const [c, cell] of Object.entries(row as Record<number, ICellData>))
-            cells[Number(c)] = cell.si ? { ...cell, si: `${id}-${cell.si}` } : cell;
+          for (const [c, original] of Object.entries(row as Record<number, ICellData>)) {
+            let cell = original.si ? { ...original, si: `${id}-${original.si}` } : original;
+            if (typeof cell.f === "string") {
+              const f = renameSheetReferences(cell.f, renames);
+              if (f !== cell.f) cell = { ...cell, f };
+            }
+            cells[Number(c)] = cell;
+          }
           cellData[Number(r)] = cells;
         }
         data.sheetOrder.push(id);

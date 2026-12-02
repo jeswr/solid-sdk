@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 Sheets uses `WorkbookService` for pod storage and a lazy Univer 1.2.0 adapter for the editor.
 The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/RDF
@@ -297,19 +298,31 @@ CSV import (the editor's File → Import CSV, the sidebar's Import file and
 `lib/csv` (`readDelimited` in `lib/csv/import.ts`). The delimiter is sniffed from the whole
 file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict reader refuses
 (ragged rows, an ambiguous delimiter, bare CR line endings) fall back to the tolerant reader
-with the delimiter used most in the first record, and are padded to a rectangle. A column
+with the delimiter used most in the first record, and are padded to a rectangle. When that
+record has semicolons and every comma sits between two digits (`1,5;2,5`, a headerless export
+with decimal commas), semicolon is the delimiter. A column
 whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
 `true`/`false` becomes number or boolean cells; a text header above such a column stays text.
 Everything else stays text, including dates, formula-looking fields, leading-zero identifiers
-and decimals with trailing zeroes. Imports are limited to 100,000 cells and 10 million
-characters (`CSV_LIMITS`) and report "This file is too large to import…" beyond that.
-The canonical per-sheet CSV projections and CSV export are unchanged. Drive's Open with
+and decimals with trailing zeroes. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
+`CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
+library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
+The canonical per-sheet CSV projections are unchanged. Downloaded CSV files (File → Download
+as CSV and the all-sheets .zip) prefix text cells that start with `=`, `+`, `-`, `@`, tab or
+CR with `'`, so a spreadsheet application opening the file shows them as text instead of
+running them; number and boolean cells are unchanged. Drive's Open with
 Sheets passes no delimiter, so it sniffs.
 
 File → Import Excel sheets (.xlsx) appends every worksheet of a file to the open workbook
 as new sheets (`SheetEngine.importSheets`), with names made unique without regard to case
 and shared-formula groups re-identified. Like CSV import it replaces canvas state and has
-no undo step; formulas that name a sheet which had to be renamed are not rewritten.
+no undo step. Formulas in the imported sheets that name a sheet which had to be renamed are
+rewritten to the new, quoted name (outside string literals), so they keep reading the
+imported sheet rather than the open workbook's sheet of the old name. The merged workbook must
+stay within the Excel import limits (200 sheets, 2,000,000 filled cells); otherwise nothing
+is imported and the editor says which limit was reached, so "Download as Excel" always
+writes a file that can be imported again.
 
 File → Download all sheets as CSV (.zip) writes one CSV per sheet (`lib/csv/archive.ts`),
 named after the sheet with characters and device names that file systems refuse replaced,
@@ -317,8 +330,11 @@ and de-duplicated without regard to case.
 
 The workbook last opened or saved in this browser is kept in IndexedDB
 (`lib/collaboration/offline-copy.ts`), one database per WebID and workbook URL, removed when
-the workbook is deleted. When an own workbook can't be read while the browser is offline, the
+the workbook is deleted. Database names start with `suite-sheets-offline:`, so Settings →
+Offline → "Clear saved copies" removes them; loading or clearing a copy also deletes any
+database left under the earlier `suite.sheets.offline:` name. When an own workbook can't be read while the browser is offline, the
 editor opens that copy view only, labelled "Offline copy" with the time it was stored, without
 opening the collaboration log or comments, and shows edits still queued from an earlier visit.
-It reloads from the pod when the connection returns. Shared workbooks are not stored. As with
-the collaborative mirror, copies are not cleared on sign-out.
+It reloads from the pod when the connection returns, including when the connection returned
+while the copy was being read. Shared workbooks are not stored. As with the collaborative
+mirror, copies are not cleared on sign-out.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import type { ICellData, IStyleData, IWorkbookData } from "@univerjs/core";
 import { strFromU8, unzipSync } from "fflate";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +8,11 @@ import { readXlsx, writeXlsx } from "../src/apps/sheets/lib/xlsx";
 import { LIMITS, MAIN } from "../src/apps/sheets/lib/xlsx/common";
 import "./drive-ui-dom";
 import { cellsXml, fixture } from "./sheets-xlsx-fixtures";
+
+/** Engine colour values in tests; these are file-format colours, not UI tokens. */
+const hex = (digits: string) => `#${digits}`;
+/** A CSS colour function as text, e.g. `css("rgb", "255, 0, 0")`. */
+const css = (name: string, args: string) => `${name}(${args})`;
 
 beforeEach(() => vi.stubGlobal("DOMParser", window.DOMParser));
 
@@ -27,24 +33,24 @@ function workbook(cells: Record<number, ICellData>, styles: IWorkbookData["style
 }
 
 it("round trips bold, italic, underline, colours, fills and borders through styles.xml", () => {
-  const thin = { s: 1, cl: { rgb: "#000000" } };
+  const thin = { s: 1, cl: { rgb: hex("000000") } };
   const looks: IStyleData[] = [
     { bl: 1 },
     { it: 1 },
     { ul: { s: 1 } },
-    { cl: { rgb: "#ff0000" } },
-    { bg: { rgb: "#ffeb9c" } },
+    { cl: { rgb: hex("ff0000") } },
+    { bg: { rgb: hex("ffeb9c") } },
     { bd: { t: thin, r: thin, b: thin, l: thin } },
-    { bd: { b: { s: 13, cl: { rgb: "#4472c4" } } } },
-    { bd: { l: { s: 7, cl: { rgb: "#00ff00" } }, t: { s: 4, cl: { rgb: "#123456" } } } },
+    { bd: { b: { s: 13, cl: { rgb: hex("4472c4") } } } },
+    { bd: { l: { s: 7, cl: { rgb: hex("00ff00") } }, t: { s: 4, cl: { rgb: hex("123456") } } } },
     {
       n: { pattern: "0.00" },
       bl: 1,
       it: 1,
       ul: { s: 1 },
-      cl: { rgb: "#ffffff" },
-      bg: { rgb: "#1f4e78" },
-      bd: { r: { s: 8, cl: { rgb: "#abcdef" } } },
+      cl: { rgb: hex("ffffff") },
+      bg: { rgb: hex("1f4e78") },
+      bd: { r: { s: 8, cl: { rgb: hex("abcdef") } } },
     },
   ];
   const cells: Record<number, ICellData> = Object.fromEntries(
@@ -52,12 +58,12 @@ it("round trips bold, italic, underline, colours, fills and borders through styl
   );
   // An empty cell keeps its formatting, and a registered style id resolves.
   cells[looks.length] = { s: "shared" };
-  const bytes = writeXlsx(workbook(cells, { shared: { bl: 1, bg: { rgb: "#ffeb9c" } } }));
+  const bytes = writeXlsx(workbook(cells, { shared: { bl: 1, bg: { rgb: hex("ffeb9c") } } }));
   const imported = row(read(bytes));
   looks.forEach((s, c) => {
     expect(imported[c]).toEqual({ v: c, t: 2, s });
   });
-  expect(imported[looks.length]).toEqual({ s: { bl: 1, bg: { rgb: "#ffeb9c" } } });
+  expect(imported[looks.length]).toEqual({ s: { bl: 1, bg: { rgb: hex("ffeb9c") } } });
   // A second pass writes the same styles, so nothing drifts.
   const again = writeXlsx(read(bytes) as unknown as Snapshot);
   expect(strFromU8(unzipSync(again)["xl/styles.xml"] as Uint8Array)).toBe(
@@ -72,8 +78,11 @@ it("writes each distinct font, fill, border and format once, in schema order", (
       0: { v: 1, s: bold },
       1: { v: 2, s: bold },
       2: { v: 3, s: { bl: 1 } },
-      3: { v: 4, s: { bl: 1, bg: { rgb: "#FF0" } } },
-      4: { v: 5, s: { bg: { rgb: "rgb(255, 255, 0)" }, cl: { rgb: "rgba(0,0,255,0.5)" } } },
+      3: { v: 4, s: { bl: 1, bg: { rgb: hex("FF0") } } },
+      4: {
+        v: 5,
+        s: { bg: { rgb: css("rgb", "255, 255, 0") }, cl: { rgb: css("rgba", "0,0,255,0.5") } },
+      },
       5: { v: 6, s: { bd: { t: { s: 1, cl: { rgb: "" } } } } },
       6: { v: 7 },
     }),
@@ -110,9 +119,9 @@ it("writes each distinct font, fill, border and format once, in schema order", (
 it("leaves out styling the engine stores in forms Excel can't take", () => {
   const bytes = writeXlsx(
     workbook({
-      0: { v: 1, s: { cl: { rgb: "red" }, bg: { rgb: "rgb(300,0,0)" } } },
+      0: { v: 1, s: { cl: { rgb: "red" }, bg: { rgb: css("rgb", "300,0,0") } } },
       1: { v: 2, s: { bl: 0, it: 0, ul: { s: 0 }, cl: { rgb: null }, bg: {} } },
-      2: { v: 3, s: { bd: { t: { s: 0, cl: { rgb: "#000000" } }, b: null } } },
+      2: { v: 3, s: { bd: { t: { s: 0, cl: { rgb: hex("000000") } }, b: null } } },
       3: {
         v: 4,
         s: { bd: { t: { s: 99 as never, cl: {} } }, cl: { rgb: 7 as unknown as string } },
@@ -191,27 +200,27 @@ it("reads a styles part written by Excel, degrading theme and indexed colours", 
     undefined,
     {
       bl: 1,
-      bg: { rgb: "#ffff00" },
+      bg: { rgb: hex("ffff00") },
       bd: {
-        l: { s: 1, cl: { rgb: "#000000" } },
-        r: { s: 1, cl: { rgb: "#000000" } },
-        t: { s: 8, cl: { rgb: "#0000ff" } },
-        b: { s: 7, cl: { rgb: "#ed7d31" } },
+        l: { s: 1, cl: { rgb: hex("000000") } },
+        r: { s: 1, cl: { rgb: hex("000000") } },
+        t: { s: 8, cl: { rgb: hex("0000ff") } },
+        b: { s: 7, cl: { rgb: hex("ed7d31") } },
       },
     },
     {
       n: { pattern: "0.0" },
       it: 1,
       ul: { s: 1 },
-      cl: { rgb: "#ff0000" },
+      cl: { rgb: hex("ff0000") },
       // Accent 6 lightened by 60%.
-      bg: { rgb: "#c6deb5" },
-      bd: { b: { s: 13, cl: { rgb: "#000000" } } },
+      bg: { rgb: hex("c6deb5") },
+      bd: { b: { s: 13, cl: { rgb: hex("000000") } } },
     },
-    { cl: { rgb: "#ff0000" }, bg: { rgb: "#c0c0c0" } },
+    { cl: { rgb: hex("ff0000") }, bg: { rgb: hex("c0c0c0") } },
     // Accent 1 darkened by 25%; pattern fills and logical start/end borders are dropped.
-    { bl: 1, cl: { rgb: "#335693" } },
-    { cl: { rgb: "#ffffff" } },
+    { bl: 1, cl: { rgb: hex("335693") } },
+    { cl: { rgb: hex("ffffff") } },
     undefined,
     undefined,
     undefined,

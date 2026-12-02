@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Fable 5.2
-import { CsvLimitError, parseCsv as parseTolerant } from "../univer-spike/csv";
+// AUTHORED-BY Claude Opus 5.5
+import { CSV_IMPORT_LIMITS, CsvLimitError, parseCsv as parseTolerant } from "../univer-spike/csv";
 import { inferColumnTypes } from "./infer";
-import { CSV_LIMITS, type CsvColumnType, type CsvDelimiter, type CsvError } from "./model";
+import type { CsvColumnType, CsvDelimiter, CsvError, CsvLimits } from "./model";
 import { parseCsv, sniffDelimiter } from "./parse";
 
 /** A parsed import: raw text rows plus the value type each column's cells take. */
@@ -22,15 +23,20 @@ export interface ImportedCell {
 
 const count = (value: number) => value.toLocaleString("en-US");
 
-/** Shown when a file is larger than Sheets imports. */
-export const CSV_TOO_LARGE = `This file is too large to import. Sheets can import up to ${count(CSV_LIMITS.maxCells)} cells and ${count(CSV_LIMITS.maxCodeUnits)} characters.`;
-
-const TOLERANT_LIMITS = Object.freeze({
-  rows: CSV_LIMITS.maxRows,
-  columns: CSV_LIMITS.maxColumns,
-  cells: CSV_LIMITS.maxCells,
-  text: CSV_LIMITS.maxCodeUnits,
+/**
+ * Delimited import accepts what Excel import accepts (`CSV_IMPORT_LIMITS`, from the xlsx
+ * `LIMITS`), so the same data imports whichever format it was saved in. The csv library's
+ * own `CSV_LIMITS` stay the bound for its other uses, such as CSV export.
+ */
+export const DELIMITED_IMPORT_LIMITS: CsvLimits = Object.freeze({
+  maxCodeUnits: CSV_IMPORT_LIMITS.text,
+  maxCells: CSV_IMPORT_LIMITS.cells,
+  maxRows: CSV_IMPORT_LIMITS.rows,
+  maxColumns: CSV_IMPORT_LIMITS.columns,
 });
+
+/** Shown when a file is larger than Sheets imports. */
+export const CSV_TOO_LARGE = `This file is too large to import. Sheets can import up to ${count(DELIMITED_IMPORT_LIMITS.maxCells)} cells and ${count(DELIMITED_IMPORT_LIMITS.maxCodeUnits)} characters.`;
 
 /** Tab for `.tsv`/`.tab` files and the TSV media type; otherwise the content decides. */
 export function fileDelimiter(name: string, type = ""): CsvDelimiter | undefined {
@@ -45,16 +51,28 @@ export function importTitle(name: string): string {
   return name.replace(/\.(?:csv|tsv|tab)$/i, "");
 }
 
-/** The separator used most in the first record, outside quotes; comma wins ties. */
+const digit = (char: string | undefined) => char !== undefined && char >= "0" && char <= "9";
+
+/**
+ * The separator used most in the first record, outside quotes; comma wins ties. When the
+ * record has semicolons and every comma sits between two digits, the commas are decimal
+ * commas (`1,5;2,5`, a common European export) and semicolon is the separator.
+ */
 function guessDelimiter(text: string): CsvDelimiter {
   const counts = { ",": 0, ";": 0, "\t": 0 };
+  let decimalCommas = 0;
   let quoted = false;
-  for (const char of text) {
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i] as string;
     if (char === '"') quoted = !quoted;
     else if (quoted) continue;
     else if (char === "\r" || char === "\n") break;
-    else if (char === "," || char === ";" || char === "\t") counts[char]++;
+    else if (char === "," || char === ";" || char === "\t") {
+      counts[char]++;
+      if (char === "," && digit(text[i - 1]) && digit(text[i + 1])) decimalCommas++;
+    }
   }
+  if (counts[";"] > 0 && counts[","] === decimalCommas && counts[";"] >= counts["\t"]) return ";";
   let best: CsvDelimiter = ",";
   for (const candidate of [";", "\t"] as const)
     if (counts[candidate] > counts[best]) best = candidate;
@@ -66,7 +84,7 @@ function guessDelimiter(text: string): CsvDelimiter {
  * canonically, so `001`, `1.10` and `1e5` keep their text. Dates stay text.
  */
 function valueTypes(rows: readonly (readonly string[])[]): CsvColumnType[] {
-  return inferColumnTypes(rows).map((type, c) =>
+  return inferColumnTypes(rows, DELIMITED_IMPORT_LIMITS).map((type, c) =>
     type === "date" ||
     (type === "number" && rows.some((row) => row[c] !== "" && String(Number(row[c])) !== row[c]))
       ? "text"
@@ -89,17 +107,18 @@ export function readDelimited(
   options: { readonly delimiter?: CsvDelimiter | undefined } = {},
 ): DelimitedTable {
   try {
-    const delimiter = options.delimiter ?? sniffDelimiter(input);
-    return typed(parseCsv(input, { delimiter }), delimiter);
+    const delimiter = options.delimiter ?? sniffDelimiter(input, DELIMITED_IMPORT_LIMITS);
+    return typed(parseCsv(input, { delimiter, limits: DELIMITED_IMPORT_LIMITS }), delimiter);
   } catch (error) {
     // The strict reader only throws CsvError.
     if ((error as CsvError).code === "limit") throw new CsvLimitError(CSV_TOO_LARGE);
   }
   const delimiter = options.delimiter ?? guessDelimiter(input.replace(/^﻿/, ""));
-  const rows = parseTolerant(input, TOLERANT_LIMITS, delimiter);
+  const rows = parseTolerant(input, CSV_IMPORT_LIMITS, delimiter);
   let width = 0;
   for (const row of rows) if (row.length > width) width = row.length;
-  if (rows.length * width > CSV_LIMITS.maxCells) throw new CsvLimitError(CSV_TOO_LARGE);
+  if (rows.length * width > DELIMITED_IMPORT_LIMITS.maxCells)
+    throw new CsvLimitError(CSV_TOO_LARGE);
   for (const row of rows) while (row.length < width) row.push("");
   try {
     return typed(rows, delimiter);

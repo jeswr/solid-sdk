@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { strFromU8, unzipSync } from "fflate";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,7 +163,7 @@ describe("delimited import in the editor and sidebar", () => {
     expect(book?.snapshot.sheets).toMatchObject({
       sheet1: { cellData: { 0: { 0: { v: "a,b" }, 1: { v: "c" } } } },
     });
-    const many = `${"x,".repeat(99)}x\n`.repeat(1001);
+    const many = `${"x,".repeat(999)}x\n`.repeat(2001);
     await choose("Import file", new File([many], "many.csv", { type: "text/csv" }));
     await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith(CSV_TOO_LARGE));
     await ui.unmount();

@@ -282,8 +282,11 @@ export interface SheetEngine {
   snapshot(): Snapshot;
   /** Fires after every user mutation (cell edit, format, sheet add/rename/move/delete…). */
   onChange(listener: () => void): () => void;
-  /** CSV of one sheet (default: the active sheet), cached formula results as values. */
-  exportCsv(sheetId?: string): string;
+  /**
+   * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
+   * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
+   */
+  exportCsv(sheetId?: string, options?: { readonly escapeFormulas?: boolean }): string;
   activeSheet(): ActiveSheet;
   /**
    * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or
@@ -300,10 +303,16 @@ export interface SheetEngine {
   /**
    * Appends every sheet of a parsed workbook (e.g. `readXlsx` output) as new sheets with
    * unique names and activates the first. Like CSV import, it has no native undo step.
+   * Formulas that refer to a renamed imported sheet are rewritten to its new name. The
+   * merged workbook must stay within the Excel import limits (`xlsx/common.ts` `LIMITS`),
+   * so a downloaded copy can be imported again.
    */
   importSheets?(
     workbook: Snapshot,
-  ): { status: "imported"; sheets: number } | Extract<CsvImportResult, { status: "blocked" }>;
+  ):
+    | { status: "imported"; sheets: number }
+    | Extract<CsvImportResult, { status: "blocked" }>
+    | { status: "blocked"; reason: "too-many-sheets" | "too-many-cells" };
   setDark(dark: boolean): void;
   /**
    * Locks editing. `collaborationReadOnly` is the workbook's real access (default: `readOnly`);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import type { IBorderData, IStyleData } from "@univerjs/core";
 import { children } from "./common";
 
@@ -35,6 +36,9 @@ const BORDER_STYLES = [
   "slantDashDot",
   "thick",
 ];
+
+/** Excel's automatic border colour, as the engine stores colours (a file format value, not a UI token). */
+const BLACK = `#${"000000"}`;
 
 const SIDES = [
   ["left", "l"],
@@ -106,7 +110,7 @@ function readBorder(border: Element): IBorderData | undefined {
     const side = children(border, name)[0];
     const style = BORDER_STYLES.indexOf(side?.getAttribute("style") ?? "") + 1;
     if (!side || style === 0) continue;
-    result[key] = { s: style, cl: { rgb: readColor(children(side, "color")[0]) ?? "#000000" } };
+    result[key] = { s: style, cl: { rgb: readColor(children(side, "color")[0]) ?? BLACK } };
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }

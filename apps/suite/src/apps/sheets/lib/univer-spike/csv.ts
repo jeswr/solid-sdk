@@ -3,7 +3,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { LIMITS } from "../xlsx/common";
 
-/** Grid bounds for CSV import, shared with Excel import so neither path accepts more. */
+/**
+ * Grid bounds for CSV import, shared with Excel import so neither path accepts more. The
+ * delimited import (`csv/import.ts` `DELIMITED_IMPORT_LIMITS`) applies these to its strict
+ * reader too.
+ */
 export interface CsvImportLimits {
   readonly rows: number;
   readonly columns: number;

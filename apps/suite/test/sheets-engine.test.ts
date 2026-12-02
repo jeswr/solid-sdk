@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -965,5 +966,91 @@ describe("importing delimited files and workbook sheets", () => {
       expect(engine.snapshot()).toEqual(initial());
       engine.dispose();
     }
+  });
+
+  it("rewrites formulas that refer to an imported sheet it had to rename", async () => {
+    const engine = await mount();
+    const source = {
+      sheetOrder: ["a", "b"],
+      sheets: {
+        // Clashes with the open workbook's "Data", so it becomes "data (2)".
+        a: { id: "a", name: "data", cellData: { 0: { 0: { v: 1, t: 2 } } } },
+        b: {
+          id: "b",
+          name: "Sums",
+          cellData: {
+            0: {
+              0: { v: 2, t: 2, f: "=data!A1*2" },
+              1: { v: 2, t: 2, f: "='DATA'!A1&\"data!A1\"", si: "f1" },
+              2: { v: 3, t: 2, f: "=SUM(Data!A1:A3)+Sums!A1+Other!B2" },
+              3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+              4: { v: "Text", t: 1 },
+            },
+          },
+        },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2 });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, { name: string; cellData: Record<number, Record<number, object>> }>;
+    };
+    const [, a, b] = saved.sheetOrder as [string, string, string];
+    expect([a, b].map((id) => saved.sheets[id]?.name)).toEqual(["data (2)", "Sums"]);
+    // Every spelling of the renamed sheet follows it; strings and other sheets stay as written.
+    expect(saved.sheets[b]?.cellData[0]).toEqual({
+      0: { v: 2, t: 2, f: "='data (2)'!A1*2" },
+      1: { v: 2, t: 2, f: "='data (2)'!A1&\"data!A1\"", si: `${b}-f1` },
+      2: { v: 3, t: 2, f: "=SUM('data (2)'!A1:A3)+Sums!A1+Other!B2" },
+      3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+      4: { v: "Text", t: 1 },
+    });
+    expect(saved.sheets[a]?.cellData[0]?.[0]).toEqual({ v: 1, t: 2 });
+    engine.dispose();
+  });
+
+  it("refuses an import that would take the workbook past the Excel limits", async () => {
+    const { LIMITS } = await import("../src/apps/sheets/lib/xlsx/common");
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    // The open workbook has one sheet and two filled cells.
+    const sheets = (count: number) => {
+      const order = Array.from({ length: count }, (_, i) => `s${i}`);
+      return {
+        sheetOrder: order,
+        sheets: Object.fromEntries(order.map((id) => [id, { id, name: id }])),
+      } as unknown as Snapshot;
+    };
+    expect(engine.importSheets?.(sheets(LIMITS.sheets))).toEqual({
+      status: "blocked",
+      reason: "too-many-sheets",
+    });
+    const cells = (count: number) =>
+      ({
+        sheetOrder: ["big"],
+        sheets: {
+          big: { id: "big", name: "Big", cellData: { 0: new Array(count).fill({ v: 1 }) } },
+        },
+      }) as unknown as Snapshot;
+    expect(engine.importSheets?.(cells(LIMITS.cells - 1))).toEqual({
+      status: "blocked",
+      reason: "too-many-cells",
+    });
+    expect(engine.snapshot()).toEqual(initial());
+    await Promise.resolve();
+    expect(change).not.toHaveBeenCalled();
+    // Exactly at the limits is still accepted.
+    expect(engine.importSheets?.(sheets(LIMITS.sheets - 1))).toEqual({
+      status: "imported",
+      sheets: LIMITS.sheets - 1,
+    });
+    engine.dispose();
+    const fresh = await mount();
+    expect(fresh.importSheets?.(cells(LIMITS.cells - 2))).toEqual({
+      status: "imported",
+      sheets: 1,
+    });
+    fresh.dispose();
   });
 });

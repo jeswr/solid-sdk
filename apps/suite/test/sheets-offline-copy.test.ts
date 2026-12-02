@@ -1,7 +1,9 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearOfflineCopy,
+  legacyOfflineCopyName,
   loadOfflineCopy,
   offlineCopyName,
   saveOfflineCopy,
@@ -9,6 +11,7 @@ import {
 import type { OpenedWorkbook, WorkbookService } from "../src/apps/sheets/lib/contract";
 import { WorkbookLinkError, WorkbookNotFoundError } from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
+import { clearSavedCopies } from "../src/shell/lib/settings-offline";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
@@ -118,6 +121,48 @@ describe("offline workbook copies", () => {
     await expect(clearOfflineCopy(WEBID, book.container)).resolves.toBeUndefined();
   });
 
+  it("is removed by Clear saved copies, which only removes suite- databases", async () => {
+    const pod = await harness();
+    const book = await pod.service.create({ title: "Budget", snapshot: snapshot() });
+    expect(offlineCopyName(WEBID, book.container).startsWith("suite-")).toBe(true);
+    expect(await saveOfflineCopy(WEBID, book, SAVED)).toBe(true);
+    await clearSavedCopies({ databaseFactory: indexedDB });
+    expect(await names()).not.toContain(offlineCopyName(WEBID, book.container));
+    expect(await loadOfflineCopy(WEBID, book.container)).toBeUndefined();
+  });
+
+  it("deletes a copy left under the earlier name when loading or clearing", async () => {
+    const pod = await harness();
+    const book = await pod.service.create({ title: "Budget", snapshot: snapshot() });
+    const legacy = legacyOfflineCopyName(WEBID, book.container);
+    const record = {
+      format: 1,
+      container: book.container,
+      metadata: book.metadata,
+      snapshot: book.snapshot,
+      version: book.version,
+      saved: SAVED,
+    };
+    await put(legacy, record);
+    // The old copy is never shown: Clear saved copies couldn't have removed it.
+    expect(await loadOfflineCopy(WEBID, book.container)).toBeUndefined();
+    expect(await names()).toEqual([]);
+    await put(legacy, record);
+    expect(await saveOfflineCopy(WEBID, book, SAVED)).toBe(true);
+    await clearOfflineCopy(WEBID, book.container);
+    expect(await names()).toEqual([]);
+    // A storage error while dropping the old copy doesn't stop the current one loading.
+    expect(await saveOfflineCopy(WEBID, book, SAVED)).toBe(true);
+    const original = indexedDB.deleteDatabase.bind(indexedDB);
+    vi.spyOn(indexedDB, "deleteDatabase").mockImplementation((name) => {
+      if (name === legacy) throw new Error("denied");
+      return original(name);
+    });
+    expect((await loadOfflineCopy(WEBID, book.container))?.saved).toEqual(SAVED);
+    await clearOfflineCopy(WEBID, book.container);
+    expect(await names()).toEqual([]);
+  });
+
   it("removes the copy when the workbook is deleted", async () => {
     const pod = await harness();
     const book = await pod.service.create({ title: "Budget", snapshot: snapshot() });
@@ -194,6 +239,38 @@ describe("opening a workbook without a connection", () => {
     });
     await settle();
     expect(opens).not.toHaveBeenCalled();
+    await editor.unmount();
+    pendingSaves.drop(book.container);
+  });
+
+  it("reloads at once when the connection returned while the copy was being read", async () => {
+    const pod = await harness();
+    const book = await pod.service.create({ title: "Back", snapshot: snapshot() });
+    await saveOfflineCopy(WEBID, book, SAVED);
+    context.service = pod.service;
+    const status = online(false);
+    const open = vi
+      .spyOn(pod.service, "open")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    // The connection returns, and its `online` event fires, before the copy has been read.
+    const read = indexedDB.open.bind(indexedDB);
+    const spy = vi.spyOn(indexedDB, "open");
+    spy.mockImplementation((name, version) => {
+      if (name === offlineCopyName(WEBID, book.container)) {
+        spy.mockRestore();
+        status.mockReturnValue(true);
+        window.dispatchEvent(new Event("online"));
+      }
+      return read(name, version);
+    });
+    const editor = await mount(h(Editor, { container: book.container }));
+    await settle();
+    await settle();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(state.error).toBeUndefined();
+    expect(state.offlineCopy).toBeUndefined();
+    expect(state.readOnly).toBe(false);
+    expect(state.workbook?.snapshot).toEqual(book.snapshot);
     await editor.unmount();
     pendingSaves.drop(book.container);
   });

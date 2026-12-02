@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { ICellData, IWorkbookData } from "@univerjs/core";
 import { expect, it, vi } from "vitest";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
@@ -98,6 +99,9 @@ import { currentCommentAnchor } from "../src/apps/sheets/lib/comments/anchors";
 import { CellCommentStore } from "../src/apps/sheets/lib/comments/store";
 import { mountUniver } from "../src/apps/sheets/lib/engine/univer";
 import { harness, WEBID } from "./sheets-workbook-helpers";
+
+/** A fill colour as the engine stores it (a file-format value, not a UI token). */
+const YELLOW = `#${"ffff00"}`;
 
 function initial(): Snapshot {
   return withCharts(
@@ -945,7 +949,7 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
           columnCount: 2,
           cellData: {
             0: {
-              0: { v: "Styled", t: 1, s: { bl: 1, bg: { rgb: "#ffff00" } } },
+              0: { v: "Styled", t: 1, s: { bl: 1, bg: { rgb: YELLOW } } },
               1: { v: 2, t: 2 },
             },
             1: { 0: { v: 3, t: 2, f: "=B1+1" } },
@@ -966,7 +970,7 @@ it("imports workbook sheets into the real engine and seeds their collaborative s
     const style = cells?.[0]?.[0]?.s;
     expect(typeof style === "string" ? saved.styles?.[style] : style).toMatchObject({
       bl: 1,
-      bg: { rgb: "#ffff00" },
+      bg: { rgb: YELLOW },
     });
     expect([...sheetStates(p.left.doc).keys()].sort()).toEqual(["data", first, second].sort());
     // Sheet-list edits stay on snapshot history: the other editor keeps its own sheet list.

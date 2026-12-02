@@ -433,7 +433,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (!engine.current) return;
     saveFile(
       `${title} - ${engine.current.activeSheet().name}.csv`,
-      [engine.current.exportCsv()],
+      [engine.current.exportCsv(undefined, { escapeFormulas: true })],
       "text/csv;charset=utf-8",
     );
   };
@@ -449,7 +449,7 @@ export function SheetEditor({ container }: { container: string }) {
       const data = csvArchive(
         book.sheetOrder.map((id) => ({
           name: book.sheets[id]?.name ?? "Sheet",
-          csv: current.exportCsv(id),
+          csv: current.exportCsv(id, { escapeFormulas: true }),
         })),
       );
       saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
@@ -483,9 +483,13 @@ export function SheetEditor({ container }: { container: string }) {
         toast.error(
           result?.reason === "read-only"
             ? "You need Write access to import an Excel file."
-            : result
-              ? "Comments are loading. Try importing again when they finish."
-              : "Couldn't import this Excel file",
+            : result?.reason === "too-many-sheets"
+              ? `A workbook can have at most ${LIMITS.sheets} sheets. Import a smaller file.`
+              : result?.reason === "too-many-cells"
+                ? `A workbook can have at most ${LIMITS.cells.toLocaleString("en-US")} filled cells. Import a smaller file.`
+                : result
+                  ? "Comments are loading. Try importing again when they finish."
+                  : "Couldn't import this Excel file",
         );
     } catch (error) {
       // An Excel file's own problem (too large, macros, 1904 dates) says what's wrong.
