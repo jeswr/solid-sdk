@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { readUsage, recordUsage, type UsageMap, usageKey } from "./usage";
 
@@ -14,9 +14,6 @@ export function UsageProvider({ children }: { children: ReactNode }) {
   const session = usePodSessionState();
   const webId = session.status === "ready" ? session.session.webId : undefined;
   const [usage, setUsage] = useState<UsageMap>(new Map());
-  // Several actions before a re-render must build on each other.
-  const latest = useRef(usage);
-  latest.current = usage;
   useEffect(() => {
     if (!webId) return;
     const sync = () => {
@@ -40,8 +37,10 @@ export function UsageProvider({ children }: { children: ReactNode }) {
         record: (id) => {
           if (!webId) return;
           try {
-            latest.current = recordUsage(localStorage, webId, latest.current, id, Date.now());
-            setUsage(latest.current);
+            // Start from what is stored now, so counts another tab saved since are kept.
+            setUsage(
+              recordUsage(localStorage, webId, readUsage(localStorage, webId), id, Date.now()),
+            );
           } catch {
             /* Counting is a convenience; a blocked browser store never stops the action. */
           }

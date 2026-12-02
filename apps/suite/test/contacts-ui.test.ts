@@ -73,6 +73,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { toast } from "@jeswr/suite-ui";
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactImport } from "../src/apps/contacts/components/contact-import";
+import { insideStorage } from "../src/apps/contacts/components/contact-profile";
 import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
@@ -754,5 +755,60 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     expect(profile().querySelector("button")).toBeNull();
     expect(profile().querySelector(".suite-typed-view")).not.toBeNull();
     await view.unmount();
+  });
+  it("keeps usage counts another tab saved meanwhile", async () => {
+    const view = await setup();
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    const storeKey = `solid-suite:contacts:usage:${DEMO_WEBID}`;
+    try {
+      const row = findRow(view.host, "Ada Fern");
+      row.focus();
+      await key(row, "Enter");
+      await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
+      const mail = () =>
+        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element;
+      await click(mail());
+      // Another tab records Bob without this tab seeing a storage event.
+      const stored = JSON.parse(localStorage.getItem(storeKey) ?? "[]");
+      localStorage.setItem(
+        storeKey,
+        JSON.stringify([...stored, ["https://elsewhere.example/bob#this", { count: 5, last: 1 }]]),
+      );
+      await click(mail());
+      expect(new Map(JSON.parse(localStorage.getItem(storeKey) ?? "[]"))).toEqual(
+        new Map([
+          ["https://elsewhere.example/bob#this", { count: 5, last: 1 }],
+          [expect.stringContaining("#this"), { count: 2, last: expect.any(Number) }],
+        ]),
+      );
+    } finally {
+      document.removeEventListener("click", stay);
+      await view.unmount();
+    }
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("Contacts own-storage profile check", () => {
+  it("matches the fetch guard's storage-root containment, so a sibling pod on the same host is not local", () => {
+    expect(
+      insideStorage("https://host.example/alice/profile/card#me", "https://host.example/alice/"),
+    ).toBe(true);
+    expect(
+      insideStorage("https://host.example/alice/profile/card#me", "https://host.example/alice"),
+    ).toBe(true);
+    expect(
+      insideStorage("https://host.example/alice2/profile/card#me", "https://host.example/alice"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://host.example/alice2/profile/card#me", "https://host.example/alice/"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://host.example/alice/../bob/card#me", "https://host.example/alice/"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://other.example/alice/card#me", "https://host.example/alice/"),
+    ).toBe(false);
   });
 });
