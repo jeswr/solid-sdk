@@ -102,7 +102,9 @@ async function inspect(
  * `readGrants(url)` plus purpose and recorded expiry from the owner's consent receipts. A direct
  * WebID row is annotated only when a live (unrevoked, consent-given) receipt points back at a
  * grant record for this resource and recipient whose modes map to the row's current role; a role
- * changed or re-shared by hand since is left unannotated. The newest receipt wins. Reads stay in
+ * changed since is left unannotated. The ACL does not name the grant record behind an entry, so a
+ * hand revoke in the ACL followed by a hand re-share of the same role still matches (display only).
+ * The newest receipt wins. Reads stay in
  * `<storage>settings/access-records/` (direct `grant-<64 hex>.ttl` children, bounded bytes, no
  * redirects); failures leave rows unannotated and never change `version`. Annotated rows carry
  * purpose/expiry, which WAC/ACP `setGrants` refuses: pass the plain `readGrants` rows back.

@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // SDK-APP-07 delivery for role changes: after a batch's writes, announce each new or changed
 // WebID role on an applied resource through the LDN notifier. Delivery never affects the writes.
-import { createNotify, type Notify, shareNotification } from "../notify.js";
+import { type Notify, shareNotification } from "../notify.js";
 import type { AgentRef, GrantMutationOptions, Role, ShareDelivery } from "./types.js";
 
 /** A role an agent newly holds on a resource after a write; announced only when requested. */
@@ -26,15 +26,13 @@ export function announceable(
  * Callers invoke this only when `notify` was requested.
  * Deliver one share notification per (agent, resource) for resources whose writes completed.
  * Runs after every write of the batch; a notifier that throws is recorded as a network failure.
- * The default notifier reads each recipient's WebID profile and POSTs to the inbox it names with
- * the injected fetch, so that fetch must not attach bearer credentials to foreign origins.
+ * The notifier is always the caller's: no default is built from the pod transport, which could
+ * carry the session's credentials to recipient-chosen origins.
  */
 export async function deliver(
   announcements: readonly Announcement[],
   applied: readonly string[],
-  options: Pick<GrantMutationOptions, "notify" | "message" | "webId" | "notifier"> & {
-    fetch?: typeof globalThis.fetch;
-  },
+  options: Pick<GrantMutationOptions, "message" | "webId" | "notifier">,
 ): Promise<ShareDelivery[]> {
   const done = new Set(applied);
   const seen = new Set<string>();
@@ -45,9 +43,7 @@ export async function deliver(
     return true;
   });
   if (pending.length === 0) return [];
-  const notifier: Notify =
-    options.notifier ??
-    createNotify({ webId: options.webId, fetch: options.fetch as typeof globalThis.fetch });
+  const notifier = options.notifier as Notify;
   const deliveries: ShareDelivery[] = [];
   for (const { url, agent, role } of pending) {
     let result: ShareDelivery["result"];
@@ -63,4 +59,10 @@ export async function deliver(
     deliveries.push({ url, agent, role, result });
   }
   return deliveries;
+}
+
+/** `notify: true` needs an explicit notifier; refused before any I/O. */
+export function requireNotifier(options: Pick<GrantMutationOptions, "notify" | "notifier">): void {
+  if (options.notify === true && options.notifier === undefined)
+    throw new TypeError("notify: true needs a notifier (createNotify from ./notify)");
 }

@@ -70,6 +70,7 @@ describe("readLwsGrants / setLwsGrants", () => {
       applied: [s.target],
       failed: [],
       notification: { requested: false, delivered: false },
+      kept: [],
     });
     const [record] = await s.bodies();
     expect(record?.body).toEqual({
@@ -124,10 +125,13 @@ describe("readLwsGrants / setLwsGrants", () => {
     expect((await readLwsGrants(s.target, options)).grants.map((g) => g.role)).toEqual(["editor"]);
     expect((await setLwsGrants([s.target], [], options)).applied).toEqual([s.target]);
     expect(await s.bodies()).toEqual([]);
-    // Comments-only grants also leave with the agent.
-    await s.seed(s.doc([s.policy(CAROL, [s.comments], ["create"])]));
-    await setLwsGrants([s.target], [], options);
-    expect(await s.bodies()).toEqual([]);
+    // Comments-only access (no role on the document) is left alone and reported (review L1).
+    const id = await s.seed(s.doc([s.policy(CAROL, [s.comments], ["create"])]));
+    const kept = await setLwsGrants([s.target], [], options);
+    expect(kept.kept).toEqual([
+      { url: s.target, agent: { type: "webid", id: CAROL }, reason: "comments-only" },
+    ]);
+    expect((await s.bodies()).map((r) => r.id)).toEqual([id]);
   });
 
   test("refuses to discard comments access beyond Append", async () => {

@@ -9,7 +9,7 @@ import type { Term } from "@rdfjs/types";
 import { Store } from "n3";
 import { serialize } from "../rdf.js";
 import type { Mode } from "../types.js";
-import { type Announcement, announceable, deliver } from "./announce.js";
+import { type Announcement, announceable, deliver, requireNotifier } from "./announce.js";
 import { roleError } from "./errors.js";
 import { load, request, requireOk, type Snapshot } from "./http.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
@@ -627,6 +627,7 @@ export async function setGrants(
   grants: RoleGrant[],
   options: SetGrantsOptions,
 ): Promise<SetGrantsResult> {
+  requireNotifier(options);
   const seen = new Set<string>();
   for (const grant of grants) {
     validateMetadata(grant);
@@ -751,6 +752,7 @@ export async function addGrant(
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
   validateMetadata(grant);
+  requireNotifier(options);
   const announcements: Announcement[] = [];
   const result = await applyBatch(urls, options, async (url) => {
     const writes = await prepareAgent(url, grant.agent, options, grant);

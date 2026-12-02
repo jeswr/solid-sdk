@@ -5,6 +5,7 @@ import type { StorageClient } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { iri, type ListedRecord, lwsCore } from "../lws.js";
 import type { Notify } from "../notify.js";
+import { agentUrl } from "../requests-solid/http.js";
 import type { AccessGrant, AccessMode, AccessRequest } from "../types.js";
 import { type Announcement, deliver } from "./announce.js";
 import { roleError } from "./errors.js";
@@ -57,6 +58,23 @@ interface Group {
   expires?: Date;
 }
 
+/** The storage's own access grant and request service endpoints, when advertised. */
+export function reservedTargets(storage: StorageClient): string[] {
+  const out: string[] = [];
+  for (const kind of ["accessGrants", "accessRequests"] as const) {
+    const feature = storage.features[kind];
+    if (feature.state === "available" && feature.detail.endpoint !== undefined)
+      out.push(feature.detail.endpoint);
+  }
+  return out;
+}
+/** A service endpoint or anything under it: a grant there could create or alter grants. */
+export function isReservedTarget(target: string, reserved: readonly string[]): boolean {
+  return reserved.some(
+    (endpoint) =>
+      target === endpoint || target.startsWith(endpoint.endsWith("/") ? endpoint : `${endpoint}/`),
+  );
+}
 export function core(options: LwsRolesOptions): Core {
   return lwsCore({ storage: options.storage, storageId: options.storageId });
 }
@@ -213,7 +231,12 @@ function selection(grants: readonly RoleGrant[], options: LwsSetGrantsOptions) {
     let key: string;
     if (grant.agent.type === "webid") {
       iri(grant.agent.id);
-      if (grant.agent.id === PUBLIC) throw roleError("unsupported", "", "Use the public agent");
+      // foaf:Agent and the Solid agent classes (acp:PublicAgent, acp:/acl:AuthenticatedAgent).
+      try {
+        agentUrl(grant.agent.id);
+      } catch {
+        throw roleError("unsupported", "", "Agent classes cannot be granted as a WebID");
+      }
       key = grant.agent.id;
     } else if (grant.agent.type === "public") key = PUBLIC;
     else throw roleError("unsupported", "", "LWS grants support WebIDs and the public only");
@@ -244,10 +267,22 @@ function selection(grants: readonly RoleGrant[], options: LwsSetGrantsOptions) {
   return desired;
 }
 
+/** Access this call left untouched because no role shows it. */
+export interface LwsKeptGrant {
+  url: string;
+  agent: AgentRef;
+  /** `comments-only`: only comments-container access; `unprojected`: access no role expresses. */
+  reason: "comments-only" | "unprojected";
+}
+/** `kept` lists agents whose access was left as it was; inspect it before claiming exclusivity. */
+export interface LwsSetGrantsResult extends SetGrantsResult {
+  kept: LwsKeptGrant[];
+}
 interface Plan {
   deletes: Strict[];
   creates: { target: string; grant: AccessGrant }[];
   announcements: Announcement[];
+  kept: LwsKeptGrant[];
 }
 function exclusive(record: Strict, target: string, agent: string): boolean {
   return record.grants.every((g) => g.target === target && lwsAgentKey(g.agent) === agent);
@@ -255,7 +290,7 @@ function exclusive(record: Strict, target: string, agent: string): boolean {
 function plan(s: State, desired: Map<string, Desired>, options: LwsSetGrantsOptions): Plan {
   const kind = options.kind ?? "resource";
   const comments = options.commentsContainer;
-  const result: Plan = { deletes: [], creates: [], announcements: [] };
+  const result: Plan = { deletes: [], creates: [], announcements: [], kept: [] };
   const remove = (records: Iterable<Strict>, target: string, agent: string) => {
     for (const record of records) {
       if (!exclusive(record, target, agent))
@@ -276,10 +311,24 @@ function plan(s: State, desired: Map<string, Desired>, options: LwsSetGrantsOpti
     const partial = roles.some((role) => role === undefined);
     const commentGroups = [...(s.comments.get(agent)?.values() ?? [])];
     if (wanted === undefined) {
+      // Comments-container access with no role on this resource is not shown: leave and report it.
+      if (current.length === 0) {
+        result.kept.push({
+          url: s.url,
+          agent: (commentGroups[0] as Group).agent,
+          reason: "comments-only",
+        });
+        continue;
+      }
       // Unprojected (partial or Delete) access was never shown as a role; it stays untouched.
       if (partial) {
         if (roles.some((role) => role !== undefined))
           throw roleError("unsupported", s.url, "Partial grants need a richer policy model");
+        result.kept.push({
+          url: s.url,
+          agent: (current[0] as [string, Group])[1].agent,
+          reason: "unprojected",
+        });
         continue;
       }
     } else {
@@ -341,17 +390,25 @@ export async function setLwsGrants(
   urls: string[],
   grants: RoleGrant[],
   options: LwsSetGrantsOptions,
-): Promise<SetGrantsResult> {
+): Promise<LwsSetGrantsResult> {
   const c = core(options);
   c.service("accessGrants");
-  for (const url of urls) c.scoped(url);
-  if (options.commentsContainer !== undefined) c.scoped(options.commentsContainer);
+  const reserved = reservedTargets(options.storage);
+  for (const url of [
+    ...urls,
+    ...(options.commentsContainer !== undefined ? [options.commentsContainer] : []),
+  ]) {
+    c.scoped(url);
+    if (isReservedTarget(url, reserved))
+      throw roleError("unsupported", url, "Access services cannot be shared");
+  }
   const desired = selection(grants, options);
   if (options.notify === true && (options.notifier === undefined || options.webId === undefined))
     throw new TypeError("LWS notifications need a notifier and the caller's webId");
-  const result: SetGrantsResult = {
+  const result: LwsSetGrantsResult = {
     applied: [],
     failed: [],
+    kept: [],
     notification: {
       requested: options.notify ?? false,
       delivered: false,
@@ -378,6 +435,7 @@ export async function setLwsGrants(
       }
       for (const { target, grant } of steps.creates) await c.client.share(target, grant, {});
       result.applied.push(url);
+      result.kept.push(...steps.kept);
       announcements.push(...steps.announcements);
     } catch (error) {
       result.failed.push({ url, error });
@@ -385,7 +443,6 @@ export async function setLwsGrants(
   }
   if (options.notify === true) {
     const deliveries = await deliver(announcements, result.applied, {
-      notify: true,
       webId: options.webId as string,
       notifier: options.notifier as Notify,
       ...(options.message !== undefined && { message: options.message }),
