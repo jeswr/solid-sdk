@@ -18,7 +18,7 @@ const PIM = "http://www.w3.org/ns/pim/space#Storage";
 const PREFIX =
   "@prefix acl: <http://www.w3.org/ns/auth/acl#>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix pa: <https://jeswr.org/ns/pod-access#>.\n";
 
-/** A WAC pod whose folder ACL is `aclBody`, recording every conditional PUT to it. */
+/** A WAC pod (with WAC-Allow evidence) whose folder ACL is `aclBody`, recording every conditional PUT to it. */
 function pod(aclBody: string) {
   let body = PREFIX + aclBody;
   let etag = 1;
@@ -33,7 +33,14 @@ function pod(aclBody: string) {
       ];
       if (url === root) link.push(`<${PIM}>; rel="type"`);
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // The owner's view as a WAC server reports it: without WAC-Allow evidence
+          // checkOwnerOnly never answers private (strict rule from #669).
+          "wac-allow": 'user="read write append control",public=""',
+        },
       });
     }
     if (url === `${root}.acl`)
