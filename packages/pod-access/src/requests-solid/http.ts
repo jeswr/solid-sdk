@@ -34,8 +34,10 @@ export function httpUrl(url: string): string {
   return url;
 }
 
-/** Agent-class vocabularies: an IRI in these names everyone (or every signed-in agent), not one agent. */
-/** Compared against the `http:` form of the requester, so `https:` spellings match too. */
+/**
+ * Agent-class vocabularies: an IRI in these names everyone (or every signed-in agent), not one
+ * agent. Compared against the `http:` form of the requester, so `https:` spellings match too.
+ */
 const AGENT_CLASS_PREFIXES: readonly string[] = Object.freeze([
   "http://www.w3.org/ns/solid/acp#",
   "http://www.w3.org/ns/auth/acl#",
@@ -51,6 +53,9 @@ const AGENT_CLASS_PREFIXES: readonly string[] = Object.freeze([
 export function agentUrl(url: string): string {
   httpUrl(url);
   const parsed = new URL(url);
+  // A trailing-dot host is another spelling of the same host (`www.w3.org.`).
+  if (parsed.hostname.endsWith("."))
+    throw new TypeError("A requester WebID can't use a trailing-dot host");
   const http = `http:${parsed.href.slice(parsed.protocol.length)}`;
   if (AGENT_CLASS_PREFIXES.some((prefix) => http.startsWith(prefix)))
     throw new TypeError("An agent class can't be an access requester");

@@ -10,7 +10,7 @@ import type { AccessGrant, AccessMode, AccessRequest } from "../types.js";
 import { type Announcement, deliver } from "./announce.js";
 import { roleError } from "./errors.js";
 import { rolesToModes } from "./mapping.js";
-import { isCanonicalTarget } from "./targets.js";
+import { endpointPrefix, foldTarget, isCanonicalTarget } from "./targets.js";
 import type { AgentRef, ResourceKind, Role, RoleGrant, SetGrantsResult } from "./types.js";
 
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
@@ -60,19 +60,16 @@ interface Group {
 }
 
 /**
- * The storage's own access grant and request service endpoints, when advertised, in their
- * WHATWG-serialised form without any query, fragment or trailing slash.
+ * The storage's own access grant and request service endpoints, when advertised, as
+ * `endpointPrefix` forms (no query, fragment, path parameters or trailing slash; unreserved
+ * escapes decoded; case folded).
  */
 export function reservedTargets(storage: StorageClient): string[] {
   const out: string[] = [];
   for (const kind of ["accessGrants", "accessRequests"] as const) {
     const feature = storage.features[kind];
-    if (feature.state === "available" && feature.detail.endpoint !== undefined) {
-      const url = new URL(feature.detail.endpoint);
-      url.search = "";
-      url.hash = "";
-      out.push(url.href.replace(/\/+$/, "").toLowerCase());
-    }
+    if (feature.state === "available" && feature.detail.endpoint !== undefined)
+      out.push(endpointPrefix(feature.detail.endpoint));
   }
   return out;
 }
@@ -82,7 +79,7 @@ export function reservedTargets(storage: StorageClient): string[] {
  * case-insensitive, as on case-insensitive backends.
  */
 export function isReservedTarget(target: string, reserved: readonly string[]): boolean {
-  const lower = target.toLowerCase();
+  const lower = foldTarget(target);
   return reserved.some((endpoint) => lower === endpoint || lower.startsWith(`${endpoint}/`));
 }
 /** Refuse a target spelled other than canonically (see `isCanonicalTarget`). */
