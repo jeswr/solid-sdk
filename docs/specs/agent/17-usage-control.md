@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -36,7 +37,7 @@ accountability layer's question.
   derived from it (CORE-IN-12). A fact derived from several inputs carries the terms of all
   of them, unless every input's terms grant the derivation lighter terms (DER-22).
 - **UC-4. Decision.** How a decision is reached, with at least three outcomes: permitted,
-  prohibited, and not decided. Not decided is never treated as permitted (CORE-C-3).
+  prohibited, and not decided. Not decided is never treated as permitted (CORE-E-8, CORE-C-3).
 - **UC-5. Who decides.** Which parts of the decision are made by rules in code, which may
   involve a model, and which need a person. Nothing a model says may make the decision more
   permissive than the rules alone.
