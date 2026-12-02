@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80i)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6 (Review round 7)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
@@ -102,6 +103,7 @@ async function fixture(directory: string) {
         now,
         retainApprovalPrompts: true,
         gates: {
+          resolver: cast.ownListResolver(sender.name, trust),
           sink: {
             agent: sender.actor,
             emit(event) {

@@ -135056,58 +135056,6 @@
   ],
   "mortgage-income-answer/main": [
     {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "pass",
-      "reason": "terms-acceptable"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "pass",
-      "reason": "fit-for-use"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass",
-      "outcome": "admit"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "memory",
-      "kind": "store"
-    },
-    {
       "agent": "north-agent",
       "part": "core",
       "kind": "propose"
@@ -135156,14 +135104,6 @@
       "agent": "north-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "north-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -135176,12 +135116,7 @@
       "outcome": "go"
     },
     {
-      "agent": "north-agent",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "integrity",
@@ -135189,7 +135124,7 @@
       "reason": "intact"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "source",
@@ -135197,72 +135132,7 @@
       "reason": "source-accepted"
     },
     {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "pass",
-      "reason": "terms-acceptable"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "pass",
-      "reason": "fit-for-use"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass",
-      "outcome": "admit"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "memory",
-      "kind": "store"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "transport",
-      "kind": "message-in"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
@@ -135270,83 +135140,30 @@
       "reason": "authority-valid"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "terms",
-      "verdict": "not-applicable",
-      "reason": "no-data"
+      "verdict": "pass",
+      "reason": "terms-acceptable"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
+      "verdict": "pass",
+      "reason": "fit-for-use"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "decision",
-      "verdict": "pass",
+      "reason": "authority-valid",
       "outcome": "admit"
     },
     {
-      "agent": "paywell-agent",
-      "part": "core",
-      "kind": "propose"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "reason": "within-mandate"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "reason": "within-limits"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "pass",
-      "reason": "minimal-disclosure"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
@@ -135354,15 +135171,23 @@
       "reason": "terms-allow"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "evidence",
@@ -135370,21 +135195,11 @@
       "reason": "evidence-complete"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "decision",
-      "verdict": "pass",
+      "reason": "evidence-complete",
       "outcome": "go"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "north-agent",
-      "part": "transport",
-      "kind": "message-in"
     },
     {
       "agent": "north-agent",
@@ -135449,58 +135264,6 @@
   ],
   "mortgage-income-answer/answer-from-non-source": [
     {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "pass",
-      "reason": "terms-acceptable"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "pass",
-      "reason": "fit-for-use"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass",
-      "outcome": "admit"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "memory",
-      "kind": "store"
-    },
-    {
       "agent": "north-agent",
       "part": "core",
       "kind": "propose"
@@ -135549,14 +135312,6 @@
       "agent": "north-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "north-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -135569,9 +135324,90 @@
       "outcome": "go"
     },
     {
-      "agent": "north-agent",
-      "part": "transport",
-      "kind": "message-out"
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "pass",
+      "reason": "source-accepted"
+    },
+    {
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "pass",
+      "reason": "terms-acceptable"
+    },
+    {
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "pass",
+      "reason": "fit-for-use"
+    },
+    {
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "reason": "authority-valid",
+      "outcome": "admit"
+    },
+    {
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "pass",
+      "reason": "terms-allow"
+    },
+    {
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "reason": "evidence-complete",
+      "outcome": "go"
     },
     {
       "agent": "north-agent",

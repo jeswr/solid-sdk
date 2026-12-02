@@ -2,7 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenedWorkbook, WorkbookService } from "../src/apps/sheets/lib/contract";
-import { WorkbookConflictError, WorkbookNotFoundError } from "../src/apps/sheets/lib/contract";
+import {
+  PrivateWorkbookError,
+  WorkbookConflictError,
+  WorkbookNotFoundError,
+} from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, deferred, h, mount } from "./drive-ui-dom";
@@ -449,4 +453,46 @@ it.each([
   });
   expect((await service.open(book.container)).snapshot).toEqual(snapshot("Writable again"));
   await writable.unmount();
+});
+
+it("keeps a newer grant when an older account read is denied", async () => {
+  const { book, options } = await setup();
+  const recipient = createWorkbookService({
+    ...options,
+    publicFetch: options.fetch,
+    podRoot: "https://pod.example/bob/",
+    webId: "https://pod.example/bob/profile/card#me",
+  });
+  const first = { revoke: vi.fn() };
+  const second = { revoke: vi.fn() };
+  recipient.grantShared = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  const late = deferred<OpenedWorkbook>();
+  const shared = vi
+    .spyOn(recipient, "openShared")
+    .mockRejectedValueOnce(new PrivateWorkbookError("private"))
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(book);
+  context.service = recipient;
+  const editor = await mount(h(Editor, { container: book.container }));
+  expect(state.error).toBeInstanceOf(PrivateWorkbookError);
+  // The first account read is still in flight when consent is given again.
+  await act(() => state.openWithAccount?.());
+  await act(() => state.openWithAccount?.());
+  expect(state.workbook?.snapshot).toEqual(book.snapshot);
+  await act(async () => {
+    late.reject(new PrivateWorkbookError("denied"));
+    await late.promise.catch(() => undefined);
+  });
+  expect(first.revoke).toHaveBeenCalledOnce();
+  expect(second.revoke).not.toHaveBeenCalled();
+  expect(shared.mock.calls.slice(1).map(([, opts]) => opts)).toEqual([
+    { account: true },
+    { account: true },
+  ]);
+  shared.mockResolvedValueOnce(book);
+  await act(async () => {
+    await state.reload();
+  });
+  expect(shared.mock.lastCall?.[1]).toEqual({ account: true });
+  await editor.unmount();
 });

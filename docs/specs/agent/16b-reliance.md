@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Reliance
 
 Draft 0.5, 13 November 2026. Layer 4b. Split out of the paper's fourth gap (trust
@@ -43,8 +44,8 @@ that is good enough for a task, and which statement prevails when two disagree.
 - **RL-8. A person may choose to rely.** Between people there is often no register and no
   accepted method: one side can show only what it says about itself. A profile MAY name
   kinds of claim that a person may choose to rely on. Such a statement is still not
-  admitted and never reaches the core. When an action depends on it, the outbound limits
-  and approval check gives ask the principal, with `method-not-accepted`, and the gate shows
+  admitted and never reaches the core. When an action depends on it, the outbound mandate
+  check leads to step-up authorization, with `method-not-accepted`, and the gate shows
   the principal the statement, who made it and that nobody vouches for it (UNS-18, UNS-19).
   A yes covers that action only. A profile SHOULD NOT name a kind of claim this way when
   the action pays, or discloses personal data to anyone but the person who made the
@@ -52,7 +53,7 @@ that is good enough for a task, and which statement prevails when two disagree.
 
 ## Which checks draw on it
 
-Inbound fitness. Outbound evidence, which makes sure quality information goes out with each
+Inbound reliance. Outbound accountability, which makes sure quality information goes out with each
 claim and that a derived or self-reported claim is not presented as first-hand.
 
 ## Suites
@@ -74,7 +75,7 @@ from this list: `recorded-by-authority`, `measured`, `reported-by-subject`, `est
 - the maximum age;
 - an order of precedence among kinds of source.
 
-The fitness check applies them. A statement that is too old gives `fail` with `stale-data`,
+The reliance check applies them. A statement that is too old gives `fail` with `stale-data`,
 and the agent can ask for a fresh one. A statement by a method the task does not accept
 gives `fail` with `method-not-accepted`. When two statements about the same thing differ,
 the one from the kind of source higher in the order prevails; the other is kept and marked

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -77,13 +78,15 @@ async function fixture() {
   ) => {
     const p = cast.get(who.name);
     const own = required(saved.get(who.name));
+    const trust = await TrustStore.load(cast.trust.get(who.name));
     return AgentRuntime.create({
       identity: { actor: who.actor, party: who.party },
       actorKeys: [p.actorKey],
       mandateJws: cast.get((over.mandateOf ?? who).name).mandateJws,
       representationJws: p.representationJws,
       accepted: [CONFIG_ED25519],
-      trust: await TrustStore.load(cast.trust.get(who.name)),
+      trust,
+      gates: { resolver: cast.ownListResolver(who.name, trust) },
       handlers: [handler],
       core: { id: "urn:test:isolation", version: "1", kind: "scripted" },
       store: over.store ?? own.store,

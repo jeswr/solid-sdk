@@ -26,6 +26,8 @@ export const TYP = {
   approval: "awp-approval+jws",
   principalInstruction: "awp-principal-instruction+jws",
   statement: "awp-statement+jws",
+  subjectQueryConsent: "awp-subject-query-consent+jws",
+  subjectQueryGrant: "awp-subject-query-grant+jws",
   implementation: "awp-implementation+jws",
 } as const;
 

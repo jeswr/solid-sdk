@@ -90,7 +90,9 @@ jobs:
         run: |
           mkdir -p deploy/.vercel/output
           mv answerable-site deploy/.vercel/output/static
-          printf '{"version":3}\n' > deploy/.vercel/output/config.json
+          # /specs is the address the paper prints; the explorer itself routes on the hash.
+          printf '%s\n' '{"version":3,"routes":[{"src":"^/specs/?$","status":308,"headers":{"Location":"/#/specs"}},{"handle":"filesystem"}]}' > deploy/.vercel/output/config.json
+          node -e 'JSON.parse(require("fs").readFileSync("deploy/.vercel/output/config.json","utf8"))'
           printf '{"target":"production","builds":[]}\n' > deploy/.vercel/output/builds.json
           test -s deploy/.vercel/output/static/index.html
       - name: Deploy to production
