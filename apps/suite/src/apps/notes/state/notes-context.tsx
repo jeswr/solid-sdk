@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
@@ -45,6 +46,8 @@ function useNotesValue(session: PodSession) {
   const [prefs, updatePrefs] = useNotesPreferences(session.webId);
   const [sharedNotes, setSharedNotes] = useState<Record<string, boolean>>({});
   const [collaborators, setCollaborators] = useState<Record<string, string[]>>({});
+  // True while sharing discovery runs, so a sharing filter can wait instead of reporting 0.
+  const [sharingPending, setSharingPending] = useState(false);
   const [shareRevision, setShareRevision] = useState(0);
   const [sharing, setSharing] = useState<StoredNote>();
   const [batchFailures, setBatchFailures] = useState<NoteFailure[]>([]);
@@ -103,6 +106,7 @@ function useNotesValue(session: PodSession) {
     const controller = new AbortController();
     setSharedNotes({});
     setCollaborators({});
+    setSharingPending(true);
     void discoverNoteShares(
       JSON.parse(shareUrls),
       session,
@@ -111,7 +115,9 @@ function useNotesValue(session: PodSession) {
         setSharedNotes((current) => ({ ...current, [url]: shared }));
         setCollaborators((current) => ({ ...current, [url]: people }));
       },
-    );
+    ).finally(() => {
+      if (!controller.signal.aborted) setSharingPending(false);
+    });
     return () => controller.abort();
   }, [shareUrls, session, shareRevision]);
   const router = useRouter();
@@ -254,6 +260,7 @@ function useNotesValue(session: PodSession) {
     create,
     sharedNotes,
     collaborators,
+    sharingPending,
     refreshSharing: () => setShareRevision((value) => value + 1),
   };
 }

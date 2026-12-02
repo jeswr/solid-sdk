@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast, useSelection } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
@@ -32,6 +33,14 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
   const selection = useSelection({ selectedKeys: keys, onSelectionChange: setKeys });
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  const keysRef = useRef(keys);
+  keysRef.current = keys;
+  // Replacing the selection outside a click also resets the range anchor and base, so a later
+  // Shift-click starts a new range instead of reviving notes from an earlier one.
+  const replaceKeys = (next: ReadonlySet<string>) => {
+    selectionRef.current.clear();
+    setKeys(next);
+  };
   const [busy, setBusy] = useState(false);
   const [inFlight, setInFlight] = useState<{ scope: string; notes: readonly StoredNote[] }>();
   const running = useRef(false);
@@ -53,14 +62,13 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     };
   }, [webId, failureToast]);
   const visibleKey = JSON.stringify(visible.map((note) => note.url));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: replaceKeys only touches refs and state setters
   useEffect(() => {
     if (busy) return;
     const existing = new Set<string>(JSON.parse(visibleKey));
-    setKeys((current) =>
-      [...current].every((key) => existing.has(key))
-        ? current
-        : new Set([...current].filter((key) => existing.has(key))),
-    );
+    const current = keysRef.current;
+    if (![...current].every((key) => existing.has(key)))
+      replaceKeys(new Set([...current].filter((key) => existing.has(key))));
   }, [visibleKey, busy]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigation resets selection even when the same notes remain visible
   useEffect(() => {
@@ -76,6 +84,7 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     targets = selected,
     selectionScope = scope,
     carried: BulkFailure["failed"] = [],
+    retrying = false,
   ) {
     if (
       running.current ||
@@ -84,7 +93,8 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     )
       return;
     running.current = true;
-    setInFlight({ scope, notes: selected });
+    // The toolbar shows the notes this run acts on, which for a retry is not the selection.
+    setInFlight({ scope, notes: retrying ? targets : selected });
     setBusy(true);
     const startedIn = selectionScope;
     const current = latest.current;
@@ -120,16 +130,31 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
     });
     if (!mounted.current || latest.current.session?.webId !== startedFor) {
       running.current = false;
+      // Still mounted under another account: the selection bar must not stay busy (E5).
+      if (mounted.current) {
+        setBusy(false);
+        setInFlight(undefined);
+      }
       return;
     }
     const failedAll = [...result.failed, ...carried];
-    if (scopeRef.current === startedIn && (fromSelection || carried.length)) {
+    if (retrying) {
+      if (scopeRef.current === startedIn) {
+        // A retry only takes its own notes out of the selection and keeps whatever the user
+        // selected since; notes that failed again stay selected for review.
+        const failedUrls = new Set(failedAll.map(({ note }) => note.url));
+        const next = new Set(keysRef.current);
+        for (const note of targets) if (!failedUrls.has(note.url)) next.delete(note.url);
+        for (const url of failedUrls) next.add(url);
+        replaceKeys(next);
+      }
+    } else if (scopeRef.current === startedIn && fromSelection) {
       const retained =
         !result.failed.length &&
         ["pin", "unpin", "colour", "addLabel", "removeLabel"].includes(action.type)
           ? targets.filter((note) => keys.has(note.url))
           : [];
-      setKeys(
+      replaceKeys(
         new Set([...retained.map((note) => note.url), ...failedAll.map(({ note }) => note.url)]),
       );
     }
@@ -142,7 +167,9 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
           webId: startedFor,
         }
       : undefined;
-    announce(failed);
+    // A later action that fully succeeds does not erase an earlier failure the user has not
+    // retried; only a retry (or a new failure) replaces it.
+    if (failed || retrying) announce(failed);
     running.current = false;
     setBusy(false);
   }
@@ -161,18 +188,22 @@ export function useNotesSelection(visible: readonly StoredNote[], scope: string)
   function retry(failed: BulkFailure) {
     // Never write through a stale context, view or session.
     if (!mounted.current || failed.webId !== latest.current.session?.webId) return;
-    const destructive = failed.action.type === "trash" || failed.action.type === "deleteForever";
+    // Every move (archive, unarchive, trash, restore, delete forever) acts on the note as the
+    // user saw it; only label, pin and colour changes may adopt a refreshed version (B2).
+    const destructive = (
+      ["archive", "unarchive", "trash", "restore", "deleteForever"] as const
+    ).includes(failed.action.type as "archive");
     const ready: StoredNote[] = [];
     const changed: BulkFailure["failed"] = [];
     for (const { note } of failed.failed) {
       const refreshed = latest.current.notes.find((item) => item.url === note.url);
-      // A refreshed ETag may only be adopted for non-destructive actions; a changed
+      // A refreshed ETag may only be adopted for non-moving actions; a changed
       // note keeps failing so the user reviews it before it is trashed or deleted.
       if (destructive && refreshed && refreshed.etag !== note.etag)
         changed.push({ note, error: changedSinceAction });
       else ready.push(destructive ? note : (refreshed ?? note));
     }
-    if (ready.length) void latestRun.current(failed.action, ready, failed.scope, changed);
+    if (ready.length) void latestRun.current(failed.action, ready, failed.scope, changed, true);
     else if (!running.current) announce({ ...failed, failed: changed });
   }
   return {

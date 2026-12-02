@@ -58,7 +58,12 @@ import { WorkbookComments } from "./cell-comments";
 import { ShareWorkbook } from "./share-workbook";
 import { DataMenus } from "./sheet-data-menus";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
-import { SheetNotFound, SheetsAccessNotice, SheetsLoadError } from "./sheets-states";
+import {
+  SheetNotFound,
+  SheetsAccessNotice,
+  SheetsLoadError,
+  workbookLoadCategory,
+} from "./sheets-states";
 import "@univerjs/preset-sheets-sort/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
 import "@univerjs/preset-sheets-find-replace/lib/index.css";
@@ -467,10 +472,13 @@ export function SheetEditor({ container }: { container: string }) {
       <SheetsLoadError
         onRetry={state.retryOpen}
         offline={offline}
+        category={workbookLoadCategory(state.error, offline)}
         message={
           state.error instanceof WorkbookLinkError
             ? state.error.message
-            : "Couldn't open this spreadsheet. Check your connection and try again."
+            : state.error instanceof WorkbookNotFoundError
+              ? "Couldn't open this spreadsheet because your account doesn't have access to it. Ask its owner to share it with you, then retry."
+              : "Couldn't open this spreadsheet. Check your connection and try again."
         }
       >
         {state.error instanceof PrivateWorkbookError &&

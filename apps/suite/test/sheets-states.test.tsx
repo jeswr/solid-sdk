@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -12,7 +13,13 @@ import {
   SheetsAccessNotice,
   SheetsEmpty,
   SheetsLoadError,
+  workbookLoadCategory,
 } from "../src/apps/sheets/components/sheets-states";
+import {
+  PrivateWorkbookError,
+  WorkbookLinkError,
+  WorkbookNotFoundError,
+} from "../src/apps/sheets/lib/contract";
 
 afterEach(cleanup);
 
@@ -72,4 +79,46 @@ it.each([
   expect(!!screen.queryByText(/View only/)).toBe(readOnly);
   if (!offline && !readOnly) expect(view.container.childElementCount).toBe(0);
   else expect(screen.getByRole("status")).toBeTruthy();
+});
+
+it("keeps the first-use state and its create action when the pod is empty but the search box is not", () => {
+  render(<SheetsEmpty query="Budget" hasRows={false} onClear={vi.fn()} />);
+  expect(screen.getByRole("heading").textContent).toBe("No spreadsheets yet");
+  expect(screen.getByRole("link", { name: "New spreadsheet" })).toBeTruthy();
+});
+
+it("omits the back link on the list itself", () => {
+  render(
+    <SheetsLoadError offline={false} backLink={false} onRetry={vi.fn()} message="Couldn't load." />,
+  );
+  expect(screen.queryByRole("link", { name: "Back to spreadsheets" })).toBeNull();
+});
+
+it("shows a refused workbook as an access problem that can be retried once access changes", () => {
+  const retry = vi.fn();
+  render(
+    <SheetsLoadError offline={false} category="forbidden" onRetry={retry} message="No access." />,
+  );
+  expect(screen.getByRole("alert").getAttribute("data-category")).toBe("forbidden");
+  expect(screen.getByRole("heading").textContent).toBe("You don't have access to this");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it("shows an unusable link as a link problem with no Retry", () => {
+  render(<SheetsLoadError offline category="unsupported" onRetry={vi.fn()} message="Bad link." />);
+  expect(screen.getByRole("alert").getAttribute("data-category")).toBe("unsupported");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it.each([
+  [new WorkbookNotFoundError("https://pod.example/sheets/a/", "forbidden"), false, "forbidden"],
+  [new PrivateWorkbookError("denied"), false, "forbidden"],
+  [new PrivateWorkbookError("private"), true, "forbidden"],
+  [new WorkbookLinkError(), false, "unsupported"],
+  [new Error("network"), true, "offline"],
+  [new Error("network"), false, "unreachable"],
+  [new WorkbookNotFoundError("https://pod.example/sheets/a/"), false, "unreachable"],
+] as const)("classifies %o (offline=%s) as %s", (error, offline, category) => {
+  expect(workbookLoadCategory(error, offline)).toBe(category);
 });

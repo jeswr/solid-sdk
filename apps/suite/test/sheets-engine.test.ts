@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
@@ -249,16 +250,22 @@ describe("Univer engine adapter", () => {
       urlHandler: { navigateToOtherWebsite(url: string): void };
     };
     const open = vi.fn();
-    vi.stubGlobal("window", { open });
+    const assign = vi.fn();
+    vi.stubGlobal("window", { open, location: { assign } });
     try {
       engine.setReadOnly(true);
       for (const url of ["javascript:alert(1)", "data:text/html,test", "file:///tmp/a", "bad"])
         config.urlHandler.navigateToOtherWebsite(url);
       expect(open).not.toHaveBeenCalled();
-      for (const url of ["https://example.org/", "http://example.org/", "mailto:a@example.org"]) {
+      expect(assign).not.toHaveBeenCalled();
+      for (const url of ["https://example.org/", "http://example.org/"]) {
         config.urlHandler.navigateToOtherWebsite(url);
         expect(open).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
       }
+      // A mail link hands off in place: a new tab for it can be left behind empty.
+      config.urlHandler.navigateToOtherWebsite("mailto:a@example.org");
+      expect(assign).toHaveBeenCalledWith("mailto:a@example.org");
+      expect(open).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
       engine.dispose();
