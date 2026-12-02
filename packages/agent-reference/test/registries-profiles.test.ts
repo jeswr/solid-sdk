@@ -3,7 +3,7 @@ import { parseRdfSync } from "@jeswr/fetch-rdf";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { spawnSync } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { readdirSync, readFileSync } from "fs";
 import SHACLValidator from "rdf-validate-shacl";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { fileURLToPath } from "url";
@@ -1044,65 +1044,295 @@ describe("profiles and configurations in RDF", () => {
     expect(identifierProblems(profilesTtl)).toEqual([]);
   });
 
-  it("names the text of each version at a commit, by a path that exists there (CORE-L-15)", async () => {
-    const root = fileURLToPath(new URL("../../../", import.meta.url));
-    const git = (...args: string[]) =>
-      spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 1 << 26 });
+  /** The commits that have published versions. A pin names one of these and no other. */
+  const Publishing = ["bb5b3766e003942b028640c4c4b5c66c4033e3ce"];
+  const Docs = "docs/specs/agent/";
+  const Vocab = "packages/agent-reference/vocab/";
+  /**
+   * Each published version and the text that defines it, as a path at its publishing commit.
+   * This list is frozen: a pin changes only together with this list.
+   */
+  const Pinned: Record<string, string> = {
+    [`${NS}profile/identity/pinned-key/0.1`]: `${Docs}12-identity.md#pinned-key`,
+    [`${NS}profile/identity/webid/0.1`]: `${Docs}12-identity.md#webid`,
+    [`${NS}profile/identity/did/0.1`]: `${Docs}12-identity.md#did`,
+    [`${NS}profile/identity/email-endpoint/0.1`]: `${Docs}12-identity.md#email-endpoint`,
+    [`${NS}profile/identity/anonymous/0.1`]: `${Docs}12-identity.md#anonymous`,
+    [`${NS}profile/meaning/fixed-vocabulary/0.1`]: `${Docs}13-shared-meaning.md#fixed-vocabulary`,
+    [`${NS}profile/meaning/registry-lookup/0.1`]: `${Docs}13-shared-meaning.md#registry-lookup`,
+    [`${NS}profile/meaning/negotiated/0.1`]: `${Docs}13-shared-meaning.md#negotiated`,
+    [`${NS}profile/meaning/plain-language-upgrade/0.1`]: `${Docs}13-shared-meaning.md#plain-language-upgrade`,
+    [`${NS}profile/authority/mandate-signed/0.1`]: `${Docs}14-delegated-authority.md#mandate-signed`,
+    [`${NS}profile/authority/mandate-credential/0.1`]: `${Docs}14-delegated-authority.md#mandate-credential`,
+    [`${NS}profile/authority/authorization-server/0.1`]: `${Docs}14-delegated-authority.md#authorization-server`,
+    [`${NS}profile/authority/agent-registry/0.1`]: `${Docs}14-delegated-authority.md#agent-registry`,
+    [`${NS}profile/authenticity/jws/0.1`]: `${Docs}15-authenticity.md#jws`,
+    [`${NS}profile/authenticity/data-integrity/0.1`]: `${Docs}15-authenticity.md#data-integrity`,
+    [`${NS}profile/authenticity/origin-hosted/0.1`]: `${Docs}15-authenticity.md#origin-hosted`,
+    [`${NS}profile/authenticity/selective-disclosure/0.1`]: `${Docs}15-authenticity.md#selective-disclosure`,
+    [`${NS}profile/authenticity/zk-query-proof/0.1`]: `${Docs}15-authenticity.md#zk-query-proof`,
+    [`${NS}profile/trust/register-chain/0.1`]: `${Docs}16-trust-framework.md#register-chain`,
+    [`${NS}profile/trust/pinned-list/0.1`]: `${Docs}16-trust-framework.md#pinned-list`,
+    [`${NS}profile/trust/federation/0.1`]: `${Docs}16-trust-framework.md#federation`,
+    [`${NS}profile/trust/trusted-index/0.1`]: `${Docs}16-trust-framework.md#trusted-index`,
+    [`${NS}profile/trust/reputation/0.1`]: `${Docs}16-trust-framework.md#reputation`,
+    [`${NS}profile/reliance/precedence-rules/0.1`]: `${Docs}16b-reliance.md#precedence-rules`,
+    [`${NS}profile/reliance/stated-confidence/0.1`]: `${Docs}16b-reliance.md#stated-confidence`,
+    [`${NS}profile/reliance/corroboration/0.1`]: `${Docs}16b-reliance.md#corroboration`,
+    [`${NS}profile/reliance/quality-certificate/0.1`]: `${Docs}16b-reliance.md#quality-certificate`,
+    [`${NS}profile/usage-control/odrl-rules/0.1`]: `${Docs}17-usage-control.md#odrl-rules`,
+    [`${NS}profile/usage-control/odrl-model-tighten/0.1`]: `${Docs}17-usage-control.md#odrl-model-tighten`,
+    [`${NS}profile/usage-control/human-approval/0.1`]: `${Docs}17-usage-control.md#human-approval`,
+    [`${NS}profile/usage-control/solid-access-control/0.1`]: `${Docs}17-usage-control.md#solid-access-control`,
+    [`${NS}profile/commitments/signed-offer-acceptance/0.1`]: `${Docs}18-commitments.md#signed-offer-acceptance`,
+    [`${NS}profile/commitments/agreement-credential/0.1`]: `${Docs}18-commitments.md#agreement-credential`,
+    [`${NS}profile/accountability/local-ledger/0.1`]: `${Docs}19-accountability.md#local-ledger`,
+    [`${NS}profile/accountability/pod-mirror/0.1`]: `${Docs}19-accountability.md#pod-mirror`,
+    [`${NS}profile/accountability/regulator-claim/0.1`]: `${Docs}19-accountability.md#regulator-claim`,
+    [`${NS}profile/accountability/vendor-fault/0.1`]: `${Docs}19-accountability.md#vendor-fault`,
+    [`${NS}profile/accountability/reputation-post/0.1`]: `${Docs}19-accountability.md#reputation-post`,
+    [`${NS}profile/transport/direct-http/0.1`]: `${Docs}10-transport.md#direct-http`,
+    [`${NS}profile/transport/a2a/0.1`]: `${Docs}10-transport.md#a2a`,
+    [`${NS}profile/transport/mcp/0.1`]: `${Docs}10-transport.md#mcp`,
+    [`${NS}profile/transport/email/0.1`]: `${Docs}10-transport.md#email`,
+    [`${NS}profile/transport/solid-inbox/0.1`]: `${Docs}10-transport.md#solid-inbox`,
+    [`${NS}profile/data-access/by-value/0.1`]: `${Docs}11-data-access.md#by-value`,
+    [`${NS}profile/data-access/by-reference-solid/0.1`]: `${Docs}11-data-access.md#by-reference-solid`,
+    [`${NS}profile/data-access/by-query/0.1`]: `${Docs}11-data-access.md#by-query`,
+    [`${NS}profile/data-access/aggregate-mpc/0.1`]: `${Docs}11-data-access.md#aggregate-mpc`,
+    [`${NS}profile/settlement/rdf-order/0.1`]: `${Docs}18-commitments.md#rdf-order`,
+    [`${NS}profile/settlement/x402/0.1`]: `${Docs}18-commitments.md#x402`,
+    [`${NS}profile/settlement/mpp/0.1`]: `${Docs}18-commitments.md#mpp`,
+    [`${NS}profile/settlement/ap2/0.1`]: `${Docs}18-commitments.md#ap2`,
+    [`${NS}profile/settlement/acp/0.1`]: `${Docs}18-commitments.md#acp`,
+    "https://w3id.org/jeswr/awp/context/v1": `${Vocab}context/v1.jsonld`,
+    [`${NS}vocab/reason-codes/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/reason-codes/reference/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/results/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/verdicts/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/outcomes/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/message-kinds/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/checks/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/assurances/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/methods/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/uses/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/purposes/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/purposes/mortgage/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/layers/0.1`]: `${Vocab}answerable-profiles.ttl`,
+    [`${NS}vocab/profile-statuses/0.1`]: `${Vocab}answerable-profiles.ttl`,
+  };
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: root, encoding: "buffer", maxBuffer: 1 << 26 });
+  type Show = (commit: string, path: string) => Uint8Array | undefined;
+  const show: Show = (commit, path) => {
+    const shown = git("show", `${commit}:${path}`);
+    return shown.status === 0 ? new Uint8Array(shown.stdout) : undefined;
+  };
+  const held = (commit: string) => git("cat-file", "-e", `${commit}^{commit}`).status === 0;
+
+  /** The anchors GitHub gives the headings of a markdown file. Only heading lines count. */
+  function headingAnchors(markdown: string): string[] {
+    const anchors: string[] = [];
+    let fenced = false;
+    for (const line of markdown.split("\n")) {
+      if (line.startsWith("```")) fenced = !fenced;
+      const heading = fenced ? undefined : line.match(/^#{1,6} +(.*?)\s*$/);
+      if (heading?.[1] !== undefined)
+        anchors.push(
+          heading[1]
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N} _-]/gu, "")
+            .replaceAll(" ", "-"),
+        );
+    }
+    return anchors;
+  }
+
+  /** The file a version of a vocabulary is defined in, by what it is a version of. */
+  function vocabularyFile(of: string | undefined): string {
+    if (of === "https://w3id.org/jeswr/awp") return `${Vocab}context/v1.jsonld`;
+    if (of === `${NS}layers` || of === `${NS}profile-statuses`)
+      return `${Vocab}answerable-profiles.ttl`;
+    return `${Vocab}answerable-registries.ttl`;
+  }
+
+  /**
+   * What is wrong with the pins of a description (CORE-L-15). The commit, the frozen list
+   * and the kind of file are always checked. The path, the heading and the digest are read
+   * from git at the named commit, so they are checked only when `present` says the
+   * checkout holds that commit. Nothing is read from the working tree.
+   */
+  function pinProblems(
+    turtle: string,
+    present: (commit: string) => boolean = held,
+    read: Show = show,
+  ): string[] {
+    const data = parseRdfSync(turtle);
+    const problems: string[] = [];
     const blob =
-      /^https:\/\/github\.com\/jeswr\/solid-sdk\/blob\/([0-9a-f]{40})\/([^#]+)(#[a-z0-9-]+)?$/;
+      /^https:\/\/github\.com\/jeswr\/solid-sdk\/blob\/([0-9a-f]{40})\/([^#]+)(?:#(.+))?$/;
+    for (const type of ["ProfileVersion", "VocabularyVersion"])
+      for (const node of data.getSubjects(`${RDF}type`, ANS + type, null)) {
+        const version = node.value;
+        const defined = objects(data, version, `${ANS}definedAt`);
+        const [, commit, path, anchor] = defined[0]?.match(blob) ?? [];
+        if (defined.length !== 1 || !commit || !path) {
+          problems.push(`${version} has no single immutable link`);
+          continue;
+        }
+        if (!Publishing.includes(commit)) {
+          problems.push(`${version} names a commit that published nothing`);
+          continue;
+        }
+        if (`${path}${anchor ? `#${anchor}` : ""}` !== Pinned[version])
+          problems.push(`${version} is not pinned where the frozen list says`);
+        if (type === "ProfileVersion") {
+          if (!path.startsWith(Docs) || !anchor) problems.push(`${version} names no section`);
+        } else if (
+          path !== vocabularyFile(objects(data, version, `${DCT}isVersionOf`)[0]) ||
+          anchor
+        )
+          problems.push(`${version} names the wrong file`);
+        if (!present(commit)) continue;
+        const bytes = read(commit, path);
+        if (!bytes) {
+          problems.push(`${version} names a path that is not at its commit`);
+          continue;
+        }
+        if (anchor && !headingAnchors(new TextDecoder().decode(bytes)).includes(anchor))
+          problems.push(`${version} names a section that is not a heading at its commit`);
+        const digest = objects(data, version, `${ANS}sha256`);
+        if (digest.length && digest[0] !== digestBytes(bytes).replace("sha-256:", ""))
+          problems.push(`${version} states a digest that is not of the bytes at its commit`);
+      }
+    return problems;
+  }
+
+  it("pins each version to a publishing commit and to the frozen list (CORE-L-15)", () => {
     const versions = ["ProfileVersion", "VocabularyVersion"].flatMap((type) =>
       profiles.getSubjects(`${RDF}type`, ANS + type, null).map((node) => node.value),
     );
+    expect(versions.sort()).toEqual(Object.keys(Pinned).sort());
     expect(versions).toHaveLength(67);
-    let inGit = 0;
-    for (const version of versions) {
-      const defined = objects(profiles, version, `${ANS}definedAt`);
-      expect(defined, version).toHaveLength(1);
-      const [, commit, path, anchor] = (defined[0] as string).match(blob) ?? [];
-      expect(commit && path, version).toBeTruthy();
-      // The path exists in the working tree, and in git at the named commit. A shallow
-      // checkout may not hold that commit; then only the working tree is checked.
-      expect(existsSync(`${root}${path}`), `${version} ${path}`).toBe(true);
-      if (git("cat-file", "-e", `${commit}^{commit}`).status !== 0) continue;
-      const shown = git("show", `${commit}:${path}`);
-      expect(shown.status, `${version} ${commit}:${path}`).toBe(0);
-      inGit++;
-      const text = shown.stdout.toString("utf8");
-      // A profile version names the section of its own row, and a section of that name is there.
-      if (anchor) expect(text, `${version} ${anchor}`).toContain(`\`${anchor.slice(1)}\``);
-      // A stated digest is the digest of the bytes at that commit.
-      const digest = objects(profiles, version, `${ANS}sha256`);
-      if (digest.length)
-        expect(digest, version).toEqual([
-          digestBytes(new Uint8Array(shown.stdout)).replace("sha-256:", ""),
-        ]);
-    }
-    expect([0, 67]).toContain(inGit);
-    // A profile version names the same section its specification resource names.
-    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}ProfileVersion`, null)) {
-      const profile = objects(profiles, version.value, `${DCT}isVersionOf`)[0] as string;
-      const current = objects(
-        profiles,
-        `${profile}/resource/specification`,
-        `${PROF}hasArtifact`,
-      )[0];
-      expect(
-        objects(profiles, version.value, `${ANS}definedAt`)[0]?.replace(
-          /blob\/[0-9a-f]{40}\//,
-          "blob/main/",
-        ),
-      ).toBe(current);
-    }
-    // A version with no defining text, or two, does not meet the shapes.
+    expect(pinProblems(profilesTtl)).toEqual([]);
+    // The same answer whether or not this checkout holds the commit.
+    expect(pinProblems(profilesTtl, () => false)).toEqual([]);
+
+    const commit = Publishing[0] as string;
     const pinned = `${NS}profile/identity/pinned-key/0.1`;
+    const reasons = `${NS}vocab/reason-codes/0.1`;
+    // A commit that does not exist, in every pin. No git lookup is needed to refuse it.
+    const bogus = profilesTtl.replaceAll(commit, "0123456789abcdef0123456789abcdef01234567");
+    const refused = pinProblems(bogus, () => false);
+    expect(refused).toHaveLength(67);
+    expect(refused).toContain(`${pinned} names a commit that published nothing`);
+    // A link that can move.
     expect(
-      await conforms(
-        `${profilesTtl}\n${prefixes}<${pinned}> ans:definedAt <https://example.org/other> .`,
+      pinProblems(
+        profilesTtl.replace(
+          `blob/${commit}/${Docs}12-identity.md#pinned-key`,
+          `blob/main/${Docs}12-identity.md#pinned-key`,
+        ),
+        () => false,
       ),
-    ).toBe(false);
-    const without = profilesTtl.replace(/ {4}ans:definedAt <[^>]+> ;\n/, "");
-    expect(without).not.toBe(profilesTtl);
-    expect(await conforms(without)).toBe(false);
+    ).toEqual([`${pinned} has no single immutable link`]);
+    // The reason codes pointed at a file that exists but does not define them.
+    const registries = `<https://github.com/jeswr/solid-sdk/blob/${commit}/${Vocab}answerable-registries.ttl>`;
+    const wrongFile = profilesTtl.replace(
+      `rdfs:label "Answerable Core reason codes, version 0.1" ;\n    ans:definedAt ${registries}`,
+      `rdfs:label "Answerable Core reason codes, version 0.1" ;\n    ans:definedAt ${registries.replace("answerable-registries.ttl", "answerable-profiles.ttl")}`,
+    );
+    expect(wrongFile).not.toBe(profilesTtl);
+    expect(pinProblems(wrongFile, () => false)).toEqual([
+      `${reasons} is not pinned where the frozen list says`,
+      `${reasons} names the wrong file`,
+    ]);
+    // A profile pointed at another profile's section.
+    const wrongSection = profilesTtl.replace(
+      `${commit}/${Docs}12-identity.md#pinned-key>`,
+      `${commit}/${Docs}12-identity.md#webid>`,
+    );
+    expect(pinProblems(wrongSection, () => false)).toEqual([
+      `${pinned} is not pinned where the frozen list says`,
+    ]);
+  });
+
+  it("reads the path, the heading and the digest from the pinned commit when it is held", () => {
+    // Against a stand-in for git: these checks do not depend on what this checkout holds.
+    const section = "### `pinned-key`\n\nText.\n";
+    const table = "| `pinned-key` | Web address with a pinned key |\n";
+    const fenced = "```\n### `pinned-key`\n```\n";
+    expect(headingAnchors(section)).toEqual(["pinned-key"]);
+    expect(headingAnchors(table)).toEqual([]);
+    expect(headingAnchors(fenced)).toEqual([]);
+    expect(headingAnchors("## 8.5 Describing & choosing, in RDF\n")).toEqual([
+      "85-describing--choosing-in-rdf",
+    ]);
+    const pinned = `${NS}profile/identity/pinned-key/0.1`;
+    const context = "https://w3id.org/jeswr/awp/context/v1";
+    const contextBytes = new TextEncoder().encode(vocab("context/v1.jsonld"));
+    const only = (version: string, problems: string[]) =>
+      problems.filter((problem) => problem.startsWith(`${version} `));
+    const reading =
+      (identity: string | undefined, bytes: Uint8Array | undefined): Show =>
+      (_commit, path) =>
+        path === `${Docs}12-identity.md`
+          ? identity === undefined
+            ? undefined
+            : new TextEncoder().encode(identity)
+          : path === `${Vocab}context/v1.jsonld`
+            ? bytes
+            : new Uint8Array();
+    const all = () => true;
+    expect(only(pinned, pinProblems(profilesTtl, all, reading(section, contextBytes)))).toEqual([]);
+    expect(only(context, pinProblems(profilesTtl, all, reading(section, contextBytes)))).toEqual(
+      [],
+    );
+    // The slug in a table row, with no heading of that name.
+    expect(only(pinned, pinProblems(profilesTtl, all, reading(table, contextBytes)))).toEqual([
+      `${pinned} names a section that is not a heading at its commit`,
+    ]);
+    // The path is not at the commit.
+    expect(only(pinned, pinProblems(profilesTtl, all, reading(undefined, contextBytes)))).toEqual([
+      `${pinned} names a path that is not at its commit`,
+    ]);
+    // Other bytes than the digest states.
+    expect(
+      only(context, pinProblems(profilesTtl, all, reading(section, new Uint8Array([1])))),
+    ).toEqual([`${context} states a digest that is not of the bytes at its commit`]);
+    // With the commit not held, none of the three is looked at.
+    expect(pinProblems(profilesTtl, () => false, reading(undefined, undefined))).toEqual([]);
+    // In a checkout that holds a publishing commit, the real blobs are read.
+    const heldHere = Publishing.filter(held);
+    if (heldHere.length)
+      expect(pinProblems(profilesTtl, (commit) => heldHere.includes(commit))).toEqual([]);
+  });
+
+  it("requires exactly one pin for a version of a profile and of a vocabulary", async () => {
+    expect(await conforms(profilesTtl)).toBe(true);
+    for (const [version, label] of [
+      [`${NS}profile/identity/pinned-key/0.1`, "Version 0.1 of pinned-key"],
+      [`${NS}vocab/reason-codes/0.1`, "Answerable Core reason codes, version 0.1"],
+      ["https://w3id.org/jeswr/awp/context/v1", "The Answerable message context, version 1"],
+    ] as const) {
+      // Two pins.
+      const doubled = await validate(
+        `${profilesTtl}\n${prefixes}<${version}> ans:definedAt <https://example.org/other> .`,
+      );
+      expect(doubled.conforms, version).toBe(false);
+      expect(doubled.results.map((result) => result.focusNode?.value)).toEqual([version]);
+      // No pin.
+      const at = profilesTtl.indexOf(`rdfs:label "${label}" ;`);
+      expect(at, version).toBeGreaterThan(0);
+      const rest = profilesTtl.slice(at);
+      const without = profilesTtl.slice(0, at) + rest.replace(/ {4}ans:definedAt <[^>]+> ;\n/, "");
+      expect(parseRdfSync(without).countQuads(version, `${ANS}definedAt`, null, null)).toBe(0);
+      expect(parseRdfSync(without).countQuads(null, `${ANS}definedAt`, null, null)).toBe(66);
+      const missing = await validate(without);
+      expect(missing.conforms, version).toBe(false);
+      expect(missing.results.map((result) => result.focusNode?.value)).toEqual([version]);
+    }
   });
 
   it("states a digest only for a vocabulary that is a file of its own", () => {
