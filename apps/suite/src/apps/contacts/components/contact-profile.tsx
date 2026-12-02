@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { Button, TypedView, type TypedViewData } from "@jeswr/suite-ui";
 import { OptionalFrom, TermAs, type TermWrapper } from "@rdfjs/wrapper";
 import { ExternalLink, UserSearch } from "lucide-react";
@@ -14,10 +15,11 @@ type Lookup =
   | { status: "found"; profile: TypedViewData }
   | { status: "missing" };
 
-function insideStorage(webId: string, storageUrl: string) {
+/** The same storage-root containment `readProfile` applies before using the pod's fetch. */
+export function insideStorage(webId: string, storageUrl: string) {
   const target = new URL(webId);
-  const root = new URL(storageUrl);
-  return target.origin === root.origin && target.pathname.startsWith(root.pathname);
+  target.hash = "";
+  return isWithinPodScope(storageUrl, target.href);
 }
 
 function read<T>(value: () => T): T | undefined {
