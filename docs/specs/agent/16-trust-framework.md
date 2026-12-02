@@ -5,6 +5,8 @@
 
 Draft 0.5, 13 November 2026. Layer 4 of the paper's seven gaps.
 
+The [trust roots draft](21-trust-roots.md) proposes a revision to the trust anchor store and lookup rules.
+
 **Question: why should I accept this party or source at all?**
 
 ## What this layer decides

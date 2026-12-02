@@ -93,6 +93,7 @@ they are what the explorer site replays.
 | [10 Transport](10-transport.md) | How a message gets there | E. Bindings |
 | [11 Data access](11-data-access.md) | How the content gets there | E. Bindings |
 | [20 Baseline configuration](20-baseline.md) | The recommended default, one suite per layer, and the path up from plain email | D. Descriptions |
+| [21 Trust roots (draft)](21-trust-roots.md) | The proposed trust anchor store: roots only, keys resolved at check time. Draft. | C. Mechanism profiles |
 | [30 Mortgage profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
 | [35 Use cases](35-use-cases.md) | Seventy situations in fifteen sectors: what makes each hard, what goes wrong, and where messages in agreed terms stop working. Informative. | A. Use cases |
 | [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means | G. Conformance |
