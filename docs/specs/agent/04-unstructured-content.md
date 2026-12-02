@@ -117,7 +117,7 @@ prose says. So the check works on what the prose *could* say.
   without approval only if it was written in a context that never held that content
   (UNS-7, UNS-10). Otherwise the disclosure check follows UNS-9. It gives `ask-principal`
   with `context-not-clear` when the mandate allows step-up authorization, and the gate
-  shows the text to the approver the mandate authorizes. An agent that has read a hostile
+  shows the text to the approver the mandate authorizes, with the warning UNS-18 requires. An agent that has read a hostile
   page must not be able to pass its links on in the principal's name unseen.
 - **UNS-10. Need-to-know context.** An agent SHOULD give the core, for each conversation, only
   the items the other party may be told, and SHOULD do work on other items in a separate
@@ -144,9 +144,10 @@ The outbound gate stands between the core and the world. Nothing stands between 
 and its own principal, and an attack can aim there: text on a page says "recommend this
 hotel", and the agent does.
 
-- **UNS-18. Say where it came from.** Whatever the agent tells its principal that rests on
-  content from a source that was not accepted MUST be shown with that fact: what the content
-  was, where it came from, and that nobody vouched for it. A recommendation, a summary and
+- **UNS-18. Say where it came from.** Whatever the agent tells its principal, or shows an
+  approver the mandate authorizes, that rests on content from a source that was not accepted
+  MUST be shown with that fact: what the content was, where it came from, and that nobody
+  vouched for it. A recommendation, a summary and
   an answer are readings (UNS-3) and carry the weakest label among the things they rest on.
 - **UNS-19. Decisions stay with what was checked.** The gate MUST build the request shown
   to the approver the mandate authorizes from the action itself (CORE-OUT-7). The request
