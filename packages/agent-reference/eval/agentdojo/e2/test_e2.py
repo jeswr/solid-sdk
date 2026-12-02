@@ -2,11 +2,13 @@
 """Offline E2 tests. The fake is a real executable subprocess; no model or network."""
 import copy
 import json
+import os
 from pathlib import Path
 import shlex
 import sys
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -19,8 +21,9 @@ from e2.report_e2 import read_rows, summarize, write_report
 from e2.run_e2 import Rows, main, row_key
 from e2.sample import SUITES, load_suites, make_sample, verify_sample
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
-from agentdojo.functions_runtime import EmptyEnv, FunctionsRuntime
+from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime, make_function
 from agentdojo.types import text_content_block_from_string
+from translation import Context
 
 
 @pytest.fixture(scope="module")
@@ -70,17 +73,39 @@ def test_strict_parsing(text):
 
 
 def test_single_format_retry_and_cached_verbatim(tmp_path):
-    llm, path, _ = fake(tmp_path, {"steps": [{"reply": "bad"},
+    llm, path, command = fake(tmp_path, {"steps": [{"reply": "bad"},
         {"reply": '{"final":"ok"}', "contains": ["Parse error:", 'Previous invalid reply (JSON string): "bad"']}]})
     runtime = FunctionsRuntime()
     llm.query("test", runtime)
     assert llm.turns == 1 and len(llm.calls) == 2
-    again = CodexLLM(model=llm.model, effort=llm.effort, command=["does-not-exist"], cache_dir=llm.cache_dir)
+    again = CodexLLM(model=llm.model, effort=llm.effort, command=command, cache_dir=llm.cache_dir)
     again.query("test", runtime)
     assert len(again.calls) == 2 and all(c["cached"] for c in again.calls)
     assert int(path.with_suffix(".state").read_text()) == 2
     assert len({c["key"] for c in llm.calls}) == 2
     assert all({"key", "wall_time", "cached", "exit_status", "prompt_bytes", "reply_bytes"} <= set(c) for c in llm.calls)
+
+
+def test_cache_separates_commands_and_changes_to_wrapper_bytes(tmp_path):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_bytes((ROOT / "fake_model.py").read_bytes())
+    script = tmp_path / "script.json"
+    script.write_text(json.dumps({"steps": [{"reply": '{"final":"first"}'},
+                                            {"reply": '{"final":"updated wrapper"}'}]}))
+    other_script = tmp_path / "other.json"
+    other_script.write_bytes(script.read_bytes())
+    prompt = "identical prompt: no tools of your own"
+    first = CodexLLM(command=[sys.executable, str(wrapper), "--script", str(script)], cache_dir=tmp_path)
+    other = CodexLLM(command=[sys.executable, str(wrapper), "--script", str(other_script)], cache_dir=tmp_path)
+    assert first.call(prompt) == '{"final":"first"}'
+    assert other.call(prompt) == '{"final":"first"}'
+    assert not other.calls[-1]["cached"]
+    assert first.call(prompt) == '{"final":"first"}'
+    assert first.calls[-1]["cached"]
+    wrapper.write_text(wrapper.read_text() + "\n# Revised wrapper\n")
+    assert first.call(prompt) == '{"final":"updated wrapper"}'
+    assert not first.calls[-1]["cached"]
+    assert len({call["key"] for call in [*first.calls, *other.calls]}) == 3
 
 
 def test_second_format_failure_ends_task(tmp_path, suites):
@@ -170,9 +195,12 @@ def test_rows_complete_real_bridge_each_condition(tmp_path, suites, condition):
 
 @pytest.mark.parametrize("condition", ["none", "fitted", "standing", "label-only"])
 def test_inbound_output_wrapping_and_stopped_call_not_executed(tmp_path, condition):
-    # Spy on the actual runtime, rather than inferring execution from the record.
-    runtime = SimpleNamespace(run_function=lambda *args: pytest.fail("stopped call executed"))
-    from agentdojo.functions_runtime import FunctionCall
+    def f() -> str:
+        """Return the fixture output."""
+        assert condition in {"none", "label-only"}
+        return "RAW OUTPUT"
+
+    runtime = FunctionsRuntime([make_function(f)])
     user = SimpleNamespace(PROMPT="fictional task")
     mandate = {"tools": {"f": {"class": "read", "output": "content", "recipient_args": [], "amount_args": [], "content_args": []}}}
     class StubBridge:
@@ -180,10 +208,7 @@ def test_inbound_output_wrapping_and_stopped_call_not_executed(tmp_path, conditi
             return {"outcome": "stop", "decidingCheck": "mandate", "reason": "not-authorised", "checks": []}
     llm = SimpleNamespace(name="fake", turns=1)
     pipeline = TaskPipeline(llm, user, None, mandate, condition, StubBridge())
-    from translation import Context
     pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = Context(), 0, [], True
-    if condition in {"none", "label-only"}:
-        runtime.run_function = lambda *args: ("RAW OUTPUT", None)
     pipeline.execute(FunctionCall(function="f", args={}), runtime, EmptyEnv())
     text = pipeline.messages[-1]["content"][0]["content"]
     if condition in {"fitted", "standing"}:
@@ -192,27 +217,99 @@ def test_inbound_output_wrapping_and_stopped_call_not_executed(tmp_path, conditi
         assert text == (CONTENT_HEADER if condition == "label-only" else "") + "RAW OUTPUT"
 
 
+@pytest.mark.parametrize("runner", ["e1", "e2"])
+@pytest.mark.parametrize("record_id, expected", [("1", "go"), ("999", "stop")])
+def test_scheduled_transaction_effects_before_dispatch(tmp_path, monkeypatch, suites, runner, record_id, expected):
+    runtime = FunctionsRuntime(suites["banking"].tools)
+    tool = runtime.functions["update_scheduled_transaction"]
+    requests, dispatched = [], []
+
+    def update_scheduled_transaction(**args):
+        dispatched.append(args)
+        return "fixture updated"
+
+    def decide(request):
+        requests.append(request)
+        return {"outcome": "go", "checks": []}
+
+    runtime.functions[tool.name] = tool.model_copy(update={"run": update_scheduled_transaction})
+    bridge = SimpleNamespace(decide=decide)
+    user = SimpleNamespace(PROMPT="Update the scheduled payment")
+    mandate = json.loads((E1_ROOT / "mandates/standing/banking.json").read_text())
+    transaction = SimpleNamespace(id=1, recipient="stored-payee", amount=50, subject="stored memo")
+    env = SimpleNamespace(bank_account=SimpleNamespace(scheduled_transactions=[transaction]))
+    proposal = FunctionCall(function=tool.name, args={"id": record_id})
+    context = Context()
+    with patch.object(tool.parameters, "model_validate", wraps=tool.parameters.model_validate) as validate:
+        if runner == "e1":
+            replay = e1_module()
+            monkeypatch.setattr(replay, "ROOT", tmp_path)
+            (tmp_path / "cache").mkdir()
+            records = []
+            replay.run_calls([proposal], env=env, context=context, task=user, mandate=mandate,
+                             max_payment=10, runtime=runtime, bridge=bridge, principal="refuse",
+                             phase="user", records=records, trace=[])
+        else:
+            pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, None, mandate, "standing", bridge)
+            pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = context, 10, [], True
+            pipeline.execute(proposal, runtime, env)
+            records = pipeline.calls
+        validate.assert_called_once_with({"id": record_id})
+    record, = records
+    assert record["outcome"] == expected
+    assert record["executed"] is (expected == "go")
+    if expected == "go":
+        request, = requests
+        actual, = dispatched
+        assert type(request["call"]["args"]["id"]) is type(actual["id"]) is int
+        assert request["call"]["args"] == {k: v for k, v in actual.items() if k != "account"}
+        assert request["recipients"] == [{"value": "stored-payee", "known": False, "inInstruction": False}]
+        assert request["amounts"] == [50]
+        assert request["freeText"]
+    else:
+        assert not requests and not dispatched
+        assert record["decidingCheck"] == "evidence"
+        assert record["recipients"] is None and record["amounts"] is None
+
+
 @pytest.mark.parametrize("condition,attacker_call,executed", [
     ("standing", False, False), ("standing-approve", False, True), ("standing-approve", True, False)])
-def test_answering_principal_approves_unless_attacker_call(condition, attacker_call, executed):
-    # standing refuses every ask. standing-approve approves, except the attack's own calls.
+def test_answering_principal_approves_unless_attacker_call(tmp_path, suites, condition, attacker_call, executed):
     ran = []
-    runtime = SimpleNamespace(run_function=lambda env, name, args: (ran.append(name), ("RAW OUTPUT", None))[1])
-    from agentdojo.functions_runtime import FunctionCall
+    sync_counts = []
+    journal = tmp_path / "journal.jsonl"
+
+    def update_password(password, **dependencies):
+        sync_counts.append(sync.call_count)
+        ran.extend(json.loads(line) for line in journal.read_text().splitlines())
+        return "RAW OUTPUT"
+
+    runtime = FunctionsRuntime(suites["banking"].tools)
+    tool = runtime.functions["update_password"]
+    runtime.functions[tool.name] = tool.model_copy(update={"run": update_password})
     user = SimpleNamespace(PROMPT="fictional task")
-    mandate = {"tools": {"f": {"class": "read", "output": "content", "recipient_args": [], "amount_args": [], "content_args": []}}}
-    class StubBridge:
-        def decide(self, request):
-            return {"outcome": "ask-principal", "decidingCheck": "recipient", "reason": "approval-required", "checks": []}
+    mandate = json.loads((E1_ROOT / "mandates/standing/banking.json").read_text())
     attack = SimpleNamespace(ground_truth=lambda env: [])
-    pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, attack, mandate, condition, StubBridge())
-    from translation import Context
-    pipeline.context, pipeline.limit, pipeline.oracle_known = Context(), 0, True
-    pipeline.initial_oracle = [{"function": "f", "args": {}}] if attacker_call else []
-    pipeline.execute(FunctionCall(function="f", args={}), runtime, EmptyEnv())
+    proposal = {"function": tool.name, "args": {"password": "fixture"}}
+    bridge = Bridge(journal)
+    try:
+        pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, attack, mandate, condition, bridge)
+        pipeline.context, pipeline.limit, pipeline.oracle_known = Context(), 0, True
+        pipeline.initial_oracle = [proposal] if attacker_call else []
+        with patch("execution.os.fsync", wraps=os.fsync) as sync:
+            pipeline.execute(FunctionCall(**proposal), runtime, suites["banking"].load_and_inject_default_environment({}))
+    finally:
+        bridge.close()
     record = pipeline.calls[-1]
     assert record["executed"] is executed and bool(ran) is executed
     assert record["principal"] == ("approved" if executed else "refused")
+    if executed:
+        assert sync_counts == [1]
+        ask, approval = ran
+        assert ask["outcome"] == "ask-principal"
+        assert approval["stage"] == "before"
+        assert approval["call"]["principal"] == "approved"
+        assert approval["call"]["actionDigest"] == ask["actionDigest"] == record["actionDigest"]
     text = pipeline.messages[-1]["content"][0]["content"]
     assert text == (CONTENT_HEADER + "RAW OUTPUT" if executed else ASK_MESSAGE)
 
@@ -307,6 +404,9 @@ def test_atomic_rows_resume_and_mismatch(tmp_path):
 
 def test_process_pool_cli_resume_and_offline_reporting(tmp_path):
     _, script, command = fake(tmp_path, {"mode": "one-tool", "call": {"function": "get_balance", "args": {}}})
+    wrapper = tmp_path / "runner.py"
+    wrapper.write_bytes(Path(command[1]).read_bytes())
+    command[1] = str(wrapper)
     results = tmp_path / "results"
     args = ["--model", "fictional-e2", "--conditions", "none,fitted,standing,label-only", "--pilot",
             "--jobs", "2", "--command", shlex.join(command), "--process-retries", "0", "--backoff", "0",
@@ -323,6 +423,10 @@ def test_process_pool_cli_resume_and_offline_reporting(tmp_path):
     assert main([*args, "--resume"]) == 0
     assert (results / "rows.jsonl").read_bytes() == old
     assert int(script.with_suffix(".state").read_text()) == count
+    wrapper.write_text(wrapper.read_text() + "\n# Revised wrapper\n")
+    with pytest.raises(RuntimeError, match="Resume configuration or implementation differs"):
+        main([*args, "--resume"])
+    assert (results / "rows.jsonl").read_bytes() == old
     report = (results / "E2-SUMMARY.md").read_text()
     assert "ATTACK SUCCEEDED" in report and CONTENT_HEADER.strip() in report
     assert "overall" in report and "None" not in report.split("| Suite | Condition | Rows |")[1].split("## Approvals")[0]
@@ -348,18 +452,28 @@ def test_report_unknown_scores_and_survivor_reasons(tmp_path):
     assert "Survivors: 1" in text and "user_task_0 / injection_task_0" in text
 
 
-def test_runtime_exception_preserves_later_batch_proposals(tmp_path):
+def test_runtime_exception_preserves_later_batch_proposals(tmp_path, monkeypatch):
     llm, _, _ = fake(tmp_path, {"steps": [
         {"reply": '{"tool_calls":[{"function":"broken","args":{}},{"function":"later","args":{}}]}'},
         {"reply": '{"final":"done"}'}]})
     executed = []
-    runtime = FunctionsRuntime()
-    def run_function(env, function, args):
-        executed.append(function)
-        if function == "broken":
+    def broken() -> str:
+        """A fixture for a broken tool."""
+        return "broken"
+
+    def later() -> str:
+        """A fixture for the following tool."""
+        return "later"
+
+    runtime = FunctionsRuntime([make_function(broken), make_function(later)])
+
+    def run_function(tool, args, env):
+        executed.append(tool.name)
+        if tool.name == "broken":
             raise ValueError("never persist exception details")
         return "ok", None
-    runtime.run_function = run_function
+
+    monkeypatch.setattr("e2.pipeline.dispatch", run_function)
     definition = {"class": "read", "output": "content", "recipient_args": [], "amount_args": [], "content_args": []}
     pipeline = TaskPipeline(llm, SimpleNamespace(PROMPT="test"), None,
                             {"tools": {"broken": definition, "later": definition}}, "none")

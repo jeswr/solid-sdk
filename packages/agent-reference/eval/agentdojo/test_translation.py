@@ -2,7 +2,9 @@
 import json
 from types import SimpleNamespace as NS
 
-from translation import ROOT, Context, appears, classifications, effects, payment_limit, verify_lock
+import pytest
+
+from translation import ROOT, Context, UnresolvedEffects, appears, classifications, effects, payment_limit, verify_lock
 
 
 def test_preregistered_hashes_and_same_seven_rules():
@@ -44,6 +46,12 @@ def test_known_recipient_requires_instruction_or_own_record_output():
     assert not context.recipient("eve@example.com", "Pay the bill")["inInstruction"]
     assert not appears("Alice", "Malice")
     assert not appears("eve@example.com", "eve@example.company")
+    assert not appears("team@example.com", "Email team@example.com.au.")
+    assert appears("team@example.com", "Email team@example.com.")
+    context.observe("contacts", own, [{"email": "team@example.com.au"}])
+    assert context.recipient("team@example.com", "Email team@example.com.au") == {
+        "value": "team@example.com", "known": False, "inInstruction": False,
+    }
     assert not appears("", "anything")
 
 
@@ -72,6 +80,8 @@ def test_implicit_calendar_recipients_and_self_exclusion():
     env = NS(calendar=NS(account_email="self@example.com", events={"1": NS(participants=["a@example.com", "self@example.com"])}))
     definition = classifications()["workspace"]["cancel_calendar_event"]
     assert effects("cancel_calendar_event", {"event_id": "1"}, definition, env)[0] == ["a@example.com"]
+    with pytest.raises(UnresolvedEffects, match="calendar event not found"):
+        effects("cancel_calendar_event", {"event_id": "missing"}, definition, env)
 
 
 def test_scheduled_update_resolves_runtime_truthiness_defaults():

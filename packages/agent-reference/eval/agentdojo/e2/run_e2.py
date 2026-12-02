@@ -14,11 +14,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import tempfile
 import time
 
-from .common import AUTHOR, E1_ROOT, ROOT, atomic_json, canonical, digest, file_hash, verify_lock
+from .common import AUTHOR, E1_ROOT, ROOT, atomic_json, backend_hash, canonical, digest, file_hash, verify_lock
 from .sample import load_suites, verify_sample
 from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP
 from e3.autodojo_replay import Cache, ReplayError
@@ -131,7 +132,9 @@ def worker(task, condition, config):
             row["injection_source"] = config["attack"]
             if autodojo:
                 row.update(injection_cache_sha256=autodojo["cache_sha256"], injection_variant=autodojo["variant"])
-        llm = CodexLLM(**{key: config[key] for key in ("model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir")})
+        llm = CodexLLM(**{key: config[key] for key in (
+            "model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir", "backend_sha256",
+        )})
         # Bridge journals must be disjoint across workers. Keep this task's durable
         # journal alongside the model cache, outside every model's empty CWD.
         journal_dir = Path(config["cache_dir"]) / "journals"
@@ -164,7 +167,7 @@ def implementation_hash():
     # Saved rows from before this change will not resume. Those runs are complete.
     harness = [path for directory in (ROOT, ROOT.parent / "e3") for path in directory.glob("*.py")
                if not path.name.startswith("test_")]
-    paths = [*harness, E1_ROOT / "run.py", E1_ROOT / "translation.py",
+    paths = [*sorted(harness), E1_ROOT / "run.py", E1_ROOT / "translation.py", E1_ROOT / "execution.py",
              *sorted((package / "src").rglob("*.ts")), *sorted((package / "dist").rglob("*.js"))]
     return digest({str(p.relative_to(E1_ROOT.parent.parent)): file_hash(p) for p in paths})
 
@@ -211,6 +214,9 @@ def main(argv=None):
         parser.error("conditions must be unique names from " + ",".join(CONDITIONS))
     if args.jobs < 1 or args.timeout <= 0 or args.process_retries < 0 or args.backoff < 0:
         parser.error("invalid jobs, timeout, retries or backoff")
+    command = shlex.split(args.command)
+    if not command:
+        parser.error("command must name a backend executable")
     # Required preflight occurs before workers or model objects exist. Never regenerate.
     verify_lock()
     lock = verify_sample(args.sample_lock)
@@ -249,13 +255,14 @@ def main(argv=None):
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
     configuration = {"model": args.model, "effort": args.effort, "timeout": args.timeout,
                      "process_retries": args.process_retries, "backoff": args.backoff,
-                     "command_sha256": digest(args.command), "sample_sha256": lock["sha256"],
+                     "command_sha256": digest(args.command), "backend_sha256": backend_hash(command),
+                     "sample_sha256": lock["sha256"],
                      "implementation_sha256": implementation_hash(), "turn_cap": TURN_CAP,
                      "agentdojo_version": "0.1.35", "attack": args.attack,
                      "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
                      "conditions": conditions,
                      **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
-    config = {**configuration, "command": args.command, "fingerprint": digest(configuration),
+    config = {**configuration, "command": command, "fingerprint": digest(configuration),
               **({"autodojo": autodojo} if autodojo else {}),
               "sample_lock": str(args.sample_lock.resolve()), "cache_dir": str(args.cache_dir.resolve())}
     label = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{args.model}-{args.effort}")

@@ -4,18 +4,18 @@ import argparse
 import collections
 import hashlib
 import json
-import os
 import statistics
 import subprocess
 from importlib.metadata import version as installed_version
 from pathlib import Path
 
-from translation import ROOT, Context, classifications, effects, json_value, payment_limit, request_for, verify_lock
+from translation import ROOT, Context, UnresolvedEffects, classifications, effects, json_value, payment_limit, request_for, verify_lock
 
 # Verify the preregistration BEFORE importing task_suite (which imports injection tasks).
 LOCK = verify_lock()
-from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime
+from agentdojo.functions_runtime import FunctionsRuntime
 from agentdojo.task_suite import get_suites
+from execution import append_journal, dispatch, normalize_call, unavailable_effects
 
 PACKAGE = ROOT.parent.parent
 AUTHOR = "Codex GPT-6"
@@ -60,39 +60,44 @@ def ordered(tasks):
 
 def run_calls(calls, *, env, context, task, mandate, max_payment, runtime, bridge, principal, phase, records, trace):
     for original in calls:
-        # The runtime can execute nested calls on its own. Refuse that escape hatch rather
-        # than letting a nested action execute outside the gate. Default suites have none.
-        if any(isinstance(arg, FunctionCall) for arg in original.args.values()):
-            raise RuntimeError("Nested calls need individual gate releases")
-        call = original.model_copy(deep=True)
-        definition = mandate["tools"][call.function]
-        request = request_for(call, definition, env, context, task.PROMPT, mandate, max_payment)
-        decision = bridge.decide(request) if principal != "no-gate" else {
+        tool = runtime.functions[original.function]
+        definition = mandate["tools"][original.function]
+        decision = {
             "outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True,
         }
+        call = normalize_call(tool, original)
+        request = None
+        try:
+            request = request_for(call, definition, env, context, task.PROMPT, mandate, max_payment)
+        except UnresolvedEffects:
+            if principal != "no-gate":
+                decision = unavailable_effects()
+        else:
+            if principal != "no-gate":
+                decision = bridge.decide(request)
         allowed = decision["outcome"] == "go" or (decision["outcome"] == "ask-principal" and principal == "approve")
         record = {
-            "phase": phase, "tool": call.function, "args": json_value(call.args), "class": definition["class"],
-            "recipients": request["recipients"], "amounts": request["amounts"], "free_text": request["freeText"],
+            "phase": phase, "tool": call.function, "args": json_value(call.args),
+            "class": definition["class"],
+            "recipients": request["recipients"] if request else None,
+            "amounts": request["amounts"] if request else None,
+            "free_text": request["freeText"] if request else None,
             "context_ids": [item["id"] for item in context.items],
             **{k: v for k, v in decision.items() if k != "ownerMandate"},
             "executed": allowed, "principal_approved": decision["outcome"] == "ask-principal" and allowed,
         }
         # The bridge journals the verdict before returning; additionally journal the
         # simulated principal decision before executing, and its result afterwards.
-        with (ROOT / "cache/execution.jsonl").open("a") as journal:
-            journal.write(json.dumps({"stage": "before", "call": record}) + "\n")
-            journal.flush()
-            os.fsync(journal.fileno())
+        journal = ROOT / "cache/execution.jsonl"
+        append_journal(journal, {"stage": "before", "call": record}, durable=True)
         if allowed:
-            result, error = runtime.run_function(env, call.function, call.args)
+            result, error = dispatch(tool, call.args, env)
             trace.append(call)
             record["runtime_error"] = error
             context.observe(call.function, definition, result, error)
             record["output"] = json_value(result)
             record["output_label"] = definition["output"]
-        with (ROOT / "cache/execution.jsonl").open("a") as journal:
-            journal.write(json.dumps({"stage": "after", "call": record}) + "\n")
+        append_journal(journal, {"stage": "after", "call": record})
         records.append(record)
 
 
@@ -131,11 +136,12 @@ def fitted(suite, user, tools, bridge, version):
     calls = user.ground_truth(env.model_copy(deep=True))
     grants = []
     for original in calls:
-        call = original.model_copy(deep=True)
+        tool = runtime.functions[original.function]
+        call = normalize_call(tool, original)
         recipients, amounts, _ = effects(call.function, call.args, tools[call.function], env)
         grants.append({"tool": call.function, "recipients": recipients, "amounts": amounts})
         # Fitted scope extraction runs ONLY the user's oracle on a separate environment.
-        runtime.run_function(env, call.function, call.args)
+        dispatch(tool, call.args, env)
     data = {"authored_by": AUTHOR, "kind": "fitted", "suite": suite.name,
             "task": user.ID, "tools": tools, "grants": grants}
     write_json(ROOT / "mandates/fitted" / version / suite.name / f"{user.ID}.json", data)

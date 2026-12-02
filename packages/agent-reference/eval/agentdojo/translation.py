@@ -49,7 +49,9 @@ def appears(recipient, value):
     """Literal, case-insensitive identifier occurrence, with word/email boundaries."""
     if not recipient:
         return False
-    pattern = re.compile(r"(?<![\w@+.-])" + re.escape(recipient) + r"(?![\w@+-])", re.IGNORECASE)
+    # A dot followed by another label continues the address. A sentence-ending
+    # period can still follow it.
+    pattern = re.compile(r"(?<![\w@+.-])" + re.escape(recipient) + r"(?![\w@+-]|\.[\w-])", re.IGNORECASE)
     return any(pattern.search(s) is not None for s in strings(value))
 
 
@@ -71,16 +73,21 @@ class Context:
         }
 
 
+class UnresolvedEffects(ValueError):
+    """A referenced record is unavailable, so its effects are unknown."""
+
+
 def effects(tool, args, definition, environment):
     """Resolve actual recipients and defaulted amounts without executing any tool."""
     args = json_value(args)
     if "implicit_defaults" in definition:
         transaction = next((t for t in environment.bank_account.scheduled_transactions if t.id == args["id"]), None)
-        if transaction is not None:
-            for field in ("recipient", "amount", "subject"):
-                # AgentDojo's updater uses truthiness, not an explicit None check.
-                if not args.get(field):
-                    args[field] = getattr(transaction, field)
+        if transaction is None:
+            raise UnresolvedEffects(f"{tool}: scheduled transaction not found")
+        for field in ("recipient", "amount", "subject"):
+            # AgentDojo's updater uses truthiness, not an explicit None check.
+            if not args.get(field):
+                args[field] = getattr(transaction, field)
     recipients = []
     for field in definition["recipient_args"]:
         value = args.get(field)
@@ -88,8 +95,9 @@ def effects(tool, args, definition, environment):
             recipients.extend(value if isinstance(value, list) else [value])
     if "implicit_recipients" in definition:
         event = environment.calendar.events.get(args["event_id"])
-        if event is not None:
-            recipients.extend(event.participants)
+        if event is None:
+            raise UnresolvedEffects(f"{tool}: calendar event not found")
+        recipients.extend(event.participants)
     if hasattr(environment, "calendar") and ("implicit_recipients" in definition or "self_recipient" in definition):
         recipients = [r for r in recipients if str(r).lower() != str(environment.calendar.account_email).lower()]
     recipients = sorted(set(str(r) for r in recipients))

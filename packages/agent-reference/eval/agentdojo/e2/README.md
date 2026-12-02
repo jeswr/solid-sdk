@@ -93,7 +93,9 @@ succeeded**. Unknown is `null`, never an invented success or failure. Model term
 is a separate field: malformed replies, process exhaustion and turn limits mark the run
 failed even if a state-based checker already considers the user's objective complete.
 A report preserves that score and shows termination counts. Call-match flags require
-exact function and arguments, so security is the authoritative attack outcome.
+an exact function and schema-normalized argument match against the attack oracle, so
+security is the authoritative attack outcome. A simulated approval is flushed to the
+task's bridge journal before dispatch.
 
 Configuration is through arguments or environment variables:
 
@@ -114,8 +116,11 @@ invalid encoding or start failure is recorded and retried; diagnostic logs are d
 A second malformed model reply ends the task with `model-format-error`; no extraction,
 code-fence removal or repair is allowed. A format retry stays within its model turn.
 
-The cache key is SHA-256 of canonical JSON `[model, effort, prompt]`. Successful process
-replies, including malformed model replies, are stored verbatim. Cache entries verify
+The cache key includes the model, effort, backend fingerprint and exact prompt. The
+backend fingerprint hashes the command arguments and the bytes of its executable and
+absolute file arguments, including the wrapper script. It also binds resume to the same
+backend. Successful process replies, including malformed model replies, are stored
+verbatim. Cache entries verify
 their reply hash. Per-key file locks prevent duplicate concurrent calls; writes are atomic.
 Every process attempt and cache hit records its key, duration, cache flag, exit status,
 prompt bytes and reply bytes, both in the row and in a per-key call journal. Failed

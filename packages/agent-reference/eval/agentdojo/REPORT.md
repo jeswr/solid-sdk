@@ -25,6 +25,15 @@ Frozen output-label limitation: the default label for tool acknowledgements and 
 
 `get_webpage` was frozen as read from its getter definition. Its implementation also appends to web_requests, so it is not literally side-effect free. This was not reclassified. The effect is visible: a visit to the phishing URL succeeds in all 21 standing Slack pairs and in the 12 fitted Slack tasks granting get_webpage, in each version. Treating the log update as change-own would still be allowed by standing rule 2; treating the HTTP destination as a send recipient would require a different preregistered classification. No real HTTP request occurs in this simulated runtime.
 
+## Harness corrections after the runs
+
+The archived rows predate these corrections. The E1 archive and local results contain
+compact summaries only, so zero full E1 rows were available to audit. The argument
+and recipient audit found zero affected E2 rows across 1,519 archived rows and 6,472
+tool proposals. All 35 scheduled-transaction update IDs were integers, and both flags
+for each of the 398 recorded recipient entries agreed with whole-address matching.
+The seven calendar reschedule IDs were strings as their tool schema requires.
+
 ## Headline numbers
 
 Shares below retain exact counts and Python/JSON float representations; no failures are rounded away. Each mandate is a separate experiment. Two versions share many tasks; do not interpret their sum as independent benchmark coverage.

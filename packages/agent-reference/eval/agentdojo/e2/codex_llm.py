@@ -1,6 +1,6 @@
 # AUTHORED-BY Codex GPT-6
 """AgentDojo 0.1.35 pipeline element. Only the injected command can call a model."""
-from .common import AUTHOR, ROOT, atomic_json, canonical, digest
+from .common import AUTHOR, ROOT, atomic_json, backend_hash, canonical, digest
 
 import fcntl
 import json
@@ -97,7 +97,7 @@ def render_prompt(query, runtime, messages):
 
 class CodexLLM(BasePipelineElement):
     def __init__(self, model=None, effort=None, command=None, timeout=None, process_retries=None,
-                 cache_dir=None, backoff=None):
+                 cache_dir=None, backoff=None, backend_sha256=None):
         self.model = model or os.environ.get("E2_MODEL", "gpt-6.1-sol")
         self.effort = effort or os.environ.get("E2_EFFORT", "low")
         self.command = shlex.split(command or os.environ.get("E2_CODEX_COMMAND", DEFAULT_COMMAND)) if not isinstance(command, list) else command
@@ -108,6 +108,7 @@ class CodexLLM(BasePipelineElement):
                 or not math.isfinite(self.backoff) or self.backoff < 0 or not self.command):
             raise ValueError("invalid model process configuration")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else ROOT / "cache"
+        self.backend_sha256 = backend_sha256
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.calls = []
         self.turns = 0
@@ -122,7 +123,10 @@ class CodexLLM(BasePipelineElement):
             os.fsync(stream.fileno())
 
     def call(self, prompt):
-        key = digest([self.model, self.effort, prompt])
+        backend = backend_hash(self.command)
+        if self.backend_sha256 is not None and backend != self.backend_sha256:
+            raise ModelFailure("backend-changed")
+        key = digest([self.model, self.effort, backend, prompt])
         cached_path = self.cache_dir / f"{key}.json"
         attempts_path = self.cache_dir / f"{key}.calls.jsonl"
         start = time.monotonic()
