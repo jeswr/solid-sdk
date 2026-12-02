@@ -136,6 +136,15 @@ async function fixture(adapter: string) {
       }
     });
   }
+  // The context's owner-only WAC ACL, so context_read can prove its protection.
+  resources[`${CONTEXT}.acl`] = rdf((dataset) => {
+    const acl = "http://www.w3.org/ns/auth/acl#";
+    const rule = new FixtureResource(`${CONTEXT}.acl#owner`, dataset, DataFactory);
+    rule.iris("http://www.w3.org/1999/02/22-rdf-syntax-ns#type").add(`${acl}Authorization`);
+    rule.iris(`${acl}agent`).add(PROFILE);
+    rule.iris(`${acl}accessTo`).add(CONTEXT);
+    for (const mode of ["Read", "Write", "Control"]) rule.iris(`${acl}mode`).add(`${acl}${mode}`);
+  });
   resources[PROFILE.split("#")[0] as string] = rdf((dataset) => {
     const profile = new FixtureResource(PROFILE, dataset, DataFactory);
     for (const index of [
@@ -299,6 +308,7 @@ describe.each(["portable", "fetch"])("owner-only agent boundary: %s", (adapter) 
       etag: '"context-v1"',
       text: `Owner context. Card ${CARD_REDACTION}.`,
       redactedCardNumbers: 1,
+      aclVerified: true,
     });
     expect(text(result)).not.toContain(PAN);
     const denied = await f.client.callTool({ name: "pod_read", arguments: { url: CONTEXT } });

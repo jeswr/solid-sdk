@@ -65,7 +65,14 @@ refused, so mint a slug for the address entity. Each field is read once into a s
 swap values after the check. Refusals never echo the value. Ask the user for the
 full number each time a form needs it. The template does not scan other templates
 or Turtle bodies; run `containsCardNumber` on untrusted text (percent-decoded
-first) before storing it. `findCardNumbers` returns UTF-16 spans for redaction.
+first) before storing it. `findCardNumbers` returns original UTF-16 spans, including astral decimal digits,
+for every Luhn-valid 12–19 digit window not starting with 0 at every offset. It covers up to 19 digits
+after a match and merges overlapping/adjacent spans. All Unicode decimal scripts
+and the existing NFKC digit forms remain supported. Whitespace, any punctuation,
+invisible format characters, combining marks and `+ = ~ |` separate digit groups
+(fail closed: some phone lists, dates and versions are redacted). Use
+`redactCardNumbers(text, marker = CARD_REDACTION)` for `{text, count}`; solid-mcp
+uses this same detector. Never add a second detector in a consumer.
 
 Use `observation` for measurements/lab results, `immunization` for vaccine
 administration records and `encounter` for clinical visits. Their snapshots reject
@@ -162,3 +169,10 @@ requires a nonempty category list and exact membership for every category after
 CURIE expansion. Undefined scope selects the default; an empty scope grants
 nothing. No wildcard or subclass inference occurs. These helpers do not verify
 a mandate or evaluate purpose policy; the host must do both before recall.
+
+Reuse `ownerOnlyWacAcl(target, owner, aclUrl, inherit?)` when provisioning owner-only
+WAC rules outside NanopubStore. Discover first, validate existing ACL dedication,
+serialize with the Writer and persist conditionally. For read trust checks use
+`validateOwnerOnlyWacAcl(dataset, target, owner, inherited?)`: mutations by other
+agents, classes, groups or origins deny; read-only grants are allowed. Inherited
+checks consider default/defaultForNew; unknown and named-graph ACLs deny.

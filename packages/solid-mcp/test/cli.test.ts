@@ -176,12 +176,12 @@ describe("stdio executable", () => {
       expect(JSON.parse(text(exported))).toMatchObject({ url });
       expect(JSON.parse(text(exported)).markdown).toContain(conversation.messages[0]?.text);
       const context = await callTool({ name: "context_read", arguments: {} });
+      // The fixture advertises a WAC ACL on every HEAD but serves none, so the context's
+      // owner-only protection cannot be proven and no text is returned.
       expect(JSON.parse(text(context))).toEqual({
-        status: "ok",
+        status: "untrusted",
         url: `${POD}agent/context/shared-context.md`,
-        contentType: "text/plain",
-        text: "hello fixture",
-        redactedCardNumbers: 0,
+        reason: "acl_unverifiable",
       });
       // The CLI has no trusted MCP client identity, so personal tools must refuse access.
       for (const request of [

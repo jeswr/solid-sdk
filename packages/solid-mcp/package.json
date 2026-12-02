@@ -65,12 +65,14 @@
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/mcp-oauth": "workspace:*",
     "@jeswr/pkg-memory": "workspace:*",
+    "@jeswr/pod-type-index": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/solid-chat-interop": "workspace:*",
     "@jeswr/solid-dpop": "workspace:*",
     "@jeswr/solid-memory": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@rdfjs/types": "^2.0.1",
     "@rdfjs/wrapper": "^0.34.0",
@@ -106,8 +108,10 @@
     "inlined": [
       "@jeswr/mcp-oauth",
       "@jeswr/pkg-memory",
+      "@jeswr/pod-type-index",
       "@jeswr/storage-client",
-      "@jeswr/storage-capabilities"
+      "@jeswr/storage-capabilities",
+      "@jeswr/suite-vocab"
     ]
   },
   "securityCritical": true,

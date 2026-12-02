@@ -16,6 +16,7 @@ import { podScopedUrlOrUndefined, requirePodScopedUrl, requirePodScopedWriteUrl 
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
+import { contextTypeIndex, SHARED_CONTEXT_PATH } from "./context-discovery.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -29,6 +30,7 @@ import {
   governingAuxiliaries,
   PERSONAL_DATA_DENIED,
   requireAuxiliaryMutationAccess,
+  requireContextMutationAccess,
   requireGenericPodAccess,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
@@ -93,6 +95,8 @@ export class PodOutput {
   constructor(
     private readonly pod: PodPort,
     private readonly personal = false,
+    // Structured writers own their target layout; generic model mutations must discover context.
+    private readonly contextGuard = true,
   ) {}
 
   private target(url: string, mutation = false): string {
@@ -243,6 +247,33 @@ export class PodOutput {
     return children;
   }
 
+  private async contextMutation(url: string): Promise<void> {
+    if (this.personal || !this.contextGuard || !this.pod.webId) return;
+    try {
+      await withPodReadLimits(async () => {
+        const index = contextTypeIndex(this.pod);
+        const context =
+          (await index.discover()) ?? new URL(SHARED_CONTEXT_PATH, this.pod.root).href;
+        const protectedUrls = [...index.protectedUrls(), context];
+        for (const target of [...protectedUrls]) {
+          const metadata = await this.pod.head?.(target);
+          if (metadata?.aclError) throw new Error(PERSONAL_DATA_DENIED);
+          // Protect every governing association (WAC ACL, ACP ACRs, describedby, linkset).
+          const auxiliaries = metadata?.auxiliaryResources ?? [
+            ...(metadata?.acl ? [metadata.acl] : []),
+            ...(metadata?.acr ?? []),
+            ...(metadata?.describedby ?? []),
+          ];
+          for (const auxiliary of auxiliaries)
+            protectedUrls.push(requirePodScopedUrl({ podRoot: this.pod.root }, auxiliary));
+        }
+        requireContextMutationAccess(this.pod, url, protectedUrls);
+      });
+    } catch {
+      throw new Error(PERSONAL_DATA_DENIED);
+    }
+  }
+
   async write(url: string, body: Uint8Array, contentType: string, cond: PodConditions) {
     return this.mutate(url, async (target) => {
       if (!this.personal) {
@@ -266,6 +297,8 @@ export class PodOutput {
   private async mutate<T>(url: string, operation: (target: string) => Promise<T>): Promise<T> {
     const target = this.target(url, true);
     if (this.personal) return this.operation(() => operation(target));
+    // Generic mutations must not touch the discovered shared context or its ACL.
+    await this.contextMutation(target);
     let auxiliaries: ReadonlySet<string>;
     try {
       // Discovery inspects protected metadata internally, without disclosing its contents.
