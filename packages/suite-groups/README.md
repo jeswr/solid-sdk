@@ -94,7 +94,9 @@ refused, and nothing it holds is trusted until the owner decides.
   readers' own parsers but trusted for nothing else and with no side effects. A document that
   can't be read or parsed is `unreadable`; `inherits` says whether it inherits the folder's ACL.
   `keepable` is true only when the folder is not `planted` (below) and every document is
-  previewed, readable and inherits. `verifyFolder(folder, "keep")` re-checks that the folder is
+  previewed, readable and inherits. `verifyFolder(folder, "keep", documents)` takes the
+  `documents` the owner was shown and keeps nothing (`UNVERIFIED_CHANGED`) unless the folder's
+  documents are still exactly that list, at most `PREVIEW_LIMIT`. It re-checks that the folder is
   safe and not `planted` (`SECURING_INTERRUPTED`) and that every document inherits its ACL (one
   with its own ACL is refused, never kept) and is readable (`UNVERIFIED_UNREADABLE`), then seals
   without deleting; `verifyFolder(folder, "discard")` deletes what the folder holds, then seals.

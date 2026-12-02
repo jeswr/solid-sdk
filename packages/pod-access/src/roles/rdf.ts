@@ -364,7 +364,8 @@ function wacPrincipal(agent: AgentRef): [string, string] {
 }
 /**
  * Split changed WAC principals from shared authorizations; preserve all other targets/defaults.
- * A rule left with no principal or no target is erased rather than kept as inert residue.
+ * A rule left with no principal or no target is erased rather than kept as inert residue: its
+ * whole subject when nothing references it, otherwise only its WAC statements.
  * With `members`, `memberModes` (default `modes`) is the principal's contents access: equal
  * modes share one rule, different modes get a resource-only and a default-only rule.
  */
@@ -391,7 +392,12 @@ export function replaceWac(
     }
     for (const scope of scopes) rule.values(ACL + scope).delete(resource);
     if (!targets.some((predicate) => rule.terms(predicate).size > 0)) {
-      // Remove the authorization while preserving unrelated statements on its subject.
+      // A subject nothing else references goes entirely; a referenced one keeps its unrelated
+      // statements so the referring statements are not left pointing at nothing.
+      if ((dataset as DatasetCore).match(null, null, auth as Term).size === 0) {
+        erase(auth as Term, dataset);
+        continue;
+      }
       rule.values(`${RDF}type`).delete(`${ACL}Authorization`);
       for (const name of ["agent", "agentGroup", "agentClass", "mode", "origin"])
         rule.terms(ACL + name).clear();
