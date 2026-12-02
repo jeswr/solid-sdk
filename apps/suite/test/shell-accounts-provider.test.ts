@@ -474,4 +474,69 @@ describe("several accounts from one backend (SH-03)", () => {
     expect(accounts.isSignedInAccount?.(three.id)).toBe(false);
     expect(accounts.status).toBe("expired");
   });
+
+  it("keeps a sign-in that completes after a switch made while its window was open", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne, two] }),
+    );
+    const m = multi([solidOne, two, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne, two]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    let finish: (account: SuiteAccount) => void = () => {};
+    m.signIn.mockImplementationOnce(
+      () =>
+        new Promise<SuiteAccount>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let added: Promise<SuiteAccount> | undefined;
+    await act(async () => {
+      added = accounts.add({ webId: three.webId });
+    });
+    // The person switches accounts while the provider's window is still open.
+    await act(() => accounts.switchTo(two.id));
+    expect(accounts.active?.id).toBe(two.id);
+    await act(async () => {
+      finish(three);
+      await expect(added).resolves.toBe(three);
+    });
+    // The backend committed the session; the shell records it instead of reporting a failure.
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id, two.id, three.id]);
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    expect(accounts.status).toBe("ready");
+    expect(m.solid.signOut).not.toHaveBeenCalled();
+  });
+
+  it("still discards a sign-in that completes after a sign-out", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne, two] }),
+    );
+    const m = multi([solidOne, two, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne, two]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    let finish: (account: SuiteAccount) => void = () => {};
+    m.signIn.mockImplementationOnce(
+      () =>
+        new Promise<SuiteAccount>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let added: Promise<SuiteAccount> | undefined;
+    await act(async () => {
+      added = accounts.add({ webId: three.webId });
+    });
+    await act(async () => {
+      await accounts.signOut(two.id);
+    });
+    await act(async () => {
+      finish(three);
+      await expect(added).rejects.toThrow("The account changed while signing in");
+    });
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id]);
+  });
 });

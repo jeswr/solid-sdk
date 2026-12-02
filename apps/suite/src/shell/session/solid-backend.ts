@@ -128,6 +128,16 @@ function requestUrl(input: RequestInfo | URL): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
 
+/** A URL's origin, or nothing for an unparseable or opaque one. */
+function originOf(url: string): string | undefined {
+  try {
+    const { origin } = new URL(url);
+    return origin === "null" ? undefined : origin;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether a URL resolves inside a storage root (same origin, path under the root). */
 function inStorage(url: string, storageUrl: string): boolean {
   try {
@@ -160,11 +170,16 @@ export class SolidBackend implements SessionBackend {
   readonly #live = new Map<string, LiveAccount>();
   /** Advances on each sign-out or expiry of a WebID, fencing work that started before it. */
   readonly #epochs = new Map<string, number>();
+  /** The grant each WebID's last ended session here held; it is never revived in this tab. */
+  readonly #ended = new Map<string, string | undefined>();
   #manager: AccountManager | undefined;
   #restoring: Promise<SuiteAccount[]> | undefined;
   #legacyPurge: Promise<void> | undefined;
   #attempt: AbortController | undefined;
-  #authorizing = false;
+  /** The sign-in attempt that is authorizing now; only it may open the sign-in window. */
+  #authorizing: AbortController | undefined;
+  /** The attempt that already received the sign-in window: each attempt gets it once. */
+  #windowFor: AbortController | undefined;
   #popup: SolidLoginPopup | undefined;
   #nativeDriver: PodAuthOptions["ui"]["getCode"] | undefined;
   #redirectUri = "";
@@ -209,13 +224,21 @@ export class SolidBackend implements SessionBackend {
         },
         // Every core shares this UI. Requests are non-interactive, so only the one explicit
         // sign-in attempt (one popup at a time) can reach it; restore and anything else fail.
-        getCode: async (url, signal) => {
+        // The window belongs to the attempt that opened it and serves it once: a second code
+        // flow during the same attempt (another account's core) is refused, and the window
+        // closes with the attempt.
+        getCode: async (url, requestSignal) => {
+          const owner = this.#authorizing;
           if (
-            !this.#authorizing ||
+            !owner ||
+            owner.signal.aborted ||
+            this.#windowFor === owner ||
             (!this.#native && !this.#popup) ||
             url.searchParams.get("prompt")?.split(/\s+/u).includes("none")
           )
             throw new SignInError("cancelled");
+          this.#windowFor = owner;
+          const signal = AbortSignal.any([requestSignal, owner.signal]);
           if (this.#native) {
             if (!this.#nativeDriver) {
               const plugin = await (this.#options.loadAuthSessionPlugin ?? loadAuthSessionPlugin)();
@@ -223,7 +246,7 @@ export class SolidBackend implements SessionBackend {
                 { plugin, redirectUri: this.#redirectUri, returns: "callback" },
               );
             }
-            if (signal.aborted || !this.#authorizing) throw new SignInError("cancelled");
+            if (signal.aborted || this.#authorizing !== owner) throw new SignInError("cancelled");
             return this.#nativeDriver(url, signal);
           }
           if (!this.#popup) throw new SignInError("cancelled");
@@ -331,6 +354,8 @@ export class SolidBackend implements SessionBackend {
   #drop(webId: string): void {
     this.#epochs.set(webId, this.#epoch(webId) + 1);
     const id = accountId(webId);
+    const live = this.#live.get(id);
+    if (live) this.#ended.set(webId, live.identity.grantId);
     if (!this.#live.delete(id)) return;
     for (const listener of [...this.#listeners]) {
       try {
@@ -397,6 +422,46 @@ export class SolidBackend implements SessionBackend {
     if (this.#epoch(webId) !== epoch || !this.#holds(identity)) throw new SignInError("cancelled");
     this.#live.set(account.id, { account, identity: { ...identity, webId } });
     return account;
+  }
+
+  /**
+   * The account for a WebID that is not live here but whose session pod-auth holds or can still
+   * restore without UI, or nothing. Start-up restore runs once per page, so this retries it for
+   * the one account being signed in before any authorization window opens.
+   */
+  async #revive(webId: string, signal: AbortSignal): Promise<SuiteAccount | undefined> {
+    const manager = this.#accounts();
+    const epoch = this.#epoch(webId);
+    // A grant whose session ended here (its storage refused it, say) needs a new sign-in.
+    const find = (identities: readonly Identity[]) =>
+      identities.find(
+        (identity) =>
+          identity.webId === webId &&
+          this.#holds(identity) &&
+          !(this.#ended.has(webId) && this.#ended.get(webId) === identity.grantId),
+      );
+    let identity = find(manager.accounts());
+    if (!identity) {
+      let stop = () => {};
+      const aborted = new Promise<never>((_resolve, reject) => {
+        stop = () => reject(new SignInError("cancelled"));
+        signal.addEventListener("abort", stop, { once: true });
+      });
+      try {
+        identity = find(await Promise.race([manager.restoreAll(), aborted]));
+      } catch (error) {
+        if (error instanceof SignInError) throw error;
+        return undefined;
+      } finally {
+        signal.removeEventListener("abort", stop);
+      }
+    }
+    if (!identity || signal.aborted) return undefined;
+    try {
+      return await this.#accept(identity, epoch);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Every remembered account whose session pod-auth can still renew, without any UI. */
@@ -494,8 +559,12 @@ export class SolidBackend implements SessionBackend {
         // Switching to an account whose session is still valid needs no authorization.
         const live = this.#live.get(accountId(target.webId));
         if (live && this.#holds(live.identity)) return live.account;
+        // A remembered session that did not restore at start-up (offline, say) may still renew.
+        const revived = await this.#revive(target.webId, attempt.signal);
+        if (revived) return revived;
+        attempt.signal.throwIfAborted();
       }
-      this.#authorizing = true;
+      this.#authorizing = attempt;
       const identity = await manager.add(
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
         { signal: attempt.signal },
@@ -503,7 +572,7 @@ export class SolidBackend implements SessionBackend {
       // Once pod-auth has committed the grant, cancellation belongs to the completed attempt.
       // Display metadata is best effort and cannot abandon an already committed session.
       options.signal?.removeEventListener("abort", onAbort);
-      this.#authorizing = false;
+      this.#authorizing = undefined;
       return await this.#accept(identity, this.#epoch(identity.webId ?? ""));
     } catch (error) {
       throw signInFailure(error);
@@ -512,7 +581,7 @@ export class SolidBackend implements SessionBackend {
       this.#popup?.close();
       this.#popup = undefined;
       this.#attempt = undefined;
-      this.#authorizing = false;
+      this.#authorizing = undefined;
     }
   }
 
@@ -566,16 +635,24 @@ export class SolidBackend implements SessionBackend {
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch {
     // Bind to the grant live now: a later sign-in of the same account gets a new handle.
     const live = this.#live.get(account.id);
-    // Snapshot the build-selected origins; callers cannot mutate a handle's grants later.
-    const origins = options?.extraResourceOrigins && [...options.extraResourceOrigins];
+    // Snapshot the build-selected origins; callers cannot mutate a handle's grants later. An
+    // empty list grants nothing extra, so it takes the plain non-interactive path.
+    const origins = options?.extraResourceOrigins?.length
+      ? [...options.extraResourceOrigins]
+      : undefined;
+    const extra = new Set(origins?.map(originOf).filter((origin) => origin !== undefined));
     let scoped: typeof fetch | undefined;
     return async (input, init) => {
       if (!this.#check(account, live) || !this.#manager) throw signInAgain();
       const { webId, issuer } = live.identity;
       let transport: typeof fetch;
       try {
-        // Both name the account: neither follows the manager's active account.
-        if (!origins) transport = this.#manager.fetchFor(webId, { interactive: false });
+        // Both name the account: neither follows the manager's active account. Only a request
+        // to one of the extra origins uses the scoped fetch: pod-auth's scoped fetch sends every
+        // other URL through the account's interactive fetch, and requests never start sign-in.
+        const target = originOf(requestUrl(input));
+        if (!origins || target === undefined || !extra.has(target))
+          transport = this.#manager.fetchFor(webId, { interactive: false });
         else {
           scoped ??= this.#manager
             .authFor(webId)
