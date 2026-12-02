@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 # @jeswr/suite-templates
 
 Reusable templates for Docs, Sheets, Notes and Tasks. Built-ins are neutral Markdown,
@@ -31,9 +32,26 @@ error code is kept (`store.registration` is `pending`, `registered`, `unavailabl
 Access is still verified before any content write, and registration only ever targets the
 private index. A Solid WebID outside the storage cannot use this pod's Type Index (the SDK
 throws a `scope` error at construction); the store then opens with registration
-`unavailable`. Caveat: on a Solid server that drops the creation type link, a collection
-whose registration failed (or never existed) is not rediscovered by a later session, so
-registration should be retried until it succeeds.
+`unavailable`.
+Index lookup failures fall into three groups. `not-found`, `scope` and `unsupported` mean there
+is no index entry: the collection is located by convention, created if needed, and registered.
+Network, timeout, 5xx, 401, rate-limit and unknown errors are transient: they propagate, and
+nothing is created or registered. `forbidden`, `invalid-response` and `not-rdf` are a degraded
+lookup, which may have missed an existing registration (the lookup reads the public index too,
+and fails as a whole). The store then still uses or creates the conventional collection so work
+can be saved, but registers nothing, so no second collection is indexed from an incomplete view.
+On the first save it sets `registration` to `{ state: "failed", reason: <lookup code> }` and
+calls `onRegistrationError(reason)` once, because anything saved in that session is in an
+unregistered folder. `retryRegistration()` registers only after a clean lookup that is empty
+or already lists this collection. If the lookup still fails it reports that code. If it lists
+only another collection it reports `registered-elsewhere` and registers nothing: this store
+keeps using the folder it located for the rest of the session, a later session opens the
+registered collection, and templates saved in the conventional folder stay there until moved.
+On Solid, which drops the creation type link, a collection whose registration failed or was
+skipped is found again by a later session only at the conventional `<storage>/templates/`
+path: that folder is adopted untyped once verified owner-only, and registered then. A
+collection the server created under another name is not rediscovered without its
+registration, so registration should be retried until it succeeds.
 `ensurePrivateAccess(url, { created })` must establish or verify owner-only access before
 any content write; `created` is true only for a collection this store just created, which
 alone may be provisioned. The suite uses pod-access's `ensurePrivateContainerAccess`, which

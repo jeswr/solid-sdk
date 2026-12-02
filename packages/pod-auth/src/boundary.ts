@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Claude Sonnet 5.5
 import {
   type ChallengeBinding,
   CredentialBoundary,
@@ -16,6 +16,7 @@ import {
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store } from "n3";
 import { type ResourceGrant, ResourceGrantError } from "./grants.js";
+import { injectedFetchFailure } from "./injected-fetch.js";
 import { isLoopback, sameServer, secureUrl, storageEndpointPaths } from "./options.js";
 import type { PodAuthOptions, StorageDiscovery } from "./types.js";
 
@@ -59,43 +60,8 @@ function ancestorContainers(document: URL): string[] {
   }
 }
 
-/**
- * Why a storage description gave no roots: `transient` (5xx, 429, an abort or timeout rejection,
- * or a URL that is not secure or carries credentials: nothing was fetched) or `invalid`.
- */
+/** Why a storage description gave no roots: `transient` (network, 5xx, 429) or anything else. */
 type DescriptionFailure = "transient" | "invalid";
-
-/**
- * A probe whose host fetch rejected: the probed URL without its fragment (which is never sent),
- * that URL's origin, and the host's own thrown value, untouched.
- */
-interface Rejection {
-  rejected: true;
-  url: string;
-  origin: string;
-  cause: unknown;
-}
-
-/**
- * The rejection a thrown value represents, or undefined when it is not one: the caller aborted,
- * or the platform reports an abort or timeout (`AbortError`, `TimeoutError`), which stay transient.
- * Any other rejection (a `TypeError`, a host-policy refusal, a string, `undefined`) is a rejection;
- * the platform cannot tell a refused origin from an unreachable one, so the app decides. Total:
- * a hostile thrown value (a throwing `name` getter, a revoked Proxy) is a rejection too.
- */
-function rejectionOf(target: URL, cause: unknown, signal: AbortSignal): Rejection | undefined {
-  if (signal.aborted) return undefined;
-  let name: unknown;
-  try {
-    name = (cause as { name?: unknown } | null | undefined)?.name;
-  } catch {
-    name = undefined;
-  }
-  if (name === "AbortError" || name === "TimeoutError") return undefined;
-  const url = new URL(target);
-  url.hash = "";
-  return { rejected: true, url: url.href, origin: url.origin, cause };
-}
 
 /** A status that says nothing about the resource and may succeed later. */
 const transientStatus = (status: number) => status >= 500 || status === 429;
@@ -105,28 +71,26 @@ async function readStorageDescription(
   storage: string,
   http: Pick<HttpOptions, "fetch">,
   options: { allowInsecureLoopback?: boolean; signal: AbortSignal },
-): Promise<string[] | DescriptionFailure | Rejection> {
+): Promise<string[] | DescriptionFailure> {
   let response: Response;
-  let url: URL;
   try {
-    url = secureUrl(storage, options.allowInsecureLoopback === true, "storage description");
-  } catch {
-    return "transient";
-  }
-  try {
+    const url = secureUrl(storage, options.allowInsecureLoopback === true, "storage description");
     response = await http.fetch!(url, {
       headers: { accept: "application/lws+cid, text/turtle;q=0.9" },
       credentials: "omit",
       redirect: "error",
       signal: options.signal,
     });
-  } catch (cause) {
-    // A rejected host fetch (which also covers a redirect refused by `redirect: "error"`) is
-    // reported with the host's own value; an abort or timeout stays transient.
-    return rejectionOf(url, cause, options.signal) ?? "transient";
+    if (transientStatus(response.status)) return "transient";
+    if (!response.ok || !describes(response, url.href)) return "invalid";
+  } catch (error) {
+    // A refusal by the host's transport is a typed failure, not "no roots": the caller must not
+    // treat the WebID as learned. The supplied transport buffers the body before returning, so
+    // the parse below can never observe a refusal.
+    if (injectedFetchFailure(error) !== undefined) throw error;
+    // Network failures (and redirects refused by `redirect: "error"`) may succeed later.
+    return "transient";
   }
-  if (transientStatus(response.status)) return "transient";
-  if (!response.ok || !describes(response, url.href)) return "invalid";
   try {
     if (
       response.headers.get("content-type")?.includes("json") ||
@@ -164,7 +128,33 @@ export async function storageDescriptionRoots(
   options: { allowInsecureLoopback?: boolean; signal: AbortSignal },
 ): Promise<string[]> {
   const roots = await readStorageDescription(storage, http, options);
-  return Array.isArray(roots) ? roots : [];
+  return typeof roots === "string" ? [] : roots;
+}
+
+/**
+ * The engine's head() reports every failure as undefined. This wraps a transport so a host refusal
+ * seen during such a probe can be rethrown afterwards instead of being read as "no answer".
+ */
+function refusalProbe(http: HttpOptions) {
+  let refusal: unknown;
+  const probe: HttpOptions = {
+    ...http,
+    fetch: async (input, init) => {
+      try {
+        return await http.fetch!(input, init);
+      } catch (error) {
+        refusal ??= injectedFetchFailure(error);
+        throw error;
+      }
+    },
+  };
+  return {
+    http: probe,
+    /** Throws the first refusal the probe saw, if any. */
+    rethrow: () => {
+      if (refusal !== undefined) throw refusal;
+    },
+  };
 }
 
 /** Identity assertions authorize roots. Resource responses can only narrow that authority. */
@@ -296,38 +286,9 @@ export function createBoundary(
   const descriptionRoots = (storage: string, signal: AbortSignal) =>
     storageDescriptionRoots(storage, http, { allowInsecureLoopback: insecure, signal });
   type ServerDeclared = Exclude<StorageDiscovery, { source: "profile" }>;
-  type PlainReason = Exclude<
-    Extract<StorageDiscovery, { source: "none" }>["reason"],
-    "storage-ineligible" | "fetch-rejected"
-  >;
-  const none = (reason: PlainReason): ServerDeclared => ({ source: "none", reason });
-  const rejected = ({ url, origin, cause }: Rejection): ServerDeclared => ({
-    source: "none",
-    reason: "fetch-rejected",
-    url,
-    origin,
-    cause,
-  });
-  /** `head`, additionally reporting a rejection of the host fetch (which `head` swallows). */
-  const probe = async (root: string, signal: AbortSignal) => {
-    const target = new URL(root);
-    let rejection: Rejection | undefined;
-    const response = await head(root, {
-      signal,
-      http: {
-        ...http,
-        fetch: async (input, init) => {
-          try {
-            return await http.fetch!(input, init);
-          } catch (cause) {
-            rejection ??= rejectionOf(target, cause, signal);
-            throw cause;
-          }
-        },
-      },
-    });
-    return { response, rejection };
-  };
+  const none = (
+    reason: Exclude<Extract<StorageDiscovery, { source: "none" }>["reason"], "storage-ineligible">,
+  ): ServerDeclared => ({ source: "none", reason });
   /**
    * The storage the server that served the WebID document declares for it, for profiles without
    * `pim:storage`. Every request is credential-free and unredirected, and learning nothing is
@@ -391,7 +352,6 @@ export function createBoundary(
         signal,
       });
       signal.throwIfAborted();
-      if (typeof roots === "object" && !Array.isArray(roots)) return rejected(roots);
       if (roots === "transient") return none("discovery-failed");
       if (roots === "invalid") return none("storage-unconfirmed");
       claimed = new Set(roots.map(containerOf).filter((root) => root !== undefined));
@@ -401,9 +361,11 @@ export function createBoundary(
     const origin = `${document.origin}/`;
     let passed = false;
     for (const [index, root] of ancestors.entries()) {
-      const { response: confirmation, rejection } = await probe(root, signal);
+      const probe = refusalProbe(http);
+      const confirmation = await head(root, { http: probe.http, signal });
+      // A refused ancestor HEAD fails discovery typed; it is never "discovery-failed".
+      probe.rethrow();
       signal.throwIfAborted();
-      if (rejection !== undefined) return rejected(rejection);
       if (confirmation === undefined || transientStatus(confirmation.status))
         return none("discovery-failed");
       const unreadable = confirmation.status === 401 || confirmation.status === 403;
@@ -503,13 +465,7 @@ export function createBoundary(
         clear();
         return;
       }
-      // A discovery that learned nothing for a retryable reason (the host fetch rejected a probe,
-      // or a transient failure) is re-run by the next login for the same WebID. That is exactly a
-      // fresh discovery, so it cannot widen anything; a learned root or any other `none` stays.
-      const retryable =
-        learned?.source === "none" &&
-        (learned.reason === "fetch-rejected" || learned.reason === "discovery-failed");
-      if (learnedWebId === webId && !retryable) return;
+      if (learnedWebId === webId) return;
       const started = epoch;
       let hops = 0;
       // secureDocumentFetch follows redirects itself; count every hop it requests.
@@ -564,7 +520,9 @@ export function createBoundary(
             // A description cannot grant an ancestor or sibling by itself. The same-origin
             // container must bind back to this LWS identifier, or identify itself as Solid
             // storage and either contain the identifier or name it as its storage description.
-            const confirmation = await head(root, { http, signal });
+            const probe = refusalProbe(http);
+            const confirmation = await head(root, { http: probe.http, signal });
+            probe.rethrow();
             if (confirmation === undefined || !describes(confirmation, root)) continue;
             const links = parseLinks(confirmation.headers.get("link"), root);
             const only = (rel: string) => {

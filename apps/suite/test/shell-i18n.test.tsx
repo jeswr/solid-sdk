@@ -1,12 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // @vitest-environment jsdom
 import { DEVICE_LOCALE_KEY } from "@jeswr/suite-i18n";
 import { useLocale, useT } from "@jeswr/suite-i18n/react";
 import { useDirection } from "@jeswr/suite-ui";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LanguagePicker, SuiteI18nProvider, useLanguageChoice } from "../src/shell/i18n";
+import {
+  LanguagePicker,
+  SIGNED_OUT_LOCALE_KEY,
+  SuiteI18nProvider,
+  useLanguageChoice,
+} from "../src/shell/i18n";
+import { ACCOUNTS_KEY } from "../src/shell/lib/accounts-store";
 import { parsePreferences, preferencesKey } from "../src/shell/lib/settings-preferences";
 import { AppearanceSettings } from "../src/shell/settings/appearance";
 import { AutosaveStatus, PreferencesProvider } from "../src/shell/settings/preferences";
@@ -37,6 +44,7 @@ function Harness() {
 }
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   account.id = "first";
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
 });
@@ -277,4 +285,113 @@ it("gives the language help text a per-instance id", () => {
     expect(document.getElementById(id as string)?.textContent).toBe(
       "Choose the language used across Solid Suite.",
     );
+});
+
+const stored = (id: string) => ({
+  id,
+  webId: `https://${id}.example/profile#me`,
+  name: id,
+  storageUrl: `https://${id}.example/`,
+  kind: "solid",
+});
+it("does not mirror a tab's in-memory account over the persisted active account's language", () => {
+  // Another tab switched the device to "second"; this tab still holds "first" in memory.
+  localStorage.setItem(
+    ACCOUNTS_KEY,
+    JSON.stringify({ accounts: [stored("first"), stored("second")], activeId: "second" }),
+  );
+  localStorage.setItem(DEVICE_LOCALE_KEY, "fr");
+  localStorage.setItem(preferencesKey("first"), JSON.stringify({ locale: "de" }));
+  render(<Harness />);
+  expect(document.documentElement.lang).toBe("de");
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("fr");
+  fireEvent.change(screen.getByRole("combobox", { name: "Sprache" }), { target: { value: "ar" } });
+  // This tab changes language at once, and saves it for its own account only.
+  expect(document.documentElement.lang).toBe("ar");
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("ar");
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("fr");
+  cleanup();
+  // The persisted active account itself still mirrors.
+  account.id = "second";
+  localStorage.setItem(preferencesKey("second"), JSON.stringify({ locale: "es" }));
+  render(<Harness />);
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("es");
+  fireEvent.change(screen.getByRole("combobox", { name: "Idioma" }), { target: { value: "pt" } });
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("pt");
+});
+it("mirrors when the accounts pointer cannot be read", () => {
+  localStorage.setItem(preferencesKey("first"), JSON.stringify({ locale: "de" }));
+  const read = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+    if (key === ACCOUNTS_KEY) throw new Error("denied");
+    return read.call(this, key);
+  });
+  render(<Harness />);
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("de");
+});
+it("adopts a language picked on the sign-in page into an account that never chose", () => {
+  account.id = null;
+  const view = render(<SignedOut />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
+  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBe("fr");
+  account.id = "first";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("fr");
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("fr");
+  expect(localStorage.getItem(DEVICE_LOCALE_KEY)).toBe("fr");
+  // Used once: it does not follow the tab to the next account.
+  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  account.id = "second";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("en");
+  expect(localStorage.getItem(preferencesKey("second"))).toBeNull();
+});
+it("drops a signed-out pick for an account with its own choice, and when Automatic is picked", () => {
+  localStorage.setItem(preferencesKey("first"), JSON.stringify({ locale: "de" }));
+  localStorage.setItem(preferencesKey("second"), JSON.stringify({ locale: "auto" }));
+  account.id = null;
+  const view = render(<SignedOut />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Langue" }), { target: { value: "" } });
+  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
+  account.id = "first";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("de");
+  expect(parsePreferences(localStorage.getItem(preferencesKey("first"))).locale).toBe("de");
+  expect(sessionStorage.getItem(SIGNED_OUT_LOCALE_KEY)).toBeNull();
+  // An explicit Automatic is a choice too.
+  account.id = null;
+  view.rerender(<SignedOut />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "es" } });
+  account.id = "second";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("en");
+  expect(parsePreferences(localStorage.getItem(preferencesKey("second"))).locale).toBe("auto");
+});
+it("ignores an invalid stored pick and blocked session storage", () => {
+  sessionStorage.setItem(SIGNED_OUT_LOCALE_KEY, "xx");
+  render(<Harness />);
+  expect(document.documentElement.lang).toBe("en");
+  expect(localStorage.getItem(preferencesKey("first"))).toBeNull();
+  cleanup();
+  account.id = null;
+  const blocked = (key: string) => key === SIGNED_OUT_LOCALE_KEY;
+  const { getItem, setItem, removeItem } = Storage.prototype;
+  for (const [name, original] of [
+    ["getItem", getItem],
+    ["setItem", setItem],
+    ["removeItem", removeItem],
+  ] as const)
+    vi.spyOn(Storage.prototype, name).mockImplementation(function (this: Storage, key: string) {
+      if (blocked(key)) throw new Error("denied");
+      // biome-ignore lint/complexity/noArguments: forwards every storage argument unchanged
+      return Reflect.apply(original, this, arguments);
+    } as never);
+  const view = render(<SignedOut />);
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), { target: { value: "fr" } });
+  expect(document.documentElement.lang).toBe("fr");
+  account.id = "first";
+  view.rerender(<SignedOut />);
+  expect(document.documentElement.lang).toBe("en");
 });

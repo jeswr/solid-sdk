@@ -282,17 +282,21 @@ it.each([
       expect(person.lines).toHaveLength(2);
       expect(person.lines.map((line) => line.modes)).toEqual([["read"], ["read"]]);
     }
-    expect(lines?.textContent?.includes("This folder")).toBe(shape === "split");
-    expect(lines?.textContent?.includes("Everything in it")).toBe(
+    // Each scope names its folder (#521 F1), and an unmerged folder-only line is labelled (F2).
+    expect(lines?.textContent?.includes("The Work folder itself")).toBe(
       shape === "split" || separateMetadata,
     );
+    expect(lines?.textContent?.includes("Everything in Work")).toBe(
+      shape === "split" || separateMetadata,
+    );
+    expect(lines?.textContent).not.toContain("Everything in it");
     expect(lines?.textContent?.includes("Inherited from")).toBe(shape === "ancestor");
     if (shape === "split") {
       expect(
         [...lines.querySelectorAll("[role=switch]")].map((toggle) =>
           toggle.getAttribute("aria-label"),
         ),
-      ).toEqual(["Files · This folder for Bob", "Files · Everything in it for Bob"]);
+      ).toEqual(["Files · The Work folder itself for Bob", "Files · Everything in Work for Bob"]);
       const toggles = [...lines.querySelectorAll<HTMLButtonElement>("[role=switch]")];
       const folderToggle = toggles[0];
       const membersToggle = toggles[1];
@@ -606,6 +610,12 @@ it("shows Client ID Document links safely and loads a remote logo only after con
   expect(logo?.getAttribute("src")).toBe("https://images.example/mara.svg");
   expect(logo?.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(logo?.getAttribute("alt")).toBe("MaraCoach logo");
+  // A document that now names another logo doesn't keep showing the old one (#521 F5).
+  await view.render(
+    h(ClientCard, { metadata: { name: "MaraCoach", logoUri: "https://images.example/new.svg" } }),
+  );
+  expect(view.host.querySelector("img")).toBeNull();
+  expect(view.host.textContent).toContain("Show logo");
   const empty = await mount(h(ClientCard, { metadata: {} }));
   expect(empty.host.textContent).toContain("This app hasn't provided any details.");
 });
@@ -617,7 +627,9 @@ it("reports a failed logo load inline and clears the message after a successful 
   const getPod = vi.spyOn(browser, "getDemoPod").mockResolvedValue(pod);
   try {
     const view = await mount(h(ClientCard, { metadata: { logoUri: DEMO_APP_LOGO } }));
-    expect(view.host.querySelector('[role="status"]')).toBeNull();
+    // The live region is there, empty, before any failure, so filling it is announced (#521 F4).
+    const status = view.host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("");
     const show = [...view.host.querySelectorAll("button")].find(
       (button) => button.textContent === "Show logo",
     );
@@ -632,8 +644,10 @@ it("reports a failed logo load inline and clears the message after a successful 
       headers: { "content-type": "image/svg+xml; charset=utf-8" },
       body: logoFile.body,
     });
+    expect(view.host.querySelector('[role="status"]')).toBe(status);
     await click(show);
-    expect(view.host.querySelector('[role="status"]')).toBeNull();
+    expect(view.host.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe("");
     expect(view.host.querySelector("img")?.getAttribute("alt")).toBe("App logo");
   } finally {
     getPod.mockRestore();

@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
 
 # @jeswr/pod-auth
 
@@ -119,7 +120,9 @@ gallery thumbnail loader or a prefetch. It never opens `ui.getWebId`, `ui.choose
 `ui.getCode` (not even a `prompt=none` request): where `auth.fetch` would start a sign-in, it
 resolves with the server's 401 response instead, the same answer an unauthenticated read gets.
 Cached access tokens, refresh grants and UMA/LWS exchanges from the existing session still run. A
-transient refresh failure rejects as it does for `auth.fetch`. It needs an account selected by
+transient refresh failure rejects as it does for `auth.fetch`. A host `fetch` refusal of
+its UMA/LWS discovery rejects with `InjectedFetchError`, as for `auth.fetch`; it does not resolve with a
+401. It needs an account selected by
 `login()` or `restore()`; before that, every challenged read is a 401. A storage the account has not
 authorized yet (a new credential context) also answers 401, where `auth.fetch` would authorize it.
 The `challenge` event still fires. A concurrent `login()` does not change the account a running
@@ -174,7 +177,9 @@ response carries exactly one same-origin
 first. Its `pim:Storage` subjects that hold the document are the server's claims. A description that
 cannot be read (network error, 5xx or 429: reason `discovery-failed`; 404, redirect or unparseable:
 `storage-unconfirmed`) or that claims no container holding the document learns nothing; discovery
-never falls back from a failed description to the walk below.
+never falls back from a failed description to the walk below. A description `GET` or ancestor `HEAD`
+refused by a host-supplied `fetch` is neither: it fails discovery with `InjectedFetchError` and the WebID
+is not marked learned (see "Gating pod-auth's own requests" below).
 
 Then the document's ancestor containers (at most ten) are probed by HEAD, nearest first, and the
 first decisive answer ends the walk. While no container has been passed:
@@ -218,36 +223,12 @@ configuration, which can nest storages (CSS `default.json` does): hence the near
 stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
 `{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
 `{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
-`"storage-unconfirmed"`, `"discovery-failed"` (a 5xx or 429, or a rejection named `AbortError` or
-`TimeoutError`; a `logout()` then `login()` re-runs discovery), `"fetch-rejected"` (the host `fetch` itself
-rejected a probe, see below; a `logout()` then `login()` re-runs discovery) or `"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
+`"storage-unconfirmed"`, `"discovery-failed"` (transient; the next login or restore tries again) or
+`"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
 value also has `declaredBy: "profile" | "server"`). It is absent without a WebID or with
 `automatic: false`. `source: "none"` means no automatic root: requests outside configured
 `boundary.roots` go out anonymous, so a private pod looks unreadable. Tell the user to add
 `pim:storage` to their profile, or configure `boundary.roots`.
-
-**Host fetch rejections.** When the storage description GET or an ancestor container HEAD is
-rejected by the host `fetch` itself (instead of answering with a status), discovery learns nothing
-and reports `{ source: "none", reason: "fetch-rejected", url, origin, cause }`. `origin` is the
-WebID's own origin and the unit to present as a trust decision; `url` is the probed URL without its
-fragment and is diagnostic only (its path and query can be chosen by the WebID's server); `cause` is
-the host's own thrown value, by identity (any type, even `undefined`), shared by reference with every
-holder of the Identity and possibly not structured-cloneable or JSON-serialisable (drop it before
-posting an Identity across a messaging boundary). Sign-in still resolves, no root is learned and pod
-requests go out anonymous. The platform cannot tell a host-policy refusal (a Tauri app or extension
-that has not admitted the origin) from being offline, a DNS or TLS failure, a CORS failure, a
-connect or headers timeout (`TypeError: fetch failed`) or a redirect refused by `redirect: "error"`:
-all reject. So word it as "could not reach `origin`", inspect `cause` to recognise your own host's
-refusal before offering to admit the origin. After the person admits it, call `logout()` and then
-`login()` again: `login()` on a live session returns the existing identity without probing (and so does
-`restore()`), whereas `logout()` clears the learned discovery so the next login discovers afresh (a
-fresh discovery that replaces the stale one; it cannot widen anything beyond a first login). The
-same-WebID re-run inside `learn()` after `fetch-rejected` or `discovery-failed` only matters when an
-earlier login failed after discovery had published. Alternatively add `pim:storage` to the profile or configure
-`boundary.roots`. HTTP statuses are never rejections (5xx/429 are `discovery-failed`, 404
-`storage-unconfirmed`); neither are a caller abort (the login rejects as before) or a rejection named
-`AbortError`/`TimeoutError` (`discovery-failed`). The WebID document fetch is not part of this: its
-failure already rejects the login.
 
 Apart from that login-time WebID-document fallback, a target's `Link` headers, `pim:Storage` type,
 ancestor responses, storage description, or `WWW-Authenticate` challenge never adds a credential root. UMA authorization servers must be on the
@@ -282,6 +263,103 @@ policies still apply. The scheme URI is preserved in authorization and token req
 known storage roots uses an unfetched synthetic HTTPS URL on the client document's origin as its
 session context; neither that URL nor the callback grants resource access. `ui.getCode` still returns
 the complete callback URL with `code`, `state` and `iss` and honors cancellation.
+
+## Gating pod-auth's own requests (`fetch`) for desktop webviews
+
+A host that allow-lists origins (a Tauri/Electron webview with a strict Content-Security-Policy whose
+`connect-src` grows only through a native approval dialog) can pass `fetch`. Pod-auth then sends its own
+**unauthenticated reads** through it. Always call it with a single `Request`; `(request) => gate(request)`
+is the whole contract, and it MUST forward that request unchanged (method, `redirect`, `credentials`,
+`signal`). Pod-auth hands over `credentials: "omit"` itself, so no ambient cookies or HTTP auth are part of
+these reads.
+
+**Exactly which requests reach it.** Body-less `GET`/`HEAD` requests with no `Authorization`, `DPoP`,
+`Proxy-Authorization` or `Cookie` header (a `GET`/`HEAD` cannot carry a body, so classification never reads
+`Request.body`; anything that is not `GET`/`HEAD` takes the default transport, which is the safe direction):
+
+- issuer discovery: the WebID profile read to list `solid:oidcIssuer`, OIDC/OAuth authorization-server
+  metadata, and UMA/LWS/RFC 9728 metadata discovered from a challenge;
+- the Client Identifier Document;
+- the WebID profile read by the engine's `verifyWebId` issuer check, and by the credential boundary's storage
+  discovery (storage descriptions and their confirming `HEAD`s).
+
+No JWKS is read on this path. **It never receives** the code exchange (`POST`: authorization code, PKCE
+verifier, DPoP proof), refresh grants, dynamic registration or revocation (`POST`s), anything made through
+`auth.fetch` or `auth.fetchFor` (access tokens, DPoP proofs, 401 retries, resource reads), or the authorization request, which
+goes through `ui.getCode`. Those keep the global non-reactive transport as before, so a supplied fetch
+observes nothing it could not observe before. Without the option nothing changes. The option is rejected
+with a CID agent subject; Node agents (`forCid`, `forClientCredentials`) keep their own `fetch` policy.
+
+**The gate is not an enforcement point for everything pod-auth contacts.** Token, registration and
+revocation endpoints named by issuer metadata, pod origins used by `auth.fetch` or `auth.fetchFor` (a container storage is
+never offered to the gate), and the browser's own redirect hops are not routed through it. Under a strict
+CSP those fail with an untyped `TypeError` and the host is never asked. In a browser a manual redirect is
+re-issued by pod-auth with `redirect: "follow"` through the gate, which sees only the first URL.
+
+**What pod-auth still guards around the function.** The HTTPS/loopback check runs before the function is
+chosen and on every hop. Whatever the function returns must be a `Response`
+(`InvalidInjectedResponseError` otherwise), must not be the product of a redirect when the request did not
+ask to follow (`redirected: true`, or a `url` other than the request's, is rejected with
+`InvalidInjectedResponseError`), and is read under a 1 MiB cap (`MAX_SUPPLIED_BYTES`; larger documents are
+rejected the same way). For a request that did not ask to follow, the `Response` must carry its final `url`:
+an empty `url` is rejected as unverifiable, because nothing then rules out a redirect. Return the platform
+`fetch` `Response` (which sets `url`); a host that rebuilds the response from IPC or a native HTTP client
+(`new Response(body, init)`) must restore `url` and `redirected` itself, or every non-follow read fails.
+The cap counts body bytes actually read: a `HEAD`'s `Content-Length`, which describes the `GET`
+representation, is never held against it. The cap applies only on this path. The 256 KiB cap and 8 s deadline on the WebID
+profile read are the engine's own and apply to both transports; no other read has a deadline. The
+engine's 8 s deadline includes time spent inside your function, so refuse promptly and prompt the user out
+of band: a late approval is cut off by the engine's `TimeoutError`, and a late refusal is still reported as
+`InjectedFetchError` (only the attempt's own abort reason passes through unwrapped).
+
+**Errors.** When the function rejects, the call rejects with `InjectedFetchError`: a fixed, URL-free
+message whose `cause` is your function's own error, unchanged (`error.cause instanceof OriginNotApproved`).
+A refused storage description, confirming `HEAD` or server-declared discovery request (the profile's
+`solid:storageDescription` or an ancestor `HEAD`) during login fails the login the same way and the WebID
+is not marked learned, so the next `login()`/`restore()` on the same instance retries discovery. The typed
+refusal can surface from `login()`, `restore()` and `auth.fetch`/`auth.fetchFor`. A refused LWS/UMA/RFC 9728
+discovery during a challenge rejects the resource request with `InjectedFetchError` itself. A refresh whose
+response carries an ID token re-reads the WebID through the gate too; on that path, or anywhere else the
+engine may wrap the error, find the refusal in the cause chain with `injectedFetchFailure(error)`. `createAccountManager().restoreAll()`
+emits `on("refused", ({ webId, error }) => ...)` and leaves the account remembered; `PodAuthProvider`
+reports it through `usePodAuth().error` and stays unauthenticated.
+
+**`restore()`.** A refusal is never the reason a session is dropped: the call rejects, the pointer and
+refresh grant stay, and approving the origin then calling `restore()` again completes with no second trip to
+the identity provider. If the session is dropped for another reason (a dead grant, `invalid_grant`), that
+outcome is reported as before: `null`, even if a later step was also refused. A genuine verification failure
+(the profile was fetched and does not list the issuer) behaves exactly as without the option. The engine
+re-verifies the WebID on refresh only when the refresh response contains an ID token; otherwise the one
+WebID read on restore is the boundary's storage discovery (none with `boundary.automatic: false`).
+
+```ts
+const auth = createPodAuth({
+  /* ... */
+  fetch: (request) => originGate.fetch(request as Request), // throws OriginNotApproved when unapproved
+});
+```
+
+**Desktop pattern.** A window rebuild after approving an origin loses in-memory state, so approve before the
+user authenticates when you can:
+
+- **WebID-hinted login.** `login({ webId })` reads the WebID profile before the authorization request, so a
+  refusal arrives before the user visits the identity provider. Approve the WebID origin, rebuild, and call
+  `login({ webId })` again: no authorization has been spent.
+- **Issuer-only login.** The WebID is known only from the ID token, and the engine verifies it before the
+  session is stored. A refusal there fails the login after the user authenticated, with nothing persisted;
+  approve the origin and retry, which costs a second trip to the identity provider. A refusal during storage
+  discovery comes after the engine stored the grant but before a pointer exists; pod-auth discards that
+  attempt's new grant (restoring anything it displaced), so nothing is left behind: approve and log in again.
+
+**Remote servers can drive your prompt.** Redirects, WebID profiles (storage descriptions) and resource
+challenges name origins of their server's choosing, and each one can become an `InjectedFetchError` and so
+an "approve this origin?" dialog. No credential is involved, but it is a prompt-fatigue and social-
+engineering vector: show the origin and why it was requested, rate-limit prompts per attempt, and never
+auto-approve on retry.
+
+Possible follow-up (not implemented; needs maintainer sign-off): deferring the engine's WebID verification
+so the session could be stored first and verified on `restore()` would remove the issuer-only second trip. It
+would change a security-critical check in `@jeswr/reactive-authentication`.
 
 ## Provider directory and sign-in addresses
 

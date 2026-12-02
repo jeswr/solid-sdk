@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -54,16 +56,35 @@ export interface CreatedInvitation extends Invitation {
  * revoked and re-read; `sharingWithdrawn` is false only when that confirmation itself failed.
  * `draftRestored` is false when the private draft state could not be written back: the stored
  * state is then still `published` with no audience, and `reshare` (or a fresh publish after a
- * fix) shares it again. */
+ * fix) shares it again.
+ * `operation` is `reshare` when sharing a published invitation again failed: no draft restore is
+ * attempted then (`draftRestored` is always false) and the stored invitation is left as it is. */
 export class PublicationError extends Error {
   readonly sharingWithdrawn: boolean;
   readonly draftRestored: boolean;
-  constructor(sharingWithdrawn: boolean, cause: unknown, draftRestored = true) {
-    super(publicationMessage(sharingWithdrawn, draftRestored), { cause });
+  readonly operation: "publish" | "reshare";
+  constructor(
+    sharingWithdrawn: boolean,
+    cause: unknown,
+    draftRestored = true,
+    operation: "publish" | "reshare" = "publish",
+  ) {
+    super(
+      operation === "reshare"
+        ? reshareMessage(sharingWithdrawn)
+        : publicationMessage(sharingWithdrawn, draftRestored),
+      { cause },
+    );
     this.name = "PublicationError";
     this.sharingWithdrawn = sharingWithdrawn;
     this.draftRestored = draftRestored;
+    this.operation = operation;
   }
+}
+function reshareMessage(withdrawn: boolean): string {
+  return withdrawn
+    ? "Couldn't share the invitation again. Sharing was withdrawn, so nobody else can open it. The invitation itself wasn't changed. Try again."
+    : "Couldn't share the invitation again, and couldn't confirm that sharing was withdrawn. The invitation itself wasn't changed. Check its sharing settings.";
 }
 function publicationMessage(withdrawn: boolean, restored: boolean): string {
   if (withdrawn && restored)
@@ -401,7 +422,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       } catch {
         restored = false;
       }
-      throw new PublicationError(withdrawn, cause, restored);
+      throw new PublicationError(withdrawn, cause, restored, restoreDraft ? "publish" : "reshare");
     }
   }
   return {
@@ -515,6 +536,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         contentType: "text/turtle",
         ifMatch: existing.etag,
       });
+      // A reshare that read the scheduled state before this write may have re-granted reply
+      // Append after the first close and finished before the write. Close again now that the
+      // new status is committed (a reshare that reads after the write revokes by itself).
+      if (data.eventStatus !== EVENT_STATUS.scheduled && existing.publication === "published")
+        await closeReplies(storage, existing.url, owner);
       if (!publishing) return readInvitation(fetch, existing.url);
       // The published state is committed; widen access only now and revoke on any failure.
       let result: Invitation | undefined;
@@ -531,8 +557,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         throw new TypeError("Only the organiser can share this invitation");
       if (!existing.etag) throw new Error("A version is required to share this invitation");
       const { storage } = await getClient();
-      // Decide from the stored invitation, never the caller's snapshot.
-      const stored = await readInvitation(fetch, existing.url);
+      // Decide from the stored invitation, never the caller's snapshot, and never from a copy
+      // the browser HTTP cache kept: a stale `published` body must not widen a restored draft.
+      const fresh: typeof globalThis.fetch = (input, init) =>
+        fetch(input, { ...init, cache: "no-store" });
+      const stored = await readInvitation(fresh, existing.url);
       if (stored.etag !== existing.etag)
         throw new StorageError("precondition-failed", {
           url: existing.url,
@@ -551,7 +580,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         stored,
         invitees,
         async () => {
-          const again = await readInvitation(fetch, stored.url);
+          const again = await readInvitation(fresh, stored.url);
           if (again.etag !== stored.etag || again.publication !== "published")
             throw new StorageError("precondition-failed", {
               url: stored.url,

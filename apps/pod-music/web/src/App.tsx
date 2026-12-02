@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (fallback reasons)
 //
 // App — the host shell's router-free root: logged out → <LoginScreen>; logged in
 // → a thin header (WebID + logout) over the LOCAL @jeswr/pod-music <MusicLibrary>
@@ -38,7 +39,7 @@ export function App() {
   const musicBase: MusicBase | null = useSessionResource(
     session,
     (s) => discoverMusicBase(new MusicStore({ base: `${s.podRoot}music/`, fetch }), s),
-    (s) => ({ base: `${s.podRoot}music/`, isFallback: true }),
+    (s) => ({ base: `${s.podRoot}music/`, isFallback: true, reason: "unreadable" }),
     [fetch],
   );
 
@@ -76,11 +77,19 @@ export function App() {
   );
 }
 
+// Discovery reads the public Type Index only; say so, and say when it could not be read.
+const WHY_CONVENTIONAL: Record<NonNullable<MusicBase["reason"]>, string> = {
+  unregistered: "No mo:Track registration was found in your public Type Index",
+  unreadable: "Music could not read your public Type Index, so a registered library may be missing",
+  outside: "Your public Type Index registers mo:Track outside your pod, which Music does not open",
+};
+
 function FallbackNote({ musicBase }: { musicBase: MusicBase | null }) {
-  return musicBase?.isFallback ? (
+  if (!musicBase?.isFallback) return null;
+  const why = WHY_CONVENTIONAL[musicBase.reason ?? "unregistered"];
+  return (
     <p className="app-note" role="note">
-      No <code>mo:Track</code> registration was found in your Type Index; using the conventional{" "}
-      <code>{musicBase.base}</code> container.
+      {why}; using the conventional <code>{musicBase.base}</code> container.
     </p>
-  ) : null;
+  );
 }

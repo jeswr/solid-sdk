@@ -9,6 +9,8 @@ export {
 } from "./LoginScreen.js";
 export { SessionGate, type SessionGateProps, type SignedInSession } from "./SessionGate.js";
 export {
+  IDENTITY_RECHECK_MS,
+  LINK_SUGGESTED_ACCOUNT_NAME,
   LOOKUP_TIMEOUT_MS,
   PROFILE_TIMEOUT_MS,
   type SessionContextValue,

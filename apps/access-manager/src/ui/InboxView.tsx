@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 // The SDK owns request parsing, target resolution, decisions and recovery.
 import {
   type AccessRequestEntry,
@@ -121,7 +122,10 @@ function ApprovalReview({
       ) : (
         <p role="status">Reading access preview…</p>
       )}
-      <p>Data added later is not included.</p>
+      <p>
+        A folder is shared with everything in it, including items added later. A single file is
+        shared on its own.
+      </p>
       <p>
         Purpose and expiry are metadata. WAC does not enforce an expiry or automatically revoke
         access.
@@ -166,6 +170,8 @@ export function InboxView({
   const requests = listing?.session === session ? listing.requests : [];
   const [loading, setLoading] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Denying is one click away from approving, so it asks once before it is sent.
+  const [denying, setDenying] = useState<string | null>(null);
   const [previousPreview, setPreviousPreview] = useState<DecisionPreview | null>(null);
   const [previewVersion, setPreviewVersion] = useState(0);
   const [canApprove, setCanApprove] = useState(false);
@@ -184,6 +190,7 @@ export function InboxView({
     activeRead.current = controller;
     setListing(null);
     setConfirming(null);
+    setDenying(null);
     setPreviousPreview(null);
     setCanApprove(false);
     if (!inboxUrl || !storageRoot) {
@@ -360,15 +367,34 @@ export function InboxView({
                             ? "Finish saved approval"
                             : "Review & approve…"}
                         </button>
-                        {request.status === "pending" ? (
+                        {request.status === "pending" && denying !== request.id ? (
                           <button
                             type="button"
                             disabled={!canApprove || state === "saving"}
                             className="danger"
-                            onClick={() => makeDecision(request, false)}
+                            onClick={() => setDenying(request.id)}
                           >
                             Deny
                           </button>
+                        ) : null}
+                        {request.status === "pending" && denying === request.id ? (
+                          <fieldset className="request-actions" data-testid="confirm-deny">
+                            <legend>Deny this request? This can't be undone here.</legend>
+                            <button
+                              type="button"
+                              disabled={!canApprove || state === "saving"}
+                              className="danger"
+                              onClick={() => {
+                                setDenying(null);
+                                makeDecision(request, false);
+                              }}
+                            >
+                              Deny request
+                            </button>
+                            <button type="button" onClick={() => setDenying(null)}>
+                              Keep request
+                            </button>
+                          </fieldset>
                         ) : null}
                       </div>
                     )
