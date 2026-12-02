@@ -10287,6 +10287,12 @@ export class AgentRuntime {
       if (expiryGrant) return [];
       return this.conclude(planned, { conclusion: "not-executed", reason }, "direct-response");
     };
+    // Verify a dataset query's presented grant before the authority checks, so no await
+    // separates the last check from recording the grant and invoking the adapter.
+    const queryGrant =
+      plan.intent.operation === DATASET_QUERY_OPERATION
+        ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+        : undefined;
     if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
       return refused(authorityRefusal ?? "single-use check refused");
     const recordReady = await this.outbound.ensureRecord(plan.key);
@@ -10308,8 +10314,7 @@ export class AgentRuntime {
       attempts: planned.attempts + 1,
       startedAt: at,
     };
-    if (plan.intent.operation === DATASET_QUERY_OPERATION)
-      await this.rememberDatasetQuery(ownerId, plan.intent.recipient, plan.params.request);
+    if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
@@ -10317,11 +10322,7 @@ export class AgentRuntime {
     return this.conclude(attempting, result, "direct-response");
   }
 
-  private async rememberDatasetQuery(
-    taskId: string,
-    recipient: string | undefined,
-    requestJws: unknown,
-  ) {
+  private async verifyDatasetQueryGrant(recipient: string | undefined, requestJws: unknown) {
     if (typeof requestJws !== "string") return;
     const verified = await verifyCompact(requestJws, {
       typ: DATASET_QUERY_TYP,
@@ -10336,6 +10337,13 @@ export class AgentRuntime {
     if (request.actor !== this.identity.actor || request.party !== this.identity.party) return;
     const grant = presentedSubjectGrant(request);
     if (!grant || grant.issuer !== recipient) return;
+    return grant;
+  }
+
+  private recordDatasetQueryGrant(
+    taskId: string,
+    grant: NonNullable<ReturnType<typeof presentedSubjectGrant>>,
+  ) {
     const key = `_presentedSubjectGrant:${grant.grant}`;
     this.setDomain(key, {
       issuer: grant.issuer,
@@ -10536,6 +10544,10 @@ export class AgentRuntime {
             ...this.outbound.actionAuthorities(plan.intent),
           ]),
         ];
+        const queryGrant =
+          plan.intent.operation === DATASET_QUERY_OPERATION
+            ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+            : undefined;
         const authorityRefusal = this.effectAuthorityRefusal(plan, authorities);
         if (authorityRefusal)
           return this.conclude(
@@ -10543,12 +10555,7 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: authorityRefusal },
             "reconciliation",
           );
-        if (plan.intent.operation === DATASET_QUERY_OPERATION)
-          await this.rememberDatasetQuery(
-            effect.conversation,
-            plan.intent.recipient,
-            plan.params.request,
-          );
+        if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
