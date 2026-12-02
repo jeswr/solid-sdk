@@ -16,6 +16,7 @@ The seams the Solid Suite web app uses when it runs inside the iOS and Android s
 | `stageFile(blob, { name, mimeType? }, plugin, limits?)`, `shareFiles(files, content, { staging, native })` | Stage already fetched bytes in bounded chunks, then share native file URIs. |
 | `createShareInbox(plugin)`, `validateShareBatch()` | Validated `ShareBatch`es from other apps, chunked size-checked file reads, acknowledgement. |
 | `createSecureStore(plugin)`, `refreshTokenKey({ issuer, webId, clientId })` | Validated native refresh-token storage, versioned writes, cancellable unlocks and session identity keys (MOB-P4 S11/S12). |
+| `createRefreshTokenStore(store, { unlock })`, `isUnlockRefused(error)` | pod-auth's `refreshTokens` seam over the secure store, and the refused-unlock test (MOB-P4 S12). |
 | `openPdf(plugin, name, bytes, signal?)` | Drive's native "Open PDF" (MOB-P3 E5): checks the 25 MiB cap and `%PDF-` signature, sends 1 MiB base64 chunks to `SuiteFiles`, opens the platform viewer; aborting `signal` stops before the next native call. Failures are `PdfPreviewError` with code `too-large`, `not-pdf`, `no-viewer`, `cancelled` or `failed`. |
 | `clearPdfPreviews(plugin)` | Call on sign-out or account switch: drops any transfer, closes QuickLook on iOS and deletes every cached preview file. Failures are `PdfPreviewError` with code `failed`. |
 | `parseRedirect(redirectUri)` | Validates a private-use scheme redirect (reverse-domain, lowercase, `<scheme>:/<path>`, no authority, query or fragment) and returns its parts; throws `TypeError` otherwise. Shared with `@jeswr/desktop-auth`. |
@@ -107,7 +108,33 @@ cancellation; an already-aborted signal never calls native code.
 `refreshTokenKey` uses WebCrypto SHA-256 of `JSON.stringify([issuer, webId, clientId])`,
 prefixed with `pod-auth:refresh:` and encoded as lowercase hex, without normalising
 the identity strings. There is no web fallback: off native, keep the existing IndexedDB
-path. pod-auth integration waits for its storage seam (T-031 / MOB-06).
+path.
+
+pod-auth reaches the store through `createRefreshTokenStore(store, { unlock })`, passed to
+`createPodAuth` as `refreshTokens` (pod-auth's MOB-P4 S12 seam):
+
+```ts
+import { createRefreshTokenStore, createSecureStore, isUnlockRefused } from "@jeswr/suite-native";
+
+const refreshTokens = createRefreshTokenStore(createSecureStore(secureStorePlugin), {
+  unlock: () => userTurnedOnUnlock, // gating also needs status().userPresence
+});
+const auth = createPodAuth({ ...options, refreshTokens });
+try {
+  await auth.restore();
+} catch (error) {
+  if (isUnlockRefused(error)) offerUnlock(); // cancelled, background or lockout: sign nothing out
+}
+```
+
+Each account's tokens live under its `refreshTokenKey` as one value, `{"v":1,"tokens":{<grant>:
+<token>}}`, keyed by pod-auth's grant tag so two grants of one account never overwrite each other.
+The adapter keeps the S3 version from the last `get` or `set` of each key with its tokens, so a cold
+start prompts once and rotations never prompt; a `stale` write drops that memory copy. A grant it
+deleted can never be written again, so a refresh in flight at sign-out cannot bring it back.
+Deleting a grant from a key it never read, or whose rewrite fails, deletes the whole key instead of
+prompting. A stored value in any other shape reads as holding no tokens. Calls on one key are
+serialised. `isUnlockRefused(error)` also looks through `cause`, as pod-auth wraps storage errors.
 
 Private at 0.1.0. From the workspace root:
 

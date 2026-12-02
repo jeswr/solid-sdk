@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+import { SecureStoreError } from "@jeswr/suite-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
@@ -383,4 +384,58 @@ it("offers grants only for an active account whose backend supports them, and fe
     "Sign in to continue",
   );
   expect(grant).toHaveBeenCalledOnce();
+});
+
+// MOB-P4 S12: a cold restore whose unlock was refused leaves the account expired, not removed.
+// "Sign in again" (reauth) unlocks the stored session before asking for a new authorization.
+function lockedBackend() {
+  const live = backend(one);
+  const restore = vi.fn<SessionBackend["restore"]>();
+  restore.mockRejectedValueOnce(new Error("storage", { cause: new SecureStoreError("cancelled") }));
+  live.restore = restore;
+  const signIn = vi.fn<SessionBackend["signIn"]>(async () => one);
+  live.signIn = signIn;
+  return { live, restore, signIn };
+}
+
+it("reauth unlocks the stored session without signing in again", async () => {
+  const { live, restore, signIn } = lockedBackend();
+  await mount(h(AccountsProvider, { backends: [live], children: h(Probe) }));
+  expect(accounts.status).toBe("expired");
+  restore.mockResolvedValueOnce(one);
+  await act(async () => {
+    expect(await accounts.reauth()).toEqual(one);
+  });
+  expect(accounts.status).toBe("ready");
+  expect(signIn).not.toHaveBeenCalled();
+  expect(live.signOut).not.toHaveBeenCalled();
+});
+
+it("a refused unlock on reauth stays signed out without signing in over the session", async () => {
+  const { live, restore, signIn } = lockedBackend();
+  await mount(h(AccountsProvider, { backends: [live], children: h(Probe) }));
+  restore.mockRejectedValueOnce(new SecureStoreError("lockout"));
+  let failure: unknown;
+  await act(async () => {
+    failure = await accounts.reauth().catch((error: unknown) => error);
+  });
+  expect(failure).toMatchObject({ name: "SignInError", code: "cancelled" });
+  expect(accounts.status).toBe("expired");
+  expect(signIn).not.toHaveBeenCalled();
+  expect(live.signOut).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["no session", async () => null],
+  ["a transient failure", async () => Promise.reject(new TypeError("offline"))],
+  ["another account", async () => two],
+])("reauth signs in when the restore retry yields %s", async (_name, retry) => {
+  const { live, restore, signIn } = lockedBackend();
+  await mount(h(AccountsProvider, { backends: [live], children: h(Probe) }));
+  restore.mockImplementationOnce(retry as SessionBackend["restore"]);
+  await act(async () => {
+    expect(await accounts.reauth()).toEqual(one);
+  });
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(accounts.status).toBe("ready");
 });

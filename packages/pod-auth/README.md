@@ -570,6 +570,28 @@ and storage failures reject after cleanup has been attempted and the event emitt
 outside the auth namespace is preserved. Local logout does not sign out the OP browser session.
 Listen for `logout` to clear application capability caches. A subsequent login can select another account.
 
+### Refresh tokens in a separate store (`refreshTokens`, MOB-P4 S12)
+
+A native app passes `refreshTokens: { get, set, delete }` (for the Capacitor suite,
+`createRefreshTokenStore` from `@jeswr/suite-native`, over the platform secure store). Each call
+receives a `RefreshTokenGrant`: `{ issuer, webId, clientId }` plus `grant`, the lowercase hex SHA-256
+of the stored credential tuple, which separates independent grants of one account and survives
+rotation. Without the option nothing changes: records keep their refresh token, as on the web.
+
+With it, every record in `storage.sessions` is written without `refreshToken`. The token is written
+first, then the record, so a failed write never leaves a record whose token belongs to another write.
+The DPoP key pair is validated before the token is read, and only reads that need a refresh read it:
+`remembered()` and the restore presence check never do, so a refused unlock prompts at most once per
+restore. A record that still carries a token (written before the option was set) moves it to the
+store on its first read and is rewritten without it; logout reads it in place without moving it.
+
+A token store error propagates as a storage failure (`restore()` rejects with the store's own error)
+and deletes nothing: the pointer, record and token stay, and no `expired` event fires, so the user is
+signed out but can unlock and restore later. Logout and retirement still purge a grant whose token
+cannot be read, without revoking it. `get` resolving `null` means the token is gone: that grant is
+discarded like any unusable credential. Deleting a grant (logout, `invalid_grant`, a rejected login,
+an invalid record) deletes its token too.
+
 Use `retireIfOwnedBy(identity)` when rejecting an earlier login/restore result. Pass the original
 credential-free identity snapshot (or its `{ webId, issuer, grantId }` fields): an account comparison
 alone cannot distinguish a newer sign-in for the same WebID. OIDC identities now include an opaque

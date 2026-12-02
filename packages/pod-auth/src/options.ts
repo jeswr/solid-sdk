@@ -178,6 +178,15 @@ export function validateOptions(options: PodAuthOptions): void {
         throw new TypeError("storage requires sessions and caches key-value stores");
     }
   }
+  const tokens = options.refreshTokens;
+  if (
+    tokens !== undefined &&
+    (!tokens ||
+      typeof tokens.get !== "function" ||
+      typeof tokens.set !== "function" ||
+      typeof tokens.delete !== "function")
+  )
+    throw new TypeError("refreshTokens requires get, set and delete");
 }
 
 export function validateCid(cid: import("./types.js").CidSubject): void {

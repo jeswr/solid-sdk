@@ -18,8 +18,12 @@ import { classifyLoginInput, resolveLoginTarget } from "@jeswr/pod-auth/director
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
+  createRefreshTokenStore,
+  createSecureStore,
   isNativeApp,
+  isUnlockRefused,
   MOBILE_REDIRECT_URI,
+  type SecureStorePlugin,
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
@@ -46,6 +50,21 @@ export interface SolidBackendOptions {
   isNativeApp?: () => boolean;
   loadAuthSessionPlugin?: () => Promise<AuthSessionPlugin>;
   createNativeCodeDriver?: typeof createNativeCodeDriver;
+  loadSecureStorePlugin?: () => Promise<SecureStorePlugin>;
+  /** Whether the user turned on unlock (MOB-P4 S12); default {@link nativeUnlockEnabled}. */
+  unlockEnabled?: () => boolean;
+}
+
+/** The device preference that gates the refresh token behind Face ID, a fingerprint or the passcode. */
+export const NATIVE_UNLOCK_KEY = "suite:native-unlock";
+
+/** Unlock is off unless the user turned it on; unreadable storage counts as off. */
+export function nativeUnlockEnabled(): boolean {
+  try {
+    return localStorage.getItem(NATIVE_UNLOCK_KEY) === "on";
+  } catch {
+    return false;
+  }
 }
 
 async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
@@ -56,6 +75,42 @@ async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
   return {
     authenticate: (options) => authSessionPlugin.authenticate(options),
     cancel: () => authSessionPlugin.cancel(),
+  };
+}
+
+async function loadSecureStorePlugin(): Promise<SecureStorePlugin> {
+  const { secureStorePlugin } = await import("@jeswr/suite-native/capacitor");
+  // As above: resolve with a plain delegating object, never the Capacitor proxy itself.
+  return {
+    takeMigrationNotice: () => secureStorePlugin.takeMigrationNotice(),
+    status: () => secureStorePlugin.status(),
+    get: (options) => secureStorePlugin.get(options),
+    set: (options) => secureStorePlugin.set(options),
+    remove: (options) => secureStorePlugin.remove(options),
+    clear: () => secureStorePlugin.clear(),
+    cancel: () => secureStorePlugin.cancel(),
+  };
+}
+
+/** pod-auth is built synchronously; the native binding loads on the first token operation. */
+function lazySecureStorePlugin(load: () => Promise<SecureStorePlugin>): SecureStorePlugin {
+  let loading: Promise<SecureStorePlugin> | undefined;
+  const plugin = () => {
+    loading ??= load();
+    // A failed load is retried on the next operation.
+    loading.catch(() => {
+      loading = undefined;
+    });
+    return loading;
+  };
+  return {
+    takeMigrationNotice: async () => (await plugin()).takeMigrationNotice(),
+    status: async () => (await plugin()).status(),
+    get: async (options) => (await plugin()).get(options),
+    set: async (options) => (await plugin()).set(options),
+    remove: async (options) => (await plugin()).remove(options),
+    clear: async () => (await plugin()).clear(),
+    cancel: async () => (await plugin()).cancel(),
   };
 }
 
@@ -107,6 +162,8 @@ function signInFailure(error: unknown): SignInError {
   if (error instanceof AmbiguousIssuerError) return new SignInError("ambiguous-issuer");
   // pod-auth refused to publish over a sign-in another tab committed after this one was decided.
   if (error instanceof OwnershipChangedError) return new SignInError("session-elsewhere");
+  // The stored session survives a refused unlock (MOB-P4 S12); signing in again retries it.
+  if (isUnlockRefused(error)) return new SignInError("cancelled");
   if (
     error instanceof Error &&
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
@@ -171,6 +228,19 @@ export class SolidBackend implements SessionBackend {
       // CSS's standard subscription service is outside the pod folder. Pin its path in
       // application policy; service descriptions cannot grant sibling paths or origins.
       ...(this.#native ? { boundary: { storageEndpoints: [nativeNotificationPath] } } : {}),
+      // MOB-P4 S12: on native the refresh token lives in the platform secure store, gated when
+      // the device supports user presence and the user turned unlock on. pod-auth moves a token
+      // an earlier build left in IndexedDB there on first read. The web keeps IndexedDB.
+      ...(this.#native
+        ? {
+            refreshTokens: createRefreshTokenStore(
+              createSecureStore(
+                lazySecureStorePlugin(this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin),
+              ),
+              { unlock: this.#options.unlockEnabled ?? nativeUnlockEnabled },
+            ),
+          }
+        : {}),
       ui: {
         getWebId: async () => {
           throw new SignInError("invalid-url");
