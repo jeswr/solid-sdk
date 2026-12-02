@@ -544,12 +544,12 @@ with shapes in
 - **CORE-L-15.** A profile's IRI does not change. A change to what the profile requires is a
   new version. The IRI of one version is the profile's IRI followed by `/` and the version,
   and a description whose version IRI and stated version disagree MUST NOT be used. A
-  published version MUST NOT change. The description of a version names its fixed text
-  (`ans:definedAt`): the specifying section, or the defining file, at the commit that
-  publishes the version. That commit does not exist until the version is published, so a
-  description written before then does not carry the statement yet. A vocabulary that is a
-  file of its own also states that file's SHA-256 digest (`ans:sha256`). Vocabularies that
-  share a file do not, because the digest would change with any one of them.
+  published version MUST NOT change. The description of a version MUST name its fixed text
+  exactly once (`ans:definedAt`): the specifying section, or the defining file, at the
+  commit that published the version. The name is a link that holds the full commit, so the
+  text it gives cannot change. A vocabulary that is a file of its own also states that
+  file's SHA-256 digest (`ans:sha256`). Vocabularies that share a file do not, because the
+  digest would change with any one of them.
 - **CORE-L-16.** A configuration MUST have an IRI that ends with its version, and a
   description in RDF. The description is one instantiation of this specification. It names:
   the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version

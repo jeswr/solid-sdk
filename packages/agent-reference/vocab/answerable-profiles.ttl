@@ -4,10 +4,11 @@
 # each layer. answerable-profiles.shacl.ttl checks it.
 # New identifiers are under https://answerableagents.org/ns/. Terms that answerable.ttl
 # already defines keep their https://w3id.org/jeswr/awp# IRIs.
-# A version does not yet name its defining text (ans:definedAt). Each version will name it at
-# the commit that publishes it (CORE-L-15). Only a vocabulary that is a file of its own
-# states a digest (ans:sha256): the message context. The concept schemes share one file, so
-# a digest of that file would change whenever any one of them did.
+# Each version names its defining text (ans:definedAt) at the commit that published it
+# (CORE-L-15): for a profile, its section of the layer document; for a vocabulary, the file
+# that defines it. Only a vocabulary that is a file of its own also states a digest
+# (ans:sha256): the message context. The concept schemes share one file, so a digest of that
+# file would change whenever any one of them did.
 @prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix prof: <http://www.w3.org/ns/dx/prof/> .
@@ -103,7 +104,7 @@ ans:allowedValue a rdf:Property ;
 
 ans:definedAt a rdf:Property ;
     rdfs:label "Defined at" ;
-    rdfs:comment "Where the fixed text of one version is: a file at a named commit, which cannot change. A version gets this statement at the commit that publishes it; no version in this file has one yet." ;
+    rdfs:comment "Where the fixed text of one version is: a file at a named commit, which cannot change. Each version names the commit that published it." ;
     rdfs:domain rdfs:Resource ;
     rdfs:range rdfs:Resource .
 
@@ -412,6 +413,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/identity/pinned-key/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of pinned-key" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/pinned-key> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/12-identity.md#pinned-key> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/identity/pinned-key/resource/specification> a prof:ResourceDescriptor ;
@@ -434,6 +436,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/identity/webid/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of webid" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/webid> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/12-identity.md#webid> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/identity/webid/resource/specification> a prof:ResourceDescriptor ;
@@ -455,6 +458,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/identity/did/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of did" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/did> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/12-identity.md#did> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/identity/did/resource/specification> a prof:ResourceDescriptor ;
@@ -476,6 +480,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/identity/email-endpoint/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of email-endpoint" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/email-endpoint> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/12-identity.md#email-endpoint> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/identity/email-endpoint/resource/specification> a prof:ResourceDescriptor ;
@@ -496,6 +501,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/identity/anonymous/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of anonymous" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/identity/anonymous> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/12-identity.md#anonymous> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/identity/anonymous/resource/specification> a prof:ResourceDescriptor ;
@@ -517,6 +523,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of fixed-vocabulary" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/13-shared-meaning.md#fixed-vocabulary> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/meaning/fixed-vocabulary/resource/specification> a prof:ResourceDescriptor ;
@@ -537,6 +544,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/meaning/registry-lookup/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of registry-lookup" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/registry-lookup> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/13-shared-meaning.md#registry-lookup> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/meaning/registry-lookup/resource/specification> a prof:ResourceDescriptor ;
@@ -557,6 +565,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/meaning/negotiated/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of negotiated" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/negotiated> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/13-shared-meaning.md#negotiated> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/meaning/negotiated/resource/specification> a prof:ResourceDescriptor ;
@@ -577,6 +586,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of plain-language-upgrade" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/13-shared-meaning.md#plain-language-upgrade> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/meaning/plain-language-upgrade/resource/specification> a prof:ResourceDescriptor ;
@@ -601,6 +611,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authority/mandate-signed/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of mandate-signed" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/mandate-signed> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/14-delegated-authority.md#mandate-signed> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authority/mandate-signed/resource/specification> a prof:ResourceDescriptor ;
@@ -623,6 +634,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authority/mandate-credential/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of mandate-credential" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/mandate-credential> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/14-delegated-authority.md#mandate-credential> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authority/mandate-credential/resource/specification> a prof:ResourceDescriptor ;
@@ -646,6 +658,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authority/authorization-server/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of authorization-server" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/authorization-server> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/14-delegated-authority.md#authorization-server> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authority/authorization-server/resource/specification> a prof:ResourceDescriptor ;
@@ -666,6 +679,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authority/agent-registry/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of agent-registry" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authority/agent-registry> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/14-delegated-authority.md#agent-registry> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authority/agent-registry/resource/specification> a prof:ResourceDescriptor ;
@@ -688,6 +702,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authenticity/jws/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of jws" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/jws> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/15-authenticity.md#jws> ;
     ans:leavesOpen <https://answerableagents.org/ns/parameter/signature-algorithm> ;
     owl:versionInfo "0.1" .
 
@@ -710,6 +725,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authenticity/data-integrity/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of data-integrity" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/data-integrity> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/15-authenticity.md#data-integrity> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authenticity/data-integrity/resource/specification> a prof:ResourceDescriptor ;
@@ -731,6 +747,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authenticity/origin-hosted/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of origin-hosted" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/origin-hosted> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/15-authenticity.md#origin-hosted> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authenticity/origin-hosted/resource/specification> a prof:ResourceDescriptor ;
@@ -753,6 +770,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authenticity/selective-disclosure/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of selective-disclosure" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/selective-disclosure> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/15-authenticity.md#selective-disclosure> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authenticity/selective-disclosure/resource/specification> a prof:ResourceDescriptor ;
@@ -773,6 +791,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/authenticity/zk-query-proof/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of zk-query-proof" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/authenticity/zk-query-proof> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/15-authenticity.md#zk-query-proof> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/authenticity/zk-query-proof/resource/specification> a prof:ResourceDescriptor ;
@@ -793,6 +812,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/trust/register-chain/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of register-chain" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/register-chain> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16-trust-framework.md#register-chain> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/trust/register-chain/resource/specification> a prof:ResourceDescriptor ;
@@ -813,6 +833,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/trust/pinned-list/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of pinned-list" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/pinned-list> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16-trust-framework.md#pinned-list> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/trust/pinned-list/resource/specification> a prof:ResourceDescriptor ;
@@ -834,6 +855,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/trust/federation/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of federation" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/federation> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16-trust-framework.md#federation> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/trust/federation/resource/specification> a prof:ResourceDescriptor ;
@@ -856,6 +878,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/trust/trusted-index/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of trusted-index" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/trusted-index> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16-trust-framework.md#trusted-index> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/trust/trusted-index/resource/specification> a prof:ResourceDescriptor ;
@@ -876,6 +899,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/trust/reputation/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of reputation" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/trust/reputation> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16-trust-framework.md#reputation> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/trust/reputation/resource/specification> a prof:ResourceDescriptor ;
@@ -897,6 +921,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of precedence-rules" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/precedence-rules> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16b-reliance.md#precedence-rules> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/reliance/precedence-rules/resource/specification> a prof:ResourceDescriptor ;
@@ -919,6 +944,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of stated-confidence" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/stated-confidence> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16b-reliance.md#stated-confidence> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/reliance/stated-confidence/resource/specification> a prof:ResourceDescriptor ;
@@ -939,6 +965,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/reliance/corroboration/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of corroboration" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/corroboration> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16b-reliance.md#corroboration> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/reliance/corroboration/resource/specification> a prof:ResourceDescriptor ;
@@ -960,6 +987,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of quality-certificate" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/reliance/quality-certificate> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/16b-reliance.md#quality-certificate> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/reliance/quality-certificate/resource/specification> a prof:ResourceDescriptor ;
@@ -982,6 +1010,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/usage-control/odrl-rules/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of odrl-rules" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/odrl-rules> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/17-usage-control.md#odrl-rules> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/usage-control/odrl-rules/resource/specification> a prof:ResourceDescriptor ;
@@ -1003,6 +1032,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of odrl-model-tighten" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/17-usage-control.md#odrl-model-tighten> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten/resource/specification> a prof:ResourceDescriptor ;
@@ -1024,6 +1054,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/usage-control/human-approval/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of human-approval" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/human-approval> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/17-usage-control.md#human-approval> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/usage-control/human-approval/resource/specification> a prof:ResourceDescriptor ;
@@ -1046,6 +1077,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/usage-control/solid-access-control/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of solid-access-control" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/usage-control/solid-access-control> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/17-usage-control.md#solid-access-control> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/usage-control/solid-access-control/resource/specification> a prof:ResourceDescriptor ;
@@ -1068,6 +1100,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of signed-offer-acceptance" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#signed-offer-acceptance> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance/resource/specification> a prof:ResourceDescriptor ;
@@ -1089,6 +1122,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/commitments/agreement-credential/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of agreement-credential" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/commitments/agreement-credential> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#agreement-credential> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/commitments/agreement-credential/resource/specification> a prof:ResourceDescriptor ;
@@ -1109,6 +1143,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/accountability/local-ledger/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of local-ledger" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/local-ledger> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/19-accountability.md#local-ledger> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/accountability/local-ledger/resource/specification> a prof:ResourceDescriptor ;
@@ -1130,6 +1165,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/accountability/pod-mirror/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of pod-mirror" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/pod-mirror> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/19-accountability.md#pod-mirror> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/accountability/pod-mirror/resource/specification> a prof:ResourceDescriptor ;
@@ -1150,6 +1186,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/accountability/regulator-claim/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of regulator-claim" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/regulator-claim> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/19-accountability.md#regulator-claim> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/accountability/regulator-claim/resource/specification> a prof:ResourceDescriptor ;
@@ -1170,6 +1207,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/accountability/vendor-fault/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of vendor-fault" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/vendor-fault> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/19-accountability.md#vendor-fault> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/accountability/vendor-fault/resource/specification> a prof:ResourceDescriptor ;
@@ -1190,6 +1228,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/accountability/reputation-post/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of reputation-post" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/accountability/reputation-post> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/19-accountability.md#reputation-post> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/accountability/reputation-post/resource/specification> a prof:ResourceDescriptor ;
@@ -1211,6 +1250,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/transport/direct-http/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of direct-http" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/direct-http> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/10-transport.md#direct-http> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/transport/direct-http/resource/specification> a prof:ResourceDescriptor ;
@@ -1232,6 +1272,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/transport/a2a/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of a2a" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/a2a> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/10-transport.md#a2a> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/transport/a2a/resource/specification> a prof:ResourceDescriptor ;
@@ -1253,6 +1294,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/transport/mcp/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of mcp" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/mcp> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/10-transport.md#mcp> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/transport/mcp/resource/specification> a prof:ResourceDescriptor ;
@@ -1275,6 +1317,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/transport/email/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of email" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/email> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/10-transport.md#email> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/transport/email/resource/specification> a prof:ResourceDescriptor ;
@@ -1296,6 +1339,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/transport/solid-inbox/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of solid-inbox" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/transport/solid-inbox> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/10-transport.md#solid-inbox> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/transport/solid-inbox/resource/specification> a prof:ResourceDescriptor ;
@@ -1316,6 +1360,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/data-access/by-value/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of by-value" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-value> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/11-data-access.md#by-value> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/data-access/by-value/resource/specification> a prof:ResourceDescriptor ;
@@ -1337,6 +1382,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/data-access/by-reference-solid/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of by-reference-solid" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-reference-solid> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/11-data-access.md#by-reference-solid> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/data-access/by-reference-solid/resource/specification> a prof:ResourceDescriptor ;
@@ -1359,6 +1405,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/data-access/by-query/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of by-query" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/by-query> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/11-data-access.md#by-query> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/data-access/by-query/resource/specification> a prof:ResourceDescriptor ;
@@ -1379,6 +1426,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/data-access/aggregate-mpc/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of aggregate-mpc" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/data-access/aggregate-mpc> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/11-data-access.md#aggregate-mpc> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/data-access/aggregate-mpc/resource/specification> a prof:ResourceDescriptor ;
@@ -1402,6 +1450,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/settlement/rdf-order/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of rdf-order" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/rdf-order> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#rdf-order> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/settlement/rdf-order/resource/specification> a prof:ResourceDescriptor ;
@@ -1423,6 +1472,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/settlement/x402/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of x402" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/x402> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#x402> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/settlement/x402/resource/specification> a prof:ResourceDescriptor ;
@@ -1444,6 +1494,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/settlement/mpp/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of mpp" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/mpp> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#mpp> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/settlement/mpp/resource/specification> a prof:ResourceDescriptor ;
@@ -1465,6 +1516,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/settlement/ap2/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of ap2" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/ap2> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#ap2> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/settlement/ap2/resource/specification> a prof:ResourceDescriptor ;
@@ -1486,6 +1538,7 @@ ans:accepts a rdf:Property ;
 <https://answerableagents.org/ns/profile/settlement/acp/0.1> a ans:ProfileVersion ;
     rdfs:label "Version 0.1 of acp" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/acp> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/docs/specs/agent/18-commitments.md#acp> ;
     owl:versionInfo "0.1" .
 
 <https://answerableagents.org/ns/profile/settlement/acp/resource/specification> a prof:ResourceDescriptor ;
@@ -1504,77 +1557,92 @@ ans:accepts a rdf:Property ;
 
 <https://w3id.org/jeswr/awp/context/v1> a ans:VocabularyVersion ;
     rdfs:label "The Answerable message context, version 1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/context/v1.jsonld> ;
     ans:sha256 "bc4bb3c6de47fca53d11eee1d4a718edff26be2524b5e48284ac6d5ef6cc4596" ;
     owl:versionInfo "1" ;
     dcterms:isVersionOf <https://w3id.org/jeswr/awp> .
 
 <https://answerableagents.org/ns/vocab/reason-codes/0.1> a ans:VocabularyVersion ;
     rdfs:label "Answerable Core reason codes, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/reason-codes> .
 
 <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1> a ans:VocabularyVersion ;
     rdfs:label "Reason codes added by profiles, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/reason-codes/reference> .
 
 <https://answerableagents.org/ns/vocab/results/0.1> a ans:VocabularyVersion ;
     rdfs:label "Results of a question, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/results> .
 
 <https://answerableagents.org/ns/vocab/verdicts/0.1> a ans:VocabularyVersion ;
     rdfs:label "Verdicts of Answerable Decision Semantics, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/verdicts> .
 
 <https://answerableagents.org/ns/vocab/outcomes/0.1> a ans:VocabularyVersion ;
     rdfs:label "Outcomes, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/outcomes> .
 
 <https://answerableagents.org/ns/vocab/message-kinds/0.1> a ans:VocabularyVersion ;
     rdfs:label "Kinds of message, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/message-kinds> .
 
 <https://answerableagents.org/ns/vocab/checks/0.1> a ans:VocabularyVersion ;
     rdfs:label "Checks of the standard engine, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/checks> .
 
 <https://answerableagents.org/ns/vocab/assurances/0.1> a ans:VocabularyVersion ;
     rdfs:label "Ways of assuring a derived statement, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/assurances> .
 
 <https://answerableagents.org/ns/vocab/methods/0.1> a ans:VocabularyVersion ;
     rdfs:label "Methods of production, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/methods> .
 
 <https://answerableagents.org/ns/vocab/uses/0.1> a ans:VocabularyVersion ;
     rdfs:label "Uses of data, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/uses> .
 
 <https://answerableagents.org/ns/vocab/purposes/0.1> a ans:VocabularyVersion ;
     rdfs:label "Purposes, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/purposes> .
 
 <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1> a ans:VocabularyVersion ;
     rdfs:label "Purposes of the mortgage domain profile, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/purposes/mortgage> .
 
 <https://answerableagents.org/ns/vocab/layers/0.1> a ans:VocabularyVersion ;
     rdfs:label "Layers of Answerable Core, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-profiles.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/layers> .
 
 <https://answerableagents.org/ns/vocab/profile-statuses/0.1> a ans:VocabularyVersion ;
     rdfs:label "Profile status, version 0.1" ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/bb5b3766e003942b028640c4c4b5c66c4033e3ce/packages/agent-reference/vocab/answerable-profiles.ttl> ;
     owl:versionInfo "0.1" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/profile-statuses> .
 
