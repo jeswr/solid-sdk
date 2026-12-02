@@ -56,6 +56,7 @@ import {
   type Occurrence,
   PALETTE,
   rangeKey,
+  warmWindow,
 } from "../src/apps/calendar/state/view";
 import { encodeRef } from "../src/lib/refs";
 
@@ -1230,8 +1231,8 @@ it("surfaces rejected cached ranges, retries them and ignores late failure after
     return rangeKey(
       context.session.webId,
       context.calendars.calendars.map((c) => JSON.stringify([c.url, c.etag, c.title, c.colour])),
-      "2026-11-01",
-      "2026-11-02",
+      warmWindow("2026-11-01", "2026-11-02").from,
+      warmWindow("2026-11-01", "2026-11-02").to,
     );
   };
   const error = new Error("cached range failed");
@@ -1464,7 +1465,10 @@ it("keeps a zoned series when editing its title from a London occurrence", async
   await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(url) }) }));
   await settle();
   const editor = document.querySelector(".cal-editor-page") as HTMLElement;
-  expect(editor.textContent).toContain("Time zone: America/New_York");
+  expect((editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement).value).toBe(
+    "America/New_York",
+  );
+  expect(editor.textContent).toContain("Sun 1 Nov, 09:00–10:00 New York time (5 hours behind)");
   await changeField(
     editor.querySelector('[aria-label="Title"]') as HTMLInputElement,
     "Renamed New York weekly",
@@ -2349,4 +2353,34 @@ it("retries pending recovery on a journal storage event and shows conflicts with
   expect((await io.loadEvent(replacementUrl))?.data.name).toBe("Remote copy");
   expect(document.body.textContent).toContain("you may see duplicate occurrences");
   expect(mounted.host.querySelector(".cal-toolbar")).not.toBeNull();
+});
+it("reuses the warmed two-month window when stepping between weeks", async () => {
+  const session = mocks.session as PodSession;
+  const reads: string[] = [];
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) => {
+      // Only calendar reads count; the tasks lane reads Tasks for each visible range.
+      if ((init?.method ?? "GET") === "GET" && String(input).includes("/calendar/"))
+        reads.push(String(input));
+      return session.fetch(input, init);
+    },
+  } as PodSession;
+  const mounted = await mount(screen());
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+  const before = reads.length;
+  mocks.date = "2026-11-15";
+  await mounted.render(screen());
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,").length).toBeGreaterThan(0);
+  mocks.date = "2026-12-27";
+  await mounted.render(screen());
+  await settle();
+  expect(reads.length).toBe(before);
+  // Leaving the window loads the next one.
+  mocks.date = "2027-06-06";
+  await mounted.render(screen());
+  await settle();
+  expect(reads.length).toBeGreaterThan(before);
 });

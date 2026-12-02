@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { redirect } from "next/navigation";
-export default async function CalendarIndex({
-  searchParams,
-}: {
-  searchParams: Promise<{ d?: string }>;
-}) {
-  const { d } = await searchParams;
-  redirect(`/calendar/week${d ? `?d=${encodeURIComponent(d)}` : ""}`);
+// AUTHORED-BY Claude Opus 5.5
+import { LoadingSkeleton } from "@jeswr/suite-ui";
+import { Suspense } from "react";
+import { CalendarIndexRedirect } from "@/apps/calendar/components/calendar-index";
+
+/** Opens the default view chosen in Calendar settings (stored on this device). */
+export default function CalendarIndex() {
+  return (
+    <Suspense fallback={<LoadingSkeleton preset="grid" />}>
+      <CalendarIndexRedirect />
+    </Suspense>
+  );
 }
