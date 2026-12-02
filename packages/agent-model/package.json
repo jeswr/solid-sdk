@@ -101,7 +101,7 @@
     "@biomejs/biome": "^2.5.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.11",
     "@jeswr/personal-agent": "workspace:*"
   },
   "x-authored-by": "Codex GPT-6.1-Sol"

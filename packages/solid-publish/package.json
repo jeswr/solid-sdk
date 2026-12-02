@@ -39,9 +39,9 @@
     "@jeswr/federation-codegen": "workspace:*",
     "@types/node": "^25.9.2",
     "@types/sanitize-html": "2.16.2",
-    "@vitest/coverage-v8": "4.1.10",
+    "@vitest/coverage-v8": "4.1.11",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.11",
     "@rdfjs/types": "2.0.1",
     "@types/n3": "1.26.1"
   },

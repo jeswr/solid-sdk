@@ -438,6 +438,6 @@
     "@rdfjs/types": "^2.0.1",
     "@types/n3": "^1.26.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.11"
   }
 }
