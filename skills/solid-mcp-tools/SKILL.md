@@ -27,9 +27,10 @@ integrators who *use* it. Implementation rules live in the package skill.
 - Reads of special-category data (health and the other DPV special categories, plus financial
   data) are audited in the pod before the result is returned. A read-only server cannot
   audit, so it withholds them. Address and contact reads are not audited.
-- Memory, profile, address and health tools work only on the remote server: the stdio CLI
-  has no trusted MCP client identity, so it refuses them by design and they return the
-  generic "Pod operation failed".
+- Memory, profile, address and health tools need a trusted MCP client identity. The remote
+  server supplies one; the stdio CLI has one only when the owner configures `clientIri`
+  (`SOLID_MCP_CLIENT_IRI`). Without it they refuse with "Personal tools require a configured
+  client IRI: …".
 
 ## Connecting
 
@@ -39,17 +40,27 @@ through Solid-OIDC login and an explicit consent page. MCP bearer tokens are nev
 credentials, and the person's pod session stays on the server.
 
 **Local (stdio).** Create `~/.config/solid-mcp/config.json` with mode exactly `0600`
-(`podRoot`, `webId`, `readOnly`, `oidcIssuer` or `tokenUrl`, and a CSS client-credentials
-`clientId`/`clientSecret`), or set the `SOLID_MCP_*` environment variables. Then point the
+(`podRoot`, `webId`, `readOnly`, `oidcIssuer` or `tokenUrl`, a CSS client-credentials
+`clientId`/`clientSecret`, and optionally `clientIri`), or set the `SOLID_MCP_*` environment
+variables. Then point the
 client at the CLI; the package README has copyable Claude Desktop, Claude Code and Codex
 entries. Stdout carries only MCP messages; diagnostics go to stderr.
 
-The stdio CLI has no trusted MCP client identity (it passes no `clientInfo`), so
-`memory_remember`, `memory_recall`, `memory_forget`, `profile_get`, `address_get` and
-`health_query` deliberately refuse locally with the generic "Pod operation failed"
-(pinned in `packages/solid-mcp/test/cli.test.ts`). Do not retry or debug that error on a
-local server: use the remote server for these tools. The generic, context and chat tools
-work locally.
+The stdio CLI identifies itself to the personal tools only by the owner-configured
+`clientIri` / `SOLID_MCP_CLIENT_IRI`: an absolute http(s) IRI without credentials, which the
+owner's policy names as assignee and memory provenance records. It is never derived from the
+secret `clientId`; an invalid value stops startup. Without it, `memory_recall`,
+`profile_get`, `address_get` and `health_query` refuse with "Personal tools require a
+configured client IRI: …" (pinned in `packages/solid-mcp/test/cli.test.ts`). Do not retry:
+ask the owner to set it, or use the remote server. On a default read-only local server
+`memory_remember` and `memory_forget` instead return "write disabled: server is read-only"
+first, before the identity refusal. The generic, context and chat tools work locally
+without a client IRI.
+
+Personal reads never create the owner policy. When `private/pkg/mcp-policy.ttl` does not
+exist they fail closed with "Personal data policy missing: private/pkg/mcp-policy.ttl does
+not exist …": the fix is one `memory_remember` call on a writable server
+(`readOnly: false`), which creates the default policy. A read-only server cannot do that.
 
 ## Tool catalogue
 
@@ -130,8 +141,9 @@ role, text and time, so identical events collapse. Titles and text are redacted 
 storage. `account` is an owner-chosen label such as `Work`, never an email address. To append
 to a stored conversation, resend the same source ID and account; use the stored ID from
 `chat_list` only for `chat_get` and `chat_export`. The chat archive needs a WAC server: it
-writes owner-only `.acl` documents, so on an ACP pod `chat_save` (and capture) fails with
-"Chat protection unavailable".
+writes owner-only `.acl` documents, so on a pod that advertises an ACP `.acr` `chat_save`
+(and capture) fails with "Chat protection unavailable: ACP pods are not supported for chats
+yet". Other unusable ACL discovery fails with plain "Chat protection unavailable".
 
 Automatic capture uses [`@jeswr/agent-session-capture`](../../packages/agent-session-capture/README.md)
 with the same private config and `readOnly: false`:

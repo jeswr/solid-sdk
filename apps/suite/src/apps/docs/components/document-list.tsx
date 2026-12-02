@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Badge,
@@ -19,7 +20,7 @@ import {
   TooltipTrigger,
   toast,
 } from "@jeswr/suite-ui";
-import { Plus, RefreshCw, Star } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,11 +34,13 @@ import { downloadDocument, rowExportJson } from "../editor/export-document";
 import { importDocument } from "../editor/import-document";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useDocsStore } from "../hooks/use-docs-store";
+import { useListView } from "../hooks/use-list-view";
 import { useStarred } from "../hooks/use-starred";
 import type { DocumentEntry } from "../lib/model";
 import { ActionsMenu } from "./actions-menu";
 import { DocsError, DocsSidebar } from "./common";
 import { DeleteDialog } from "./delete-dialog";
+import { DocumentGrid } from "./document-grid";
 import { DownloadMenu } from "./download-menu";
 import { ImportDialog } from "./import-dialog";
 import { ModifiedTime } from "./modified-time";
@@ -62,6 +65,7 @@ export function DocumentList({ session }: { session: PodSession }) {
   const filter = params.get("filter") ?? "all";
   const query = params.get("q") ?? "";
   const { starred, toggle } = useStarred();
+  const { view, choose: chooseView } = useListView();
   const [entries, setEntries] = useState<DocumentEntry[] | null>(null);
   const [localDrafts, setLocalDrafts] = useState<{ webId: string; entries: LocalDraft[] } | null>(
     null,
@@ -122,6 +126,63 @@ export function DocumentList({ session }: { session: PodSession }) {
       setBusy(false);
     }
   };
+  const rowActions = (entry: DocumentEntry) => (
+    <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
+      {(choose) => (
+        <>
+          <DropdownMenuItem asChild>
+            <Link href={`/docs/d/${encodeRef(entry.url)}`}>Open</Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={entry.readOnly}
+            onSelect={choose(() => {
+              dialogRowIndex.current = (rows ?? []).findIndex((row) => row.url === entry.url);
+              setRenaming({ entry, title: entry.title });
+            })}
+          >
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => toggle(entry.url)}>
+            {starred.includes(entry.url) ? "Unstar" : "Star"}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={busy}
+            onSelect={() =>
+              void act(async () => {
+                const source = await store.read(entry.url);
+                if (!source) throw new Error("Missing document");
+                const copy = await copyDocument(store, source, session);
+                router.push(`/docs/d/${encodeRef(copy.url)}`);
+              })
+            }
+          >
+            Make a copy
+          </DropdownMenuItem>
+          <DownloadMenu
+            download={(format) =>
+              void act(async () => {
+                const json = await rowExportJson(entry.url, session);
+                const name = await downloadDocument(json, entry.title, format, session, entry.url);
+                toast.success(`Downloaded ${name}`);
+              })
+            }
+            print={() => router.push(`/docs/d/${encodeRef(entry.url)}?print=1`)}
+          />
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            disabled={entry.readOnly}
+            variant="destructive"
+            onSelect={choose(() => {
+              dialogRowIndex.current = (rows ?? []).findIndex((row) => row.url === entry.url);
+              setDeleting(entry);
+            })}
+          >
+            Move to trash
+          </DropdownMenuItem>
+        </>
+      )}
+    </ActionsMenu>
+  );
   return (
     <SuiteFrame
       app="docs"
@@ -152,6 +213,25 @@ export function DocumentList({ session }: { session: PodSession }) {
             </h2>
           </div>
           <div className="docs-list-create">
+            {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to a toggle pair */}
+            <div className="docs-view-toggle" role="group" aria-label="View">
+              <IconButton
+                label="List view"
+                variant={view === "list" ? "secondary" : "ghost"}
+                aria-pressed={view === "list"}
+                onClick={() => chooseView("list")}
+              >
+                <List aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                label="Grid view"
+                variant={view === "grid" ? "secondary" : "ghost"}
+                aria-pressed={view === "grid"}
+                onClick={() => chooseView("grid")}
+              >
+                <LayoutGrid aria-hidden="true" />
+              </IconButton>
+            </div>
             <TemplateLauncher app="docs" session={session} />
             <Button variant="outline" onClick={() => setImporting(true)}>
               Upload
@@ -228,6 +308,8 @@ export function DocumentList({ session }: { session: PodSession }) {
               </Link>
             </Button>
           </div>
+        ) : view === "grid" ? (
+          <DocumentGrid entries={rows} starred={starred} store={store} actions={rowActions} />
         ) : (
           <table className="docs-table">
             <caption className="sr-only">Your documents</caption>
@@ -264,73 +346,7 @@ export function DocumentList({ session }: { session: PodSession }) {
                   <td className="docs-modified">
                     <ModifiedTime value={entry.modified} />
                   </td>
-                  <td className="docs-row-actions">
-                    <ActionsMenu label={`Actions for ${entry.title || "Untitled document"}`}>
-                      {(choose) => (
-                        <>
-                          <DropdownMenuItem asChild>
-                            <Link href={`/docs/d/${encodeRef(entry.url)}`}>Open</Link>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={entry.readOnly}
-                            onSelect={choose(() => {
-                              dialogRowIndex.current = rows.findIndex(
-                                (row) => row.url === entry.url,
-                              );
-                              setRenaming({ entry, title: entry.title });
-                            })}
-                          >
-                            Rename
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => toggle(entry.url)}>
-                            {starred.includes(entry.url) ? "Unstar" : "Star"}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={busy}
-                            onSelect={() =>
-                              void act(async () => {
-                                const source = await store.read(entry.url);
-                                if (!source) throw new Error("Missing document");
-                                const copy = await copyDocument(store, source, session);
-                                router.push(`/docs/d/${encodeRef(copy.url)}`);
-                              })
-                            }
-                          >
-                            Make a copy
-                          </DropdownMenuItem>
-                          <DownloadMenu
-                            download={(format) =>
-                              void act(async () => {
-                                const json = await rowExportJson(entry.url, session);
-                                const name = await downloadDocument(
-                                  json,
-                                  entry.title,
-                                  format,
-                                  session,
-                                  entry.url,
-                                );
-                                toast.success(`Downloaded ${name}`);
-                              })
-                            }
-                            print={() => router.push(`/docs/d/${encodeRef(entry.url)}?print=1`)}
-                          />
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            disabled={entry.readOnly}
-                            variant="destructive"
-                            onSelect={choose(() => {
-                              dialogRowIndex.current = rows.findIndex(
-                                (row) => row.url === entry.url,
-                              );
-                              setDeleting(entry);
-                            })}
-                          >
-                            Move to trash
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </ActionsMenu>
-                  </td>
+                  <td className="docs-row-actions">{rowActions(entry)}</td>
                 </tr>
               ))}
             </tbody>

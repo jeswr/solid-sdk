@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (account-pinned fetch)
 //
 // App — the host shell's router-free root: logged out → <LoginScreen>; logged in
 // → a @jeswr/app-shell header (FeedbackButton + ThemeToggle + AccountControl) over
 // the LOCAL @jeswr/pod-chat <ChatRooms> pointed at the user's pod. The view
-// receives pod-auth's bounded `auth.fetch` explicitly for all pod reads and writes.
+// receives the session's ACCOUNT-PINNED fetch explicitly for all pod reads and writes.
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame } from "@jeswr/app-shell";
 import { ChatRooms } from "@jeswr/pod-chat/ui";
@@ -31,7 +32,11 @@ import { ChatRooms } from "@jeswr/pod-chat/ui";
 import "@jeswr/solid-elements";
 
 export function App() {
-  const { logout, fetch } = useSession();
+  // `accountFetch`, not `fetch`: sending a message is three requests in a row (create the
+  // message, re-read the room, save the room). Pinned to the account that mounted this view,
+  // the later steps reject if that account signed out or was replaced meanwhile, instead of
+  // running under whoever is signed in by then.
+  const { logout, accountFetch } = useSession();
 
   return (
     <SessionGate
@@ -50,13 +55,13 @@ export function App() {
           <main className="app-main">
             {/* podRoot + webId only — ChatStore derives the pod-chat/rooms/ +
                 pod-chat/messages/ containers from the pod root (and registers them in
-                the user's Type Index for cross-app discovery). Pod reads and writes use
-                the session's bounded fetch. */}
+                the user's private Type Index for cross-app discovery). Pod reads and
+                writes use the session's bounded, account-pinned fetch. */}
             <ChatRooms
               key={JSON.stringify([session.webId, session.podRoot])}
               podRoot={session.podRoot}
               webId={session.webId}
-              fetch={fetch}
+              fetch={accountFetch}
               title="Your chat"
             />
           </main>

@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { literalMapper, XSD } from "@jeswr/model-runtime";
 import { DataFactory, Store } from "n3";
-import { compiledForms, compileForm, localName } from "./compile.js";
+import { compiledForms, compileForm, keyOrder, localName } from "./compile.js";
 import { checkedPrefixes, DASH, LIMIT, put, RDF, RDFS, SH, withPrefixes } from "./rdf.js";
 import { type FieldDescriptor, FormAdmissionError, type FormModel } from "./types.js";
 
@@ -102,13 +103,18 @@ export function formToShapes(form: FormModel): Store {
     const displayFields = [...model.fields].sort(
       (a, b) => (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY),
     );
+    // Derived keys take their suffixes in the compiler's order (sh:order, then path).
     const usedKeys = new Set<string>();
-    for (const field of displayFields) {
+    const sourceNames = new Map<FieldDescriptor, string | undefined>();
+    for (const field of [...model.fields].sort(keyOrder)) {
       const base = field.name ?? localName(field.path);
       let expectedKey = base;
       for (let suffix = 2; usedKeys.has(expectedKey); suffix++) expectedKey = `${base}_${suffix}`;
-      const sourceName = field.name ?? (field.key !== expectedKey ? field.key : undefined);
+      sourceNames.set(field, field.name ?? (field.key !== expectedKey ? field.key : undefined));
       usedKeys.add(field.key);
+    }
+    for (const field of displayFields) {
+      const sourceName = sourceNames.get(field);
       if (++fields > LIMIT.fields) fail("field limit");
       for (const key of Object.keys(field)) if (!FIELD_KEYS.has(key)) fail(key);
       const prop = DataFactory.blankNode();

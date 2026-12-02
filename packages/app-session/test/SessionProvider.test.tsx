@@ -465,10 +465,30 @@ describe("App session shared authentication", () => {
       await loggingOut;
     });
     expect(settled).toBe(true);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "We couldn't sign you out. Try again.",
+    // The sign-in screen has no sign-out control, so the provider retried once by itself.
+    expect(fake.auth.logout).toHaveBeenCalledTimes(2);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "We couldn't finish signing you out. This device may still hold your session: reload, then sign out again.",
     );
+    expect(alert).not.toHaveTextContent("Try again");
     expect(document.body).not.toHaveTextContent("SECRET");
+  });
+
+  it("retries a failed logout once and reports nothing when the retry succeeds", async () => {
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue(identity);
+    fake.auth.logout.mockRejectedValueOnce(new Error("storage busy"));
+    mount(fake);
+    await screen.findByTestId("file-browser");
+    await ready();
+    await act(async () => {
+      await session.logout();
+    });
+    expect(fake.auth.logout).toHaveBeenCalledTimes(2);
+    expect(session.webId).toBeNull();
+    expect(session.error).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("falls back to verified core roots when public profile display data is unavailable", async () => {
@@ -481,13 +501,31 @@ describe("App session shared authentication", () => {
     expect(fake.auth.fetch).not.toHaveBeenCalled();
   });
 
-  it("uses the existing origin fallback when the profile has no pim:storage", async () => {
+  it("opens the core's verified root when the public profile lists no pim:storage", async () => {
+    // LWS-style account: the storage is asserted through the linked description pod-auth follows.
     const turtle = await publicProfile(false);
     seams.publicFetch.mockResolvedValue(
       new Response(turtle, { headers: { "content-type": "text/turtle" } }),
     );
     const fake = fakePodAuth();
     fake.auth.restore.mockResolvedValue(identity);
+    mount(fake);
+    await screen.findByTestId("file-browser");
+    expect(session.session).toMatchObject({
+      podRoot: POD_ROOT,
+      podRootIsFallback: false,
+      displayName: "Alice Example",
+    });
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("uses the existing origin fallback when neither the core nor the profile has a storage", async () => {
+    const turtle = await publicProfile(false);
+    seams.publicFetch.mockResolvedValue(
+      new Response(turtle, { headers: { "content-type": "text/turtle" } }),
+    );
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue({ ...identity, storages: [] });
     mount(fake);
     await screen.findByTestId("file-browser");
     expect(session.session).toMatchObject({

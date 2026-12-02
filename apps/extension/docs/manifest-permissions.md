@@ -95,6 +95,15 @@ createdAt, expiresAt?}` independently of origin/API grants. These records author
 `window.solid` access and do not register the MAIN-world fetch patch. Removal/sign-out
 revokes the profile's form-fill records; expired or malformed records cannot select a profile.
 
+Form-fill data is read by the worker only: the public profile without credentials, then
+authenticated GETs confined to the profile's pod origins. Those are up to eight documents
+the profile links, and, for address, the personal knowledge graph under each profile
+`pim:storage` (at most four): `private/pkg/`, `private/pkg/mcp/` and every immediate
+`<uuid>.trig` member, whatever it is about (at most 512 resources, 4 MiB and 10 seconds;
+never a URL a listing or fact supplies, never a redirect). Only the chosen address is
+used; nothing read is stored. When the graph cannot be read in full, the preview receives
+a reason code (`addressNotice`: `unreadable` or `over-budget`) and no address.
+
 The ISOLATED script runs in all HTTP(S) frames so an editable context-menu click can be
 routed by `frameId`. The worker derives the requesting origin from Chrome's sender origin
 and document URL, cross-checks the tab's top origin, and refuses opaque, insecure and

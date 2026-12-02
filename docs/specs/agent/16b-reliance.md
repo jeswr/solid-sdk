@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Reliance
@@ -13,17 +14,17 @@ Authenticity says who made a statement. The trust framework says whether to acce
 this kind of statement. Neither says how much weight this particular statement should get
 now. A balance from Sam's bank is from an accepted authority, but if it is six months old it
 is no use for a mortgage. Sam's own note of their salary is authentic and Sam is certainly
-entitled to say it, but a payroll record should win when the two differ. A reliance suite
+entitled to say it, but a payroll record should win when the two differ. A reliance profile
 says how such judgments are expressed and made.
 
 It has three parts: how quality is described in a message, how a receiver decides whether
 that is good enough for a task, and which statement prevails when two disagree.
 
-## What a reliance suite must define
+## What a reliance profile must define
 
 - **RL-1. Quality information.** What a statement says about itself: when it was made, the
   period it covers, how it was produced (measured, recorded, reported by the subject,
-  estimated, derived, produced by a model), and, if the suite uses it, how sure the source
+  estimated, derived, produced by a model), and, if the profile uses it, how sure the source
   is.
 - **RL-2. Who states it.** Which party states each item of quality information. The source
   states its own method and confidence. The receiver works out age.
@@ -42,23 +43,23 @@ that is good enough for a task, and which statement prevails when two disagree.
   with no stated method MUST be treated as an opinion, and a model's own estimate of its
   confidence MUST be marked as uncalibrated unless a method is recorded.
 - **RL-8. A person may choose to rely.** Between people there is often no register and no
-  accepted method: one side can show only what it says about itself. A profile MAY name
+  accepted method: one side can show only what it says about itself. A domain profile MAY name
   kinds of claim that a person may choose to rely on. Such a statement is still not
-  admitted and never reaches the core. When an action depends on it, the outbound mandate
-  check leads to step-up authorization, with `method-not-accepted`, and the gate shows
-  the principal the statement, who made it and that nobody vouches for it (UNS-18, UNS-19).
-  A yes covers that action only. A profile SHOULD NOT name a kind of claim this way when
-  the action pays, or discloses personal data to anyone but the person who made the
-  statement.
+  admitted and never reaches the core. When an action depends on it and the mandate lets
+  someone decide, the outbound mandate check leads to step-up authorization with
+  `method-not-accepted`. The gate shows the approver the mandate authorizes the statement,
+  who made it and that nobody vouches for it (UNS-18, UNS-19). A yes covers that action
+  only. A domain profile SHOULD NOT name a kind of claim this way when the action pays or
+  discloses personal data to anyone but the person who made the statement.
 
 ## Which checks draw on it
 
 Inbound reliance. Outbound accountability, which makes sure quality information goes out with each
 claim and that a derived or self-reported claim is not presented as first-hand.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
+| Profile | Name | Status | Builds on | Maturity of what it builds on |
 |---|---|---|---|---|
 | `precedence-rules` | Precedence and freshness rules | Baseline | PROV-O for sources; ranked statements | This work |
 | `stated-confidence` | Stated confidence | Sketch | Data Quality Vocabulary; RDF 1.2 annotations | Draft |
@@ -86,7 +87,7 @@ oldest input, and the lowest-ranked method among them. Its method is `derived`, 
 record of the derivation says what it rests on, so "derived from statements recorded by an
 authority" and "derived from the subject's own figures" are told apart. A rule that needs
 complete inputs and does not have a statement of completeness gives a `partial` result;
-the profile says, per kind of claim, whether a task accepts one. Otherwise the check gives
+the domain profile says, per kind of claim, whether a task accepts one. Otherwise the check gives
 `fail` with `completeness-not-established`.
 
 A principal marks their own facts with a rank and, if they wish, a rule:
@@ -101,7 +102,7 @@ So Sam can record "my salary is about 52,000" as `normal`, and the payroll provi
 prevails when it arrives. A patient can record a health fact as `yield-to: clinician`:
 probably right, but take the doctor's word over mine.
 
-**Example.** The mortgage profile says income for an application must be
+**Example.** The mortgage domain profile says income for an application must be
 `recorded-by-authority` by a payroll provider or tax authority, no older than three months.
 Sam's own figure is `reported-by-subject`. Both are in memory. The application uses the
 payroll figure, and the record shows why.
@@ -112,14 +113,14 @@ Each statement can carry a number between 0 and 1 for how sure its source is, wi
 method that produced the number and whether the uncertainty is about the world or about the
 source's knowledge of it. A receiver sets a threshold per task. RL-7 applies: a confidence
 with no method does not meet any threshold, and a model's own estimate is recorded as
-uncalibrated. There is no standard property for confidence; the suite uses quality
+uncalibrated. There is no standard property for confidence; the profile uses quality
 measurements from the Data Quality Vocabulary attached to individual statements. Sketch
 only.
 
 ### `corroboration`
 
 A claim is relied on only when two sources that are independent of each other agree within
-a stated tolerance. The suite defines what counts as independent: two statements derived
+a stated tolerance. The profile defines what counts as independent: two statements derived
 from the same record are one source. It suits claims where no single authority exists.
 Sketch only.
 
@@ -127,7 +128,7 @@ Sketch only.
 
 A third party certifies that a data set or an index meets a stated quality policy, such as
 "accurate, up to date and complete". The receiver accepts the certifier through its trust
-framework suite and then relies on records from the certified source without checking each
+framework profile and then relies on records from the certified source without checking each
 one's quality. It suits bulk data and indexes. Sketch only.
 
 ## Open questions

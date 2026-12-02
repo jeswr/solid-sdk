@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (loading status announced; neutral startup label)
 import type { ReactNode } from "react";
 import { useSession } from "./SessionProvider.js";
 import type { DerivedSession } from "./session-derivation.js";
@@ -28,9 +29,15 @@ export function SessionGate({ appName, login, children, renderLoading }: Session
   const { webId, session, restoringSession, ready, error } = useSession();
   if (!webId || !session) {
     if (restoringSession || (!ready && !error) || (webId && !session)) {
-      const label = restoringSession ? "Restoring your session…" : "Loading your account…";
+      // No account exists yet while startup (or a retry of it) is still running.
+      const label = restoringSession
+        ? "Restoring your session…"
+        : webId
+          ? "Loading your account…"
+          : "Starting sign-in…";
+      // No `aria-busy` here: assistive technology may hold back a live status inside a busy region.
       return (
-        <main className="login-screen" aria-busy="true">
+        <main className="login-screen" data-loading="true">
           <section className="login-card">
             <h1>{appName}</h1>
             <p className="login-sub">

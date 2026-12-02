@@ -68,6 +68,9 @@ export function validateConstraintTerm(raw: unknown, field: ManifestField): Cons
   if (typeof t.value !== "string" || t.value.length > 4096) fail("invalid term value");
   if (field.kind === "nested" || field.collection === "ordered")
     fail("hasValue requires a scalar value field");
+  // The term below is read and canonicalised through the default number mapper, which
+  // has no exact projection: property constraints and invariant atoms both fail closed.
+  if (field.decimal !== undefined) fail("hasValue is not supported on an exact decimal field");
   let term: ConstraintTerm;
   let value: unknown;
   try {

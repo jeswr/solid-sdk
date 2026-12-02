@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -15,7 +16,7 @@ This family of documents describes how software agents that act for people and o
 can deal with each other, and with ordinary services, in a way that can be checked afterwards.
 It builds on the September 2026 framework draft (0.3) and its outline (0.2). Those set out the
 concepts. This revision adds three things: a processing model (the checks an agent runs on
-every message in and every action out), a layered set of interchangeable suites, and a
+every message in and every action out), a layered set of interchangeable profiles, and a
 conformance method based on recorded traces.
 
 ## Status
@@ -42,7 +43,8 @@ reasoning sees it: integrity, trust framework, mandate, conditions of use, relia
 action the agent proposes passes five **outbound checks**, in order, before anything leaves:
 mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
 covers spending, rate and other limits. When the gate holds an action for **step-up
-authorization**, it asks the principal to approve that exact action. The checks are
+authorization**, it asks the principal, or a **designated approver** the mandate names, to
+approve that exact action. The checks are
 ordinary code. Each check writes its verdict and the rule that decided it to a **record**.
 
 This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
@@ -55,7 +57,7 @@ scripted program stands in for the neural core. The gates are the same.
 
 No single standard supplies all of this, and different communities will make different
 choices. So the family is split into eleven **layers**. Each layer answers one question. For each
-layer there are interchangeable **suites**. One suite per layer is a **configuration**. Two
+layer there are interchangeable **profiles**. One profile per layer is a **configuration**. Two
 agents can work together when they share a configuration they both accept. The **baseline
 configuration** is the one every implementation is asked to support, so that two strangers'
 agents always have something in common.
@@ -67,7 +69,7 @@ check how the rule was applied can treat the result as data. The answer to a que
 zero-knowledge proof and a joint computation are three ways of giving that last assurance,
 not three different things.
 
-A suite counts only when it has run. Every suite and every configuration is backed by a
+A profile counts only when it has run. Every profile and every configuration is backed by a
 **trace**: the record of a real run of a named scenario. The traces are the test suite, and
 they are what the explorer site replays.
 
@@ -76,7 +78,7 @@ they are what the explorer site replays.
 | Document | What it is | Part of the September outline |
 |---|---|---|
 | [00 Overview and map](00-overview.md) | This page | |
-| [01 Core](01-core.md) | Terms, the verifiable message, the checks and their outcomes, the record, configurations. Normative. | A. Conceptual framework |
+| [01 Answerable Core](01-core.md) | Terms, the verifiable message, the checks and their outcomes, the record, configurations. Normative. | A. Conceptual framework |
 | [02 Reference architecture](02-reference-architecture.md) | Two gates around a black-box core, and its variants. Not normative. | A (informative) |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |
 | [05 The model and the wire](05-model-and-wire.md) | What a message is made of as data: one RDF model, its JSON-LD and Turtle forms, the signed document and attachments. Normative. | A. Conceptual framework |
@@ -92,9 +94,9 @@ they are what the explorer site replays.
 | [19 Accountability and redress](19-accountability.md) | What happens when something goes wrong | C. Mechanism profiles, F. Assurance |
 | [10 Transport](10-transport.md) | How a message gets there | E. Bindings |
 | [11 Data access](11-data-access.md) | How the content gets there | E. Bindings |
-| [20 Baseline configuration](20-baseline.md) | The recommended default, one suite per layer, and the path up from plain email | D. Descriptions |
+| [20 Baseline configuration](20-baseline.md) | The recommended default, one profile per layer, and the path up from plain email | D. Descriptions |
 | [21 Trust roots (draft)](21-trust-roots.md) | The proposed trust anchor store: roots only, keys resolved at check time. Draft. | C. Mechanism profiles |
-| [30 Mortgage profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
+| [30 Mortgage domain profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
 | [35 Use cases](35-use-cases.md) | Seventy situations in fifteen sectors: what makes each hard, what goes wrong, and where messages in agreed terms stop working. Informative. | A. Use cases |
 | [40 Conformance](40-conformance.md) | The trace format, expected outlines, and what a claim of conformance means | G. Conformance |
 | [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards | G. Governance |
@@ -102,7 +104,7 @@ they are what the explorer site replays.
 
 The property documents follow the paper’s order for identifiers, semantic interoperability,
 mandate, provenance, integrity, trust framework, reliance, conditions of use, commitment,
-and accountability. The core defines provenance as part of the message. *Derived data
+and accountability. Answerable Core defines provenance as part of the message. *Derived data
 and inference* describes what to record for derived statements. Transport and data access
 are binding layers. The trust framework says whether to accept a source, and reliance says
 how much weight its statement gets for the task in hand.
@@ -126,6 +128,8 @@ choose a mechanism. Most checks draw on more than one layer.
 | Outbound 5. Accountability | Authenticity, reliance, accountability |
 
 ## Conventions
+
+Earlier drafts called profiles "suites".
 
 The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119 and RFC 8174.
 Each requirement has an identifier, such as `CORE-IN-3`, so that a trace can cite the clause a

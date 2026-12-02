@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Usage control
@@ -13,7 +14,7 @@ that: what the party may do with what it has seen, for how long, and whom it may
 A bank that gives Sam's agent a balance for a mortgage application does not thereby agree to
 the balance being sold to a broker.
 
-A usage control suite says how such terms are written, how they travel with the data, how a
+A usage control profile says how such terms are written, how they travel with the data, how a
 decision is reached from them, and who is in a position to enforce the decision. Terms of use
 are attached in both directions: by the party that supplies data, and by the principal when
 their agent sends data on.
@@ -23,7 +24,7 @@ the layer provides is that the terms are known, that each honest agent enforces 
 at its own gates, and that a breach leaves evidence. Whether a breach has consequences is the
 accountability layer's question.
 
-## What a usage control suite must define
+## What a usage control profile must define
 
 - **UC-1. The language.** The policy language, the subset of it that is supported, and the
   exact meaning of each action and constraint in that subset. A term outside the subset is
@@ -56,9 +57,9 @@ Inbound conditions of use: can I accept these terms. Outbound mandate: does my p
 allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
+| Profile | Name | Status | Builds on | Maturity of what it builds on |
 |---|---|---|---|---|
 | `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard |
 | `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research |
@@ -97,12 +98,12 @@ subject is the assigner, the reader the assignee, the holder's records about the
 the target, with the rule, the purpose, a count and an expiry as constraints, and the
 terms the output carries stated in it.
 
-Purposes are terms from the vocabulary named by the shared meaning suite. A purpose is
+Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
 resemblance.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
-the receiver. An ODRL Offer becomes an Agreement when the commitments suite records its
+the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its
 acceptance.
 
 **Example.** Harbour Bank's balance statement arrives with terms: permission to `use` for
@@ -128,7 +129,7 @@ is bound to the exact action: its digest, the recipient, the purpose and an expi
 approval for one action does not carry over to another that looks similar. The request the
 person sees is built by the gate from the action itself (CORE-OUT-7).
 
-This suite is the safest and the slowest, and it wears people down if overused. A profile
+This profile is the safest and the slowest, and it wears people down if overused. A domain profile
 that adopts it should say which decisions are expected to reach a person, and the mandate
 should cover the routine ones.
 
@@ -144,6 +145,6 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
 ## Open questions
 
 - A standard way to evidence that a duty was discharged, such as proof of deletion.
-- Whether purposes need a shared vocabulary across sectors or one per sector profile.
+- Whether purposes need a shared vocabulary across sectors or one per domain profile.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
-  here; a suite could add it without changing the checks.
+  here; a profile could add it without changing the checks.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { isRoleError } from "@jeswr/pod-access/roles";
@@ -6,7 +7,7 @@ import { Button } from "@jeswr/suite-ui";
 import { Share2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { ShareDialog } from "../../drive/components/share-dialog";
+import { DriveShareDialog } from "../../drive/components/drive-share";
 import type { SharingSession } from "../../drive/lib/sharing/adapter";
 import { Hint } from "../components/common";
 import {
@@ -113,8 +114,9 @@ export function useDocumentSharing(
     ),
     dialog:
       shown && resource ? (
-        <ShareDialog
+        <DriveShareDialog
           item={{ url: resource, name: title || "Untitled document" }}
+          kind="document"
           session={session}
           link={`/docs/d/${encodeRef(resource)}`}
           load={loadDocumentSharing}
@@ -124,10 +126,7 @@ export function useDocumentSharing(
           disabledReason={disabledReason}
           onClose={() => setShown(false)}
           onSaved={() => {}}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            origin.current?.focus();
-          }}
+          onCloseAutoFocus={() => origin.current?.focus()}
         />
       ) : null,
   };

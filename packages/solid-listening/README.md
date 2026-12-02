@@ -242,9 +242,12 @@ section of `codegen/media.shapes.ttl`; its header lists every mapping and narrow
 - **Facade** (`src/library.ts`): `libraryTypeQuads(view, subject)` stamps the sector
   class and its schema.org co-type (`LIBRARY_CO_TYPES`); `libraryFieldQuads(view,
   subject, field, value)` returns the quads one generated field writes, throwing
-  `RangeError` when the model rejects a defined value. Writes run on a scratch store:
-  a wrapper on the live dataset re-checks alias migration over every typed subject under
-  a 10,000-read budget, which a whole library or a month of history exceeds.
+  `RangeError` when the model rejects a defined value. Writes run on a scratch store
+  and return quads, so the app validates a value before it touches the live dataset and
+  clears the field's legacy predicates itself. This is no longer needed for size: the
+  runtime skips its alias-migration audit (and its 10,000-read budget) for a model
+  without aliases, so a generated wrapper also writes directly to a large live dataset
+  (pinned in `test/library.test.ts`).
 
 What stays in the app, because the generator cannot express it:
 
@@ -273,9 +276,17 @@ Pinned in `apps/suite/test/music/compatibility.test.ts`:
   (`+020000-…`). The app's reader parses dates with `Date`, so it skips such a play.
 - Negative zero durations are written as `"0"` (previously `"-0"`); the value read back
   is the same.
-- An IRI containing U+0085 (NEXT LINE), as a value or a subject, is rejected where the
-  old writer accepted it, and a blank-node subject is rejected by the generated wrapper.
-  No app path produces either.
+- An IRI containing DEL or any C1 control character (U+007F to U+009F, which includes
+  U+0085 NEXT LINE), as a value or a subject, is rejected where the old writer accepted
+  it: `RangeError` for a value, `TypeError` for a subject.
+- A blank-node subject is rejected by the generated wrapper with `TypeError`, for a
+  write and also for a clearing write (`undefined`), because the wrapper is built before
+  the value is examined. The old code wrote to a blank node. No app path produces one.
+- A value of the wrong JavaScript type (`isrc = 5`, `loved = "yes"`) is rejected with
+  `RangeError`; the old writer emitted `"5"^^xsd:integer` and `"yes"^^xsd:boolean`.
+
+The package pins the last three, and the year rule for both `startTime` and `endTime`,
+in `test/library.test.ts`.
 
 ## License
 

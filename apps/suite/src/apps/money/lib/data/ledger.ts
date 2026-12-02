@@ -4,6 +4,7 @@
 import {
   addAmounts,
   type Category,
+  DEFAULT_DESCRIPTION,
   isTransactionWritable,
   MoneyDocument,
   createTransfer as modelTransfer,
@@ -37,6 +38,9 @@ function assertStoredWritable(document: MoneyDocument, id: string) {
     throw new Error(READ_ONLY_TRANSACTION, { cause });
   }
 }
+/** Shown when a move to another month would drop a stored description Money could not read. */
+export const UNREADABLE_DESCRIPTION =
+  "This transaction's description is stored in a form Money can't read, so moving it to another month would lose it. Enter a new description, or keep the date in the same month.";
 export async function allTransactions(client: MoneyClient): Promise<Transaction[]> {
   const store = storeOf(client);
   const listing = await store.read("transactions/");
@@ -152,6 +156,14 @@ export async function updateTransaction(
   if (moving) {
     // A completed destination never authorises removal of a subsequently changed source.
     if (current && !sameTransaction(current, original)) throw new MoneyIoError(412);
+    // The copy would carry only the default text and the source's stored terms would then
+    // be deleted. An explicit new description is an edit and may replace them.
+    if (
+      current &&
+      value.description === DEFAULT_DESCRIPTION &&
+      source.document.unreadableDescription(current.id).length
+    )
+      throw new Error(UNREADABLE_DESCRIPTION);
     const readDestination = () => store.read(moved.id.slice(0, moved.id.indexOf("#")));
     const destination = await readDestination();
     await reconcileMutation(

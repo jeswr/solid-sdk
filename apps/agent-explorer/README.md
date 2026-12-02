@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -5,7 +6,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable agent explorer
 
-A no-build static site that replays `agent-trace/0.1` traces of software agents handling a mortgage request: every message, every inbound and outbound gate check, every decision. Each gate has five named checks. Outbound Mandate includes the limits verdict from the trace. The gate can hold the exact action for step-up authorization by the principal. The site also explains the reference architecture, the verifiable message, the spec layers and suites, the requirements, the specifications and the roadmap.
+A no-build static site that replays `agent-trace/0.1` traces of software agents handling a mortgage request: every message, every inbound and outbound gate check, every decision. Each gate has five named checks. Outbound Mandate includes the limits verdict from the trace. The gate can hold the exact action for step-up authorization by the principal or a designated approver, as the mandate allows. The site also explains the reference architecture, the verifiable message, the spec layers and profiles, the requirements, the specifications and the roadmap.
 
 - Run: `node scripts/bundle-data.mjs` once, then `python3 -m http.server` and open `http://localhost:8000/`, or serve the folder from any static host. No dependencies or external network calls. Trace loading needs HTTP; browsers block `fetch` from `file://`.
 - Data: `node scripts/bundle-data.mjs` (or `pnpm run bundle`) writes `data/bundle.js` (metadata and trace summaries) and one JSON document per trace in `data/traces/`, from `data/model.json`, `data/scenarios.json`, `data/roadmap.json`, `traces/*.json`, `tours/*.json` and `../../docs/specs/agent/*.md`. It includes optional requirement matrices from `../../packages/agent-reference/conformance/*.json` or a local copy in `data/conformance/`. Rerun it after any change to those files.
@@ -14,7 +15,7 @@ A no-build static site that replays `agent-trace/0.1` traces of software agents 
 - Links: the URL hash holds the state, for example `#/explore?scenario=mortgage-core&config=baseline&step=5&level=checks`; add `&play=1` to play and `&present=1` for a recording view.
 - Navigation: every link and control goes through `AX.go` (js/util.js). The page routes from its own copy of the hash and mirrors it to the address bar, so it also works inside a framed viewer that passes only a plain `#name`.
 - Hosted copy: `node scripts/build-artifact.mjs <out-dir>` writes a copy whose `index.html` has no document skeleton, for hosts that add their own.
-- Specifications: `../../docs/specs/agent/`. Suite ids in `data/model.json` must match the layer documents.
+- Specifications: `../../docs/specs/agent/`. Profile IDs in `data/model.json` must match the layer documents.
 
 ## Brief 30
 

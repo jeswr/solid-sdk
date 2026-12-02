@@ -12,7 +12,7 @@
 import type { SignedInSession } from "@jeswr/app-session/react";
 import { ThemeProvider } from "@jeswr/app-shell";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const logout = vi.fn();
@@ -27,16 +27,33 @@ const signedIn: SignedInSession = {
   },
 };
 
+// `replaced` lets one test swap the session in a single render, with no signed-out step.
+const seams = vi.hoisted(() => ({
+  replaced: null as SignedInSession | null,
+  lifecycle: vi.fn(),
+}));
 vi.mock("@jeswr/app-session/react", async (original) => ({
   ...(await original<typeof import("@jeswr/app-session/react")>()),
   SessionGate: ({ children }: { children: (identity: SignedInSession) => ReactNode }) =>
-    children(signedIn),
-  useSession: () => ({ ...signedIn, logout, fetch: globalThis.fetch }),
+    children(seams.replaced ?? signedIn),
+  useSession: () => ({
+    ...(seams.replaced ?? signedIn),
+    logout,
+    fetch: globalThis.fetch,
+    accountFetch: globalThis.fetch,
+  }),
 }));
 
 // Stub the pod-chat rooms view so the header test doesn't drive a live pod fetch.
 vi.mock("@jeswr/pod-chat/ui", () => ({
-  ChatRooms: () => <div data-testid="chat-rooms" />,
+  ChatRooms: ({ webId }: { webId: string }) => {
+    // biome-ignore lint/correctness/useExhaustiveDependencies: records each mount once.
+    useEffect(() => {
+      seams.lifecycle("mount", webId);
+      return () => seams.lifecycle("unmount", webId);
+    }, []);
+    return <div data-testid="chat-rooms" />;
+  },
 }));
 
 import { App } from "./App";
@@ -53,6 +70,8 @@ afterEach(() => {
   cleanup();
   document.documentElement.removeAttribute("data-solid-extension");
   logout.mockReset();
+  seams.replaced = null;
+  seams.lifecycle.mockReset();
 });
 
 describe("App header — extension duplicate-chrome fix", () => {
@@ -83,4 +102,25 @@ describe("App header — extension duplicate-chrome fix", () => {
     // The rest of the header chrome (not duplicated by the extension) stays.
     expect(screen.getByRole("button", { name: /feedback/i })).toBeInTheDocument();
   });
+});
+
+it("remounts the rooms view when the session is replaced without a signed-out step", () => {
+  // The view holds per-account state (open room, drafts, listing). The shared provider
+  // signs out between accounts today; the `key` keeps that state apart even if it did not.
+  const view = renderApp();
+  const bob = "https://bob.example/profile/card#me";
+  seams.replaced = {
+    webId: bob,
+    session: { webId: bob, podRoot: "https://bob.example/", podRootIsFallback: false },
+  };
+  view.rerender(
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>,
+  );
+  expect(seams.lifecycle.mock.calls).toEqual([
+    ["mount", signedIn.webId],
+    ["unmount", signedIn.webId],
+    ["mount", bob],
+  ]);
 });

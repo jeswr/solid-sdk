@@ -336,11 +336,15 @@ describe("exact decimal config", () => {
       const turtle = await price.serialize(DOC, { amount: v, fee: v, currency: "USD" });
       expect(await price.parseDocument(DOC, turtle)).toMatchObject({ amount: v, fee: v });
     }
-    for (const v of [".5", "5.", "1e3", " 1", "１", "9".repeat(65), 1.5]) {
+    for (const v of [".5", "5.", "1e3", " 1", "１", "9".repeat(65)]) {
       const store = price.build(DOC, { amount: v, currency: "USD" });
       expect(store.getQuads(DOC, `${EX}amount`, null, null)).toHaveLength(0);
       expect(price.parse(DOC, store)).toBeUndefined();
     }
+    // pr576 F7: a number is a caller error, not a value to drop silently.
+    expect(() => price.build(DOC, { amount: 1.5, currency: "USD" })).toThrow(
+      /exact decimal: supply its lexical string, not a number/,
+    );
   });
 
   it("the emitted model.js imports and runs with the exact mapping", async () => {
@@ -405,16 +409,16 @@ describe("exact decimal config", () => {
       /sh:in/,
     ],
     [
-      "sh:minInclusive",
+      "a fractional sh:minInclusive",
       { amount: { decimal: "exact" } },
-      { amountExtra: "; sh:minInclusive 0" },
-      /numeric bounds/,
+      { amountExtra: "; sh:minInclusive 0.5" },
+      /can only project safe-integer numeric bounds/,
     ],
     [
-      "sh:maxInclusive",
+      "a fractional sh:maxInclusive",
       { amount: { decimal: "exact" } },
-      { amountExtra: "; sh:maxInclusive 100" },
-      /numeric bounds/,
+      { amountExtra: "; sh:maxInclusive 99.99" },
+      /can only project safe-integer numeric bounds/,
     ],
     [
       "a numeric default",

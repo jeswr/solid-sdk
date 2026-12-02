@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
+import type { ResourceGrant } from "./grants.js";
+
 /** Structural key-value seam; values must support structured cloning, including CryptoKeys. */
 export interface KvStore<T extends {} = {}> {
   getItem(key: string): Promise<T | null>;
@@ -55,6 +58,22 @@ export interface PodAuthOptions {
    * supplied in init replay without buffering and are not limited. `0` buffers only empty bodies.
    */
   maxReplayBodyBytes?: number;
+  /**
+   * Transport for pod-auth's OWN unauthenticated reads on the browser path, e.g. so a host that
+   * allow-lists origins (a desktop webview's CSP) can gate them. Called with a single `Request`, which it
+   * must forward unchanged, and only for body-less GET/HEAD requests with no Authorization, DPoP,
+   * Proxy-Authorization or Cookie header, handed over with `credentials: "omit"`: authorization-server and
+   * challenge-driven metadata discovery, the Client Identifier Document, the WebID profile (including the
+   * engine's issuer verification), storage descriptions and their confirming HEADs. It never sees token,
+   * registration or revocation requests (POSTs), refresh or DPoP-proof traffic, the PKCE verifier, or any
+   * request made through `auth.fetch` or `auth.fetchFor`, and it is not an enforcement point for those
+   * origins. Pod-auth's HTTPS/loopback check runs first; the result must be a `Response`, must not
+   * have followed a redirect the request did not ask for, and is read under a 1 MiB cap
+   * (`InvalidInjectedResponseError`). The engine's 8 s WebID-read deadline includes this function's
+   * time. A rejection surfaces as `InjectedFetchError` whose `cause` is the rejection itself.
+   * Not accepted together with a CID agent subject (`lws.subject.cid`).
+   */
+  fetch?: typeof fetch;
 }
 
 /** Existing CID identity and its caller-owned signing key; no key is generated implicitly. */
@@ -130,13 +149,20 @@ export interface LoginHint {
   webId?: string;
   issuer?: string;
 }
-export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge";
+export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge" | "grants";
 export interface AuthEvent {
   type: AuthEventType;
   identity: Identity | null;
   timestamp: number;
   /** Challenged resource; supplied for challenge events. */
   url?: string;
+  /** The account's resource grants after the change; supplied for grants events. */
+  grants?: readonly ResourceGrant[];
+}
+
+/** Options for one {@link PodAuth.grantResource} call. */
+export interface GrantResourceOptions {
+  signal?: AbortSignal;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -230,4 +256,28 @@ export interface PodAuth {
   /** Reports current claims without discovery, refresh or UI interaction. */
   identity(): Promise<Identity | null>;
   on(event: AuthEventType, handler: (event: AuthEvent) => void): () => void;
+  /**
+   * Let the signed-in account open one resource or container on someone else's storage, which
+   * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
+   * the browser reports user activation, a call without one is refused. The grant receives this
+   * account's credentials for reads and writes alike, and nothing else changes: it never becomes
+   * a storage, an authorization-server trust anchor or a login context, and redirects out of it
+   * get no credentials. Grants stay in memory for this account and end at logout, expiry or
+   * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
+   * returns the covering grant (the same object), so callers granting the same or nested URLs
+   * share one grant. Interactive cores only; agents and test doubles may omit it.
+   */
+  grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
+  /**
+   * Remove a grant by grant or exact root. Returns true on removal. Grants are not
+   * reference-counted: this ends the grant for every caller that holds it, including callers
+   * whose grant request returned this covering grant. Apps sharing one grant between views
+   * count holders themselves. Each credentialed send checks the current boundary synchronously
+   * before transport starts, so no credentialed send for the grant begins after this returns.
+   */
+  revokeResource?(grant: ResourceGrant | string): boolean;
+  /** This account's current resource grants, in the order they were made. */
+  grants?(): readonly ResourceGrant[];
+  /** Whether `url` is inside one of this account's resource grants. Synchronous. */
+  isWithinGrantedScope?(url: string | URL): boolean;
 }

@@ -173,3 +173,26 @@ export function pathParent(url: string, root: string): string | null {
   const parent = new URL(target.pathname.endsWith("/") ? ".." : ".", target);
   return parent.href;
 }
+
+// A verification HEAD that failed with one of these said nothing about the created resource:
+// the exchange did not complete, or the caller may append but not read. Every other failure
+// (404, a redirect, malformed or oversized headers) contradicts the Location and stays opaque.
+const UNOBSERVED = new Set(["network", "server", "rate-limited", "unauthenticated", "forbidden"]);
+
+/**
+ * Error for a POST create whose Location passed every pre-HEAD check but whose verification
+ * HEAD failed. An unobservable destination is reported in `committedUrl` so the caller can
+ * reconcile instead of repeating the POST; a contradicted one is withheld. Never retryable.
+ */
+export function unverifiedCreate(parent: string, dest: string, cause: unknown): StorageError {
+  const unobserved = cause instanceof StorageError && UNOBSERVED.has(cause.code);
+  return new StorageError("invalid-response", {
+    method: "POST",
+    url: parent,
+    retryable: false,
+    message: unobserved
+      ? "Created, but could not observe the created Location"
+      : "Could not verify created Location",
+    ...(unobserved ? { committedUrl: dest, cause } : {}),
+  });
+}

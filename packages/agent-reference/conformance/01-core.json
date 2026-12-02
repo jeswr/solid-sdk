@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -525,7 +525,7 @@
       "tests": ["test/terms-rulings.test.ts", "test/content-parts.test.ts"],
       "traces": ["no-training-terms--baseline.json"],
       "reasons": [],
-      "note": "Profile and restrictive fallback terms are implemented, but the cited traces do not isolate the fallback's deletion at purpose end."
+      "note": "Domain profile terms and restrictive fallback terms are implemented, but the cited traces do not isolate the fallback's deletion at purpose end."
     },
     {
       "id": "CORE-IN-12",
@@ -745,7 +745,7 @@
       ],
       "traces": ["mortgage-main--trust-federation.json", "mortgage-main--baseline.json"],
       "reasons": ["recipient-established"],
-      "note": "The gate establishes the recipient for the task under the identity and trust suites and keeps the lookup path, but register entries name only operations, roles and claim types, so the data requested is never checked against what the recipient is registered to ask for."
+      "note": "The gate establishes the recipient for the task under the identity and trust profiles and keeps the lookup path, but register entries name only operations, roles and claim types, so the data requested is never checked against what the recipient is registered to ask for."
     },
     {
       "id": "CORE-OUT-4",
@@ -822,6 +822,7 @@
       ],
       "tests": [
         "test/approval-release.test.ts",
+        "test/named-approver.test.ts",
         "test/outbound-held-payment.test.ts",
         "test/settlement/payment-journeys.test.ts",
         "test/usage-human-alternative.test.ts"
@@ -829,10 +830,12 @@
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--approval-reused--usage-control-human-approval.json",
-        "mortgage-out-of-limit--baseline.json"
+        "mortgage-out-of-limit--baseline.json",
+        "named-approver--baseline.json",
+        "named-approver--unnamed--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception.",
+      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. The named-approver traces show release after the named signer approves and refusal of another signer. A payment approval prompt stating the one-use task-budget exception and an approval-mismatch refusal still lack committed traces.",
       "bead": "sst-ans.326"
     },
     {
@@ -1196,7 +1199,7 @@
       "tests": ["test/record-audit.test.ts"],
       "traces": ["mortgage-main--accountability-pod-mirror.json"],
       "reasons": [],
-      "note": "The accountability suite specifies who can read a record, how long it is held and what survives source deletion."
+      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion."
     },
     {
       "id": "CORE-L-1",
@@ -1205,7 +1208,7 @@
       "tests": ["test/registry.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition supplies the stable versioned identifier, layer and required sections."
+      "note": "The profile definition supplies the stable versioned identifier, layer and required sections."
     },
     {
       "id": "CORE-L-2",
@@ -1214,7 +1217,7 @@
       "tests": ["test/matrix-prerequisite.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition supplies dependency and compatibility declarations."
+      "note": "The profile definition supplies dependency and compatibility declarations."
     },
     {
       "id": "CORE-L-3",
@@ -1223,7 +1226,7 @@
       "tests": [],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition states its protection, disclosures and assumptions."
+      "note": "The profile definition states its protection, disclosures and assumptions."
     },
     {
       "id": "CORE-L-4",
@@ -1236,7 +1239,7 @@
       "tests": ["test/wire.test.ts", "test/configuration-matrix.test.ts"],
       "traces": ["mortgage-main--did-method-not-listed--identity-did.json"],
       "reasons": [],
-      "note": "Unknown or unavailable suites fail closed, but the corpus does not substantiate every suite's declared failure mapping."
+      "note": "Unknown or unavailable profiles fail closed, but the corpus does not substantiate every profile's declared failure mapping."
     },
     {
       "id": "CORE-L-5",
@@ -1268,7 +1271,7 @@
       "tests": ["test/configuration-matrix.test.ts", "test/confinement.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Configuration admission pins its suites, but the trace adds settlement as a twelfth layer where the conformance spec describes eleven."
+      "note": "Configuration admission pins its profiles, but the trace adds settlement as a twelfth layer where the conformance spec describes eleven."
     },
     {
       "id": "CORE-L-7",
@@ -1281,7 +1284,7 @@
       "tests": ["test/configuration-matrix.test.ts", "test/runtime-packets.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "A named configuration identifies the selected suites and is carried inside signed messages."
+      "note": "A named configuration identifies the selected profiles and is carried inside signed messages."
     },
     {
       "id": "CORE-L-8",
@@ -1381,7 +1384,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required baseline scenarios and a live direct HTTP run are published, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
+      "note": "All nine required baseline scenarios and a live direct HTTP run are published, but no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "CORE-L-13",

@@ -10,7 +10,7 @@
       "tests": ["test/vocabulary.test.ts", "test/meaning-registry.test.ts"],
       "traces": ["mortgage-main--meaning-registry-lookup.json"],
       "reasons": [],
-      "note": "The suite names the publisher and the immutable versioned term definitions."
+      "note": "The profile names the publisher and the immutable versioned term definitions."
     },
     {
       "id": "SM-2",
@@ -58,7 +58,7 @@
       "tests": ["test/meaning-negotiated.test.ts", "test/meaning-reliance-adversarial.test.ts"],
       "traces": ["mortgage-main--agents-agree-between-themselves--meaning-negotiated.json"],
       "reasons": [],
-      "note": "The negotiated suite states who must approve a changed definition and records the precise version it approves."
+      "note": "The negotiated profile states who must approve a changed definition and records the precise version it approves."
     }
   ]
 }

@@ -1,8 +1,26 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import type { MailboxDataset } from "./mailbox.js";
 import type { Message } from "./message.js";
 import type { Thread } from "./thread.js";
 
+/**
+ * Whether the subject carries any value for the predicate, readable by the model or not. The
+ * generated getters return `undefined` for a value they refuse (language-tagged, duplicated,
+ * another datatype) and their setters replace every value, so "set if unset" must ask this,
+ * not the getter, or it overwrites what another client wrote.
+ */
+export function hasStoredValue(
+  node: { value: string; dataset: DatasetCore },
+  predicate: string,
+): boolean {
+  return (
+    node.dataset.match(DataFactory.namedNode(node.value), DataFactory.namedNode(predicate), null)
+      .size > 0
+  );
+}
 /** Counts describe the loaded snapshot; dangling membership is counted but not assumed unread. */
 export function folderCounts(mailbox: MailboxDataset) {
   const index = threadIndex(mailbox);

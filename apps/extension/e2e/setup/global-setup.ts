@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { startTestSiteServer } from '../../test-site/server';
+import { chromiumChannel } from '../fixtures';
 import { startCSSServer } from './css-server';
 
 // This package is `"type": "module"`; Playwright loads this file as ESM, where `__dirname`
@@ -14,7 +15,7 @@ const APP_SITE_PORT = 8081;
 async function discoverExtensionId(): Promise<string> {
   const extPath = path.resolve(__dirname, '../../dist');
   const ctx = await chromium.launchPersistentContext('', {
-    channel: 'chromium',
+    ...chromiumChannel,
     headless: true,
     args: [
       '--disable-crash-reporter',

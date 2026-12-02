@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
@@ -11,12 +12,11 @@ Draft 0.5, 13 November 2026.
 
 ## What a claim of conformance means
 
-An implementation never conforms "to the core". It conforms to the core **under a named
-configuration**, and it shows this by running named scenarios and producing traces that
-match their expected outlines.
+An implementation conforms to Answerable Core **under a named configuration**. It shows
+this by running named scenarios and producing traces that match their expected outlines.
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
-verdict and decision in a run. It is the unit of evidence in this family. A suite with no
+verdict and decision in a run. It is the unit of evidence in this family. A profile with no
 trace is a sketch (CORE-L-5), and the explorer shows nothing that did not come from a trace.
 
 This document defines the trace format, scenarios and outlines, the levels of evidence, and
@@ -30,7 +30,7 @@ A trace is one JSON document.
 |---|---|
 | `schema` | `"agent-trace/0.1"`, or `"agent-trace/0.2"` for the compact form (1.1) |
 | `scenario` | `id`, `title`, and `steps`: a map from step number to a short title |
-| `configuration` | `id`, and `layers`: a map from each of the eleven layer identifiers to the suite in force |
+| `configuration` | `id`, and `layers`: a map from each of the eleven layer identifiers to the profile in force |
 | `agents` | The agents and services that take part: `id`, `name`, `actsFor`, `role` |
 | `generated` | `commit` of the implementation, and `core`: `scripted`, `recorded-model` or `fixture` |
 | `events` | The ordered list of events |
@@ -47,7 +47,7 @@ Each event has:
 | `check` | On a check: a trace check ID from the [reference architecture](02-reference-architecture.md#trace-check-ids) |
 | `verdict` | On a check or decision: `pass`, `fail`, `ask-more`, `ask-principal`, `indeterminate`, `not-applicable` |
 | `outcome` | On a decision: `admit`, `ask-more`, `refuse`, `go`, `ask-principal`, `stop` |
-| `reason` | A reason code from the core registry or the profile |
+| `reason` | A reason code from the Answerable Core registry or the domain profile |
 | `rule` | The rule behind the verdict: `id`, and `text` generated from the rule itself |
 | `refs` | The layers this check drew on: `layer`, `suite`, and `clause`, the identifier of the requirement applied |
 | `resolution` | On a check that rested on a lookup: `question`, `path`, `answer` |
@@ -60,7 +60,7 @@ A `resolution` path is a list of hops. Each has `at` (who was asked), `kind` (`o
 `root`, `register`, `federation`, `international`) and `says` (what it answered).
 
 A `packet` gives the message's `id`, `from`, `to` and `kind`, the `carriage` (the transport
-suite and a summary, never trusted), and for each signed part (`header`, `authority`,
+profile and a summary, never trusted), and for each signed part (`header`, `authority`,
 `content`, `evidence`, `terms`, `provenance`) whether it is `present`, a `summary`, and
 optionally the `raw` value and its `digest`.
 
@@ -151,7 +151,7 @@ every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event
 - **CF-9.** Outlines are published with the specification. An implementation does not write
   its own.
 
-Changing the transport suite or the data access suite must not change the verdicts
+Changing the transport profile or the data access profile must not change the verdicts
 (CORE-L-8). So the outline of a scenario under a configuration that differs from the
 baseline only in those layers is the baseline's outline with the `message-in` and
 `message-out` events adjusted, and the conformance suite checks exactly that.
@@ -174,12 +174,12 @@ All nine required scenarios have baseline traces from the reference implementati
 The additional `mortgage-stopped` trace records the refusal of a signed approval after a
 principal stop.
 
-### Scenarios for other suites
+### Scenarios for other profiles
 
-Each registered suite names at least one scenario that exercises what is different about
-it. For the suites defined so far:
+Each registered profile names at least one scenario that exercises what is different about
+it. For the profiles defined so far:
 
-| Suite | Scenario |
+| Profile | Scenario |
 |---|---|
 | `email`, `mcp`, `a2a` | `mortgage-main` under a configuration that differs only in transport |
 | `by-reference-solid` | `mortgage-main` with the balance read from Sam's pod under a time-limited grant |

@@ -53,7 +53,7 @@ import { useAccessLabel } from "../state/access";
 import { useDrive } from "../state/drive-context";
 import { captureDriveFocusRemoval, hrefFor, useDriveActions, useDriveUi } from "../state/ui";
 
-import { ShareDialog } from "./share-dialog";
+import { DriveShareDialog } from "./drive-share";
 
 export function DriveDialogs() {
   const { dialog, closeDialog, restoreDialogFocus } = useDriveUi();
@@ -83,7 +83,7 @@ export function DriveDialogs() {
         onOpenChange={onOpenChange}
       />
       {dialog?.kind === "share" && (
-        <ShareDialog
+        <DriveShareDialog
           key={dialog.id}
           item={dialog.item}
           session={session}

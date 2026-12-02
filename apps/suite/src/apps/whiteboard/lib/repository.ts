@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { DRAW_SCENE_IRI } from "@jeswr/solid-drawing";
 import { createPodClient, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -12,7 +14,8 @@ export type { Board } from "./drawing-io";
 /**
  * Type Index registration is discovery metadata, never a precondition for using boards.
  * `unavailable`: the WebID profile is outside this storage, so there is no index to use.
- * `failed` keeps only the error code.
+ * `failed` keeps only the error code. It also covers a folder left unregistered on purpose,
+ * because the index lookup was incomplete (`forbidden`, `invalid-response` or `not-rdf`).
  */
 export type WhiteboardRegistration =
   | { state: "registered" }
@@ -74,12 +77,14 @@ export async function prepareWhiteboards(
   let locations: string[] = [];
   // After a degraded lookup nothing is registered in this session: a failing public index must
   // not make a duplicate collection get indexed. A later session with a clean lookup registers.
-  let degraded = false;
+  // The lookup's error code is reported as a failed registration, so the user is told that
+  // boards saved meanwhile are in a folder other apps cannot find yet.
+  let degraded: string | undefined;
   try {
     locations = (await index?.find(DRAW_SCENE_IRI)) ?? [];
   } catch (error) {
     if (!indexUnusable(error)) throw error;
-    degraded = indexDegraded(error);
+    if (indexDegraded(error)) degraded = (error as StorageError).code;
   }
   for (const url of locations.slice(0, 100)) {
     if (storage.isWithinStorage(url) && (await storage.head(url)).kind === "container") {
@@ -102,7 +107,9 @@ export async function prepareWhiteboards(
   }
   // Registration is best-effort: a failure leaves the boards readable and writable. Only the
   // private index is ever targeted.
-  let registration: WhiteboardRegistration = { state: "unavailable" };
+  let registration: WhiteboardRegistration = degraded
+    ? { state: "failed", reason: degraded }
+    : { state: "unavailable" };
   let hint: Awaited<ReturnType<TypeIndex["register"]>>;
   if (index && !degraded) {
     try {

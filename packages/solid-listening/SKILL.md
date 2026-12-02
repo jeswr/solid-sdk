@@ -37,8 +37,9 @@ namespace the app writes, and reuses the composite's `playedAt` node for instant
 `libraryTypeQuads` stamps the sector class plus its schema.org co-type;
 `libraryFieldQuads` returns one field's quads from a scratch store (merge them into the
 live dataset after clearing the field) and throws `RangeError` when the model rejects a
-value. Do not write through wrappers on a large live dataset: each write re-checks alias
-migration over every typed subject under a 10,000-read budget. Tolerant foreign reads,
+value. The scratch store is for validate-before-mutate, not size: the current runtime
+skips the alias-migration audit for this alias-free model, so a wrapper write on a large
+live dataset works too. Tolerant foreign reads,
 playlist ListItems, instant allocation and `msPlayed` writes stay in the app (README
 "Suite Music library").
 

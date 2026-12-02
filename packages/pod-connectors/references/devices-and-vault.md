@@ -98,7 +98,8 @@ drift. Dedup lookup is five bounded second buckets, at most 32 entries each, wit
 histories also cap at 32. Files are add/update imports with no deletion snapshot or cursor. Conditional writes,
 cancellation, run provenance and failed-state retention remain shared runner responsibilities.
 
-CON-A1 exposes `./vault`: ConnectorTokenVault, key helpers, MemoryVaultStore and IndexedDbVaultStore. Keep it
+CON-A1 exposes `./vault`: ConnectorTokenVault, key helpers, MemoryVaultStore, IndexedDbVaultStore (one database
+per owner WebID, named by its SHA-256 digest) and deleteLegacyVaultDatabases for the old shared database. Keep it
 browser-safe and independent of mcp-oauth. Only `./node` exports FileVaultStore. Read the README's encrypted
 refresh vault contract before changes. Use WebCrypto AES-256-GCM, fresh 96-bit IVs, canonical `[1, connectorId,
 account]` AAD and strict version/base64url parsing. Never expose underlying errors/causes, tokens or key bytes.

@@ -4,6 +4,7 @@ import { readWac } from "@jeswr/pod-access";
 import {
   addGrant,
   isSealed,
+  isSecuring,
   type RoleGrant,
   readAccessModes,
   readGrants,
@@ -22,11 +23,17 @@ import {
   GROUP_UNSUPPORTED,
   GROUPS_UNVERIFIED,
   GroupDirectory,
+  type GroupFolder,
   memberWebId,
+  PREVIEW_LIMIT,
   SECURING_BLOCKED,
+  SECURING_INTERRUPTED,
   SECURING_RACE,
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
+  serializeGroup,
+  UNVERIFIED_CHANGED,
+  UNVERIFIED_UNREADABLE,
 } from "../src/index.js";
 
 vi.mock("@jeswr/pod-access", () => ({ readWac: vi.fn() }));
@@ -34,6 +41,7 @@ vi.mock("@jeswr/pod-access/roles", async (original) => ({
   addGrant: vi.fn(),
   isGrantableTarget: (await original<typeof import("@jeswr/pod-access/roles")>()).isGrantableTarget,
   isSealed: vi.fn(),
+  isSecuring: vi.fn(),
   readAccessModes: vi.fn(),
   readGrants: vi.fn(),
   removeGrant: vi.fn(),
@@ -43,6 +51,11 @@ vi.mock("@jeswr/pod-access/roles", async (original) => ({
 }));
 // Role-level fixtures expand to the modes each role holds; raw-mode probes use real ACLs in
 // owner-access.test.ts.
+/** Keep exactly the documents the owner was shown for `kind`. */
+async function keep(directory: GroupDirectory, kind: GroupFolder) {
+  const shown = (await directory.unverified()).find((found) => found.folder === kind);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+}
 const MODES = {
   viewer: ["read"],
   commenter: ["read"],
@@ -61,6 +74,8 @@ const success = {
 let roles: Map<string, RoleGrant[]>;
 /** Folders whose own access document carries the owner's seal. */
 let sealed: Set<string>;
+/** Folders whose own access document carries the owner's securing mark. */
+let securing: Set<string>;
 function make() {
   const storage = createMemoryStorage({ root, protocol: "solid" });
   Object.assign(storage.features.accessControl, { state: "available", detail: { model: "wac" } });
@@ -95,15 +110,21 @@ beforeEach(() => {
   vi.resetAllMocks();
   roles = new Map();
   sealed = new Set();
+  securing = new Set();
   vi.mocked(isSealed).mockImplementation(async (url) => sealed.has(url));
+  vi.mocked(isSecuring).mockImplementation(async (url) => securing.has(url));
   vi.mocked(sealAccess).mockImplementation(async (url) => {
     sealed.add(url);
+    securing.delete(url);
   });
   vi.mocked(unsealAccess).mockImplementation(async (url) => {
     sealed.delete(url);
   });
-  vi.mocked(setGrants).mockImplementation(async (urls, grants) => {
-    for (const url of urls) roles.set(url, grants);
+  vi.mocked(setGrants).mockImplementation(async (urls, grants, options) => {
+    for (const url of urls) {
+      roles.set(url, grants);
+      if (options.securing) securing.add(url);
+    }
     return success;
   });
   vi.mocked(readWac).mockImplementation((_dataset, url) => ({
@@ -1073,16 +1094,35 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     expect(roles.get(folder)).toEqual([ownerManager]);
     expect(sealed.has(folder)).toBe(false);
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
-    // A retry neither trusts nor silently deletes them: the owner decides.
-    await expect(directory.setupFamily(group.id, [photos])).rejects.toThrow(SETTINGS_UNVERIFIED);
+    // Still marked as being secured: what survived was planted, so it is never offered to keep.
+    expect(securing.has(folder)).toBe(true);
+    expect(await directory.unverified()).toEqual([
+      {
+        folder: "settings",
+        documents: [`${folder}state.json`],
+        contents: [
+          {
+            url: `${folder}state.json`,
+            inherits: true,
+            kind: "settings",
+            family: group.id,
+            spaces: [{ group: group.id, urls: [privateFolder] }],
+          },
+        ],
+        planted: true,
+        keepable: false,
+      },
+    ]);
+    await expect(keep(directory, "settings")).rejects.toThrow(SECURING_INTERRUPTED);
+    expect(sealed.has(folder)).toBe(false);
+    // The retry deletes it, never trusting or granting from it, and seals the folder.
+    await expect(directory.setupFamily(group.id, [photos])).rejects.toThrow(SECURING_RACE);
     expect(privateGrants()).toEqual([]);
     expect(photos.create).not.toHaveBeenCalled();
-    expect(await directory.unverified()).toEqual([
-      { folder: "settings", documents: [`${folder}state.json`] },
-    ]);
-    await directory.verifyFolder("settings", "discard");
     await expect(storage.read(`${folder}state.json`)).rejects.toMatchObject({ code: "not-found" });
     expect(sealed.has(folder)).toBe(true);
+    expect(securing.has(folder)).toBe(false);
+    expect(await directory.unverified()).toEqual([]);
     photos.create.mockResolvedValue([`${root}photos/family/`]);
     await directory.setupFamily(group.id, [photos]);
     expect(privateGrants()).toEqual([]);
@@ -1117,10 +1157,31 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     });
     await expect(directory.setFamily(group.id)).rejects.toThrow("Tab closed");
     expect(sealed.has(folder)).toBe(false);
+    expect(securing.has(folder)).toBe(true);
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
-    await expect(directory.setupFamily(group.id, [photos])).rejects.toThrow(SETTINGS_UNVERIFIED);
+    // The owner adds a file through another app while the folder is owner-only and still marked.
+    await storage.create(folder, "mine", { name: "notes.txt", contentType: "text/plain" });
+    // The next pass resumes: the readable document the marked folder holds was planted, and goes.
+    await expect(directory.setupFamily(group.id, [photos])).rejects.toThrow(SECURING_RACE);
     expect(privateGrants()).toEqual([]);
     expect(photos.create).not.toHaveBeenCalled();
+    await expect(storage.read(`${folder}state.json`)).rejects.toMatchObject({ code: "not-found" });
+    // What nobody reads is left alone, as on a first pass: it can't be told apart from the owner's.
+    for (const name of ["0.txt", "notes.txt"])
+      expect(await storage.read(`${folder}${name}`)).toBeDefined();
+    expect(sealed.has(folder)).toBe(true);
+    photos.create.mockResolvedValue([`${root}photos/family/`]);
+    await directory.setupFamily(group.id, [photos]);
+    expect(privateGrants()).toEqual([]);
+  });
+  it("seals a marked folder left empty by an interrupted pass without reporting a race", async () => {
+    const { directory } = make();
+    const group = await directory.create("Family", [bob]);
+    roles.set(folder, [ownerManager]);
+    securing.add(folder);
+    await directory.setFamily(group.id);
+    expect(sealed.has(folder)).toBe(true);
+    expect(securing.has(folder)).toBe(false);
   });
   it("unseals a sealed folder whose access widened, and refuses it while it holds anything", async () => {
     const { directory, storage } = make();
@@ -1141,7 +1202,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
     await expect(directory.setFamily(group.id)).rejects.toThrow(SETTINGS_UNVERIFIED);
     expect((await storage.read(`${folder}state.json`)).contentType).toBe("application/json");
-    await directory.verifyFolder("settings", "keep");
+    await keep(directory, "settings");
     expect((await directory.list())[0]?.family).toBe(true);
   });
   it("refuses settings with their own access document, which a planter could have sealed", async () => {
@@ -1187,7 +1248,9 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.create("Family", [bob])).rejects.toThrow(SECURING_BLOCKED);
     expect(sealed.has(groups)).toBe(false);
     await expect(directory.list()).rejects.toThrow(GROUPS_UNVERIFIED);
-    await expect(directory.create("Family", [bob])).rejects.toThrow(GROUPS_UNVERIFIED);
+    // The retry tries to delete it again (it was planted), and fails the same way.
+    await expect(directory.create("Family", [bob])).rejects.toThrow(SECURING_BLOCKED);
+    await expect(keep(directory, "groups")).rejects.toThrow(SECURING_INTERRUPTED);
     // Removing it fails the same way, so the folder stays unsealed.
     await expect(directory.verifyFolder("groups", "discard")).rejects.toThrow(SECURING_BLOCKED);
     expect(sealed.has(groups)).toBe(false);
@@ -1219,23 +1282,72 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     expect(vi.mocked(setGrants).mock.calls.length).toBe(grants);
     for (const { id } of [family, team])
       expect(await storage.read(id.replace("#this", ""))).toBeDefined();
+    const previews = [
+      { url: family.id.replace("#this", ""), name: "Family", members: [bob] },
+      { url: team.id.replace("#this", ""), name: "Team", members: [carol] },
+    ].sort((a, b) => a.url.localeCompare(b.url));
     expect(await directory.unverified()).toEqual([
       {
         folder: "groups",
-        documents: [family.id, team.id].map((id) => id.replace("#this", "")).sort(),
+        documents: previews.map(({ url }) => url),
+        contents: previews.map((preview) => ({ ...preview, kind: "group", inherits: true })),
+        planted: false,
+        keepable: true,
       },
     ]);
   });
   it("keeps the documents as they are when the owner says so", async () => {
     const { directory, family, team } = await twoGroups();
     sealed.delete(groups);
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect(sealed.has(groups)).toBe(true);
     expect((await directory.list()).map((group) => group.id).sort()).toEqual(
       [family.id, team.id].sort(),
     );
     expect(await directory.unverified()).toEqual([]);
     expect((await directory.create("Garden", [bob])).name).toBe("Garden");
+  });
+  it("keeps only exactly the documents the owner was shown", async () => {
+    const { directory, storage } = await twoGroups();
+    sealed.delete(groups);
+    const [found] = await directory.unverified();
+    const shown = found?.documents ?? [];
+    expect(shown).toHaveLength(2);
+    const calls = vi.mocked(setGrants).mock.calls.length;
+    // Malformed lists are refused before any read or write.
+    for (const list of [
+      undefined,
+      [shown[0], shown[0], shown[1]],
+      Array.from({ length: PREVIEW_LIMIT + 1 }, (_, n) => `${groups}${n}.ttl`),
+      [...shown, 7],
+    ])
+      await expect(
+        directory.verifyFolder("groups", "keep", list as string[] | undefined),
+      ).rejects.toThrow(UNVERIFIED_CHANGED);
+    expect(vi.mocked(setGrants).mock.calls.length).toBe(calls);
+    // A document that was not shown, or a shown one that is gone: nothing is kept.
+    await storage.create(groups, "<#this> a <urn:x>.", {
+      name: "late.ttl",
+      contentType: "text/turtle",
+    });
+    await expect(directory.verifyFolder("groups", "keep", shown)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    expect(sealed.has(groups)).toBe(false);
+    await expect(
+      directory.verifyFolder("groups", "keep", [
+        ...shown,
+        `${groups}late.ttl`,
+        `${groups}gone.ttl`,
+      ]),
+    ).rejects.toThrow(UNVERIFIED_CHANGED);
+    expect(sealed.has(groups)).toBe(false);
+    await storage.delete(`${groups}late.ttl`, {
+      ifMatch: (await storage.head(`${groups}late.ttl`)).etag as string,
+    });
+    // Order does not matter; the same documents are kept.
+    await directory.verifyFolder("groups", "keep", [...shown].reverse());
+    expect(sealed.has(groups)).toBe(true);
   });
   it("removes the documents when the owner says so", async () => {
     const { directory, storage, family } = await twoGroups();
@@ -1251,24 +1363,24 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     const { directory, family } = await twoGroups();
     sealed.delete(groups);
     roles.set(family.id.replace("#this", ""), roles.get(groups) ?? []);
-    await expect(directory.verifyFolder("groups", "keep")).rejects.toThrow(GROUP_UNSAFE);
+    await expect(keep(directory, "groups")).rejects.toThrow(GROUP_UNSAFE);
     expect(sealed.has(groups)).toBe(false);
   });
   it("refuses to verify a folder others can change, and leaves verified or missing ones alone", async () => {
     const { directory } = make();
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     await directory.verifyFolder("settings", "discard");
     expect(setGrants).not.toHaveBeenCalled();
     expect(await directory.unverified()).toEqual([]);
     const group = await directory.create("Family", [bob]);
     await directory.setFamily(group.id);
     const calls = vi.mocked(setGrants).mock.calls.length;
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect(vi.mocked(setGrants).mock.calls.length).toBe(calls);
     expect(await directory.unverified()).toEqual([]);
     roles.set(folder, []);
     sealed.delete(folder);
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SETTINGS_UNSAFE);
+    await expect(keep(directory, "settings")).rejects.toThrow(SETTINGS_UNSAFE);
     // An unsafe folder is reported as unsafe by the readers, not as unverified.
     expect(await directory.unverified()).toEqual([]);
     await expect(directory.verifyFolder("settings", "maybe" as unknown as "keep")).rejects.toThrow(
@@ -1299,7 +1411,21 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     await directory.setFamily(group.id);
     sealed.delete(folder);
     expect(await directory.unverified()).toEqual([
-      { folder: "settings", documents: [`${folder}state.json`] },
+      {
+        folder: "settings",
+        documents: [`${folder}state.json`],
+        contents: [
+          {
+            url: `${folder}state.json`,
+            inherits: true,
+            kind: "settings",
+            family: group.id,
+            spaces: [],
+          },
+        ],
+        planted: false,
+        keepable: true,
+      },
     ]);
     await expect(directory.setFamily(group.id)).rejects.toThrow(SETTINGS_UNVERIFIED);
   });
@@ -1329,4 +1455,162 @@ it("never deletes access or metadata documents listed in a folder being secured"
   expect(remove).not.toHaveBeenCalled();
   expect(setGrants).toHaveBeenCalledWith([folder], expect.anything(), expect.anything());
   expect(sealed.has(folder)).toBe(true);
+});
+
+describe("previews of unverified folders (review round 6)", () => {
+  const groups = `${root}groups/`;
+  const folder = `${root}settings/group-sharing/`;
+  const document = (id: string) => id.replace("#this", "");
+  it("shows what each group says, and offers Keep only when every document can be kept", async () => {
+    const { directory, storage } = make();
+    const family = await directory.create("Family", [bob, carol]);
+    const empty = await directory.create("Empty");
+    sealed.delete(groups);
+    // Everything below is shown, never trusted: none of it is kept without the owner's word.
+    const add = async (name: string, body: string) =>
+      (await storage.create(groups, body, { name, contentType: "text/turtle" })).url;
+    const notGroup = await add("not-group.ttl", "");
+    const userinfo = await add(
+      "userinfo.ttl",
+      await serializeGroup(`${groups}userinfo.ttl`, {
+        name: "Odd",
+        members: ["https://user:secret@bob.example/#me"],
+      }),
+    );
+    const own = await add(
+      "own.ttl",
+      await serializeGroup(`${groups}own.ttl`, { name: "Own", members: [bob] }),
+    );
+    roles.set(own, roles.get(groups) ?? []);
+    const locked = await add(
+      "locked.ttl",
+      await serializeGroup(`${groups}locked.ttl`, { name: "Locked", members: [bob] }),
+    );
+    const modes = vi.mocked(readAccessModes).getMockImplementation() as typeof readAccessModes;
+    vi.mocked(readAccessModes).mockImplementation(async (url, options) => {
+      if (url === locked) throw new StorageError("forbidden", { method: "HEAD", url, status: 403 });
+      return modes(url, options);
+    });
+    const writes = vi.mocked(setGrants).mock.calls.length;
+    const [found] = await directory.unverified();
+    expect(vi.mocked(setGrants).mock.calls.length).toBe(writes);
+    expect(sealed.has(groups)).toBe(false);
+    expect(found?.planted).toBe(false);
+    expect(found?.keepable).toBe(false);
+    expect(new Map(found?.contents.map((content) => [content.url, content]))).toEqual(
+      new Map([
+        [
+          document(family.id),
+          {
+            url: document(family.id),
+            inherits: true,
+            kind: "group",
+            name: "Family",
+            members: [bob, carol],
+          },
+        ],
+        [
+          document(empty.id),
+          { url: document(empty.id), inherits: true, kind: "group", name: "Empty", members: [] },
+        ],
+        [notGroup, { url: notGroup, inherits: true, kind: "unreadable" }],
+        [userinfo, { url: userinfo, inherits: true, kind: "unreadable" }],
+        [own, { url: own, inherits: false, kind: "group", name: "Own", members: [bob] }],
+        [locked, { url: locked, inherits: false, kind: "group", name: "Locked", members: [bob] }],
+      ]),
+    );
+    // Keep refuses what the preview couldn't offer: documents with their own access...
+    await expect(keep(directory, "groups")).rejects.toThrow(GROUP_UNSAFE);
+    for (const url of [own, locked])
+      await storage.delete(url, { ifMatch: (await storage.head(url)).etag as string });
+    roles.delete(own);
+    // ...and documents it can't read.
+    await expect(keep(directory, "groups")).rejects.toThrow(UNVERIFIED_UNREADABLE);
+    expect(sealed.has(groups)).toBe(false);
+    for (const url of [notGroup, userinfo])
+      await storage.delete(url, { ifMatch: (await storage.head(url)).etag as string });
+    expect((await directory.unverified())[0]?.keepable).toBe(true);
+    await keep(directory, "groups");
+    expect((await directory.list()).map((group) => group.name)).toEqual(["Empty", "Family"]);
+  });
+  it("shows the settings' Family group and spaces, or that they can't be read", async () => {
+    const { directory, storage } = make();
+    const group = await directory.create("Family", [bob]);
+    await directory.setFamily(group.id);
+    sealed.delete(folder);
+    const state = `${folder}state.json`;
+    const write = async (body: string) =>
+      storage.write(state, body, {
+        contentType: "application/json",
+        ifMatch: (await storage.head(state)).etag as string,
+      });
+    // Spaces are shown by the group they would be granted to, never all as the Family group's.
+    await write(
+      JSON.stringify({
+        notices: [],
+        spaces: {
+          a: [`${root}b/`, `${root}a/`],
+          [JSON.stringify(["z", "photos"])]: [`${root}z/`],
+          [JSON.stringify([group.id, "calendar"])]: [`${root}c/`, `${root}a/`],
+          [JSON.stringify([group.id, "photos"])]: [`${root}c/`],
+          [JSON.stringify(["only"])]: [`${root}d/`],
+          [JSON.stringify(["y", 1])]: [`${root}e/`],
+          "1": [`${root}e/`],
+        },
+      }),
+    );
+    expect((await directory.unverified())[0]?.contents).toEqual([
+      {
+        url: state,
+        inherits: true,
+        kind: "settings",
+        family: null,
+        spaces: [
+          { group: group.id, urls: [`${root}a/`, `${root}c/`] },
+          { group: "z", urls: [`${root}z/`] },
+          { group: null, urls: [`${root}a/`, `${root}b/`, `${root}d/`, `${root}e/`] },
+        ],
+      },
+    ]);
+    await write("{");
+    expect(await directory.unverified()).toEqual([
+      {
+        folder: "settings",
+        documents: [state],
+        contents: [{ url: state, inherits: true, kind: "unreadable" }],
+        planted: false,
+        keepable: false,
+      },
+    ]);
+    await expect(keep(directory, "settings")).rejects.toThrow(UNVERIFIED_UNREADABLE);
+    await directory.verifyFolder("settings", "discard");
+    expect(await directory.unverified()).toEqual([]);
+  });
+  it(`previews at most ${PREVIEW_LIMIT} documents, and never offers Keep for unseen ones`, async () => {
+    const { directory, storage } = make();
+    await directory.create("Family", [bob]);
+    sealed.delete(groups);
+    for (let index = 0; index < PREVIEW_LIMIT; index++)
+      await storage.create(groups, "", { name: `g${index}.ttl`, contentType: "text/turtle" });
+    const [found] = await directory.unverified();
+    expect(found?.documents).toHaveLength(PREVIEW_LIMIT + 1);
+    expect(found?.contents).toHaveLength(PREVIEW_LIMIT);
+    expect(found?.keepable).toBe(false);
+  });
+  it("stops removing when another tab sealed the folder after this one rewrote it", async () => {
+    const { directory, storage } = make();
+    const family = await directory.create("Family", [bob]);
+    sealed.delete(groups);
+    const original = vi.mocked(setGrants).getMockImplementation();
+    vi.mocked(setGrants).mockImplementation(async (urls, grants, options) => {
+      const result = await (original as NonNullable<typeof original>)(urls, grants, options);
+      // Another tab kept the folder (and sealed it) just after this rewrite.
+      if (urls[0] === groups) sealed.add(groups);
+      return result;
+    });
+    const remove = vi.spyOn(storage, "delete");
+    await directory.verifyFolder("groups", "discard");
+    expect(remove).not.toHaveBeenCalled();
+    expect((await directory.list()).map((group) => group.id)).toEqual([family.id]);
+  });
 });

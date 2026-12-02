@@ -1,10 +1,11 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Derived data and inference
 
-Draft 0.5, 13 November 2026. Part of the core. Clause prefix DER.
+Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix DER.
 
 **Question: when an agent conveys an answer instead of the records behind it, why should the
 receiver believe the answer, and what follows from it?**
@@ -63,11 +64,11 @@ and builds the output graph.
   basic graph patterns, `FILTER`, `BIND` with arithmetic and comparison, `OPTIONAL`,
   `UNION`, and the aggregates `SUM`, `COUNT`, `MIN`, `MAX` and `AVG`. No federated
   `SERVICE`, no random or time functions, no property paths of unbounded length. `ASK` is
-  the special case that produces one true or false claim. A suite MAY define another rule
+  the special case that produces one true or false claim. A profile MAY define another rule
   language if it meets DER-1 to DER-4.
 - **DER-6. Who vouches for a rule.** A rule answers a question. Whether it is the right
   question is a matter of meaning, so rules are published in a domain profile, next to the
-  vocabulary they read and write. A receiver accepts a rule when its profile lists it for
+  vocabulary they read and write. A receiver accepts a rule when its domain profile lists it for
   the kind of claim needed, or when the receiver wrote the rule itself.
 
 A model's summary of a document is not a derivation. It is not deterministic and no rule
@@ -95,7 +96,7 @@ fields.
   `used` each input, with the rule as its plan and the deriver as its agent. No new
   provenance vocabulary is defined.
 - **DER-9. Chains.** An input MAY itself be a derived statement. Its record then travels
-  with it, so the receiver sees the whole chain down to original statements. A suite sets a
+  with it, so the receiver sees the whole chain down to original statements. A profile sets a
   maximum depth; the default is 3.
 
 ## 5. Assurance
@@ -106,11 +107,11 @@ rely on besides the sources and the rule.
 
 | Assurance | Who runs the rule | The receiver sees | Relied on besides sources and rule | Mechanism |
 |---|---|---|---|---|
-| `by-source` | The source, over its own records | The output | Nothing more. The source signs the output as its own statement. | Any authenticity suite |
-| `recomputed` | The receiver, again | The output and every input | Nothing more | Inputs attached under any authenticity suite |
+| `by-source` | The source, over its own records | The output | Nothing more. The source signs the output as its own statement. | Any authenticity profile |
+| `recomputed` | The receiver, again | The output and every input | Nothing more | Inputs attached under any authenticity profile |
 | `proved` | The holder | The output, and who the issuers are | That the proof system is sound | `selective-disclosure`, `zk-query-proof` |
 | `joint` | Several holders together | The output, and who contributed | That the computing parties do not collude beyond a stated number | `aggregate-mpc` |
-| `attested` | A deriver that is not the source | The output | The deriver | Any authenticity suite, with the deriver accepted under the trust framework |
+| `attested` | A deriver that is not the source | The output | The deriver | Any authenticity profile, with the deriver accepted under the trust framework |
 
 - **DER-10.** A derivation record MUST state exactly one assurance, or `joint` together with
   `proved` when a joint computation also yields a proof.
@@ -134,7 +135,7 @@ rely on besides the sources and the rule.
   establish: `rule`, `issuers`, `subject`, `fresh`, `complete`. A record that states
   `proved` MUST list at least `rule`, `issuers` and `subject`. The receiver treats the
   weaker record under DER-15: unless the holder is accepted to attest derivations of this
-  kind, the claim has the method `reported-by-subject`. A profile MAY accept `attested`
+  kind, the claim has the method `reported-by-subject`. A domain profile MAY accept `attested`
   with a stated `proofBinds` for a purpose. It MUST NOT count it as `proved`, and a request
   that accepts only `proved` (DER-16) is answered by disclosing the inputs or not at all.
 - **DER-14. `joint`.** Each holder MUST sign an input attestation as the data access
@@ -144,7 +145,7 @@ rely on besides the sources and the rule.
   and this question, and that its commitment digest matches that party's commitment in
   the verified computation. The receiver MUST treat a missing or failing attestation as a
   failed derivation, never as a smaller total.
-- **DER-14b. Who counts toward a minimum.** Where a rule or a profile sets a minimum number
+- **DER-14b. Who counts toward a minimum.** Where a rule or a domain profile sets a minimum number
   of contributors, only a party whose verified attestation commits at least one input
   counts. A party that only computes, or attests no inputs, does not, whatever role the
   roster gives it.
@@ -163,7 +164,7 @@ rely on besides the sources and the rule.
   and is checked as any input is: the receiver MUST refuse a reference observed before the
   question's `notBefore`, and MUST run the reliance check for the reference's kind on its
   method, time and any expiry, refusing with the check's reason (`stale-data` when it is
-  too old or below the floor). A reference the profile has no rule for is refused.
+  too old or below the floor). The receiver refuses a reference its reliance rules do not cover.
   Joint result records omit `partial`. The output expires at the earliest expiry among
   the attested inputs and the completeness references, and states none when none has one.
   The receiver MUST recompute these values from the attestations and refuse a record whose
@@ -202,10 +203,10 @@ Nothing new is checked. Each existing check has one more case.
 - **DER-20. Reliance.** A derived claim has the method `derived`, and takes its quality from
   its inputs, weakest first:
   - its time is the time of its oldest input;
-  - its basis is the lowest-ranked method among its inputs, in the profile's order, so a
+  - its basis is the lowest-ranked method among its inputs, in the receiver's reliance order, so a
     total of self-reported figures is still self-reported;
   - when a needed statement of completeness is missing, DER-14c governs joint results.
-    Other derived claims are marked `partial`, and the profile says whether the task accepts that.
+    Other derived claims are marked `partial`, and the domain profile says whether the task accepts that.
   Assurance does not raise quality. A proof makes a claim checkable, not better founded.
 
 ### Outbound
@@ -266,7 +267,7 @@ A rule runs on the inputs it is given. The holder chooses what to give.
   deposit.
 - **DER-27. Asking twice.** Two derived answers can reveal a value neither reveals alone.
   The outbound gate MUST record each derivation it releases about a subject to a recipient,
-  and a profile MAY cap how many it releases under related rules. This is a known limit,
+  and a domain profile MAY cap how many it releases under related rules. This is a known limit,
   not a solved problem (section 11).
 
 ## 8. Meaning is derivation too
@@ -301,7 +302,7 @@ beyond the reach of a dispute.
 | Sending the statements | Data access `by-value` | No derivation, or `recomputed` |
 | A pointer and a right to read | Data access `by-reference-solid` | Either, read at the pod. A pod that runs rules is a deriver, `attested` unless it is the source. |
 | Asking a question | Data access `by-query` | The rule travels in the request. `by-source` when the holder is the source; `recomputed` from an index. |
-| Joint computation | Data access `aggregate-mpc` | `joint`, for the rules the suite supports |
+| Joint computation | Data access `aggregate-mpc` | `joint`, for the rules the profile supports |
 | Selective disclosure | Authenticity `selective-disclosure` | `proved`, for projection rules |
 | Zero-knowledge proof of a query | Authenticity `zk-query-proof` | `proved`, for the rule language of DER-5 |
 | Accepting a deriver | Trust framework | The lookup for `attested` |
@@ -315,7 +316,7 @@ data is sensitive.
 
 ## 11. Open questions
 
-- Which party's rule wins when the receiver's rule and the profile's rule for the same claim
+- Which party's rule wins when the receiver's rule and the domain profile's rule for the same claim
   differ.
 - Hiding which issuer signed an input, by proving only that the issuer is on a register.
   The trust framework check would then run on the register's list as a whole.

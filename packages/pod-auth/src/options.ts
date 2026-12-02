@@ -1,7 +1,14 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 import type { FetchAccount, FetchForOptions, Identity, PodAuthOptions } from "./types.js";
+
+/** Same scheme, port and host, treating a DNS trailing dot as the host it names. */
+export function sameServer(a: URL, b: URL): boolean {
+  const host = (url: URL) => url.hostname.replace(/\.$/, "");
+  return a.protocol === b.protocol && a.port === b.port && host(a) === host(b);
+}
 
 /** Snapshot caller-selected origins before any asynchronous work. Exact origins exclude URL tricks. */
 export function extraResourceOrigins(options?: FetchForOptions): readonly string[] {
@@ -132,6 +139,11 @@ export function validateOptions(options: PodAuthOptions): void {
     (options.ui.chooseIssuer !== undefined && typeof options.ui.chooseIssuer !== "function")
   )
     throw new TypeError("ui requires getWebId, getCode and an optional chooseIssuer function");
+  if (options.fetch !== undefined) {
+    if (typeof options.fetch !== "function") throw new TypeError("fetch must be a function");
+    if (options.lws !== undefined && options.lws.subject !== "oidc-id-token")
+      throw new TypeError("fetch is not supported with a CID agent subject");
+  }
   if (options.clock !== undefined && typeof options.clock !== "function")
     throw new TypeError("clock must be a function");
   if (

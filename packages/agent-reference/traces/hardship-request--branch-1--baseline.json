@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:880f7870d2bd7c2f141f008a1f46eac8fac9b147ddeaa5c5bb59660eba0558ac"
+    "statement": "sha-256:6b9fe2d4f27455bd7e6af7f90e33601406833144a37e74031602528d44ca084f"
   },
   "standIns": [
     {
@@ -243,7 +243,7 @@
       "caption": "The borrower's health diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7b5176279aef9d062ef0dcf1c76058c8557e2f04265044e44b5081b1df59be94"
+        "sha-256:e3e4ba7868b5e649bc90d08ca90dcd9c92bc16354b1afa88db8a8203b9ee83c0"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The borrower's health diagnosis statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:745a9c22c0a8baa20dfca80cd04394a87f05cdc39d19381a0e1409a22575ba86"
+        "sha-256:43c01e32acad7410b188bdbb14e52c3818bae49ec6ecab4d28d56d7c157583a5"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:489fe7396dd54cd469be4f8aaceb9c7865099346b0d461ede3c336807d045d1e"
+        "sha-256:d549b7241daef0b69e569df59c6ce77ddc81daabe871b73f6b6d829a1655f30b"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a5ea2cb57ecdd59450dcf5200ff1e1182c2e90ccf1171e64b978e5989f7b6176"
+        "sha-256:c1bdd9e510ddd1392c60ca73d3ab8ab4fa3ee2793d7060061b5f0bd9ee39afe2"
       ]
     },
     {
@@ -999,7 +999,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The borrower's mandate covers this action.",
+      "caption": "The borrower's mandate covers this action, with approval.",
       "gateRun": 1
     },
     {
@@ -1163,7 +1163,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:dbaefa67096d2dea1af97fba5c03fefc7893e6dadbe03888a8bddeccb04451c1"
+        "sha-256:9949ab35ea56e7d3f8a22b9cfb6dddc3bb4c8a0151e844af9727f29b046f9c08"
       ]
     },
     {
@@ -1215,7 +1215,7 @@
       "caption": "The borrower declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a3c6ef5555ed8e72a0c1a92c320b0c8efefa2867604c95b1b504fc212bede843"
+        "sha-256:c05f15c4bb71fbf8a404f7191b3470eb07f2a46598ef3ac3b3e06ff9e1cb1252"
       ]
     }
   ],

@@ -72,7 +72,14 @@ re-read to confirm, and the invitation is restored to a private draft; the call 
 (`sharingWithdrawn` is false only if that confirmation itself failed, which the message tells the organiser
 to check; `draftRestored` is false when the draft state could not be written back, and the message then says
 the invitation is still marked published with nobody able to open it). `reshare(invitation)` explicitly
-shares such a published invitation again; an edit never widens access by itself. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
+shares such a published invitation again; an edit never widens access by itself. `reshare` decides from
+the stored invitation, read with `cache: "no-store"` before and after widening: it refuses a missing or
+stale ETag with `precondition-failed` before any access change, and never rewrites the document. If it
+fails after widening, the grants are revoked and it throws a `PublicationError` with
+`operation: "reshare"`, `draftRestored: false` and its own message (no draft restore is attempted; the
+invitation is left as stored). An `update()` that cancels or postpones a published invitation closes
+replies before its write and again after it, so a reshare overlapping the edit cannot leave reply Append
+open on the new status. A failed creation may leave a recoverable private draft in the organiser's pod. It never grants a
 wider audience.
 
 Documents are created at the location the server assigns: if a pod names a document differently from the

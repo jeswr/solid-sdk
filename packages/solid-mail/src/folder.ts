@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { entities } from "./generated/model.js";
+import { guardIriFields, isHttpIri } from "./iri.js";
 import { publicWrapper } from "./wrapper.js";
 
 export const WellKnownFolders = {
@@ -29,3 +30,6 @@ export class Folder extends publicWrapper(entities.Folder.Wrapper) {
     return this.messageIris.size;
   }
 }
+
+// Untrusted pod data: only http(s) member IRIs are read or added.
+guardIriFields(Folder.prototype, entities.Folder.Wrapper.prototype, { messageIris: isHttpIri });

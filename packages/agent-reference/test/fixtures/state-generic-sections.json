@@ -22,6 +22,7 @@
     "principalControl",
     "senderWindows",
     "configurationEvictionTimes",
-    "taskBudgets"
+    "taskBudgets",
+    "namedApprovalInbox"
   ]
 }

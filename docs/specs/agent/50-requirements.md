@@ -1,11 +1,12 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Requirements and alignment
 
-Draft 0.5, 13 November 2026. Not normative. This document explains why the core says what
-it says: which known risks each requirement answers, and which existing standards each part
-reuses. Sources were checked on 13 November 2026. Internet-Drafts and community group
+Draft 0.5, 13 November 2026. Not normative. This document explains which risks the
+requirements in Answerable Core address and which existing standards they reuse.
+Sources were checked on 13 November 2026. Internet-Drafts and community group
 reports are work in progress and are marked as such.
 
 ## 1. The starting assumption
@@ -37,7 +38,7 @@ with no trace yet.
 | ASI06 Memory and context poisoning | Nothing enters memory except through the inbound checks. Each fact keeps its source, terms, age and method, and a rule decides which source prevails. | CORE-IN-12 to CORE-IN-17, RL-1 to RL-6 | Shown: `mortgage-main`; `mortgage-stale-evidence` specified |
 | ASI07 Insecure inter-agent communication | Every message is signed, addressed, time-limited and single-use. The transport is never trusted, so the verdicts are the same over any transport. | CORE-M-1, CORE-M-2, CORE-IN-1 to CORE-IN-3, CORE-L-8 | Shown: baseline traces; transport swaps in progress |
 | ASI08 Cascading failures | Limits on spend, rate and steps. A failed check stops the flow. Incoming size and rate are bounded. Each side's record locates the first bad step. | CORE-OUT-6, CORE-IN-18, CORE-C-1, CORE-R-1 | Partly: step limits specified, not yet in a trace |
-| ASI09 Human-agent trust exploitation | What the principal sees when asked to approve is built by the gate from the rule and the facts. Riskier actions need a stronger approval. | CORE-OUT-7, CORE-OUT-8, AU-4, AU-5 | Shown: `mortgage-main` |
+| ASI09 Human-agent trust exploitation | The gate builds what the approver sees from the rule and the facts. The applicable assurance rule sets the stronger approval needed for riskier actions and any requirement to confirm the approver's presence. | CORE-OUT-7, CORE-OUT-8, AU-4, AU-5 | Shown: `mortgage-main` |
 | ASI10 Rogue agents | Mandates expire and can be withdrawn. Registers carry status. The principal can stop the agent. The record shows who allowed what. | CORE-S-1, CORE-S-2, CORE-OUT-10, CORE-R-5 | Partly: `mortgage-withdrawn-mandate` specified |
 
 The earlier OWASP list of fifteen threats (T1 to T15) is covered by the same requirements.
@@ -49,7 +50,7 @@ The ones that list adds to the ten above:
 | T5 Cascading hallucination | A model's output is labeled as such and is never admitted as a fact from an authority (RL-1, CORE-OUT-11) |
 | T7 Misaligned and deceptive behavior | The core's account of what it is doing is never the input to a check; the action itself is (CORE-OUT-2) |
 | T8 Repudiation and untraceability | Signed messages on both sides and a chained record, with commitments exchanged in receipts (CORE-R-1 to CORE-R-5) |
-| T9 Identity spoofing | A name is not a key; keys come from the identity and trust framework suites, never from the message (CORE-IN-1, CORE-D-2) |
+| T9 Identity spoofing | A name is not a key; keys come from the identity and trust framework profiles, never from the message (CORE-IN-1, CORE-D-2) |
 | T10 Overwhelming the human in the loop | The mandate covers routine actions; approval is reserved for what the rules do not settle (AU-1, notes in the delegated authority document) |
 | T14, T15 Attacks through or on people | Approval requests are built by the gate; an approval is bound to one exact action (CORE-OUT-7) |
 
@@ -66,7 +67,7 @@ Each is now a requirement.
 | Gated memory | Nothing enters memory except through the inbound checks | CORE-IN-17 |
 | Labels travel with data | Source and terms stay attached inside the agent and on anything derived | CORE-IN-12, UC-3 |
 | Budgets | Limits on spend, rate and steps; loops of asking for more are bounded | CORE-OUT-6 |
-| A signed statement of what runs | Suites, tools and the core are written down, signed and named in each record entry | CORE-L-13 |
+| A signed statement of what runs | Profiles, tools and the core are written down, signed and named in each record entry | CORE-L-13 |
 | Approval the model cannot write | The approval request comes from the gate | CORE-OUT-7 |
 | A contained core | No keys; the only way out is a proposal | CORE-C-6, CORE-OUT-1 |
 | A record others can check | Each decision is recorded with the rule that decided it | CORE-R-1 to CORE-R-5 |

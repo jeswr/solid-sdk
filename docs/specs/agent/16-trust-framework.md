@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
@@ -13,7 +14,7 @@ The [trust roots draft](21-trust-roots.md) proposes a revision to the trust anch
 
 A signature says which key made a statement. It does not say whether the key's owner is a
 real lender, a certified identity provider, or the bank it claims to be. A trust framework
-suite says how an agent finds that out: who it asks, in what order, what an answer looks
+profile says how an agent finds that out: who it asks, in what order, what an answer looks
 like, and how far an answer reaches.
 
 The trust anchor store holds the principal's own list with pinned keys, the roots the
@@ -29,7 +30,7 @@ An answer is always scoped. "Accepted" on its own means nothing. The answer is "
 a mortgage lender", "accepted as an authority for balances of its own accounts", "accepted
 to attest face checks at this level".
 
-## What a trust framework suite must define
+## What a trust framework profile must define
 
 - **TF-1. The questions it answers.** The kinds of question that can be asked: is this party
   of this kind; is this source an authority for this kind of claim; is this service accepted
@@ -63,9 +64,9 @@ to attest face checks at this level".
 Inbound trust framework and mandate. Outbound recipient. The identity layer uses keys
 carried in answers.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
+| Profile | Name | Status | Builds on | Maturity of what it builds on |
 |---|---|---|---|---|
 | `register-chain` | Own list, then a chain of registers | Baseline | Modeled on trusted lists, trust framework registers, vLEI chains, federation trust chains | This work |
 | `pinned-list` | Own list only | Defined | | This work |
@@ -83,7 +84,7 @@ A lookup runs in this order and stops at the first source that answers.
    kind of party or claim. The root's reply is a signed delegation.
 3. **The register named.** The agent asks it about the party. The reply is a signed answer
    under TF-5. A register may delegate once more, for instance from a national regulator to
-   a sector body; the suite parameter caps the number of hops, and the default is three.
+   a sector body; the profile parameter caps the number of hops, and the default is three.
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent
@@ -91,7 +92,7 @@ keeps the answer and its path until it expires. Lookups use the public read conf
 the asker gives no name, and a question about an organization carries no personal data.
 
 Across borders, a root can delegate to another country's root for parties established
-there, or a higher root can link national ones. The suite does not assume such a root
+there, or a higher root can link national ones. The profile does not assume such a root
 exists. It defines how one would be used.
 
 **Example.** Sam's agent wants to send an application to North Bank. Sam's own list has no

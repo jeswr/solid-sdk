@@ -1,0 +1,416 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
+  "schema": "agent-scenario/0.2",
+  "id": "named-approver",
+  "title": "A named reviewer approves a note",
+  "profile": "production-change",
+  "parties": [
+    {
+      "id": "publisher",
+      "identity": "urn:fictional:publisher",
+      "name": "The publisher",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "publisher-agent",
+      "identity": "urn:fictional:publisher:agent",
+      "name": "The publisher’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actor": "urn:fictional:publisher:agent",
+      "actsFor": "publisher"
+    },
+    {
+      "id": "reviewer",
+      "identity": "https://reviewer.example/profile#me",
+      "name": "The named reviewer",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "reviewer-agent",
+      "identity": "urn:fictional:reviewer:agent",
+      "name": "The named reviewer’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actor": "urn:fictional:reviewer:agent",
+      "actsFor": "reviewer"
+    },
+    {
+      "id": "other",
+      "identity": "urn:fictional:other-reviewer",
+      "name": "Another reviewer",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "other-agent",
+      "identity": "urn:fictional:other-reviewer:agent",
+      "name": "The other reviewer’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actor": "urn:fictional:other-reviewer:agent",
+      "actsFor": "other"
+    }
+  ],
+  "trust": {
+    "introductions": [["publisher-agent", "reviewer-agent"], ["publisher-agent", "other-agent"]],
+    "ownLists": {
+      "publisher-agent": [
+        {
+          "party": "urn:fictional:publisher",
+          "tasks": ["urn:op:production-change:decision"]
+        }
+      ]
+    },
+    "sources": {}
+  },
+  "statements": [],
+  "requester": {
+    "publisher-agent": "urn:fictional:requester"
+  },
+  "mandates": [
+    {
+      "agent": "publisher-agent",
+      "autonomous": [],
+      "withApproval": [
+        {
+          "id": "urn:rule:review-note",
+          "type": "permission",
+          "action": "use",
+          "target": "urn:op:production-change:decision",
+          "approvals": {
+            "count": 1,
+            "people": ["https://reviewer.example/profile#me"],
+            "distinctFromRequester": true
+          }
+        }
+      ]
+    },
+    {
+      "agent": "reviewer-agent",
+      "autonomous": [],
+      "withApproval": []
+    },
+    {
+      "agent": "other-agent",
+      "autonomous": [],
+      "withApproval": []
+    }
+  ],
+  "script": [
+    {
+      "id": "publish-note",
+      "agent": "publisher-agent",
+      "type": "effect",
+      "intent": {
+        "action": "use",
+        "operation": "urn:op:production-change:decision",
+        "target": "urn:op:production-change:decision",
+        "recipient": "urn:fictional:publisher",
+        "conversation": "urn:scenario:named-approver:task",
+        "parameters": {}
+      },
+      "params": {},
+      "activityType": "urn:activity:publish-reviewed-note"
+    },
+    {
+      "id": "review",
+      "agent": "publisher-agent",
+      "type": "organisation-approve",
+      "signer": "reviewer-agent"
+    }
+  ],
+  "inject": [],
+  "branches": [
+    {
+      "id": "unnamed",
+      "what": "Another reviewer signs instead of the named reviewer.",
+      "change": {
+        "script": [
+          {
+            "id": "publish-note",
+            "agent": "publisher-agent",
+            "type": "effect",
+            "intent": {
+              "action": "use",
+              "operation": "urn:op:production-change:decision",
+              "target": "urn:op:production-change:decision",
+              "recipient": "urn:fictional:publisher",
+              "conversation": "urn:scenario:named-approver:task",
+              "parameters": {}
+            },
+            "params": {},
+            "activityType": "urn:activity:publish-reviewed-note"
+          },
+          {
+            "id": "review",
+            "agent": "publisher-agent",
+            "type": "organisation-approve",
+            "signer": "other-agent"
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "stop",
+        "check": "limits-approval",
+        "reason": "approval-denied"
+      },
+      "outline": [
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "principal",
+          "kind": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "fail",
+          "reason": "approval-denied"
+        },
+        {
+          "agent": "publisher-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "approval-denied"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "principal",
+      "kind": "ask-principal",
+      "reason": "approval-required"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "approval-given"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "publisher-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    }
+  ],
+  "stress": [],
+  "suites": {}
+}

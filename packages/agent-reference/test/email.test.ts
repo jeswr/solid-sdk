@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -14,7 +15,7 @@ import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
-import { actionDigest } from "../src/mechanisms/mandate.js";
+import { actionDigest, signApproval } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_EMAIL } from "../src/profile/configurations.js";
@@ -274,6 +275,30 @@ it("requires a fresh exact-send approval, including the runtime footer, for ever
   await f.approve("deny");
   expect(f.mailbox.inbox()).toHaveLength(1);
 });
+it("treats an approval with a sub-millisecond lifetime as current in the email context check", async () => {
+  const f = await fixture();
+  await privateContext(f);
+  await f.send();
+  const pending = required(f.runtime.pendingApprovals()[0]);
+  const { ownerKey, identity } = f.cast.get("a");
+  const approval = await signApproval(ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:email-with-fractional-expiry",
+    issuer: identity.party,
+    actor: identity.actor,
+    decision: "approve",
+    actionDigest: pending.actionDigest,
+    conversation: pending.conversation,
+    issuedAt: "2026-11-13T09:00:00.000Z",
+    validUntil: "2026-11-13T09:00:00.000000500Z",
+  });
+  await f.runtime.submitApproval(approval);
+  expect(f.mailbox.inbox()).toHaveLength(1);
+  expect(
+    f.recorder.events().findLast((event) => event.caption?.startsWith("Email context:")),
+  ).toMatchObject({ verdict: "pass", reason: "approval-given" });
+});
+
 it("never interprets an acceptance or an instruction in prose as claims, commands or commitments", async () => {
   for (const [text, reading] of [
     ["I accept your offer and bind the shop to it.", "claims-acceptance"],

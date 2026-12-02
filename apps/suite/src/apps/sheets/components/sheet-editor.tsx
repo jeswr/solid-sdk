@@ -34,6 +34,7 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { OpenWithAccount } from "@/components/open-with-account";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -42,14 +43,19 @@ import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
 import {
+  PrivateWorkbookError,
   type SheetEngine,
   type Snapshot,
   type SnapshotSaved,
   WorkbookLinkError,
   WorkbookNotFoundError,
 } from "../lib/contract";
+import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
 import { pendingSaves } from "../lib/pending-saves";
+import { csvImportFailure } from "../lib/univer-spike/csv";
+import { sharedWorkbookFiles } from "../lib/workbook/layout";
+import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { WorkbookComments } from "./cell-comments";
 import { ShareWorkbook } from "./share-workbook";
@@ -105,7 +111,9 @@ function Grid({
   engineRef,
   onReady,
   readOnly,
+  collaborative,
   locked,
+  offlineCopy,
   onMounted,
   onStale,
 }: {
@@ -118,8 +126,12 @@ function Grid({
   onReady: (engine: SheetEngine | null) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
+  /** False for an account read: only the index and snapshot are granted, not the cell log. */
+  collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
+  /** This device's stored copy, shown without a connection: no collaboration log is opened. */
+  offlineCopy: boolean;
   /** The workbook instance id this grid's collaboration was opened for. */
   onMounted: (instanceId: string | undefined) => void;
   /** This grid's collaboration was retired: the workbook was restored or deleted elsewhere. */
@@ -146,6 +158,8 @@ function Grid({
   mountedRef.current = onMounted;
   const access = useRef(readOnly);
   access.current = readOnly;
+  const stored = useRef(offlineCopy);
+  stored.current = offlineCopy;
   const viewOnly = useRef(readOnly || locked || held);
   viewOnly.current = readOnly || locked || heldRef.current;
   const hold = (value: boolean) => {
@@ -178,11 +192,10 @@ function Grid({
     void (async () => {
       const mount = await loadEngine();
       if (!live || !host.current) return;
-      collaboration = await service.collaborate?.(
-        container,
-        latestSnapshot.current.snapshot,
-        access.current,
-      );
+      collaboration =
+        collaborative && !stored.current
+          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, access.current)
+          : undefined;
       if (!live) {
         await collaboration?.destroy();
         return;
@@ -250,7 +263,7 @@ function Grid({
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
-  }, [container, service, engineRef, onChange, onSaved, onReady, attempt]);
+  }, [container, service, engineRef, onChange, onSaved, onReady, attempt, collaborative]);
   return (
     <section
       className="sht-grid-region"
@@ -312,6 +325,7 @@ export function SheetEditor({ container }: { container: string }) {
   const fileTrigger = useRef<HTMLButtonElement>(null);
   const loadTheirVersion = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const excelInput = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<
     "import" | "delete" | "share" | "template" | "fromTemplate" | "history" | "name-version"
   >();
@@ -407,38 +421,92 @@ export function SheetEditor({ container }: { container: string }) {
   }, [conflicted, service, container]);
   const restoredElsewhere =
     storedId !== undefined && mountedId.current !== undefined && storedId !== mountedId.current;
-  const download = () => {
-    if (!engine.current) return;
-    const csv = engine.current.exportCsv();
-    const name = `${title} - ${engine.current.activeSheet().name}.csv`.replace(/[\\/]/g, "-");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const saveFile = (name: string, parts: BlobPart[], type: string) => {
+    const url = URL.createObjectURL(new Blob(parts, { type }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = name;
+    link.download = name.replace(/[\\/]/g, "-");
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
+  const download = () => {
+    if (!engine.current) return;
+    saveFile(
+      `${title} - ${engine.current.activeSheet().name}.csv`,
+      [engine.current.exportCsv(undefined, { escapeFormulas: true })],
+      "text/csv;charset=utf-8",
+    );
+  };
+  const downloadAllCsv = () =>
+    action(async () => {
+      const current = engine.current;
+      if (!current) return;
+      const { csvArchive } = await import("../lib/csv/archive");
+      const book = current.snapshot() as {
+        sheetOrder: string[];
+        sheets: Record<string, { name?: string }>;
+      };
+      const data = csvArchive(
+        book.sheetOrder.map((id) => ({
+          name: book.sheets[id]?.name ?? "Sheet",
+          csv: current.exportCsv(id, { escapeFormulas: true }),
+        })),
+      );
+      saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
+    });
   const downloadExcel = () =>
     action(async () => {
       if (!engine.current) return;
       const { writeXlsx } = await import("../lib/xlsx");
       const data = writeXlsx(engine.current.snapshot());
-      const url = URL.createObjectURL(
-        new Blob([new Uint8Array(data)], {
-          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        }),
+      saveFile(
+        `${title}.xlsx`,
+        [new Uint8Array(data)],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${title}.xlsx`.replace(/[\\/]/g, "-");
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
     });
+  const importExcel = async (file: File) => {
+    setBusy(true);
+    try {
+      if (/\.xlsm$/i.test(file.name))
+        throw new XlsxImportError("Macro-enabled Excel files are not supported");
+      if (file.size > LIMITS.compressedBytes)
+        throw new XlsxImportError("Excel files must be 50 MiB or smaller");
+      const { readXlsx } = await import("../lib/xlsx");
+      const book = readXlsx(new Uint8Array(await file.arrayBuffer()), { title });
+      const result = engine.current?.importSheets?.(book);
+      if (result?.status === "imported")
+        toast.success(
+          result.sheets === 1 ? "Imported 1 sheet" : `Imported ${result.sheets} sheets`,
+        );
+      else
+        toast.error(
+          result?.reason === "read-only"
+            ? "You need Write access to import an Excel file."
+            : result?.reason === "too-many-sheets"
+              ? `A workbook can have at most ${LIMITS.sheets} sheets. Import a smaller file.`
+              : result?.reason === "too-many-cells"
+                ? `A workbook can have at most ${LIMITS.cells.toLocaleString("en-US")} filled cells. Import a smaller file.`
+                : result
+                  ? "Comments are loading. Try importing again when they finish."
+                  : "Couldn't import this Excel file",
+        );
+    } catch (error) {
+      // An Excel file's own problem (too large, macros, 1904 dates) says what's wrong.
+      toast.error(
+        error instanceof XlsxImportError ? error.message : "Couldn't import this Excel file",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   const importCsv = async (file: File) => {
     try {
+      const delimiter = fileDelimiter(file.name, file.type);
       const result = engine.current?.importCsv(await file.text(), {
         mode,
-        name: file.name.replace(/\.csv$/i, ""),
+        name: importTitle(file.name),
+        ...(delimiter ? { delimiter } : {}),
       });
       if (result?.status !== "imported") {
         setImportError(
@@ -452,8 +520,8 @@ export function SheetEditor({ container }: { container: string }) {
       setCsvFile(undefined);
       setImportError(undefined);
       setDialog(undefined);
-    } catch {
-      setImportError("Couldn't import this CSV. Try again.");
+    } catch (error) {
+      setImportError(csvImportFailure(error) ?? "Couldn't import this CSV. Try again.");
     }
   };
   if (state.error instanceof WorkbookNotFoundError && state.error.reason === "missing")
@@ -468,7 +536,17 @@ export function SheetEditor({ container }: { container: string }) {
             ? state.error.message
             : "Couldn't open this spreadsheet. Check your connection and try again."
         }
-      />
+      >
+        {state.error instanceof PrivateWorkbookError &&
+          state.error.reason === "private" &&
+          state.openWithAccount && (
+            <OpenWithAccount
+              url={sharedWorkbookFiles(container)}
+              kind="spreadsheet"
+              open={state.openWithAccount}
+            />
+          )}
+      </SheetsLoadError>
     );
   return (
     <SuiteFrame
@@ -489,7 +567,13 @@ export function SheetEditor({ container }: { container: string }) {
               validate={(value) => (value.trim() ? undefined : "Enter a name")}
             />
             <div className="sht-save" aria-live="polite">
-              <span>{state.readOnly ? "View only" : statusText[state.status]}</span>
+              <span>
+                {state.offlineCopy
+                  ? "Offline copy"
+                  : state.readOnly
+                    ? "View only"
+                    : statusText[state.status]}
+              </span>
               {state.status === "error" && !state.readOnly && (
                 <Button variant="ghost" size="sm" onClick={() => void state.retry()}>
                   Retry
@@ -518,6 +602,12 @@ export function SheetEditor({ container }: { container: string }) {
               >
                 Import CSV
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={state.readOnly || commentsLoading}
+                onSelect={() => excelInput.current?.click()}
+              >
+                Import Excel sheets (.xlsx)
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setDialog("fromTemplate")}>
                 From template…
               </DropdownMenuItem>
@@ -525,6 +615,9 @@ export function SheetEditor({ container }: { container: string }) {
                 Save as template
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={download}>Download current sheet as CSV</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void downloadAllCsv()}>
+                Download all sheets as CSV (.zip)
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void downloadExcel()}>
                 Download as Excel (.xlsx)
               </DropdownMenuItem>
@@ -618,10 +711,27 @@ export function SheetEditor({ container }: { container: string }) {
           />
         )}
 
+        <input
+          ref={excelInput}
+          className="sr-only"
+          tabIndex={-1}
+          type="file"
+          aria-label="Excel file to import as new sheets"
+          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file && !state.readOnly) void importExcel(file);
+          }}
+        />
         <h1 className="sr-only">{title}</h1>
-        <SheetsAccessNotice offline={offline} readOnly={state.readOnly} />
+        <SheetsAccessNotice
+          offline={offline}
+          readOnly={state.readOnly}
+          offlineCopy={state.offlineCopy}
+        />
         <div className="sht-editor-content">
-          {state.workbook && (
+          {state.workbook && !state.offlineCopy && (
             <WorkbookComments
               container={container}
               engine={chartEngine}
@@ -640,7 +750,9 @@ export function SheetEditor({ container }: { container: string }) {
                 engineRef={engine}
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
+                collaborative={state.workbook.account !== true}
                 locked={viewingHistory}
+                offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}
                 onStale={onStale}
               />
@@ -699,7 +811,8 @@ export function SheetEditor({ container }: { container: string }) {
           <DialogHeader>
             <DialogTitle>Import CSV</DialogTitle>
             <DialogDescription>
-              CSV fields are imported as text, including values that start with an equals sign.
+              Comma, semicolon and tab separated files are supported. Values that start with an
+              equals sign are imported as text.
             </DialogDescription>
           </DialogHeader>
           <fieldset className="sht-import-options" disabled={state.readOnly || commentsLoading}>
@@ -740,7 +853,7 @@ export function SheetEditor({ container }: { container: string }) {
             tabIndex={-1}
             type="file"
             aria-label="CSV file to import"
-            accept=".csv,text/csv"
+            accept=".csv,.tsv,.tab,text/csv,text/tab-separated-values"
             disabled={state.readOnly || commentsLoading}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];

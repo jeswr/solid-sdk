@@ -83,6 +83,12 @@ and scoped to `description.root`; an LWS storage id never authorises a foreign f
   the requested kind and direct parent (single logical `up` on LWS, path on Solid). Auxiliary
   or unverifiable destinations give `invalid-response` after POST. Use the pure root helper
   `isAuxiliaryResource(url, ...observations)` with available Link and metadata evidence.
+  If that HEAD could not observe the resource (transport failure, 5xx, 429, 401, 403), the
+  non-retryable error has `committedUrl`: scoped and lexically screened, otherwise unverified.
+  HEAD it to reconcile and never repeat the POST. A Location contradicted by HEAD (404,
+  redirect, wrong kind/parent, auxiliary evidence) has no `committedUrl`. Solid refuses a
+  server-named create with `bad-request` before I/O when the container path itself fails
+  the auxiliary screen; `name` (exact PUT) remains available there.
 - Fixed Solid URLs use `createAt(client, url, body, options?)` from `./helpers`, returning
   the backend's `WriteResult`. Options omit `name`; set `kind: 'container'` for a trailing-slash
   container. Before calling `create`, it verifies parent + `encodeURIComponent(decodedName)`

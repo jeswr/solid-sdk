@@ -5,7 +5,9 @@ import { Plus, Table2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
+import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { workbookHref } from "../lib/routes";
+import { csvImportFailure } from "../lib/univer-spike/csv";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 
@@ -31,7 +33,7 @@ export function SheetsSidebar() {
         tabIndex={-1}
         ref={input}
         type="file"
-        accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        accept=".csv,.tsv,.tab,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         aria-label="Import file"
         onChange={async (event) => {
           const file = event.currentTarget.files?.[0];
@@ -51,8 +53,9 @@ export function SheetsSidebar() {
                   data: new Uint8Array(await file.arrayBuffer()),
                 })
               : await service.createFromCsv({
-                  title: file.name.replace(/\.csv$/i, ""),
+                  title: importTitle(file.name),
                   csv: await file.text(),
+                  delimiter: fileDelimiter(file.name, file.type),
                 });
             router.push(workbookHref(opened.container));
           } catch (error) {
@@ -62,7 +65,7 @@ export function SheetsSidebar() {
                 ? error.message
                 : excel || /\.xlsm$/i.test(file.name)
                   ? "Couldn't import this Excel file"
-                  : "Couldn't import this CSV",
+                  : (csvImportFailure(error) ?? "Couldn't import this CSV"),
             );
           }
         }}

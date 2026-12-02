@@ -302,7 +302,7 @@
       var rt = r.scenario && runTrace(r);
       return rt ? '<a href="' + AX.buildHash('explore', { scenario: rt.scenario.id, config: rt.configuration.id }) + '">' + esc(r.label) + '</a>' : esc(r.label);
     }
-    h += '<h2 id="runs">Runs so far</h2><p style="max-width:72ch">All ' + U.length + ' use cases in the catalogue are written as a profile and a scenario file and put through the real gates with a scripted core. Each has a main path and the things that go wrong: <strong>' + allPaths.length + ' paths</strong>. Outside systems (a bank, a register, a record store) are local stand-ins, named at the top of each run.</p>';
+    h += '<h2 id="runs">Runs so far</h2><p style="max-width:72ch">All ' + U.length + ' use cases in the catalogue are written as a domain profile and a scenario file and put through the real gates with a scripted core. Each has a main path and the things that go wrong: <strong>' + allPaths.length + ' paths</strong>. Outside systems (a bank, a register, a record store) are local stand-ins, named at the top of each run.</p>';
     h += '<div class="table-wrap"><table class="data results"><thead><tr><th></th><th>Paths</th><th>What it means</th></tr></thead><tbody>';
     h += '<tr><td><strong>Run, as the catalogue expects</strong></td><td class="num">' + count('runs') + '</td><td>The gates gave the outcome and the reason the catalogue wrote down before the run.</td></tr>';
     h += '<tr><td><strong>Run, and differ</strong></td><td class="num">' + count('disagrees') + '</td><td>The gates gave another outcome or reason, or the run was no different from the main path and so did not exercise what goes wrong. Each is listed below. Nothing was adjusted to make them agree.</td></tr>';
