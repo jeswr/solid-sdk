@@ -299,6 +299,12 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
+`requestAccess` (requester side) POSTs an ODRL Offer to the owner's ldp:inbox (explicit inbox, owner
+profile, or storage description solid:owner). The session fetch must never leave the target's origin
+(`originOnly` guard); other origins go only through `publicFetch` with `publicHttpsUrl`. Validate and
+discover before the single POST; refusals are typed `AccessRequestError` codes (README).
+Single-resource requests cannot yet be approved by `decide()` (Type Index resolution only).
+
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
 Node). The latter forces `credentials: "omit"` and `redirect: "error"`, refuses 3xx and bounds
