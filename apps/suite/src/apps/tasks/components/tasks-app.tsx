@@ -29,6 +29,7 @@ import { isEditing, openAddTask } from "../state/add-focus";
 import { useTasksPreferences } from "../state/preferences";
 import { useReminderScheduler } from "../state/reminders";
 import { TasksProvider, useTasks } from "../state/tasks-context";
+import { ViewSearchProvider } from "../state/view-search";
 import { Composer } from "./composer/composer";
 import { TaskDetail } from "./detail/task-detail";
 import { TasksDnd } from "./dnd/tasks-dnd";
@@ -36,6 +37,7 @@ import "./detail/detail.css";
 import { ShareProject } from "./share-project";
 import { TasksSidebar } from "./sidebar";
 import { SortMenu } from "./sort-menu";
+import { ViewSearchField } from "./view-search";
 import { ViewToggle } from "./view-toggle";
 
 const VIEW_NAMES: Readonly<Record<string, string>> = {
@@ -44,6 +46,8 @@ const VIEW_NAMES: Readonly<Record<string, string>> = {
   "/tasks/upcoming": "Upcoming",
   "/tasks/completed": "Completed",
   "/tasks/issues": "Issues",
+  "/tasks/archived": "Archived projects",
+  "/tasks/productivity": "Productivity",
 };
 
 function TasksChrome({ children }: { children: ReactNode }) {
@@ -288,6 +292,7 @@ function TasksChrome({ children }: { children: ReactNode }) {
                 </Button>
               </OnlineGate>
             )}
+            {(supportsSort || boardRef) && <ViewSearchField />}
             {supportsSort && <SortMenu viewId={pathname} crossProject={!projectList} />}
             {projectUrl && (
               <ViewToggle
@@ -363,7 +368,9 @@ function SessionGate({ children }: { children: ReactNode }) {
     );
   return (
     <TasksProvider key={state.session.webId} session={state.session}>
-      <TasksChrome>{children}</TasksChrome>
+      <ViewSearchProvider>
+        <TasksChrome>{children}</TasksChrome>
+      </ViewSearchProvider>
     </TasksProvider>
   );
 }
