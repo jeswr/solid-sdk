@@ -134,15 +134,20 @@ jobs:
           # reuse the key its push run already saved, and cache/save keeps the first entry.
           key: turbo-${{ matrix.name }}-${{ github.sha }}-${{ github.run_id }}
 
-  # The single result for the whole gate: green only when every shard is.
+  # The single result for the whole gate: green only when every planned job is.
   gate:
-    needs: [plan, shard]
+    needs: [plan, shard, suite-native]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require the plan and every planned shard to pass
-        run: test "${{ needs.plan.result }}" = "success" && test "${{ needs.shard.result }}" = "success"
+      # suite-native may be skipped only when the plan said the native export is unaffected.
+      - name: Require the plan, every planned shard and the native export check to pass
+        run: |
+          test "${{ needs.plan.result }}" = "success"
+          test "${{ needs.shard.result }}" = "success"
+          test "${{ needs.suite-native.result }}" = "success" \
+            || { test "${{ needs.suite-native.result }}" = "skipped" && test "${{ needs.plan.outputs.native }}" = "false"; }
 
   # AUTHORED-BY Codex GPT-6
   suite-native:
