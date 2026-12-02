@@ -1,7 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { createTracker } from "../../src/apps/tasks/lib/model/tracker";
-import { archivedProjects } from "../../src/apps/tasks/lib/views/archived";
+import {
+  archivedFamily,
+  archivedParent,
+  archivedProjects,
+} from "../../src/apps/tasks/lib/views/archived";
 import { productivityStats } from "../../src/apps/tasks/lib/views/productivity";
 import { matchesText, searchTasks, searchTerms } from "../../src/apps/tasks/lib/views/search";
 import { now, storage, webId } from "./pod";
@@ -57,6 +61,43 @@ describe("archived projects", () => {
     ).toEqual(["Work", "Garden", "Home", undefined, "Abc"]);
     untitledB.tracker.title = undefined;
     expect(archivedProjects([untitledB, untitledA])).toHaveLength(2);
+  });
+});
+
+describe("archived families", () => {
+  it("finds archived sub-projects in the same collection, parents first", () => {
+    const home = project("Home");
+    const garden = project("Garden");
+    const shed = project("Shed");
+    const other = project("Other");
+    const elsewhereUrl = "https://elsewhere.example/tasks/projects/x.ttl";
+    const elsewhere = {
+      url: elsewhereUrl,
+      etag: '"1"',
+      ...createTracker(
+        elsewhereUrl,
+        "X",
+        "https://elsewhere.example/tasks/projects/x/",
+        [webId],
+        now,
+      ),
+    };
+    garden.tracker.parent = home.tracker.id;
+    shed.tracker.parent = garden.tracker.id;
+    elsewhere.tracker.parent = home.tracker.id;
+    const archived = [shed, other, garden, home, elsewhere];
+    expect(archivedFamily(archived, home).map((item) => item.tracker.title)).toEqual([
+      "Home",
+      "Garden",
+      "Shed",
+    ]);
+    expect(archivedParent(archived, shed)).toBe(garden);
+    expect(archivedParent(archived, home)).toBeUndefined();
+    expect(archivedParent(archived, elsewhere)).toBeUndefined();
+    expect(archivedFamily(archived, other)).toEqual([other]);
+    // A project naming itself as parent is not its own parent.
+    other.tracker.parent = other.tracker.id;
+    expect(archivedParent(archived, other)).toBeUndefined();
   });
 });
 
