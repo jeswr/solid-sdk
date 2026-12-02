@@ -2,7 +2,7 @@
 import { type ConnectionRecord, MCP } from "@jeswr/mcp-connections";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/types";
-import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), disconnect: vi.fn() }));
 vi.mock("../src/shell/settings/assistants/connections", async (importOriginal) => ({
@@ -161,4 +161,55 @@ it("hides rows and the dialog offline and revalidates on reconnection", async ()
   await act(() => window.dispatchEvent(new Event("online")));
   expect(mocks.list).toHaveBeenCalledTimes(2);
   expect(view.host.textContent).toContain("Demo assistant");
+});
+it("labels mandates, connections without purposes and unknown purposes", async () => {
+  const { purposes: _purposes, ...unscoped } = record;
+  mocks.list.mockResolvedValue({
+    rows: [
+      { ...row, record: { ...record, personalDataMode: `${MCP}Mandate`, purposes: ["urn:x"] } },
+      { ...row, url: "unscoped", record: { ...unscoped, title: "Unscoped assistant" } },
+    ],
+    unreadable: 0,
+  });
+  const view = await mount(h(ConnectedAssistants, { session: session() }));
+  const items = [...view.host.querySelectorAll("li")].map((item) => item.textContent);
+  expect(items[0]).toContain("Mandate · Other purpose");
+  expect(items[1]).toContain("Owner policy");
+  expect(items[1]).not.toContain(" · ");
+});
+it("closes the dialog with Escape when idle but keeps it open while disconnecting", async () => {
+  await mount(h(ConnectedAssistants, { session: session() }));
+  await click(button("Disconnect Demo assistant"));
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  await key(dialog() as Element, "Escape");
+  expect(dialog()).toBeNull();
+  await click(button("Disconnect Demo assistant"));
+  const pending = deferred<void>();
+  mocks.disconnect.mockReturnValueOnce(pending.promise);
+  await click(button("Disconnect"));
+  await key(dialog() as Element, "Escape");
+  expect(dialog()?.textContent).toContain("Disconnecting…");
+  await act(() => pending.resolve());
+  expect(dialog()).toBeNull();
+});
+it("ignores listing and disconnect replies that settled just before teardown", async () => {
+  const listing = deferred<Awaited<ReturnType<typeof mocks.list>>>();
+  mocks.list.mockReturnValueOnce(listing.promise);
+  const onNames = vi.fn();
+  const first = await mount(h(ConnectedAssistants, { session: session(), onNames }));
+  listing.resolve({ rows: [row], unreadable: 0 });
+  await listing.promise;
+  await first.unmount();
+  expect(onNames).not.toHaveBeenCalledWith(
+    expect.objectContaining({ names: { [record.client]: "Demo assistant" } }),
+  );
+  const second = await mount(h(ConnectedAssistants, { session: session() }));
+  await click(button("Disconnect Demo assistant"));
+  const pending = deferred<void>();
+  mocks.disconnect.mockReturnValueOnce(pending.promise);
+  await click(button("Disconnect"));
+  pending.resolve();
+  await pending.promise;
+  await second.unmount();
+  expect(mocks.list).toHaveBeenCalledTimes(2);
 });

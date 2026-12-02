@@ -299,3 +299,27 @@ it("shows session loading, signed-out and unavailable states with the configured
   await view.render(h(AssistantSettings));
   expect(view.host.textContent).toContain("No sensitive data reads yet");
 });
+it("labels a read without a client as unrecognised", async () => {
+  const { client: _client, ...anonymous } = row;
+  const view = await mount(
+    h(PersonalDataReads, {
+      session: session(),
+      serverUrl: URL,
+      source: source(vi.fn().mockResolvedValue([anonymous])),
+    }),
+  );
+  expect(view.host.querySelector("strong")?.textContent).toBe("Unrecognised assistant");
+});
+it("ignores a reply that settled just before the view was torn down", async () => {
+  const pending = deferred<PersonalDataRead[]>();
+  const view = await mount(
+    h(PersonalDataReads, {
+      session: session(),
+      source: source(vi.fn().mockReturnValue(pending.promise)),
+    }),
+  );
+  pending.resolve([row]);
+  await pending.promise;
+  await view.unmount();
+  expect(view.host.textContent).not.toContain("mcp.example");
+});
