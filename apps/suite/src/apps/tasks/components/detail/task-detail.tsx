@@ -16,7 +16,7 @@ import {
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { ChipText, ChipTextarea } from "@/components/chips";
 import { plainTextLinks } from "@/lib/plain-text-links";
@@ -29,12 +29,12 @@ import { compareTasks, treeRows } from "../../lib/views/project-groups";
 import { expandedRows, taskLevel, taskProgress } from "../../lib/views/tree";
 import { toTaskView } from "../../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../../state/actions";
-import { convertToProject } from "../../state/convert-project";
 import { useTasks } from "../../state/tasks-context";
 import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
 import { TaskComments } from "./comments";
+import { ConvertProjectDialog } from "./convert-project-dialog";
 import { ProjectFields, TaskProperties } from "./fields";
 
 /** Saved-value changes may reconcile a submitted edit, but never a newer local draft. */
@@ -100,16 +100,7 @@ export function TaskDetail({
     query.set("task", encodeRef(url));
     return `${pathname}?${query}`;
   };
-  const router = useRouter();
-  const [converting, setConverting] = useState(false);
-  const convert = async () => {
-    setConverting(true);
-    const created = await convertToProject(tasks.cache, view);
-    setConverting(false);
-    if (!created) return;
-    toast.success(`Converted to project ${created.tracker.title ?? view.title}`);
-    router.push(`/tasks/p/${encodeRef(created.url)}`);
-  };
+  const [confirmConvert, setConfirmConvert] = useState(false);
   const move = async (target: StoredProject) => {
     setMoveOpen(false);
     await tasks.moveTaskToProject(stored, target);
@@ -251,10 +242,8 @@ export function TaskDetail({
               Copy link
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={issue || !stored.etag || converting}
-              onSelect={() => {
-                void convert();
-              }}
+              disabled={issue || !stored.etag}
+              onSelect={() => setConfirmConvert(true)}
             >
               Convert to project
             </DropdownMenuItem>
@@ -279,6 +268,12 @@ export function TaskDetail({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConvertProjectDialog
+          view={view}
+          description={Boolean(stored.task.description?.trim())}
+          open={confirmConvert}
+          onOpenChange={setConfirmConvert}
+        />
         <IconButton
           className="tsk-detail-close"
           label="Close task details"

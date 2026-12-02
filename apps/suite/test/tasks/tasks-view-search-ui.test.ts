@@ -182,6 +182,55 @@ it("lists archived projects and restores one to the sidebar data", async () => {
   expect(host.textContent).toContain("No archived projects");
 });
 
+it("restores an archived project with its sub-projects, and only the owner's", async () => {
+  const home = await cache.createProject("Home");
+  const garden = await cache.createProject("Garden");
+  const shed = await cache.createProject("Shed");
+  if (!home || !garden || !shed) throw new Error("Missing project");
+  await act(() =>
+    cache.updateProject(garden, (tracker) => {
+      tracker.parent = home.tracker.id;
+    }),
+  );
+  await act(() =>
+    cache.updateProject(shed, (tracker) => {
+      tracker.parent = garden.tracker.id;
+    }),
+  );
+  await act(() => cache.archiveProject(home, "cascade"));
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  const own = vi.spyOn(cache, "isOwnProject");
+  own.mockImplementation((url) => url !== shed.url);
+  const view = await mount(h(ArchivedView));
+  const { host } = view;
+  expect(host.textContent).toContain("Garden in Home");
+  expect(host.textContent).toContain("Restore with sub-projects");
+  expect(host.textContent).toContain("Only the owner can restore it");
+  own.mockRestore();
+  await view.render(h(ArchivedView, { key: "again" }));
+  // A failed write stops the family restore without a success toast.
+  toasts.success.mockClear();
+  const update = vi.spyOn(cache, "updateProject").mockResolvedValueOnce(undefined);
+  await view.render(h(ArchivedView, { key: "spied" }));
+  await click(
+    host.querySelector('button[aria-label="Restore Home and 2 sub-projects"]') as Element,
+  );
+  expect(toasts.success).not.toHaveBeenCalled();
+  update.mockRestore();
+  await view.render(h(ArchivedView, { key: "restored" }));
+  await click(
+    host.querySelector('button[aria-label="Restore Garden and 1 sub-project"]') as Element,
+  );
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  expect(toasts.success).toHaveBeenCalledWith("Restored Garden and 1 sub-project");
+  await click(host.querySelector('button[aria-label="Restore Home"]') as Element);
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  expect(host.textContent).toContain("No archived projects");
+  expect(cache.getSnapshot().projects.map((item) => item.tracker.title)).toEqual(
+    expect.arrayContaining(["Home", "Garden", "Shed"]),
+  );
+});
+
 it("shows productivity stats from completed tasks", async () => {
   const { host } = await mount(h(ProductivityView));
   expect(host.textContent).toContain("Nothing completed this week");

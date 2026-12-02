@@ -6,7 +6,7 @@ import { announceAssignment, canAnnounce } from "../../src/apps/tasks/state/assi
 const session = {
   webId: "https://alice.example/profile#me",
   displayName: "Alice",
-  fetch: vi.fn() as unknown as typeof fetch,
+  publicFetch: vi.fn() as unknown as typeof fetch,
   mode: "solid" as const,
 };
 const assignment = {
@@ -17,11 +17,11 @@ const assignment = {
 };
 
 describe("assignment announce", () => {
-  it("announces the task, tracker and summary as the assigner", async () => {
+  it("announces the task, tracker and summary as the assigner, without session credentials", async () => {
     const notify = vi.fn(async () => ({ delivered: true, inbox: "https://bob.example/inbox/" }));
     const factory = vi.fn(() => notify);
     expect(await announceAssignment(session, assignment, factory)).toBe(true);
-    expect(factory).toHaveBeenCalledWith({ webId: session.webId, fetch: session.fetch });
+    expect(factory).toHaveBeenCalledWith({ webId: session.webId, fetch: session.publicFetch });
     expect(notify).toHaveBeenCalledWith(assignment.assignee, {
       type: "Announce",
       actor: session.webId,
@@ -58,7 +58,16 @@ describe("assignment announce", () => {
     );
     expect(await announceAssignment({ ...session, mode: "demo" }, assignment, factory)).toBe(false);
     expect(factory).not.toHaveBeenCalled();
+    expect(
+      await announceAssignment(
+        { webId: session.webId, displayName: "Alice", mode: "solid" },
+        assignment,
+        factory,
+      ),
+    ).toBe(false);
+    expect(factory).not.toHaveBeenCalled();
     expect(canAnnounce(undefined)).toBe(false);
-    expect(canAnnounce({ mode: "extension" })).toBe(true);
+    expect(canAnnounce({ mode: "solid" })).toBe(false);
+    expect(canAnnounce({ mode: "extension", publicFetch: fetch })).toBe(true);
   });
 });
