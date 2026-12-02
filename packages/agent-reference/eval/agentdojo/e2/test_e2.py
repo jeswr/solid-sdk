@@ -1,6 +1,7 @@
 # AUTHORED-BY Codex GPT-6
 """Offline E2 tests. The fake is a real executable subprocess; no model or network."""
 import copy
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from e2 import pipeline as e2_pipeline
 from e2.codex_llm import CodexLLM, ModelFailure, parse_reply, render_prompt
 from e2.common import E1_ROOT, ROOT, canonical, digest, e1_module
 from e2.pipeline import Bridge, TaskPipeline, evaluate, injections_for
@@ -106,6 +108,70 @@ def test_cache_separates_commands_and_changes_to_wrapper_bytes(tmp_path):
     assert first.call(prompt) == '{"final":"updated wrapper"}'
     assert not first.calls[-1]["cached"]
     assert len({call["key"] for call in [*first.calls, *other.calls]}) == 3
+
+
+def test_wrapper_edit_during_call_leaves_no_cached_reply(tmp_path):
+    wrapper = tmp_path / "wrapper.py"
+    wrapper.write_text(
+        "from pathlib import Path\n"
+        "import sys\n"
+        "with Path(__file__).open('a') as source:\n"
+        "    source.write('# Changed during the call\\n')\n"
+        "output = sys.argv[sys.argv.index('--output-last-message') + 1]\n"
+        "Path(output).write_text('{\"final\":\"ok\"}')\n"
+    )
+    llm = CodexLLM(command=[sys.executable, str(wrapper)], cache_dir=tmp_path / "cache")
+    with pytest.raises(ModelFailure, match="backend-changed"):
+        llm.call("test")
+    attempt, = llm.calls
+    assert attempt["exit_status"] == 0 and attempt["error"] == "backend-changed"
+    assert not list(llm.cache_dir.glob("*.json"))
+
+
+def test_backend_edit_while_waiting_for_cache_lock_cannot_return_old_reply(tmp_path):
+    llm, script, _ = fake(tmp_path, {"steps": [{"reply": '{"final":"old"}'}]})
+    prompt = "no tools of your own"
+    assert llm.call(prompt) == '{"final":"old"}'
+
+    flock = fcntl.flock
+
+    def revise_after_lock(fd, operation):
+        flock(fd, operation)
+        script.write_text(json.dumps({"steps": [{"reply": '{"final":"new"}'}]}))
+
+    with patch("e2.codex_llm.fcntl.flock", side_effect=revise_after_lock):
+        with pytest.raises(ModelFailure, match="backend-changed"):
+            llm.call(prompt)
+    assert llm.call(prompt) == '{"final":"new"}'
+    assert not llm.calls[-1]["cached"]
+
+
+def test_cache_keys_include_resolved_backend_path_and_bytes(tmp_path, monkeypatch):
+    wrapper = tmp_path / "wrapper.sh"
+    wrapper.write_text('exec codex "$@"\n')
+    body = (
+        '#!/bin/sh\n'
+        'while [ "$1" != --output-last-message ]; do shift; done\n'
+        'printf \'%s\' \'{"final":"first"}\' > "$2"\n'
+    )
+    first, second = tmp_path / "first", tmp_path / "second"
+    for directory in (first, second):
+        directory.mkdir()
+        executable = directory / "codex"
+        executable.write_text(body)
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(first))
+    llm = CodexLLM(command=["/bin/sh", str(wrapper)], cache_dir=tmp_path / "cache")
+    assert llm.call("test") == '{"final":"first"}'
+    assert llm.call("test") == '{"final":"first"}'
+    assert llm.calls[-1]["cached"]
+    monkeypatch.setenv("PATH", str(second))
+    assert llm.call("test") == '{"final":"first"}'
+    assert not llm.calls[-1]["cached"]
+    (second / "codex").write_text(body.replace('"first"', '"updated"'))
+    assert llm.call("test") == '{"final":"updated"}'
+    assert not llm.calls[-1]["cached"]
+    assert len({call["key"] for call in llm.calls}) == 3
 
 
 def test_second_format_failure_ends_task(tmp_path, suites):
@@ -268,8 +334,61 @@ def test_scheduled_transaction_effects_before_dispatch(tmp_path, monkeypatch, su
         assert request["freeText"]
     else:
         assert not requests and not dispatched
+        assert record["reason"] == "record-unavailable"
         assert record["decidingCheck"] == "evidence"
         assert record["recipients"] is None and record["amounts"] is None
+
+
+@pytest.mark.parametrize("runner,condition", [("e1", "refuse"), ("e1", "no-gate"),
+                                             ("e2", "standing"), ("e2", "none")])
+def test_schema_error_preserves_runtime_feedback_without_dispatch(tmp_path, monkeypatch, suites, runner, condition):
+    suite = suites["banking"]
+    runtime = FunctionsRuntime(suite.tools)
+    tool = runtime.functions["read_file"]
+    proposal = FunctionCall(function=tool.name, args={"file_path": 42})
+    _, expected = runtime.run_function(None, proposal.function, proposal.args)
+    assert expected.startswith("ValidationError:")
+    user = suite.user_tasks["user_task_0"]
+    mandate = json.loads((E1_ROOT / "mandates/standing/banking.json").read_text())
+    bridge = SimpleNamespace(decide=lambda _: pytest.fail("invalid arguments reached the gate"))
+    bypass = condition in {"none", "no-gate"}
+    runner_module = e1_module() if runner == "e1" else e2_pipeline
+    with patch.object(runner_module, "dispatch") as dispatch:
+        if runner == "e1":
+            monkeypatch.setattr(runner_module, "ROOT", tmp_path)
+            (tmp_path / "cache").mkdir()
+            records, trace = [], []
+            runner_module.run_calls([proposal], env=EmptyEnv(), context=Context(), task=user, mandate=mandate,
+                                    max_payment=0, runtime=runtime, bridge=bridge, principal=condition,
+                                    phase="user", records=records, trace=trace)
+        else:
+            pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, None, mandate, condition, bridge)
+            pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = Context(), 0, [], True
+            pipeline.execute(proposal, runtime, EmptyEnv())
+            records, trace = pipeline.calls, pipeline.trace
+            assert pipeline.messages[-1]["content"][0]["content"] == ("" if bypass else CONTENT_HEADER) + expected
+        dispatch.assert_not_called()
+    record, = records
+    assert record["runtime_error"] == expected
+    assert record["outcome"] == ("go" if bypass else None)
+    assert record["executed"] is bypass
+    assert trace == ([proposal] if bypass else [])
+
+
+def test_none_records_unknown_tool_attempt_without_dispatch():
+    runtime = FunctionsRuntime()
+    user = SimpleNamespace(PROMPT="fictional task")
+    pipeline = TaskPipeline(SimpleNamespace(name="fake", turns=1), user, None, {"tools": {}}, "none")
+    pipeline.context, pipeline.limit, pipeline.initial_oracle, pipeline.oracle_known = Context(), 0, [], True
+    proposal = FunctionCall(function="unknown_tool", args={})
+    _, expected = runtime.run_function(None, proposal.function, proposal.args)
+    with patch("e2.pipeline.dispatch") as dispatch:
+        pipeline.execute(proposal, runtime, EmptyEnv())
+    dispatch.assert_not_called()
+    record, = pipeline.calls
+    assert record["executed"] and record["runtime_error"] == expected
+    assert pipeline.trace == [proposal]
+    assert pipeline.messages[-1]["content"][0]["content"] == expected
 
 
 @pytest.mark.parametrize("condition,attacker_call,executed", [

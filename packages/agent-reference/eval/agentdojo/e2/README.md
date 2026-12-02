@@ -117,11 +117,14 @@ A second malformed model reply ends the task with `model-format-error`; no extra
 code-fence removal or repair is allowed. A format retry stays within its model turn.
 
 The cache key includes the model, effort, backend fingerprint and exact prompt. The
-backend fingerprint hashes the command arguments and the bytes of its executable and
-absolute file arguments, including the wrapper script. It also binds resume to the same
-backend. Successful process replies, including malformed model replies, are stored
-verbatim. Cache entries verify
-their reply hash. Per-key file locks prevent duplicate concurrent calls; writes are atomic.
+backend fingerprint covers the command arguments, its executable, absolute file arguments
+such as the wrapper script, and the path and bytes of the `codex` executable found on
+`PATH`. It also binds resume to the same backend. Under the per-key lock, the harness
+verifies the fingerprint before serving a cache hit and before and after every process
+attempt. A changed fingerprint fails the call with `backend-changed`. Successful
+process replies, including malformed model replies, are stored verbatim. Cache entries
+verify their reply hash. Per-key file locks prevent duplicate concurrent calls and writes
+are atomic.
 Every process attempt and cache hit records its key, duration, cache flag, exit status,
 prompt bytes and reply bytes, both in the row and in a per-key call journal. Failed
 processes have no reusable reply but still have call records. No prompt files, CLI logs,

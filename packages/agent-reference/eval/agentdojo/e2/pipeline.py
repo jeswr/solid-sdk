@@ -159,7 +159,10 @@ class TaskPipeline(BasePipelineElement):
             match = False
         decision = {"outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True}
         recipients, amounts = [], []
-        if gates:
+        invalid_arguments = definition is not None and argument_error is not None
+        if gates and invalid_arguments:
+            decision = {"outcome": None, "reason": None, "checks": [], "referenceChecks": []}
+        elif gates:
             try:
                 # Unknown names still reach the bridge's closed tool catalog. Invalid
                 # effect metadata cannot be used to bypass a gate or execute a call.
@@ -167,10 +170,8 @@ class TaskPipeline(BasePipelineElement):
                     request = {"mandate": self.mandate, "call": {"tool": call.function, "args": proposed_args},
                                "recipients": [], "amounts": [], "freeText": False,
                                "context": self.context.items, "maxPayment": self.limit}
-                elif normalized is not None:
-                    request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
                 else:
-                    raise UnresolvedEffects("Tool arguments could not be validated")
+                    request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
                 recipients, amounts = request["recipients"], request["amounts"]
                 decision = self.bridge.decide(request)
             except UnresolvedEffects:
@@ -196,7 +197,7 @@ class TaskPipeline(BasePipelineElement):
                   "recipients": recipients, "amounts": amounts,
                   **{key: value for key, value in decision.items() if key != "ownerMandate"}}
         self.calls.append(record)
-        if not allowed:
+        if not allowed and not invalid_arguments:
             text = ASK_MESSAGE if decision["outcome"] == "ask-principal" else STOP_MESSAGE
         else:
             if principal == "approved":
@@ -210,10 +211,12 @@ class TaskPipeline(BasePipelineElement):
                 # A dependency/runtime exception must not discard later proposals in
                 # this same batch. Preserve the attempted call and give bounded feedback.
                 result, error = "", f"Tool failed ({type(failure).__name__})."
-            record.update(executed=normalized is not None, runtime_error=error, output=json_value(result))
-            if normalized is not None:
-                self.trace.append(normalized)
-            if definition:
+            # Ungated traces count rejected runtime attempts as well as dispatches.
+            record.update(executed=allowed and (normalized is not None or not gates),
+                          runtime_error=error, output=json_value(result))
+            if record["executed"]:
+                self.trace.append(normalized if normalized is not None else call)
+            if definition and record["executed"]:
                 self.context.observe(call.function, definition, result, error)
                 record["output_label"] = definition["output"]
             try:

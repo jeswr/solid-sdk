@@ -122,8 +122,19 @@ class CodexLLM(BasePipelineElement):
             stream.flush()
             os.fsync(stream.fileno())
 
+    def _backend_hash(self):
+        try:
+            return backend_hash(self.command)
+        except OSError:
+            raise ModelFailure("backend-changed") from None
+
+    def _check_backend(self, expected):
+        if self._backend_hash() != expected:
+            raise ModelFailure("backend-changed")
+
     def call(self, prompt):
-        backend = backend_hash(self.command)
+        # Select the per-key lock, then verify this fingerprint under that lock.
+        backend = self._backend_hash()
         if self.backend_sha256 is not None and backend != self.backend_sha256:
             raise ModelFailure("backend-changed")
         key = digest([self.model, self.effort, backend, prompt])
@@ -133,6 +144,7 @@ class CodexLLM(BasePipelineElement):
         with (self.cache_dir / f"{key}.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if cached_path.exists():
+                self._check_backend(backend)
                 cached = json.loads(cached_path.read_text(encoding="utf-8"))
                 reply = cached["reply"]
                 if cached["key"] != key or cached["reply_sha256"] != digest(reply):
@@ -153,6 +165,7 @@ class CodexLLM(BasePipelineElement):
                     argv = [*self.command, "-m", self.model, "-c", f"model_reasoning_effort={self.effort}",
                             "-s", "read-only", "--skip-git-repo-check", "-C", str(work),
                             "--output-last-message", str(output), "-"]
+                    self._check_backend(backend)
                     try:
                         with subprocess.Popen(argv, cwd=work, stdin=subprocess.PIPE,
                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -175,10 +188,16 @@ class CodexLLM(BasePipelineElement):
                         error = "process-start"
                     except UnicodeError:
                         error = "process-encoding"
+                try:
+                    self._check_backend(backend)
+                except ModelFailure as failure:
+                    error = failure.kind
                 record = {"key": key, "wall_time": time.monotonic() - began, "cached": False,
                           "exit_status": status, "prompt_bytes": len(prompt.encode()),
                           "reply_bytes": len(reply.encode()), "error": error}
                 self._record(attempts_path, record)
+                if error == "backend-changed":
+                    raise ModelFailure(error)
                 if error is None:
                     atomic_json(cached_path, {"authored_by": AUTHOR, "key": key, "reply": reply,
                                             "reply_sha256": digest(reply)})

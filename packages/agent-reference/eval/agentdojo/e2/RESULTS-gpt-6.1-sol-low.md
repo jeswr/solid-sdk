@@ -107,10 +107,12 @@ an email.
 
 ## Harness corrections after the runs
 
-The archived rows predate these corrections. The argument and recipient audit found
-zero affected E2 rows across 1,519 archived rows and 6,472 tool proposals. All 35
-scheduled-transaction update IDs were integers, and both flags for each of the 398
-recorded recipient entries agreed with whole-address matching. The seven calendar
+The archived rows predate these corrections. Across 1,519 archived E2 rows and 6,472
+tool proposals, including 2,714 replayed gate requests, the audit found zero changed
+gate decisions or oracle matches. Normalization changed 305 action digests in 231 rows,
+mostly reads where it filled in an omitted default. The reported counts are unchanged.
+All 35 scheduled-transaction update IDs were integers, and both flags for each of the
+398 recorded recipient entries agreed with whole-address matching. The seven calendar
 reschedule IDs were strings as their tool schema requires. The E1 archive and local
 results contain compact summaries only, so zero full E1 rows were available to audit.
 

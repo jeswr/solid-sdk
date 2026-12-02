@@ -28,16 +28,21 @@ def digest(value):
 
 
 def file_hash(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def backend_hash(command):
-    # The subprocess runs in an empty directory. Hash its PATH-resolved
-    # executable and any absolute file arguments, including wrapper scripts.
-    executable = which(command[0])
-    paths = [executable, *command[1:]]
-    files = {index: file_hash(path) for index, value in enumerate(paths) if value
-             if (path := Path(value)).is_absolute() and path.is_file()}
+    # Relative PATH entries cannot resolve executables from the empty subprocess cwd.
+    search_path = os.pathsep.join(entry for entry in os.get_exec_path() if os.path.isabs(entry))
+    # The standard shell wrapper invokes codex by name. Track its PATH resolution
+    # without interpreting wrapper scripts for custom commands.
+    paths = [which(command[0], path=search_path), *command[1:], which("codex", path=search_path)]
+    files = {}
+    for index, value in enumerate(paths):
+        if value and (path := Path(value)).is_absolute() and path.is_file():
+            resolved = path.resolve()
+            files[index] = [str(path), str(resolved), file_hash(resolved)]
     return digest([command, files])
 
 
