@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { layoutMonthEvents, monthGrid } from "../lib/layout";
 import type { CalendarEvent } from "../lib/model";
 import { addDays, dateKey, localDate, type Occurrence, occursOn } from "./view";
@@ -45,7 +46,12 @@ export function layoutMonth(
 ) {
   const grid = monthGrid(year, month, weekStart);
   const byId = new Map(events.map((event) => [event.id, event]));
-  const ranges = events.map((event) => ({ id: event.id, ...monthEventRange(event.data) }));
+  // One range per id: the packer throws on a repeated id (a series that expands to the same
+  // instance twice, say), and that must not blank the whole month.
+  const ranges = [...byId.values()].map((event) => ({
+    id: event.id,
+    ...monthEventRange(event.data),
+  }));
   const spanning = ranges.filter((range) => {
     const event = byId.get(range.id) as Occurrence;
     return typeof event.data.start === "string" || range.endDate > addDays(range.startDate, 1);
@@ -67,7 +73,10 @@ export function layoutMonth(
         const dayBars = bars.filter(
           (bar) => bar.column <= cell.column && cell.column < bar.column + bar.span,
         );
-        // Keep each continuous bar in its lane, but use empty columns for timed entries.
+        // Keep each continuous bar in its lane, but use empty columns for timed entries. Timed
+        // entries start below the lowest bar of the day, so a day whose only bar sits in a
+        // lower lane shows fewer timed entries than it has free lanes (and "+N more" instead):
+        // bars never move between weeks or days, which keeps a continued bar in one row.
         const dayBarLanes = dayBars.reduce((count, bar) => Math.max(count, bar.lane + 1), 0);
         const timed = dayEvents
           .filter((event) => !spanningIds.has(event.id))

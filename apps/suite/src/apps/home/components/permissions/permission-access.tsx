@@ -31,10 +31,12 @@ import {
   dataTypeLabel,
   durationLabel,
   featureLabel,
+  folderScopeLabel,
   type PermissionsView,
   parentNames,
   permissionDate,
   relativePath,
+  resourceScopeLabel,
   revokeCopy,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
@@ -108,9 +110,7 @@ function GrantDetails({
           className="hm-permission-path"
           key={`${resource.url}:${resource.node}:${resource.scope}`}
         >
-          {resource.isContainer && (
-            <span>{resource.scope === "members" ? "Everything in it" : "This folder"}</span>
-          )}
+          {resource.isContainer && <span>{resourceScopeLabel(resource)}</span>}
           <code>{relativePath(resource.url, storage)}</code>
           {technical ? (
             <a href={resource.source} target="_blank" rel="noopener noreferrer">
@@ -152,11 +152,7 @@ export function PermissionLines({
       {row.lines.map((line) => {
         const removed = binding.removed[line.key];
         const label = dataTypeLabel(line, storage);
-        const scopeLabel = line.folderScope
-          ? line.folderScope === "resource"
-            ? "This folder"
-            : "Everything in it"
-          : undefined;
+        const scopeLabel = folderScopeLabel(line);
         const accessLabel = `${label}${scopeLabel ? ` · ${scopeLabel}` : ""} for ${name}`;
         // Offline and unsupported lines are truly disabled. A save in flight only marks
         // controls aria-disabled, so the focused switch or Undo keeps keyboard focus.

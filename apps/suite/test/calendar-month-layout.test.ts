@@ -182,4 +182,33 @@ describe("month occurrence layout", () => {
       "Thu 31 Dec 2026 – Fri 1 Jan 2027",
     );
   });
+
+  // AUTHORED-BY Claude Fable 5.2 (the two tests below)
+  it("lays out a month that holds the same occurrence id twice instead of throwing", () => {
+    const trip = event("Trip", "2026-11-03", "2026-11-06");
+    const rows = layoutMonth([trip, { ...trip }, timed("Call", 3, 9)], 2026, 11, 1, 3);
+    expect(rows[1]?.bars.map(({ id, lane, span }) => ({ id, lane, span }))).toEqual([
+      { id: "Trip", lane: 0, span: 3 },
+    ]);
+  });
+
+  it("starts timed entries below the day's lowest bar, even when a higher lane is free", () => {
+    // X covers Mon-Tue in lane 0 and Y covers Tue-Thu in lane 1. On Wednesday only Y remains,
+    // lane 0 is empty, and with a limit of two the timed entry is counted, not shown.
+    const events = [
+      event("X", "2026-11-02", "2026-11-04"),
+      event("Y", "2026-11-03", "2026-11-06"),
+      timed("Call", 4, 9),
+    ];
+    const wednesday = layoutMonth(events, 2026, 11, 1, 2)[1]?.days.find(
+      (day) => day.date === "2026-11-04",
+    );
+    expect(wednesday).toMatchObject({ barLanes: 2, timed: [], hidden: 1 });
+    // With one more row the entry shows.
+    expect(
+      layoutMonth(events, 2026, 11, 1, 3)[1]
+        ?.days.find((day) => day.date === "2026-11-04")
+        ?.timed.map((entry) => entry.id),
+    ).toEqual(["Call"]);
+  });
 });

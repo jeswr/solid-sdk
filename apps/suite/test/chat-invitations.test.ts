@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { createRequire } from "node:module";
@@ -129,13 +130,19 @@ it("tells the user when invitations were left out, in static text only", async (
   const none = await mount(content());
   expect(none.host.textContent).not.toContain("not shown");
 });
-it("shows an unreachable own room under its fallback name without fetching the claimed sender's profile", async () => {
+it("lists an unreachable own room as unchecked text, never a link, without fetching the claimed sender's profile", async () => {
   vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
     scan([{ room: ROOM, actor: "https://hostile.example/profile#me" }]),
   );
   const profile = vi.spyOn(ChatClient.prototype, "profile");
   const view = await mount(content());
-  expect(view.host.querySelector("a")?.textContent).toBe("Room invitation (book-club)");
+  expect(view.host.querySelector("a")).toBeNull();
+  const row = view.host.querySelector("li") as HTMLElement;
+  expect(row.dataset.verified).toBe("false");
+  expect(row.querySelector("span")?.textContent).toBe(
+    "Room invitation (alice.example/book-club), not checked",
+  );
+  expect(row.textContent).toContain("Opens once Chat can check this room in your pod");
   expect(view.host.textContent).toContain("Invitation claims to be from hostile.example");
   expect(profile).not.toHaveBeenCalled();
   expect(ChatClient.prototype.room).not.toHaveBeenCalled();
@@ -262,12 +269,16 @@ it("renders foreign-pod invitations as plain text with short dismiss names, coll
   const view = await mount(content());
   expect(view.host.querySelector("a")).toBeNull();
   expect(view.host.querySelector("details")?.open).toBe(false);
-  expect(view.host.querySelector("summary")?.textContent).toBe("4 invitations from other pods");
+  expect(view.host.querySelector("summary")?.textContent).toBe(
+    "4 invitations that could not be checked",
+  );
   const names = Array.from(view.host.querySelectorAll("li button")).map((button) =>
     button.getAttribute("aria-label"),
   );
   expect(names).toEqual(invitations.map((_, i) => `Dismiss invitation to foreign.example/r${i}`));
-  expect(view.host.textContent).toContain(`Room invitation (${invitations[0]?.room})`);
+  // Host and slug only: the poster's whole URL is never printed.
+  expect(view.host.textContent).toContain("Room invitation (foreign.example/r0), not checked");
+  expect(view.host.textContent).not.toContain(invitations[0]?.room);
   expect(view.host.textContent).toContain("Opens when Chat supports rooms in other pods");
   await click(button(view.host, "Dismiss all 4 invitations"));
   expect(view.host.querySelector("li")).toBeNull();
@@ -493,4 +504,42 @@ it("moves focus to the first revealed row after Show all, with the button outsid
   const first = view.host.querySelector(".chat-invitations-more li button") as HTMLElement;
   expect(document.activeElement).toBe(first);
   expect(document.activeElement).not.toBe(document.body);
+});
+
+it("when own rooms could not be checked, forged own-pod claims are text after every checked row", async () => {
+  const claims = Array.from({ length: 2 }, (_, i) => ({
+    room: `${ROOT}chat/rooms/ghost${i}/`,
+    actor: "https://hostile.example/profile#me",
+  }));
+  const foreign = { room: "https://foreign.example/chat/rooms/f/", senders: 2 };
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: SENDER, name: "Book club" }, ...claims, foreign], false, true),
+  );
+  const view = await mount(content());
+  const rows = Array.from(view.host.querySelectorAll("li"));
+  expect(rows.map((row) => [row.dataset.room, row.dataset.verified])).toEqual([
+    [ROOM, "true"],
+    [claims[0]?.room, "false"],
+    [claims[1]?.room, "false"],
+    [foreign.room, "false"],
+  ]);
+  // The only link is the checked row; every unchecked row says so in its own text.
+  expect(Array.from(view.host.querySelectorAll("a")).map((link) => link.textContent)).toEqual([
+    "Book club",
+  ]);
+  for (const row of rows.slice(1)) expect(row.textContent).toContain(", not checked");
+  expect(rows[0]?.textContent).not.toContain("not checked");
+  // Several sender claims for one room: no single claim is shown.
+  expect(rows[3]?.textContent).toContain("Invitations claim 2 different senders");
+  expect(rows[3]?.textContent).not.toContain("claims to be from");
+  expect(view.host.textContent).toContain("Invitations to rooms in your pod could not be checked.");
+});
+
+it("places Dismiss all after the revealed rows it covers", async () => {
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(scan(forged(25)));
+  const view = await mount(content());
+  await click(button(view.host, "Show all"));
+  const all = button(view.host, "Dismiss all 25 invitations");
+  const last = Array.from(view.host.querySelectorAll("li")).at(-1) as HTMLElement;
+  expect(last.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

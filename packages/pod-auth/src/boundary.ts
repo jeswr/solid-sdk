@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import {
@@ -15,6 +16,7 @@ import {
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Parser, Store } from "n3";
 import { type ResourceGrant, ResourceGrantError } from "./grants.js";
+import { injectedFetchFailure } from "./injected-fetch.js";
 import { isLoopback, sameServer, secureUrl, storageEndpointPaths } from "./options.js";
 import type { PodAuthOptions, StorageDiscovery } from "./types.js";
 
@@ -81,7 +83,11 @@ async function readStorageDescription(
     });
     if (transientStatus(response.status)) return "transient";
     if (!response.ok || !describes(response, url.href)) return "invalid";
-  } catch {
+  } catch (error) {
+    // A refusal by the host's transport is a typed failure, not "no roots": the caller must not
+    // treat the WebID as learned. The supplied transport buffers the body before returning, so
+    // the parse below can never observe a refusal.
+    if (injectedFetchFailure(error) !== undefined) throw error;
     // Network failures (and redirects refused by `redirect: "error"`) may succeed later.
     return "transient";
   }
@@ -123,6 +129,32 @@ export async function storageDescriptionRoots(
 ): Promise<string[]> {
   const roots = await readStorageDescription(storage, http, options);
   return typeof roots === "string" ? [] : roots;
+}
+
+/**
+ * The engine's head() reports every failure as undefined. This wraps a transport so a host refusal
+ * seen during such a probe can be rethrown afterwards instead of being read as "no answer".
+ */
+function refusalProbe(http: HttpOptions) {
+  let refusal: unknown;
+  const probe: HttpOptions = {
+    ...http,
+    fetch: async (input, init) => {
+      try {
+        return await http.fetch!(input, init);
+      } catch (error) {
+        refusal ??= injectedFetchFailure(error);
+        throw error;
+      }
+    },
+  };
+  return {
+    http: probe,
+    /** Throws the first refusal the probe saw, if any. */
+    rethrow: () => {
+      if (refusal !== undefined) throw refusal;
+    },
+  };
 }
 
 /** Identity assertions authorize roots. Resource responses can only narrow that authority. */
@@ -329,7 +361,10 @@ export function createBoundary(
     const origin = `${document.origin}/`;
     let passed = false;
     for (const [index, root] of ancestors.entries()) {
-      const confirmation = await head(root, { http, signal });
+      const probe = refusalProbe(http);
+      const confirmation = await head(root, { http: probe.http, signal });
+      // A refused ancestor HEAD fails discovery typed; it is never "discovery-failed".
+      probe.rethrow();
       signal.throwIfAborted();
       if (confirmation === undefined || transientStatus(confirmation.status))
         return none("discovery-failed");
@@ -485,7 +520,9 @@ export function createBoundary(
             // A description cannot grant an ancestor or sibling by itself. The same-origin
             // container must bind back to this LWS identifier, or identify itself as Solid
             // storage and either contain the identifier or name it as its storage description.
-            const confirmation = await head(root, { http, signal });
+            const probe = refusalProbe(http);
+            const confirmation = await head(root, { http: probe.http, signal });
+            probe.rethrow();
             if (confirmation === undefined || !describes(confirmation, root)) continue;
             const links = parseLinks(confirmation.headers.get("link"), root);
             const only = (rel: string) => {

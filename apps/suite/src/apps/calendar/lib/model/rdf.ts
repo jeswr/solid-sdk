@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (calendar documents and event fields on @jeswr/solid-scheduling)
+// AUTHORED-BY Claude Fable 5.2
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
@@ -159,6 +160,11 @@ export class CalendarDoc extends CalendarDocumentView {}
  * nodes stay here because the generator cannot express them (see @jeswr/solid-scheduling).
  */
 export class EventDoc extends ModelNode {
+  /**
+   * For field accessors only. Never call `mark()` or the generated serialisers on it: the
+   * generated model lists `schema:Event` as an alias type and removes it, and the Suite writes
+   * that type on purpose (Pod Manager's reader keys on it).
+   */
   private get fields() {
     return new CalendarEventView(this.value, this.dataset, this.factory);
   }
@@ -295,15 +301,24 @@ export function readReminder(node: ModelNode): Reminder {
   validateReminder(reminder);
   return reminder;
 }
+/**
+ * The resource URL in the one spelling the generated model accepts and a fetched document is
+ * parsed under (`URL.href`). `httpIri` alone keeps valid IRIs the URL parser respells (a
+ * non-ASCII path, an uppercase host, a default port), which readers then reported as "not a
+ * calendar" and writers refused.
+ */
+function resource(url: string): string {
+  return new URL(httpIri(url)).href;
+}
 function subject(url: string): string {
-  return `${httpIri(url)}#it`;
+  return `${resource(url)}#it`;
 }
 export function buildCalendar(url: string, data: Calendar): Store {
   validateCalendar(data);
-  return buildCalendarDocument(httpIri(url), { title: data.title, color: data.color });
+  return buildCalendarDocument(resource(url), { title: data.title, color: data.color });
 }
 export function parseCalendar(url: string, dataset: DatasetCore): Calendar | undefined {
-  const target = httpIri(url);
+  const target = resource(url);
   const node = new ModelNode(subject(url), dataset, DataFactory);
   // The generated type check does not know the legacy w3id `Calendar` class the hand-written
   // reader accepted through `canonicalize`, so that class is accepted here.
@@ -320,7 +335,7 @@ export function parseCalendar(url: string, dataset: DatasetCore): Calendar | und
 }
 export function buildEvent(url: string, data: CalendarEvent): Store {
   validateEvent(data);
-  const target = httpIri(url);
+  const target = resource(url);
   const store = buildCalendarEventFields(target, {
     name: data.name,
     timeZone: data.timeZone,
@@ -338,7 +353,7 @@ export function buildEvent(url: string, data: CalendarEvent): Store {
   return store;
 }
 export function parseEvent(url: string, dataset: DatasetCore): CalendarEvent | undefined {
-  if (!isCalendarEvent(httpIri(url), dataset)) return undefined;
+  if (!isCalendarEvent(resource(url), dataset)) return undefined;
   const doc = new EventDoc(subject(url), dataset, DataFactory);
   const start = doc.start;
   if (start === undefined) return undefined;

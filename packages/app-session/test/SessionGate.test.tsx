@@ -70,17 +70,24 @@ describe("SessionGate", () => {
     expect(Content).toHaveBeenCalledTimes(expected === "content" ? 1 : 0);
     if (expected === "account" || expected === "restore") {
       expect(screen.getByRole("status")).toHaveTextContent(
-        expected === "restore" ? "Restoring your session…" : "Loading your account…",
+        expected === "restore"
+          ? "Restoring your session…"
+          : hasWebId
+            ? "Loading your account…"
+            : // No account exists yet during startup or a startup retry.
+              "Starting sign-in…",
       );
       expect(
         container.querySelector(
-          "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+          "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
         ),
       ).toContainElement(screen.getByRole("status"));
+      // A busy ancestor may make assistive technology hold the live status back.
+      expect(screen.getByRole("status").closest("[aria-busy]")).toBeNull();
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Example");
     } else {
       expect(screen.queryByRole("status")).toBeNull();
-      expect(container.querySelector("[aria-busy]")).toBeNull();
+      expect(container.querySelector("[data-loading]")).toBeNull();
     }
   });
 
@@ -101,7 +108,7 @@ describe("SessionGate", () => {
         Private content
       </SessionGate>,
     );
-    const label = restoringSession ? "Restoring your session…" : "Loading your account…";
+    const label = restoringSession ? "Restoring your session…" : "Starting sign-in…";
     expect(renderLoading).toHaveBeenCalledWith(label);
     expect(view.container.querySelector("p.login-sub > em")).toHaveTextContent(label);
     renderLoading.mockClear();

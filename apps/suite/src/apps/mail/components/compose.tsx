@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-// AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import Link from "next/link";

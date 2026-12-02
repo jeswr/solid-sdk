@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { createTypeIndex, type TypeIndex } from "@jeswr/pod-type-index";
 import { displayNameOf, type StorageClient, StorageError } from "@jeswr/storage-client";
@@ -70,7 +72,10 @@ function validator(etag: string | null): string {
 /**
  * Type Index registration is discovery metadata, never a precondition for saving or listing.
  * `unavailable`: no profile, or a Solid WebID outside this storage (the Type Index SDK throws a
- * `scope` error at construction). `failed` keeps only the error code and can be retried.
+ * `scope` error at construction). `failed` keeps only the error code and can be retried. It also
+ * covers a collection left unregistered on purpose: the lookup was incomplete (`forbidden`,
+ * `invalid-response` or `not-rdf`), or a retry found another collection registered
+ * (`registered-elsewhere`).
  */
 export type TemplateRegistration =
   | { state: "pending" }
@@ -86,7 +91,10 @@ export function createTemplateStore(options: {
   /** Provision (only when `created`) or verify owner-only access before any content write. */
   ensurePrivateAccess: (url: string, context: { created: boolean }) => Promise<boolean>;
   onEntryError?: (url: string, error: unknown) => void;
-  /** Called with the error code each time a registration attempt fails; the store keeps working. */
+  /**
+   * Called with the error code each time the collection is left unregistered: a failed attempt,
+   * an incomplete lookup, or `registered-elsewhere`. The store keeps working.
+   */
   onRegistrationError?: (reason: string) => void;
 }) {
   const { storage } = options;
@@ -111,15 +119,22 @@ export function createTemplateStore(options: {
       await index.register(TEMPLATE_CLASS, { container: url });
       registration = { state: "registered" };
     } catch (error) {
-      const reason = error instanceof StorageError ? error.code : "unknown";
-      registration = { state: "failed", reason };
-      options.onRegistrationError?.(reason);
+      return unregistered(error);
     }
     return registration;
   }
-  // Set when a lookup failed in a way that may hide an existing registration: nothing is
-  // registered until an explicit retry sees a clean lookup, so no second collection is indexed.
-  let degraded = false;
+  /** The collection is in use but not registered: recorded and reported, never thrown. */
+  function unregistered(cause: unknown): TemplateRegistration {
+    const reason =
+      typeof cause === "string" ? cause : cause instanceof StorageError ? cause.code : "unknown";
+    registration = { state: "failed", reason };
+    options.onRegistrationError?.(reason);
+    return registration;
+  }
+  // The error code of a lookup that failed in a way that may hide an existing registration:
+  // nothing is registered until an explicit retry sees a clean lookup, so no second collection
+  // is indexed. The caller is told (`failed`), because what is saved meanwhile is unregistered.
+  let degraded: string | undefined;
   let container: Promise<string> | undefined;
   let containerUrl: string | undefined;
   // A collection this store created; kept until access is established so a retry provisions.
@@ -146,7 +161,7 @@ export function createTemplateStore(options: {
       // entry: the conventional folder is still adopted (after verification). A transient
       // failure surfaces so a registered collection is never missed and duplicated.
       if (!indexUnusable(error)) throw error;
-      if (indexDegraded(error)) degraded = true;
+      if (indexDegraded(error)) degraded = (error as StorageError).code;
       registered = [];
     }
     for (const url of registered) {
@@ -214,7 +229,7 @@ export function createTemplateStore(options: {
         // Register first: Solid drops the type link, so the index is the only adoption path
         // back to a created collection. A failure is reported, not fatal; access is still
         // verified before every first write.
-        if (degraded) registration = { state: "unavailable" };
+        if (degraded) unregistered(degraded);
         else await register(url);
         const created = url === createdUrl;
         if (!(await options.ensurePrivateAccess(url, { created })))
@@ -295,13 +310,15 @@ export function createTemplateStore(options: {
       if (!url) return registration;
       if (degraded) {
         // Only a clean lookup (empty, or already listing this collection) allows registering.
+        let found: string[];
         try {
-          const found = (await index?.find(TEMPLATE_CLASS)) ?? [];
-          if (found.length && !found.includes(url)) return registration;
-        } catch {
-          return registration;
+          found = (await index?.find(TEMPLATE_CLASS)) ?? [];
+        } catch (error) {
+          return unregistered(error);
         }
-        degraded = false;
+        // Another collection is registered: this one stays in use for the session, unregistered.
+        if (found.length && !found.includes(url)) return unregistered("registered-elsewhere");
+        degraded = undefined;
       }
       return register(url);
     },

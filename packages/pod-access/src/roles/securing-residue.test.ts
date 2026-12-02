@@ -37,7 +37,7 @@ function pod(aclBody: string) {
           link: link.join(", "),
           etag: '"c"',
           "content-type": "text/turtle",
-          // WAC evidence (owner-only verdicts require it since the owner-only model change).
+          // WAC evidence: checkOwnerOnly proves privacy under WAC only when the server sends it.
           "wac-allow": 'user="read write append control"',
         },
       });

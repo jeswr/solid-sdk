@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // Host patterns ported from PM docs/typed-data-views.md §2.1 and typed-views/sources.ts.
 import {
   classifyIpLiteral,
@@ -91,15 +92,47 @@ function providedBy(connector: Connector): Provenance {
   return { kind: "source", label: connector.label, logoId: connector.id };
 }
 
-const RESERVED_NAMES = new Set(
-  [
-    "you",
-    "me",
-    DEMO_CONNECTOR.label,
-    ...CONNECTORS.map(({ label }) => label),
-    ...allCatalogEntries().map(({ name }) => name),
-  ].map((name) => name.toLowerCase()),
+/** Home's pronouns: reserved only as the whole name, so "You Need A Budget" stays a name. */
+const RESERVED_PRONOUNS = ["you", "me"];
+const RESERVED_LABELS = [
+  DEMO_CONNECTOR.label,
+  ...CONNECTORS.map(({ label }) => label),
+  ...allCatalogEntries().map(({ name }) => name),
+];
+
+/** Cyrillic and Greek letters that render like a Latin one, folded before the reserved check. */
+const LOOKALIKES = new Map(
+  Array.from("авекмнорстухіјѕһԁԛԝαβεικνορτυχ").map((letter, index) => [
+    letter,
+    "abekmhopctyxijshdqwabeikvoptux".charAt(index),
+  ]),
 );
+
+/** The words of a name as a reader sees them: no accents, case, punctuation or look-alikes. */
+function visibleWords(name: string): string[] {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/./gu, (character) => LOOKALIKES.get(character) ?? character)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+const RESERVED_WORDS = RESERVED_LABELS.map(visibleWords).filter((words) => words.length);
+const MIXED_SCRIPT_WORD =
+  /(?=[\p{L}\p{M}\p{N}]*\p{Script=Latin})(?=[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}\p{M}\p{N}]+/u;
+
+/**
+ * Whether a name reads as one of Home's own labels: the label itself, the label with a decoration
+ * after it ("Spotify.", "Spotify Inc"), or either spelled with look-alike letters or accents.
+ * "You" and "me" count only as the whole name ("You." is reserved, "You Need A Budget" is not).
+ */
+function readsAsReserved(name: string): boolean {
+  const words = visibleWords(name);
+  if (words.length === 1 && RESERVED_PRONOUNS.includes(words[0] as string)) return true;
+  return RESERVED_WORDS.some((reserved) => reserved.every((word, index) => words[index] === word));
+}
 
 /** Every graph/client name crosses this boundary; reserved labels belong to Home alone. */
 export function externalName(name: string | undefined, fallback: string): string {
@@ -112,7 +145,14 @@ export function externalName(name: string | undefined, fallback: string): string
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!clean || /http/i.test(clean) || RESERVED_NAMES.has(clean.toLowerCase())) return fallback;
+  if (
+    !clean ||
+    /http/i.test(clean) ||
+    // One word written in Latin plus Cyrillic or Greek letters is a disguise, not a name.
+    MIXED_SCRIPT_WORD.test(clean) ||
+    readsAsReserved(clean)
+  )
+    return fallback;
   const characters = Array.from(clean);
   return characters.length > 60 ? `${characters.slice(0, 59).join("")}…` : clean;
 }
