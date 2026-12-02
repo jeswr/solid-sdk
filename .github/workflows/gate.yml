@@ -33,7 +33,8 @@ jobs:
   shard:
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The nightly and manual full runs start cold and run every task, so they get longer.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -63,7 +64,7 @@ jobs:
       AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
       # Two commits are enough for `--affected`: a pull request is checked out as its merge
-      # with the base, so the base is HEAD^1. A full clone took about a minute per job.
+      # with the base, so the base is HEAD^1.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
@@ -119,7 +120,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .turbo/cache
-          key: turbo-${{ matrix.name }}-${{ github.sha }}
+          # The run id keeps the key unique: a nightly run on main's head would otherwise
+          # reuse the key its push run already saved, and cache/save keeps the first entry.
+          key: turbo-${{ matrix.name }}-${{ github.sha }}-${{ github.run_id }}
 
   # The single result for the whole gate: green only when every shard is.
   gate:
@@ -152,12 +155,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The native export depends only on the Suite and the packages it builds from. When
-      # none of them changed, the remaining steps are skipped and the job passes.
+      # none of them changed, the remaining steps are skipped and the job passes. Turbo maps
+      # root files (this workflow, the workspace manifest, .npmrc, package.json) to the root
+      # package only, so a change to any of them also counts. An unreadable plan fails.
       - name: Check whether the Suite is affected
         id: suite
         run: |
-          pnpm exec turbo run build $AFFECTED --filter=@jeswr/app-suite --dry=json > "$RUNNER_TEMP/suite-plan.json"
-          count=$(node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");console.log(JSON.parse(t.slice(t.indexOf("{"))).packages.length)' "$RUNNER_TEMP/suite-plan.json")
+          base="${TURBO_SCM_BASE:-${{ github.event.before }}}"
+          if [ -n "$AFFECTED" ] && [ "$AFFECTED" != " " ] && git cat-file -e "$base^{commit}" 2>/dev/null \
+            && git diff --quiet "$base" HEAD -- .github/workflows/gate.yml pnpm-workspace.yaml pnpm-lock.yaml .npmrc package.json turbo.json; then
+            pnpm exec turbo run build $AFFECTED --filter=@jeswr/app-suite --dry=json > "$RUNNER_TEMP/suite-plan.json"
+            count=$(node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const n=JSON.parse(t.slice(t.indexOf("{"))).packages?.length;if(!Number.isInteger(n))process.exit(1);console.log(n)' "$RUNNER_TEMP/suite-plan.json")
+          else
+            count=1
+          fi
           echo "affected=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       # The `suite` shard builds the same dependencies, so its cache serves this job too.
       - name: Restore Turbo cache
@@ -165,7 +176,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .turbo/cache
-          key: turbo-suite-${{ github.sha }}
+          key: turbo-suite-${{ github.sha }}-${{ github.run_id }}
           restore-keys: turbo-suite-
       - name: Build Suite workspace dependencies
         if: steps.suite.outputs.affected == 'true'
