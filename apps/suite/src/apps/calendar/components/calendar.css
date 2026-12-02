@@ -871,3 +871,32 @@
   color: var(--foreground-muted);
   font-size: 0.875rem;
 }
+.cal-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--foreground);
+}
+.cal-settings {
+  display: grid;
+  gap: 16px;
+  max-width: 32rem;
+  padding: 16px;
+}
+.cal-settings h2 {
+  font-size: 1.125rem;
+  margin: 0;
+}
+.cal-settings fieldset {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.cal-settings legend {
+  font-size: 13px;
+  margin-bottom: 6px;
+}

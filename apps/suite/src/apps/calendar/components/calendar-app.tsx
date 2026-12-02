@@ -17,7 +17,7 @@ import {
   PopoverTrigger,
   Toaster,
 } from "@jeswr/suite-ui";
-import { CalendarDays, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Plus, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -42,7 +42,6 @@ import {
 } from "../state/view";
 import { CalendarReminders, DesktopRemindersButton } from "./calendar-reminders";
 import { CalendarDropArea, CalendarMenu, CalendarTransferProvider } from "./calendar-transfer";
-import { DefaultReminderSetting } from "./default-reminder";
 import { CalendarEditingProvider } from "./event-editor";
 import { EventZoneLine } from "./event-time-zone";
 import { ShowTasksSetting } from "./task-due-lane";
@@ -181,25 +180,10 @@ function Sidebar() {
       <ShowTasksSetting />
       <h3>Shared with me</h3>
       <Link href="/shared?app=calendar">View shared calendars</Link>
-      <label className="cal-week-preference">
-        Week starts on
-        <select
-          aria-label="Week starts on"
-          value={prefs.weekStart}
-          onChange={(e) =>
-            setPrefs((current) => ({ ...current, weekStart: Number(e.target.value) }))
-          }
-        >
-          {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(
-            (day, index) => (
-              <option key={day} value={index}>
-                {day}
-              </option>
-            ),
-          )}
-        </select>
-      </label>
-      <DefaultReminderSetting />
+      <Link className="cal-settings-link" href="/calendar/settings">
+        <Settings size={16} aria-hidden="true" />
+        Calendar settings
+      </Link>
       <footer>
         <DesktopRemindersButton />
       </footer>
@@ -270,7 +254,9 @@ function CalendarChrome({ children }: { children: ReactNode }) {
   const { date, view, navigate, weekStart } = useCalendarNavigation();
   const { selected, closeEvent, eventTrigger, syncStatus } = useCalendarState();
   const pathname = usePathname();
-  const search = pathname.replace(/\/+$/, "") === "/calendar/search";
+  const page = pathname.replace(/\/+$/, "");
+  const search = page === "/calendar/search";
+  const settings = page === "/calendar/settings";
   const [picker, setPicker] = useState(false);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -310,7 +296,13 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       context={
         <div className="cal-top-context">
           <CalendarDays size={20} aria-hidden="true" />
-          <h1>{search ? "Search events" : rangeTitle(view, date, weekStart)}</h1>
+          <h1>
+            {search
+              ? "Search events"
+              : settings
+                ? "Calendar settings"
+                : rangeTitle(view, date, weekStart)}
+          </h1>
         </div>
       }
       search={{
@@ -322,7 +314,7 @@ function CalendarChrome({ children }: { children: ReactNode }) {
       onDetailsClose={closeEvent}
       detailsReturnFocus={eventTrigger}
     >
-      {!search && (
+      {!search && !settings && (
         <div className="cal-toolbar" role="toolbar" aria-label="Calendar navigation">
           <Button variant="outline" onClick={() => navigate(dateKey(new Date()))}>
             Today
