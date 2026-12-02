@@ -131,6 +131,7 @@ jobs:
           path: apps/suite/.vitest-reports/
           if-no-files-found: error
           include-hidden-files: true
+          overwrite: true
           retention-days: 1
       # Turbo never evicts, so drop entries older than a week before saving; a still-valid
       # one is rebuilt and saved again by the next run that needs it.
