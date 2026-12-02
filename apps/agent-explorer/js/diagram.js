@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // SVG drawing for the reference architecture: one agent, a service box, and the stage.
 // The same code draws the Explore stage and the Architecture view. Classic script.
 (function () {
@@ -30,8 +31,8 @@
   function rect(x, y, w, h, cls, rx, extra) {
     return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (rx == null ? 8 : rx) + '" class="' + (cls || '') + '"' + (extra || '') + '/>';
   }
-  function attrSel(o, id) {
-    return o.selectable ? ' data-select="' + id + '" tabindex="0" role="button" aria-label="' + esc(AX.partName(id) || id) + '"' : '';
+  function attrSel(o, id, label) {
+    return o.selectable ? ' data-select="' + id + '" tabindex="0" role="button" aria-label="' + esc(label || AX.partName(id)) + '"' : '';
   }
   function anchor(o, name) {
     return o.anchors ? ' data-anchor="' + o.anchors + '.' + name + '"' : '';
@@ -50,12 +51,13 @@
     s += '<g' + attrSel(o, kind) + '>' + rect(x, y, GATE_W, G.gH, 'box gate-box') + text(x + 12, y + 20, AX.partName(kind), 'h-gate') + '</g>';
     checks.forEach(function (c, k) {
       var ry = y + headH + k * rowH;
-      var v = st.checks[c.id];
-      var rowLit = o.lit && o.lit.check === c.id && o.lit.part === kind;
+      var result = AX.checkRowResult(c, st.checks);
+      var v = result.verdict;
+      var rowLit = o.lit && o.lit.part === kind && c.traceIds.includes(o.lit.check);
       var vc = v ? (AX.verdicts[v] || {}).cls : '';
       var rcls = 'row' + (rowLit ? ' lit' : '') + (v ? ' has-v v-' + vc : '') + (o.selected === c.id ? ' selected' : '');
-      s += '<g class="' + rcls + '"' + attrSel(o, c.id) + (rowLit && o.anchors ? ' data-anchor="' + o.anchors + '.check"' : '') + '>';
-      s += '<title>' + esc(c.n + '. ' + c.name + ': ' + c.question) + '</title>';
+      s += '<g class="' + rcls + '"' + attrSel(o, c.id, c.name) + (rowLit && o.anchors ? ' data-anchor="' + o.anchors + '.check"' : '') + '>';
+      s += '<title>' + esc([c.n + '. ' + c.name + ': ' + c.question].concat(result.details).join('\n')) + '</title>';
       s += rect(x + 4, ry + 1, GATE_W - 8, rowH - 2, 'row-bg', 6);
       s += '<circle cx="' + (x + 18) + '" cy="' + (ry + rowH / 2) + '" r="9" class="num-bg"/>' + text(x + 18, ry + rowH / 2 + 4, String(c.n), 'num', 'middle');
       var two = rowH >= 32 && !o.compact;
@@ -69,9 +71,9 @@
     s += '<line x1="' + (x + 8) + '" x2="' + (x + GATE_W - 8) + '" y1="' + oy + '" y2="' + oy + '" class="rule"/>';
     if (st.outcome) {
       var oc = (AX.outcomes[st.outcome] || { cls: 'na' }).cls;
-      s += text(x + 12, oy + 20, 'Outcome', 'row-short');
       var label = AX.outcomeName(st.outcome);
       var pw = Math.max(44, label.length * 6.4 + 18);
+      if (pw <= GATE_W - 72) s += text(x + 12, oy + 20, 'Outcome', 'row-short');
       s += '<g class="outcome v-' + oc + '">' + rect(x + GATE_W - 10 - pw, oy + 6, pw, 20, 'pill-bg', 10) + text(x + GATE_W - 10 - pw / 2, oy + 20, label, 'pill-text', 'middle') + '</g>';
     } else {
       var names = (inbound ? M.inboundOutcomes : M.outboundOutcomes).map(function (x) { return x.name; });
@@ -126,10 +128,10 @@
       var lit = o.lit && ((o.lit.part === id) || (id === 'memory' && o.lit.part === 'memory') || (id === 'record' && o.lit.part === 'record'));
       var c = 'part store' + (lit ? ' lit pulse' : '') + (consult === id ? ' consult' : '') + (o.selected === id ? ' selected' : '');
       if (id === 'trust-store') {
-        // The trust store is a short local list plus a lookup that leads out of the agent.
+        // Trust roots can lead to a registry lookup outside the agent.
         var rl = o.lit && o.lit.resolution;
         s += '<g class="' + c + (rl ? ' consult' : '') + '"' + anchor(o, id) + attrSel(o, id) + '>' + rect(sx, G.sTop, sw, G.sH, 'box', 8) +
-          text(sx + sw / 2, G.sTop + 19, AX.partName(id), 'h-store', 'middle') + text(sx + sw / 2, G.sTop + 34, 'own list', 'sub', 'middle') + '</g>';
+          text(sx + sw / 2, G.sTop + 19, 'Trust anchor', 'h-store', 'middle') + text(sx + sw / 2, G.sTop + 34, 'store', 'h-store', 'middle') + '</g>';
         var cx = sx + sw / 2;
         var ly = H + 16;
         s += '<g class="trust-link' + (rl ? ' lit' : '') + '"' + anchor(o, 'trust-chain') + '>';

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Usage control
 
 Draft 0.5, 13 November 2026. Layer 5 of the paper's seven gaps.
@@ -51,8 +52,8 @@ accountability layer's question.
 
 ## Which checks draw on it
 
-Inbound terms: can I accept these terms. Outbound mandate: does my principal's own policy
-allow this. Outbound disclosure and data terms: do the terms on each item allow sending it
+Inbound conditions of use: can I accept these terms. Outbound mandate: does my principal's own policy
+allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
 
 ## Suites
@@ -108,7 +109,7 @@ acceptance.
 the purpose `mortgage-application`, permission to `share` with a regulated lender for that
 purpose, duty to delete within 90 days, prohibition on `share` for marketing. Sam's agent
 admits it. Later the core proposes including the balance in a request for an insurance
-quote. The data terms check finds no permission for that purpose: not decided, so the
+quote. The conditions of use check finds no permission for that purpose: not decided, so the
 action stops, and the record shows which term was missing.
 
 ### `odrl-model-tighten`

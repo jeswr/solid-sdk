@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
 Draft 0.5, 13 November 2026. Not normative, except where it cites a requirement of the
@@ -13,20 +15,19 @@ long as its traces conform.
                        │                                                           │
    other   ──message──▶│  INBOUND GATE ──admitted, labeled──▶  CORE  ──proposes──▶ │
    agents              │  integrity                            (a model or         │
-   and                 │  source                                a program;         │
-   services            │  authority                             no keys,           │
-           ◀──message──│  terms                                 cannot send)       │
-                       │  fitness                                    │             │
+   and                 │  trust framework                       a program;         │
+   services            │  mandate                               no keys,           │
+           ◀──message──│  conditions of use                     cannot send)       │
+                       │  reliance                                   │             │
                        │      │                                      ▼             │
                        │      ▼                              OUTBOUND GATE         │
                        │   memory ◀──── recall ───────────   mandate               │
                        │                                     recipient             │
-                       │   policies   trust store   record   disclosure            │
-                       │                                     data terms            │
-                       │                                     limits and approval   │
-                       │                                     evidence              │
+                       │   policies  trust anchor store      disclosure            │
+                       │   record                            conditions of use     │
+                       │                                     accountability        │
                        └──────────────────────────────────────────┬────────────────┘
-                                                                  │ asks, shows, stops
+                                                                  │ step-up authorization
                                                                   ▼
                                                              the principal
 ```
@@ -38,13 +39,13 @@ There are four active parts and four stores.
 | Principal | The person or organization the agent acts for. Signs the mandate, sets limits, approves what the mandate says needs approval, can stop the agent | |
 | Inbound gate | Ordinary code. Runs the five inbound checks on everything that arrives. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
 | Core | Whatever does the thinking: a language model, a planner, a fixed program. Sees admitted, labeled data. Proposes actions | Hold a key, send a message, write to memory, or change a rule |
-| Outbound gate | Ordinary code. Runs the six outbound checks on every proposed action. Lets it go, asks the principal, or stops it. Signs what goes | Let anything out that it did not check |
+| Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Signs what goes | Let anything out that it did not check |
 
 | Store | What it holds | Who writes it |
 |---|---|---|
-| Policies | The mandate, the principal's limits and rules, the domain profiles in force | The principal, through the gate |
+| Policies | The mandate, including its limits, other rules set by the principal, and the domain profiles in force | The principal, through the gate |
 | Memory | Admitted facts, each with its source, terms, age and method | The inbound gate only |
-| Trust store | The principal's own list, the roots they accept, and answers kept from lookups until they expire | The principal; the inbound gate for lookup answers |
+| Trust anchor store | The principal's own list, including pinned keys, the roots they accept, and lookup answers kept until they expire | The principal. The inbound gate writes lookup answers |
 | Record | One entry per check, outcome, approval and action | Both gates. Append-only |
 
 The core is a black box on purpose. Nothing in the design depends on how it works or on its
@@ -54,26 +55,48 @@ around it.
 
 We call this class of agent a **neurosymbolic agent**, a loosely coupled neural and symbolic
 architecture as defined in the overview (after Garcez and Lamb, 2023): a neural core
-proposes, and symbolic gates decide, applying rules, policies and the trust store, and writing each verdict to the
+proposes, and symbolic gates decide, applying rules, policies and the trust anchor store, and writing each verdict to the
 record. In the reference runs a scripted program stands in for the neural core, with the same
 gates around it.
 
 ## 2. One message in, one action out
 
 **In.** A message arrives over some transport. The gate takes the signed parts and ignores
-the wrapping. It runs integrity, source, authority, terms and fitness, in that order, and
-writes each verdict to the record. If all pass, the content goes to memory with its labels
+the wrapping. It runs integrity, trust framework, mandate, conditions of use and reliance,
+in that order, and writes each verdict to the record. If all pass, the content goes to memory with its labels
 and to the core as data. If the gate needs something the sender can supply, such as a
 stronger approval, it says what. Otherwise it refuses, with a reason that reveals no more
 than the sender needs.
 
 **Out.** The core proposes an action: send this, ask for that, accept an offer. The gate
-runs mandate, recipient, disclosure, data terms, limits and approval, and evidence, in that
-order. If the mandate says the principal must approve, the gate asks them, in words it
-builds itself from the action. If everything passes, the gate writes the decision to the
-record, signs the message and hands it to the transport.
+runs mandate, recipient, disclosure, conditions of use and accountability, in that order.
+The mandate check also covers spending, rate and step limits. That part runs after the
+conditions of use check and before accountability. If the mandate says the principal
+must approve, the gate holds the action for step-up authorization and asks the principal
+to approve that exact action. The gate builds the request from the action itself. If
+everything passes, the gate writes the decision to the record, signs the message and hands
+it to the transport.
 
 A message that needs nothing from the core, such as a receipt, still passes both gates.
+
+### Trace check IDs
+
+The check names above map to the following protocol identifiers in a trace. The outbound
+mandate check spans two trace IDs. The trace keeps its recorded event order, and the explorer
+shows both results on the Mandate row.
+
+| Check name | Trace check ID |
+|---|---|
+| Integrity | `integrity` |
+| Trust framework | `source` |
+| Mandate (inbound) | `authority` |
+| Conditions of use (inbound) | `terms` |
+| Reliance | `fitness` |
+| Mandate (outbound) | `mandate`, `limits-approval` |
+| Recipient | `recipient` |
+| Disclosure | `disclosure` |
+| Conditions of use (outbound) | `data-terms` |
+| Accountability | `evidence` |
 
 ## 3. Where the lines are
 
@@ -98,19 +121,18 @@ The same shape fits different principals and different ways of holding data.
 ### 4.1 A personal agent
 
 The principal is a person. Policies are few and written in their terms: limits on money,
-on who may be dealt with, on what needs asking. The trust store starts with the roots their
-operator suggests, which they accept or change, and their own short list. Approval reaches
-them in chat or as a notification, and the stronger levels use a passkey or an identity
-provider. This is the variant the worked example shows.
+on who may be dealt with, on what needs asking. The trust anchor store starts with the roots
+their operator suggests, which they accept or change, and their own short list. Step-up
+authorization requests reach them in chat or as a notification, and the stronger levels
+use a passkey or an identity provider. This is the variant the worked example shows.
 
 ### 4.2 An organization's agent
 
 The principal is an organization. Three things change. The mandate is issued under the
 organization's own governance, by an officer who can bind it; competence is established by
-a register (CORE-D-3). "Ask the principal" goes to a role or a queue, not to one person,
-and the record names who answered. And there are usually many agents under one
-organization: each has its own key and its own mandate, narrower than the organization's
-authority (CORE-S-3).
+a register (CORE-D-3). A step-up authorization request goes to a role or a queue, and the
+record names who answered. There are usually many agents under one organization: each
+has its own key and its own mandate, narrower than the organization's authority (CORE-S-3).
 
 ### 4.3 A service with no core
 
@@ -152,8 +174,8 @@ and claims conformance only for the channel it controls.
 
 | Question | Answer |
 |---|---|
-| Who may the agent deal with? | The principal's own list, then a lookup from a root they accept (trust framework layer) |
-| What may it do? | The mandate (delegated authority layer) and the principal's limits |
+| Who may the agent deal with? | Parties trusted directly, and parties established through a lookup from a trust root (trust framework layer) |
+| What may it do? | The mandate, including its limits (delegated authority layer) |
 | What may it do with data it holds? | The terms attached to each item (usage control layer) |
 | What does it believe? | Admitted facts, weighed by the reliance rules |
 | What did it do? | The record (accountability layer) |
@@ -169,24 +191,24 @@ present, partial means present in some paths, none means absent.
 | What it is | Separate signed agents exchanging messages; scripted roles | Production packages and a daemon acting for a person | One organization's agent with a gate on every tool call |
 | Core | Scripted. No model | A model that reads with no tools and proposes; it cannot send | A model, plus code it writes, run in a locked box |
 | Inbound integrity | Filled: signature, audience, time window, single use | Partial: structure checks only; no signature is verified and nothing stops a replay | None: no signatures; labels are unsigned |
-| Inbound source | Partial: source rules exist, and only some flows call them | None | None |
-| Inbound authority | Filled: a signed statement of representation on every message | None | None |
-| Inbound terms | Partial: terms are negotiated and bound to what is delivered | None | Filled: a record is released only if its label allows the read |
-| Inbound fitness | None | None | None |
+| Inbound trust framework | Partial: source rules exist, and only some flows call them | None | None |
+| Inbound mandate | Filled: a signed statement of representation on every message | None | None |
+| Inbound conditions of use | Partial: terms are negotiated and bound to what is delivered | None | Filled: a record is released only if its label allows the read |
+| Inbound reliance | None | None | None |
 | Ask for more | None; refusal reason codes come closest | None | None |
-| Outbound mandate | Filled; the mandate also limits recipients | Filled: the mandate is a credential | Filled: checked per recipient |
+| Outbound mandate | Partial: limits recipients; no spend or rate limits or stop switch | Filled: the mandate is a credential with limits and a stop switch | Filled: checked per recipient, with send and spend limits |
 | Outbound recipient | Filled: pinned keys and the mandate's recipient list | Filled | Partial: a fixed directory of names, no keys |
 | Outbound disclosure | Partial | None | Partial: withholds whole records, not fields |
-| Outbound data terms | Partial | None | Filled |
-| Limits and approval | Partial: approval is bound to the exact action; no spend or rate limits, no stop switch | Filled: limits and a stop switch | Filled: send and spend limits and a person approving held calls; the approval is unsigned and there is no stop switch |
-| Evidence and record | Filled: signed, hash-chained | Filled: a ledger mirrored to the person's pod | Partial: hash-chained, held in memory only |
+| Outbound conditions of use | Partial | None | Filled |
+| Outbound accountability | Filled: signed, hash-chained | Filled: a ledger mirrored to the person's pod | Partial: hash-chained, held in memory only |
+| Step-up authorization outcome | Approval is bound to the exact action | | A person approves held calls; approval is unsigned and there is no stop switch |
 | Memory | Partial: runtime state | None at runtime: the package exists and is not wired in | Partial: labels on what has been read |
-| Trust store | Pinned keys and source rules | Partial: the owner's keys only | Partial: a fixed directory, no keys |
+| Trust anchor store | Partial: trust decisions use pinned identities and source rules | Partial: only the owner is trusted directly | Partial: a fixed directory of trusted parties |
 | Transports | In-process, HTTP, email, MCP, A2A | Email and direct channels | Tool calls |
 
 Read across, the three have complementary halves. The pilot has the strongest inbound side
 and message format and no model. The suite agent is strong on the way out and thin on the
-way in. The sandbox has the best treatment of data terms and of an organization's rules,
+way in. The sandbox has the best treatment of conditions of use and of an organization's rules,
 and no signatures. The reference implementation that produces this family's traces starts from
 the pilot and adds what the other two show is needed. Bringing the suite agent up to the
 design is on the roadmap.

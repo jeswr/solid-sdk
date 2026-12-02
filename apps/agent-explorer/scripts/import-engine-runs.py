@@ -1,11 +1,13 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 # Copies the reference runtime's data-driven runs into the explorer.
 # Usage: python3 scripts/import-engine-runs.py <traces dir> <scenario-runs.json> [commit]
 # Pass the commit only when the traces were generated from exactly that commit's tree before
 # it was committed (the runtime stamps the HEAD it sees, which is then the parent).
-# 1. copies the run manifest to data/scenario-runs.json and regenerates data/use-cases.json;
+# 1. copies the run manifest to data/scenario-runs.json, updating check names in
+#    catalogue descriptions, and regenerates data/use-cases.json;
 # 2. copies each trace into traces/, giving it the catalogue's title for its use case and
 #    path, readable agent names and readable step titles. Recorded event text is never rewritten.
 # 3. removes explorer traces and linked tables no longer referenced by imported runs.
@@ -26,6 +28,16 @@ ROOT = os.path.join(HERE, '..')
 MAX_LINKED_TABLE_BYTES = 12_000_000
 # This three-path recording includes the signed evidence and RDF views of six parties.
 COHORT_LINKED_TABLE_BYTES = 15_000_000
+CATALOGUE_DESCRIPTIONS = {
+    ('mortgage-main', 'translation-grants-more'):
+        'The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.',
+    ('mortgage-main', 'mailbox-reply-as-evidence'):
+        'The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. '
+        'The accountability check stops the unsigned prose because the income claim requires structured evidence.',
+    ('mortgage-main', 'origin-record-forwarded'):
+        'The core proposes forwarding its unsigned source observation to the valuer as evidence. '
+        'The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.',
+}
 
 def traces_directory(directory):
     root = Path(directory)
@@ -166,8 +178,14 @@ def main():
         if not stat.S_ISREG(source.lstat().st_mode):
             raise ValueError(f'{source}: expected a regular trace file')
         sources[file] = source
-    json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py.',
-                   paths=m['paths']), open(os.path.join(ROOT, 'data', 'scenario-runs.json'), 'w'), indent=1)
+    catalogue_paths = []
+    for row in m['paths']:
+        description = CATALOGUE_DESCRIPTIONS.get((row['scenario'], row['path']))
+        if description:
+            row = {**row, 'what': description}
+        catalogue_paths.append(row)
+    json.dump(dict(note='Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.',
+                   paths=catalogue_paths), open(os.path.join(ROOT, 'data', 'scenario-runs.json'), 'w'), indent=1)
     subprocess.check_call([sys.executable, os.path.join(HERE, 'use-cases.src.py')])
     U = {u['id']: u for u in json.load(open(os.path.join(ROOT, 'data', 'use-cases.json')))['useCases']}
 
