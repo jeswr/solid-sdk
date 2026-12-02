@@ -1,4 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Codex GPT-6 (Review round 5)
 import { MemoryLedger } from "@jeswr/agent-audit";
@@ -1395,7 +1397,7 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     expect((await readGateStatus(o.directory)).verdicts).toMatchObject({ admitted: 0 });
   });
 
-  it("refuses a signed document whose declared party is blocked", async () => {
+  it("names the blocked declared party of a signed document and still admits unrelated pinned messages", async () => {
     const o = options();
     await configure(o);
     await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
@@ -1412,6 +1414,9 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     };
     let gate = await daemon.openGate(o);
     try {
+      expect(await deliveries["direct-http"](gate, o, {})).toMatchObject({
+        outcome: "admitted",
+      });
       expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
         outcome: "admitted",
       });
@@ -1421,23 +1426,33 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     await daemon.blockParty({ directory: o.directory, party: declared, confirm: approve });
     gate = await daemon.openGate(o);
     try {
-      expect(await gate.receiveCarriage(await document(), signal())).toMatchObject({
+      expect(await deliveries["direct-http"](gate, o, {})).toMatchObject({
+        outcome: "admitted",
+      });
+      const blocked = await document();
+      const refusal = {
         outcome: "refused",
         reason: "source-not-authoritative",
-      });
+        detail: `${declared} is blocked.`,
+      };
+      expect(await gate.receiveCarriage(blocked, signal())).toMatchObject(refusal);
       expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
         outcome: "blocked",
         block: declared,
         kid: peer.actorKey.kid,
         decision: { outcome: "refuse", reason: "source-not-authoritative" },
       });
+      expect(await gate.receiveCarriage(blocked, signal())).toMatchObject(refusal);
+      expect(await deliveries["direct-http"](gate, o, { onBehalfOf: declared })).toMatchObject(
+        refusal,
+      );
       expect(gate.facts()).toEqual([]);
     } finally {
       await gate.close();
     }
   });
 
-  it("refuses every signed document while a block is configured, but not a compact message", async () => {
+  it("keeps the generic fail-closed verdict for an unrelated pinned signed document and its retry", async () => {
     const o = options();
     await configure(o);
     await daemon.pinPeer({ directory: o.directory, card: peer.card, confirm: approve });
@@ -1457,20 +1472,51 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
     try {
       // The daemon cannot tie a document's verified sender to its envelope unambiguously, so it
       // fails closed while any block is in force.
-      expect(
-        await gate.receiveCarriage(
-          { binding: "direct-http", delivery: carriageBytes(packet) },
-          signal(),
-        ),
-      ).toMatchObject({ outcome: "refused", reason: "source-not-authoritative" });
+      const delivery = { binding: "direct-http" as const, delivery: carriageBytes(packet) };
+      const refusal = await gate.receiveCarriage(delivery, signal());
+      expect(refusal).toEqual({
+        outcome: "refused",
+        reason: "source-not-authoritative",
+        digest: expect.any(String),
+      });
+      expect(await gate.receiveCarriage(delivery, signal())).toEqual(refusal);
       expect((await gate.status()).trustLookups.at(-1)).toMatchObject({
         outcome: "blocked",
-        block: "urn:awp:own-list",
+        block: OWN_LIST,
         kid: peer.actorKey.kid,
       });
       expect(gate.facts()).toEqual([]);
       expect(await gate.check((await signedInput(o)).input)).toMatchObject({
         outcome: "admitted",
+      });
+    } finally {
+      await gate.close();
+    }
+  });
+
+  it("omits the own-list sentinel detail when replaying a refusal saved by round 6", async () => {
+    const runtime = { commitBindingEvent: async () => {}, close: () => {} };
+    const gate = createGate(
+      runtime as never,
+      {
+        get: async () => ({
+          outcome: "refused",
+          reason: "source-not-authoritative",
+          detail: `${OWN_LIST} is blocked.`,
+          time: now().toISOString(),
+        }),
+        put: async () => {},
+        digests: async () => [],
+      },
+      { entries: () => [] },
+      [],
+      now,
+    );
+    try {
+      expect(await gate.check((await signedInput(options())).input)).toEqual({
+        outcome: "refused",
+        reason: "source-not-authoritative",
+        digest: expect.any(String),
       });
     } finally {
       await gate.close();

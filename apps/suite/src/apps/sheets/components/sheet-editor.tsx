@@ -34,6 +34,7 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { OpenWithAccount } from "@/components/open-with-account";
 import { SaveTemplateDialog } from "@/components/templates/save-template-dialog";
 import { TemplatePicker } from "@/components/templates/template-picker";
 import { usePodSessionState } from "@/lib/session/pod-session";
@@ -42,6 +43,7 @@ import { useNeedsConnection } from "../../../shell/sync/requires-online";
 import { useWorkbook } from "../hooks/use-workbook";
 import type { SaveStatus } from "../lib/autosave";
 import {
+  PrivateWorkbookError,
   type SheetEngine,
   type Snapshot,
   type SnapshotSaved,
@@ -52,6 +54,7 @@ import { fileDelimiter, importTitle } from "../lib/csv/import";
 import { loadEngine } from "../lib/engine";
 import { pendingSaves } from "../lib/pending-saves";
 import { csvImportFailure } from "../lib/univer-spike/csv";
+import { sharedWorkbookFiles } from "../lib/workbook/layout";
 import { LIMITS, XlsxImportError } from "../lib/xlsx/common";
 import { useWorkbookService } from "../state/service";
 import { WorkbookComments } from "./cell-comments";
@@ -108,6 +111,7 @@ function Grid({
   engineRef,
   onReady,
   readOnly,
+  collaborative,
   locked,
   offlineCopy,
   onMounted,
@@ -122,6 +126,8 @@ function Grid({
   onReady: (engine: SheetEngine | null) => void;
   /** The workbook's real access. Only this decides how collaboration is built. */
   readOnly: boolean;
+  /** False for an account read: only the index and snapshot are granted, not the cell log. */
+  collaborative: boolean;
   /** A UI-only editing lock (version history). It never changes collaboration access. */
   locked: boolean;
   /** This device's stored copy, shown without a connection: no collaboration log is opened. */
@@ -186,9 +192,10 @@ function Grid({
     void (async () => {
       const mount = await loadEngine();
       if (!live || !host.current) return;
-      collaboration = stored.current
-        ? undefined
-        : await service.collaborate?.(container, latestSnapshot.current.snapshot, access.current);
+      collaboration =
+        collaborative && !stored.current
+          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, access.current)
+          : undefined;
       if (!live) {
         await collaboration?.destroy();
         return;
@@ -256,7 +263,7 @@ function Grid({
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
-  }, [container, service, engineRef, onChange, onSaved, onReady, attempt]);
+  }, [container, service, engineRef, onChange, onSaved, onReady, attempt, collaborative]);
   return (
     <section
       className="sht-grid-region"
@@ -525,7 +532,17 @@ export function SheetEditor({ container }: { container: string }) {
             ? state.error.message
             : "Couldn't open this spreadsheet. Check your connection and try again."
         }
-      />
+      >
+        {state.error instanceof PrivateWorkbookError &&
+          state.error.reason === "private" &&
+          state.openWithAccount && (
+            <OpenWithAccount
+              url={sharedWorkbookFiles(container)}
+              kind="spreadsheet"
+              open={state.openWithAccount}
+            />
+          )}
+      </SheetsLoadError>
     );
   return (
     <SuiteFrame
@@ -729,6 +746,7 @@ export function SheetEditor({ container }: { container: string }) {
                 engineRef={engine}
                 onReady={setChartEngine}
                 readOnly={state.readOnly}
+                collaborative={state.workbook.account !== true}
                 locked={viewingHistory}
                 offlineCopy={state.offlineCopy !== undefined}
                 onMounted={onMounted}

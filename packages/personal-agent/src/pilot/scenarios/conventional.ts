@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
 /**
  * UC-02 executable workflow: Priya's agent remembers Mateo's scheduling link from a
  * synthetic first-contact email, the owner confirms it, and later bookings go through a
@@ -9,12 +10,12 @@ import { createServer } from "node:http";
 import type { JsonObject } from "../core/types.js";
 import { ConventionalBookingAdapter, SlotsClient } from "../domains/conventional/adapter.js";
 import { AssociationStore, associationDigest } from "../domains/conventional/associations.js";
-import { classifyLink } from "../domains/conventional/registry.js";
+import { CONVENTIONAL_BOOK_OP, classifyLink } from "../domains/conventional/registry.js";
 import { ConventionalScheduler } from "../domains/conventional/scheduler.js";
 import { SlotsService } from "../domains/conventional/slots-service.js";
 import { SyntheticCalendar } from "../domains/scheduling.js";
 import { personalMandate } from "../mandates.js";
-import { TrustStore } from "../mechanisms/trust.js";
+import { pilotTrustResolver, TrustStore } from "../mechanisms/trust.js";
 import { verifyLedger } from "../store/ledger.js";
 import { Cast } from "./common.js";
 
@@ -25,6 +26,7 @@ export const PRIYA = {
   operator: "https://priya.example/#me",
 };
 export const MATEO = "mateo@example.org";
+const LIN = "lin@example.net";
 
 export function email(input: {
   from: string;
@@ -70,11 +72,19 @@ export async function runConventional(clock: {
     const canaryPort = (canary.address() as { port: number }).port;
     const cast = new Cast(now);
     await cast.add(PRIYA, personalMandate({ knownParties: [], knownContacts: [MATEO] }), []);
+    const trust = await TrustStore.load(cast.trust.get("priya"));
+    // Booking intents address the contact. Lin still needs exact owner approval under the mandate.
+    const bookingContacts = [MATEO, LIN].map((contact) => ({
+      party: `mailto:${contact}`,
+      tasks: [CONVENTIONAL_BOOK_OP.id],
+    }));
     const clients = new Map([["synthetic-slots/1", new SlotsClient(base, 1_000)]]);
     const { runtime, ledger } = await cast.runtime(
       "priya",
       [],
       [new ConventionalBookingAdapter(clients)],
+      undefined,
+      { gates: { resolver: pilotTrustResolver(trust, PRIYA.name, [], bookingContacts) } },
     );
     const priya = cast.get("priya");
     const calendar = new SyntheticCalendar({
@@ -84,7 +94,6 @@ export async function runConventional(clock: {
       holds: {},
     });
     const store = new AssociationStore();
-    const trust = await TrustStore.load(cast.trust.get("priya"));
     const scheduler = new ConventionalScheduler({
       runtime,
       trust,
@@ -282,7 +291,7 @@ export async function runConventional(clock: {
     });
     const lin = scheduler.ingestEmail(
       email({
-        from: "Lin <lin@example.net>",
+        from: `Lin <${LIN}>`,
         subject: "Hello",
         body: "Book me here: https://book.slots.example/lin/30min",
       }),
@@ -291,7 +300,7 @@ export async function runConventional(clock: {
     await scheduler.confirm(linId, await approve(linId));
     const linBooking = await scheduler.book({
       requestId: "r9",
-      contact: "lin@example.net",
+      contact: LIN,
       window,
       durationMinutes: 30,
     });

@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
@@ -5,7 +7,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
 import type { AnyMessage, JsonObject } from "../src/core/types.js";
-import { type GateContext, GateMemory, type ItemTerms } from "../src/gates/common.js";
+import {
+  factProvenance,
+  type GateContext,
+  GateMemory,
+  type ItemTerms,
+} from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { evaluateItemTerms } from "../src/gates/quality.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
@@ -21,6 +28,7 @@ import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
 
 function required<T>(value: T | undefined): T {
@@ -33,6 +41,12 @@ const PURPOSE = "urn:test:credit";
 const OP = { id: "urn:test:operation", version: "0.1" };
 const SAM = { name: "s", party: "urn:test:sam", actor: "urn:test:sam-agent" };
 const BANK = { name: "b", party: "urn:test:bank", actor: "urn:test:bank-agent" };
+const ownListResolver = new TrustResolver({
+  principal: SAM.name,
+  name: String,
+  trust: await TrustStore.load({ version: 1, owner: SAM.party, keys: [], sourceAuthority: [] }),
+  ownList: [{ party: BANK.party, tasks: [OP.id] }],
+});
 const terms: ItemTerms = {
   policy: {
     id: "urn:test:terms",
@@ -88,6 +102,7 @@ function fixture(
         allowApproval ? [permit("distribute", OP.id, [PURPOSE], [BANK.party])] : [],
       )({ owner: SAM.party, actor: SAM.actor, validFrom: AT, validUntil: "2026-12-01T00:00:00Z" }),
     gate: {
+      resolver: ownListResolver,
       sink: recorder.sink("sam"),
       configuration: BASELINE,
       purposes: { [PURPOSE]: ["balance"] },
@@ -236,7 +251,9 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
   });
   const store = new MemoryStateStore();
   const ledger = new MemoryLedger();
+  const trust = await TrustStore.load(cast.trust.get("s"));
   const gates: GateContext = {
+    resolver: cast.ownListResolver(SAM.name, trust),
     configuration: BASELINE,
     taskId: "urn:test:task",
     vocabulary: {
@@ -292,7 +309,6 @@ async function runtimeFixture(contentProfile?: ContentProfile, configuration = C
       },
     }),
   };
-  const trust = await TrustStore.load(cast.trust.get("s"));
   const create = (declareCore = true) =>
     AgentRuntime.create({
       identity: { actor: SAM.actor, party: SAM.party },
@@ -529,7 +545,7 @@ it("checks a message carrying principal data against its declared purpose even w
   memory.facts.set("urn:test:balance", {
     id: "urn:test:balance",
     label: "balance",
-    source: BANK.party,
+    ...factProvenance(BANK.party, []),
     subject: SAM.party,
     claimType: "balance",
     terms,
@@ -545,7 +561,7 @@ it("checks a message carrying principal data against its declared purpose even w
       now: () => AT,
       mandate: () => undefined,
       memory,
-      gate: { purposes: { [PURPOSE]: ["balance"] } },
+      gate: { purposes: { [PURPOSE]: ["balance"] }, resolver: ownListResolver },
       isReplyTo: () => true,
       offerTerms: () => undefined,
       conversationPurpose: () => purpose,
@@ -651,7 +667,7 @@ it("a model reading cannot hide free text inside a signed credential", () => {
     id: claim.id,
     digest: digestOf(claim),
     label: "model reading",
-    source: SAM.actor,
+    ...factProvenance(SAM.actor, []),
     subject: SAM.party,
     claimType: "balance",
     terms: {

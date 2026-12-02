@@ -168,13 +168,6 @@
     "reason": "This boundary still exposes legacy agreement terms or claim/body records. Envelope and fitness operands read wrappers, but complete VC/body/terms admission and the core handoff are unfinished."
   },
   {
-    "file": "src/gates/inbound.ts",
-    "function": "InboundGate.claimChecks.comparable",
-    "rule": "json-signature",
-    "count": 1,
-    "reason": "This boundary still exposes legacy agreement terms or claim/body records. Envelope and fitness operands read wrappers, but complete VC/body/terms admission and the core handoff are unfinished."
-  },
-  {
     "file": "src/gates/outbound.ts",
     "function": "OutboundDeps",
     "rule": "json-signature",
@@ -211,7 +204,7 @@
   },
   {
     "file": "src/mechanisms/dataset-query.ts",
-    "function": "LocalDatasetHolder.query.enter",
+    "function": "LocalDatasetHolder.answer.enter",
     "rule": "json-signature",
     "count": 1,
     "reason": "The local query holder still evaluates its validated native dataset/query records and produces legacy signed answers. Graph-backed dataset/answer models are unfinished."

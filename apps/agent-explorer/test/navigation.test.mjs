@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -78,6 +79,73 @@ test("navigation anchors exist in the bundled production views", async (t) => {
   });
   const bundle = readFileSync(out, "utf8");
   const { ax } = browser(bundle, dataDir);
+
+  await t.test("property documents and configuration layers follow the paper's identifiers-first order", async () => {
+    const properties = [
+      ["identifiers", "12-identity", "identity", "Identity"],
+      ["semantic interoperability", "13-shared-meaning", "meaning", "Shared meaning"],
+      ["mandate", "14-delegated-authority", "authority", "Delegated authority"],
+      ["provenance", "03-derived-data", null, "Provenance"],
+      ["integrity", "15-authenticity", "authenticity", "Authenticity"],
+      ["trust framework", "16-trust-framework", "trust", "Trust framework"],
+      ["reliance", "16b-reliance", "reliance", "Reliance"],
+      ["conditions of use", "17-usage-control", "usage-control", "Usage control"],
+      ["commitment", "18-commitments", "commitments", "Commitments"],
+      ["accountability", "19-accountability", "accountability", "Accountability"],
+    ];
+    const docs = properties.map(([, doc]) => doc);
+    const bindings = ["10-transport", "11-data-access"];
+    const layers = properties.flatMap(([, , layer]) => layer ? [layer] : []);
+    const configuration = [...layers, "transport", "data-access"];
+    const readMatches = (html, pattern) => Array.from(html.matchAll(pattern), ([, match]) => match);
+    const root = { querySelectorAll: () => [] };
+
+    ax.render.specs(root, { doc: "00-overview" });
+    const [nav, overview] = root.innerHTML.split("</nav>");
+    const documentLinks = /href="#\/specs\?doc=([\w-]+)"/g;
+    for (const [section, html] of [["Specs navigation", nav], ["overview document map", overview]]) {
+      const relevant = readMatches(html, documentLinks).filter((id) => docs.includes(id) || bindings.includes(id));
+      assert.deepEqual(relevant, [...docs, ...bindings], section);
+    }
+    const names = /paper’s order for ([^.]+)\./.exec(overview)?.[1].replace(/\s+/g, " ");
+    assert.equal(names, properties.slice(0, -1).map(([name]) => name).join(", ") + ", and accountability");
+
+    ax.render.specs(root, { doc: "50-requirements" });
+    const standards = root.innerHTML.split("What each layer reuses")[1].split("</table>")[0];
+    assert.deepEqual(readMatches(standards, /<tr><td>([^<]+)<\/td>/g), [
+      ...properties.map(([, , , label]) => label), "Transport", "Data access",
+    ]);
+
+    ax.render.conformance(root);
+    const groups = readMatches(root.innerHTML, /<h3>[^<]*\(([\w-]+)\)<\/h3>/g);
+    assert.deepEqual(groups.filter((id) => docs.includes(id) || bindings.includes(id)), [
+      ...docs.filter((id) => id !== "03-derived-data"), ...bindings,
+    ]);
+
+    ax.render.layers(root, {});
+    assert.deepEqual(readMatches(root.innerHTML, /<tr id="layer-([\w-]+)"/g), [
+      ...layers.slice(0, -1), "settlement", "accountability", "transport", "data-access",
+    ]);
+    assert.deepEqual(readMatches(root.innerHTML, /<span class="layer-n">([^<]+)<\/span>/g), [
+      "1", "2", "3", "5", "6", "7", "8", "9", "10", "·", "·",
+    ]);
+
+    const explorer = browser(bundle, dataDir);
+    await explorer.ax.go("#/explore?scenario=mortgage-main&config=baseline");
+    assert.deepEqual(readMatches(explorer.html(), /data-anchor="config\.([\w-]+)"/g), configuration);
+
+    ax.render.requirements(root, {});
+    const terms = ["Mandate", "Provenance", "Trust framework, register", "Reliance", "Terms of use"];
+    assert.deepEqual(readMatches(root.innerHTML, /<tr><td><strong>([^<]+)<\/strong>/g)
+      .filter((name) => terms.includes(name)), terms);
+
+    ax.render.usecases(root, {});
+    const useCase = root.innerHTML.split('id="uc-no-agent-on-the-other-side"')[1].split("</details>")[0];
+    const chips = useCase.split("Beyond the baseline")[1].split("</dd>")[0];
+    assert.deepEqual(readMatches(chips, /href="#\/layers\?select=([\w-]+)"/g), [
+      "identity", "meaning", "trust", "usage-control", "transport",
+    ]);
+  });
 
   await t.test("every tour stop renders its anchor for its selected event", async () => {
     assert.ok(ax.data.tours.length);
