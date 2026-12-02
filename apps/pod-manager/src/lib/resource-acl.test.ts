@@ -17,6 +17,7 @@ import {
   describeCustomModes,
   RoleResourceSharingBackend,
   subjectKey,
+  toResourceAccess,
   toSharingError,
   wouldLockOutOwner,
 } from "./resource-acl.js";
@@ -285,6 +286,45 @@ describe("RoleResourceSharingBackend.setAccess", () => {
     expect(error).toBeInstanceOf(SharingError);
     expect((error as SharingError).code).toBe("invalid-response");
     expect(p.docs.get(`${NOTE}.acl`)?.body).toBe(NOTE_ACL);
+  });
+});
+
+describe("additive (ACP) inheritance (int10 630 P-4)", () => {
+  type Snapshot = Parameters<typeof toResourceAccess>[1];
+  type Raw = NonNullable<Parameters<typeof toResourceAccess>[2]>;
+  const snapshot = {
+    url: NOTE,
+    grants: [
+      { agent: { type: "webid", id: OWNER }, role: "manager", inherited: false, source: NOTE },
+      { agent: { type: "webid", id: FRIEND }, role: "editor", inherited: true, source: NOTES },
+    ],
+    version: "v1",
+  } as unknown as Snapshot;
+  const raw = (governedBy: string): Raw =>
+    ({ url: NOTE, resource: [], members: [], governedBy, version: "v1" }) as unknown as Raw;
+
+  it("flags inherited rows that add to the item's own control resource", () => {
+    expect(toResourceAccess(NOTE, snapshot, raw(NOTE)).additiveInheritance).toBe(true);
+    // WAC: inherited rows mean the ancestor's document governs; lowering materialises an own ACL.
+    expect(toResourceAccess(NOTE, snapshot, raw(`${NOTES}.acl`)).additiveInheritance).toBeUndefined();
+    expect(toResourceAccess(NOTE, snapshot).additiveInheritance).toBeUndefined();
+  });
+
+  it("refuses to lower additive inherited access with the inherited-grant copy and sends nothing", async () => {
+    const requests: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+    const access = toResourceAccess(NOTE, snapshot, raw(NOTE));
+    const sharing = new RoleResourceSharingBackend(OWNER, fetchImpl, POD);
+    await expect(sharing.setAccess(access, friend, "viewer")).rejects.toMatchObject({
+      code: "inherited-grant",
+    });
+    expect(requests).toEqual([]);
+    // Raising is still an own grant that takes effect, so it is attempted.
+    await expect(sharing.setAccess(access, friend, "manager")).rejects.toBeInstanceOf(SharingError);
+    expect(requests.length).toBeGreaterThan(0);
   });
 });
 
