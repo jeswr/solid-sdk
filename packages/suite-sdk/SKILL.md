@@ -1,6 +1,6 @@
 ---
 name: suite-sdk
-description: Use when working on @jeswr/suite-sdk's ./react entry, encodeRef/decodeRef route refs, classifyError, deriveSuiteCaps, accounts, resource grants (useResourceGrants), registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, PWA installation, or scoped undo/redo history and useUndoStack.
+description: Use when working on @jeswr/suite-sdk's ./react entry (SuiteSdkProvider, useSession, useCapabilities, useStorage, useResource, useContainer, useSubscription, useProfile, useOutbox, useTypeIndex, the createFakeSuite test provider), encodeRef/decodeRef route refs, classifyError, deriveSuiteCaps, accounts, resource grants (useResourceGrants), registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, PWA installation, or scoped undo/redo history and useUndoStack.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
@@ -10,8 +10,10 @@ description: Use when working on @jeswr/suite-sdk's ./react entry, encodeRef/dec
 
 The root exposes SDK-APP-02's `AccountsProvider` / `useAccounts()` and `useResourceGrants()`, SDK-APP-05's `useRegistration()` and SDK-APP-07's `useNotify()`, `useInbox()` and
 notification builders. SDK-APP-09's search facade lives at `@jeswr/suite-sdk/search`; SDK-APP-11's
-pod-backed preferences live at `@jeswr/suite-sdk/preferences`. Application shell wiring is separate.
-Do not infer that the other planned SDK facade APIs are implemented.
+pod-backed preferences live at `@jeswr/suite-sdk/preferences`. `./react` adds the SDK-APP-01
+façade: `SuiteSdkProvider` and the session, capability, storage, resource, subscription, profile,
+outbox, search and type-index hooks (below). Do not infer that other planned SDK APIs (sharing
+roles, trash/versions UI) are implemented here.
 
 ## One entry point and pure helpers (`./react`, SDK-APP-01)
 
@@ -31,6 +33,9 @@ search); `./react` keeps re-exporting the same bindings.
   (`new URL(href).href === href`). `encodeIdentifierRef` / `decodeIdentifierRef` keep an RDF
   identifier verbatim (no URL normalisation) for subject IRIs; decoding rejects aliases and any
   identifier containing control characters, ASCII space or `\`. Unicode spaces are preserved.
+  URLs with userinfo never encode or decode (`TypeError` / `RefError`); identifier refs also
+  reject `.`/`..` path segments (including `%2e`). An identifier ref is an RDF term to compare
+  with data, never a URL to fetch, link or prefix-check (it is not normalised).
   A decoded ref may name any http(s) origin: routes must still scope it to the user's storage before fetching or linking.
 - `classifyError(error, online = navigator.onLine)` maps errors to the 01-§9 UI categories that
   suite-ui's `errorStateCopy` renders (A-7). The mapping table:
@@ -39,9 +44,14 @@ search); `./react` keeps re-exporting the same bindings.
     `unknown`; 405 and 415 become `unsupported`;
   - `CapabilitiesError`: `network` as above; `description-unreachable` becomes `reauth` (401),
     `forbidden` (403) or `unreachable`; other codes become `unknown`;
-  - pod-auth `IssuerNotAuthorizedError` and `UnknownAccountError` become `reauth`;
-  - objects with a storage `code`, then an HTTP `status` (0 = network); everything else is
-    `unknown`.
+  - pod-auth `IssuerNotAuthorizedError`, `UnknownAccountError`, the façade's
+    `SessionExpiredError` and any error named `SessionExpiredError` or with the message
+    `Session expired` become `reauth`, **checked first and through `error.cause`** (up to 8 levels,
+    cycles stop): storage-client wraps pod-auth's thrown expiry as `StorageError("network")`;
+  - objects with a storage `code`, then an HTTP `status` (0 = network);
+  - an error with neither `code` nor `status` is `offline` while offline; an `RdfFetchError`
+    without a status (a fetch-rdf transport failure) is `unreachable` while online; everything
+    else is `unknown`.
   Never inspect raw errors in UI code.
 - `deriveSuiteCaps(features, { hasInbox?, selfRegistration? })` is the pure boolean view of the
   ADR-002 `Features`. Every feature-backed boolean is `state === "available"` (unknown and
@@ -56,6 +66,105 @@ search); `./react` keeps re-exporting the same bindings.
     authoritative Solid description) does not disable inbox (LDN) requests;
   - `quota` is always false;
   - `patchMediaTypes` is the de-duplicated union of the patch formats.
+
+## React façade (`SuiteSdkProvider` and hooks, SDK-APP-01/02/08/09/10)
+
+Source: `src/react/` (`provider.ts`, `hooks.ts`, `connection.ts`, `context.ts`, `profile.ts`,
+`provenance.ts`); fakes in `src/testing.ts`. All exported from `./react`.
+
+**Provider.** `<SuiteSdkProvider manager={…}>` (caller-owned `AccountManager`: restored here,
+never disposed here) or `<SuiteSdkProvider clientId redirectUri ui authOptions?>` (the provider
+creates and owns the manager; disposed only after a real unmount, not StrictMode's replay).
+Other props: `idp` (default issuer for `signIn()`), `storageUrl` (one of the active account's
+storages; default `storages[0]`), `clientIdDocument` (`useClientId()`), `selfRegistration`
+(`caps.selfRegistration`), `adapters` (service seams, read once on mount). It wraps
+`AccountsProvider`, so `useAccounts()` (unchanged, `Identity` snapshots) and `usePodAuth()` work
+below it; everything below the accounts boundary remounts when the active account's core
+changes. The description cache and the profile cache live above that boundary and are shared
+across switches (one discovery per storage, not per switch).
+
+**`useSession()`** → `{ status, account?, fetch, expired, signIn, signOut, dismissExpired }`.
+`account` (`{ webId, issuer, storages, protocol }`, no name/avatar: use `useProfile`) is set
+only while `signed-in`. Expiry state is derived from data, never a latch:
+- the tracker keeps a set of expired WebIDs (`session.expired`), including inactive accounts and
+  accounts that failed start-up restore. A WebID leaves the set when it signs in again (it was
+  absent from the manager since expiring, or its `grantId` changed), on `dismissExpired(webId?)`,
+  or on `signOut({ all: true })`;
+- `status === "expired"` iff the account that was **active** expired (or start-up restore left
+  no account but some expired). pod-auth's manager auto-selects another account on expiry; the
+  façade does NOT follow it: no connection is made, `fetch` rejects `SessionExpiredError`, and
+  storage calls reject `unauthenticated` until an explicit action: `signIn({ webId })`
+  (re-auth in place), `useAccounts().switchTo/add/remove`, or `signOut()` (which, while expired,
+  only dismisses that expiry). Explicit actions acknowledge the active expiry; the set is kept.
+- `signIn({ issuer?, webId? })` = manager `add(hint)` (defaults to `{ issuer: idp }`);
+  `signOut()` removes the active account, `signOut({ all: true })` every account.
+
+**`useCapabilities()`** → `{ caps?, features?, loading, error?, refresh }`. `caps` is undefined
+until features are known (gate on `=== true`). `hasInbox` comes from the active profile's
+`ldp:inbox` (Solid only; unreadable profile = false). `refresh()` re-resolves in place
+(`cache.delete` + discovery) on the same connection: data, outbox and subscriptions are kept and
+the previous `caps` stay until the new ones arrive; a failed refresh keeps them and sets
+`error`; on a connection that failed it retries. An account with no storage reports an error.
+`caps.move` is false on Solid (emulated move): do not gate the move action on it.
+
+**`useStorage()`** returns one stable façade per account session (identity does not change on
+connection or discovery). Calls made while restoring or connecting wait for the connection;
+calls made during restoring are handed to the restored account (no previous identity existed).
+After the session ends (switch, sign-out, expiry, no storage) calls reject
+`StorageError("unauthenticated")` and never reach another account. `client`, `root`,
+`protocol` are getters of the current client. `listAll` collects every page (≤ 10 000, repeating
+cursors fail `invalid-response`). `write`, `writeRdf`, `create` and `delete` default to
+`offline: 'queue'` when an outbox exists; `requiresOnline: true` sends directly. `patch`, `move`
+and `setMetadata` are never queued (solid-offline does not queue them; recorded deviation from
+SDK-APP-01's "move" wording).
+
+**Outbox.** One outbox per (WebID, storage): solid-offline `createOutbox` with namespace
+`suite.<64-bit hash of the storage root>` (`outboxNamespace`), so a storage's queue is never
+replayed against another storage. No IndexedDB → no outbox (direct sends). Replays when the
+connection is ready and on `online`; stops on close. `useOutbox()` without an argument reads it;
+`useOutbox(outbox | null)` keeps its old behaviour. `resolve` accepts a `ConflictRecord` or ID.
+
+**`useResource(url, parse)` / `useContainer(url)`** → `ReadState` plus `data` / `listing`
+(`{ url, etag, entries, total }`). One read per (connection, URL), stale-while-revalidate:
+`refresh()` keeps data while loading; a failed refresh keeps data and sets `error`. State is
+tagged with its target, so another account's data is never rendered. `fromCache`/`stale` come
+from the worker's `X-Solid-Offline-Cache` header **of this read's own responses**: each read
+sends a private tag header (`x-suite-sdk-read`) that the connection's fetch wrapper strips
+before the request leaves the page and uses to record provenance per read. Overlapping reads of
+one URL (another hook, `useStorage().read`, a model's `readRdf`) cannot change it. `parse` may be
+async and may change between renders.
+
+**`useSubscription(url, handler, { recursive?, onError?, onResync? })`** over pod-notifications
+(`depth: 'recursive'` when asked). Events map to `{ url, type: create|update|delete, at, actor?,
+change }` (Create/Add → create, Delete/Remove → delete, else update). Closed while the document
+is hidden; on becoming visible `onResync(pausedAt)` fires, then it resubscribes. `onError` gets
+refusals and a `SubscriptionClosedError(reason)` when the server closes an established
+subscription (never for the hook's own close).
+
+**`useProfile(webId)`** → `{ displayName?, avatarUrl?, loading, error?, refresh }`, cached per
+(session fetch, WebID); failures are not cached; `refresh()` reloads every reader of that WebID.
+Chains: name `vcard:fn` → `foaf:name` → `schema:name`; avatar `vcard:hasPhoto` → `foaf:img` →
+`schema:image` (http(s) named nodes without userinfo); names lose bidi/zero-width characters
+and are capped at 80 code points. The default reader uses fetch-rdf over the session fetch (no
+redirects, 256 KiB, 10 s).
+
+**`useSearch(query)`** without a second argument searches the active storage: server ACQ when
+`serverSearch` is available, else `adapters.createLocalSearch` (default: none, empty results).
+**`useTypeIndex()`** is pod-type-index's `createTypeIndex` for the active storage (same waiting
+rules as `useStorage`). **`useClientId()`** → `{ url?, name?, logo? }`.
+
+**Testing (`./testing`).** `createFakeSuite({ protocol?, accounts?, signedIn?, expiredOnRestore?,
+memory?, adapters? })` → `{ Provider, manager, adapters, storage(webIdOrRoot?), setOnline,
+setCacheProvenance, notify, closeSubscriptions, subscriptions, requests }`. Every storage call
+of the fake client first goes through the account's fake transport, so offline
+(`setOnline(false)` → `network`), cache provenance and expiry (`manager.expire(webId)` emits
+`expired`, then removes and auto-selects like pod-auth) behave as in production. Profiles are
+read from the memory storage (fallback: the account's `name`/`avatarUrl`). Queued writes need
+IndexedDB: install `fake-indexeddb/auto`. In jsdom, stub `Blob` with Node's and `Uint8Array`
+with `TextEncoder`'s constructor so bytes and streams share one realm.
+
+Keep `src/react/*` at 100% coverage; every review finding (M1–M4, L1–L10) has a named test in
+`src/react/{facade,hooks,units}.test.ts`, `errors.test.ts` or `refs.test.ts`.
 
 ## PWA installation (`./pwa`)
 

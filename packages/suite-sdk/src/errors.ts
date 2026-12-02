@@ -75,15 +75,55 @@ function fromStatus(status: number, online: boolean): ErrorCategory {
 }
 
 /**
+ * The façade's rejection for a request made while the active account's session has expired
+ * (`useSession().status === "expired"`). Its message matches pod-auth's own expiry error.
+ */
+export class SessionExpiredError extends Error {
+  constructor(readonly webId?: string) {
+    super("Session expired");
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** How far `classifyError` follows `error.cause`; bounds hostile or cyclic chains. */
+const MAX_CAUSE_DEPTH = 8;
+
+function needsSignIn(error: object): boolean {
+  return (
+    error instanceof IssuerNotAuthorizedError ||
+    error instanceof UnknownAccountError ||
+    (error instanceof Error &&
+      (error.name === "SessionExpiredError" || error.message === "Session expired"))
+  );
+}
+
+/**
+ * pod-auth's fetch throws `Error("Session expired")`, and storage-client wraps every thrown fetch
+ * as `StorageError("network", { cause })`: the re-auth signal is usually one or more causes deep.
+ */
+function causesSignIn(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth++) {
+    if (typeof current !== "object" || current === null || seen.has(current)) return false;
+    if (needsSignIn(current)) return true;
+    seen.add(current);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
  * Maps an error from the SDK to the category the shell's `<ErrorState>` renders (A-7). Handles
  * `StorageError` (by `code`), `CapabilitiesError`, the pod-auth sign-in errors and any error
- * object carrying a storage `code` or an HTTP `status`. Everything else is `unknown`.
- * `online` defaults to `navigator.onLine`; a network failure while offline is `offline`.
+ * object carrying a storage `code` or an HTTP `status`. A sign-in error anywhere in the
+ * `cause` chain (for example pod-auth's "Session expired" inside a storage `network` error) is
+ * `reauth`. An error with neither `code` nor `status` is `offline` while offline; a fetch-rdf
+ * transport failure (`RdfFetchError` without a status) is `unreachable` while online. Everything
+ * else is `unknown`. `online` defaults to `navigator.onLine`.
  */
 export function classifyError(error: unknown, online = currentlyOnline()): ErrorCategory {
-  if (error instanceof IssuerNotAuthorizedError || error instanceof UnknownAccountError) {
-    return "reauth";
-  }
+  if (causesSignIn(error)) return "reauth";
   if (error instanceof CapabilitiesError) {
     if (error.code === "network") return fromCode("network", online);
     if (error.code === "description-unreachable") {
@@ -97,5 +137,8 @@ export function classifyError(error: unknown, online = currentlyOnline()): Error
   const { code, status } = error as { code?: unknown; status?: unknown };
   if (isStorageCode(code)) return fromCode(code, online);
   if (typeof status === "number") return fromStatus(status, online);
-  return "unknown";
+  if (code !== undefined) return "unknown";
+  if (!online) return "offline";
+  // fetch-rdf reports a transport failure as an RdfFetchError with no status and no code.
+  return error instanceof Error && error.name === "RdfFetchError" ? "unreachable" : "unknown";
 }

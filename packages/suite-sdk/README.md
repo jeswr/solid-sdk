@@ -40,6 +40,51 @@ limits match [pod-access](../pod-access/README.md). No read-state writes are per
 `./testing` re-exports `createNotify` for fixture-fetch tests. Run this package's `lint`, `build`,
 `typecheck` and `test` scripts; tests enforce 100% coverage.
 
+## React façade (`./react`, SDK-APP-01)
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+
+Apps import everything from `@jeswr/suite-sdk/react` under one provider:
+
+```tsx
+import {
+  SuiteSdkProvider, useSession, useAccounts, useCapabilities, useStorage,
+  useResource, useContainer, useSubscription, useProfile, useOutbox, useSearch, useTypeIndex,
+} from "@jeswr/suite-sdk/react";
+
+<SuiteSdkProvider clientId={clientIdUrl} redirectUri={callback} ui={loginUi} idp={suiteIdp}>
+  <App />
+</SuiteSdkProvider>;
+```
+
+The provider creates pod-auth's account manager (or takes `manager={...}`), restores every
+remembered account, and connects the active account's storage (`storageUrl` picks one of
+`account.storages`, default the first). `useAccounts()` and `usePodAuth()` work below it.
+
+| Hook | Returns |
+|---|---|
+| `useSession()` | `{ status, account?, fetch, expired, signIn, signOut, dismissExpired }`; `status` is `restoring`, `signed-out`, `signed-in` or `expired` |
+| `useCapabilities()` | `{ caps?, features?, loading, error?, refresh }`; `caps = deriveSuiteCaps(features, …)` |
+| `useStorage()` | the storage façade: `list`, `listAll` (all pages), `read`, `readRdf`, `head`, `metadata`, `parentOf`, `write`, `writeRdf`, `create`, `delete`, `patch`, `move`, `setMetadata` |
+| `useResource(url, parse)` / `useContainer(url)` | `{ data` / `listing, etag, loading, error?, fromCache, stale, refresh }` |
+| `useSubscription(url, handler, { recursive?, onError?, onResync? })` | live changes; paused while the tab is hidden |
+| `useProfile(webId)` | `{ displayName?, avatarUrl?, loading, error?, refresh }` |
+| `useOutbox()` | the active storage's outbox (`pending`, `conflicts`, `retry`, `resolve`, …) |
+| `useSearch(query)` | search over the active storage (server or local) |
+| `useTypeIndex()` | `find`, `findAll`, `register`, `unregister`, … for the active storage |
+| `useClientId()` | `{ url?, name?, logo? }` |
+
+Expiry is recoverable in place: when the active account expires, `status` is `expired` even if
+another signed-in account was selected by the manager, `session.expired` lists the WebID, and
+nothing is read or written as another account until the user signs in again
+(`signIn({ webId })`), switches explicitly, or signs out. Writes through `useStorage()` queue
+offline by default; pass `requiresOnline: true` to send directly.
+
+For unit tests, `createFakeSuite()` from `@jeswr/suite-sdk/testing` gives a `Provider` with
+in-memory storages (Solid or LWS), fake accounts (`manager.expire(webId)`), an offline switch,
+worker cache provenance, fake notifications and profiles read from the memory storage. Install
+`fake-indexeddb/auto` in the test to exercise queued writes.
+
 ## PWA installation
 
 Import `installPrompt` and `useInstallPrompt` from `@jeswr/suite-sdk/pwa`.

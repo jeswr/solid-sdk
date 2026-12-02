@@ -7303,6 +7303,12 @@ importers:
       '@jeswr/pod-auth':
         specifier: workspace:*
         version: link:../pod-auth
+      '@jeswr/pod-notifications':
+        specifier: workspace:*
+        version: link:../pod-notifications
+      '@jeswr/pod-type-index':
+        specifier: workspace:*
+        version: link:../pod-type-index
       '@jeswr/rdf-engine':
         specifier: workspace:*
         version: link:../rdf-engine
