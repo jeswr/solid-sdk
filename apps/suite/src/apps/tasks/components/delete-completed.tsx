@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -82,11 +83,14 @@ export function DeleteCompletedDialog({
   open,
   onOpenChange,
   returnFocus,
+  shown,
 }: {
   project: StoredProject;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   returnFocus?: () => void;
+  /** Completed tasks the current (filtered) view shows; the action still deletes all. */
+  shown?: number | undefined;
 }) {
   const tasks = useTasks();
   const { count, enabled } = useCompleted(project);
@@ -103,8 +107,10 @@ export function DeleteCompletedDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {count} completed tasks?</AlertDialogTitle>
           <AlertDialogDescription>
-            They'll be removed from {project.tracker.title ?? "Project"}. You can undo this for a
-            few seconds.
+            {shown !== undefined && shown < count
+              ? `This deletes all ${count} completed tasks in ${project.tracker.title ?? "Project"}, not only the ${shown} shown. `
+              : `They'll be removed from ${project.tracker.title ?? "Project"}. `}
+            You can undo this for a few seconds.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -122,7 +128,13 @@ export function DeleteCompletedDialog({
   );
 }
 
-export function DeleteCompletedButton({ project }: { project: StoredProject }) {
+export function DeleteCompletedButton({
+  project,
+  shown,
+}: {
+  project: StoredProject;
+  shown?: number;
+}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const { enabled, reason } = useCompleted(project);
@@ -145,6 +157,7 @@ export function DeleteCompletedButton({ project }: { project: StoredProject }) {
         project={project}
         open={open}
         onOpenChange={setOpen}
+        shown={shown}
         returnFocus={() => {
           const button = trigger.current;
           if (button?.disabled) button.parentElement?.focus();

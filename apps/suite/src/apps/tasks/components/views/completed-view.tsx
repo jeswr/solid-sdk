@@ -73,7 +73,7 @@ export function CompletedView() {
       emptyTitle="Nothing completed yet"
       emptyBody="Completed tasks will show up here"
       emptyIcon={<CircleCheck size={24} strokeWidth={1.5} aria-hidden="true" />}
-      actions={project && <DeleteCompletedButton project={project} />}
+      actions={project && <DeleteCompletedButton project={project} shown={count} />}
       toolbar={
         <>
           <DateRangeControl kind="completed" now={now} range={range} onChange={change} />
