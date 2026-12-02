@@ -187,10 +187,10 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   refusal from offline/DNS/TLS/CORS/a timeout or a refused redirect: word it as "could not reach
   `origin`", inspect `cause` to recognise your own host's refusal before offering to admit the origin,
   and after admitting it call `logout()` then `login()`: `login()` or `restore()` on a live session
-returns the existing identity without probing, while `logout()` clears the learned discovery so the
-next login discovers afresh. (A same-WebID `learn()` also re-runs after `fetch-rejected` or
-`discovery-failed`, never after a learned root or another `none` reason, but only when an earlier login
-failed after discovery had published.)
+  returns the existing identity without probing, while `logout()` clears the learned discovery so the
+  next login discovers afresh. (A same-WebID `learn()` also re-runs after `fetch-rejected` or
+  `discovery-failed`, never after a learned root or another `none` reason, but only when an earlier login
+  failed after discovery had published.)
   `none` means no automatic root (configured
   `boundary.roots` still apply).
   Never use `AutomaticCredentialBoundary` to authorize response-asserted roots: a target's type Link,

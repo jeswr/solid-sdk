@@ -93,4 +93,6 @@ test("wacAllowOf reads any object with get, not only this realm's Headers", () =
   };
   expect(wacAllowOf(foreign)).toEqual({ ...none, read: true, write: true });
   expect(wacUserAllow({ get: () => null })).toEqual({ state: "absent" });
+  // A value without get() is no header rather than a TypeError.
+  expect(wacAllowOf({} as unknown as Headers)).toBeNull();
 });

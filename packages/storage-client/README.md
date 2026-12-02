@@ -59,6 +59,12 @@ anonymous view (CSS: `user="read",public="read"` for the owner). The result is n
 `user` grants a mode beyond `public` (an identified requester) or every mode. Null means unknown,
 not denied: never hide actions or mark a resource read-only on null; let the server decide.
 
+`wacUserAllow(header)` is the same rule with the reason kept: `known` (with the four modes, the
+`wacAllowOf` result), `unknown` (a `user` grant that may be the anonymous view; never a denial)
+or `absent` (no header, a malformed one, or no or an empty `user` group). Callers decide what
+`absent` means for an action: no header at all usually means "no hint", while a present header
+that grants `user` nothing is at most a hint of no grant. Either way the server enforces writes.
+
 All mutations except `create` require `ifMatch`. A name is exact on Solid and a hint on LWS.
 Solid `create(container, body, { exactUrl, contentType })` preserves a canonical direct child's
 URL spelling (for example `system:inbox.ttl`), sending `If-None-Match: *`. `exactUrl` is mutually

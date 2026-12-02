@@ -56,6 +56,7 @@ describe("comment permission hints", () => {
     ["a missing WAC-Allow header", respond(200)],
     ["a WAC-Allow without user modes", respond(200, 'public="read write"')],
     ["the anonymous-looking view", respond(200, 'user="read",public="read"')],
+    ["an uppercase USER group (an extension group)", respond(200, 'public="", USER="Read"')],
     ["a malformed WAC-Allow", respond(200, 'user="read write" public="read"')],
     [
       "a transport failure",

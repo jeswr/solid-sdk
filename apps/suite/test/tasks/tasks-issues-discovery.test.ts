@@ -113,6 +113,8 @@ describe("Issues discovery", () => {
     [null, false, true],
     ['user="read write"', false, true],
     ['user="READ WRITE"', false, true],
+    // Group names are case-sensitive in the shared parser: `USER` is an extension group.
+    ['USER="READ WRITE"', false, false],
     ['user="read append"', true, true],
     ['user="read append"', false, false],
     ['public="write"', false, false],

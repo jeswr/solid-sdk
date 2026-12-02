@@ -405,9 +405,9 @@ it("offers an anonymous-looking comment to its owner and lets the server refuse 
     return response;
   });
   expect((await anonymous.list())[0]?.root).toMatchObject({ creator: author, writable: true });
-  await expect(anonymous.edit(root, "Changed", author)).rejects.toBeTruthy();
-  await expect(anonymous.delete(root, author)).rejects.toBeTruthy();
-  await expect(anonymous.resolve(root, true)).rejects.toBeTruthy();
+  await expect(anonymous.edit(root, "Changed", author)).rejects.toMatchObject({ status: 403 });
+  await expect(anonymous.delete(root, author)).rejects.toMatchObject({ status: 403 });
+  await expect(anonymous.resolve(root, true)).rejects.toMatchObject({ status: 403 });
   expect(writes.length).toBeGreaterThanOrEqual(3);
   expect((await store.list())[0]?.root).toMatchObject({ text: "Public comment", resolved: false });
 });

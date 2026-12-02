@@ -224,7 +224,8 @@ export type WacUserAllow =
 function wacAllowValue(
   header: Pick<Headers, "get"> | string | null | undefined,
 ): string | null | undefined {
-  return typeof header === "string" ? header : header?.get("wac-allow");
+  if (typeof header === "string") return header;
+  return typeof header?.get === "function" ? header.get("wac-allow") : null;
 }
 
 /**
@@ -240,6 +241,8 @@ function wacAllowValue(
  * - `unknown`: `user` grants something but cannot speak for the signed-in agent. Callers must not
  *   treat it as a denial.
  * - `absent`: no header, a malformed header, or no `user` grant at all (missing or empty group).
+ *   Callers decide what that means for an action; a present header that grants `user` nothing is
+ *   at most a hint of no grant, and the server still enforces every write.
  */
 export function wacUserAllow(
   header: Pick<Headers, "get"> | string | null | undefined,
