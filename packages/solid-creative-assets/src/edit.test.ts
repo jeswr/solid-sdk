@@ -435,6 +435,7 @@ describe("review findings", () => {
       { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "\u200b" } },
       { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "" } },
       { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "  " } },
+      { thumbnail: { contentUrl: "https://x.example/a.png", encodingFormat: "\u0000\u200b" } },
     ]) {
       await expect(editAssetDocument(DOC, body, TTL, patch)).rejects.toThrow(TypeError);
     }
@@ -495,5 +496,14 @@ describe("N1 padding", () => {
     expect(d?.asset.name).toBe("A name");
     expect(d?.thumbnail?.encodingFormat).toBe("image/webp");
     expect(await editAssetDocument(DOC, out, TTL, { name: "  A name " })).toBeUndefined();
+  });
+
+  it("trims encodingFormat again after control characters are stripped", async () => {
+    for (const raw of ["\u0000 image/png", "image/png \u0001"]) {
+      const out = (await editAssetDocument(DOC, await asTurtle(fullImage), TTL, {
+        thumbnail: { contentUrl: "https://pod.example/p.png", encodingFormat: raw },
+      })) as string;
+      expect((await parsed(out))?.thumbnail?.encodingFormat).toBe("image/png");
+    }
   });
 });

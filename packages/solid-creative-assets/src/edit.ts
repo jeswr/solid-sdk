@@ -25,10 +25,12 @@ import { FRAGMENTS, PREFIXES, RDF_TYPE } from "./vocab.js";
  * The fields an edit may change. `undefined` (or an absent key) leaves a field alone and
  * `null` removes it. A string `name` must not be blank; a `thumbnail` value sets the model's
  * own `#thumbnail` node to exactly this `contentUrl` and `encodingFormat` (an omitted
- * `encodingFormat` clears it; a given one must not be blank). Padding (whitespace and
- * zero-width characters at either end) is trimmed from `name` and `encodingFormat`, and a
- * value with nothing else left is invalid, and keeps its `width` and
- * `height` only when the normalised `contentUrl` is unchanged.
+ * `encodingFormat` clears it; a given one must not be blank), and keeps its `width` and
+ * `height` only when the normalised `contentUrl` is unchanged. Control characters are
+ * stripped, then padding (whitespace and zero-width characters at either end) is trimmed
+ * from `name` and `encodingFormat`; a value with nothing else left is invalid. Other
+ * format characters (a soft hyphen, a bidi control) are not trimmed. A stored value that
+ * is padded is rewritten trimmed when a patch sets the same text.
  */
 export interface AssetDocumentPatch {
   name?: string | null;
@@ -328,6 +330,17 @@ async function edit(
         "thumbnail",
       );
       const norm = entities.Image.parse(thumbIri, probe) as ImageData;
+      // The builder strips control characters, which can leave padding or nothing at all:
+      // trim again, as for `name`, and refuse a format with nothing left.
+      if (norm.encodingFormat !== undefined) {
+        const format = tidy(norm.encodingFormat);
+        if (format === undefined) {
+          throw new TypeError(
+            "thumbnail.encodingFormat was not written because its value is invalid",
+          );
+        }
+        norm.encodingFormat = format;
+      }
       const same = old?.contentUrl === norm.contentUrl;
       const built = build(
         entities.Image,

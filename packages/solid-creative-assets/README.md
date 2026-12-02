@@ -200,7 +200,9 @@ changes nothing, so a second identical patch returns `undefined`.
   whitespace, zero-width or format characters), an unusable `contentUrl`.
   Values get the builder's normalisation (`name` and `encodingFormat` trimmed of
   leading and trailing whitespace and zero-width characters, control characters stripped,
-  `contentUrl` normalised, no name length limit, no bidi stripping). Only own enumerable
+  `contentUrl` normalised, no name length limit, no bidi stripping; control characters are
+  stripped before trimming). A stored value that is padded is rewritten trimmed when a patch
+  sets the same text. Only own enumerable
   `name` and `thumbnail` keys are read.
 - **`AssetEditRefusedError`** (`reason` is one of `AssetEditRefusal`) means this description
   cannot be edited safely; nothing is written:
