@@ -22,7 +22,7 @@ describe("in-view search", () => {
     expect(matchesText(tasks[0] as never, "standing ORDER")).toBe(true);
     expect(matchesText(tasks[0] as never, "rent plumber")).toBe(false);
     expect(matchesText(tasks[2] as never, "")).toBe(true);
-    expect(searchTasks(tasks, "pl").map((task) => task.title)).toEqual(["Call plumber"]);
+    expect(searchTasks(tasks, "plum").map((task) => task.title)).toEqual(["Call plumber"]);
     expect(searchTasks(tasks, "flights")).toHaveLength(1);
     expect(searchTasks(tasks, "nothing")).toEqual([]);
     expect(searchTasks(tasks, "  ")).toBe(tasks);

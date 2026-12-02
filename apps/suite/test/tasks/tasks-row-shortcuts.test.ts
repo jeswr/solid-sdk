@@ -18,6 +18,17 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
 let cache: TasksCache;
+for (const name of [
+  "HTMLFormElement",
+  "HTMLTextAreaElement",
+  "HTMLSelectElement",
+  "HTMLButtonElement",
+  "DocumentFragment",
+  "ShadowRoot",
+  "Document",
+] as const)
+  vi.stubGlobal(name, window[name]);
+vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   useTasks: () => ({
     ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),

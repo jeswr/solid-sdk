@@ -741,7 +741,7 @@ export function TasksSidebar() {
       <div className="tsk-sidebar-footer">
         <NewFilterButton />
         <TasksImportDialog />
-        {archivedProjects(tasks.projects).length > 0 && (
+        {archivedProjects(tasks.archived ?? []).length > 0 && (
           <Link
             className="tsk-ghost"
             href="/tasks/archived"

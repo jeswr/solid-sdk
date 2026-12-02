@@ -8,6 +8,17 @@ import { webId } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 
 let cache: TasksCache;
+for (const name of [
+  "HTMLFormElement",
+  "HTMLTextAreaElement",
+  "HTMLSelectElement",
+  "HTMLButtonElement",
+  "DocumentFragment",
+  "ShadowRoot",
+  "Document",
+] as const)
+  vi.stubGlobal(name, window[name]);
+vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -123,17 +134,7 @@ it("stops without deleting the task when a step fails", async () => {
   expect(
     await convertToProject({ ...base, createProject: async () => undefined }, parentView),
   ).toBe(undefined);
-  expect(await convertToProject({ ...base, updateTask: async () => undefined }, parentView)).toBe(
-    undefined,
-  );
-  expect(
-    await convertToProject({ ...base, moveTaskToProject: async () => undefined }, parentView),
-  ).toBe(undefined);
-  expect(deleteTask).not.toHaveBeenCalled();
-  expect(
-    await convertToProject(base, view("Missing", { url: `${frame.inbox.url}missing` })),
-  ).toBeUndefined();
-  // A sub-task that disappears mid-way stops the conversion too.
+  // A sub-task that disappears mid-way stops the conversion.
   let calls = 0;
   const vanishing = {
     ...base,
@@ -144,6 +145,16 @@ it("stops without deleting the task when a step fails", async () => {
     },
   } satisfies ConvertCache;
   expect(await convertToProject(vanishing, parentView)).toBeUndefined();
+  expect(await convertToProject({ ...base, updateTask: async () => undefined }, parentView)).toBe(
+    undefined,
+  );
+  expect(
+    await convertToProject(base, view("Missing", { url: `${frame.inbox.url}missing` })),
+  ).toBeUndefined();
+  expect(
+    await convertToProject({ ...base, moveTaskToProject: async () => undefined }, parentView),
+  ).toBe(undefined);
+  expect(deleteTask).not.toHaveBeenCalled();
   expect(await convertToProject({ ...base, deleteTask: async () => false }, parentView)).toBe(
     undefined,
   );

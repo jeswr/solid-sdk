@@ -19,9 +19,9 @@ export function ArchivedView() {
   useEffect(() => {
     document.title = "Archived projects · Tasks · Solid Suite";
   }, []);
-  const archived = archivedProjects(tasks.projects);
+  const archived = archivedProjects(tasks.archived ?? []);
   const restore = async (url: string) => {
-    const project = tasks.projects.find((item) => item.url === url);
+    const project = archived.find((item) => item.url === url);
     if (!project) return;
     const title = project.tracker.title || "Project";
     setRestoring((current) => [...current, url]);
