@@ -219,11 +219,11 @@ describe("the always-true fixture verifier stays out of production code", () => 
       exports: ExportMap;
       bin: Record<string, string>;
     };
-    // `./core/*` would expose both test-double modules. `./core/storage-testing` is blocked by
-    // a null target. `./core/testing` stays open only because
-    // apps/pod-manager/src/lib/integrations/core/testing.ts re-exports it for that app's tests;
-    // block it with `"./core/testing": null` once that file imports `./testing` instead.
-    expect(exposures(manifest.exports)).toEqual(["./core/testing", "./testing"]);
+    // `./core/*` would expose both test-double modules; null targets block both, so only
+    // `./testing` (for test code) reaches them.
+    expect(exposures(manifest.exports)).toEqual(["./testing"]);
+    expect(resolveExport(manifest.exports, "./core/testing")).toEqual([]);
+    expect(manifest.exports["./core/testing"]).toBeNull();
     expect(resolveExport(manifest.exports, "./core/storage-testing")).toEqual([]);
     expect(manifest.exports["./core/storage-testing"]).toBeNull();
     expect(Object.values(manifest.bin).some((path) => /testing/.test(path))).toBe(false);

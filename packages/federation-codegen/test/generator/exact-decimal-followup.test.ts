@@ -255,9 +255,24 @@ describe("pr576 F6 — the codegen config is a closed vocabulary", () => {
         [{ ...composite, nodes: { a: { ...node, links: ["b"] } } }],
         "node a links must be an object",
       ],
+      [
+        [{ ...composite, nodes: { a: { ...node, links: { x: 5 } } } }],
+        'node a links "x" must be a string',
+      ],
     ] as const)
       expect(
         () => validateConfig({ ...base, entities } as unknown as CodegenConfig),
+        message,
+      ).toThrow(message);
+  });
+
+  it("refuses prefixes that are not a map of strings", () => {
+    for (const [prefixes, message] of [
+      [[1], "prefixes must be an object"],
+      [{ ex: 1 }, 'prefixes "ex" must be a string'],
+    ] as const)
+      expect(
+        () => validateConfig({ ...config(), prefixes } as unknown as CodegenConfig),
         message,
       ).toThrow(message);
   });

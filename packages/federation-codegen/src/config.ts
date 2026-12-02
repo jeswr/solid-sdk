@@ -149,6 +149,13 @@ function assertObject(value: unknown, what: string): value is Record<string, unk
   return true;
 }
 
+/** A present object whose every value must be a string (a prefix or link-target map). */
+function assertStringMap(value: unknown, what: string): void {
+  if (!assertObject(value, what)) return;
+  for (const [key, entry] of Object.entries(value))
+    if (typeof entry !== "string") throw new TypeError(`${what} "${key}" must be a string`);
+}
+
 function assertClosedKeys(value: unknown, allowed: readonly string[], what: string): void {
   if (!assertObject(value, what)) return;
   for (const key of Object.keys(value))
@@ -166,6 +173,7 @@ const FIELD_CONFIG_KEYS = ["ordered", ...FIELD_CONFIG_GUARD_KEYS] as const;
  */
 function assertKnownConfigKeys(config: CodegenConfig): void {
   assertClosedKeys(config, ["shapesBase", "prefixes", "entities", "$comment"], "codegen config");
+  assertStringMap(config.prefixes, "codegen config prefixes");
   if (!Array.isArray(config.entities))
     throw new TypeError("codegen config entities must be an array");
   config.entities.forEach((entity: unknown, index) => {
@@ -184,7 +192,7 @@ function assertKnownConfigKeys(config: CodegenConfig): void {
         if (!isRecord(node)) throw new TypeError(`${owner} must be an object`);
         assertClosedKeys(node, ["targetClass", "fragment", "fields", "links"], owner);
         fieldsOf(node.fields, [...FIELD_CONFIG_KEYS, "rename"], owner);
-        assertObject(node.links, `${owner} links`);
+        assertStringMap(node.links, `${owner} links`);
       }
     } else {
       assertClosedKeys(entity, ["targetClass", "name", "subject", "fields"], where);
