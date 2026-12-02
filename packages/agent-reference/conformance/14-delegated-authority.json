@@ -10,7 +10,7 @@
       "tests": ["test/policy-rdf.test.ts", "test/outside-effect-actions.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The authority suite defines the signed assigner, assignee, scope, time window, limits and approval duties."
+      "note": "The authority profile defines the signed assigner, assignee, scope, time window, limits and approval duties."
     },
     {
       "id": "AU-2",
@@ -19,7 +19,7 @@
       "tests": ["test/authority-chain.test.ts", "test/authorization-server.test.ts"],
       "traces": ["mortgage-main--token-as-the-person--authority-authorization-server.json"],
       "reasons": [],
-      "note": "The suite identifies the signing party that can establish representation and how its key is found."
+      "note": "The profile identifies the signing party that can establish representation and how its key is found."
     },
     {
       "id": "AU-3",
@@ -28,7 +28,7 @@
       "tests": ["test/authority-chain.test.ts", "test/authorization-server.test.ts"],
       "traces": ["mortgage-main--authority-authorization-server.json"],
       "reasons": [],
-      "note": "The suite specifies proof-of-possession binding to the acting agent key."
+      "note": "The profile specifies proof-of-possession binding to the acting agent key."
     },
     {
       "id": "AU-4",
@@ -37,7 +37,7 @@
       "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The suite identifies the approval evidence and assurance levels that can satisfy a mandate requirement."
+      "note": "The profile identifies the approval evidence and assurance levels that can satisfy a mandate requirement."
     },
     {
       "id": "AU-5",
@@ -46,7 +46,7 @@
       "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The suite describes how a stronger approval is requested and returned following the challenge."
+      "note": "The profile describes how a stronger approval is requested and returned following the challenge."
     },
     {
       "id": "AU-6",
@@ -55,7 +55,7 @@
       "tests": ["test/authority-chain.test.ts"],
       "traces": ["carer-acts-for-parent--baseline.json"],
       "reasons": [],
-      "note": "The chain suite states who can redelegate, preserves each party and restricts every link to its parent scope."
+      "note": "The chain profile states who can redelegate, preserves each party and restricts every link to its parent scope."
     },
     {
       "id": "AU-7",
@@ -64,7 +64,7 @@
       "tests": ["test/mandate-status.test.ts"],
       "traces": ["mortgage-main--mandate-suspended--authority-mandate-credential.json"],
       "reasons": [],
-      "note": "The suite documents signed status, freshness and the meaning of suspension and revocation."
+      "note": "The profile documents signed status, freshness and the meaning of suspension and revocation."
     },
     {
       "id": "AU-8",
@@ -73,7 +73,7 @@
       "tests": [],
       "traces": [],
       "reasons": [],
-      "note": "The authority suite states what mandate information is revealed in addition to the requested action."
+      "note": "The authority profile states what mandate information is revealed in addition to the requested action."
     }
   ]
 }

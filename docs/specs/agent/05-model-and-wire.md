@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # The model and the wire
 
@@ -54,7 +55,7 @@ tool may fold it out of sight.
   published term, the ontology says narrower. It MUST NOT state equivalence that does not
   hold.
 - **MW-5. Reason codes are terms.** Each reason code is a named individual with a label.
-  A profile or a suite that adds a reason code adds it the same way.
+  Both domain profiles and layer profiles use this form when they add reason codes.
 
 ## The context
 
@@ -98,7 +99,7 @@ that fails gives the verdict `fail` with the reason `malformed` and the detail s
 ## Canonical forms, digests and proofs
 
 A digest always names one document: a message, a statement, a mandate, an offer, the
-message an approval is bound to, an entry in the record. The authenticity suite of the
+message an approval is bound to, an entry in the record. The authenticity profile of the
 configuration says which canonical form the digest and the proof use. No other part of an
 agent needs to know which is in use.
 
@@ -108,7 +109,7 @@ agent needs to know which is in use.
   of MW-9 to MW-11: the context is inside the signed bytes, it is a pinned context, and
   every name is defined, so the signed bytes have exactly one meaning. A verifier MUST
   check the proof over the bytes first and convert after. A document that has been written
-  out again in another form no longer verifies under this suite.
+  out again in another form no longer verifies under this profile.
 - **MW-16. Signed graph** (`data-integrity`). The canonical form is RDF Dataset
   Canonicalization 1.0 over the document's graph, and the proof is a Data Integrity proof.
   A document can be written out again in any form that keeps the graph, with names in any
@@ -118,8 +119,8 @@ agent needs to know which is in use.
   graph of their own. A text form that cannot carry named graphs, such as Turtle, does not
   carry the whole signed document. A lossless copy uses TriG or N-Quads. Turtle MAY be used
   to show the content of a message to a person.
-- **MW-18. One digest per suite.** Within a conversation, every digest uses the canonical
-  form of the conversation's authenticity suite. An approval is bound to the digest, in
+- **MW-18. One digest per profile.** Within a conversation, every digest uses the canonical
+  form of the conversation's authenticity profile. An approval is bound to the digest, in
   that form, of the exact message that would be sent (CORE-OUT-7).
 
 ## Inside an agent

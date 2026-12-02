@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
@@ -6,14 +7,17 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
-# Core
+# Answerable Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
 
-The core defines the terms, the verifiable message, the checks an agent runs and their
-outcomes, the record, and how layers, suites and configurations fit together. It chooses no
-mechanism. Identifier methods, signature formats, policy languages and transports are chosen
-by suites, which are defined in the layer documents.
+Answerable Core is the companion specification that ties the drafted specifications to
+existing standards, with "Core" used as in DID Core.
+
+It defines the terms, the verifiable message, the checks at each gate and their outcomes,
+the record, and how layers, profiles and configurations fit together. The profiles in the
+layer documents specify the identifier methods, signature formats, policy languages and
+transports.
 
 ## 1. Scope
 
@@ -75,9 +79,10 @@ never trusted.
 
 **Layer.** One of eleven separable concerns, each answering one question.
 
-**Suite.** A named, versioned way of answering one layer's question.
+**Profile.** A named, versioned choice of standards that supplies one property.
+A profile selects and constrains standards for one use, as FAPI does for OAuth.
 
-**Configuration.** One suite for each layer, with any parameters, named as a unit.
+**Configuration.** One profile for each layer, with any parameters, named as a unit.
 
 **Trace.** The record of one run of a named scenario under one configuration, in the format
 defined in the conformance document.
@@ -119,7 +124,7 @@ A verifiable message has one outer part and six signed parts.
 | Terms | What the receiver may do with the content, and what it must do |
 | Provenance and quality | Where each item came from, what was done to it, how old it is, how it was produced, and how sure its source is |
 
-The core does not fix field names or a serialization. A suite in the authenticity layer does.
+The authenticity profile specifies field names and serialization.
 
 - **CORE-M-1.** The proof MUST cover the header and every other signed part that is present,
   so that no part can be swapped for another or removed without detection.
@@ -140,7 +145,7 @@ The core does not fix field names or a serialization. A suite in the authenticit
 
 ### 4.2 Kinds of message
 
-Every message has one kind. The kinds below are the core set. A profile MAY add kinds.
+Every message has one kind. The kinds below are the common set. A domain profile MAY add kinds.
 
 | Kind | Meaning |
 |---|---|
@@ -255,7 +260,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 **Integrity.**
 
 - **CORE-IN-1.** The receiver MUST verify the proof with key material obtained through the
-  identity suite in force, and MUST NOT accept key material supplied only by the message
+  identity profile in force, and MUST NOT accept key material supplied only by the message
   itself.
 - **CORE-IN-2.** The receiver MUST refuse a message outside its time window, a message whose
   identifier it has already seen with different content, and a message addressed to someone
@@ -267,7 +272,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 
 - **CORE-IN-4.** For each claim the receiver intends to rely on, it MUST decide whether the
   claim's source is accepted as an authority for that kind of claim, about that subject, for
-  the current purpose. The decision is made under the trust framework suite in force and the
+  the current purpose. The decision is made under the trust framework profile in force and the
   applicable domain profile.
 - **CORE-IN-5.** Acceptance of a source for one kind of claim MUST NOT carry over to another
   kind. A bank accepted for balances is not thereby accepted for income.
@@ -279,7 +284,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-7.** When the sender acts for a principal, the receiver MUST verify the mandate or
   other statement of authority back to the principal who made it, MUST check that it covers
   the requested action, purpose and recipient, and MUST check its status under the delegated
-  authority suite in force.
+  authority profile in force.
 - **CORE-IN-8.** A receiver MAY require a stronger approval of the mandate for some actions
   than for others. When the approval presented is weaker than the receiver requires, the
   verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.
@@ -293,10 +298,11 @@ rules. Deciding to accept an issuer is validation, not verification.
   ask for different terms when it cannot. A term the receiver does not understand gives
   `indeterminate`.
 - **CORE-IN-11.** When data that needs terms arrives with none, the receiver MUST apply the
-  default set by the domain profile. When the profile sets none, the default is: use for the
-  purpose of the current interaction only, no onward sharing, delete when that purpose ends.
+  default set by the domain profile. When the domain profile sets none, the default is:
+  use for the purpose of the current interaction only, no onward sharing, delete when
+  that purpose ends.
 - **CORE-IN-12.** Terms admitted with data MUST stay attached to that data in memory and to
-  anything derived from it, under the propagation rules of the usage control suite in force
+  anything derived from it, under the propagation rules of the usage control profile in force
   (DER-22).
 
 **Reliance.**
@@ -319,7 +325,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-18.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.
-- **CORE-IN-19.** Where no register covers a sender, a profile MAY let the principal decide.
+- **CORE-IN-19.** Where no register covers a sender, a domain profile MAY let the principal decide.
   The gate then holds the message, shows none of it to the core, and asks the principal
   whether to add the sender's key to their own list. The request is built by the gate: the
   key, how the message arrived, and what the sender says it is. The record shows
@@ -376,7 +382,7 @@ CORE-OUT-7. A prohibition still stops the action.
   action still prohibits every action it includes. The same reading applies to the terms
   attached to data: terms that permit use do not permit passing the data on.
 - **CORE-OUT-3.** The recipient check MUST establish the recipient under the identity and
-  trust framework suites in force, and MUST keep the lookup path as in CORE-IN-6. When the
+  trust framework profiles in force, and MUST keep the lookup path as in CORE-IN-6. When the
   trust framework states what a recipient is registered to ask for, the check MUST also
   establish that the data requested is within that registration.
 - **CORE-OUT-4.** The disclosure check MUST compare what is to be sent with what the purpose
@@ -430,7 +436,7 @@ CORE-OUT-7. A prohibition still stops the action.
 ### 5.4 Status and freshness
 
 - **CORE-S-1.** Mandates, credentials, register entries and agreements can be withdrawn. A
-  suite that defines one of these MUST define how its status is checked and how fresh a
+  profile that defines one of these MUST define how its status is checked and how fresh a
   status answer must be.
 - **CORE-S-2.** A cached decision MUST NOT outlive the expiry, withdrawal or change of
   anything it rested on. Before an action with lasting effect, mutable conditions MUST be
@@ -487,15 +493,15 @@ locally signed outgoing envelope in the saved state that names the party.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does
-  not show that nothing was left out. A claim of completeness needs a suite in the
+  not show that nothing was left out. A claim of completeness needs a profile in the
   accountability layer that supports it.
 - **CORE-R-5.** The record MUST hold enough for a third party, given the same rules and
   inputs, to reach the same verdicts.
-- **CORE-R-6.** The record itself holds personal data. The accountability suite in force MUST
+- **CORE-R-6.** The record itself holds personal data. The accountability profile in force MUST
   say who may read it, for how long it is kept, and what is kept after the underlying data
   has been deleted.
 
-## 8. Layers, suites and configurations
+## 8. Layers, profiles and configurations
 
 ### 8.1 The eleven layers
 
@@ -513,28 +519,28 @@ locally signed outgoing envelope in the saved state that names the party.
 | Transport | How does a message get there? |
 | Data access | How does the content get there? |
 
-### 8.2 Suites
+### 8.2 Profiles
 
-- **CORE-L-1.** A suite MUST have a stable identifier and a version, MUST name the layer it
-  belongs to, and MUST define everything that layer's document requires of a suite.
-- **CORE-L-2.** A suite MUST state what it depends on in other layers and which combinations
-  it does not support. Support for two suites in different layers does not imply support for
+- **CORE-L-1.** A profile MUST have a stable identifier and a version, MUST name the layer it
+  belongs to, and MUST define everything that layer's document requires of a profile.
+- **CORE-L-2.** A profile MUST state what it depends on in other layers and which combinations
+  it does not support. Support for two profiles in different layers does not imply support for
   them together.
-- **CORE-L-3.** A suite MUST state what it protects and what it does not, what it reveals to
+- **CORE-L-3.** A profile MUST state what it protects and what it does not, what it reveals to
   whom, and what it assumes.
-- **CORE-L-4.** A suite MUST state how each failure it can meet maps to a verdict and a reason
-  code. A suite that cannot perform a required protection MUST fail; it MUST NOT fall back to
+- **CORE-L-4.** A profile MUST state how each failure it can meet maps to a verdict and a reason
+  code. A profile that cannot perform a required protection MUST fail; it MUST NOT fall back to
   a weaker one without the configuration saying so.
-- **CORE-L-5.** A suite is registered only when at least one trace shows it running, as set
+- **CORE-L-5.** A profile is registered only when at least one trace shows it running, as set
   out in the conformance document.
 
 ### 8.3 Configurations
 
-- **CORE-L-6.** A configuration names exactly one suite for each of the eleven layers, or marks a
-  layer "not applicable" with a reason, and fixes any parameters the suites leave open. A
+- **CORE-L-6.** A configuration names exactly one profile for each of the eleven layers, or marks a
+  layer "not applicable" with a reason, and fixes any parameters the profiles leave open. A
   configuration with any layer unresolved MUST NOT be used.
 - **CORE-L-7.** A configuration has an identifier. Messages name it (CORE-M-3).
-- **CORE-L-8.** Changing the transport suite or the data access suite MUST NOT change the
+- **CORE-L-8.** Changing the transport profile or the data access profile MUST NOT change the
   verdict of any check other than through the data actually disclosed. A transport is
   carriage; nothing is trusted because of how it arrived.
 
@@ -560,8 +566,8 @@ locally signed outgoing envelope in the saved state that names the party.
 
 ## 9. Reason codes
 
-A reason code explains a verdict. It never grants anything. The core registry follows; a
-profile MAY add codes.
+A reason code explains a verdict. It never grants anything. The Answerable Core registry
+follows. A domain profile MAY add codes.
 
 | Group | Codes |
 |---|---|
@@ -599,11 +605,11 @@ direct way to act, and it puts every decision that matters in code the core cann
 runs stays inside the core's own boundary: it has no keys, and its only way to cause an
 effect is to propose an action.
 What remains is the quality of the rules and of the inputs to them: a mandate that allows too
-much, a register that lists a bad actor, a profile that accepts a weak source. Those are
+much, a register that lists a bad actor, a domain profile that accepts a weak source. Those are
 governance questions, and the layers make them visible instead of hiding them in a model.
 
 A verifiable message links its parts together, and a record links messages to decisions. Both
-create data about people. Suites are required to say what they reveal and to whom (CORE-L-3),
+create data about people. Profiles are required to say what they reveal and to whom (CORE-L-3),
 and the record's retention and access are required to be stated (CORE-R-6). Forms of content
 that reveal less are preferred when available (CORE-OUT-4).
 
@@ -611,5 +617,5 @@ that reveal less are preferred when available (CORE-OUT-4).
 
 An implementation conforms to a configuration when, for each scenario the conformance
 document requires for that configuration, its trace matches the expected outline: the same
-checks, in the same order, with the same verdicts and reason codes. Conformance to the core
-alone is not claimed; it is always conformance to the core under a named configuration.
+checks, in the same order, with the same verdicts and reason codes. A claim of conformance
+to Answerable Core always names a configuration.
