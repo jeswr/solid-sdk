@@ -2,6 +2,12 @@
 # Shapes for answerable-profiles.ttl. The data graph must hold the descriptions of the
 # profiles, profile versions, vocabulary versions and specification versions a configuration
 # names, because their layer and what they are a version of are read from those descriptions.
+#
+# Two rules are outside what SHACL Core can state, and this package's validator has no
+# SHACL-SPARQL. CORE-L-15: the IRI of a version is the IRI of what it is a version of, then a
+# slash and its version. CORE-L-16: no vocabulary is fixed at two versions, for vocabularies
+# other than the ones listed here. test/registries-profiles.test.ts checks both, and a
+# description that fails either MUST NOT be used.
 @prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix prof: <http://www.w3.org/ns/dx/prof/> .
@@ -37,6 +43,11 @@ ans:ProfileVersionShape a sh:NodeShape ;
     sh:nodeKind sh:IRI ;
     sh:pattern "/[0-9]+(\\.[0-9]+)*$" ;
     sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:LayerProfile ] ;
+    sh:property [ sh:path [ sh:inversePath dcterms:hasVersion ] ; sh:minCount 1 ; sh:maxCount 1 ; sh:equals dcterms:isVersionOf ;
+        sh:message "A version is listed by the one profile it is a version of (CORE-L-15)." ] ;
+    sh:property [ sh:path ans:definedAt ; sh:minCount 1 ; sh:nodeKind sh:IRI ;
+        sh:message "A version names where its fixed text is (CORE-L-15)." ] ;
+    sh:property [ sh:path ans:leavesOpen ; sh:class ans:Parameter ] ;
     sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9]+(\\.[0-9]+)*$" ] .
 
 ans:VocabularyVersionShape a sh:NodeShape ;
@@ -44,13 +55,17 @@ ans:VocabularyVersionShape a sh:NodeShape ;
     sh:targetClass ans:VocabularyVersion ;
     sh:nodeKind sh:IRI ;
     sh:property [ sh:path dcterms:isVersionOf ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path ans:definedAt ; sh:minCount 1 ; sh:nodeKind sh:IRI ;
+        sh:message "A version of a vocabulary names the file that defines it." ] ;
+    sh:property [ sh:path ans:sha256 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[0-9a-f]{64}$" ] ;
     sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] .
 
 ans:ParameterShape a sh:NodeShape ;
     rdfs:label "Parameter" ;
     sh:targetClass ans:Parameter ;
     sh:nodeKind sh:IRI ;
-    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ] .
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path ans:allowedValue ; sh:minCount 1 ] .
 
 ans:ResourceShape a sh:NodeShape ;
     rdfs:label "Profile resource" ;
@@ -107,6 +122,71 @@ ans:ConfigurationShape a sh:NodeShape ;
     sh:property [ sh:path ans:vocabulary ; sh:minCount 1 ; sh:nodeKind sh:IRI ; sh:class ans:VocabularyVersion ;
         sh:message "A configuration names the versions of the vocabularies it fixes, and each is described (CORE-L-6)." ] ;
     sh:property [ sh:path ans:parameter ; sh:nodeKind sh:IRI ; sh:node ans:ParameterValueShape ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://w3id.org/jeswr/awp> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the message context (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/reason-codes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the reason codes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/results> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the results of a question (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/outcomes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the outcomes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/message-kinds> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the kinds of message (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/assurances> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the ways of assuring a derived statement (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/methods> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the methods of production (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/uses> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the actions in terms of use (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/purposes> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes exactly one version of the purposes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/reason-codes/reference> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the reason codes added by profiles (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/verdicts> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the verdicts (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/checks> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the checks (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/layers> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the layers (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/profile-statuses> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the profile statuses (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:vocabulary ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/purposes/mortgage> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one version of the mortgage purposes (CORE-L-16)." ] ;
+    sh:property [ sh:path ans:parameter ;
+        sh:qualifiedValueShape [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration fixes at most one signature algorithm (CORE-L-6)." ] ;
+    sh:or ( ans:NoOpenSignatureAlgorithm ans:FixesSignatureAlgorithm ) ;
     sh:xone ( ans:Selects-settlement ans:NotApplicable-settlement ans:NoSettlement ) ;
     sh:xone ( ans:Selects-identity ans:NotApplicable-identity ) ;
     sh:xone ( ans:Selects-meaning ans:NotApplicable-meaning ) ;
@@ -124,7 +204,22 @@ ans:ParameterValueShape a sh:NodeShape ;
     rdfs:label "Value of a parameter" ;
     sh:property [ sh:path schema:propertyID ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Parameter ;
         sh:message "A fixed parameter names a parameter that is described." ] ;
-    sh:property [ sh:path schema:value ; sh:minCount 1 ; sh:maxCount 1 ] .
+    sh:property [ sh:path schema:value ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:or ( [ sh:not [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ]
+            [ sh:property [ sh:path schema:value ; sh:in ( "EdDSA" "ES256" ) ] ] ) .
+
+ans:NoOpenSignatureAlgorithm a sh:NodeShape ;
+    rdfs:label "No selected profile leaves the signature algorithm open" ;
+    sh:property [ sh:path ans:selects ;
+        sh:qualifiedValueShape [ sh:property [ sh:path ans:leavesOpen ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMaxCount 0 ] .
+
+ans:FixesSignatureAlgorithm a sh:NodeShape ;
+    rdfs:label "The configuration fixes the signature algorithm" ;
+    rdfs:comment "A configuration that selects a profile version which leaves the signature algorithm open fixes exactly one value for it (CORE-L-6)." ;
+    sh:property [ sh:path ans:parameter ;
+        sh:qualifiedValueShape [ sh:property [ sh:path schema:propertyID ; sh:hasValue <https://answerableagents.org/ns/parameter/signature-algorithm> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
 
 ans:Selects-identity a sh:NodeShape ;
     rdfs:label "Exactly one identity profile" ;

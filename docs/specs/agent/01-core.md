@@ -542,20 +542,30 @@ with shapes in
   (`prof:isProfileOf`, by their own IRIs where they have one), and its resources with their
   roles (`prof:hasResource`): at least the section that specifies it.
 - **CORE-L-15.** A profile's IRI does not change. A change to what the profile requires is a
-  new version. The IRI of one version is the profile's IRI followed by `/` and the version.
-  A published version MUST NOT change.
+  new version. The IRI of one version is the profile's IRI followed by `/` and the version,
+  and a description whose version IRI and stated version disagree MUST NOT be used. A
+  published version MUST NOT change. Its description says where its fixed text is
+  (`ans:definedAt`): the specifying section at a named commit. A version of a vocabulary
+  names the file that defines it and, where it can, that file's SHA-256 digest
+  (`ans:sha256`).
 - **CORE-L-16.** A configuration MUST have an IRI that ends with its version, and a
   description in RDF. The description is one instantiation of this specification. It names:
   the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version
   of Answerable Decision Semantics when its outlines are compared check by check; exactly
   one version of a profile for each of the eleven layers, by the IRI of that version
   (`ans:selects`), or the layer marked not applicable with a reason (`ans:notApplicable`),
-  as CORE-L-6 requires; the version of each vocabulary it fixes (`ans:vocabulary`): the
-  message context and each concept scheme its profiles read; and a value for each parameter
-  a selected profile version leaves open (`ans:parameter`). A configuration names at most
-  one settlement profile beside its commitments profile. A profile IRI without a version
-  MUST NOT be selected. A description that does not meet the configuration shape MUST NOT
-  be used.
+  as CORE-L-6 requires; the version of each vocabulary it fixes (`ans:vocabulary`): exactly
+  one version of the message context, of the reason codes, results, outcomes, kinds of
+  message, ways of assuring, methods, actions and purposes, and at most one version of any
+  other vocabulary; and exactly one value for each parameter a selected profile version
+  leaves open (`ans:parameter`), taken from the values the parameter allows. A
+  configuration that fixes two versions of one vocabulary, two values of one parameter, or
+  no value for a parameter left open is unresolved and MUST NOT be used. A configuration
+  names at most one settlement profile beside its commitments profile. A profile IRI
+  without a version MUST NOT be selected. A description that does not meet the
+  configuration shape MUST NOT be used. The shape cannot compare the text of an IRI with a
+  stated version, or count the versions of a vocabulary it does not list. Those two rules
+  are checked apart from the shape, and bind all the same.
 - **CORE-L-17.** A published version of a configuration MUST NOT change. A different choice
   in any layer, a different version of a profile or of a vocabulary, or a different value
   of a parameter is a different configuration or a new version. Two agents that name the
@@ -653,20 +663,28 @@ which group (CORE-C-4, CORE-C-5).
 - **CORE-X-2.** A reason code names a concept. A layer profile or a domain profile MAY add
   a reason code. So may two agents, through the shared meaning profile in force (SM-7). An
   added code is a concept in a scheme of its own. It MUST be `skos:broader` at least one
-  concept of the registry, directly or through other added codes, and at least one of
-  those registry concepts MUST be outside the Pass and Not applicable groups unless the
-  added code is itself a passing code. An existing registry concept MUST NOT be changed. A
-  broader concept is added to the registry only by a new version of this document.
+  concept of the registry, directly or through other added codes. A group is not a code and
+  cannot be sent. So an added code that can be a reason for refusing MUST have, among its
+  broader concepts, a registry code outside the Pass and Not applicable groups, unless the
+  message context in force lists the added code itself. An existing registry concept MUST
+  NOT be changed. A broader concept is added to the registry only by a new version of this
+  document.
 - **CORE-X-2a.** On the wire, the `reason` of a reply is a short code that the message
-  context in force lists. Context version 1 lists the registry and the codes of the
-  reference scheme below, and its shape admits no other value. A code the context does not
-  list is not sent. The sender sends its nearest broader concept that the context lists
-  and that is outside the Pass and Not applicable groups, and keeps the added code in its
-  own record beside the code it sent. When several such concepts are equally near, the
-  sender picks one, as CORE-E-9 allows for several questions. That is what "a reason code
-  from section 9" means in CORE-E-9 and in CORE-C-5: the code sent, and the code a verdict
-  is compared by, is one the context lists; an added code refines it in the record. A later
-  context version MAY list more codes.
+  context in force defines. Context version 1 is fixed and is not edited. It defines every
+  registry code that can be a reason for refusing, and the codes of the reference scheme
+  below except `amount-differs`, `payee-differs` and `receipt-mismatch`. Its shape admits
+  no other value. A code the context does not define is not sent. The sender sends, of the
+  code's broader concepts, the nearest that is a code the context defines and that is
+  outside the Pass and Not applicable groups, and keeps the added code in its own record
+  beside the code it sent. A group is skipped: the search goes on to codes further away,
+  and CORE-X-2 makes sure one exists. So `amount-differs` and `payee-differs` are sent as
+  `no-agreement`, and `receipt-mismatch` as `evidence-invalid`. An added code whose only
+  registry parent is a group, such as `capacity` under Interaction, is sent as itself,
+  because CORE-X-2 lets it be added only where the context defines it. When several codes
+  are equally near, the sender picks one, as CORE-E-9 allows for several questions. That is
+  what "a reason code from section 9" means in CORE-E-9 and in CORE-C-5: the code sent, and
+  the code a verdict is compared by, is one the context defines; an added code refines it
+  in the record. A later context version MAY define more codes.
 - **CORE-X-3.** An agent can still meet a code it does not know: in a record or a trace it
   is given, or under a context version that lists codes its engine does not implement. It
   reads the code as its nearest broader concepts that it does know and that are outside the

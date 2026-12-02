@@ -1032,7 +1032,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Each profile has version 0.1 at the IRI the clause gives; no profile has a second version yet."
+      "note": "Each profile has version 0.1 at the IRI the clause gives, and each version names its section at a fixed commit; the test, not the shape, compares each version IRI with the stated version. No profile has a second version yet."
     },
     {
       "id": "CORE-L-16",
@@ -1041,7 +1041,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, fixed vocabulary versions and the signature algorithm, and meet the configuration shape, but the engine selects configurations from its own registry and does not read the description."
+      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, one version of each vocabulary and one signature algorithm, and meet the configuration shape; the shape rejects a missing or doubled pin and a missing or doubled parameter value, and the test rejects two versions of a vocabulary the shape does not list. But the engine selects configurations from its own registry and does not read the description."
     },
     {
       "id": "CORE-L-17",
@@ -1107,7 +1107,7 @@
       "tests": ["test/registries-profiles.test.ts", "test/vocabulary.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The context and the message shape admit only listed reason codes, so nothing else is sent; the engine has no added codes outside the context, so sending the nearest listed concept and recording the added code beside it is not exercised."
+      "note": "The context and the message shape admit only listed reason codes, so nothing else is sent. The engine records amount-differs, payee-differs and receipt-mismatch, which context version 1 does not define; each has a broader code the context defines, and the test checks that, but the engine has no path that sends the broader code in a reply with the added code kept beside it."
     },
     {
       "id": "CORE-X-3",

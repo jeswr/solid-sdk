@@ -55,18 +55,22 @@ accountability layer's question.
 - **UC-10. Actions are a taxonomy.** The actions a profile supports form a SKOS concept
   scheme, mapped to the actions of the policy language. The scheme has a version, and the
   configuration fixes it (CORE-L-16). Terms are read against that version and no other.
-  - *Prohibitions.* A prohibition of an action prohibits that action and every action
-    narrower than it. An action with several broader actions is prohibited when any one of
-    them is, at any distance.
+  - *Prohibitions follow the hierarchy of the policy language.* A prohibition of an action
+    prohibits that action and every action narrower than it. An action with several
+    broader actions is prohibited when any one of them is, at any distance. The hierarchy
+    is ODRL's, in which every action is included in `use`. So a prohibition of `use`
+    prohibits `share`, and a permission that names `share` does not survive it.
   - *Permissions.* A permission for an action permits the actions narrower than it that
-    the fixed version of the scheme lists. An action added to the scheme later is not
-    covered until the terms are issued again under a version that lists it.
-  - *Sharing is never inherited.* An action that sends data to a party that does not
-    already hold it, `share` and anything narrower than it, is permitted only by a
-    permission that names that action itself. A permission for `use`, or for any other
-    action, never permits it. In the scheme, `share` is not narrower than `use`. This
-    keeps UC-8 and CORE-E-3: with no terms, and with terms that say only "use", nothing is
-    passed on.
+    the fixed version of the scheme lists, except as the next rule says. An action added
+    to the scheme later is not covered until the terms are issued again under a version
+    that lists it.
+  - *Sharing is never inherited by a permission.* The scheme marks the actions that send
+    data to a party that does not already hold it: `share`, in the collection
+    `https://answerableagents.org/ns/uses/explicit`. Such an action, and anything narrower
+    than it, is permitted only by a permission that names that action itself. A permission
+    for `use`, or for any other broader action, never permits it. This rule limits
+    permissions only. It keeps UC-8 and CORE-E-3: with no terms, and with terms that say
+    only "use", nothing is passed on.
   - *Adding actions.* A domain profile, or two agents through the shared meaning profile
     (SM-7), MAY add an action narrower than a supported one.
   - *Actions the receiver does not know.* A permission that names an action the receiver
@@ -132,11 +136,11 @@ The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
 
 | Name here | ODRL 2.2 term | How close |
 |---|---|---|
-| `use` | `odrl:use` | The same term. Here `read`, `store`, `derive` and `aggregate` are narrower than it and `share` is not (UC-10). ODRL includes every action in `use`; this profile does not follow it for sharing |
+| `use` | `odrl:use` | The same. Every other action is narrower than it, as in ODRL, and a prohibition of it reaches them all. What differs is not the action but this profile's rule for permissions: a permission to `use` does not reach `share` (UC-10) |
 | `read` | `odrl:read` | The same |
 | `store` | `odrl:archive` | Close. Both mean storage that is not transient, and both take a time limit as a constraint. Here the line is drawn at the end of the interaction, which ODRL does not define |
 | `derive` | `odrl:derive` | The same |
-| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party, and the permission is never inherited (UC-10) |
+| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party. It is under `use` for prohibitions, and needs a permission of its own (UC-10) |
 | `aggregate` | `odrl:aggregate` | The same |
 | delete by a date | `odrl:delete`, with a `odrl:dateTime` constraint | The same |
 | inform the assigner on sharing | `odrl:inform` | The same |

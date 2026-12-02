@@ -95,7 +95,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The supported actions are a concept scheme mapped to ODRL with share outside use; the engine does not read the scheme, apply inheritance from it, or read prohibitions through broader actions."
+      "note": "The supported actions are a concept scheme mapped to ODRL, with share under use for prohibitions and marked as needing a permission of its own; the engine does not read the scheme, apply inheritance from it, or read prohibitions through broader actions."
     },
     {
       "id": "UC-11",

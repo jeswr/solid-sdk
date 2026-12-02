@@ -4,6 +4,7 @@ import { parseRdfSync } from "@jeswr/fetch-rdf";
 import { readdirSync, readFileSync } from "fs";
 import SHACLValidator from "rdf-validate-shacl";
 import { describe, expect, it } from "vitest";
+import { digestBytes } from "../src/core/canonical.js";
 import { MESSAGE_KINDS, REASON_CODES } from "../src/core/types.js";
 import { CONFIGURATIONS } from "../src/profile/configurations.js";
 import { BASELINE } from "../src/suites/baseline.js";
@@ -113,7 +114,9 @@ describe("the control vocabularies as SKOS concept schemes", () => {
         /^http:\/\/www\.w3\.org\/2004\/02\/skos\/core#|^http:\/\/purl\.org\/dc\/terms\/(source|hasVersion)$|^http:\/\/www\.w3\.org\/2002\/07\/owl#versionInfo$|^http:\/\/www\.w3\.org\/1999\/02\/22-rdf-syntax-ns#type$/,
       );
       if (quad.predicate.value === `${RDF}type`)
-        expect([`${SKOS}Concept`, `${SKOS}ConceptScheme`]).toContain(quad.object.value);
+        expect([`${SKOS}Concept`, `${SKOS}ConceptScheme`, `${SKOS}Collection`]).toContain(
+          quad.object.value,
+        );
       // A version is stated about a scheme and about nothing else.
       if (/versionInfo$|hasVersion$/.test(quad.predicate.value))
         expect(
@@ -126,7 +129,10 @@ describe("the control vocabularies as SKOS concept schemes", () => {
       for (const node of registries.getSubjects(SKOS + predicate, null, null))
         expect(
           registries.countQuads(node, `${RDF}type`, `${SKOS}Concept`, null) +
-            registries.countQuads(node, `${RDF}type`, `${SKOS}ConceptScheme`, null),
+            registries.countQuads(node, `${RDF}type`, `${SKOS}ConceptScheme`, null) +
+            (predicate === "prefLabel"
+              ? registries.countQuads(node, `${RDF}type`, `${SKOS}Collection`, null)
+              : 0),
           `${predicate} ${node.value}`,
         ).toBe(1);
     for (const node of registries.getObjects(null, `${SKOS}broader`, null))
@@ -235,6 +241,33 @@ describe("the control vocabularies as SKOS concept schemes", () => {
     }
   });
 
+  it("gives every added reason code a code the pinned context can carry (CORE-X-2a)", () => {
+    const context = vocab("context/v1.jsonld");
+    const listed = (iri: string) => context.includes(`"${iri}"`);
+    const passing = [`${REGISTRY}/pass`, `${REGISTRY}/not-applicable`];
+    const refusing = (iri: string) =>
+      objects(registries, iri, `${SKOS}inScheme`).includes(REGISTRY) &&
+      !iri.startsWith(REGISTRY) &&
+      !objects(registries, iri, `${SKOS}broader`).some((group) => passing.includes(group));
+    // Every registry code that can go in a reply is in context version 1.
+    for (const code of registries.getSubjects(`${SKOS}inScheme`, REGISTRY, null))
+      if (refusing(code.value)) expect(listed(code.value), code.value).toBe(true);
+    const unlisted: string[] = [];
+    for (const code of registries.getSubjects(`${SKOS}inScheme`, `${REGISTRY}/reference`, null)) {
+      if (listed(code.value)) continue;
+      unlisted.push(objects(registries, code.value, `${SKOS}notation`)[0] as string);
+      // A code the context does not list has a registry code, not only a group, to fall back to.
+      expect(
+        broaderChain(code.value).filter((node) => refusing(node) && listed(node)).length,
+        code.value,
+      ).toBeGreaterThan(0);
+    }
+    expect(unlisted.sort()).toEqual(["amount-differs", "payee-differs", "receipt-mismatch"]);
+    const core = spec("01-core.md");
+    const clause = core.slice(core.indexOf("**CORE-X-2a.**"), core.indexOf("**CORE-X-3.**"));
+    for (const code of unlisted) expect(clause, code).toContain(`\`${code}\``);
+  });
+
   it("keeps the other closed lists in step with the engine and the documents", () => {
     const notations = (scheme: string) =>
       registries
@@ -291,12 +324,31 @@ describe("the control vocabularies as SKOS concept schemes", () => {
         registries.countQuads(`${NS}use/${action[1]}`, `${SKOS}inScheme`, `${NS}uses`, null),
         action[1],
       ).toBe(1);
-    // Sharing is never reached from use, so no permission is inherited by it (UC-10).
-    expect(objects(registries, `${NS}use/share`, `${SKOS}broader`)).toEqual([]);
-    expect(objects(registries, `${NS}use/share`, `${SKOS}topConceptOf`)).toEqual([`${NS}uses`]);
+    // Prohibitions follow the ODRL hierarchy: sharing is under use, so a prohibition of use
+    // reaches it. Permissions do not: sharing is in the collection of actions that need a
+    // permission of their own, and nothing broader than it is (UC-10).
+    expect(broaderChain(`${NS}use/share`)).toEqual([`${NS}use/use`]);
+    expect(objects(registries, `${NS}use/share`, `${SKOS}topConceptOf`)).toEqual([]);
+    expect(objects(registries, `${NS}use/use`, `${SKOS}exactMatch`)).toEqual([
+      "http://www.w3.org/ns/odrl/2/use",
+    ]);
+    expect(objects(registries, `${NS}use/share`, `${SKOS}closeMatch`)).toEqual([
+      "http://www.w3.org/ns/odrl/2/distribute",
+    ]);
+    const explicit = objects(registries, `${NS}uses/explicit`, `${SKOS}member`);
+    expect(explicit).toEqual([`${NS}use/share`]);
+    for (const action of explicit) {
+      expect(objects(registries, action, `${SKOS}inScheme`)).toEqual([`${NS}uses`]);
+      for (const broader of broaderChain(action)) expect(explicit, broader).not.toContain(broader);
+    }
+    // Every action that is not a duty is reached by a prohibition of use.
     for (const use of registries.getSubjects(`${SKOS}inScheme`, `${NS}uses`, null))
-      if (broaderChain(use.value).includes(`${NS}use/use`))
-        expect(broaderChain(use.value), use.value).not.toContain(`${NS}use/share`);
+      if (
+        !["use", "delete", "inform"].includes(
+          objects(registries, use.value, `${SKOS}notation`)[0] as string,
+        )
+      )
+        expect(broaderChain(use.value), use.value).toContain(`${NS}use/use`);
     // A purpose with two parents keeps both, so a prohibition on either branch is found (UC-11).
     expect(objects(registries, `${AWP}purpose/credit-assessment`, `${SKOS}broader`).sort()).toEqual(
       [`${AWP}purpose/mortgage-application`, `${NS}purpose/credit-checking`].sort(),
@@ -502,11 +554,30 @@ describe("profiles and configurations in RDF", () => {
     }
   });
 
-  const Fixed = `; ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>, <${NS}vocab/reason-codes/0.1>`;
-  const configuration = (body: string, iri = "https://example.org/config/test/0.1") =>
+  const Required = [
+    "reason-codes",
+    "results",
+    "outcomes",
+    "message-kinds",
+    "assurances",
+    "methods",
+    "uses",
+    "purposes",
+  ];
+  const pins = (lists: readonly string[]) =>
+    `; ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>${lists.map((list) => `, <${NS}vocab/${list}/0.1>`).join("")}`;
+  const Alg = `<${NS}parameter/signature-algorithm>`;
+  const Test = "https://example.org/config/test/0.1";
+  const algorithm = (name: string, value: string) =>
+    `<${Test}/${name}> a <https://schema.org/PropertyValue> ;
+      <https://schema.org/propertyID> ${Alg} ; <https://schema.org/value> "${value}" .`;
+  const Fixed = `${pins(Required)} ; ans:parameter <${Test}/alg>`;
+  /** A configuration that fixes every required vocabulary and the signature algorithm. */
+  const configuration = (body: string, iri = Test, fixed = Fixed) =>
     `${profilesTtl}\n${prefixes}<${iri}> a awp:Configuration ;
       rdfs:label "Test" ; dcterms:identifier "test/0.1" ; owl:versionInfo "0.1" ;
-      dcterms:conformsTo <${NS}spec/core/0.7> ${Fixed} ${body} .`;
+      dcterms:conformsTo <${NS}spec/core/0.7> ${fixed} ${body} .
+      ${fixed.includes(`<${Test}/alg>`) ? algorithm("alg", "EdDSA") : ""}`;
   const ten = [
     "meaning/fixed-vocabulary",
     "authority/mandate-signed",
@@ -616,7 +687,8 @@ describe("profiles and configurations in RDF", () => {
       <https://example.org/profile/extra/thing/resource> a prof:ResourceDescriptor ;
         prof:hasRole <${PROF}role/specification> ; prof:hasArtifact <https://example.org/spec> .
       <https://example.org/profile/extra/thing/0.1> a ans:ProfileVersion ;
-        dcterms:isVersionOf <https://example.org/profile/extra/thing> ; owl:versionInfo "0.1" .`;
+        dcterms:isVersionOf <https://example.org/profile/extra/thing> ; owl:versionInfo "0.1" ;
+        ans:definedAt <https://example.org/spec> .`;
     const report = await validate(
       `${configuration(`; ans:selects ${eleven}, <https://example.org/profile/extra/thing/0.1>`)}\n${extra}`,
     );
@@ -681,19 +753,200 @@ describe("profiles and configurations in RDF", () => {
     ).toBe(false);
   });
 
-  it("accepts a parameter that is described and refuses one that is not", async () => {
-    const value = (
-      parameter: string,
-    ) => `<https://example.org/config/test/0.1/p> a <https://schema.org/PropertyValue> ;
-        <https://schema.org/propertyID> <${parameter}> ; <https://schema.org/value> "ES256" .`;
-    const body = `; ans:selects ${eleven} ; ans:parameter <https://example.org/config/test/0.1/p>`;
+  it("requires exactly one version of each vocabulary a configuration must fix", async () => {
+    const selects = `; ans:selects ${eleven} ; ans:parameter <${Test}/alg>`;
+    const withPins = (fixed: string) =>
+      `${configuration(selects, Test, fixed)}\n${algorithm("alg", "EdDSA")}`;
+    expect(await conforms(withPins(pins(Required)))).toBe(true);
+    // Only the profile-status vocabulary: nothing a check reads is fixed.
+    expect(await conforms(withPins(`; ans:vocabulary <${NS}vocab/profile-statuses/0.1>`))).toBe(
+      false,
+    );
+    for (const missing of Required)
+      expect(
+        await conforms(withPins(pins(Required.filter((list) => list !== missing)))),
+        missing,
+      ).toBe(false);
     expect(
-      await conforms(`${configuration(body)}\n${value(`${NS}parameter/signature-algorithm`)}`),
-    ).toBe(true);
-    expect(
-      await conforms(`${configuration(body)}\n${value("https://example.org/parameter/unknown")}`),
+      await conforms(
+        withPins(pins(Required).replace("<https://w3id.org/jeswr/awp/context/v1>, ", "")),
+      ),
     ).toBe(false);
-    expect(await conforms(configuration(body))).toBe(false);
+    // Two versions of the action scheme: the two sides could read `use` differently.
+    const second = (list: string) => `<${NS}vocab/${list}/0.2> a ans:VocabularyVersion ;
+        rdfs:label "Second" ; owl:versionInfo "0.2" ; dcterms:isVersionOf <${NS}${list}> ;
+        ans:definedAt <https://example.org/vocab> .`;
+    for (const list of ["uses", "checks", "purposes/mortgage"])
+      expect(
+        await conforms(
+          `${withPins(`${pins(Required)}, <${NS}vocab/${list}/0.1>, <${NS}vocab/${list}/0.2>`)}\n${second(list)}`,
+        ),
+        list,
+      ).toBe(false);
+    expect(
+      await conforms(
+        `${withPins(`${pins(Required)}, <${NS}vocab/checks/0.2>`)}\n${second("checks")}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("requires exactly one value for a parameter a selected profile leaves open", async () => {
+    const without = configuration(`; ans:selects ${eleven}`, Test, pins(Required));
+    // The jws profile leaves the algorithm open, so a configuration that selects it and fixes none is unresolved.
+    expect(await conforms(without)).toBe(false);
+    expect(await conforms(configuration(`; ans:selects ${eleven}`))).toBe(true);
+    // EdDSA and ES256 together.
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:parameter <${Test}/other>`)}\n${algorithm("other", "ES256")}`,
+      ),
+    ).toBe(false);
+    // One parameter node with two values.
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven}`)}\n<${Test}/alg> <https://schema.org/value> "ES256" .`,
+      ),
+    ).toBe(false);
+    // A value the parameter does not allow.
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:parameter <${Test}/alg>`, Test, pins(Required))}\n${algorithm("alg", "none")}`,
+      ),
+    ).toBe(false);
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:parameter <${Test}/alg>`, Test, pins(Required))}\n${algorithm("alg", "ES256")}`,
+      ),
+    ).toBe(true);
+    // A profile that leaves nothing open needs no parameter.
+    const dataIntegrity = eleven.replace("authenticity/jws/0.1", "authenticity/data-integrity/0.1");
+    expect(
+      await conforms(configuration(`; ans:selects ${dataIntegrity}`, Test, pins(Required))),
+    ).toBe(true);
+    // A parameter that is not described, and a parameter named but never given a value.
+    const unknown = `<${Test}/p> a <https://schema.org/PropertyValue> ;
+        <https://schema.org/propertyID> <https://example.org/parameter/unknown> ; <https://schema.org/value> "x" .`;
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:parameter <${Test}/p>`)}\n${unknown}`,
+      ),
+    ).toBe(false);
+    expect(
+      await conforms(configuration(`; ans:selects ${eleven} ; ans:parameter <${Test}/p>`)),
+    ).toBe(false);
+    // Every published configuration fixes each parameter its profiles leave open, once.
+    for (const config of profiles.getSubjects(`${RDF}type`, `${AWP}Configuration`, null))
+      for (const selected of objects(profiles, config.value, `${ANS}selects`))
+        for (const open of objects(profiles, selected, `${ANS}leavesOpen`))
+          expect(
+            objects(profiles, config.value, `${ANS}parameter`).filter((value) =>
+              objects(profiles, value, "https://schema.org/propertyID").includes(open),
+            ),
+            `${config.value} ${open}`,
+          ).toHaveLength(1);
+    expect(objects(profiles, `${NS}profile/authenticity/jws/0.1`, `${ANS}leavesOpen`)).toEqual([
+      `${NS}parameter/signature-algorithm`,
+    ]);
+  });
+
+  /** The two rules SHACL Core cannot state (see the header of the shapes file). */
+  function identifierProblems(turtle: string): string[] {
+    const data = parseRdfSync(turtle);
+    const problems: string[] = [];
+    for (const type of ["ProfileVersion", "VocabularyVersion"])
+      for (const version of data.getSubjects(`${RDF}type`, ANS + type, null)) {
+        const of = objects(data, version.value, `${DCT}isVersionOf`)[0];
+        const info = objects(data, version.value, `${OWL}versionInfo`)[0];
+        const expected =
+          type === "ProfileVersion"
+            ? `${of}/${info}`
+            : of?.startsWith(NS)
+              ? `${of.replace(NS, `${NS}vocab/`)}/${info}`
+              : version.value;
+        if (version.value !== expected) problems.push(`version IRI ${version.value}`);
+      }
+    for (const config of data.getSubjects(`${RDF}type`, `${AWP}Configuration`, null)) {
+      const info = objects(data, config.value, `${OWL}versionInfo`)[0];
+      if (!config.value.endsWith(`/${info}`)) problems.push(`configuration IRI ${config.value}`);
+      const fixed = objects(data, config.value, `${ANS}vocabulary`).map(
+        (version) => objects(data, version, `${DCT}isVersionOf`)[0],
+      );
+      if (new Set(fixed).size !== fixed.length) problems.push(`two versions in ${config.value}`);
+    }
+    return problems;
+  }
+
+  it("ties the IRI of a version to what it is a version of (CORE-L-15)", async () => {
+    expect(identifierProblems(profilesTtl)).toEqual([]);
+    // An unrelated /9 IRI that says it is version 0.1 of pinned-key.
+    const stray = (iri: string) => `${prefixes}<${iri}> a ans:ProfileVersion ;
+        dcterms:isVersionOf <${NS}profile/identity/pinned-key> ; owl:versionInfo "0.1" ;
+        ans:definedAt <https://example.org/spec> .`;
+    const nine = "https://example.org/unrelated/9";
+    // SHACL refuses it because the profile does not list it as a version.
+    expect(await conforms(`${profilesTtl}\n${stray(nine)}`)).toBe(false);
+    // Listed by the profile, it gets past SHACL Core, and the identifier check refuses it.
+    const listed = `${profilesTtl}\n${stray(nine)}
+      <${NS}profile/identity/pinned-key> dcterms:hasVersion <${nine}> .`;
+    expect(identifierProblems(listed)).toEqual([`version IRI ${nine}`]);
+    expect(
+      identifierProblems(`${profilesTtl}\n${stray(`${NS}profile/identity/pinned-key/9`)}`),
+    ).toEqual([`version IRI ${NS}profile/identity/pinned-key/9`]);
+    // A version with no fixed text to point at.
+    expect(
+      await conforms(
+        `${profilesTtl}\n${stray(`${NS}profile/identity/pinned-key/0.2`).replace("ans:definedAt <https://example.org/spec>", 'rdfs:label "Second"')}
+        <${NS}profile/identity/pinned-key> dcterms:hasVersion <${NS}profile/identity/pinned-key/0.2> .`,
+      ),
+    ).toBe(false);
+    // Two versions of a vocabulary the shapes do not list by name.
+    const domain = (
+      version: string,
+    ) => `<https://example.org/vocab/claims/${version}> a ans:VocabularyVersion ;
+        rdfs:label "Claims" ; owl:versionInfo "${version}" ; dcterms:isVersionOf <https://example.org/claims> ;
+        ans:definedAt <https://example.org/claims.ttl> .`;
+    const two = `${configuration(`; ans:selects ${eleven}`, Test, `${pins(Required)}, <https://example.org/vocab/claims/1>, <https://example.org/vocab/claims/2> ; ans:parameter <${Test}/alg>`)}\n${domain("1")}\n${domain("2")}`;
+    expect(await conforms(two)).toBe(true);
+    expect(identifierProblems(two)).toEqual([`two versions in ${Test}`]);
+  });
+
+  it("points each version at text that cannot change", () => {
+    const commit =
+      /^https:\/\/github\.com\/jeswr\/solid-sdk\/blob\/[0-9a-f]{40}\/docs\/specs\/agent\//;
+    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}ProfileVersion`, null)) {
+      const defined = objects(profiles, version.value, `${ANS}definedAt`);
+      expect(defined, version.value).toHaveLength(1);
+      expect(defined[0], version.value).toMatch(commit);
+      // The same section the profile's specification resource names, at a fixed commit.
+      const profile = objects(profiles, version.value, `${DCT}isVersionOf`)[0] as string;
+      const current = objects(
+        profiles,
+        `${profile}/resource/specification`,
+        `${PROF}hasArtifact`,
+      )[0];
+      expect(defined[0]?.replace(/blob\/[0-9a-f]{40}\//, "blob/main/")).toBe(current);
+    }
+    // A version of a vocabulary states the digest of the file that defines it, where the
+    // file is not the one that holds the statement.
+    const files: Record<string, string> = {
+      "answerable-registries.ttl": "answerable-registries.ttl",
+      "context/v1.jsonld": "context/v1.jsonld",
+    };
+    let digests = 0;
+    for (const version of profiles.getSubjects(`${RDF}type`, `${ANS}VocabularyVersion`, null)) {
+      const defined = objects(profiles, version.value, `${ANS}definedAt`)[0] as string;
+      const file = defined.split("/packages/agent-reference/vocab/")[1] as string;
+      const digest = objects(profiles, version.value, `${ANS}sha256`);
+      if (file === "answerable-profiles.ttl") {
+        expect(digest, version.value).toEqual([]);
+        continue;
+      }
+      expect(digest, version.value).toEqual([
+        digestBytes(vocab(files[file] as string)).replace("sha-256:", ""),
+      ]);
+      digests++;
+    }
+    expect(digests).toBe(13);
   });
 
   it("refuses a description of an agent with no claims, or that accepts what it does not implement", async () => {

@@ -1341,7 +1341,7 @@
     owl:versionInfo "0.1" ;
     dcterms:hasVersion <https://answerableagents.org/ns/vocab/uses/0.1> ;
     skos:prefLabel "Uses of data"@en ;
-    skos:definition "The actions the odrl-rules profile supports in permissions, prohibitions and duties, and how each maps to an ODRL 2.2 action. On the wire a policy carries the ODRL action. A narrower use is included in its broader use. Sharing stands apart from use, so that no permission reaches it by inheritance."@en ;
+    skos:definition "The actions the odrl-rules profile supports in permissions, prohibitions and duties, and how each maps to an ODRL 2.2 action. On the wire a policy carries the ODRL action. The hierarchy is the one ODRL gives, and prohibitions follow it. Permissions follow it too, except to the actions in the collection of actions that need a permission of their own."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
 
 <https://answerableagents.org/ns/use/use> a skos:Concept ;
@@ -1349,7 +1349,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/uses> ;
     skos:notation "use" ;
     skos:prefLabel "Use"@en ;
-    skos:definition "Use the data inside the receiving agent. Reading, storing, deriving and aggregating are narrower than this. Sharing is not."@en ;
+    skos:definition "Use the data in any way. Every other action is narrower than this, as in ODRL, so a prohibition of use prohibits them all. A permission to use does not reach the actions that need a permission of their own (UC-10)."@en ;
     skos:exactMatch odrl:use .
 
 <https://answerableagents.org/ns/use/read> a skos:Concept ;
@@ -1380,8 +1380,8 @@
     skos:inScheme <https://answerableagents.org/ns/uses> ;
     skos:notation "share" ;
     skos:prefLabel "Share"@en ;
-    skos:topConceptOf <https://answerableagents.org/ns/uses> ;
-    skos:definition "Pass the data to a named party or kind of party. It is not narrower than use: a permission to use never permits sharing (UC-10)."@en ;
+    skos:definition "Pass the data to a named party or kind of party. It is narrower than use, so a prohibition of use prohibits it. It needs a permission of its own: a permission to use never permits sharing (UC-10)."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
     skos:closeMatch odrl:distribute .
 
 <https://answerableagents.org/ns/use/aggregate> a skos:Concept ;
@@ -1407,6 +1407,11 @@
     skos:prefLabel "Inform"@en ;
     skos:definition "Tell the assigner that something was done. Used in duties."@en ;
     skos:exactMatch odrl:inform .
+
+<https://answerableagents.org/ns/uses/explicit> a skos:Collection ;
+    skos:prefLabel "Actions that need a permission of their own"@en ;
+    skos:definition "Actions that send data to a party that does not already hold it. A permission for a broader action never permits one of these or anything narrower than it. Only a permission that names the action does (UC-10). Prohibitions are not affected: they follow the hierarchy."@en ;
+    skos:member <https://answerableagents.org/ns/use/share> .
 
 # ---- Purposes aligned to the Data Privacy Vocabulary ----
 
