@@ -2,10 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { wacUserAllow } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
-import { wacUserAllow } from "../../../../lib/wac-allow";
 import { classificationForType, classifySubject } from "../../lib/model/classify";
 import { type DomainItem, nameFromUrl } from "../../lib/model/discovery";
 import {

@@ -932,6 +932,12 @@ describe("Repository canWrite under reactive authentication", () => {
     expect(await listWith('user="read control",public="read"')).toBe(false);
   });
 
+  it("leaves the decision to the server when the header names no user grant or is malformed", async () => {
+    expect(await listWith('public="read"')).toBe(true);
+    expect(await listWith('user="read" public="read"')).toBe(true);
+    expect(await listWith('user="",public="read"')).toBe(true);
+  });
+
   it("reports write or append grants as writable", async () => {
     expect(await listWith('user="read write",public="read"')).toBe(true);
     expect(await listWith('user="read append",public="read"')).toBe(true);

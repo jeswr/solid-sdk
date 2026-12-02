@@ -1,13 +1,14 @@
 // AUTHORED-BY Claude Sonnet 5.5
 import { expect, test } from "vitest";
-import { allowOf, wacAllowOf } from "./http.js";
-import { wacAllowOf as rootWacAllowOf } from "./index.js";
+import { allowOf, wacAllowOf, wacUserAllow } from "./http.js";
+import { wacAllowOf as rootWacAllowOf, wacUserAllow as rootWacUserAllow } from "./index.js";
 
 const all = { read: true, write: true, append: true, control: true };
 const none = { read: false, write: false, append: false, control: false };
 
 test("wacAllowOf is exported from the package root", () => {
   expect(rootWacAllowOf).toBe(wacAllowOf);
+  expect(rootWacUserAllow).toBe(wacUserAllow);
 });
 
 test.each([
@@ -30,6 +31,15 @@ test.each([
   ['user="Read Write", public="read"', { ...none, read: true, write: true }],
   // Every mode granted is complete regardless of `public`.
   ['user="read write append control",public="read write append control"', all],
+  // Whitespace, duplicate groups (unioned) and unknown modes.
+  ['  user = "read" ,\tpublic=""  ', { ...none, read: true }],
+  ['user="read",user="write",public=""', { ...none, read: true, write: true }],
+  ['user="read frobnicate",public=""', { ...none, read: true }],
+  // Malformed even though it mentions `user="`.
+  ['user="read write" public="read"', null],
+  ['user="read",public=read', null],
+  // Group names are case-sensitive: `User` is an extension group, not `user`.
+  ['User="read write",public=""', null],
 ])("wacAllowOf(%j)", (header, expected) => {
   expect(wacAllowOf(header)).toEqual(expected);
 });
@@ -42,4 +52,45 @@ test("wacAllowOf reads a Headers object and allowOf delegates to it", () => {
   expect(
     allowOf(new Response(null, { headers: { "wac-allow": 'user="read",public="read"' } })),
   ).toBeNull();
+});
+
+test.each([
+  [null, "absent"],
+  [undefined, "absent"],
+  ["", "absent"],
+  ["malformed", "absent"],
+  ['user="read write" public="read"', "absent"],
+  ['user="read",public="",ext=x', "absent"],
+  ['public="read append"', "absent"],
+  ['user="",public="read"', "absent"],
+  ['user="",public=""', "absent"],
+  ['User="read",public=""', "absent"],
+  ['user="read",public="read"', "unknown"],
+  ['user="read append",public="read append"', "unknown"],
+  ['user="read",public=""', "known"],
+  ['user="read write append control",public="read write append control"', "known"],
+])("wacUserAllow(%j) is %s", (header, state) => {
+  expect(wacUserAllow(header).state).toBe(state);
+});
+
+test("wacUserAllow carries the proven modes and agrees with wacAllowOf", () => {
+  expect(wacUserAllow('user="read append",public="read"')).toEqual({
+    state: "known",
+    ...none,
+    read: true,
+    append: true,
+  });
+  for (const header of ['user="read write",public="read"', 'user="read",public="read"', null]) {
+    const result = wacUserAllow(header);
+    const { state: _state, ...modes } = result.state === "known" ? result : { state: "" };
+    expect(wacAllowOf(header)).toEqual(result.state === "known" ? modes : null);
+  }
+});
+
+test("wacAllowOf reads any object with get, not only this realm's Headers", () => {
+  const foreign = {
+    get: (name: string) => (name === "wac-allow" ? 'user="read write",public="read"' : null),
+  };
+  expect(wacAllowOf(foreign)).toEqual({ ...none, read: true, write: true });
+  expect(wacUserAllow({ get: () => null })).toEqual({ state: "absent" });
 });

@@ -4,10 +4,10 @@ import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { isDirectChild } from "@jeswr/solid-docs/layout";
 import { DCT, OA, PD, RDF_TYPE } from "@jeswr/solid-docs/vocab";
 import { httpIri, SheetResource, workbookLayout } from "@jeswr/solid-sheets";
+import { wacUserAllow } from "@jeswr/storage-client";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
-import { wacUserAllow } from "../../../../lib/wac-allow";
 import { deleteRdf, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
 import { type CellAnchor, formatCellSelector, parseCellSelector } from "./selector";
 
@@ -50,7 +50,7 @@ export interface CommentPermissions {
  * decides; only an absent header or a proven identified requester withholds them.
  */
 function userModes(headers: Headers): { write: boolean; append: boolean } {
-  const allow = wacUserAllow(headers.get("wac-allow"));
+  const allow = wacUserAllow(headers);
   if (allow.state === "known") return allow;
   const unknown = allow.state === "unknown";
   return { write: unknown, append: unknown };

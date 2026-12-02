@@ -391,6 +391,27 @@ it("requires resource Write for a claimed matching creator even when the contain
   );
 });
 
+it("offers an anonymous-looking comment to its owner and lets the server refuse the write", async () => {
+  const root = await store.create("Public comment", author, anchor);
+  const writes: string[] = [];
+  const anonymous = new CellCommentStore(container, async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (String(url) === root.url && !["GET", "HEAD"].includes(method)) {
+      writes.push(method);
+      return new Response(null, { status: 403 });
+    }
+    const response = await pod.fetch(url, init);
+    if (String(url) === root.url) response.headers.set("wac-allow", 'user="read",public="read"');
+    return response;
+  });
+  expect((await anonymous.list())[0]?.root).toMatchObject({ creator: author, writable: true });
+  await expect(anonymous.edit(root, "Changed", author)).rejects.toBeTruthy();
+  await expect(anonymous.delete(root, author)).rejects.toBeTruthy();
+  await expect(anonymous.resolve(root, true)).rejects.toBeTruthy();
+  expect(writes.length).toBeGreaterThanOrEqual(3);
+  expect((await store.list())[0]?.root).toMatchObject({ text: "Public comment", resolved: false });
+});
+
 it("round-trips selector revision provenance and preserves it through text and resolution updates", async () => {
   const revision = '"opaque-etag\\"escaped"';
   const root = await store.create("Revision", author, anchor, now, revision);

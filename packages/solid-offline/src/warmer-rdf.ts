@@ -245,22 +245,25 @@ export function aclFromLinkHeader(base: string, linkHeader?: string | null): str
 }
 
 /**
- * Parse a `WAC-Allow` header into the modes granted to `user` / `public`.
+ * The modes a `WAC-Allow` header grants to `user` / `public`, as {@link parseWacAllow} returns them.
  *
- * @deprecated The warmer no longer reads WAC-Allow (a successful GET establishes readability and a
- * refused fetch prunes). This raw parse keeps no notion of whether `user` describes the signed-in
- * agent; to learn what the caller may do, use `wacAllowOf` from `@jeswr/storage-client`, which
- * returns null (unknown) for an anonymous-looking header.
- *
- * Example: `WAC-Allow: user="read write", public="read"`.
- * The warmer reads this on listings to decide whether a child subtree is worth
- * descending into (no read ⇒ prune without even attempting a 403).
+ * @deprecated Use `wacUserAllow` or `wacAllowOf` from `@jeswr/storage-client`.
  */
 export interface WacAllow {
   user: Set<string>;
   public: Set<string>;
 }
 
+/**
+ * Parse a `WAC-Allow` header into the modes granted to `user` / `public`.
+ *
+ * Example: `WAC-Allow: user="read write", public="read"`.
+ *
+ * @deprecated The warmer no longer reads WAC-Allow (a successful GET establishes readability and a
+ * refused fetch prunes). This raw parse keeps no notion of whether `user` describes the signed-in
+ * agent; to learn what the caller may do, use `wacUserAllow` or `wacAllowOf` from
+ * `@jeswr/storage-client`, which treat an anonymous-looking header as unknown.
+ */
 export function parseWacAllow(header?: string | null): WacAllow {
   const result: WacAllow = { user: new Set(), public: new Set() };
   if (!header) return result;

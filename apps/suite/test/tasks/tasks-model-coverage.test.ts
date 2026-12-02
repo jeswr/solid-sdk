@@ -55,6 +55,8 @@ describe("comment permission hints", () => {
     ["a failed HEAD", respond(500, 'user="read write"')],
     ["a missing WAC-Allow header", respond(200)],
     ["a WAC-Allow without user modes", respond(200, 'public="read write"')],
+    ["the anonymous-looking view", respond(200, 'user="read",public="read"')],
+    ["a malformed WAC-Allow", respond(200, 'user="read write" public="read"')],
     [
       "a transport failure",
       vi.fn(async () => {
@@ -64,8 +66,8 @@ describe("comment permission hints", () => {
   ])("leaves permission unknown for %s", async (_label, http) => {
     expect(await store(http as unknown as typeof fetch).canWrite()).toBeUndefined();
   });
-  it("reads user modes case-insensitively and without write", async () => {
-    expect(await store(respond(200, 'public="", USER="Read"')).canWrite()).toBe(false);
+  it("reads user modes case-insensitively and reports a proven denial", async () => {
+    expect(await store(respond(200, 'public="", user="Read"')).canWrite()).toBe(false);
   });
 });
 

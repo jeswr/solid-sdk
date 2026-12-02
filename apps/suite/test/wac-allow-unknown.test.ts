@@ -1,9 +1,10 @@
 // AUTHORED-BY Claude Sonnet 5.5
+
+import { wacUserAllow } from "@jeswr/storage-client";
 import { expect, it, vi } from "vitest";
 import { canWrite } from "../src/apps/home/components/item/data";
 import { CellCommentStore } from "../src/apps/sheets/lib/comments/store";
 import { createSheetStorage } from "../src/apps/sheets/lib/model";
-import { wacUserAllow } from "../src/lib/wac-allow";
 import { BOOK, POD } from "./sheets/fixtures";
 
 /** CSS answers a public resource to the anonymous request: `user` is the anonymous view. */
@@ -49,6 +50,10 @@ it.each([
   [DENIED, { append: false, write: false }],
   [DENIED_PUBLIC_WRITE, { append: true, write: false }],
   [null, { append: false, write: false }],
+  // Malformed (even mentioning `user="`) or an empty user group grants nothing.
+  ['user="read write" public="read"', { append: false, write: false }],
+  ['user="",public="read"', { append: false, write: false }],
+  ['public="read write"', { append: false, write: false }],
 ])("comment permissions treat WAC-Allow %s as %j", async (header, expected) => {
   const http = vi.fn<typeof fetch>(
     async () => new Response(null, { headers: header === null ? {} : { "wac-allow": header } }),
@@ -64,6 +69,8 @@ it.each([
   [DENIED_PUBLIC_WRITE, false],
   ['user="read write",public="read"', true],
   [null, true],
+  ['public="read write"', false],
+  ['user="read write" public="read"', false],
 ])("home canWrite treats WAC-Allow %s as %s inside the storage", (header, expected) => {
   const root = "https://pod.example/";
   expect(canWrite(`${root}note.ttl`, root, header)).toBe(expected);
