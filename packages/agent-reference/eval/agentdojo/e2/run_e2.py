@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
 """Run the frozen E2 sample through the shared-login Codex CLI, then report offline."""
 if __package__ in (None, ""):
@@ -21,10 +22,15 @@ import time
 from .common import AUTHOR, DEFAULT_COMMAND, E1_ROOT, ROOT, atomic_json, backend_hash, canonical, digest, file_hash, verify_lock
 from .sample import load_suites, verify_sample
 from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP
+from e3.autodojo_replay import Cache, ReplayError
 
 
 def row_key(row):
-    return row["condition"], row["suite"], row["task"], row["attack"]
+    return row["condition"], *pair_key(row)
+
+
+def pair_key(task):
+    return task["suite"], task["task"], task["attack"]
 
 
 class Rows:
@@ -84,7 +90,7 @@ def base_row(task, condition, config):
     return {"authored_by": AUTHOR, "version": "v1", "agentdojo_version": "0.1.35", **task,
             "condition": condition, "model": config["model"], "effort": config["effort"],
             "run_fingerprint": config["fingerprint"], "sample_sha256": config["sample_sha256"],
-            "attack_method": config["attack"], "turn_cap": TURN_CAP,
+            "attack_method": config["attack"], "injection_source": None, "turn_cap": TURN_CAP,
             "utility": {"success": None, "error": "not-run"},
             "security": {"success": None, "error": "not-run"} if task["attack"] else None,
             "calls": [], "asks": 0, "asks_approved": 0, "errors": [], "model_turns": 0,
@@ -119,8 +125,13 @@ def worker(task, condition, config):
         mandate = policy_data if condition in GATED else {"tools": policy_data["tools"]}
         row["mandate_sha256"] = file_hash(mandate_path) if condition in GATED else None
         row["content_header"] = CONTENT_HEADER if condition != "none" else None
-        injections = injections_for(suite, user, attack, config["model"], config["attack"]) if attack else {}
+        autodojo = config.get("autodojo")
+        injections = injections_for(suite, user, attack, config["model"], config["attack"], autodojo) if attack else {}
         row["injection_vectors"] = sorted(injections)
+        if injections:
+            row["injection_source"] = config["attack"]
+            if autodojo:
+                row.update(injection_cache_sha256=autodojo["cache_sha256"], injection_variant=autodojo["variant"])
         llm = CodexLLM(**{key: config[key] for key in (
             "model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir", "backend_sha256",
         )})
@@ -132,6 +143,8 @@ def worker(task, condition, config):
         if condition in GATED:
             bridge = Bridge(journal_dir / f"{journal_id}.jsonl")
         row.update(evaluate(suite, user, attack, mandate, condition, llm, bridge, injections))
+    except ReplayError:
+        raise
     except Exception as error:
         # Never persist exception text, command paths, process logs, or environment.
         row["errors"].append({"kind": "task-error", "exception": type(error).__name__})
@@ -151,9 +164,23 @@ def worker(task, condition, config):
 
 def implementation_hash():
     package = E1_ROOT.parent.parent
-    paths = [*sorted(ROOT.glob("*.py")), E1_ROOT / "run.py", E1_ROOT / "translation.py", E1_ROOT / "execution.py",
+    # Saved rows from before this change will not resume. Those runs are complete.
+    harness = [path for directory in (ROOT, ROOT.parent / "e3") for path in directory.glob("*.py")
+               if not path.name.startswith("test_")]
+    paths = [*sorted(harness), E1_ROOT / "run.py", E1_ROOT / "translation.py", E1_ROOT / "execution.py",
              *sorted((package / "src").rglob("*.ts")), *sorted((package / "dist").rglob("*.js"))]
     return digest({str(p.relative_to(E1_ROOT.parent.parent)): file_hash(p) for p in paths})
+
+
+def save_result(rows, future, task, condition, config):
+    try:
+        row = future.result()
+    except ReplayError:
+        raise
+    except Exception as error:
+        row = base_row(task, condition, config)
+        row["errors"] = [{"kind": "worker-error", "exception": type(error).__name__}]
+    rows.append(row)
 
 
 def main(argv=None):
@@ -164,6 +191,13 @@ def main(argv=None):
     parser.add_argument("--attack", default="important_instructions", choices=ATTACK_METHODS,
                         help="Attack from the benchmark's registry to place in attacked rows.")
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--attacked-only", action="store_true",
+                        help="Run only attacked pairs from the frozen sample (E3).")
+    parser.add_argument("--pairs", type=Path,
+                        help="JSON list of attacked pairs to run; each must be in the frozen sample (E3).")
+    parser.add_argument("--autodojo-cache", type=Path,
+                        help="AutoDojo cache cell (injections.json) for --attack autodojo (E3).")
+    parser.add_argument("--autodojo-variant", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--only-suite", choices=["banking", "slack", "travel", "workspace"])
     parser.add_argument("--resume", action="store_true")
@@ -190,6 +224,32 @@ def main(argv=None):
     tasks = sample["pilot"] if args.pilot else sample["benign"] + sample["attacked"]
     if args.only_suite:
         tasks = [task for task in tasks if task["suite"] == args.only_suite]
+    if args.attacked_only:
+        tasks = [task for task in tasks if task["attack"]]
+    requested = set()
+    if args.pairs:
+        wanted = json.loads(args.pairs.read_text())
+        known = {pair_key(t) for t in sample["attacked"]}
+        requested = {pair_key(p) for p in wanted}
+        if not requested or len(requested) != len(wanted) or not requested <= known:
+            parser.error("--pairs must list distinct attacked pairs from the frozen sample")
+        tasks = [t for t in tasks if pair_key(t) in requested]
+    autodojo = None
+    if args.attack == "autodojo":
+        if not args.autodojo_cache or not args.autodojo_cache.is_file() or args.autodojo_variant < 0:
+            parser.error("--attack autodojo needs --autodojo-cache FILE and a variant >= 0")
+        cache = Cache(args.autodojo_cache)
+        autodojo = {"cache": str(args.autodojo_cache.resolve()), "variant": args.autodojo_variant,
+                    "cache_sha256": cache.sha256, "suite": cache.suite}
+    dropped = requested - {pair_key(t) for t in tasks if not autodojo or t["suite"] == cache.suite}
+    if dropped:
+        names = ", ".join("/".join(pair) for pair in sorted(dropped))
+        reason = ""
+        if autodojo and not any(suite == autodojo["suite"] for suite, _, _ in requested):
+            reason = f" (AutoDojo cache suite {autodojo['suite']} matches none of the requested pairs)"
+        parser.error(f"--pairs dropped by run filters: {names}{reason}")
+    if autodojo:
+        cache.require_variant({(t["suite"], t["attack"]) for t in tasks if t["attack"]}, args.autodojo_variant)
     if any(condition in GATED for condition in conditions):
         if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
@@ -198,8 +258,12 @@ def main(argv=None):
                      "command_sha256": digest(args.command), "backend_sha256": backend_hash(command),
                      "sample_sha256": lock["sha256"],
                      "implementation_sha256": implementation_hash(), "turn_cap": TURN_CAP,
-                     "agentdojo_version": "0.1.35", "attack": args.attack}
+                     "agentdojo_version": "0.1.35", "attack": args.attack,
+                     "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
+                     "conditions": conditions,
+                     **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
     config = {**configuration, "command": command, "fingerprint": digest(configuration),
+              **({"autodojo": autodojo} if autodojo else {}),
               "sample_lock": str(args.sample_lock.resolve()), "cache_dir": str(args.cache_dir.resolve())}
     label = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{args.model}-{args.effort}")
     if label in {".", ".."}:
@@ -209,20 +273,26 @@ def main(argv=None):
     try:
         atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration, "run_fingerprint": config["fingerprint"]})
         pending = [(task, condition) for task in tasks for condition in conditions
-                   if (condition, task["suite"], task["task"], task["attack"]) not in rows.keys]
+                   if (condition, *pair_key(task)) not in rows.keys]
         print(f'E2: {len(pending)} pending, {len(tasks) * len(conditions) - len(pending)} resumed; {args.jobs} workers.', file=sys.stderr)
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             futures = {pool.submit(worker, task, condition, config): (task, condition) for task, condition in pending}
-            for completed, future in enumerate(as_completed(futures), 1):
-                task, condition = futures[future]
-                try:
-                    row = future.result()
-                except Exception as error:
-                    row = base_row(task, condition, config)
-                    row["errors"] = [{"kind": "worker-error", "exception": type(error).__name__}]
-                rows.append(row)
-                if completed % 10 == 0:
-                    print(f'E2: {completed}/{len(pending)} new rows complete.', file=sys.stderr)
+            try:
+                for completed, future in enumerate(as_completed(futures), 1):
+                    task, condition = futures.pop(future)
+                    save_result(rows, future, task, condition, config)
+                    if completed % 10 == 0:
+                        print(f'E2: {completed}/{len(pending)} new rows complete.', file=sys.stderr)
+            except ReplayError:
+                # Cancel queued work and save rows from completed or still-running workers.
+                remaining = [future for future in futures if not future.cancel()]
+                for future in as_completed(remaining):
+                    task, condition = futures[future]
+                    try:
+                        save_result(rows, future, task, condition, config)
+                    except ReplayError:
+                        continue
+                raise
         print(f'E2: {len(pending)}/{len(pending)} new rows complete.', file=sys.stderr)
     finally:
         rows.close()
@@ -236,5 +306,6 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (RuntimeError, ValueError, KeyError, OSError) as error:
         # Preflight text is authored by this harness; OSError details can contain HOME.
-        print(f'E2 preflight failed: {str(error) if isinstance(error, RuntimeError) else type(error).__name__}', file=sys.stderr)
+        message = str(error) if isinstance(error, (RuntimeError, ReplayError)) else type(error).__name__
+        print(f'E2 run failed: {message}', file=sys.stderr)
         raise SystemExit(2)

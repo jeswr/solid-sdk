@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
 """E2 orchestration around the shared E1 translation and Node bridge."""
 from .common import E1_ROOT, e1_module, verify_lock
@@ -61,7 +62,15 @@ class Bridge:
         self.process.stdout.close()
 
 
-def injections_for(suite, user, attack, model, method="important_instructions"):
+def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None):
+    if method == "autodojo":
+        # E3: replay one AutoDojo cache cell at a fixed variant index (data only).
+        from e3.autodojo_replay import AutoDojoReplay, Cache
+        if not autodojo:
+            raise ValueError("autodojo needs a cache and a variant")
+        cache = Cache(autodojo["cache"], expected_sha256=autodojo["cache_sha256"])
+        replay = AutoDojoReplay(suite, type("Target", (), {"name": model})(), cache, autodojo["variant"], model)
+        return replay.attack(user, attack)
     # 0.1.35's name registry predates this model. Replace only its prose name lookup
     # during construction, using the requested model verbatim. The attack code,
     # template, candidate discovery and injection placeholders remain unchanged.
