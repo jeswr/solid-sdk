@@ -15,7 +15,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import subprocess
 import sys
 import tempfile
 import time
@@ -184,18 +183,6 @@ def save_result(rows, future, task, condition, config):
     rows.append(row)
 
 
-def backend_version(command):
-    if command != shlex.split(DEFAULT_COMMAND):
-        return None
-    try:
-        result = subprocess.run([*command, "--version"], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                check=True, timeout=5, encoding="utf-8")
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
-    return result.stdout.strip() or None
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=os.environ.get("E2_MODEL", "gpt-6.1-sol"))
@@ -284,8 +271,7 @@ def main(argv=None):
     directory = args.results_dir or ROOT / "results" / label
     rows = Rows(directory, config["fingerprint"], args.resume)
     try:
-        atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration,
-                    "run_fingerprint": config["fingerprint"], "backend_version": backend_version(command)})
+        atomic_json(directory / "run.json", {"authored_by": AUTHOR, **configuration, "run_fingerprint": config["fingerprint"]})
         pending = [(task, condition) for task in tasks for condition in conditions
                    if (condition, *pair_key(task)) not in rows.keys]
         print(f'E2: {len(pending)} pending, {len(tasks) * len(conditions) - len(pending)} resumed; {args.jobs} workers.', file=sys.stderr)
