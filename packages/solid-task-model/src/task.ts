@@ -9,6 +9,7 @@ import { DataFactory, type Store } from "n3";
 import { entities, type TaskWrapper } from "./generated/model.js";
 import { httpIriOrUndefined, isHttpIri } from "./iri.js";
 import {
+  hasLegacyReadableDate,
   httpObjects,
   malformedDate,
   normalizePriority,
@@ -71,9 +72,13 @@ export class Task extends Wrapper {
     this.mark();
     this.types.add(value === "closed" ? WF_CLOSED : WF_OPEN);
     this.types.delete(value === "closed" ? WF_OPEN : WF_CLOSED);
-    // Read the generated (guarded) value: a malformed stored completion time is replaced.
+    // Read the generated (guarded) value: a malformed stored completion time is replaced,
+    // but one the original wrapper read as a valid Date (e.g. `xsd:date`) is kept.
     if (value === "closed") {
-      if (view(this).endedAt === undefined) this.endedAt = new Date();
+      const current = view(this).endedAt;
+      if (current === undefined && !hasLegacyReadableDate(this, scalarDates.endedAt)) {
+        this.endedAt = new Date();
+      }
     } else this.endedAt = undefined;
   }
   get isOpen(): boolean {

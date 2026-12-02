@@ -146,7 +146,9 @@ in `test/compatibility.test.ts`:
   form the old wrapper parsed (`2026-03-01`, `2026-03-01T00:00Z`, `…+0000`) and an
   impossible calendar date such as `2026-02-30T00:00:00Z` (which rolled over to
   2 March) now read as `undefined` instead of a Date. Closing a task replaces a
-  malformed stored completion time with the current time. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
+  malformed stored completion time with the current time, but keeps a lone completion
+  time that `new Date(lexical)` parses (such as an `xsd:date` written by another client),
+  as the original `??=` did. A scalar IRI accessor returns the exact spelling of a lone http(s) IRI
   that `URL` cannot parse, such as `http://a%zz/`. The IRI must have an authority and
   no forbidden or control characters. Plain-data `parseTask` still drops both values.
   Ambiguous, otherwise-typed, non-http(s) and lexically unsafe values stay dropped.
