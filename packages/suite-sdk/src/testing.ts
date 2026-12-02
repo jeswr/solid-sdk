@@ -91,6 +91,12 @@ export interface FakeSuite {
   adapters: SuiteAdapters;
   /** The memory storage behind an account's storage root (seed data here). */
   storage(webIdOrRoot?: string): StorageClient;
+  /**
+   * Resources under `prefix` need a sign-in or authorization the session does not have yet:
+   * `nonInteractiveFetch` gets 401 there (as pod-auth's does), `fetch` succeeds (as if the user
+   * authorized it). `null` clears it.
+   */
+  requireInteraction(prefix: string | null): void;
   /** Every request now fails as a network error (`false`), or works again (`true`). */
   setOnline(online: boolean): void;
   /**
@@ -235,6 +241,8 @@ function throughTransport(memory: StorageClient, transport: typeof fetch): Stora
     } catch (cause) {
       throw new StorageError("network", { url, method, cause, retryable: true });
     }
+    if (response.status === 401)
+      throw new StorageError("unauthenticated", { url, method, status: 401 });
     if (response.status === 403) throw new StorageError("forbidden", { url, method, status: 403 });
   };
   // Bytes from another realm (jsdom tests) fail `instanceof Uint8Array`; copy them.
@@ -316,6 +324,7 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
   const requests: FakeSuite["requests"] = [];
   const provenance = new Map<string, string>();
   let online = true;
+  let interactionPrefix: string | null = null;
   let grants = 0;
   const ownerOf = (url: string) =>
     configured.find((account) =>
@@ -339,6 +348,8 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
       const owner = ownerOf(url);
       if (account !== null && owner !== undefined && owner !== account)
         return new Response(null, { status: 403 });
+      if (!interactive && interactionPrefix !== null && url.startsWith(interactionPrefix))
+        return new Response(null, { status: 401 });
       const value = provenance.get(url);
       return new Response(null, {
         status: 204,
@@ -537,6 +548,9 @@ export function createFakeSuite(options: FakeSuiteOptions = {}): FakeSuite {
               (configured[0] as FakeAccount),
           ),
         )) as StorageClient,
+    requireInteraction: (prefix) => {
+      interactionPrefix = prefix;
+    },
     setOnline: (value) => {
       online = value;
       if (value && typeof window !== "undefined") window.dispatchEvent(new Event("online"));

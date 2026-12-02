@@ -113,12 +113,15 @@ only while `signed-in`. Expiry state is derived from data, never a latch:
   `signOut()` removes the account active when it runs (live state, not the render's),
   `signOut({ all: true })` every account.
 
-**Interactive vs background fetch (pod-auth `nonInteractiveFetch`).** Discovery and calls the app
-makes (`useStorage`, `useResource`, `useContainer`, `useSearch`) use the account's `fetch`.
-Outbox replay, notifications (subscribe and poll), the type index, inbox detection and
-`useProfile` use a second client over `nonInteractiveFetch` (built per discovered client from the
-shared description cache; a failed build is retried by the next caller), so they never open a
-sign-in or authorization popup without a user gesture. `useProfile` reads the active account's
+**Interactive vs background fetch (pod-auth `nonInteractiveFetch`).** Only imperative
+`useStorage()` calls (user actions) use the account's interactive `fetch`. Everything that
+fetches on render or in an effect uses `nonInteractiveFetch`: discovery (run first, over
+`nonInteractiveFetch`; the interactive client is then built from the shared description cache),
+`useResource`/`useContainer` (`connection.backgroundClient()`), `useSearch`, outbox replay,
+notifications (subscribe and poll), the type index, inbox detection and `useProfile`. None of them
+opens a sign-in or authorization popup without a user gesture. A read that would need one gets
+the server's 401: `StorageError("unauthenticated")`, and `ReadState.category` (=
+`classifyError(error)`, set whenever `error` is) is `reauth`, so the UI offers a sign-in button. `useProfile` reads the active account's
 own profile with its `nonInteractiveFetch` and any other WebID with `credentials: "omit"`.
 
 **`useCapabilities()`** → `{ caps?, features?, loading, error?, refresh }`. `caps` is undefined
@@ -148,7 +151,8 @@ replayed against another storage. No IndexedDB → no outbox (direct sends). Rep
 connection is ready and on `online`; stops on close. `useOutbox()` without an argument reads it;
 `useOutbox(outbox | null)` keeps its old behaviour. `resolve` accepts a `ConflictRecord` or ID.
 
-**`useResource(url, parse)` / `useContainer(url)`** → `ReadState` plus `data` / `listing`
+**`useResource(url, parse)` / `useContainer(url)`** → `ReadState` (`etag, error?, category?,
+loading, stale, fromCache, refresh`) plus `data` / `listing`
 (`{ url, etag, entries, total }`). One read per (connection, URL), stale-while-revalidate:
 `refresh()` keeps data while loading; a failed refresh keeps data and sets `error`. State is
 tagged with its target, so another account's data is never rendered. `fromCache`/`stale` come
@@ -186,7 +190,9 @@ setCacheProvenance, notify, closeSubscriptions, subscriptions, requests }`. `Pro
 transport and a distinct `nonInteractiveFetch`; `requests` records `{ method, url, account
 (null = anonymous), interactive, headers }`; a signed-in account's request into another fake
 account's storage gets 403 (the fake client throws `forbidden`), so tests can assert that no
-request for one account carries another's session. Every storage call
+request for one account carries another's session. `requireInteraction(prefix | null)` makes
+`nonInteractiveFetch` answer 401 under `prefix` (fake client: `unauthenticated`) while `fetch`
+succeeds, to test the reauth path of render-time reads. Every storage call
 of the fake client first goes through the account's fake transport, so offline
 (`setOnline(false)` → `network`), cache provenance and expiry (`manager.expire(webId)` emits
 `expired`, then removes and auto-selects like pod-auth) behave as in production. Profiles are
@@ -197,7 +203,8 @@ with `TextEncoder`'s constructor so bytes and streams share one realm.
 Keep `src/react/*` at 100% coverage; every review finding (M1–M4, L1–L10) has a named test in
 `src/react/{facade,hooks,units}.test.ts`, `errors.test.ts` or `refs.test.ts`; the second
 review's findings (M1, L1–L6, I1, I3, probes 1–5) are in `src/react/regressions.test.ts` and
-`src/react/manager.test.ts` (StrictMode manager).
+`src/react/manager.test.ts` (StrictMode manager); interactive vs non-interactive paths in
+`src/react/interaction.test.ts`.
 
 ## PWA installation (`./pwa`)
 

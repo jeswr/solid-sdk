@@ -11,7 +11,7 @@ import { type AccountsSession, useAccounts } from "../accounts.js";
 import { classifyError } from "../errors.js";
 import { RefError } from "../refs.js";
 import { createFakeSuite, type FakeSuite, type FakeSuiteOptions } from "../testing.js";
-import type { Connection, SuiteAdapters } from "./connection.js";
+import type { Connection } from "./connection.js";
 import { type ClientIdInfo, type Session, useConnectionValue, useServices } from "./context.js";
 import {
   type ReadState,
@@ -509,36 +509,6 @@ describe("I3: signOut acts on the live account", () => {
     await settle();
     expect(seen.accounts.accounts.map((account) => account.webId)).toEqual([ALICE]);
   });
-});
-
-it("the background client is rebuilt after a failed build", async () => {
-  const fake = createFakeSuite({ adapters: { createOutbox: () => null } });
-  let failBackground = true;
-  let calls = 0;
-  const original = fake.adapters.createClient;
-  const createClient: SuiteAdapters["createClient"] = async (options) => {
-    // The first call is discovery; the second the first background build.
-    if (++calls === 2 && failBackground) {
-      failBackground = false;
-      throw new TypeError("Failed to fetch");
-    }
-    return original(options);
-  };
-  let index = {} as ReturnType<typeof useTypeIndex>;
-  function Probe() {
-    index = useTypeIndex();
-    return null;
-  }
-  await mount(
-    createElement(
-      SuiteSdkProvider,
-      { manager: fake.manager, adapters: { ...fake.adapters, createClient } },
-      createElement(Probe),
-    ),
-  );
-  await expect(index.listClasses()).rejects.toBeInstanceOf(TypeError);
-  // Built this time: the type index itself answers (the fake storage has none).
-  await expect(index.listClasses()).rejects.toMatchObject({ code: "unsupported" });
 });
 
 it("useServices throws outside the provider", () => {

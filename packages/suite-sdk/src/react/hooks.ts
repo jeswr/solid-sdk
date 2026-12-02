@@ -22,6 +22,7 @@ import type {
 } from "@jeswr/storage-client";
 import { StorageError } from "@jeswr/storage-client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { classifyError, type ErrorCategory } from "../errors.js";
 import { deriveSuiteCaps, type SuiteCaps } from "../suite-caps.js";
 import type { Connection, Slot } from "./connection.js";
 import {
@@ -239,6 +240,11 @@ export function useStorage(): SuiteStorage {
 export interface ReadState {
   etag: string | null;
   error?: unknown;
+  /**
+   * `classifyError(error)` when there is an error. These reads use the non-interactive fetch, so
+   * a read that needs a sign-in is `reauth`: offer `useSession().signIn()` (a user gesture).
+   */
+  category?: ErrorCategory;
   loading: boolean;
   /** The worker answered from its cache and could not revalidate (`X-Solid-Offline-Cache: stale`). */
   stale: boolean;
@@ -298,7 +304,8 @@ function useRead<T>(
         : { connection, url, etag: null, loading: true, stale: false, fromCache: false },
     );
     void (async (): Promise<Loaded<T>> => {
-      const client = await connection.client();
+      // Reads on render have no user gesture: never start a sign-in (pod-auth guidance).
+      const client = await connection.backgroundClient();
       const tag = connection.provenance.open();
       let provenance: Provenance | undefined;
       try {
@@ -337,11 +344,17 @@ function useRead<T>(
       stale: false,
       fromCache: false,
       refresh,
-      ...(storageError === undefined ? {} : { error: storageError }),
+      ...(storageError === undefined
+        ? {}
+        : { error: storageError, category: classifyError(storageError) }),
     };
   }
   const { connection: _connection, url: _url, ...state } = held;
-  return { ...state, refresh };
+  return {
+    ...state,
+    ...(state.error === undefined ? {} : { category: classifyError(state.error) }),
+    refresh,
+  };
 }
 
 /** Read and parse one resource (A-13). `parse` may be async and may change between renders. */

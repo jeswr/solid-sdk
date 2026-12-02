@@ -66,7 +66,7 @@ remembered account, and connects the active account's storage (`storageUrl` pick
 | `useSession()` | `{ status, account?, fetch, expired, signIn, signOut, dismissExpired }`; `status` is `restoring`, `signed-out`, `signed-in` or `expired` |
 | `useCapabilities()` | `{ caps?, features?, loading, error?, refresh }`; `caps = deriveSuiteCaps(features, …)` |
 | `useStorage()` | the storage façade: `list`, `listAll` (all pages), `read`, `readRdf`, `head`, `metadata`, `parentOf`, `write`, `writeRdf`, `create`, `delete`, `patch`, `move`, `setMetadata` |
-| `useResource(url, parse)` / `useContainer(url)` | `{ data` / `listing, etag, loading, error?, fromCache, stale, refresh }` |
+| `useResource(url, parse)` / `useContainer(url)` | `{ data` / `listing, etag, loading, error?, category?, fromCache, stale, refresh }` |
 | `useSubscription(url, handler, { recursive?, onError?, onResync? })` | live changes; paused while the tab is hidden |
 | `useProfile(webId)` | `{ displayName?, avatarUrl?, loading, error?, refresh }` |
 | `useOutbox()` | the active storage's outbox (`pending`, `conflicts`, `retry`, `resolve`, …) |
@@ -84,17 +84,21 @@ An inactive account expiring only adds it to `session.expired`: the active accou
 connection, data, subscriptions and outbox are kept. Writes through `useStorage()` queue
 offline by default; pass `requiresOnline: true` to send directly.
 
-Calls the app makes through `useStorage()`, `useResource`, `useContainer` and `useSearch` use the
-account's `fetch`. Work the user did not start (outbox replay, notifications, the type index,
-inbox detection and `useProfile`) uses its `nonInteractiveFetch`, so it never opens a sign-in
-popup; other people's profiles are read without credentials.
+Following pod-auth's guidance, only the app's own `useStorage()` calls (made from user actions)
+use the account's interactive `fetch`. Everything that fetches on render or in an effect uses its
+`nonInteractiveFetch`, so it never opens a sign-in popup: storage discovery, `useResource`,
+`useContainer`, `useSearch`, outbox replay, notifications, the type index, inbox detection and
+`useProfile` (other people's profiles are read without credentials). A render-time read that
+needs a sign-in fails `unauthenticated`, and its `ReadState.category` is `reauth`: show a sign-in
+button whose handler calls `useSession().signIn()` or the `useStorage()` call.
 
 For unit tests, `createFakeSuite()` from `@jeswr/suite-sdk/testing` gives a `Provider` with
 in-memory storages (Solid or LWS), fake accounts (`manager.expire(webId)`), an offline switch,
 worker cache provenance, fake notifications and profiles read from the memory storage. Each
 account has its own transport, with a distinct `nonInteractiveFetch`; `fake.requests` records
-`{ method, url, account, interactive, headers }`, and an account's request into another
-account's storage is answered 403 (`forbidden`). Install `fake-indexeddb/auto` in the test to
+`{ method, url, account, interactive, headers }`, an account's request into another
+account's storage is answered 403 (`forbidden`), and `requireInteraction(prefix)` makes
+non-interactive requests under `prefix` answer 401 while interactive ones succeed. Install `fake-indexeddb/auto` in the test to
 exercise queued writes.
 
 ## PWA installation

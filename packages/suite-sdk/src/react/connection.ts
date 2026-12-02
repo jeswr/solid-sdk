@@ -105,8 +105,8 @@ export interface ConnectionInit {
   /** The account's interactive fetch, for discovery and calls the app makes (`useStorage`). */
   fetch: typeof fetch;
   /**
-   * The account's `nonInteractiveFetch`, for work the user did not start: outbox replay,
-   * notifications and the type index (review L1). Default: `fetch`.
+   * The account's `nonInteractiveFetch`, for work the user did not start: discovery, reads on
+   * render, search, outbox replay, notifications and the type index (review L1). Default: `fetch`.
    */
   background?: typeof fetch;
   adapters: SuiteAdapters;
@@ -143,7 +143,7 @@ export class Connection {
   #services = new WeakMap<
     PodClient,
     {
-      background?: Promise<PodClient>;
+      background?: PodClient;
       notifications?: NotificationsClient;
       search?: SearchClient;
       typeIndex?: TypeIndex;
@@ -188,7 +188,7 @@ export class Connection {
     if (this.closed) throw closedError(this.#init.storage);
   }
 
-  async #discover(fetch = this.fetch): Promise<PodClient> {
+  async #discover(fetch: typeof globalThis.fetch): Promise<PodClient> {
     const client = await this.#init.adapters.createClient({
       storage: this.#init.storage,
       fetch,
@@ -200,25 +200,24 @@ export class Connection {
   }
 
   /**
-   * The same storage over the non-interactive fetch, for background work (review L1). Built
-   * once per discovered client; its discovery is answered from the shared description cache.
+   * Discovery runs on mount, without a user gesture, so it uses the non-interactive fetch. The
+   * interactive client for the app's own calls is then built from the shared description cache.
    */
-  async #background(client: PodClient): Promise<PodClient> {
-    const services = this.#service(client);
-    if (services.background === undefined) {
-      const pending = this.#discover(this.background);
-      services.background = pending;
-      // A failed build is not remembered: the next background caller tries again.
-      pending.catch(() => {
-        services.background = undefined;
-      });
-    }
-    return services.background;
+  async #discoverBoth(): Promise<PodClient> {
+    const background = await this.#discover(this.background);
+    const client = await this.#discover(this.fetch);
+    this.#service(client).background = background;
+    return client;
+  }
+
+  /** The same storage over the non-interactive fetch (set by `#discoverBoth`). */
+  #background(client: PodClient): PodClient {
+    return this.#service(client).background as PodClient;
   }
 
   async #connect(): Promise<PodClient> {
     try {
-      const client = await this.#discover();
+      const client = await this.#discoverBoth();
       const outbox = this.#init.adapters.createOutbox({
         webId: this.#init.webId,
         storage: client.storage.root,
@@ -251,9 +250,7 @@ export class Connection {
       const client = this.#snapshot.client as PodClient;
       // Replay is never something the user just asked for: it must not start a sign-in.
       // Failures stay on the queued items (status 'failed'); the outbox reports them.
-      void this.#background(client)
-        .then((background) => outbox.replay(background.storage, { signal }))
-        .catch(() => undefined);
+      void outbox.replay(this.#background(client).storage, { signal }).catch(() => undefined);
     };
     void outbox.ready.then(replay, () => undefined);
     // Connections exist only in the browser (they are created in effects). Removed on close;
@@ -268,6 +265,15 @@ export class Connection {
     const client = await this.#ready;
     this.#assertOpen();
     return client;
+  }
+
+  /**
+   * The current client over the non-interactive fetch, for reads the app did not ask for with a
+   * gesture (`useResource`, `useContainer`, `useSearch`). A read that would need a sign-in gets
+   * the server's 401 (`unauthenticated`, `classifyError` → `reauth`) instead of a popup.
+   */
+  async backgroundClient(): Promise<PodClient> {
+    return this.#background(await this.client());
   }
 
   /** The write client: queueing through the outbox unless the call must be online. */
@@ -290,8 +296,7 @@ export class Connection {
   /** Notifications over the non-interactive fetch (subscribing and polling are background). */
   async notifications(): Promise<NotificationsClient> {
     const client = await this.client();
-    const background = await this.#background(client);
-    this.#assertOpen();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.notifications ??= this.#init.adapters.createNotifications({
       fetch: this.background,
@@ -300,16 +305,18 @@ export class Connection {
     return services.notifications;
   }
 
+  /** Search runs from an effect (debounced typing), so over the non-interactive fetch. */
   search: Search = async (query, options) => {
     const client = await this.client();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.search ??= createSearch({
-      capabilities: client.storage,
-      fetch: this.fetch,
+      capabilities: background.storage,
+      fetch: this.background,
       local:
         this.#init.adapters.createLocalSearch({
           webId: this.#init.webId,
-          storage: client.storage,
+          storage: background.storage,
         }) ?? searchNothing,
     });
     return services.search.search(query, options);
@@ -318,8 +325,7 @@ export class Connection {
   /** The type index over the non-interactive fetch. */
   async typeIndex(): Promise<TypeIndex> {
     const client = await this.client();
-    const background = await this.#background(client);
-    this.#assertOpen();
+    const background = this.#background(client);
     const services = this.#service(client);
     services.typeIndex ??= createTypeIndex({
       storage: background.storage,
@@ -353,7 +359,7 @@ export class Connection {
       this.#set({ refreshing: true });
       try {
         await this.#init.cache.delete(current.description.id);
-        const next = await this.#discover();
+        const next = await this.#discoverBoth();
         const outbox = this.#snapshot.outbox;
         this.#queueing = outbox ? withOutbox(next.storage, outbox) : null;
         this.#ready = Promise.resolve(next);
