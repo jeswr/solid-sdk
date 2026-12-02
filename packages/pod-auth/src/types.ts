@@ -247,10 +247,17 @@ export interface PodAuth {
    * a storage, an authorization-server trust anchor or a login context, and redirects out of it
    * get no credentials. Grants stay in memory for this account and end at logout, expiry or
    * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
-   * returns the covering grant. Interactive cores only; agents and test doubles may omit it.
+   * returns the covering grant (the same object), so callers granting the same or nested URLs
+   * share one grant. Interactive cores only; agents and test doubles may omit it.
    */
   grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
-  /** Remove a grant by grant or exact root. Returns true on removal. Each credentialed send checks the current boundary. */
+  /**
+   * Remove a grant by grant or exact root. Returns true on removal. Grants are not
+   * reference-counted: this ends the grant for every caller that holds it, including callers
+   * whose grant request returned this covering grant. Apps sharing one grant between views
+   * count holders themselves. Each credentialed send checks the current boundary synchronously
+   * before transport starts, so no credentialed send for the grant begins after this returns.
+   */
   revokeResource?(grant: ResourceGrant | string): boolean;
   /** This account's current resource grants, in the order they were made. */
   grants?(): readonly ResourceGrant[];
