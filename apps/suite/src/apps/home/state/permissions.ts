@@ -199,6 +199,8 @@ export function createPeopleNameResolver() {
               ...init,
               credentials: "omit",
               redirect: "error",
+              // The address comes from pod data: don't tell that server which app asked.
+              referrerPolicy: "no-referrer",
             });
           const { dataset } = await fetchRdf(id.split("#")[0] as string, {
             fetch: plainFetch,

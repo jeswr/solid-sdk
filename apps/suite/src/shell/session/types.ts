@@ -30,6 +30,11 @@ export interface SessionResourceGrant {
 }
 export interface SessionBackend {
   kind: SuiteAccount["kind"];
+  /**
+   * "remove": this backend's sessions cannot be renewed from the suite, so an account whose
+   * session is lost or not restored is signed out and removed instead of shown as expired.
+   */
+  readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
   /** Every account this backend can restore at once; backends without it restore one. */
   restoreAll?(): Promise<SuiteAccount[]>;

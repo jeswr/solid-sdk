@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly } from "@jeswr/pod-access";
@@ -42,6 +44,8 @@ export interface StorePorts {
 }
 /** Generous defaults: own containers are owner-written, but a server can still page forever. */
 export const DEFAULT_LOAD_BUDGET = { maxPages: 100, timeoutMs: 60_000 } as const;
+/** Scanned documents read and verified at once; the total number of requests is unchanged. */
+const SCAN_CONCURRENCY = 4;
 /**
  * Trips will not keep private data in a place it cannot prove is owner-only. `shared` means
  * the folder (pre-existing, so never rewritten) is readable by others or its access could not
@@ -240,33 +244,41 @@ export function createTripsStore(ports: StorePorts) {
    */
   function trustCheck(signal: AbortSignal) {
     const containers = new Map<string, Promise<boolean>>();
-    const bounded = (check: Promise<void>) =>
-      Promise.race([
-        check.then(() => true),
-        new Promise<boolean>((_, reject) => {
-          if (signal.aborted) reject(signal.reason);
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        }),
-      ]).catch((error) => {
-        if (signal.aborted) throw error;
-        return false;
+    const bounded = (check: Promise<void>) => {
+      let onAbort = () => {};
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
       });
-    return async (url: string) => {
-      const container = new URL(".", url).href;
-      if (container === base) return false;
-      let ok = containers.get(container);
+      return Promise.race([check.then(() => true), aborted])
+        .catch((error) => {
+          if (signal.aborted) throw error;
+          return false;
+        })
+        .finally(() => signal.removeEventListener("abort", onAbort));
+    };
+    /** Verified once per load; also refreshes `sharedFolders` for `reservations/`. */
+    const container = async (url: string) => {
+      let ok = containers.get(url);
       if (!ok) {
-        ok = bounded(protect(container, true, false));
-        containers.set(container, ok);
+        ok = bounded(protect(url, true, false));
+        containers.set(url, ok);
       }
       const containerOk = await ok;
-      if (container === manual) {
+      if (url === manual) {
         if (containerOk) unprivate.delete(manual);
         else unprivate.add(manual);
       }
-      if (!containerOk) return false;
+      return containerOk;
+    };
+    const document = async (url: string) => {
+      const parent = new URL(".", url).href;
+      if (parent === base) return false;
+      if (!(await container(parent))) return false;
       return bounded(protect(url, false, false));
     };
+    return { container, document };
   }
   async function load(): Promise<TripSnapshot> {
     const trips: Trip[] = [],
@@ -290,10 +302,14 @@ export function createTripsStore(ports: StorePorts) {
       }
     }
     const trust = trustCheck(signal);
+    // An empty reservations/ has no document to trigger the check: its sharing state is still
+    // refreshed on every load (cached, so a non-empty folder costs no second verification).
+    // A timeout here drops nothing; the state stays as last verified.
+    if (manualExists) await trust.container(manual).catch(() => undefined);
     for (const url of docs) {
       try {
         const scoped = assertWithinPodScope(storage.root, url);
-        const verified = await trust(scoped);
+        const verified = await trust.document(scoped);
         const parsed = parseReservations((await read(scoped, signal)).dataset, scoped, {
           manual: verified && isManualDocument(scoped),
           untrusted: !verified,
@@ -411,21 +427,38 @@ export function createTripsStore(ports: StorePorts) {
       }
     }
     const trust = trustCheck(signal);
-    for (const url of docs) {
-      try {
-        signal.throwIfAborted();
-        const parsed = parseReservations((await read(url, signal)).dataset, url, {
-          untrusted: !(await trust(url)),
-        });
-        const remaining = 200 - results.length;
-        results.push(...parsed.slice(0, remaining));
-        if (parsed.length > remaining) {
-          notice.capped = true;
+    // A few documents at a time: the same reads and checks as a serial pass (each container is
+    // still verified once), so more of a large source fits in the time budget.
+    const urls = [...docs];
+    const parsed: (Reservation[] | undefined)[] = urls.map(() => undefined);
+    let next = 0;
+    const worker = async () => {
+      while (next < urls.length) {
+        const at = next++;
+        const url = urls[at] as string;
+        try {
+          signal.throwIfAborted();
+          const { dataset } = await read(url, signal);
+          // Read in time but not verified in time: shown, unverified, never dropped or trusted.
+          const verified = await trust.document(url).catch(() => {
+            notice.capped = true;
+            return false;
+          });
+          parsed[at] = parseReservations(dataset, url, { untrusted: !verified });
+        } catch {
           notice.skipped++;
+          notice.capped ||= signal.aborted;
         }
-      } catch {
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, urls.length) }, worker));
+    for (const items of parsed) {
+      if (!items) continue;
+      const remaining = 200 - results.length;
+      results.push(...items.slice(0, remaining));
+      if (items.length > remaining) {
+        notice.capped = true;
         notice.skipped++;
-        notice.capped ||= signal.aborted;
       }
     }
     // A scanned document cannot replace a manual record with the same claimed subject.

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -23,6 +24,7 @@ import {
   preferencesKey,
   readPreferences,
 } from "../lib/settings-preferences";
+import { applyThemeColor } from "../lib/theme-color";
 import { useAccounts } from "../session/accounts-provider";
 import "./settings.css";
 
@@ -185,7 +187,7 @@ export function ownsToaster(pathname: string): boolean {
 export function AppearanceEffect() {
   const pathname = usePathname();
   const { preferences, ready } = useAllPreferences();
-  const { setTheme } = useTheme();
+  const { setTheme, theme } = useTheme();
   useLayoutEffect(() => {
     const html = document.documentElement;
     html.dataset.density = preferences.density;
@@ -196,6 +198,12 @@ export function AppearanceEffect() {
   useLayoutEffect(() => {
     if (ready) setTheme(preferences.theme);
   }, [preferences.theme, ready, setTheme]);
+  // The browser chrome follows the in-app theme. A navigation can re-create the metas, so
+  // the route is a dependency as well.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pathname re-applies after navigation
+  useLayoutEffect(() => {
+    applyThemeColor(document, theme);
+  }, [theme, pathname]);
   // These apps and the dev fixtures mount their own toast region; a second one would
   // render every toast twice.
   return ownsToaster(pathname) ? null : <Toaster />;

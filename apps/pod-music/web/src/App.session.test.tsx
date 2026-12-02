@@ -12,7 +12,7 @@ import { APP_NAME, legacyCredentials } from "./auth/pod-auth";
 
 const music = vi.hoisted(() => ({
   stores: vi.fn(),
-  findTrackContainers: vi.fn<() => Promise<string[]>>(),
+  findTrackContainers: vi.fn<(webId: string) => Promise<string[]>>(),
   library: undefined as MusicLibraryProps | undefined,
 }));
 vi.mock("@jeswr/pod-music", () => ({
@@ -57,7 +57,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(restored = false, { fake = fakePodAuth(), readProfile = async () => profile } = {}) {
+function mount(
+  restored = false,
+  {
+    fake = fakePodAuth(),
+    readProfile = async () => profile,
+  }: {
+    fake?: ReturnType<typeof fakePodAuth>;
+    readProfile?: (webId: string) => Promise<Profile>;
+  } = {},
+) {
   if (restored) fake.auth.restore.mockResolvedValue(identity);
   const view = render(
     <StrictMode>
@@ -90,7 +99,7 @@ it("keeps the host spinner through restore, profile loading and music discovery"
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pod Music");
   expect(
     view.container.querySelector(
-      "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+      "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
     ),
   ).toContainElement(screen.getByRole("status"));
   expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
@@ -136,7 +145,9 @@ it("uses the configured shared sign-in card and retains Music's discovery fallba
     { signal: expect.any(AbortSignal) },
   );
   expect(music.library).toMatchObject({ base: `${POD_ROOT}music/`, fetch: auth.fetch });
-  expect(screen.getByRole("note")).toHaveTextContent("No mo:Track registration was found");
+  expect(screen.getByRole("note")).toHaveTextContent(
+    "No mo:Track registration was found in your public Type Index;",
+  );
 });
 
 it.each([
@@ -182,4 +193,55 @@ it("cleans exactly Music's obsolete stores while preserving theme and other apps
   expect(sessionStorage.getItem("pod-music:autologin-attempted")).toBeNull();
   expect(sessionStorage.getItem("other:flow")).toBe("keep-or-remove");
   expect(deleteDatabase.mock.calls).toEqual([["pod-music:sessions"]]);
+});
+
+it("never opens a registered library outside the session's pod root", async () => {
+  music.findTrackContainers.mockResolvedValue(["https://evil.example/music/tracks/"]);
+  mount(true);
+  await screen.findByText("Your private tracks");
+  expect(music.library).toMatchObject({ base: `${POD_ROOT}music/` });
+  expect(screen.getByRole("note")).toHaveTextContent(
+    `Your public Type Index registers mo:Track outside your pod, which Music does not open; using the conventional ${POD_ROOT}music/ container.`,
+  );
+});
+
+it("says the Type Index could not be read instead of reporting no registration", async () => {
+  music.findTrackContainers.mockRejectedValue(new Error("401"));
+  mount(true);
+  await screen.findByText("Your private tracks");
+  expect(music.library).toMatchObject({ base: `${POD_ROOT}music/` });
+  expect(screen.getByRole("note")).toHaveTextContent(
+    "Music could not read your public Type Index, so a registered library may be missing;",
+  );
+  expect(screen.getByRole("note")).not.toHaveTextContent("No mo:Track registration");
+});
+
+it("drops the first account's pending discovery and library when another account signs in", async () => {
+  const BOB = "https://bob.example/profile/card#me";
+  const BOB_ROOT = "https://storage.example/bob/";
+  const first = deferred<string[]>();
+  const second = deferred<string[]>();
+  music.findTrackContainers.mockImplementation((webId: string) =>
+    webId === WEB_ID ? first.promise : second.promise,
+  );
+  const fake = fakePodAuth();
+  const { emit } = mount(true, {
+    fake,
+    readProfile: async (webId: string) => ({ ...profile, webId, name: "Listener" }),
+  });
+  await screen.findByText("Finding your music library…");
+  await act(async () => emit("logout", null));
+  await act(async () => emit("login", { ...identity, webId: BOB, storages: [BOB_ROOT] }));
+  await screen.findByText("Finding your music library…");
+  // Alice's discovery lands while Bob is signed in and his own is still pending.
+  await act(async () => first.resolve([`${POD_ROOT}collection/tracks/`]));
+  expect(screen.queryByText("Your private tracks")).toBeNull();
+  expect(music.library).toBeUndefined();
+  await act(async () => second.resolve([`${BOB_ROOT}library/tracks/`]));
+  await screen.findByText("Your private tracks");
+  expect(music.library).toMatchObject({ base: `${BOB_ROOT}library/` });
+  expect(music.stores).toHaveBeenLastCalledWith({
+    base: `${BOB_ROOT}music/`,
+    fetch: fake.auth.fetch,
+  });
 });

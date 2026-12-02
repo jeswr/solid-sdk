@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (fallback reasons; no raw error text)
 //
 // App — shared sign-in and chrome around the local Inbox. Pod reads receive
 // pod-auth's bounded fetch explicitly; global fetch stays public. Mailbox discovery
 // uses the Type Index, falling back to mail/folders/inbox.ttl with a visible note.
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
-import { AppFrame, AppMain } from "@jeswr/app-shell";
+import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { Inbox } from "@jeswr/pod-mail/ui";
 // SOLID-ELEMENTS PILOT (#115): the framework-agnostic W3C Web Components consumed
@@ -19,48 +20,39 @@ import { Inbox } from "@jeswr/pod-mail/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
-import { useEffect, useState } from "react";
 import { conventionalMailbox, type DiscoveredMailbox, discoverMailbox } from "./mailbox-discovery";
 
 export const FEEDBACK_REPO = "jeswr/pod-mail";
 export const FEEDBACK_APP_NAME = "Pod Mail";
 
+interface Discovery {
+  mailbox: DiscoveredMailbox;
+  /** True when the lookup itself failed and the conventional location is a guess. */
+  failed: boolean;
+}
+
 export function App() {
   const { session, logout, fetch } = useSession();
-  const [mailbox, setMailbox] = useState<DiscoveredMailbox | null>(null);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-
-  // Discover the inbox mailbox document once a session exists. Re-runs if the
-  // session changes (a re-login as a different WebID). A stale-guard prevents a
-  // slow earlier discovery from overwriting a newer one.
-  useEffect(() => {
-    if (!session) {
-      setMailbox(null);
-      setDiscoveryError(null);
-      return;
-    }
-    let cancelled = false;
-    setMailbox(null);
-    setDiscoveryError(null);
-    (async () => {
+  // Discover the inbox mailbox document once a session exists; re-runs when the session
+  // changes. The result is held together with the session it was discovered for, so a
+  // render that already carries the next account never sees the previous account's mailbox,
+  // and a slow earlier discovery cannot overwrite a newer one.
+  const discovery = useSessionResource(
+    session,
+    async (s): Promise<Discovery> => {
       // Read the profile and Type Index through the session credential boundary.
-      const { dataset } = await fetchRdf(session.webId, { fetch });
-      const discovered = await discoverMailbox(session.webId, session.podRoot, dataset, fetch);
-      if (!cancelled) setMailbox(discovered);
-    })().catch((e: unknown) => {
-      if (!cancelled) {
-        // Discovery failed entirely (e.g. the profile re-fetch threw before
-        // discoverMailbox could apply its own fallback). Fall back to the
-        // conventional inbox document AND surface the warning, so the user is
-        // never stranded without an <Inbox> to render.
-        setMailbox(conventionalMailbox(session.podRoot));
-        setDiscoveryError(e instanceof Error ? e.message : String(e));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [session, fetch]);
+      const { dataset } = await fetchRdf(s.webId, { fetch });
+      return { mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch), failed: false };
+    },
+    // Discovery failed entirely (e.g. the profile re-fetch threw before discoverMailbox could
+    // apply its own fallback). Fall back to the conventional inbox document AND surface the
+    // warning, so the user is never stranded without an <Inbox> to render. The error's own
+    // text (status lines, parser messages) stays out of the page.
+    (s): Discovery => ({ mailbox: conventionalMailbox(s.podRoot, "unreadable"), failed: true }),
+    [fetch],
+  );
+  const mailbox = discovery?.mailbox ?? null;
+  const discoveryError = discovery?.failed ?? false;
 
   return (
     <SessionGate
@@ -76,19 +68,12 @@ export function App() {
           onSignOut={logout}
           storageNote={{ product: "Mail", kind: "messages" }}
         >
-          {/* A plain fallback note only when discovery SUCCEEDED but found no
-          Type-Index entry. When discovery threw, the error alert below already
-          explains the conventional-location fallback, so we don't double up. */}
-          {mailbox?.isFallback && !discoveryError ? (
-            <p className="app-note" role="note">
-              No <code>schema:EmailMessage</code> entry was found in your Type Index; reading the
-              conventional inbox location (<code>{mailbox.mailboxUrl}</code>).
-            </p>
-          ) : null}
+          {/* One note at a time: when discovery threw, the alert already explains the
+          conventional-location fallback. */}
+          {mailbox?.isFallback && !discoveryError ? <FallbackNote mailbox={mailbox} /> : null}
           {discoveryError ? (
             <p className="app-note app-note-error" role="alert">
-              Could not look up your mailbox ({discoveryError}); reading the conventional inbox
-              location
+              Mail could not look up your mailbox; reading the conventional inbox location
               {mailbox ? (
                 <>
                   {" "}
@@ -111,5 +96,20 @@ export function App() {
         </AppFrame>
       )}
     </SessionGate>
+  );
+}
+
+function FallbackNote({ mailbox }: { mailbox: DiscoveredMailbox }) {
+  // "Nothing registered" is wrong when the index could not be read at all.
+  let why = "No schema:EmailMessage entry was found in your Type Index";
+  if (mailbox.reason === "unreadable")
+    why = "Mail could not read your Type Index, so a registered mailbox may be missing";
+  else if (mailbox.reason === "outside")
+    why =
+      "Your Type Index registers schema:EmailMessage outside your pod, which Mail does not open";
+  return (
+    <p className="app-note" role="note">
+      {why}; reading the conventional inbox location (<code>{mailbox.mailboxUrl}</code>).
+    </p>
   );
 }

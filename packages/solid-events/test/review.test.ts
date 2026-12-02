@@ -6,6 +6,7 @@ import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   createEventsRepository,
+  EVENT_STATUS,
   entities,
   guestListAvailable,
   type Invitation,
@@ -242,17 +243,132 @@ it("reshare refuses a concurrently modified invitation and never overwrites it",
   expect(writes).toEqual([]);
   expect((await repository.list())[0]?.name).toBe("Newer name");
 });
+// Int3 delta-3 P5/P6: only the first access write fails, so the revocation itself can succeed and
+// is asserted on both resources, with the reshare wording rather than the publish one.
 it("a failed reshare revokes access but leaves the stored document untouched", async () => {
   const { repository, storage } = harness();
   const published = await repository.create(eventData(), [], "flaky");
   const [stored] = await repository.list();
-  const heal = breakAccessAt(storage, "/events/flaky/index.ttl");
+  const replies = new URL("rsvps/", published.url).href;
   const writes = writesTo(storage, "/events/flaky/index.ttl");
+  const write = storage.write.bind(storage);
+  let failed = 0;
+  let widened = false;
+  storage.write = async (url, ...rest) => {
+    if (url.endsWith(".acl")) {
+      // Access really is widened (again) before the failure that must undo it.
+      widened ||= publicGrants(await aclPolicy(storage, published.url)).length > 0;
+      if (url.includes("/events/flaky/") && failed++ === 0) throw new Error("access write failed");
+    }
+    return write(url, ...rest);
+  };
   const error = await repository.reshare(stored as Invitation).catch((e: unknown) => e);
-  heal();
+  storage.write = write;
+  expect(failed).toBeGreaterThan(0);
+  expect(widened).toBe(true);
   expect(error).toBeInstanceOf(PublicationError);
+  expect(error).toMatchObject({
+    sharingWithdrawn: true,
+    draftRestored: false,
+    operation: "reshare",
+  });
+  expect((error as Error).message).toContain("Couldn't share the invitation again");
+  expect((error as Error).message).toContain("Sharing was withdrawn");
+  expect((error as Error).message).toContain("wasn't changed");
+  expect((error as Error).message).not.toMatch(/publish|draft/);
   expect(writes).toEqual([]);
   expect(await stateOf(storage, published.url)).toBe("published");
+  for (const target of [published.url, replies])
+    expect(publicGrants(await aclPolicy(storage, target))).toEqual([]);
+});
+it("says so when a failed reshare cannot confirm that sharing was withdrawn", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "unsure-again");
+  const [stored] = await repository.list();
+  const writes = writesTo(storage, "/events/unsure-again/index.ttl");
+  breakAccessAt(storage, "/events/unsure-again/", true);
+  const error = await repository.reshare(stored as Invitation).catch((e: unknown) => e);
+  expect(error).toMatchObject({
+    name: "PublicationError",
+    sharingWithdrawn: false,
+    draftRestored: false,
+    operation: "reshare",
+  });
+  expect((error as Error).message).toContain("couldn't confirm that sharing was withdrawn");
+  expect((error as Error).message).toContain("Check its sharing settings");
+  expect((error as Error).message).not.toMatch(/publish|draft/);
+  expect(writes).toEqual([]);
+  expect(await stateOf(storage, published.url)).toBe("published");
+});
+it("keeps the publish wording and operation for a failed publication", async () => {
+  const { repository, storage } = harness();
+  breakAccessAt(storage, "/events/pub/index.ttl");
+  const error = await repository.create(eventData(), [], "pub").catch((e: unknown) => e);
+  expect(error).toMatchObject({ operation: "publish", sharingWithdrawn: true });
+  expect((error as Error).message).toContain("Couldn't publish the invitation");
+  expect(new PublicationError(true, null).operation).toBe("publish");
+});
+// Int3 delta-3 P4: a browser may serve a plain GET from its HTTP cache.
+it("reshare reads the stored invitation with cache: no-store, before and after widening", async () => {
+  const { storage, fetch } = harness();
+  const reads: (RequestCache | undefined)[] = [];
+  let recording = false;
+  const repository = createEventsRepository({
+    fetch: async (input, init) => {
+      if (recording && String(input).endsWith("/events/fresh/index.ttl")) reads.push(init?.cache);
+      return fetch(input, init);
+    },
+    storageRoot: ROOT,
+    owner: OWNER,
+  });
+  const published = await repository.create(eventData(), [], "fresh");
+  recording = true;
+  const shared = await repository.reshare(published);
+  recording = false;
+  expect(shared.etag).toBe(published.etag);
+  expect(reads).toEqual(["no-store", "no-store"]);
+  // Sharing an already shared invitation again may repeat its rule; the modes stay Read only.
+  expect(new Set(publicModes(await aclPolicy(storage, published.url)))).toEqual(new Set(["read"]));
+});
+// Int3 delta-3 P7: a reshare that completes between update()'s first close and its write.
+it("a cancelling update closes replies again after its write, so an overlapping reshare cannot leave Append open", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "overlap");
+  const replies = new URL("rsvps/", published.url).href;
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual(["append"]);
+  const write = storage.write.bind(storage);
+  let reshared: Invitation | undefined;
+  let overlapping = false;
+  storage.write = async (url, ...rest) => {
+    if (url === published.url && !overlapping) {
+      overlapping = true;
+      // The first close has run: replies are closed, and the status is still `scheduled`.
+      expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
+      reshared = await repository.reshare(published);
+      expect(publicModes(await aclPolicy(storage, replies))).toEqual(["append"]);
+    }
+    return write(url, ...rest);
+  };
+  const cancelled = await repository.update(published, {
+    ...published,
+    eventStatus: EVENT_STATUS.cancelled,
+  });
+  storage.write = write;
+  expect(reshared?.etag).toBe(published.etag);
+  expect(cancelled.eventStatus).toBe(EVENT_STATUS.cancelled);
+  expect(publicModes(await aclPolicy(storage, replies))).toEqual([]);
+  // The invitation itself stays readable by link holders.
+  expect(new Set(publicModes(await aclPolicy(storage, published.url)))).toEqual(new Set(["read"]));
+});
+it("does not touch reply access again when an edit keeps a published invitation scheduled", async () => {
+  const { repository, storage } = harness();
+  const published = await repository.create(eventData(), [], "steady");
+  const acl = writesTo(storage, ".acl");
+  await repository.update(published, { ...published, name: "Renamed" });
+  expect(acl).toEqual([]);
+  expect(publicModes(await aclPolicy(storage, new URL("rsvps/", published.url).href))).toEqual([
+    "append",
+  ]);
 });
 it("reshare refuses an invitation whose stored organiser is someone else", async () => {
   const { repository, storage } = harness();

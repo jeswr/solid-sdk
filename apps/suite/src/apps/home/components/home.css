@@ -321,6 +321,11 @@
   min-width: 0;
   font-size: var(--text-xs);
 }
+/* Carries the full label as a tooltip; shrinks like the badge it wraps. */
+.hm-provenance-wrap {
+  display: flex;
+  min-width: 0;
+}
 .hm-provenance {
   min-width: 0;
 }

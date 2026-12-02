@@ -1,10 +1,12 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountsContext } from "../src/shell/session/accounts-context";
 import {
   clearRememberedPages,
   RememberedPagesAccountGuard,
   reconcileRememberedPages,
+  rememberPage,
   ServiceWorkerRegistration,
 } from "../src/shell/sync/service-worker";
 import { act, h, mount } from "./drive-ui-dom";
@@ -178,5 +180,95 @@ describe("root registration", () => {
     await mount(h(ServiceWorkerRegistration));
     await act(async () => {});
     expect(store.stored.has("suite-pages-v1")).toBe(false);
+  });
+});
+
+describe("rememberPage", () => {
+  const worker = () => {
+    const postMessage = vi.fn();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubGlobal("navigator", {
+      serviceWorker: { ready: Promise.resolve({ active: { postMessage } }) },
+    });
+    return postMessage;
+  };
+  const browser = globalThis.navigator;
+  afterEach(() => vi.stubGlobal("navigator", browser));
+  it("asks the worker in production only", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    rememberPage("/home");
+    const postMessage = worker();
+    rememberPage("/home");
+    await settle();
+    expect(postMessage.mock.calls).toEqual([[{ type: "remember-page", path: "/home" }]]);
+  });
+  it("keeps remembering the open page while this tab's own account switch is settling", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    const postMessage = worker();
+    let finishKeys: (names: string[]) => void = () => undefined;
+    const slow = {
+      keys: () =>
+        new Promise<string[]>((resolve) => {
+          finishKeys = resolve;
+        }),
+      delete: async () => true,
+    };
+    const switching = reconcileRememberedPages("bob", localStorage, slow);
+    await settle();
+    rememberPage("/home");
+    await settle();
+    expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual(["/home"]);
+    finishKeys([]);
+    expect(await switching).toBe(true);
+    rememberPage("/drive");
+    await settle();
+    expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual(["/home", "/drive"]);
+  });
+  it("lets the latest of two quick switches record the owner, even when it settles first", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    const postMessage = worker();
+    let finishBob: (names: string[]) => void = () => undefined;
+    const slow = {
+      keys: () =>
+        new Promise<string[]>((resolve) => {
+          finishBob = resolve;
+        }),
+      delete: async () => true,
+    };
+    const toBob = reconcileRememberedPages("bob", localStorage, slow);
+    await settle();
+    expect(await reconcileRememberedPages("carol", localStorage, caches([]))).toBe(true);
+    const carols = localStorage.getItem(OWNER);
+    finishBob([]);
+    await toBob;
+    expect(localStorage.getItem(OWNER)).toBe(carols);
+    rememberPage("/notes");
+    await settle();
+    expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual(["/notes"]);
+  });
+  it("C5: stops once another tab has made a different account the owner", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    const mine = localStorage.getItem(OWNER);
+    const postMessage = worker();
+    // Another tab switched to Bob and recorded his token.
+    localStorage.setItem(OWNER, "bobs-token");
+    rememberPage("/drive");
+    await settle();
+    expect(postMessage).not.toHaveBeenCalled();
+    // Back in step (the other tab returned to Alice), an unset key, or unreadable storage: allowed.
+    localStorage.setItem(OWNER, String(mine));
+    rememberPage("/drive");
+    localStorage.removeItem(OWNER);
+    rememberPage("/tasks");
+    vi.spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    rememberPage("/notes");
+    await settle();
+    expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual([
+      "/drive",
+      "/tasks",
+      "/notes",
+    ]);
   });
 });

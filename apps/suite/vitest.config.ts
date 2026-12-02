@@ -229,6 +229,7 @@ export default defineConfig({
         "src/apps/sheets/lib/workbook/**/*.ts",
         "src/apps/sheets/lib/versions/**/*.ts",
         "src/lib/session/extension-pod-session.ts",
+        "src/shell/session/extension-backend.ts",
         "src/apps/insights/lib/**/*.ts",
         "src/apps/insights/sources/**/*.ts",
         "src/apps/insights/state/**/*.{ts,tsx}",

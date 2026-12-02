@@ -367,6 +367,100 @@ it.each(
   await view.unmount();
 });
 
+function removable(account: SuiteAccount, restored: SuiteAccount | null = account) {
+  let expire = () => {};
+  const session: SessionBackend = {
+    ...backend(account),
+    whenExpired: "remove",
+    restore: async () => restored,
+    onExpired: (cb) => {
+      expire = cb;
+      return () => {
+        expire = () => {};
+      };
+    },
+  };
+  return { session, expire: () => expire() };
+}
+
+it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
+  const first = backend(one);
+  const second = removable(two);
+  const cleaned = vi.fn(async () => {});
+  const stop = onBeforeSignOut(cleaned);
+  try {
+    await mount(h(AccountsProvider, { backends: [first, second.session], children: h(Probe) }));
+    await act(() => accounts.switchTo(two.id));
+    expect(accounts.status).toBe("ready");
+    await act(async () => second.expire());
+    expect(accounts.accounts).toEqual([one]);
+    expect(accounts.active).toEqual(one);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.isSignedInAccount?.(two.id)).toBe(false);
+    expect(cleaned).toHaveBeenCalledExactlyOnceWith(two, undefined);
+    expect(second.session.signOut).toHaveBeenCalledExactlyOnceWith(two);
+    expect(first.signOut).not.toHaveBeenCalled();
+    expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
+    expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+    expect(JSON.parse(localStorage.getItem("suite.accounts.v1") ?? "{}")).toEqual({
+      activeId: one.id,
+      accounts: [one],
+    });
+  } finally {
+    stop();
+  }
+});
+
+it("signs out, rather than expiring, when the only account's unrenewable session is lost", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  const only = removable(two);
+  vi.mocked(only.session.signOut).mockRejectedValue(new Error("already gone"));
+  await mount(h(AccountsProvider, { backends: [only.session], children: h(Probe) }));
+  expect(accounts.status).toBe("ready");
+  await act(async () => only.expire());
+  expect(accounts.status).toBe("signed-out");
+  expect(accounts.accounts).toEqual([]);
+});
+
+it("forgets a remembered account that its unrenewable backend did not restore", async () => {
+  const first = backend(one);
+  const gone = removable(two, null);
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: two.id, accounts: [one, two] }),
+  );
+  await mount(h(AccountsProvider, { backends: [first, gone.session], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([one]);
+  expect(accounts.active).toEqual(one);
+  expect(accounts.status).toBe("ready");
+  expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
+  expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+  expect(gone.session.signOut).not.toHaveBeenCalled();
+});
+
+it("keeps a remembered account as expired when its unrenewable backend could not answer", async () => {
+  const unsure: SessionBackend = {
+    ...removable(two).session,
+    restore: async () => {
+      throw new Error("extension slow to answer");
+    },
+  };
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  localStorage.setItem("suite.recent.v1.two", "[]");
+  await mount(h(AccountsProvider, { backends: [unsure], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([two]);
+  expect(accounts.status).toBe("expired");
+  expect(localStorage.getItem("suite.recent.v1.two")).toBe("[]");
+});
+
+it("keeps a remembered account as expired when its backend can renew sessions", async () => {
+  const renewable: SessionBackend = { ...backend(two), restore: async () => null };
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  await mount(h(AccountsProvider, { backends: [renewable], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([two]);
+  expect(accounts.status).toBe("expired");
+});
+
 it("offers grants only for an active account whose backend supports them, and fences sign-out", async () => {
   const solid = backend(one);
   const handle = { revoke: vi.fn() };
