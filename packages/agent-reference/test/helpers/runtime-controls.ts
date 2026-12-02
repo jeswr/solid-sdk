@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 import { vi } from "vitest";
@@ -75,23 +76,28 @@ export async function controlsFixture(withApproval = false, autonomous = true) {
   const ledger = new MemoryLedger();
   const store = new MemoryStateStore();
   const trace = new TraceRecorder();
-  const make = async (extra: Partial<AgentRuntimeOptions> = {}) =>
-    AgentRuntime.create({
+  const make = async (extra: Partial<AgentRuntimeOptions> = {}) => {
+    const trust = extra.trust ?? (await TrustStore.load(cast.trust.get(principal.name)));
+    return AgentRuntime.create({
       identity: principal,
       actorKeys: [receiver.actorKey],
       mandateJws: receiver.mandateJws,
       representationJws: receiver.representationJws,
       accepted: [CONFIG_ED25519, CONFIG_PUBLIC],
-      trust: await TrustStore.load(cast.trust.get(principal.name)),
+      trust,
       handlers: [handler],
       core: { id: "urn:test:controls", version: "1", kind: "scripted" },
       store,
       ledger,
       now,
       trackHandOff: true,
-      gates: { sink: trace.sink("receiver") },
       ...extra,
+      gates: {
+        resolver: cast.ownListResolver(principal.name, trust),
+        ...(extra.gates ?? { sink: trace.sink("receiver") }),
+      },
     });
+  };
 
   const start = (runtime: AgentRuntime) =>
     runtime.startInvocation({

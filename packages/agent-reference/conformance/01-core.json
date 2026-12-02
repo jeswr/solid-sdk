@@ -1059,6 +1059,11 @@
         "test/trust-own-list-block.test.ts",
         "test/trust-own-list-block-boundaries.test.ts",
         "test/trust-pinned-mortgage.test.ts",
+        "test/trust-federation-proofs.test.ts",
+        "test/trust-reputation-proofs.test.ts",
+        "test/meaning-reliance-alternatives.test.ts",
+        "test/meaning-reliance-adversarial.test.ts",
+        "test/claim-failures.test.ts",
         "test/trust-index-proofs.test.ts",
         "test/key-rotation.test.ts",
         "test/behaviour-scenarios.test.ts",
@@ -1074,7 +1079,7 @@
         "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
       ],
       "reasons": ["not-authorised"],
-      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests cover exact block expiry, source rules, registers, signed answers, retained registrations, the federation subject, reputation, signed inbound senders and duplicates, inbound federation admission, the outbound release boundary, queued transmissions, ambiguous actor-only addresses, and scoped handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and deliberation. Settlement ingress remains outside this coverage."
+      "note": "Sam’s own block stops a send to a lender the register authorises (committed traces). Unit and runtime tests cover exact block expiry, source rules, registers, signed answers, retained registrations, the federation subject, anchors and superiors, live and cached ratings, freshness certification, signed inbound senders and duplicates, inbound federation admission, retained claim coverage, the outbound release boundary, queued release authorities and transmissions, ambiguous actor-only addresses, and scoped handler source assessments. Tests also cover local key blocks on statements, recorded messages and both fetched-key inbound paths. Regressions cover supplying roots and registers online and offline, attesters and their verified parties, proof input issuers, signed pod references, mapping and index publishers, single-use registers and effect recovery, and deliberation. Settlement ingress remains outside this coverage."
     },
     {
       "id": "CORE-K-4",
