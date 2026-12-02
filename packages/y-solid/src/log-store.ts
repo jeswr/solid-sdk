@@ -195,24 +195,30 @@ export class SolidLogStore {
    * server's `up` link (`storage.parentOf`) before it is read, applied or deleted. Solid
    * containment is the path check in {@link isMember}.
    */
-  private async contained(url: string, signal?: AbortSignal): Promise<boolean> {
-    if (!this.isMember(url)) return false;
-    if (this.storage.protocol !== "lws" || this.confirmed.has(url)) return true;
+  private async contained(
+    url: string,
+    signal?: AbortSignal,
+  ): Promise<"member" | "foreign" | "gone"> {
+    if (!this.isMember(url)) return "foreign";
+    if (this.storage.protocol !== "lws" || this.confirmed.has(url)) return "member";
     let parent: string | null;
     try {
       parent = await this.storage.parentOf(url, signal ? { signal } : undefined);
     } catch (cause) {
-      if (errorCode(cause) === "not-found") return false;
+      // Listed but gone: a compactor removed it, so the loader must re-list.
+      if (errorCode(cause) === "not-found") return "gone";
       throw cause;
     }
-    if (parent !== this.container) return false;
+    if (parent !== this.container) return "foreign";
     this.confirmed.add(url);
-    return true;
+    return "member";
   }
 
   /** Read and decode one member. Network and permission failures throw. */
   async read(url: string, signal?: AbortSignal): Promise<LogReadOutcome> {
-    if (!(await this.contained(url, signal))) {
+    const containment = await this.contained(url, signal);
+    if (containment === "gone") return { status: "gone" };
+    if (containment === "foreign") {
       return { status: "invalid", error: new Error(`[y-solid] ${url} is not a member of the log`) };
     }
     let bytes: Uint8Array;
@@ -288,7 +294,7 @@ export class SolidLogStore {
         if (!result.created) {
           throw new Error(`[y-solid] ${kind} ${result.url} was not confirmed as a new resource`);
         }
-        if (!(await this.contained(result.url, signal))) {
+        if ((await this.contained(result.url, signal)) !== "member") {
           throw new Error(`[y-solid] server placed a ${kind} outside the log: ${result.url}`);
         }
         return result.url;
@@ -302,7 +308,9 @@ export class SolidLogStore {
 
   /** Delete a member only if it still has the ETag it was read with. */
   async remove(url: string, etag: string, signal?: AbortSignal): Promise<LogRemoveOutcome> {
-    if (!(await this.contained(url, signal))) {
+    const containment = await this.contained(url, signal);
+    if (containment === "gone") return "gone";
+    if (containment === "foreign") {
       throw new Error(`[y-solid] refusing to delete non-member ${url}`);
     }
     try {

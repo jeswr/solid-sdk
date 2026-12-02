@@ -164,6 +164,8 @@ export class FakeRelay {
   ticketResponses: (() => Response | Promise<Response>)[] = [];
   /** Refuse socket opens with this close code while set. */
   refuseOpen: number | undefined;
+  /** Do not send sync step 1 on accept; the test calls `sendStep1` later. */
+  holdStep1 = false;
   readonly persisted: Promise<unknown>[] = [];
   private readonly options: FakeRelayOptions;
 
@@ -268,10 +270,7 @@ export class FakeRelay {
     room.conns.add(conn);
     socket.readyState = 1;
     socket.dispatch("open", {});
-    const step1 = encoding.createEncoder();
-    encoding.writeVarUint(step1, 0);
-    writeSyncStep1(step1, room.doc);
-    conn.sendBytes(encoding.toUint8Array(step1));
+    if (!this.holdStep1) this.sendStep1(socket);
     const states = [...room.awareness.getStates().keys()];
     if (states.length > 0) {
       const encoder = encoding.createEncoder();
@@ -279,6 +278,16 @@ export class FakeRelay {
       encoding.writeVarUint8Array(encoder, encodeAwarenessUpdate(room.awareness, states));
       conn.sendBytes(encoding.toUint8Array(encoder));
     }
+  }
+
+  /** Send the room's sync step 1 (its current state vector) on `socket`. */
+  sendStep1(socket: FakeSocket): void {
+    const conn = socket.peer;
+    if (!conn) return;
+    const step1 = encoding.createEncoder();
+    encoding.writeVarUint(step1, 0);
+    writeSyncStep1(step1, conn.room.doc);
+    conn.sendBytes(encoding.toUint8Array(step1));
   }
 
   /** Drop every open socket (network loss). */

@@ -93,14 +93,19 @@ ticket endpoint's host.
 **Log mode.**
 
 - *Loading.* Load lists the container and applies every `.ysnap` snapshot and `.yupdate` update,
-  snapshots first, then in header order. A member that vanishes mid-load triggers a re-list;
-  after 5 unclean rounds the load fails. One load, sync or compaction pass buffers at most
-  `maxLoadBytes` (default 256 MiB) and fails beyond it.
+  snapshots first, then in header order. A member that vanishes mid-load (on LWS too, where
+  its `up` lookup then returns 404) triggers a re-list; after 5 unclean rounds the load fails.
+  One load, sync or compaction pass buffers at most `maxLoadBytes` (default 256 MiB) and fails
+  beyond it. A log whose members total more than the budget cannot be compacted: after one
+  over-budget pass automatic compaction is suspended (reported once as a `LoadBudgetError`)
+  until an explicit `compact()` succeeds. Give such logs a larger `maxLoadBytes`.
 - *Format.* Each body starts with a 16-byte `JYU1`/`JYS1` header (magic, 8-byte ms, 4 random
   bytes); names are only hints. Headerless v1 members still load.
 - *Writing.* Local edits are merged and appended after a 300 ms debounce (`debounceMs`). A failed
-  write stays queued and is retried with backoff. A 401/403 instead sets status `read-only`: the
-  edits stay local, without retries, until an explicit `flush()` succeeds.
+  write stays queued and is retried with backoff. A 401/403 instead sets status `read-only`
+  (and `writesRefused`): the edits stay local, without retries, until `flush()` or `connect()`
+  succeeds. The status stays `read-only` through reconnects and then returns to the current
+  connection status.
 - *Compaction.* `compact()` runs automatically once there are `compaction.afterUpdates`
   recognised log members, at most once per `minIntervalMs` (`compaction: false` disables it). It
   writes a snapshot, waits for `created: true`, then deletes only members it read, folded and
@@ -126,19 +131,29 @@ ticket endpoint's host.
   supplied.
 - *Writes.* While connected, the provider writes nothing to the pod. It keeps watching the log:
   updates from log-mode writers are ingested and forwarded to the relay.
-- *Untrusted input.* Relay updates go through the same scratch-document path as log members.
-  Malformed or oversized messages close the socket and reconnect.
+- *Untrusted input.* Sync step 2 payloads (one per connection) go through the same
+  scratch-document path as log members, so the live document only receives a Yjs-generated
+  diff. Incremental updates (one per remote keystroke) are decoded on an empty throwaway
+  document and then applied directly. The scratch path costs O(document): about 4 ms per
+  update on a 1 MB document, against about 0.14 ms for the decode-then-apply path. Malformed or
+  oversized messages close the socket and reconnect. `live.timeoutMs` (off by default) also
+  reconnects a socket that receives nothing for that long. Peers' awareness renewals (every
+  15 s) keep a healthy socket busy, so a value of about 30 000 suits y-websocket relays.
 - *Drops.* The relay acknowledges nothing, so the state it is known to hold is its own sync
   step 1 state vector, or this client's state at socket open if step 1 never arrived. When the
-  socket drops, everything beyond that is appended to the log. Later edits use log mode, and a
-  reconnect with backoff (reset only after a completed sync) resynchronises.
+  socket drops, and on every `flush()` while connected, everything beyond that (and beyond what
+  this session already wrote) is appended to the log. A local deletion always forces such a
+  write, because state vectors do not show deletions. Later edits use log mode, and a reconnect
+  with backoff (reset only after a completed sync) resynchronises.
 - *Denial.* A `4403` close, an auth permission-denied message or a 401/403 ticket switches to log
   mode (status `denied`) until `connect()` is called again.
 
 **Lifecycle.** The methods are `connect()`, `disconnect()` (closes the socket and the
 subscription, then flushes), `flush()`, `sync()`, `compact()` and `destroy()`. `destroy()`
-releases every timer, socket, listener and subscription; await `flush()` or `disconnect()` first
-to keep unsaved edits. A compaction already in flight still finishes its deletes.
+releases every timer, socket, listener and subscription. It then starts one final best-effort
+append of queued and unconfirmed live edits. `await flush(); destroy()` (or `await
+disconnect()`) is the way to know they landed. A compaction already in flight still finishes
+its deletes.
 
 ## Links
 
