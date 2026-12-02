@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Trust framework
 
 Draft 0.5, 13 November 2026. Layer 4 of the paper's seven gaps.
@@ -13,15 +14,14 @@ real lender, a certified identity provider, or the bank it claims to be. A trust
 suite says how an agent finds that out: who it asks, in what order, what an answer looks
 like, and how far an answer reaches.
 
-The trust anchor store holds trust roots. These are parties, such as contacts, trusted
-directly for particular purposes, and the frameworks and registries the agent consults.
-The identity verifier keeps keys separately. For other parties the agent consults institutions
-such as a business register to confirm that a company exists, a regulator to confirm that it
-may lend, or a certification scheme to check that an identity provider meets a standard.
-Those institutions are themselves
-arranged in chains, and the chains have roots, usually national. So a lookup works the way a
-name lookup works in the domain name system: start local, then start at a root and follow
-delegations until someone can answer.
+The trust anchor store holds the principal's own list with pinned keys, the roots the
+principal accepts, and lookup answers until they expire. A person trusts a handful of
+people and services directly, each for particular things. For everyone else they rely on
+institutions: a business register to say a company exists, a regulator to say it may lend,
+a certification scheme to say an identity provider meets a standard. Those institutions are
+themselves arranged in chains, and the chains have roots, usually national. So a lookup works
+the way a name lookup works in the domain name system: start local, then start at a root and
+follow delegations until someone can answer.
 
 An answer is always scoped. "Accepted" on its own means nothing. The answer is "accepted as
 a mortgage lender", "accepted as an authority for balances of its own accounts", "accepted
@@ -34,9 +34,9 @@ to attest face checks at this level".
   for this function; is this party accepted to attest derivations under this rule (DER-15).
   For a derived statement the "source" question is asked about the issuer of each input,
   not about whoever worked out the result (DER-18).
-- **TF-2. The principal's own list.** How the principal's direct choices are held. Each
-  entry names a party, what it is accepted for, and until when. The identity suite
-  establishes the party's key separately. An entry can also block (CORE-K-3).
+- **TF-2. The principal's own list.** How the principal's direct choices are held: each entry
+  names a party, its key, what it is accepted for, and until when. An entry can also block
+  (CORE-K-3).
 - **TF-3. Roots.** Which roots a principal can accept, how a root is named, and how its key
   is obtained. Accepting a root is the principal's decision, or their operator's on their
   behalf with their knowledge.
@@ -106,10 +106,10 @@ so in its description.
 
 ### `pinned-list`
 
-Only step 1 above. Each party the agent deals with is listed by hand with what it is
-accepted for. The identity verifier pins the party's key. This suite suits closed groups,
-tests and first contact between two people who know each other. It does not scale to
-dealing with strangers, which is the reason for the baseline.
+Only step 1 above. Every party the agent deals with is listed by hand with its key and what
+it is accepted for. Suitable for closed groups, tests and first contact between two people
+who know each other. It does not scale to dealing with strangers, which is the reason for
+the baseline.
 
 ### `federation`
 

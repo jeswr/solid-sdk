@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Reference architecture
 
 Draft 0.5, 13 November 2026. Not normative, except where it cites a requirement of the
@@ -28,7 +29,7 @@ long as its traces conform.
                        └──────────────────────────────────────────┬────────────────┘
                                                                   │ step-up authorization
                                                                   ▼
-                                                      principal or named approver
+                                                             the principal
 ```
 
 There are four active parts and four stores.
@@ -44,11 +45,8 @@ There are four active parts and four stores.
 |---|---|---|
 | Policies | The mandate, including its limits, other rules set by the principal, and the domain profiles in force | The principal, through the gate |
 | Memory | Admitted facts, each with its source, terms, age and method | The inbound gate only |
-| Trust anchor store | Trust roots: parties trusted directly, such as contacts, and the trust frameworks and registries the agent consults | The principal |
+| Trust anchor store | The principal's own list, including pinned keys, the roots they accept, and lookup answers kept until they expire | The principal. The inbound gate writes lookup answers |
 | Record | One entry per check, outcome, approval and action | Both gates. Append-only |
-
-The agent resolves other parties through those roots. The identity verifier holds key
-material separately from the trust anchor store, which holds no keys.
 
 The core is a black box on purpose. Nothing in the design depends on how it works or on its
 being right. That is what lets the same design hold a small scripted program today and a
@@ -72,11 +70,11 @@ than the sender needs.
 
 **Out.** The core proposes an action: send this, ask for that, accept an offer. The gate
 runs mandate, recipient, disclosure, conditions of use and accountability, in that order.
-The mandate check covers spending, rate and step limits. For step-up authorization, the
-gate holds the action and asks the principal, or an approver the mandate names, to approve
-that exact action. The gate builds the request from the action itself. If everything
-passes, the gate writes the decision to the record, signs the message and hands it to the
-transport.
+The mandate check covers spending, rate and step limits. If the mandate says the principal
+must approve, the gate holds the action for step-up authorization and asks the principal
+to approve that exact action. The gate builds the request from the action itself. If
+everything passes, the gate writes the decision to the record, signs the message and hands
+it to the transport.
 
 A message that needs nothing from the core, such as a receipt, still passes both gates.
 
@@ -122,20 +120,18 @@ The same shape fits different principals and different ways of holding data.
 ### 4.1 A personal agent
 
 The principal is a person. Policies are few and written in their terms: limits on money,
-on who may be dealt with, on what needs asking. The trust anchor store starts with the
-frameworks and registries the operator suggests, which the principal accepts or changes,
-and the contacts the principal trusts directly. Step-up authorization requests reach
-them in chat or as a notification, and the stronger levels use a passkey or an identity
-provider. This is the variant the worked example shows.
+on who may be dealt with, on what needs asking. The trust anchor store starts with the roots
+their operator suggests, which they accept or change, and their own short list. Step-up
+authorization requests reach them in chat or as a notification, and the stronger levels
+use a passkey or an identity provider. This is the variant the worked example shows.
 
 ### 4.2 An organization's agent
 
 The principal is an organization. Three things change. The mandate is issued under the
 organization's own governance, by an officer who can bind it; competence is established by
-a register (CORE-D-3). A step-up authorization request goes to the role or queue the
-mandate names, and the record names who answered. There are usually many agents under one
-organization: each has its own key and its own mandate, narrower than the organization's
-authority (CORE-S-3).
+a register (CORE-D-3). A step-up authorization request goes to a role or a queue, and the
+record names who answered. There are usually many agents under one organization: each
+has its own key and its own mandate, narrower than the organization's authority (CORE-S-3).
 
 ### 4.3 A service with no core
 

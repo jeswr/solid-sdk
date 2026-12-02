@@ -35,7 +35,7 @@
       "state": "scenario=mortgage-main&config=baseline&step=8&level=checks&focus=bank.check.source",
       "target": "inspector.resolution",
       "title": "Trust is looked up",
-      "text": "The trust anchor store holds trust roots: contacts and other parties trusted directly, plus the frameworks and registries the agent consults. For other parties, it follows a chain from a root to the register that can answer. The inspector shows the path each answer came from."
+      "text": "The trust anchor store holds the principal’s own list with pinned keys, accepted roots, and cached lookup answers. For other parties, the agent follows a chain from an accepted root to the register that can answer. The inspector shows the path each answer came from."
     },
     {
       "view": "explore",

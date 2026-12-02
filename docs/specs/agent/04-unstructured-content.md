@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Content that does not fit
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
@@ -155,9 +156,9 @@ hotel", and the agent does.
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. For these the outcome is step-up authorization by the principal or an
-  approver the mandate names. The record keeps the digest of what the approver was shown
-  and what they decided.
+  meaning. For these the outcome is step-up authorization by the principal, or the named
+  role in an organization. The record keeps the digest of what the person was shown and what
+  they decided.
 - **UNS-15. Unknown is not yes.** A term, a purpose or a kind of claim the agent does not
   have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.
 - **UNS-16. Rules written in advance.** Where there may be no time or no one to ask, the

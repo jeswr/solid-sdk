@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable: overview and map
 
 Draft 0.5, 13 November 2026.
@@ -41,9 +42,8 @@ reasoning sees it: integrity, trust framework, mandate, conditions of use, relia
 action the agent proposes passes five **outbound checks**, in order, before anything leaves:
 mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
 covers spending, rate and other limits. When the gate holds an action for **step-up
-authorization**, it asks the principal, or an approver the mandate names, to approve that exact
-action. The checks are ordinary code. Each check writes its verdict and the rule that decided
-it to a **record**.
+authorization**, it asks the principal to approve that exact action. The checks are
+ordinary code. Each check writes its verdict and the rule that decided it to a **record**.
 
 This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
 architecture, in the spirit of Kautz's taxonomy as set out by Garcez and Lamb ("Neurosymbolic

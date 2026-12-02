@@ -5,6 +5,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -45,7 +46,7 @@ actions need the principal's approval first.
 
 **Claim.** A statement about a subject, such as "Sam's balance on 11 November was 31,400".
 
-**Trust framework.** The party a claim comes from.
+**Source.** The party a claim comes from.
 
 **Issuer, holder, verifier.** As in the W3C Verifiable Credentials Data Model. The issuer
 makes a signed statement. The holder keeps it and presents it. The verifier checks it.
@@ -208,15 +209,14 @@ Each check gives one verdict.
 | `pass` | The check's question is answered yes, with support |
 | `fail` | The question is answered no |
 | `ask-more` | Inbound only. The question could be answered yes if the sender supplied something more |
-| `ask-principal` | Outbound only. The action needs step-up authorization |
+| `ask-principal` | Outbound only. The action is allowed only with the principal's step-up authorization |
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
 A run of inbound checks ends in one of three outcomes: **admit**, **ask for more**, or
 **refuse**. A run of outbound checks ends in one of three outcomes: **go**, **step-up
 authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
-the principal, or an approver the mandate names, to approve that exact action. An action
-outside the mandate's limits can be held only where the mandate permits an exception.
+the principal to approve that exact action.
 
 - **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. A later check
   MUST NOT run on a message whose integrity check did not pass.
@@ -224,7 +224,7 @@ outside the mandate's limits can be held only where the mandate permits an excep
   `not-applicable`.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
-  Outbound, it leads to stop or to step-up authorization when the mandate allows the
+  Outbound, it leads to stop, or to step-up authorization when the mandate allows the
   principal to decide such cases.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
@@ -316,17 +316,16 @@ rules. Deciding to accept an issuer is validation, not verification.
   costly work.
 - **CORE-IN-19.** Where no register covers a sender, a profile MAY let the principal decide.
   The gate then holds the message, shows none of it to the core, and asks the principal
-  whether to trust the sender directly for that purpose. The gate builds the request from
-  the sender's key, how the message arrived, and what the sender says it is. The record shows
+  whether to add the sender's key to their own list. The request is built by the gate: the
+  key, how the message arrived, and what the sender says it is. The record shows
   `source-unknown` and the question. A yes adds an entry limited to that party and purpose,
-  with an expiry, and the message is checked again from the start. The identity verifier
-  keeps the approved key binding separately. A no refuses it. An entry made this way is
-  never treated as more than the principal's own word.
+  with an expiry, and the message is checked again from the start. A no refuses it. An entry
+  made this way is never treated as more than the principal's own word.
 - **CORE-IN-20. A statement that fails, and the message that carried it.** A statement that
-  fails the trust framework or reliance check is not admitted and stays out of memory, whatever
-  happens to the rest of the message. When the operation the message belongs to needs a
-  claim of that kind, and the sender could cure the failure with another statement (from a
-  source the receiver accepts, made by an accepted method, fresher, or complete), the outcome
+  fails the trust framework or the reliance check is not admitted and stays out of memory,
+  whatever happens to the rest of the message. When the operation the message belongs to
+  needs a claim of that kind, and the sender could cure the failure with another statement
+  (from a source the receiver accepts, made by an accepted method, fresher, or complete), the outcome
   for the message is ask for more: the receiver names the kind of claim and what it would
   accept, and gives the reason the statement failed. When nothing the sender could supply
   would cure it, the outcome is refuse. An action proposed later that depends on a claim
@@ -384,13 +383,14 @@ CORE-OUT-7. A prohibition still stops the action.
   allows a task-budget exception for a payment, the signed approval MUST cover the task and
   the current step limit, action limit and action-window duration.
 - **CORE-OUT-7.** When an action needs step-up authorization, the request shown to the
-  principal, or an approver the mandate names, MUST be produced by the checking code from the
-  action and the rule that requires approval. It MUST NOT be text written by the core. The
-  approval MUST be bound to the exact action by digest, MUST expire, and MUST be usable once.
-  A payment approval request that includes a task-budget exception MUST state that the
-  exception covers this exact payment once in any action window until the approval expires.
+  principal MUST be produced by the checking code from the action and the rule that requires
+  approval. It MUST NOT be text written by the core. The approval MUST be bound to the exact
+  action by digest, MUST expire, and MUST be usable once. A payment approval request that
+  includes a task-budget exception MUST state that the exception covers this exact payment
+  once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
-  presented. The agent then requests step-up authorization in that form.
+  presented. The agent then asks the principal to approve in that form, as an ordinary
+  request for approval.
 - **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.

@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
+// AUTHORED-BY Codex GPT-6 (Brief 60-39c)
 // Reading views: Architecture, Message, Layers and suites, Tests, Roadmap. Classic script.
 (function () {
   'use strict';
@@ -62,7 +63,7 @@
     var h = '<div class="page arch">';
     h += '<header><p class="eyebrow">Reference architecture</p><h1>Two gates around a black box</h1>';
     h += '<p class="lede">Every agent in the walkthrough has the shape of a neurosymbolic agent. The core, usually a model and here a scripted stand-in, proposes. Ordinary code in two gates decides what comes in and what goes out, and writes every decision to a record. Select any part or check to read about it.</p></header>';
-    h += '<div class="arch-grid">' + qlist(M.inboundChecks, 'Inbound checks, in order') + figure(svg, 'The core sees only admitted, labelled data and holds no keys. Messages enter on the left and leave on the right. The trust anchor store holds the trust roots the agent uses for direct trust and external lookups.') + qlist(M.outboundChecks, 'Outbound checks, in order') + '</div>';
+    h += '<div class="arch-grid">' + qlist(M.inboundChecks, 'Inbound checks, in order') + figure(svg, 'The core sees only admitted, labelled data and holds no keys. Messages enter on the left and leave on the right. The trust anchor store holds the principal’s own list with pinned keys, accepted roots and cached lookup answers.') + qlist(M.outboundChecks, 'Outbound checks, in order') + '</div>';
     h += selPanel(sel);
     // Outcomes.
     h += '<h2>What each gate can decide</h2><div class="cards">';

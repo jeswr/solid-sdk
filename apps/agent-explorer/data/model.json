@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-39b)",
+  "x-authored-by": "Codex GPT-6 (Brief 60-39c)",
   "version": "0.9",
   "name": {
     "family": "Answerable",
@@ -44,7 +44,7 @@
     {
       "id": "trust-store",
       "name": "Trust anchor store",
-      "summary": "Holds trust roots: parties trusted directly, such as contacts, and the trust frameworks and registries the agent consults. The agent resolves other parties through those roots. The store holds no keys."
+      "summary": "Holds the principal’s own list with pinned keys, the roots they accept, and lookup answers the inbound gate caches until they expire."
     },
     {
       "id": "record",
@@ -123,7 +123,7 @@
       "name": "Mandate",
       "short": "Allowed and within limits?",
       "question": "Does the principal’s mandate allow this action, for this purpose and party, and is it within the spending, rate and step limits?",
-      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal, or an approver the mandate names, to approve that exact action. A changed action needs fresh approval.",
+      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal to approve that exact action. A changed action needs fresh approval.",
       "traceIds": [
         "mandate",
         "limits-approval"
@@ -135,7 +135,7 @@
       "name": "Recipient",
       "short": "Recipient verified?",
       "question": "Is the other side who it claims to be, and accredited for this?",
-      "detail": "Checks the recipient against the trust anchor store and any required registry lookup. The identity verifier checks the recipient’s key separately."
+      "detail": "Checks the recipient using a pinned key or a lookup through a sector register or federation."
     },
     {
       "id": "disclosure",
@@ -171,7 +171,7 @@
     {
       "id": "ask-principal",
       "name": "Step-up authorization",
-      "summary": "The gate asks the principal, or an approver the mandate names, to approve the exact action."
+      "summary": "The gate asks the principal to approve the exact action."
     },
     {
       "id": "stop",
@@ -422,7 +422,7 @@
         {
           "id": "pinned-list",
           "name": "Own list only",
-          "summary": "Only parties the principal trusts directly. The identity verifier pins their keys separately. For closed groups and tests.",
+          "summary": "Only parties the principal has listed by hand, each with a pinned key. For closed groups and tests.",
           "maturity": "this work",
           "basis": ""
         },
@@ -976,7 +976,7 @@
         "id": "ASI09",
         "name": "Human-agent trust exploitation",
         "risk": "The agent talks its principal into approving something they should not.",
-        "answer": "The approval request is built by the gate from the rule and the facts, not written by the model. High-risk actions can require step-up authorization that confirms the approver is present.",
+        "answer": "The gate builds the approval request from the rule and the facts. High-risk approvals require confirmation that the principal is present.",
         "where": [
           "limits-approval",
           "human-approval",
@@ -1163,13 +1163,13 @@
       },
       {
         "ours": "Trust anchor store",
-        "standard": "Trust roots",
-        "note": "The parties the agent trusts directly and the frameworks and registries it consults. The identity verifier holds keys separately."
+        "standard": "Trust store",
+        "note": "Holds the principal’s own list with pinned keys, the roots they accept, and cached lookup answers."
       },
       {
         "ours": "Step-up authorization",
         "standard": "Transaction approval",
-        "note": "The outbound gate holds an action until the principal, or an approver the mandate names, approves that exact action."
+        "note": "The outbound gate holds an action until the principal approves that exact action."
       },
       {
         "ours": "Agent description",
@@ -1185,12 +1185,12 @@
   },
   "trustResolution": {
     "title": "How the agent resolves trust",
-    "text": "The trust anchor store holds parties the principal trusts directly for particular tasks and the frameworks and registries the agent consults. For other parties, a lookup starts at an accepted root and follows delegations to the register that can answer. A national root can point to the business register for companies and to a regulator’s register for lenders. An international root can link national ones. Each answer is signed, says how fresh it is, and is kept with the lookup path.",
+    "text": "The trust anchor store holds the principal’s own list with pinned keys and the roots they accept. For other parties, a lookup starts at an accepted root and follows delegations to the register that can answer. A national root can point to the business register for companies and to a regulator’s register for lenders. An international root can link national ones. Each answer is signed, and the inbound gate caches it with its lookup path until it expires.",
     "levels": [
       {
         "id": "own-list",
         "name": "The principal's own list",
-        "text": "Friends, family and services the principal trusts, each for named tasks. Checked first. Can also block."
+        "text": "Friends, family and services the principal trusts, each with a pinned key and named tasks. Checked first. Can also block."
       },
       {
         "id": "root",

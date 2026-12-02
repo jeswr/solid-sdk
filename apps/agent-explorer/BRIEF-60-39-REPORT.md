@@ -1,7 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Brief 60-39 report
 
-The spec and explorer now use the paper’s five inbound and five outbound check names. Outbound Mandate includes spending, rate and step limits. Step-up authorization holds the exact action for the principal or an approver named in the mandate. The trust anchor store describes direct trust and the frameworks and registries consulted, with keys held separately by the identity verifier.
+The spec and explorer now use the paper’s five inbound and five outbound check names. Outbound Mandate includes spending, rate and step limits. Step-up authorization holds the exact action for the principal to approve. The trust anchor store holds the principal’s own list with pinned keys, the roots they accept, and lookup answers the inbound gate caches until they expire.
 
 The reference architecture maps the ten named checks to all eleven trace IDs. The explorer shows the more severe recorded verdict from `mandate` and `limits-approval` on the Mandate row and lists both sub-results in its tooltip. The trace IDs and conformance clause IDs retain their original values.
 
@@ -40,3 +40,17 @@ The engine import completed after the catalogue sorter was updated to accept mor
 | `data/roadmap.json` and its view; `60-evaluation.md` and Evaluation matrix; `data/scenarios.json`, `data/scenario-runs.json`, and evaluation data; explorer top navigation, final tour stop, `index.html` and `README.md` | These list work phases, benchmarks, scenarios, configurations or site sections. |
 
 Explorer `pnpm test` passed all 109 tests. The bundled-view regression checks the complete property sequence in the overview, Specs navigation and standards table, plus the corresponding conformance groups, Layers rows, Explore controls, Requirements terms and use-case chips. The agent layer guard and `git diff --check` passed. The full workspace gate stopped at `@jeswr/app-shell` because TypeScript could not resolve `react`, `react/jsx-runtime` and `lucide-react`.
+
+## Brief 60-39c — review fixes
+
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
+
+- **CORE-IN-19.** The gate asks the principal whether to add the sender’s key to their own list. Approval adds a scoped entry with an expiry and triggers a fresh check of the message.
+- **CORE-OUT-7.** The gate builds the step-up authorization request shown to the principal. The approval is bound to the exact action by digest, expires, and can be used once. The payment exception keeps its original scope.
+- **CORE-OUT-8.** A request for stronger approval goes to the principal in the form the receiver asks for.
+- **UNS-14.** The principal or the named role in an organization decides. The record keeps the digest of what that person saw and decided.
+- **TF-2.** Each entry in the principal’s own list names the party, its key, what it is accepted for, and until when. An entry can also block a party.
+
+The architecture and explorer show the principal’s own list with pinned keys, accepted roots and lookup answers cached by the inbound gate until expiry. The identity suite again describes key lookup from the principal’s list and from trust framework answers. The mortgage walkthrough names the inbound Trust framework check at step 4 and outbound Accountability at step 14.
+
+The wording scan found zero matches with the requested exclusions. Comparing 299 full clause texts against `e815a5caa` found 18 clauses with check-name or outcome-name updates. All 109 explorer tests, the agent layer guard, and `git diff --check` passed. The full workspace gate stopped at `create-solid-app` because TypeScript could not resolve `jose`.

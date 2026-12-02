@@ -3,6 +3,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Mortgage profile
 
 Draft 0.5, 13 November 2026. The worked example. Everyone in it is fictional.
@@ -145,17 +146,17 @@ Two things are agreed in the story, and they are kept apart.
 | 1 | Sam signs the mandate | |
 | 2 | Sam asks for a mortgage in principle | |
 | 3 | The agent queries the index with no personal data, verifies each product record against its lender, and looks North Bank up: direct trust, trust root, sector register | Inbound trust framework on each record; outbound recipient, with the lookup path |
-| 4 | The agents exchange descriptions and settle on the baseline | Inbound integrity and source on the description |
+| 4 | The agents exchange descriptions and settle on the baseline | Inbound integrity and trust framework on the description |
 | 5 | North Bank states the evidence it needs and its terms | Inbound mandate and conditions of use |
 | 6 | The agent asks Harbour Bank for a balance | Outbound mandate, recipient, disclosure |
 | 7 | Harbour Bank admits the request but needs a stronger approval: `ask-more`, `assurance-insufficient`, and a challenge | Harbour Bank's inbound mandate |
 | 8 | The gate asks Sam for a face check. The identity provider attests it. The request is sent again | Step-up authorization following the outbound mandate check |
 | 9 | Harbour Bank returns a signed balance with terms. Paywell returns pay records | |
-| 10 | The agent verifies each statement, evaluates its trust framework, conditions of use and reliance, and stores it with its labels | All five inbound checks; store |
+| 10 | The agent verifies each statement, checks its source, terms and fitness for the task, and stores it with its labels | All five inbound checks; store |
 | 11 | The core proposes sharing the evidence. The gate asks Sam, in its own words. Sam approves. The application goes | All five outbound checks; step-up authorization |
-| 12 | North Bank verifies the application: Sam's mandate and each statement's trust framework, conditions of use and reliance | All five inbound checks |
+| 12 | North Bank verifies the application: Sam's mandate, each statement's source through the register, its terms, and its fitness for the task | All five inbound checks |
 | 13 | North Bank sends an offer. The gate compares it with the product record and Sam's limits and asks Sam. Sam approves; the agent accepts by digest | Inbound trust framework; outbound mandate and step-up authorization |
-| 14 | Each side closes its record and gives the other its latest digest | Evidence |
+| 14 | Each side closes its record and gives the other its latest digest | Outbound accountability |
 
 `mortgage-core` is the same story without steps 3 (index), 7 and 8, ending at the decision
 in principle.
