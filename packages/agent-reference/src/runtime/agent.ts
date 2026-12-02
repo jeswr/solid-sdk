@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
@@ -128,6 +129,18 @@ import type {
   ProofBinds,
   StoredDerivedRequest,
 } from "../derive/verifiers.js";
+import {
+  PAYMENT_INSTRUCTION_ADAPTER,
+  VALUATION_OP,
+  valuationFeeInput,
+} from "../domains/mortgage.js";
+import {
+  CALENDAR_ADAPTER,
+  calendarHoldInput,
+  meetingTermsSchema,
+  PAYMENT_OP,
+  SCHEDULE_OP,
+} from "../domains/scheduling.js";
 import { checkApprovalRelease } from "../gates/approval-release.js";
 import {
   type ApprovalsRule,
@@ -276,7 +289,7 @@ import {
   type ScenarioRunManifest,
   selectConfiguration,
 } from "../profile/description.js";
-import { PILOT_PROFILE } from "../profile/vocabulary.js";
+import { PILOT_PROFILE, PURPOSE } from "../profile/vocabulary.js";
 import { SettlementError } from "../settlement/adapter.js";
 import { readCarried } from "../settlement/carried.js";
 import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
@@ -10356,8 +10369,29 @@ export class AgentRuntime {
     // Support references are consumed by the gate. When omitted by the executor,
     // the signed action still binds them and separately commits to the adapter input.
     const { support, ...parameters } = intent.parameters;
-    if (!Array.isArray(support) || parametersDigest !== digestOf(parameters)) return undefined;
-    return { ...plan, intent: { ...intent, effectParametersDigest: parametersDigest } };
+    const effectParametersDigest =
+      Array.isArray(support) && parametersDigest === digestOf(parameters)
+        ? parametersDigest
+        : this.localEffectInputDigest(plan);
+    return effectParametersDigest
+      ? { ...plan, intent: { ...intent, effectParametersDigest } }
+      : undefined;
+  }
+
+  private localEffectInputDigest(plan: EffectPlan): string | undefined {
+    // A local use can have separate policy facts and adapter arguments. Bind both, including
+    // the key some adapters use to resolve their endpoint, and reject conflicting shared facts.
+    if (
+      plan.intent.action !== "use" ||
+      this.state.tasks[plan.intent.conversation]?.effectKey !== plan.key ||
+      Object.entries(plan.params).some(
+        ([key, value]) =>
+          Object.hasOwn(plan.intent.parameters, key) &&
+          digestOf(plan.intent.parameters[key]) !== digestOf(value),
+      )
+    )
+      return undefined;
+    return digestOf({ key: plan.key, params: plan.params });
   }
 
   private effectBindingMatches(plan: EffectPlan): boolean {
@@ -10369,10 +10403,99 @@ export class AgentRuntime {
       effectAdapter === plan.adapter &&
       (effectParametersDigest === undefined
         ? actual === digestOf(plan.intent.parameters)
-        : Array.isArray(support) &&
-          actual === effectParametersDigest &&
-          actual === digestOf(parameters))
+        : (Array.isArray(support) &&
+            actual === effectParametersDigest &&
+            actual === digestOf(parameters)) ||
+          effectParametersDigest === this.localEffectInputDigest(plan))
     );
+  }
+
+  /** Some protocol approvals cover the agreement that prescribes a fixed adapter call. */
+  private agreementBindsEffect(plan: EffectPlan, owner: Iri, basis: Iri): boolean {
+    const { intent } = plan;
+    const approval = this.usableOwnerApproval(intent, this.now(), false);
+    const binding = approval?.releaseBinding;
+    const agreement = this.state.agreements[basis];
+    if (
+      !binding ||
+      (binding.kind !== "propose" && binding.kind !== "accept") ||
+      !agreement ||
+      intent.conversation !== owner ||
+      this.state.conversations[owner]?.agreement !== basis
+    )
+      return false;
+
+    const offer = this.retainedMessageViews.get(agreement.offer);
+    const accept = this.retainedMessageViews.get(agreement.acceptance);
+    if (offer?.kind !== "propose" || accept?.kind !== "accept") return false;
+    const { terms, termsDigest, operation } = offer.body;
+    const { selection } = accept.body;
+    const outbound = binding.kind === "propose" ? offer : accept;
+    const peer = binding.kind === "propose" ? accept : offer;
+    if (
+      offer.conversation !== owner ||
+      accept.conversation !== owner ||
+      accept.body.proposal !== offer.id ||
+      accept.body.termsDigest !== termsDigest ||
+      accept.body.agreement !== basis ||
+      derivedUrn("agreement", { proposal: offer.id, termsDigest, selection: selection ?? null }) !==
+        basis ||
+      digestOf(terms) !== termsDigest ||
+      intent.parameters.termsDigest !== termsDigest ||
+      intent.operation !== operation.id ||
+      outbound.from.actor !== this.identity.actor ||
+      outbound.from.onBehalfOf !== this.identity.party ||
+      this.state.recordMessages[outbound.id]?.direction !== "out" ||
+      this.state.recordMessages[peer.id]?.direction !== "in" ||
+      !intent.recipient ||
+      intent.recipient !== peer.from.onBehalfOf ||
+      !checkApprovalRelease({
+        message: { live: outbound },
+        intent: ActionIntentNode.toNode(intent),
+        binding,
+        termsDigest,
+      })
+    )
+      return false;
+
+    if (
+      operationKey(operation) === operationKey(SCHEDULE_OP) &&
+      plan.adapter === CALENDAR_ADAPTER
+    ) {
+      const meeting = meetingTermsSchema.safeParse(terms);
+      if (!meeting.success) return false;
+      const fee =
+        outbound.kind === "accept" &&
+        meeting.data.fee.payableBy === "acceptor" &&
+        meeting.data.fee.amount > 0;
+      const params = calendarHoldInput(meeting.data, selection, owner);
+      return (
+        intent.purpose === PURPOSE.scheduling &&
+        intent.action === (fee ? "compensate" : "use") &&
+        intent.target === (fee ? PAYMENT_OP : SCHEDULE_OP.id) &&
+        plan.key === derivedUrn("domain-item", { agreement: basis, actor: this.identity.actor }) &&
+        params !== undefined &&
+        digestOf(params) === digestOf(plan.params)
+      );
+    }
+    if (
+      outbound.kind === "accept" &&
+      operationKey(operation) === operationKey(VALUATION_OP) &&
+      plan.adapter === PAYMENT_INSTRUCTION_ADAPTER &&
+      intent.purpose === PURPOSE.mortgageApplication &&
+      intent.action === "compensate" &&
+      intent.target === PAYMENT_OP &&
+      plan.key === derivedUrn("domain-item", { agreement: basis, item: "fee" })
+    ) {
+      const params = valuationFeeInput(terms, intent.recipient);
+      return (
+        params !== undefined &&
+        params.amount === intent.parameters.amount &&
+        params.currency === intent.parameters.currency &&
+        digestOf(params) === digestOf(plan.params)
+      );
+    }
+    return false;
   }
 
   private effectPlanMatches(plan: EffectPlan, saved: EffectState): boolean {
@@ -10442,7 +10565,12 @@ export class AgentRuntime {
       reason = "approval-denied";
     else if (decision && decision.outcome !== "permit" && decision.outcome !== "approval-required")
       reason = "not-authorised";
-    else if ((needsOwner || designated) && !intent.effectAdapter) reason = "approval-mismatch";
+    else if (
+      !intent.effectAdapter &&
+      (designated ||
+        (needsOwner && !this.agreementBindsEffect(plan, saved.conversation, saved.basis)))
+    )
+      reason = "approval-mismatch";
 
     if (reason)
       for (const verdict of this.outbound.rejectEffect(intent, reason)) this.record(verdict);
@@ -10468,9 +10596,13 @@ export class AgentRuntime {
         this.record(verdict);
       return [];
     }
-    if (!plan.intent.effectAdapter && this.effectNeedsBinding(plan.intent, ownerId)) {
+    if (
+      !plan.intent.effectAdapter &&
+      this.effectNeedsBinding(plan.intent, ownerId) &&
+      !this.agreementBindsEffect(plan, ownerId, basis)
+    ) {
       // Preserve earlier gate refusals when this new proposal cannot be bound.
-      // An unbound plan can never proceed on a signed approval.
+      // Without an agreed adapter call, an approval requires a direct binding.
       plan = this.bindEffectPlan(plan) ?? plan;
     }
     if (!this.effectBindingMatches(plan)) {
@@ -10692,7 +10824,7 @@ export class AgentRuntime {
     const approvalRefusal = this.finalEffectRefusal(
       plan,
       planned,
-      capture.ownerApprovalRequired ?? false,
+      capture.ownerApprovalRequired === true || decision.basis === "owner-approval",
       !!expiryGrant,
     );
     if (approvalRefusal) {

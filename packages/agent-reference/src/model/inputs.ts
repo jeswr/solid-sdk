@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -174,7 +175,7 @@ export interface ActionIntent {
   readonly recipient?: Iri;
   /** Local adapter bound into an effect approval. */
   readonly effectAdapter?: string;
-  /** Exact adapter parameters when the gate also carries authorisation-only references. */
+  /** Commitment to separate adapter arguments, including the key for a local use. */
   readonly effectParametersDigest?: string;
   /** Consequential parameters (exact terms digest, amounts, fields). */
   readonly parameters: JsonObject;

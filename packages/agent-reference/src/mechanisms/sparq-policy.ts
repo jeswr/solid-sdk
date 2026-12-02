@@ -230,6 +230,10 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
         };
       const verdict = verdictFromResponse(run.stdout ?? "", run.status, label);
       if (verdict.effect !== "permit") return verdict;
+      // A permit that names no rule carries no matched permission. The mandate check then
+      // refuses it as indeterminate whenever any permission in the policy names approvers or
+      // a limit, because it cannot tell which rule applies.
+      if (verdict.matchedRule === undefined) return verdict;
       const matches = (policy.permissions ?? []).filter(
         (rule, i) => policyRuleId(policy, "permission", rule, i) === verdict.matchedRule,
       );

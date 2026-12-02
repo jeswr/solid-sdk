@@ -1,13 +1,23 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
+import { DirectBus } from "../src/bindings/direct.js";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
 import type { JsonObject } from "../src/core/types.js";
+import {
+  buildMeetingTerms,
+  CalendarHoldAdapter,
+  MEETING_MODEL,
+  SCHEDULE_OP,
+  SchedulingHandler,
+  SyntheticCalendar,
+} from "../src/domains/scheduling.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import {
@@ -17,6 +27,7 @@ import {
 } from "../src/gates/approvals.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
+import { schedulingMandate } from "../src/mandates.js";
 import {
   evaluateIntent,
   loadMandate,
@@ -74,6 +85,7 @@ async function fixture({
   recordMirror,
   uncertain = false,
   support,
+  adapterInput,
   webId = false,
   invoke = false,
 }: {
@@ -92,6 +104,7 @@ async function fixture({
   recordMirror?: GateContext["recordMirror"];
   uncertain?: boolean;
   support?: readonly string[];
+  adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
 } = {}) {
@@ -281,7 +294,7 @@ async function fixture({
     expect(admission, JSON.stringify(ledger.entries().slice(-12))).toMatchObject({ admitted: 1 });
   }
   const parameters = { language: "en", text: "private text from the core" };
-  const propose = (task = conversation, on = runtime, params: JsonObject = parameters) =>
+  const propose = (task = conversation, on = runtime, params = adapterInput ?? parameters) =>
     on.runTask({
       taskId: task,
       kind: "publish-note",
@@ -599,6 +612,94 @@ it("binds the adapter input separately when the gate holds support references", 
 
   expect((await f.submit()).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
+});
+
+it("holds a local use for approval of its exact adapter arguments", async () => {
+  const adapterInput = { language: "en", destination: "notes" };
+  const f = await fixture({ rules: [permission], adapterInput });
+  expect(f.pending.intent).toMatchObject({
+    effectAdapter: adapter,
+    effectParametersDigest: digestOf({ key: `${conversation}:effect`, params: adapterInput }),
+  });
+  expect(f.pending.actionDigest).toBe(digestOf(f.pending.intent));
+  const approval = await f.ownerApproval();
+  const snapshot = f.store.load();
+  const hold = snapshot.pending[f.pending.actionDigest]!;
+  const stored = snapshot.effects[`${conversation}:effect`]!;
+  const continuation = hold.continuation as { plan: JsonObject };
+  const changed = { ...adapterInput, destination: "other-notes" };
+  snapshot.pending[hold.actionDigest] = {
+    ...hold,
+    continuation: { ...continuation, plan: { ...continuation.plan, params: changed } },
+  };
+  snapshot.effects[stored.key] = { ...stored, params: changed };
+  const reopened = await f.open(MemoryStateStore.from(snapshot));
+  expect(await reopened.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-mismatch",
+  });
+  expect(f.released()).toBe(0);
+  expect(await f.runtime.submitApproval(approval)).toMatchObject({ disposition: "accepted" });
+  expect(f.released()).toBe(1);
+});
+
+it("refuses a calendar effect for a different offered slot than the one accepted", async () => {
+  const cast = new Cast(() => new Date(at));
+  const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
+  const bob = { name: "bob", party: "https://bob.example/#me", actor: "urn:bob:agent" };
+  await cast.add(alice, schedulingMandate([]), [SCHEDULE_OP.id]);
+  await cast.add(bob, schedulingMandate([alice.party]), [SCHEDULE_OP.id]);
+  cast.introduce("alice", "bob");
+  const calendar = () =>
+    new SyntheticCalendar({
+      timeZone: "UTC",
+      workingHours: { start: "09:00", end: "17:00", days: [5] },
+      busy: [],
+      holds: {},
+    });
+  const aliceCalendar = calendar();
+  const bobCalendar = calendar();
+  const terms = buildMeetingTerms({
+    title: "meeting",
+    calendar: aliceCalendar,
+    durationMinutes: 30,
+    window: { start: end, end: "2026-11-13T12:00:00.000Z" },
+    now: at,
+  });
+  const alternate = terms.candidates[1]!;
+  const handler = new SchedulingHandler(aliceCalendar);
+  const planAgreement = handler.onAgreement.bind(handler);
+  vi.spyOn(handler, "onAgreement").mockImplementation((context, agreement, role) => {
+    const plan = planAgreement(context, agreement, role);
+    return {
+      ...plan,
+      effects: plan.effects?.map((effect) => ({
+        ...effect,
+        params: { ...effect.params, ...alternate },
+      })),
+    };
+  });
+  const local = await cast.runtime("alice", [handler], [new CalendarHoldAdapter(aliceCalendar)]);
+  const remote = await cast.runtime(
+    "bob",
+    [new SchedulingHandler(bobCalendar)],
+    [new CalendarHoldAdapter(bobCalendar)],
+  );
+  const start = await local.runtime.startNegotiation({
+    peer: { actor: bob.actor, party: bob.party },
+    operation: SCHEDULE_OP,
+    terms: terms as unknown as JsonObject,
+    models: [MEETING_MODEL],
+  });
+  const bus = new DirectBus().register(local.runtime, remote.runtime).send(local.runtime, start);
+  await bus.run();
+  const [pending] = local.runtime.pendingApprovals();
+  const approval = await cast.approval("alice", pending!.actionDigest, pending!.conversation);
+  bus.send(local.runtime, await local.runtime.submitApproval(approval));
+  await bus.run();
+  expect(remote.runtime.effectStates()).toMatchObject([{ conclusion: "completed" }]);
+  expect(local.runtime.effectStates()).toMatchObject([{ conclusion: "not-executed" }]);
+  expect(aliceCalendar.data.holds).toEqual({});
 });
 
 it.each(["params", "adapter"] as const)("refuses changed %s on reconciliation", async (field) => {
