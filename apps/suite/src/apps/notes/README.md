@@ -82,7 +82,10 @@ view-only collaborators can browse but cannot restore.
 A confirmed restore flushes pending drafts, then saves the selected title and body
 through the normal conditional draft writer. It preserves labels and reminders.
 The same PUT records a named “Before restore” revision, including edits made inside
-the ten-minute automatic snapshot interval. Histories retain at most twenty entries.
+the ten-minute automatic snapshot interval, unless the newest revision already holds the
+replaced title and body (flipping between two versions adds no copies). Histories retain at
+most twenty entries and at most 4 MiB of revision titles and bodies; the oldest entries go
+first, and the newest revision is always kept.
 Conflicts, permission failures and retries use the normal editor recovery controls;
 restore intent survives draft recovery so a retried restore also preserves the
 replaced content. New revision snapshots store titles. Older revisions that have no

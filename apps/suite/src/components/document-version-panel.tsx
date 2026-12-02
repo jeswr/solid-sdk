@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { ReactNode, Ref } from "react";
@@ -73,8 +74,12 @@ export function DocumentVersionPanel({
               aria-current={selectedId === entry.id ? "true" : undefined}
               onClick={() => choose(entry.id)}
             >
-              {entry.label && <span>{entry.label}</span>}
-              <time dateTime={entry.created}>{new Date(entry.created).toLocaleString()}</time>
+              {/* Each part is its own line, with a space so the accessible name is not run together. */}
+              {entry.label && <span className="document-version-label">{entry.label}</span>}
+              {entry.label && " "}
+              <time className="document-version-time" dateTime={entry.created}>
+                {new Date(entry.created).toLocaleString()}
+              </time>{" "}
               <small title={entry.authorId} aria-description={entry.authorId}>
                 {entry.author || "Unknown author"}
               </small>

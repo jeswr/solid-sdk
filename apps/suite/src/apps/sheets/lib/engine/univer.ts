@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { CanceledError, ICommandService, IUndoRedoService, Rectangle } from "@univerjs/core";
 import { UniverSheetsConditionalFormattingPreset } from "@univerjs/preset-sheets-conditional-formatting";
@@ -55,10 +56,10 @@ import { type AnchorDeletions, WorkbookCommentAnchors } from "../comments/anchor
 import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comments/selector";
 import type { MountEngine, Snapshot } from "../contract";
 import {
+  openCellLink,
   presetLinkTarget,
   sanitizeCellLinks,
   sanitizeWorkbookLinks,
-  validLink,
 } from "../hyperlinks";
 import { serializeSnapshot } from "../model/snapshot";
 import type { AxisRange, StructuralEdit } from "../refs/model";
@@ -165,8 +166,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       UniverSheetsHyperLinkPreset({
         urlHandler: {
           navigateToOtherWebsite(url) {
-            const safe = validLink(url);
-            if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+            openCellLink(url);
           },
         },
       }),

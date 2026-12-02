@@ -1,12 +1,40 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { Table2 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
 
-export function SheetsEmpty({ query, onClear }: { query: string; onClear: () => void }) {
-  return query ? (
+/**
+ * Choose the error-state category for a workbook that failed to open. Only a transport
+ * failure is "offline" or "unreachable" (with Retry); a refused read or an unusable link
+ * is not something Retry can fix.
+ */
+export function workbookLoadCategory(error: unknown, offline: boolean): SheetsLoadCategory {
+  if (error instanceof WorkbookNotFoundError && error.reason === "forbidden") return "forbidden";
+  if (error instanceof PrivateWorkbookError) return "forbidden";
+  if (error instanceof WorkbookLinkError) return "unsupported";
+  return offline ? "offline" : "unreachable";
+}
+
+export type SheetsLoadCategory = "offline" | "unreachable" | "forbidden" | "unsupported";
+
+/**
+ * @param hasRows whether the pod holds any spreadsheet at all; with none, the first-use
+ * state (and its New spreadsheet action) wins over a search miss.
+ */
+export function SheetsEmpty({
+  query,
+  onClear,
+  hasRows = true,
+}: {
+  query: string;
+  onClear: () => void;
+  hasRows?: boolean;
+}) {
+  return query && hasRows ? (
     <EmptyState variant="filtered-empty" query={query} onClearFilters={onClear} />
   ) : (
     <EmptyState
@@ -25,20 +53,29 @@ export function SheetsEmpty({ query, onClear }: { query: string; onClear: () => 
 export function SheetsLoadError({
   onRetry,
   offline,
+  category,
   message,
+  backLink = true,
   children,
 }: {
   onRetry: () => void;
   offline: boolean;
+  /** Overrides the transport category, e.g. from `workbookLoadCategory`. */
+  category?: SheetsLoadCategory;
   message: string;
+  /** False on the list itself, where a link back to `/sheets` goes nowhere. */
+  backLink?: boolean;
   /** Extra recovery, such as consent to open a shared workbook with the account. */
   children?: ReactNode;
 }) {
   return (
-    <ErrorState error={offline ? "offline" : "unreachable"} actions={{ retry: onRetry }}>
+    <ErrorState
+      error={category ?? (offline ? "offline" : "unreachable")}
+      actions={{ retry: onRetry }}
+    >
       <p>{message}</p>
       {children}
-      <Link href="/sheets">Back to spreadsheets</Link>
+      {backLink && <Link href="/sheets">Back to spreadsheets</Link>}
     </ErrorState>
   );
 }

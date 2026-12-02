@@ -34,7 +34,9 @@ credentials or embedded controls are allowed. Links open in a new tab with
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
 as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
-save, reload and copy. CSV exports use link URL text instead of its label; CSV imports keep
+save, reload and copy. CSV exports use link URL text instead of its label when the link
+covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
+followed by the URLs in parentheses. CSV imports keep
 all fields as text, including formula-looking fields. XLSX import/export keeps visible
 labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
 

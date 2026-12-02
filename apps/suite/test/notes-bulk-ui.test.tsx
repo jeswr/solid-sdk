@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import { NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
 import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
@@ -764,4 +765,83 @@ it.each([
   await act(() => options.action.onClick());
   expect(failing).toHaveBeenCalledTimes(1);
   expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
+});
+
+it("ignores Notes keys while a menu is open or focused, so menu typeahead never acts (pr522 F4)", async () => {
+  await mount(render());
+  await act(() => button("Alpha").focus());
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  const item = document.createElement("button");
+  item.setAttribute("role", "menuitem");
+  menu.append(item);
+  document.body.append(menu);
+  await key(document.body, "e");
+  await key(document.body, "#", true);
+  await act(() => item.focus());
+  await key(item, "f");
+  await key(item, "x");
+  menu.remove();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.pin).not.toHaveBeenCalled();
+  expect(toolbar()).toBeNull();
+});
+
+it("starts a new range after an action clears the selection, not from the old anchor (pr522 F5)", async () => {
+  // Search keeps archived notes listed, so the same cards stay visible after the action.
+  mocks.context.move.mockImplementation(async (note: StoredNote) => note);
+  await mount(render("search", "", { q: "", label: "Work" }));
+  const titles = [...document.querySelectorAll(".notes-card h3")].map(
+    (element) => element.textContent as string,
+  );
+  expect(titles).toHaveLength(3);
+  await click(checkbox(titles[0] as string));
+  await click(button("Archive", toolbar()));
+  expect(toolbar()).toBeNull();
+  await act(() =>
+    checkbox(titles[2] as string).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    ),
+  );
+  expect(document.querySelector("h1")?.textContent).toBe("1 selected");
+  expect(checkbox(titles[0] as string).checked).toBe(false);
+});
+
+it("keeps an earlier failure and a newer selection when other actions and retries run (pr522 F6)", async () => {
+  let refuse = true;
+  mocks.context.move.mockImplementation(async (note: StoredNote) => {
+    if (refuse && note.url === saved("Beta").url) throw new Error("503");
+    mocks.context.notes = mocks.context.notes.filter((item: StoredNote) => item.url !== note.url);
+    return note;
+  });
+  await mount(render());
+  await click(checkbox("Beta"));
+  await click(button("Archive", toolbar()));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("couldn't be archived");
+  // An unrelated, successful action leaves the failure and its Retry in place.
+  await click(checkbox("Beta"));
+  await click(checkbox("Gamma"));
+  await click(button("Pin", toolbar()));
+  expect(mocks.context.pin).toHaveBeenCalledWith(saved("Gamma").url);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("couldn't be archived");
+  // The retry acts on Beta only and keeps the user's newer Gamma selection.
+  refuse = false;
+  expect(checkbox("Gamma").checked).toBe(true);
+  await click(button("Retry failed notes"));
+  expect(mocks.context.move).toHaveBeenLastCalledWith(saved("Beta"), "archive");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(checkbox("Beta")).toBeNull();
+  expect(checkbox("Gamma").checked).toBe(true);
+});
+
+it("moves focus to the page heading when the selection toolbar unmounts (pr522 F9)", async () => {
+  await mount(render());
+  await click(checkbox("Alpha"));
+  const clear = button("Clear selection", toolbar());
+  await act(() => clear.focus());
+  await click(clear);
+  expect(toolbar()).toBeNull();
+  const heading = document.querySelector("h1") as HTMLElement;
+  expect(heading.textContent).toBe("Notes");
+  expect(document.activeElement).toBe(heading);
 });
