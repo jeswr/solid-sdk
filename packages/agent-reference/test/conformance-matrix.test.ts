@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
+// AUTHORED-BY Claude Fable 5.2 (Brief 60-45)
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join } from "path";
 import { expect, it } from "vitest";
@@ -9,7 +10,9 @@ const packageRoot = join(import.meta.dirname, "..");
 const specRoot = join(packageRoot, "../../docs/specs/agent");
 const documents = [
   "01-core",
+  "02-reference-architecture",
   "04-unstructured-content",
+  "06-decision-semantics",
   "10-transport",
   "11-data-access",
   "12-identity",

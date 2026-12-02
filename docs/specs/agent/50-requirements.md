@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -5,7 +6,11 @@
 # Requirements and alignment
 
 Draft 0.5, 13 November 2026. Not normative. This document explains which risks the
-requirements in Answerable Core address and which existing standards they reuse.
+requirements in Answerable Core and Answerable Decision Semantics address and which existing
+standards they reuse. Answerable Core holds the obligations (`CORE-E`) and the `CORE-D`,
+`CORE-M`, `CORE-S`, `CORE-K-1` to `CORE-K-4`, `CORE-R`, `CORE-L` and `CORE-X` clauses.
+Answerable Decision Semantics holds `CORE-C-1` to `CORE-C-5`, `CORE-IN` and `CORE-OUT`.
+`CORE-C-6` and `CORE-K-5` are recommendations in the reference architecture.
 Sources were checked on 13 November 2026. Internet-Drafts and community group
 reports are work in progress and are marked as such.
 
@@ -17,9 +22,11 @@ holds private data and can act on the world is only safe if something other than
 stands between those three.
 
 So the design assumes the core can be deceived, and asks what must be true for that not to
-matter. The answer is the shape of the reference design: the core holds no keys and cannot
-send anything; it only proposes. Ordinary code at two gates decides what comes in and what
-goes out, on rules the core cannot change. Every other requirement follows from that.
+matter. Answerable Core states the answer as a result: every action meets the same
+obligations whatever proposed it (CORE-E-5), and content that was not admitted has no effect
+(CORE-E-2). The reference design gets that result by its shape: the core holds no keys and
+cannot send anything; it only proposes. Ordinary code at two gates decides what comes in and
+what goes out, on rules the core cannot change.
 
 ## 2. Known risks and where they are answered
 
@@ -34,7 +41,7 @@ with no trace yet.
 | ASI02 Tool misuse and exploitation | Every tool call is a proposed action and passes all five outbound checks. A tool not in the signed statement cannot be called. | CORE-OUT-1, CORE-OUT-6, CORE-L-13 | Shown: `mortgage-over-ask` |
 | ASI03 Identity and privilege abuse | The core holds no keys. Authority is a signed mandate with purpose, parties, limits and expiry, tied to the agent's key. It can be passed on only narrower. | CORE-IN-7, CORE-IN-8, CORE-S-3, AU-1 to AU-6 | Shown: `mortgage-main` |
 | ASI04 Agentic supply chain vulnerabilities | What the agent runs is written down and signed. Descriptions and register entries are verified like any other message. | CORE-L-10, CORE-L-13, CORE-K-2 | Partly: signed statement specified, not yet in a trace |
-| ASI05 Unexpected code execution | Code the core writes runs inside the core's boundary, with no keys. Its only effect is a proposal. | CORE-C-6, CORE-OUT-1 | By design |
+| ASI05 Unexpected code execution | Code the core writes runs inside the core's boundary, with no keys. Its only effect is a proposal. | CORE-E-5, CORE-OUT-1, CORE-C-6 (a recommendation) | By design |
 | ASI06 Memory and context poisoning | Nothing enters memory except through the inbound checks. Each fact keeps its source, terms, age and method, and a rule decides which source prevails. | CORE-IN-12 to CORE-IN-17, RL-1 to RL-6 | Shown: `mortgage-main`; `mortgage-stale-evidence` specified |
 | ASI07 Insecure inter-agent communication | Every message is signed, addressed, time-limited and single-use. The transport is never trusted, so the verdicts are the same over any transport. | CORE-M-1, CORE-M-2, CORE-IN-1 to CORE-IN-3, CORE-L-8 | Shown: baseline traces; transport swaps in progress |
 | ASI08 Cascading failures | Limits on spend, rate and steps. A failed check stops the flow. Incoming size and rate are bounded. Each side's record locates the first bad step. | CORE-OUT-6, CORE-IN-18, CORE-C-1, CORE-R-1 | Partly: step limits specified, not yet in a trace |
@@ -69,7 +76,7 @@ Each is now a requirement.
 | Budgets | Limits on spend, rate and steps; loops of asking for more are bounded | CORE-OUT-6 |
 | A signed statement of what runs | Profiles, tools and the core are written down, signed and named in each record entry | CORE-L-13 |
 | Approval the model cannot write | The approval request comes from the gate | CORE-OUT-7 |
-| A contained core | No keys; the only way out is a proposal | CORE-C-6, CORE-OUT-1 |
+| A contained core | No keys; the only way out is a proposal | CORE-E-5, CORE-OUT-1, CORE-C-6 (a recommendation) |
 | A record others can check | Each decision is recorded with the rule that decided it | CORE-R-1 to CORE-R-5 |
 
 A second pass against a wider set of sources added five more: bounds on what an agent will
@@ -110,6 +117,7 @@ claims that are sent on (CORE-OUT-11).
 | Reliance | No standard term. Builds on the Data Quality Vocabulary and ranked statements | Split from the trust framework |
 | Terms of use | `termsOfUse` (Verifiable Credentials 2.0), written as an ODRL policy | |
 | Inbound gate, outbound gate | Policy decision and enforcement points (zero-trust architecture); a security policy outside the model | |
+| Answerable Decision Semantics | ODRL Formal Semantics; the path validation algorithm of RFC 5280, section 6 | A standard evaluator. Only its result is required of an agent |
 | Agent description | Agent card | Signed, and verified like any other claim |
 | Record | Audit log; signed statements and receipts (SCITT) | |
 
