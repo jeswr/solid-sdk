@@ -1,0 +1,335 @@
+// AUTHORED-BY Claude Opus 5.5
+import type { GrantSnapshot } from "@jeswr/pod-access/roles";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  applySharing,
+  loadSharing,
+  SharingConflictError,
+  SharingIncompleteError,
+  SharingRefreshError,
+  type SharingSession,
+  type SharingSnapshot,
+} from "../src/apps/drive/lib/sharing/adapter";
+import { SharingError } from "../src/apps/drive/lib/sharing/rdf";
+import {
+  DriveShareError,
+  DriveSharingAdapter,
+  READ_ONLY,
+  toShellState,
+} from "../src/apps/drive/lib/sharing/share-adapter";
+import type { SharingState } from "../src/apps/drive/lib/sharing/types";
+import { ShareError } from "../src/shell/share/types";
+import { ALICE, BOB, CAROL, FILE } from "./sharing-fixtures";
+
+const { partial } = vi.hoisted(() => ({ partial: new Error("different sharing") }));
+vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
+  ...(await original<typeof import("../src/apps/drive/lib/sharing/adapter")>()),
+  loadSharing: vi.fn(),
+  applySharing: vi.fn(),
+  isPartialScope: (error: unknown) => error === partial,
+}));
+const load = vi.mocked(loadSharing);
+const apply = vi.mocked(applySharing);
+
+const own = { inherited: false, explicit: true, sources: [`${FILE}.acl`] };
+const state: SharingState = {
+  people: [
+    { webId: ALICE, role: "owner", ...own },
+    { webId: BOB, role: "viewer", ...own },
+  ],
+  link: "none",
+  public: "none",
+  general: { inherited: false, explicit: false, sources: [] },
+};
+function snapshot(next: Partial<SharingState> = {}, extra: Partial<SharingSnapshot> = {}) {
+  const grants = { url: FILE, grants: [], version: "t" } as unknown as GrantSnapshot;
+  return {
+    resource: FILE,
+    grants,
+    state: { ...state, ...next },
+    canManage: true,
+    contentsDiffer: false,
+    ...extra,
+  } satisfies SharingSnapshot;
+}
+const session: SharingSession = { fetch, webId: ALICE, storageUrl: "https://example.org/" };
+const signal = () => new AbortController().signal;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  load.mockResolvedValue(snapshot());
+  apply.mockImplementation(async (_session, _snapshot, selection) =>
+    snapshot({
+      people: selection.people.map((p) => ({ ...p, ...own })),
+      link: selection.link,
+      public: selection.public,
+    }),
+  );
+});
+
+it("projects people, inheritance, groups, general access and read-only snapshots", () => {
+  const inherited = { inherited: true, explicit: false };
+  expect(
+    toShellState(
+      snapshot({
+        groups: ["https://example.org/team#g"],
+        people: [
+          { webId: ALICE, role: "owner", ...own },
+          { webId: BOB, role: "editor", ...inherited, sources: ["a.acl", "b.acl"] },
+          { webId: CAROL, role: "viewer", ...inherited, sources: [] },
+        ],
+        link: "editor",
+        public: "viewer",
+      }),
+    ),
+  ).toEqual({
+    groups: ["https://example.org/team#g"],
+    people: [
+      { webId: ALICE, role: "owner" },
+      { webId: BOB, role: "editor", inherited: { from: "a.acl", fromName: "a.acl, b.acl" } },
+      { webId: CAROL, role: "viewer", inherited: { from: FILE, fromName: FILE } },
+    ],
+    general: { mode: "link", role: "editor" },
+    canManage: true,
+  });
+  expect(toShellState(snapshot({ link: "viewer" })).general).toEqual({
+    mode: "link",
+    role: "viewer",
+  });
+  expect(toShellState(snapshot({}, { canManage: false }))).toMatchObject({
+    general: { mode: "restricted" },
+    canManage: false,
+    grantDisabledReason: READ_ONLY,
+  });
+  expect(
+    toShellState(snapshot({}, { canManage: false, readOnly: "Ask the owner" })).grantDisabledReason,
+  ).toBe("Ask the owner");
+});
+
+it("loads through Drive's adapter by default and writes only from the shown snapshot", async () => {
+  const adapter = new DriveSharingAdapter(session);
+  await expect(adapter.setPerson(FILE, BOB, "editor")).rejects.toMatchObject({
+    code: "conflict",
+    message: expect.stringMatching(/Reload to see the current access/),
+  });
+  expect(apply).not.toHaveBeenCalled();
+  expect((await adapter.load(FILE, signal())).people).toHaveLength(2);
+  expect(load).toHaveBeenCalledWith(session, FILE);
+  expect(adapter.snapshot(FILE)?.resource).toBe(FILE);
+  await adapter.setPerson(FILE, CAROL, "editor");
+  expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
+    people: [
+      { webId: ALICE, role: "owner" },
+      { webId: BOB, role: "viewer" },
+      { webId: CAROL, role: "editor" },
+    ],
+    link: "none",
+    public: "none",
+  });
+  await adapter.setPerson(FILE, BOB, null);
+  expect(apply.mock.lastCall?.[2].people).toEqual([
+    { webId: ALICE, role: "owner" },
+    { webId: CAROL, role: "editor" },
+  ]);
+  await adapter.setGeneral(FILE, { mode: "link" });
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "viewer", public: "viewer" });
+  await adapter.setGeneral(FILE, { mode: "link", role: "editor" });
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "editor", public: "viewer" });
+  await adapter.setGeneral(FILE, { mode: "restricted" });
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "none", public: "none" });
+  const shown = adapter.snapshot(FILE)?.state;
+  await adapter.repair(FILE);
+  expect(apply.mock.lastCall?.[2]).toBe(shown);
+});
+
+it("uses an app's own load and apply, and reports snapshots, changes and partial scopes", async () => {
+  const customLoad = vi.fn(async () => snapshot());
+  const shown = snapshot();
+  const customApply = vi.fn(async () => shown);
+  const onChanged = vi.fn();
+  const onSnapshot = vi.fn();
+  const onPartialScope = vi.fn();
+  const adapter = new DriveSharingAdapter(session, {
+    load: customLoad,
+    apply: customApply,
+    onChanged,
+    onSnapshot,
+    onPartialScope,
+  });
+  await adapter.load(FILE, signal());
+  expect(onSnapshot).toHaveBeenLastCalledWith(FILE, expect.objectContaining({ resource: FILE }));
+  await adapter.setPerson(FILE, BOB, "editor");
+  expect(customApply).toHaveBeenCalledOnce();
+  expect(onChanged).toHaveBeenCalledOnce();
+  // An apply with nothing to change returns the same snapshot and stores nothing new.
+  customApply.mockImplementationOnce(async () => adapter.snapshot(FILE) as SharingSnapshot);
+  await adapter.setPerson(FILE, BOB, "viewer");
+  expect(onChanged).toHaveBeenCalledOnce();
+  customLoad.mockRejectedValueOnce(partial);
+  await expect(adapter.load(FILE, signal())).rejects.toMatchObject({
+    code: "unsupported",
+    message: "different sharing",
+  });
+  expect(onPartialScope).toHaveBeenCalledWith(FILE);
+  expect(onSnapshot).toHaveBeenLastCalledWith(FILE, undefined);
+  expect(adapter.snapshot(FILE)).toBeUndefined();
+});
+
+it("maps load failures and ignores aborted loads", async () => {
+  const onPartialScope = vi.fn();
+  const adapter = new DriveSharingAdapter(session, { onPartialScope });
+  load.mockRejectedValueOnce(new SharingError("Sharing uses an unsupported access system"));
+  const refused = await adapter.load(FILE, signal()).catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(DriveShareError);
+  expect(refused).toBeInstanceOf(ShareError);
+  expect(refused).toMatchObject({
+    code: "unsupported",
+    message: "Sharing uses an unsupported access system",
+  });
+  load.mockRejectedValueOnce("offline");
+  await expect(adapter.load(FILE, signal())).rejects.toMatchObject({
+    code: "network",
+    message: "Couldn't load sharing. Try again.",
+    cause: "offline",
+  });
+  await adapter.load(FILE, signal());
+  const controller = new AbortController();
+  load.mockImplementationOnce(async () => {
+    controller.abort();
+    throw partial;
+  });
+  await expect(adapter.load(FILE, controller.signal)).rejects.toBeInstanceOf(DriveShareError);
+  // An aborted load neither reports the scope nor revokes the shown snapshot.
+  expect(onPartialScope).not.toHaveBeenCalled();
+  expect(adapter.snapshot(FILE)).toBeDefined();
+  const later = new AbortController();
+  load.mockImplementationOnce(async () => {
+    later.abort();
+    return snapshot({ link: "viewer" });
+  });
+  await expect(adapter.load(FILE, later.signal)).rejects.toThrow();
+  expect(adapter.snapshot(FILE)?.state.link).toBe("none");
+});
+
+it("refuses roles, expiry, purpose and general modes this storage cannot hold", async () => {
+  const adapter = new DriveSharingAdapter(session);
+  await adapter.load(FILE, signal());
+  for (const [role, opts] of [
+    ["manager", {}],
+    ["commenter", {}],
+    ["viewer", { expires: new Date() }],
+    ["viewer", { purpose: "audit" }],
+  ] as const)
+    await expect(adapter.setPerson(FILE, CAROL, role, opts)).rejects.toMatchObject({
+      code: "unsupported",
+    });
+  await expect(adapter.setGeneral(FILE, { mode: "signed-in" })).rejects.toMatchObject({
+    code: "unsupported",
+  });
+  await expect(adapter.setGeneral(FILE, { mode: "link", role: "commenter" })).rejects.toMatchObject(
+    { code: "unsupported" },
+  );
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it("keeps narrow-only writes from granting more than the snapshot", async () => {
+  load.mockResolvedValue(snapshot({ link: "viewer", public: "viewer" }));
+  const adapter = new DriveSharingAdapter(session);
+  await adapter.load(FILE, signal());
+  const narrow = { narrowOnly: true };
+  await expect(adapter.setPerson(FILE, CAROL, "viewer", narrow)).rejects.toMatchObject({
+    code: "would-grant",
+  });
+  await expect(adapter.setPerson(FILE, BOB, "editor", narrow)).rejects.toMatchObject({
+    code: "would-grant",
+  });
+  await expect(
+    adapter.setGeneral(FILE, { mode: "link", role: "editor" }, narrow),
+  ).rejects.toMatchObject({ code: "would-grant" });
+  expect(apply).not.toHaveBeenCalled();
+  await adapter.setPerson(FILE, BOB, "viewer", narrow);
+  await adapter.setGeneral(FILE, { mode: "restricted" }, narrow);
+  await adapter.setPerson(FILE, BOB, null, narrow);
+  expect(apply).toHaveBeenCalledTimes(3);
+});
+
+it("refuses every write while the app blocks sharing, and locks reloaded controls", async () => {
+  let reason: string | undefined;
+  const adapter = new DriveSharingAdapter(session, { blocked: () => reason });
+  expect((await adapter.load(FILE, signal())).canManage).toBe(true);
+  reason = "Read-only documents cannot be shared.";
+  await expect(adapter.setGeneral(FILE, { mode: "link" })).rejects.toMatchObject({
+    code: "forbidden",
+    message: reason,
+  });
+  await expect(adapter.repair(FILE)).rejects.toMatchObject({ code: "forbidden" });
+  expect(await adapter.load(FILE, signal())).toMatchObject({
+    canManage: false,
+    grantDisabledReason: reason,
+  });
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it("reports a write in flight", async () => {
+  let finish!: (value: SharingSnapshot) => void;
+  apply.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const adapter = new DriveSharingAdapter(session);
+  await adapter.load(FILE, signal());
+  expect(adapter.saving).toBe(false);
+  const write = adapter.setPerson(FILE, BOB, null);
+  expect(adapter.saving).toBe(true);
+  finish(snapshot());
+  await write;
+  expect(adapter.saving).toBe(false);
+});
+
+it("maps save failures without claiming a save, and keeps only a verified snapshot", async () => {
+  const onChanged = vi.fn();
+  const adapter = new DriveSharingAdapter(session, { onChanged });
+  await adapter.load(FILE, signal());
+  const fresh = snapshot({ link: "viewer", public: "viewer" });
+
+  apply.mockRejectedValueOnce(new SharingConflictError(fresh));
+  const conflict = await adapter.setPerson(FILE, BOB, null).catch((error: unknown) => error);
+  expect(conflict).toMatchObject({
+    code: "conflict",
+    message: expect.stringMatching(/The current access is shown/),
+  });
+  expect(adapter.snapshot(FILE)).toBe(fresh);
+
+  apply.mockRejectedValueOnce(new SharingConflictError());
+  await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({ code: "conflict" });
+  expect(adapter.snapshot(FILE)).toBeUndefined();
+  expect(onChanged).not.toHaveBeenCalled();
+
+  await adapter.load(FILE, signal());
+  apply.mockRejectedValueOnce(new SharingIncompleteError(fresh, [BOB]));
+  await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({
+    code: "conflict",
+    message: expect.stringContaining(`Sharing wasn't saved as chosen for ${BOB}`),
+  });
+  expect(adapter.snapshot(FILE)).toBe(fresh);
+  expect(onChanged).toHaveBeenCalledOnce();
+
+  apply.mockRejectedValueOnce(new SharingRefreshError(new Error("503"), false));
+  await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({
+    code: "network",
+    message: expect.stringMatching(/write outcome is unknown/),
+  });
+  expect(adapter.snapshot(FILE)).toBeUndefined();
+  expect(onChanged).toHaveBeenCalledTimes(2);
+
+  await adapter.load(FILE, signal());
+  apply.mockRejectedValueOnce(new SharingError("Owner rows are read-only"));
+  await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({
+    message: "Owner rows are read-only",
+  });
+  apply.mockRejectedValueOnce("failure");
+  await expect(adapter.setPerson(FILE, BOB, null)).rejects.toMatchObject({
+    code: "network",
+    message: "Couldn't save sharing. Try again.",
+  });
+  // A refused write leaves the shown snapshot in place for the next attempt.
+  expect(adapter.snapshot(FILE)?.resource).toBe(FILE);
+  expect(adapter.saving).toBe(false);
+});

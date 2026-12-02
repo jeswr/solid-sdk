@@ -1,7 +1,6 @@
-// AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
+// Drive's Share on the suite's one share dialog (shell/share) through DriveSharingAdapter.
 
 import type { GrantSnapshot } from "@jeswr/pod-access/roles";
 import { serialize } from "@jeswr/rdf-serialize";
@@ -14,9 +13,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
-import userEvent from "../../../packages/suite-ui/node_modules/@testing-library/user-event";
-import { ShareDialog } from "../src/apps/drive/components/share-dialog";
+import {
+  DriveShareDialog,
+  type DriveShareDialogProps,
+} from "../src/apps/drive/components/drive-share";
 import {
   applySharing,
   CONTENTS_DIFFER,
@@ -48,16 +50,25 @@ vi.mock("../src/apps/drive/lib/sharing/adapter", async (original) => ({
 const load = vi.mocked(loadSharing);
 const apply = vi.mocked(applySharing);
 vi.mock("../src/shell/groups/group-sharing", () => ({
-  GroupSharing: ({ onSaved }: { onSaved(): void }) => (
-    <button type="button" onClick={onSaved}>
+  GroupSharing: ({
+    url,
+    targets = [url],
+    onSaved,
+  }: {
+    url: string;
+    targets?: string[];
+    onSaved(): void;
+  }) => (
+    <button type="button" data-targets={targets.join(" ")} onClick={onSaved}>
       Share group fixture
     </button>
   ),
 }));
+const own = { inherited: false, explicit: true, sources: [`${FILE}.acl`] };
 const state: SharingState = {
   people: [
-    { webId: ALICE, role: "owner", inherited: false, explicit: true, sources: [`${FILE}.acl`] },
-    { webId: BOB, role: "viewer", inherited: false, explicit: true, sources: [`${FILE}.acl`] },
+    { webId: ALICE, role: "owner", ...own },
+    { webId: BOB, role: "viewer", ...own },
   ],
   link: "none",
   public: "none",
@@ -71,9 +82,9 @@ function snapshot(next = state, canManage = true): SharingSnapshot {
 const session: SharingSession = { fetch, webId: ALICE, storageUrl: "https://example.org/" };
 const onClose = vi.fn();
 const onSaved = vi.fn();
-function show(options: Partial<React.ComponentProps<typeof ShareDialog>> = {}) {
+function show(options: Partial<DriveShareDialogProps> = {}) {
   return render(
-    <ShareDialog
+    <DriveShareDialog
       item={{ name: "report.txt", url: FILE }}
       session={session}
       link="/drive/p/shared-file"
@@ -84,8 +95,14 @@ function show(options: Partial<React.ComponentProps<typeof ShareDialog>> = {}) {
   );
 }
 async function ready() {
-  await screen.findByRole("region", { name: "People with access" });
+  await screen.findByRole("heading", { name: "People with access" });
 }
+const row = (webId: string) => screen.getByRole("listitem", { name: webId });
+function choose(combobox: HTMLElement, option: string) {
+  fireEvent.keyDown(combobox, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
+const general = () => screen.getByRole("combobox", { name: "General access" }) as HTMLButtonElement;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -94,19 +111,23 @@ beforeEach(() => {
     snapshot({
       ...state,
       ...selection,
-      people: selection.people.map((p) => ({
-        ...p,
-        inherited: false,
-        explicit: true,
-        sources: [],
-      })),
+      people: selection.people.map((p) => ({ ...p, ...own })),
     }),
   );
+  load.mockResolvedValue(snapshot());
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   });
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
+  );
   Element.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
+  HTMLElement.prototype.setPointerCapture = () => {};
+  HTMLElement.prototype.releasePointerCapture = () => {};
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -116,79 +137,88 @@ beforeEach(() => {
     },
   );
 });
-afterEach(cleanup);
-
-it("loads an accessible dialog, locks owner controls, and closes with Done and Escape", async () => {
-  show({ onCloseAutoFocus: vi.fn() });
-  await ready();
-  expect(screen.getByRole("dialog", { name: "Share “report.txt”" })).toBeTruthy();
-  expect((screen.getByLabelText(`Role for ${ALICE}`) as HTMLSelectElement).disabled).toBe(true);
-  expect(screen.getByText(/cannot remove your own Control/)).toBeTruthy();
-  expect(
-    (screen.getByRole("button", { name: `Remove access for ${ALICE}` }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Done" }));
-  expect(onClose).toHaveBeenCalledOnce();
-  fireEvent.keyDown(document, { key: "Escape" });
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
 });
 
-it("adds a validated WebID as Editor and saves without duplicating existing people", async () => {
+it("shows Drive access in the shared dialog with the owner locked and Commenter not offered", async () => {
+  show();
+  await ready();
+  expect(screen.getByRole("dialog", { name: "Share report.txt" })).toBeTruthy();
+  expect(within(row(ALICE)).queryByRole("combobox")).toBeNull();
+  expect(within(row(ALICE)).getByText("Owner")).toBeTruthy();
+  expect(load).toHaveBeenCalledWith(session, FILE);
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  await screen.findByText("Link copied");
+  expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+    `${window.location.origin}/drive/p/shared-file`,
+  );
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "New person's role" }), {
+    key: "ArrowDown",
+  });
+  expect(screen.getByRole("option", { name: "Editor" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Commenter" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Manager" })).toBeNull();
+});
+
+it("adds, changes and removes people through conditional full selections", async () => {
   show();
   await ready();
   const input = screen.getByRole("combobox", { name: "Add people" });
-  fireEvent.change(input, { target: { value: "invalid" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add person" }));
-  expect(screen.getByRole("alert").textContent).toContain("account ID");
   fireEvent.change(input, { target: { value: "https://example.org/carol#me" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  fireEvent.change(screen.getByLabelText("Role for added people"), { target: { value: "editor" } });
-  fireEvent.click(screen.getByRole("button", { name: "Share" }));
-  await screen.findByLabelText("Role for https://example.org/carol#me");
-  expect(apply).toHaveBeenLastCalledWith(
-    session,
-    expect.anything(),
-    expect.objectContaining({
-      people: expect.arrayContaining([{ webId: "https://example.org/carol#me", role: "editor" }]),
-    }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(apply).toHaveBeenCalledOnce());
+  expect(apply).toHaveBeenLastCalledWith(session, snapshot(), {
+    people: [
+      { webId: ALICE, role: "owner" },
+      { webId: BOB, role: "viewer" },
+      { webId: "https://example.org/carol#me", role: "viewer" },
+    ],
+    link: "none",
+    public: "none",
+  });
   expect(onSaved).toHaveBeenCalledOnce();
-  fireEvent.change(input, { target: { value: BOB } });
-  fireEvent.click(screen.getByRole("button", { name: "Add person" }));
-  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  await ready();
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
   await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
-  expect(apply.mock.calls[1]?.[2].people.filter((p) => p.webId === BOB)).toHaveLength(1);
+  expect(apply.mock.lastCall?.[2].people).toContainEqual({ webId: BOB, role: "editor" });
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("combobox", { name: `Role for ${BOB}` }) as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Remove access");
+  await waitFor(() => expect(apply).toHaveBeenCalledTimes(3));
+  expect(apply.mock.lastCall?.[2].people).toEqual([{ webId: ALICE, role: "owner" }]);
 });
 
-it("changes a person's role, removes access, changes public link roles, and restricts both anonymous fields", async () => {
+it("changes general access to a public link, its role, and back to restricted", async () => {
+  load.mockImplementation(async () => apply.mock.results.at(-1)?.value ?? snapshot());
   show();
   await ready();
-  fireEvent.change(screen.getByLabelText(`Role for ${BOB}`), { target: { value: "editor" } });
-  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
-  await waitFor(() => expect(screen.queryByLabelText(`Role for ${BOB}`)).toBeNull());
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
-  await screen.findByLabelText("Link role");
-  expect(screen.getByText(/without signing in/)).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Link role"), { target: { value: "editor" } });
-  await waitFor(() =>
-    expect((screen.getByLabelText("Link role") as HTMLSelectElement).value).toBe("editor"),
-  );
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "restricted" } });
-  await waitFor(() => expect(screen.queryByLabelText("Link role")).toBeNull());
-  expect(apply).toHaveBeenLastCalledWith(
-    session,
-    expect.anything(),
-    expect.objectContaining({ link: "none", public: "none" }),
-  );
+  choose(general(), "Anyone with the link");
+  await waitFor(() => expect(apply).toHaveBeenCalledOnce());
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "viewer", public: "viewer" });
+  const role = await screen.findByRole("combobox", { name: "General access role" });
+  await waitFor(() => expect((role as HTMLButtonElement).disabled).toBe(false));
+  choose(role, "Editor");
+  await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "editor", public: "viewer" });
+  await waitFor(() => expect(general().disabled).toBe(false));
+  choose(general(), "Restricted");
+  await waitFor(() => expect(apply).toHaveBeenCalledTimes(3));
+  expect(apply.mock.lastCall?.[2]).toMatchObject({ link: "none", public: "none" });
 });
 
-it("explains inherited people and general access and prevents direct changes", async () => {
+it("locks inherited people and explains inherited general access", async () => {
   load.mockResolvedValue(
     snapshot({
       ...state,
-      people: state.people.map((p) => ({ ...p, inherited: true })),
+      people: state.people.map((p) =>
+        p.webId === BOB ? { ...p, inherited: true, sources: ["https://example.org/.acl"] } : p,
+      ),
       link: "viewer",
       public: "viewer",
       general: { inherited: true, explicit: false, sources: ["https://example.org/drive/.acl"] },
@@ -196,240 +226,174 @@ it("explains inherited people and general access and prevents direct changes", a
   );
   show();
   await ready();
-  expect(screen.getAllByText(/Inherited from/)).toHaveLength(3);
-  expect((screen.getByLabelText(`Role for ${BOB}`) as HTMLSelectElement).disabled).toBe(true);
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(true);
-  expect((screen.getByLabelText("Link role") as HTMLSelectElement).disabled).toBe(true);
+  expect(
+    (screen.getByRole("combobox", { name: `Role for ${BOB}` }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(
+    screen
+      .getByRole("link", { name: "Inherited from https://example.org/.acl" })
+      .getAttribute("href"),
+  ).toBe("https://example.org/.acl");
+  expect(
+    screen.getByText(/General access is inherited from https:\/\/example.org\/drive\/.acl/),
+  ).toBeTruthy();
 });
 
-it("shows read-only and empty states, while still allowing Copy link", async () => {
-  load.mockResolvedValue(snapshot({ ...state, people: [] }, false));
+it("shows a read-only reason with every change disabled, and folder and app notes", async () => {
+  load.mockResolvedValue({
+    ...snapshot(state, false),
+    readOnly: "Sharing is unavailable for this item",
+    contentsDiffer: true,
+    notice: "Coordinated with companions",
+  });
   show();
   await ready();
-  expect(screen.getByText("No people have access.")).toBeTruthy();
-  expect(screen.getByText(/Only an owner with Control/)).toBeTruthy();
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
-  await screen.findByText("Link copied");
-  expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-    `${window.location.origin}/drive/p/shared-file`,
+  expect(screen.getByText("Sharing is unavailable for this item").getAttribute("role")).toBe(
+    "status",
   );
+  expect(screen.getByText("You can't change who has access to this")).toBeTruthy();
+  expect(general().disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
+  expect(screen.getByText("Coordinated with companions").getAttribute("role")).toBe("note");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
-it("shows load failures, retries, and reports clipboard errors", async () => {
-  load.mockRejectedValueOnce(new Error("Cannot read ACL"));
-  show();
-  await screen.findByText("Cannot read ACL");
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await ready();
-  vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error("blocked"));
-  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
-  await screen.findByText("Couldn't copy the link. Try again.");
-});
-
-it("enables folder editing and warns about independent item sharing before saving", async () => {
+it("notes that a folder's items with their own sharing won't change", async () => {
   load.mockResolvedValue({ ...snapshot(), resource: "https://example.org/drive/Work/" });
   show({ item: { name: "Work", url: "https://example.org/drive/Work/" } });
   await ready();
   expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
-  expect(CONTENTS_DIFFER).toContain("have their own sharing won't change");
-  expect((screen.getByLabelText(`Role for ${BOB}`) as HTMLSelectElement).disabled).toBe(false);
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(false);
-  fireEvent.change(screen.getByLabelText(`Role for ${BOB}`), { target: { value: "editor" } });
-  await screen.findByText("Sharing saved");
-  expect(apply).toHaveBeenCalledWith(
-    session,
-    expect.objectContaining({ canManage: true }),
-    expect.objectContaining({ people: expect.arrayContaining([{ webId: BOB, role: "editor" }]) }),
-  );
 });
 
-it("shows a supplied read-only reason with editing disabled", async () => {
-  const readOnly = "Sharing is unavailable for this item";
-  load.mockResolvedValue({ ...snapshot(state, false), readOnly });
+it("shows load failures and retries them", async () => {
+  load.mockRejectedValueOnce(new Error("Cannot read ACL"));
   show();
+  expect((await screen.findByRole("alert")).textContent).toBe("Can't load sharing. Try again.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await ready();
-  expect(screen.getByText(readOnly).getAttribute("role")).toBe("status");
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(true);
 });
 
-it("notes when a folder's contents are shared differently from the folder", async () => {
-  load.mockResolvedValue({
-    ...snapshot(state, false),
-    contentsDiffer: true,
-  });
-  show();
-  await ready();
-  expect(screen.getByText(CONTENTS_DIFFER).getAttribute("role")).toBe("note");
-  expect(CONTENTS_DIFFER).toMatch(/own sharing won't change/);
-});
-
-it("shows the reloaded access, not a save, when the selection was only partly applied", async () => {
-  const fresh = snapshot(state);
-  apply.mockRejectedValueOnce(new SharingIncompleteError(fresh, [BOB]));
-  show();
-  await ready();
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
-  await screen.findByText(
-    `Sharing wasn't saved as chosen for ${BOB}. The current access is shown; review it and try again.`,
-  );
-  // Bob still has access in the reloaded state, so his row stays.
-  expect(screen.getByLabelText(`Role for ${BOB}`)).toBeTruthy();
-  expect(screen.queryByText("Sharing saved")).toBeNull();
-  expect(screen.getByText("Sharing not saved as chosen")).toBeTruthy();
-  expect(onSaved).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-});
-
-it("reloads and displays the exact conflict message without retrying a save", async () => {
+it("shows Drive's conflict copy and the reloaded access, never retrying the save", async () => {
   apply.mockRejectedValueOnce(
     new SharingConflictError(
       snapshot({ ...state, people: state.people.filter((p) => p.webId !== BOB) }),
     ),
   );
+  load.mockResolvedValueOnce(snapshot());
+  load.mockResolvedValue(snapshot({ ...state, people: state.people.slice(0, 1) }));
   show();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Remove access");
   await screen.findByText(
     "Sharing changed since you opened it. The current access is shown; review it and try again.",
   );
-  expect(screen.queryByLabelText(`Role for ${BOB}`)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: BOB })).toBeNull());
   expect(apply).toHaveBeenCalledOnce();
 });
 
-it("clears stale controls on an unreadable conflict and reloads only on request", async () => {
-  apply.mockRejectedValueOnce(new SharingConflictError());
+it("reports a partly applied selection and shows the reloaded access", async () => {
+  apply.mockRejectedValueOnce(new SharingIncompleteError(snapshot(), [BOB]));
   show();
   await ready();
-  fireEvent.change(screen.getByLabelText(`Role for ${BOB}`), { target: { value: "editor" } });
-  await screen.findByText(/Sharing changed since you opened it. Reload to see the current access/);
-  expect(screen.queryByRole("region", { name: "People with access" })).toBeNull();
-  expect(onSaved).not.toHaveBeenCalled();
-  load.mockResolvedValueOnce(
-    snapshot({ ...state, people: state.people.filter((p) => p.webId !== BOB) }),
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Remove access");
+  await screen.findByText(
+    `Sharing wasn't saved as chosen for ${BOB}. The current access is shown; review it and try again.`,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(row(BOB)).toBeTruthy();
+  expect(onSaved).toHaveBeenCalledOnce();
+});
+
+it("refuses further writes after an unconfirmed save until access reloads", async () => {
+  apply.mockRejectedValueOnce(new SharingRefreshError(new Error("Refresh returned 503")));
+  load.mockResolvedValueOnce(snapshot());
+  load.mockRejectedValueOnce(new Error("Still unavailable"));
+  show();
   await ready();
-  expect(screen.queryByLabelText(`Role for ${BOB}`)).toBeNull();
+  choose(general(), "Anyone with the link");
+  await screen.findByText(/sharing change was sent, but current access couldn't be reloaded/);
+  expect(onSaved).toHaveBeenCalledOnce();
+  // The reload failed, so the last access stays visible but cannot be written from.
+  await waitFor(() => expect(general().disabled).toBe(false));
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
+  await screen.findByText(/Reload to see the current access before making changes/);
   expect(apply).toHaveBeenCalledOnce();
 });
 
-it.each([
-  new Error("Write denied"),
-  "failure",
-])("keeps the current policy after save errors (%s)", async (reason) => {
-  apply.mockRejectedValueOnce(reason);
-  show();
-  await ready();
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
-  await screen.findByText(reason instanceof Error ? reason.message : "Couldn't save sharing");
-  expect(screen.getByLabelText(`Role for ${BOB}`)).toBeTruthy();
-});
-
-it("disables edits while saving and ignores repeated save events", async () => {
-  let resolve!: (value: SharingSnapshot) => void;
+it("keeps every dismissal route closed while a write is in flight", async () => {
+  load.mockResolvedValue(snapshot({ ...state, link: "viewer", public: "viewer" }));
+  let reject!: (reason: unknown) => void;
   apply.mockImplementationOnce(
     () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
-  show();
-  await ready();
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
-  await screen.findByText("Saving sharing…");
-  expect((screen.getByLabelText(`Role for ${BOB}`) as HTMLSelectElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(`Role for ${BOB}`), { target: { value: "editor" } });
-  expect(apply).toHaveBeenCalledOnce();
-  await act(async () => resolve(snapshot()));
-});
-
-it("ignores superseded load results and errors after unmount", async () => {
-  let resolve!: (value: SharingSnapshot) => void;
-  load.mockImplementationOnce(
-    () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
-  const view = show();
-  expect(screen.getByText("Loading sharing…")).toBeTruthy();
-  view.unmount();
-  await act(async () => resolve(snapshot()));
-  let reject!: (reason: unknown) => void;
-  load.mockImplementationOnce(
-    () =>
-      new Promise((_done, fail) => {
+      new Promise((_resolve, fail) => {
         reject = fail;
       }),
   );
-  const second = show();
-  second.unmount();
-  await act(async () => reject("failure"));
-});
-
-it("uses a readable fallback for an unknown load error", async () => {
-  load.mockRejectedValueOnce("failure");
-  show();
-  await screen.findByText("Couldn't load sharing");
-});
-
-it("traps keyboard focus within the modal", async () => {
-  const user = userEvent.setup();
   show();
   await ready();
-  const dialog = screen.getByRole("dialog");
-  expect(dialog.getAttribute("aria-modal")).toBe("true");
-  screen.getByRole("button", { name: "Close" }).focus();
-  await user.tab();
-  expect(dialog.contains(document.activeElement)).toBe(true);
-  await user.tab({ shift: true });
-  expect(dialog.contains(document.activeElement)).toBe(true);
+  choose(general(), "Restricted");
+  await screen.findByText("Saving general access…");
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => reject(new Error("Couldn't save sharing (500)")));
+  await screen.findByText("Couldn't save sharing (500)");
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("invalidates stale permissions after a committed save and retries only the refresh", async () => {
-  apply.mockRejectedValueOnce(new SharingRefreshError(new Error("Refresh returned 503")));
-  show();
+it("runs the app's repair Save and passes group targets from the loaded snapshot", async () => {
+  load.mockResolvedValue({ ...snapshot(), needsSave: true, notice: "Parts differ" });
+  const groupTargets = vi.fn((loaded: SharingSnapshot) => [loaded.resource, `${FILE}-parts/`]);
+  show({ groupTargets });
   await ready();
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
-  await screen.findByText(/sharing change was sent, but current access couldn't be reloaded/);
-  expect(screen.queryByRole("region", { name: "General access" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "People with access" })).toBeNull();
-  // Unverified access is never announced as saved.
-  expect(screen.queryByText("Sharing saved")).toBeNull();
-  expect(screen.getByText("Sharing not confirmed")).toBeTruthy();
-  expect(onSaved).toHaveBeenCalledOnce();
-  load.mockRejectedValueOnce(new Error("Still unavailable"));
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByText("Still unavailable");
-  expect(screen.queryByLabelText("Who can access")).toBeNull();
-  expect(screen.getByText("Sharing not confirmed")).toBeTruthy();
-  load.mockResolvedValueOnce(snapshot({ ...state, link: "viewer", public: "viewer" }));
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await ready();
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).value).toBe("anyone");
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(false);
-  expect(apply).toHaveBeenCalledOnce();
+  expect(
+    screen.getByRole("button", { name: "Share group fixture" }).getAttribute("data-targets"),
+  ).toBe(`${FILE} ${FILE}-parts/`);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(apply).toHaveBeenCalledOnce());
+  expect(apply.mock.lastCall?.[2]).toEqual(state);
+  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
+  await waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(3));
 });
 
-it("clears stale controls for a lost PUT response and retries access without claiming the save succeeded", async () => {
-  apply.mockRejectedValueOnce(new SharingRefreshError(new TypeError("Failed to fetch"), false));
-  show();
+it("refuses writes and shows the reason an app blocks sharing for", async () => {
+  const view = show();
   await ready();
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
-  await screen.findByText(/sharing write outcome is unknown/);
-  expect(screen.queryByLabelText("Who can access")).toBeNull();
-  expect(screen.queryByRole("region", { name: "People with access" })).toBeNull();
-  expect(screen.queryByText("Sharing saved")).toBeNull();
-  expect(screen.getByText("Sharing outcome unknown")).toBeTruthy();
-  expect(onSaved).toHaveBeenCalledOnce();
-  load.mockResolvedValueOnce(snapshot({ ...state, link: "viewer", public: "viewer" }));
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await ready();
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).value).toBe("anyone");
-  expect(apply).toHaveBeenCalledOnce();
+  view.rerender(
+    <DriveShareDialog
+      item={{ name: "report.txt", url: FILE }}
+      session={session}
+      link="/drive/p/shared-file"
+      onClose={onClose}
+      onSaved={onSaved}
+      disabledReason="Read-only documents cannot be shared."
+    />,
+  );
+  expect(screen.getByText("Read-only documents cannot be shared.")).toBeTruthy();
+  choose(screen.getByRole("combobox", { name: `Role for ${BOB}` }), "Editor");
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe("Read-only documents cannot be shared."),
+  );
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it("hands focus back to Drive once the dialog has closed", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  try {
+    const restore = vi.fn();
+    const view = show({ onCloseAutoFocus: restore });
+    view.unmount();
+    expect(restore).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(restore).toHaveBeenCalledOnce();
+    const plain = show();
+    plain.unmount();
+    vi.runAllTimers();
+    expect(restore).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(
@@ -471,135 +435,11 @@ it.each(
   apply.mockImplementation(actual.applySharing);
   show({ session: { ...session, fetch } });
   await ready();
-  fireEvent.change(screen.getByLabelText("Who can access"), {
-    target: { value: wasPublic ? "restricted" : "anyone" },
-  });
+  choose(general(), wasPublic ? "Restricted" : "Anyone with the link");
   await screen.findByText(/sharing write outcome is unknown/);
-  expect(screen.queryByLabelText("Who can access")).toBeNull();
-  expect(screen.queryByText("Sharing saved")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await ready();
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).value).toBe(
-    wasPublic ? "restricted" : "anyone",
+  // The dialog reloads the real policy, which the lost PUT did change.
+  await waitFor(() =>
+    expect(general().textContent).toContain(wasPublic ? "Restricted" : "Anyone with the link"),
   );
-  expect(screen.queryByText("Sharing outcome unknown")).toBeNull();
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
-});
-
-it.each([
-  "Done",
-  "Close",
-  "Escape",
-  "outside",
-])("keeps a pending public revocation visible after %s dismissal and reports PUT failure", async (dismissal) => {
-  load.mockResolvedValue(snapshot({ ...state, link: "viewer", public: "viewer" }));
-  let reject!: (reason: unknown) => void;
-  apply.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, fail) => {
-        reject = fail;
-      }),
-  );
-  show();
-  await ready();
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "restricted" } });
-  await screen.findByText("Saving sharing…");
-  if (dismissal === "Escape") fireEvent.keyDown(document, { key: "Escape" });
-  else if (dismissal === "outside") {
-    fireEvent(document.body, new MouseEvent("pointerdown", { bubbles: true }));
-    fireEvent.click(document.body);
-  } else fireEvent.click(screen.getByRole("button", { name: dismissal }));
-  expect(onClose).not.toHaveBeenCalled();
-  expect((screen.getByRole("button", { name: "Done" }) as HTMLButtonElement).disabled).toBe(true);
-  await act(async () => reject(new Error("Couldn't save sharing (500)")));
-  await screen.findByText("Couldn't save sharing (500)");
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).value).toBe("anyone");
-  expect((screen.getByRole("button", { name: "Done" }) as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Done" }));
-  expect(onClose).toHaveBeenCalledOnce();
-});
-
-it("keeps an Editor removal open on Escape until a rejected PUT is reported", async () => {
-  load.mockResolvedValue(
-    snapshot({
-      ...state,
-      people: state.people.map((p) => (p.webId === BOB ? { ...p, role: "editor" } : p)),
-    }),
-  );
-  let reject!: (reason: unknown) => void;
-  apply.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, fail) => {
-        reject = fail;
-      }),
-  );
-  show();
-  await ready();
-  fireEvent.click(screen.getByRole("button", { name: `Remove access for ${BOB}` }));
-  fireEvent.keyDown(document, { key: "Escape" });
-  expect(onClose).not.toHaveBeenCalled();
-  await act(async () => reject(new Error("Couldn't save sharing (403)")));
-  await screen.findByText("Couldn't save sharing (403)");
-  expect((screen.getByLabelText(`Role for ${BOB}`) as HTMLSelectElement).value).toBe("editor");
-});
-
-it("returns focus stranded by a save to the control, or to Done when the control is gone", async () => {
-  show();
-  await ready();
-  const done = screen.getByRole("button", { name: "Done" });
-  // A removal deletes its own trigger, so focus moves to Done.
-  const remove = screen.getByRole("button", { name: `Remove access for ${BOB}` });
-  remove.focus();
-  fireEvent.click(remove);
-  await waitFor(() => expect(document.activeElement).toBe(done));
-  // A control that survives the save gets its focus back.
-  const general = screen.getByLabelText("Who can access");
-  general.focus();
-  const focusGeneral = vi.spyOn(general, "focus");
-  fireEvent.change(general, { target: { value: "anyone" } });
-  // While saving, the disabled control loses focus to the body (see the Share case below).
-  const stranded = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
-  await screen.findByLabelText("Link role");
-  await waitFor(() => expect(focusGeneral).toHaveBeenCalled());
-  stranded.mockRestore();
-  expect(document.activeElement).toBe(general);
-  // Focus the user moved elsewhere during the save stays where they put it.
-  const linkRole = screen.getByLabelText("Link role");
-  linkRole.focus();
-  fireEvent.change(linkRole, { target: { value: "editor" } });
-  const copy = screen.getByRole("button", { name: "Copy link" });
-  copy.focus();
-  await waitFor(() => expect(apply).toHaveBeenCalledTimes(3));
-  await waitFor(() => expect((linkRole as HTMLSelectElement).disabled).toBe(false));
-  expect(document.activeElement).toBe(copy);
-  // A successful add leaves Share disabled, so focus moves to Done.
-  fireEvent.change(screen.getByRole("combobox", { name: "Add people" }), {
-    target: { value: "https://example.org/carol#me" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Add person" }));
-  const share = screen.getByRole("button", { name: "Share" });
-  share.focus();
-  // Chrome drops focus to the body when a focused control becomes disabled, without a
-  // focusout the modal's focus scope could react to; jsdom keeps it, so report the body.
-  const focusDone = vi.spyOn(done, "focus");
-  fireEvent.click(share);
-  const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
-  await screen.findByLabelText("Role for https://example.org/carol#me");
-  await waitFor(() => expect(focusDone).toHaveBeenCalled());
-  active.mockRestore();
-  expect(share).toHaveProperty("disabled", true);
-});
-
-it("reloads the access snapshot after a group grant is saved", async () => {
-  show();
-  await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Share group fixture" }));
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-  expect(onSaved).toHaveBeenCalledTimes(1);
-});
-
-it("shows a caller-provided sharing notice", async () => {
-  show({ notice: "Sharing guidance" });
-  await ready();
-  expect(screen.getByRole("note").textContent).toBe("Sharing guidance");
 });
