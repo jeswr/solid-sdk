@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { storageCases } from "./cases.js";
-import { sq8Cases } from "./optional-cases.js";
+import { sparqCases } from "./sparq-cases.js";
 import type { TargetReport } from "./types.js";
 
 function cell(value: string): string {
@@ -16,11 +17,17 @@ export function generateMatrix(reports: readonly TargetReport[]): string {
     ...new Set([
       ...storageCases.map((scenario) => scenario.id),
       ...(sorted.some((report) => report.target.startsWith("sparq-"))
-        ? sq8Cases.map((scenario) => scenario.id)
+        ? sparqCases.map((scenario) => scenario.id)
         : []),
-      ...["accessControl", "trash", "versioning", "typeIndex"].map(
-        (feature) => `claims:${feature}`,
-      ),
+      ...[
+        "accessControl",
+        "trash",
+        "versioning",
+        "typeIndex",
+        "liveUpdates",
+        "realtimeCollab",
+        "serverSearch",
+      ].map((feature) => `claims:${feature}`),
       ...sorted.flatMap((report) => report.results.map((row) => row.test)),
     ]),
   ].sort();

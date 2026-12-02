@@ -4,12 +4,21 @@ description: Work on @jeswr/storage-conformance, the shared storage conformance 
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/storage-conformance
 
 T-080 implements the shared conformance runner, report generators, and SC-LIST/RW/RDF/DEL/ERR.
 T-081 adds CSS, SC-PATCH/MOVE/META/CAP and opt-in storage fixture recording/replay.
 SDK-APP-13 adds SC-ROLES/TRASH/VERSIONS/TYPEINDEX/PREFS and shared SQ-8 service cases.
+T-082 adds SC-AUTH/NOTIFY/ACCESS/SYNC, the `@sparq` SQ-1..SQ-10 cases (`sparqCases`,
+selected by `casesFor(targetName)`) and the `sparq-lws` target gated on `$SPARQ_LWS_BIN`.
+Harness facilities (`needs`: authentication, secondIdentity, restart, deployment) skip only
+after their witness (`facilities.ts`); undeclared facilities fail. Known gaps throw
+`ConformanceGap("<kind>-gap:<name>")` for a stable report reason; never use it to hide a
+regression. A target that cannot run here returns a reason from `unavailable()` and reports a
+visible skip. CSS NOTIFY fails offline because pod-notifications' JSON-LD context is not
+bundled by CSS 7.2: do not weaken the scenario or rewrite the context in the harness.
 The root entry exports scenarios, targets, `runTarget`, `evaluateCase`, `compareClaims`,
 `generateMatrix`, and `writeReports`; `./testing` exports structured error and RDF isomorphism assertions.
 

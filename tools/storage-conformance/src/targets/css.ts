@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -64,7 +65,7 @@ async function moduleState(): Promise<
   };
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -142,10 +143,13 @@ export function createCssTarget(
       const directory = await mkdtemp(join(tmpdir(), "storage-conformance-css-"));
       let app: Awaited<ReturnType<InstanceType<typeof AppRunner>["create"]>> | undefined;
       let auth: PodAuth | undefined;
+      // Sessions opened by the AUTH/ACCESS facilities; logout is idempotent.
+      const extra = new Set<PodAuth>();
       let stopping: Promise<void> | undefined;
       const stop = () => {
         stopping ??= (async () => {
           try {
+            for (const session of extra) await session.logout().catch(() => undefined);
             await auth?.logout();
           } finally {
             try {
@@ -171,12 +175,15 @@ export function createCssTarget(
         });
         await app.start();
         const { root, webId, clientId, clientSecret } = await seedCssAccount(base);
+        // The notification subscription service lives at the server root, outside the pod:
+        // the session must be allowed to authenticate to it, and to nothing else there.
+        const boundary = [root, `${base}.notifications/`];
         auth = await forClientCredentials({
           // Match CSS's configured issuer exactly; HTTP is confined to this local fixture.
           issuer: base,
           clientId,
           clientSecret,
-          boundary: [root],
+          boundary,
           allowInsecureLoopback: true,
         });
         // CSS's default root is public. Seed an owner-only root ACL through the SDK;
@@ -201,6 +208,34 @@ export function createCssTarget(
           await anonymous.body?.cancel();
           assert([401, 403].includes(anonymous.status), "CSS fixture root must be private");
         }
+        const clientCredentials = async (
+          credentials: { clientId: string; clientSecret: string },
+          transport?: typeof fetch,
+        ) => {
+          const opened = await forClientCredentials({
+            issuer: base,
+            ...credentials,
+            boundary,
+            allowInsecureLoopback: true,
+            ...(transport ? { fetch: transport } : {}),
+          });
+          extra.add(opened);
+          return opened;
+        };
+        const ownerSession = async (transport: typeof fetch) => {
+          const opened = await clientCredentials({ clientId, clientSecret }, transport);
+          const account = await opened.identity();
+          assert(account, "A client-credentials login must establish an identity");
+          return {
+            // The account-bound handle expires on logout; plain `fetch` would sign in again.
+            fetch: opened.fetchFor(account),
+            async logout() {
+              extra.delete(opened);
+              await opened.logout();
+            },
+          };
+        };
+        let friend: Promise<{ webId: string; fetch: typeof fetch }> | undefined;
         const session = recordingSession("css", auth.fetch);
         const { storage } = await createPodClient({
           fetch: session.fetch,
@@ -212,10 +247,6 @@ export function createCssTarget(
           webId,
           storage,
           ...session,
-          serviceEndpoints: {
-            trash: `${root}.trash/`,
-            versioning: `${root}.versions/?resource={resource}`,
-          },
           claims: {
             protocol: "solid",
             accessControl: {
@@ -231,6 +262,31 @@ export function createCssTarget(
             trash: { state: "unknown", evidence: "target", detail: {} },
             versioning: { state: "unknown", evidence: "target", detail: {} },
             typeIndex: { state: "available", evidence: "target", detail: { mode: "client" } },
+          },
+          serviceEndpoints: {
+            trash: `${root}.trash/`,
+            versioning: `${root}.versions/?resource={resource}`,
+            notifications: `${base}.notifications/WebSocketChannel2023/`,
+            realtimeCollab: `${root}.sync/`,
+          },
+          auth: {
+            anonymousFetch: (input, init) => fetch(input, init),
+            login: ownerSession,
+            // Client credentials are the persisted material; a new session needs no interaction.
+            restore: ownerSession,
+            foreignUrl: base,
+          },
+          secondIdentity() {
+            // A second real account on the same server; its own pod is never used.
+            friend ??= (async () => {
+              const seeded = await seedCssAccount(base);
+              const opened = await clientCredentials({
+                clientId: seeded.clientId,
+                clientSecret: seeded.clientSecret,
+              });
+              return { webId: seeded.webId, fetch: opened.fetch };
+            })();
+            return friend;
           },
           async authFetchFor(identity) {
             if (identity === webId) return session.fetch;

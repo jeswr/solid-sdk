@@ -1,16 +1,20 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/storage-conformance
 
 > **Experimental — AI-agent-generated.** Private conformance tool, Node.js >=24.
 
-ADR-009 / T-080–081: shared SC-LIST, SC-RW, SC-RDF, SC-DEL, SC-ERR, SC-PATCH, SC-MOVE,
-SC-META, SC-CAP, SC-ROLES, SC-TRASH, SC-VERSIONS, SC-TYPEINDEX and SC-PREFS scenarios run
-against memory (Solid WAC/ACP and LWS ODRL), CSS and the sparq Solid WASM pod.
+ADR-009 / T-080–082: shared SC-LIST, SC-RW, SC-RDF, SC-DEL, SC-ERR, SC-PATCH, SC-MOVE,
+SC-META, SC-CAP, SC-ROLES, SC-TRASH, SC-VERSIONS, SC-TYPEINDEX, SC-PREFS, SC-AUTH, SC-NOTIFY,
+SC-ACCESS and SC-SYNC scenarios run against memory (Solid WAC/ACP and LWS ODRL), CSS, the sparq
+Solid WASM pod and the native sparq LWS server. sparq targets also run the `@sparq` SQ-1..SQ-10
+acceptance tests (ADR-008).
 The package's Vitest suite runs both memory protocols by default, including in `gate:full`.
 Set `TARGET=sparq-solid` to require the sparq target to pass once its discovery is compatible.
-The CLI still selects all three targets by default and reports sparq's startup failure.
+The CLI selects memory, sparq-solid and sparq-lws by default; it reports sparq-solid's startup
+failure and skips sparq-lws unless `$SPARQ_LWS_BIN` is set.
 
 From the workspace root:
 
@@ -151,8 +155,67 @@ Current integration limitations:
   that contract. The real `target-lacks:move` skip is exercised on memory-lws and on synthetic
   unknown/unavailable targets in the gating regression tests.
 
-The move operation in SC-ERR remains a capability-gating witness. NOTIFY/AUTH/ACCESS/SYNC and
-the LWS HTTP target belong to later tasks.
+The move operation in SC-ERR remains a capability-gating witness.
+
+## T-082: AUTH, NOTIFY, ACCESS, SYNC, SQ-* and sparq-lws
+
+Some scenarios need a harness *facility* rather than a storage feature: `authentication` (a real
+login), `secondIdentity` (a distinct principal), `restart` and `deployment`. A scenario declares
+them in `needs`. A missing facility skips with `target-lacks:<facility>` only after its witness:
+an uncredentialed read of the private root succeeds (no authentication boundary exists), or
+`authFetchFor` refuses another WebID with `unsupported`. A target that challenges, or serves a
+second WebID, without declaring the facility fails with `facility-undeclared:<facility>`.
+`restart` and `deployment` are declarations about the harness; no server witness exists.
+
+- **SC-AUTH** (`needs: authentication`): the private root challenges anonymous reads; a fresh
+  login reads it with credentials on the wire; a request to a URL outside the credential
+  boundary carries no `Authorization`/`DPoP`; a session restored from persisted credential
+  material reads it; after logout the session is refused or challenged. The CSS and sparq-lws
+  targets hand out pod-auth's account-bound `fetchFor` handle, which expires on logout (plain
+  agent `fetch` would sign in again from its client credentials).
+- **SC-NOTIFY** (`requires: liveUpdates`): container (members) and resource (update, delete)
+  events through `@jeswr/pod-notifications` with polling disabled, so a missing push channel
+  cannot pass silently. The absence witness POSTs a real subscription to the target's trusted
+  `serviceEndpoints.notifications` route; only 404/405/410/501 prove absence.
+- **SC-ACCESS** (`needs: secondIdentity`): Solid grants viewer through the role API; the
+  grantee is refused before, reads after (WAC-Allow user modes include read, not write), and is
+  refused again after revocation, with the listing following. LWS: the grantee files an access
+  request, the owner sees it, grants, the grantee reads and sees `effective().me`, revoke.
+- **SC-SYNC**: y-solid update-log convergence of two clients with concurrent edits, and
+  compaction (write-before-delete) with a later append, over a StorageClient-backed
+  `SolidUpdateStore` (`StorageUpdateStore`, the ADR-006 §D1 encoding on every protocol). On a
+  Solid HTTP target a third client uses y-solid's native fetch store on the same container.
+  `SC-SYNC-live` requires `realtimeCollab` and fails with `sdk-gap:live-provider` where it is
+  advertised, until the SDK has a live provider.
+- **SQ-1..SQ-10** (`tags: ["@sparq"]`, only on `sparq-*` targets): each declares the feature or
+  facility its ask delivers, so it skips with a witnessed `target-lacks:<x>` until the ask lands,
+  or fails with a stable reason: `sparq-gap:npm-lws-flag` (SQ-7, pinned wasm server has no LWS
+  mode), `sparq-gap:cors` (SQ-9), `sparq-gap:lws-mode-only` (SQ-6 on Solid),
+  `sparq-gap:acp-in-solid-mode` (SQ-10 on WAC). SQ-8 shares the SC-TRASH/VERSIONS scenario
+  factories and absence checks with its own fixture folders.
+- **sparq-lws**: starts `$SPARQ_LWS_BIN` (an absolute path to a prebuilt `sparq-lws-core`) with
+  `SOLID_SERVER_PROTOCOL=lws`, `PSS_SPARQ_BACKEND=embedded`, `SOLID_SERVER_ALLOW_LOOPBACK=1`, a
+  free loopback port (`SOLID_SERVER_BASE_URL`, `SOLID_SERVER_PORT`, `PORT`), a disposable
+  `SOLID_SERVER_DATA_DIR` and only `PATH`/`RUST_LOG` from the caller's environment, then waits
+  for `/readyz`. Owner and second identity are self-issued CID subjects (`forCid`) whose
+  documents a loopback host serves. `SPARQ_LWS_ROOT` selects the storage root path. Without the
+  variable the target reports `skip (target-unavailable:SPARQ_LWS_BIN)` and starts nothing; the
+  Vitest suite skips it. No Rust toolchain exists in this checkout's environment, so the
+  target's server-facing behaviour (env names, readiness path, CID acceptance) is unverified
+  against a real binary; its lifecycle is tested with a stand-in process. `RECORD=1` records its
+  storage traffic under `packages/storage-client/testing/fixtures/sparq-lws/`.
+
+T-082 limitations observed here:
+
+- **CSS SC-NOTIFY fails in this sandbox.** pod-notifications posts its subscription with the
+  JSON-LD context `https://www.w3.org/ns/solid/notifications-context/v1`. CSS 7.2 does not
+  bundle that context and must dereference it; without outbound DNS it answers 422. With the
+  context CSS bundles (`.../solid/notification/v1`) both scenarios pass end to end over
+  WebSocketChannel2023 (checked by hand, not committed). The scenario is not weakened.
+- The CSS session boundary includes the server-root `/.notifications/` service: without it the
+  subscription POST is sent without credentials and refused.
+- Socket-kill reconnect (SC-NOTIFY), the LWS webhook relay, and live SQ-4a/4b/5 behaviour need a
+  server offering them; none runs here.
 
 
 `pnpm --filter @jeswr/storage-conformance run test:registration` runs the separate SDK-APP-05
