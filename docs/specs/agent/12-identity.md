@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
@@ -45,13 +46,13 @@ named). Inbound mandate, to tie the agent's key to the mandate.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard |
-| `webid` | WebID | Defined | WebID, Controlled Identifiers 1.0 | Community draft, standard |
-| `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard |
-| `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work |
-| `anonymous` | No identifier | Defined | | This work |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard | `https://answerableagents.org/ns/profile/identity/pinned-key` |
+| `webid` | WebID | Defined | WebID, Controlled Identifiers 1.0 | Community draft, standard | `https://answerableagents.org/ns/profile/identity/webid` |
+| `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard | `https://answerableagents.org/ns/profile/identity/did` |
+| `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work | `https://answerableagents.org/ns/profile/identity/email-endpoint` |
+| `anonymous` | No identifier | Defined | | This work | `https://answerableagents.org/ns/profile/identity/anonymous` |
 
 ### `pinned-key`
 

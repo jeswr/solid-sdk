@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -944,6 +944,51 @@
       "note": "The runtime signs a statement of its configurations, tools and core, seals its digest into record entries and stops unlisted tools in unit tests, but no committed trace shows an unlisted tool refused."
     },
     {
+      "id": "CORE-L-14",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Every profile row in the layer documents has an IRI and a prof:Profile description in vocab/answerable-profiles.ttl; the engine does not read it."
+    },
+    {
+      "id": "CORE-L-15",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Profile IRIs carry no version and each description states its version; no profile has a second version yet."
+    },
+    {
+      "id": "CORE-L-16",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The baseline, public read and entry configurations are described in RDF and meet the configuration shape, but the engine selects configurations from its own registry and does not read the description."
+    },
+    {
+      "id": "CORE-L-17",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Configuration IRIs include the version; no configuration has been republished."
+    },
+    {
+      "id": "CORE-L-18",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The signed description lists configurations by their older wire identifiers; it does not yet state ans:implements and ans:accepts, which the shape test covers on an example only."
+    },
+    {
       "id": "CORE-X-1",
       "status": "partly",
       "code": [
@@ -972,6 +1017,33 @@
         "conversation-closed"
       ],
       "note": "The lender keeps its diagnostic detail local when replying with unsupported-operation and sends no wire reply for the published invalid closing reference and closed conversation, with minimal peer disclosure still unverified across every listed failure."
+    },
+    {
+      "id": "CORE-X-2",
+      "status": "partly",
+      "code": ["src/core/types.ts"],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Every reason code the engine can emit is a concept with a broader registry concept, written as its short code; the engine has no way to take a code added during an exchange."
+    },
+    {
+      "id": "CORE-X-3",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The engine does not resolve a broader concept for a reason code outside its pinned context; it does not treat such a code as a pass."
+    },
+    {
+      "id": "CORE-X-4",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Guidance for a sender; each code the reference profiles add has a broader registry concept that is not in the Pass or Not applicable group."
     }
   ]
 }

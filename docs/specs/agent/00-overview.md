@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
@@ -165,7 +166,11 @@ Canal Bank, Paywell, a mortgage product index and a sector register.
 
 ## What is not decided
 
-- A permanent namespace for identifiers. Examples use `https://w3id.org/jeswr/awp#`, which is
-  provisional and unregistered.
+- A permanent namespace for identifiers. New identifiers are minted under
+  `https://answerableagents.org/ns/`: layers, profiles, configurations and the concept
+  schemes for reason codes and the other closed lists (MW-1a). The terms of the message
+  model stay in `https://w3id.org/jeswr/awp#`, which is provisional and unregistered. Moving
+  them under `https://answerableagents.org/` is planned and not done. Nothing is registered
+  with w3id.org.
 - Which standards body, if any, should take this up. The alignment document lists the groups
   whose work it reuses.

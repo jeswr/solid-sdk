@@ -1,0 +1,202 @@
+# AUTHORED-BY Claude Fable 5.2 (Brief 60-46)
+# Shapes for answerable-profiles.ttl. The data graph must hold the descriptions of the
+# profiles a configuration selects, because a profile's layer is read from its description.
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix prof: <http://www.w3.org/ns/dx/prof/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:LayerProfileShape a sh:NodeShape ;
+    rdfs:label "Layer profile" ;
+    sh:targetClass ans:LayerProfile ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:pattern "^[a-z0-9]+(-[a-z0-9]+)*$" ] ;
+    sh:property [ sh:path ans:layer ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Layer ;
+        sh:message "A profile belongs to exactly one layer (CORE-L-1)." ] ;
+    sh:property [ sh:path ans:status ; sh:minCount 1 ; sh:maxCount 1 ;
+        sh:in ( <https://answerableagents.org/ns/profile-status/baseline> <https://answerableagents.org/ns/profile-status/defined> <https://answerableagents.org/ns/profile-status/sketch> ) ] ;
+    sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
+        sh:message "A profile has exactly one version (CORE-L-1)." ] ;
+    sh:property [ sh:path prof:isProfileOf ; sh:minCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path prof:hasResource ; sh:minCount 1 ; sh:node ans:ResourceShape ] .
+
+ans:ResourceShape a sh:NodeShape ;
+    rdfs:label "Profile resource" ;
+    sh:targetClass prof:ResourceDescriptor ;
+    sh:property [ sh:path prof:hasRole ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] ;
+    sh:property [ sh:path prof:hasArtifact ; sh:minCount 1 ; sh:maxCount 1 ; sh:nodeKind sh:IRI ] .
+
+ans:LayerNotApplicableShape a sh:NodeShape ;
+    rdfs:label "Layer not applicable" ;
+    sh:targetClass ans:LayerNotApplicable ;
+    sh:property [ sh:path ans:layer ; sh:minCount 1 ; sh:maxCount 1 ; sh:class ans:Layer ] ;
+    sh:property [ sh:path dcterms:description ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ; sh:minLength 1 ;
+        sh:message "A layer marked not applicable states the reason (CORE-L-6)." ] .
+
+ans:AgentDescriptionShape a sh:NodeShape ;
+    rdfs:label "Description of an agent" ;
+    sh:targetSubjectsOf ans:implements, ans:accepts ;
+    sh:property [ sh:path ans:implements ; sh:minCount 1 ; sh:class awp:Configuration ;
+        sh:message "A description names at least one configuration the agent implements, and each is described (CORE-L-9)." ] ;
+    sh:property [ sh:path ans:accepts ; sh:class awp:Configuration ] .
+
+ans:ConfigurationShape a sh:NodeShape ;
+    rdfs:label "Configuration" ;
+    sh:targetClass awp:Configuration ;
+    sh:nodeKind sh:IRI ;
+    sh:property [ sh:path rdfs:label ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path dcterms:identifier ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ;
+        sh:message "A configuration has exactly one identifier (CORE-L-7)." ] ;
+    sh:property [ sh:path owl:versionInfo ; sh:minCount 1 ; sh:maxCount 1 ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path dcterms:conformsTo ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/spec/core> ] ] ;
+        sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration names exactly one version of Answerable Core." ] ;
+    sh:property [ sh:path dcterms:conformsTo ;
+        sh:qualifiedValueShape [ sh:property [ sh:path dcterms:isVersionOf ; sh:hasValue <https://answerableagents.org/ns/spec/decision-semantics> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration names at most one version of Answerable Decision Semantics." ] ;
+    sh:property [ sh:path ans:selects ; sh:class ans:LayerProfile ;
+        sh:message "A configuration selects profiles that are described." ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:class ans:LayerNotApplicable ] ;
+    sh:property [ sh:path ans:selects ;
+        sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/settlement> ] ] ;
+        sh:qualifiedMaxCount 1 ;
+        sh:message "A configuration names at most one settlement profile." ] ;
+    sh:xone ( ans:Selects-identity ans:NotApplicable-identity ) ;
+    sh:xone ( ans:Selects-meaning ans:NotApplicable-meaning ) ;
+    sh:xone ( ans:Selects-authority ans:NotApplicable-authority ) ;
+    sh:xone ( ans:Selects-authenticity ans:NotApplicable-authenticity ) ;
+    sh:xone ( ans:Selects-trust ans:NotApplicable-trust ) ;
+    sh:xone ( ans:Selects-reliance ans:NotApplicable-reliance ) ;
+    sh:xone ( ans:Selects-usage-control ans:NotApplicable-usage-control ) ;
+    sh:xone ( ans:Selects-commitments ans:NotApplicable-commitments ) ;
+    sh:xone ( ans:Selects-accountability ans:NotApplicable-accountability ) ;
+    sh:xone ( ans:Selects-transport ans:NotApplicable-transport ) ;
+    sh:xone ( ans:Selects-data-access ans:NotApplicable-data-access ) .
+
+ans:Selects-identity a sh:NodeShape ;
+    rdfs:label "Exactly one identity profile" ;
+    sh:message "A configuration names exactly one profile for the identity layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-identity a sh:NodeShape ;
+    rdfs:label "The identity layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/identity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-meaning a sh:NodeShape ;
+    rdfs:label "Exactly one shared meaning profile" ;
+    sh:message "A configuration names exactly one profile for the shared meaning layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-meaning a sh:NodeShape ;
+    rdfs:label "The shared meaning layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/meaning> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-authority a sh:NodeShape ;
+    rdfs:label "Exactly one delegated authority profile" ;
+    sh:message "A configuration names exactly one profile for the delegated authority layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-authority a sh:NodeShape ;
+    rdfs:label "The delegated authority layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authority> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-authenticity a sh:NodeShape ;
+    rdfs:label "Exactly one authenticity profile" ;
+    sh:message "A configuration names exactly one profile for the authenticity layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-authenticity a sh:NodeShape ;
+    rdfs:label "The authenticity layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/authenticity> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-trust a sh:NodeShape ;
+    rdfs:label "Exactly one trust framework profile" ;
+    sh:message "A configuration names exactly one profile for the trust framework layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-trust a sh:NodeShape ;
+    rdfs:label "The trust framework layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/trust> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-reliance a sh:NodeShape ;
+    rdfs:label "Exactly one reliance profile" ;
+    sh:message "A configuration names exactly one profile for the reliance layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-reliance a sh:NodeShape ;
+    rdfs:label "The reliance layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/reliance> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-usage-control a sh:NodeShape ;
+    rdfs:label "Exactly one usage control profile" ;
+    sh:message "A configuration names exactly one profile for the usage control layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-usage-control a sh:NodeShape ;
+    rdfs:label "The usage control layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/usage-control> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-commitments a sh:NodeShape ;
+    rdfs:label "Exactly one commitments profile" ;
+    sh:message "A configuration names exactly one profile for the commitments layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-commitments a sh:NodeShape ;
+    rdfs:label "The commitments layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/commitments> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-accountability a sh:NodeShape ;
+    rdfs:label "Exactly one accountability and redress profile" ;
+    sh:message "A configuration names exactly one profile for the accountability and redress layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-accountability a sh:NodeShape ;
+    rdfs:label "The accountability and redress layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/accountability> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-transport a sh:NodeShape ;
+    rdfs:label "Exactly one transport profile" ;
+    sh:message "A configuration names exactly one profile for the transport layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-transport a sh:NodeShape ;
+    rdfs:label "The transport layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/transport> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .
+
+ans:Selects-data-access a sh:NodeShape ;
+    rdfs:label "Exactly one data access profile" ;
+    sh:message "A configuration names exactly one profile for the data access layer, or marks the layer not applicable with a reason (CORE-L-6)." ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMaxCount 0 ] .
+
+ans:NotApplicable-data-access a sh:NodeShape ;
+    rdfs:label "The data access layer is not applicable" ;
+    sh:property [ sh:path ans:selects ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMaxCount 0 ] ;
+    sh:property [ sh:path ans:notApplicable ; sh:qualifiedValueShape [ sh:property [ sh:path ans:layer ; sh:hasValue <https://answerableagents.org/ns/layer/data-access> ] ] ; sh:qualifiedMinCount 1 ; sh:qualifiedMaxCount 1 ] .

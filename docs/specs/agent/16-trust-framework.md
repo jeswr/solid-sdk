@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -64,13 +65,13 @@ carried in answers.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `register-chain` | Own list, then a chain of registers | Baseline | Modeled on trusted lists, trust framework registers, vLEI chains, federation trust chains | This work |
-| `pinned-list` | Own list only | Defined | | This work |
-| `federation` | Federation membership | Sketch | OpenID Federation 1.0 | Standard |
-| `trusted-index` | Trusted index | Defined | SCITT (RFC 9943), DCAT 3 | Standard |
-| `reputation` | Reputation | Sketch | | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `register-chain` | Own list, then a chain of registers | Baseline | Modeled on trusted lists, trust framework registers, vLEI chains, federation trust chains | This work | `https://answerableagents.org/ns/profile/trust/register-chain` |
+| `pinned-list` | Own list only | Defined | | This work | `https://answerableagents.org/ns/profile/trust/pinned-list` |
+| `federation` | Federation membership | Sketch | OpenID Federation 1.0 | Standard | `https://answerableagents.org/ns/profile/trust/federation` |
+| `trusted-index` | Trusted index | Defined | SCITT (RFC 9943), DCAT 3 | Standard | `https://answerableagents.org/ns/profile/trust/trusted-index` |
+| `reputation` | Reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/trust/reputation` |
 
 ### `register-chain`
 

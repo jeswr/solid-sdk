@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
@@ -57,10 +58,10 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard |
-| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard | `https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance` |
+| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
 
 ### `signed-offer-acceptance`
 
@@ -165,13 +166,13 @@ is chosen, the profile lifts its own objects to the same terms, and CM-10 to CM-
 checked on those terms. A protocol that cannot supply a fact a check needs is not thereby
 excused: the profile says where that fact comes from instead.
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard |
-| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification |
-| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft |
-| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification |
-| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard | `https://answerableagents.org/ns/profile/settlement/rdf-order` |
+| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification | `https://answerableagents.org/ns/profile/settlement/x402` |
+| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft | `https://answerableagents.org/ns/profile/settlement/mpp` |
+| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
+| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
 
 The terms every profile lifts to:
 

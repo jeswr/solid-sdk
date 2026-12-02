@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -51,6 +52,22 @@ accountability layer's question.
 - **UC-9. Conflict.** What happens when the supplier's terms and the receiver's own rules
   disagree. The stricter prevails; if the receiver cannot work under the stricter, it does
   not admit the data.
+- **UC-10. Actions are a taxonomy.** The actions a profile supports form a SKOS concept
+  scheme, mapped to the actions of the policy language. A narrower action is included in
+  its broader action: a permission for an action permits its narrower actions, and a
+  prohibition of an action prohibits them. Neither reaches a broader action. A domain
+  profile, or two agents through the shared meaning profile (SM-7), MAY add an action
+  narrower than a supported one. A receiver that does not know an added action reads a
+  prohibition of it as a prohibition of its nearest known broader action, and reads a
+  permission for it as permitting nothing. A duty it cannot read is a duty it cannot keep:
+  the terms are not acceptable. An action with no known broader action is
+  `unsupported-term` (UC-1).
+- **UC-11. Purposes are a taxonomy.** Purposes form a SKOS concept scheme. A domain profile
+  adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common
+  scheme or another of its own, and maps each to the Data Privacy Vocabulary where a term
+  there fits. A permission for a purpose covers its narrower purposes. A prohibition of a
+  purpose covers them too. A receiver that does not know a purpose reads a prohibition as
+  covering its nearest known broader purpose, and reads a permission as covering nothing.
 
 ## Which checks draw on it
 
@@ -60,12 +77,12 @@ to this recipient for this purpose.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard |
-| `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research |
-| `human-approval` | Human approval | Defined | ODRL 2.2 plus approvals bound to the exact action | This work |
-| `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard | `https://answerableagents.org/ns/profile/usage-control/odrl-rules` |
+| `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research | `https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten` |
+| `human-approval` | Human approval | Defined | ODRL 2.2 plus approvals bound to the exact action | This work | `https://answerableagents.org/ns/profile/usage-control/human-approval` |
+| `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft | `https://answerableagents.org/ns/profile/usage-control/solid-access-control` |
 
 ### `odrl-rules`
 
@@ -88,6 +105,25 @@ Evaluation is in code and gives one of three answers.
 Not decided leads to `ask-principal` at the outbound gate when the mandate allows asking, and
 otherwise to stop. At the inbound gate it leads to refusal with `terms-not-acceptable`.
 
+The names in the table are this profile's. On the wire a policy carries the ODRL action.
+The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
+
+| Name here | ODRL 2.2 term | How close |
+|---|---|---|
+| `use` | `odrl:use` | The same. Every other action is narrower than it |
+| `read` | `odrl:read` | The same |
+| `store` | `odrl:archive` | Close. ODRL means keeping a copy for good; here it means keeping beyond the interaction |
+| `derive` | `odrl:derive` | The same |
+| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party |
+| `aggregate` | `odrl:aggregate` | The same |
+| delete by a date | `odrl:delete`, with a `odrl:dateTime` constraint | The same |
+| inform the assigner on sharing | `odrl:inform` | The same |
+| purpose | `odrl:purpose` | The same |
+| recipient or kind of recipient | `odrl:recipient` | The same |
+| date and time, elapsed time, count | `odrl:dateTime`, `odrl:elapsedTime`, `odrl:count` | The same |
+
+ODRL is reused as it is. No action or constraint is minted here beside an ODRL one (MW-2).
+
 `derive` and `aggregate` are how a source lets less-restricted answers be made from its
 data (DER-22). A permission to `derive` names a rule or a class of rule, and MAY state the
 terms the output carries. A permission to `aggregate` MAY carry a count constraint: the
@@ -101,7 +137,24 @@ terms the output carries stated in it.
 
 Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
-resemblance.
+resemblance. The narrower-than relation is `skos:broader` (UC-11).
+
+The common purposes are the scheme `https://answerableagents.org/ns/purposes`. Each maps to
+a purpose of the Data Privacy Vocabulary (`dpv:`).
+
+| Purpose | Meaning | DPV term |
+|---|---|---|
+| `service-provision` | Doing what the principal or the other party asked for | `dpv:ServiceProvision`, the same |
+| `current-interaction` | The interaction in which the data arrived, and nothing after it. The default of CORE-E-3. Narrower than `service-provision` | `dpv:RequestedServiceProvision`, broader |
+| `credit-checking` | Assessing whether a party can pay | `dpv:CreditChecking`, the same |
+| `marketing` | Promoting products or services | `dpv:Marketing`, the same |
+| `research` | Research, including statistics over many subjects | `dpv:ResearchAndDevelopment`, the same |
+| `legal-compliance` | Doing what a law or a regulator requires | `dpv:LegalCompliance`, the same |
+
+A domain profile adds its own. The mortgage domain profile's `credit-assessment` is narrower
+than its `mortgage-application` and than `credit-checking`. So terms that permit
+`mortgage-application` permit `credit-assessment`, and terms that prohibit `credit-checking`
+prohibit it. Legal bases are not purposes and are not in this scheme.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
 the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its
@@ -146,6 +199,7 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
 ## Open questions
 
 - A standard way to evidence that a duty was discharged, such as proof of deletion.
-- Whether purposes need a shared vocabulary across sectors or one per domain profile.
+- Whether the common purposes above are the right set. They are a small start, mapped to
+  the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
   here; a profile could add it without changing the checks.

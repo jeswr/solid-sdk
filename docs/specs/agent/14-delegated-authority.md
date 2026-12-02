@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
@@ -49,12 +50,12 @@ step-up authorization.
 
 ## Profiles
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `mandate-signed` | Signed mandate, stronger approval on request | Baseline | ODRL 2.2 in a JWS; RFC 9470; WebAuthn | Standard |
-| `mandate-credential` | Mandate as a verifiable credential | Defined | Verifiable Credentials 2.0; Bitstring Status List | Standard |
-| `authorization-server` | Grant from an authorization server | Sketch | RFC 9396, RFC 8693, or GNAP (RFC 9635) | Standard |
-| `agent-registry` | Agent registry | Sketch | Agent registries | Draft |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `mandate-signed` | Signed mandate, stronger approval on request | Baseline | ODRL 2.2 in a JWS; RFC 9470; WebAuthn | Standard | `https://answerableagents.org/ns/profile/authority/mandate-signed` |
+| `mandate-credential` | Mandate as a verifiable credential | Defined | Verifiable Credentials 2.0; Bitstring Status List | Standard | `https://answerableagents.org/ns/profile/authority/mandate-credential` |
+| `authorization-server` | Grant from an authorization server | Sketch | RFC 9396, RFC 8693, or GNAP (RFC 9635) | Standard | `https://answerableagents.org/ns/profile/authority/authorization-server` |
+| `agent-registry` | Agent registry | Sketch | Agent registries | Draft | `https://answerableagents.org/ns/profile/authority/agent-registry` |
 
 ### `mandate-signed`
 
@@ -75,6 +76,10 @@ approved it. Three levels are defined:
 | `declared` | The principal's key signed it. Nothing shows how the key was unlocked. | The signature |
 | `user-verified` | The principal unlocked the key with something only they have or are, on their own device | A passkey assertion with user verification |
 | `attested` | An identity provider the receiver accepts attests that this person approved this mandate, by a stated method such as a certified face check | The provider's signed attestation, naming the mandate by digest, the method and the time |
+
+The three levels stay a list in this profile. They are not published as a concept scheme:
+their order is one of strength, not of broader and narrower meaning, and `attested` is not
+a kind of `user-verified`.
 
 **Asking for more.** A receiver sets the level it needs for each kind of action. When the
 level presented is too low, the mandate verdict is `ask-more` with reason

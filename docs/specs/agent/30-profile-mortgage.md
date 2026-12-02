@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
@@ -96,6 +97,12 @@ own credit search is the check on undisclosed debts, and it is outside this doma
 | `mortgage-application` | Assessing and deciding one application by one lender | |
 | `credit-assessment` | Assessing affordability within an application | `mortgage-application` |
 | `product-search` | Finding products. Carries no personal data | |
+
+These are the concept scheme `https://answerableagents.org/ns/purposes/mortgage` (UC-11).
+The IRI of a purpose is `https://w3id.org/jeswr/awp#purpose/<purpose>`, as the message
+context gives it. In the common scheme, `mortgage-application` and `product-search` are
+narrower than `service-provision`, and `credit-assessment` is also narrower than
+`credit-checking`, which is `dpv:CreditChecking`.
 
 ## Sam's mandate
 

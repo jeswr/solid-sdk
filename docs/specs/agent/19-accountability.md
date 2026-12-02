@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40) -->
@@ -58,13 +59,13 @@ check, in that each verdict becomes an entry.
 Every profile in this layer includes the baseline record. They differ in where the record is
 also kept and in the route to redress.
 
-| Profile | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `local-ledger` | Signed ledger on each side | Baseline | Hash-chained signed entries | This work |
-| `pod-mirror` | Record mirrored to a pod | Defined | Solid or Linked Web Storage | Community draft |
-| `regulator-claim` | Claim to a regulator | Defined | Sector complaint routes; logging and oversight duties in the EU AI Act | This work |
-| `vendor-fault` | Fault passed to the vendor | Sketch | Product liability and contract terms | This work |
-| `reputation-post` | Public reputation | Sketch | | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `local-ledger` | Signed ledger on each side | Baseline | Hash-chained signed entries | This work | `https://answerableagents.org/ns/profile/accountability/local-ledger` |
+| `pod-mirror` | Record mirrored to a pod | Defined | Solid or Linked Web Storage | Community draft | `https://answerableagents.org/ns/profile/accountability/pod-mirror` |
+| `regulator-claim` | Claim to a regulator | Defined | Sector complaint routes; logging and oversight duties in the EU AI Act | This work | `https://answerableagents.org/ns/profile/accountability/regulator-claim` |
+| `vendor-fault` | Fault passed to the vendor | Sketch | Product liability and contract terms | This work | `https://answerableagents.org/ns/profile/accountability/vendor-fault` |
+| `reputation-post` | Public reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/accountability/reputation-post` |
 
 ### `local-ledger`
 

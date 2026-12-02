@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
@@ -39,6 +40,12 @@ It was chosen by four rules.
 | Accountability | `local-ledger` | Each side keeps a signed chain of its own decisions. |
 | Transport | `direct-http` | Every platform has it. The message is the body of a POST. |
 | Data access | `by-value` | The data travels in the message. Nothing else has to be online. |
+
+The IRI of the baseline is `https://answerableagents.org/ns/config/baseline/0.1`. Its
+description in RDF names these eleven profiles by IRI, and `rdf-order` for settlement
+(CORE-L-16). The public read configuration is
+`https://answerableagents.org/ns/config/public-read/0.1` and the entry configuration is
+`https://answerableagents.org/ns/config/entry-email/0.1`.
 
 The baseline supports derived statements with two kinds of assurance: `by-source`, where
 the source answers a question over its own records and signs the answer, and `recomputed`,
