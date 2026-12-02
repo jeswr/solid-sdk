@@ -14,7 +14,8 @@ export class ChatModelError extends Error {
       | "deleted"
       | "duplicate"
       | "missing-etag"
-      | "unsafe-acl",
+      | "unsafe-acl"
+      | "too-large",
     /** For `duplicate`: the stored message's ID (its member container's day, in a v2 room). */
     readonly subject?: string,
   ) {

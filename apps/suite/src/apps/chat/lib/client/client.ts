@@ -17,6 +17,7 @@ import {
 } from "../../../../lib/parallel";
 import { encodeRef } from "../../../../lib/refs";
 import {
+  addRoomMembers as addModelRoomMembers,
   ChatIoError,
   type ChatMessage,
   ChatModelError,
@@ -48,6 +49,7 @@ import {
   sendMessage,
   strongEtag,
   unreact,
+  uploadAttachment,
 } from "../model";
 import { copyMessageTask, loadProfileName, loadRoomFiles } from "../model/extras";
 import {
@@ -60,6 +62,7 @@ import {
   type SearchMessage,
   type SearchSnippet,
 } from "../search";
+import { attachmentLinks } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
@@ -426,6 +429,10 @@ export class ChatClient {
             message.id.length > MAX_MESSAGE_ID_LENGTH ||
             room.url.length > MAX_MESSAGE_ID_LENGTH ||
             !message.id.isWellFormed() ||
+            (message.inReplyTo !== undefined &&
+              (message.inReplyTo.length > MAX_MESSAGE_ID_LENGTH ||
+                !message.inReplyTo.trim() ||
+                !message.inReplyTo.isWellFormed())) ||
             !room.url.isWellFormed() ||
             !isWithinPodScope(room.url, httpIri(message.id)) ||
             message.content.length > MAX_MESSAGE_TEXT_LENGTH ||
@@ -456,8 +463,8 @@ export class ChatClient {
             .toWellFormed(),
           text: message.content.toWellFormed(),
           createdAt,
-          hasAttachment: false,
-          inReplyTo: null,
+          hasAttachment: attachmentLinks(message.content, room.url).length > 0,
+          inReplyTo: message.inReplyTo ?? null,
         };
         snapshot.set(message.id, { room: summary, message, record });
       }
@@ -481,9 +488,21 @@ export class ChatClient {
   async send(
     room: string,
     text: string,
-    { id = crypto.randomUUID(), at = new Date() }: { id?: string; at?: Date } = {},
+    {
+      id = crypto.randomUUID(),
+      at = new Date(),
+      inReplyTo,
+    }: { id?: string; at?: Date; inReplyTo?: string | undefined } = {},
   ): Promise<Message> {
-    const input = { id, at, author: this.webId, content: text };
+    // A reply names a message of this room, never an arbitrary IRI.
+    if (inReplyTo !== undefined) messageResource(room, inReplyTo);
+    const input = {
+      id,
+      at,
+      author: this.webId,
+      content: text,
+      ...(inReplyTo !== undefined ? { inReplyTo } : {}),
+    };
     const send = () => sendMessage(this.fetch, room, input);
     let document: Awaited<ReturnType<typeof sendMessage>>;
     try {
@@ -695,6 +714,31 @@ export class ChatClient {
       ),
     };
   }
+  /** Add people to a room this account created; invitations go to the new members only. */
+  async addMembers(
+    url: string,
+    people: readonly string[],
+    { signal }: { signal?: AbortSignal } = {},
+  ): Promise<CreatedRoom> {
+    signal?.throwIfAborted();
+    const { document, added } = await addModelRoomMembers(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      people,
+    );
+    const room = roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
+    return {
+      ...room,
+      invitations: added.length
+        ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
+        : [],
+    };
+  }
   async createRoom({
     name,
     members,
@@ -882,6 +926,11 @@ export class ChatClient {
       this.profiles.set(webId, pending);
     }
     return pending;
+  }
+  /** Upload a file into the room for a message to link to; returns its address. */
+  async attach(room: string, file: Blob & { name: string }): Promise<string> {
+    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    return uploadAttachment(this.fetch, room, this.webId, file);
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

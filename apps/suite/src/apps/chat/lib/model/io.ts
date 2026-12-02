@@ -15,6 +15,7 @@ import { DataFactory, Store } from "n3";
 import { type ConcurrentMapper, createConcurrentMapper } from "../../../../lib/parallel";
 import {
   buildRoomV2,
+  listMembers,
   memberContainer,
   memberDocument,
   ownContainer,
@@ -47,7 +48,7 @@ import {
   type RoomInput,
   readJoinedRooms,
 } from "./rooms";
-import { ChatModelError, segment, strongEtag } from "./validation";
+import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
 
 /** Every subject with an `acl:mode` is a rule, whether or not it is typed `acl:Authorization`. */
 class AclRules extends AclResource {
@@ -219,6 +220,52 @@ async function roomLayout(
 ): Promise<ChatRoom | undefined> {
   const document = await optionalChat(fetch, room, roomIndex(room));
   return readRoomLayout(room, document.dataset);
+}
+/** Largest attachment Chat uploads; bigger files belong in Drive. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** A file name that is safe as one path segment and never mistaken for chat data or an ACL. */
+export function attachmentName(name: string): string {
+  const clean = name
+    .normalize("NFKC")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 100);
+  const safe = clean || "file";
+  return /\.(?:ttl|acl|meta)$/i.test(safe) ? `${safe}.txt` : safe;
+}
+/**
+ * Upload a file into the room: the sender's own member container in a v2 room (where they have
+ * write access and the room's Files list finds it), or the room container in a v1 room. The
+ * random prefix keeps names unique, so an existing file is never overwritten (If-None-Match).
+ */
+export async function uploadAttachment(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  actor: string,
+  file: Blob & { name: string },
+): Promise<string> {
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new ChatModelError("too-large");
+  const base = roomContainer(room);
+  const layout = await roomLayout(fetch, room);
+  const container = ownContainer(room, layout, actor);
+  const url = assertWithinPodScope(
+    container,
+    `${crypto.randomUUID().slice(0, 8)}-${attachmentName(file.name)}`,
+  );
+  // A plain file, never RDF: the pod must not parse it as room data.
+  const type =
+    /^[\w.+-]+\/[\w.+-]+$/.test(file.type) &&
+    !/turtle|rdf|ld\+json|n3|n-triples|n-quads|trig/i.test(file.type)
+      ? file.type
+      : "application/octet-stream";
+  checked(
+    await scoped(fetch, base)(url, {
+      method: "PUT",
+      headers: { "content-type": type, ...conditions({ ifNoneMatch: "*" }) },
+      body: file,
+    }),
+  );
+  return url;
 }
 async function ensureDayParents(fetch: typeof globalThis.fetch, base: string, url: string) {
   const month = new URL("./", url).href;
@@ -654,4 +701,72 @@ export async function createRoom(
   const etag = await create(url, dataset);
   if (etag === null && resume) return loadChat(fetch, base, url);
   return { url, dataset, etag };
+}
+/** The ACL a container advertises, read with HEAD; never guessed. */
+async function advertisedAcl(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+): Promise<string> {
+  const response = checked(await scoped(fetch, base)(container, { method: "HEAD" }));
+  const ref = aclLink(response.headers.get("link"));
+  if (!ref) throw new ChatModelError("invalid-input");
+  return assertWithinPodScope(base, new URL(ref, container).href);
+}
+/** Replace an ACL with a freshly built one, conditional on the version that was read. */
+async function replaceAcl(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  build: (acl: string) => Store,
+): Promise<void> {
+  const acl = await advertisedAcl(fetch, base, container);
+  const { condition } = await optionalCondition(fetch, base, acl);
+  await saveChat(fetch, base, acl, build(acl), condition);
+}
+/**
+ * Add people to a member-container (v2) room the actor created. Access comes first: each new
+ * member gets their own container (Write for them, Read for everyone), every existing member
+ * container and the room grant Read to the full list, and only then does the descriptor list
+ * them, so a listed member can always read and post. Rerunning after a failure completes it.
+ */
+export async function addRoomMembers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  room: string,
+  actor: string,
+  people: readonly string[],
+): Promise<{ document: ChatDocument; added: string[] }> {
+  const base = roomContainer(storage);
+  const container = assertWithinPodScope(base, roomContainer(room));
+  const index = await loadChat(fetch, base, roomIndex(container));
+  const layout = await readRoomLayout(container, index.dataset);
+  // Direct messages (unnamed rooms) stay between their two people.
+  if (!layout || layout.memberContainers === undefined || layout.name === "")
+    throw new ChatModelError("invalid-input");
+  if (layout.creator !== actor) throw new ChatModelError("not-author");
+  const listed = new Set([actor, ...layout.members]);
+  const added = [...new Set(people.map(httpIri))].filter((person) => !listed.has(person));
+  if (!added.length) return { document: index, added };
+  const members = [...listed, ...added].filter((member) => member !== actor);
+  for (const member of added) {
+    const own = await memberContainer(container, member);
+    await ensureContainer(fetch, base, own);
+    await replaceAcl(fetch, base, own, (acl) =>
+      buildRoomAcl(own, acl, actor, members, "v2", member),
+    );
+  }
+  for (const { url, owner } of layout.memberContainers)
+    await replaceAcl(fetch, base, url, (acl) =>
+      buildRoomAcl(url, acl, actor, members, "v2", owner),
+    );
+  await replaceAcl(fetch, base, container, (acl) =>
+    buildRoomAcl(container, acl, actor, members, "v2"),
+  );
+  const dataset = new Store([...index.dataset]);
+  await listMembers(dataset, container, added);
+  const etag = await saveChat(fetch, base, index.url, dataset, {
+    ifMatch: strongEtag(index.etag),
+  });
+  return { document: { url: index.url, dataset, etag }, added };
 }
