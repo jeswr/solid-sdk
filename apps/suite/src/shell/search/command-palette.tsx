@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AppGlyph,
@@ -39,6 +40,8 @@ export interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   createActions?: readonly PaletteCreateAction[];
+  /** Shell actions such as the theme toggle and switching account. */
+  actions?: readonly PaletteCreateAction[];
   recent?: readonly PaletteRecent[];
   onSearch: (query: string) => void;
   /**
@@ -69,6 +72,7 @@ export function CommandPalette({
   open,
   onOpenChange,
   createActions = [],
+  actions = [],
   recent = [],
   onSearch,
   onOpenHelp,
@@ -162,6 +166,20 @@ export function CommandPalette({
                 <CommandItem value="Open app…" onSelect={() => select(onOpenApps)}>
                   Open app…
                 </CommandItem>
+              </CommandGroup>
+            )}
+            {actions.length > 0 && (
+              <CommandGroup heading="Actions">
+                {actions.map((action) => (
+                  <CommandItem
+                    key={action.id}
+                    value={action.label}
+                    onSelect={() => select(action.run)}
+                  >
+                    {action.label}
+                    {action.keys && <Kbd className="ml-auto">{action.keys}</Kbd>}
+                  </CommandItem>
+                ))}
               </CommandGroup>
             )}
             {onOpenHelp && (

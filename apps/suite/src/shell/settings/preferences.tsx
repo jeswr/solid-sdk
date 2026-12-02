@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { useT } from "@jeswr/suite-i18n/react";
@@ -15,10 +16,12 @@ import {
 } from "react";
 import {
   defaultPreferences,
+  LEGACY_RAIL_KEY,
   mergePreferences,
   type Preferences,
   parsePreferences,
   preferencesKey,
+  readPreferences,
 } from "../lib/settings-preferences";
 import { useAccounts } from "../session/accounts-provider";
 import "./settings.css";
@@ -40,6 +43,32 @@ function read(accountId: string): Preferences {
   }
 }
 
+/**
+ * Load an account's preferences, moving the device-wide rail pins (`suite.rail.v1`) into the
+ * first account that loads without its own. The legacy key is removed only after the account's
+ * copy is saved, so a failed write retries on the next load instead of losing the pins.
+ */
+export function loadPreferences(accountId: string): Preferences {
+  try {
+    const key = preferencesKey(accountId);
+    const { preferences, migrated } = readPreferences(
+      localStorage.getItem(key),
+      accountId ? localStorage.getItem(LEGACY_RAIL_KEY) : null,
+    );
+    if (migrated) {
+      try {
+        localStorage.setItem(key, JSON.stringify(preferences));
+        localStorage.removeItem(LEGACY_RAIL_KEY);
+      } catch {
+        /* Storage is read-only this visit; the migration retries on the next load. */
+      }
+    }
+    return preferences;
+  } catch {
+    return parsePreferences(null);
+  }
+}
+
 /** A tagged snapshot prevents a previous account's settings painting during a switch. */
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { active } = useAccounts();
@@ -55,7 +84,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     const load = () => {
       const next = {
         accountId,
-        preferences: read(accountId),
+        preferences: loadPreferences(accountId),
         ready: Boolean(accountId),
         status: "" as SaveStatus,
       };

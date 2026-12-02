@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { AppSlug } from "@jeswr/suite-ui";
 
 export interface SearchResult {
@@ -28,6 +29,9 @@ export const searchGroups = [
   ["data", "Data"],
 ] as const;
 export const recentSearchesKey = "suite.recentSearches.v1";
+/** Per-account recent searches; the bare key is kept only where no account is signed in. */
+export const recentSearchesKeyFor = (accountId: string | undefined) =>
+  accountId ? `${recentSearchesKey}.${accountId}` : recentSearchesKey;
 export const searchHintKey = "suite.searchHint.v1";
 
 /** Preserve the source's relevance order within each group, independent of request timing. */
@@ -65,5 +69,15 @@ export function readRecentSearches(json: string | null): string[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+/** The storage address behind a result, when its id is one (demo and local ids are not). */
+export function technicalAddress(result: Pick<SearchResult, "id">): string | undefined {
+  try {
+    const url = new URL(result.id);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
   }
 }
