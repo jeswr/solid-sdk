@@ -300,8 +300,10 @@ record or receipt says it was revoked; the check runs before the first target an
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
 `requestAccess` (requester side) POSTs an ODRL Offer to the owner's ldp:inbox (explicit inbox, owner
-profile, or storage description solid:owner). The session fetch must never leave the target's origin
-(`originOnly` guard); other origins go only through `publicFetch` with `publicHttpsUrl`. Validate and
+profile, or storage description solid:owner). The session fetch reads discovery only on the target's
+origin (`originOnly` guard) and reads the profile or POSTs only inside the described storage root
+(never an assumed origin root: shared-origin pods are separate); everything else goes only through
+`publicFetch` with `publicHttpsUrl`. Validate and
 discover before the single POST; refusals are typed `AccessRequestError` codes (README).
 `denyUnreadable` records a create-only, records-key-named denial for an unreadable inbox member
 (verified as a listed member inside storage, never a readable request); `listRequests` hides those

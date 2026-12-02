@@ -1004,9 +1004,11 @@ Requester side: `requestAccess({ fetch, webId, target, modes, owner?, inbox?, pu
 purpose?, message?, requesterName?, now?, signal? })` POSTs one ODRL Offer (Turtle, the request
 as the relative `<>`) to the owner's `ldp:inbox`, in the shape `listRequests()` lists. The inbox
 is `inbox`, else the single NamedNode `ldp:inbox` of `owner`'s profile, else of the target
-storage description's `solid:owner`. The session `fetch` is only ever called on the target's
-origin; an owner profile or inbox elsewhere is reached only through `publicFetch` (credentials
-omitted, public HTTPS), and without it the call refuses. Failures throw `AccessRequestError`
+storage description's `solid:owner`. The session `fetch` reads storage discovery on the target's
+origin, and reads the owner profile and POSTs only inside the target's storage root as its storage
+description establishes it (never an assumed origin root, so another pod on a shared origin gets
+no credentials). An owner profile or inbox elsewhere is reached only through `publicFetch`
+(credentials omitted, public HTTPS), and without it the call refuses. Failures throw `AccessRequestError`
 with `code`: `invalid` (requester, target with query/fragment, modes without read or write, text
 over `MAX_REQUEST_TEXT`), `no-inbox` (discovery), `forbidden` (inbox 401/403) or `failed`; only
 `failed` can follow a write attempt. Returns `{ inbox, url }` (`url` only for a Location inside
