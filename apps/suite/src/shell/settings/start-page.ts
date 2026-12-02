@@ -22,13 +22,15 @@ export function startPageFor(
   }
 }
 
-/** An explicit, safe `next` wins; otherwise the account's chosen start page. */
+/** An explicit, safe `next` wins; otherwise (absent or rejected) the account's start page. */
 export function landingFor(
   accountId: string | undefined,
   next: string | null | undefined,
   storage?: Pick<Storage, "getItem">,
 ): string {
-  return next ? safeNext(next) : startPageFor(accountId, storage);
+  const safe = next ? safeNext(next) : START_PAGE;
+  // safeNext answers START_PAGE for a rejected destination; only a literal request keeps it.
+  return safe === START_PAGE && next !== START_PAGE ? startPageFor(accountId, storage) : safe;
 }
 
 /** The active account's start page once its preferences are loaded; Home until then. */

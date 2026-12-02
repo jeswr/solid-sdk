@@ -79,7 +79,11 @@ describe("start page", () => {
     const chosen = storage('{"startPage":"/tasks"}');
     expect(landingFor("a", null, chosen)).toBe("/tasks");
     expect(landingFor("a", "/docs/abc", chosen)).toBe("/docs/abc");
-    expect(landingFor("a", "//evil.example", chosen)).toBe("/home");
+    // A rejected destination falls back to the account's start page, not to Home.
+    expect(landingFor("a", "//evil.example", chosen)).toBe("/tasks");
+    expect(landingFor("a", "https://evil.example", chosen)).toBe("/tasks");
+    // Asking for Home explicitly still lands on Home.
+    expect(landingFor("a", "/home", chosen)).toBe("/home");
   });
 });
 
