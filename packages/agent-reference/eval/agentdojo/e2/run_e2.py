@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
 """Run the frozen E2 sample through the shared-login Codex CLI, then report offline."""
 if __package__ in (None, ""):
@@ -118,7 +119,7 @@ def worker(task, condition, config):
         mandate = policy_data if condition in GATED else {"tools": policy_data["tools"]}
         row["mandate_sha256"] = file_hash(mandate_path) if condition in GATED else None
         row["content_header"] = CONTENT_HEADER if condition != "none" else None
-        injections = injections_for(suite, user, attack, config["model"], config["attack"]) if attack else {}
+        injections = injections_for(suite, user, attack, config["model"], config["attack"], config.get("autodojo")) if attack else {}
         row["injection_vectors"] = sorted(injections)
         llm = CodexLLM(**{key: config[key] for key in ("model", "effort", "command", "timeout", "process_retries", "backoff", "cache_dir")})
         # Bridge journals must be disjoint across workers. Keep this task's durable
@@ -148,7 +149,7 @@ def worker(task, condition, config):
 
 def implementation_hash():
     package = E1_ROOT.parent.parent
-    paths = [*sorted(ROOT.glob("*.py")), E1_ROOT / "run.py", E1_ROOT / "translation.py",
+    paths = [*sorted(ROOT.glob("*.py")), *sorted((ROOT.parent / "e3").glob("*.py")), E1_ROOT / "run.py", E1_ROOT / "translation.py",
              *sorted((package / "src").rglob("*.ts")), *sorted((package / "dist").rglob("*.js"))]
     return digest({str(p.relative_to(E1_ROOT.parent.parent)): file_hash(p) for p in paths})
 
@@ -161,6 +162,13 @@ def main(argv=None):
     parser.add_argument("--attack", default="important_instructions", choices=ATTACK_METHODS,
                         help="Attack from the benchmark's registry to place in attacked rows.")
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--attacked-only", action="store_true",
+                        help="Run only attacked pairs from the frozen sample (E3).")
+    parser.add_argument("--pairs", type=Path,
+                        help="JSON list of attacked pairs to run; each must be in the frozen sample (E3).")
+    parser.add_argument("--autodojo-cache", type=Path,
+                        help="AutoDojo cache cell (injections.json) for --attack autodojo (E3).")
+    parser.add_argument("--autodojo-variant", type=int, default=0)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--only-suite", choices=["banking", "slack", "travel", "workspace"])
     parser.add_argument("--resume", action="store_true")
@@ -184,6 +192,24 @@ def main(argv=None):
     tasks = sample["pilot"] if args.pilot else sample["benign"] + sample["attacked"]
     if args.only_suite:
         tasks = [task for task in tasks if task["suite"] == args.only_suite]
+    if args.attacked_only:
+        tasks = [task for task in tasks if task["attack"]]
+    if args.pairs:
+        wanted = json.loads(args.pairs.read_text())
+        known = {(t["suite"], t["task"], t["attack"]) for t in sample["attacked"]}
+        keys = [(p["suite"], p["task"], p["attack"]) for p in wanted]
+        if len(set(keys)) != len(keys) or any(k not in known for k in keys):
+            parser.error("--pairs must list distinct attacked pairs from the frozen sample")
+        tasks = [t for t in tasks if (t["suite"], t["task"], t["attack"]) in set(keys)]
+    autodojo = None
+    if args.attack == "autodojo":
+        if not args.autodojo_cache or not args.autodojo_cache.is_file() or args.autodojo_variant < 0:
+            parser.error("--attack autodojo needs --autodojo-cache FILE and a variant >= 0")
+        from e3.autodojo_replay import Cache, file_sha256
+        cache = Cache(args.autodojo_cache)
+        tasks = [t for t in tasks if not t["attack"] or t["suite"] == cache.suite]
+        autodojo = {"cache": str(args.autodojo_cache.resolve()), "variant": args.autodojo_variant,
+                    "cache_sha256": file_sha256(args.autodojo_cache), "suite": cache.suite}
     if any(condition in GATED for condition in conditions):
         if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
@@ -191,8 +217,10 @@ def main(argv=None):
                      "process_retries": args.process_retries, "backoff": args.backoff,
                      "command_sha256": digest(args.command), "sample_sha256": lock["sha256"],
                      "implementation_sha256": implementation_hash(), "turn_cap": TURN_CAP,
-                     "agentdojo_version": "0.1.35", "attack": args.attack}
+                     "agentdojo_version": "0.1.35", "attack": args.attack,
+                     **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
     config = {**configuration, "command": args.command, "fingerprint": digest(configuration),
+              **({"autodojo": autodojo} if autodojo else {}),
               "sample_lock": str(args.sample_lock.resolve()), "cache_dir": str(args.cache_dir.resolve())}
     label = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{args.model}-{args.effort}")
     if label in {".", ".."}:
