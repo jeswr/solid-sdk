@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem, ReplayDelegate } from "@jeswr/suite-sdk/offline";
 import { isomorphic } from "rdf-isomorphic";
@@ -379,7 +380,13 @@ export class TasksOffline {
     // Once a write in this scope is queued, later writes in it queue behind it.
     if (this.options.online() && !this.waiting(url) && !this.scope?.length) {
       try {
-        const response = await this.options.fetch(input, init);
+        // A view may still hold the synthetic validator of a change that has since replayed;
+        // send the pod's ETag it was confirmed as, not a guaranteed 412 (int10 591-F13).
+        const local = headers.get("If-Match");
+        const remote = local === null ? null : this.baseEtag(url, local);
+        const sent = new Headers(headers);
+        if (remote !== null && remote !== local) sent.set("If-Match", remote);
+        const response = await this.options.fetch(input, { ...init, headers: sent });
         if (response.ok) await this.remember(url, after, response.headers.get("ETag"), false);
         return response;
       } catch (error) {
