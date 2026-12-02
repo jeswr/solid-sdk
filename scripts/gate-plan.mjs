@@ -9,7 +9,7 @@
 // and filters the shard runs, so a shard is skipped exactly when it would run no task.
 // The dry run needs no install: it reads package manifests and the lockfile.
 //
-// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix` and `native` to
+// Usage: node scripts/gate-plan.mjs [--full]  (writes `matrix`, `native` and `suite` to
 // $GITHUB_OUTPUT when set, and prints them).
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -18,7 +18,13 @@ import { fileURLToPath } from "node:url";
 /** The gate's shards. `root` runs the root checks, so it always runs. Keep `rest`'s
  * exclusions in step with the heavy shards' filters. */
 export const SHARDS = [
-  { name: "suite", filter: ["--filter=@jeswr/app-suite"] },
+  // The Suite's 1,078 test files ran 21 minutes on one runner; three runners each take a
+  // third and the suite-coverage job merges their coverage.
+  ...[1, 2, 3].map((index) => ({
+    name: `suite-${index}`,
+    filter: ["--filter=@jeswr/app-suite"],
+    suiteShard: `${index}/3`,
+  })),
   ...[1, 2, 3, 4].map((index) => ({
     name: `agent-reference-${index}`,
     filter: ["--filter=@jeswr/agent-reference"],
@@ -61,11 +67,12 @@ export const NATIVE_ROOT_FILES = [
 export function plannedShards(shards, taskCounts) {
   return shards
     .filter((shard) => shard.root || (taskCounts.get(shard.name) ?? 1) > 0)
-    .map(({ name, filter, root, shard }) => ({
+    .map(({ name, filter, root, shard, suiteShard }) => ({
       name,
       filter: filter.join(" "),
       ...(root ? { root: true } : {}),
       ...(shard ? { shard } : {}),
+      ...(suiteShard ? { suiteShard } : {}),
     }));
 }
 
@@ -103,7 +110,7 @@ function main() {
       );
     counts.set(shard.name, byFilter.get(key));
   }
-  const suiteBuilds = counts.get("suite") ?? 1;
+  const suiteBuilds = counts.get("suite-1") ?? 1;
   let native = full || suiteBuilds > 0;
   if (!native) {
     const base = process.env.TURBO_SCM_BASE || process.env.EVENT_BEFORE;
@@ -116,7 +123,8 @@ function main() {
     }
   }
   const matrix = JSON.stringify({ include: plannedShards(SHARDS, counts) });
-  const lines = [`matrix=${matrix}`, `native=${native}`];
+  // The merged Suite coverage check runs when the Suite shards do.
+  const lines = [`matrix=${matrix}`, `native=${native}`, `suite=${suiteBuilds > 0}`];
   for (const [name, count] of counts) console.log(`${name}: ${count} tasks`);
   console.log(lines.join("\n"));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);

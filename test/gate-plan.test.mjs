@@ -19,6 +19,11 @@ describe("gate plan", () => {
       shard: "2/4",
     });
     expect(rows.find(({ name }) => name === "rest")?.root).toBe(true);
+    expect(rows.find(({ name }) => name === "suite-3")).toEqual({
+      name: "suite-3",
+      filter: "--filter=@jeswr/app-suite",
+      suiteShard: "3/3",
+    });
   });
 
   it("excludes every heavy shard's packages from rest", () => {

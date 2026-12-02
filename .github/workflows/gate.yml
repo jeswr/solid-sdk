@@ -32,6 +32,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       native: ${{ steps.plan.outputs.native }}
+      suite: ${{ steps.plan.outputs.suite }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +72,9 @@ jobs:
       # agent-reference's suite ran close to an hour on one runner; four runners each take
       # a quarter of its test files (Vitest --shard, see its package.json).
       AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
+      # The Suite's tests run as three shards; see apps/suite/package.json and the
+      # suite-coverage job below.
+      SUITE_TEST_SHARD: ${{ matrix.suiteShard }}
       AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
       # Two commits are enough for `--affected`: a pull request is checked out as its merge
@@ -118,6 +122,16 @@ jobs:
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
           $AFFECTED ${{ matrix.filter }} --concurrency=2
+      # A Suite shard's blob report (test results and coverage) for suite-coverage.
+      - name: Upload the Suite shard's blob report
+        if: matrix.suiteShard
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-blob-${{ matrix.name }}
+          path: apps/suite/.vitest-reports/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
       # Turbo never evicts, so drop entries older than a week before saving; a still-valid
       # one is rebuilt and saved again by the next run that needs it.
       - name: Prune Turbo cache
@@ -134,9 +148,33 @@ jobs:
           # reuse the key its push run already saved, and cache/save keeps the first entry.
           key: turbo-${{ matrix.name }}-${{ github.sha }}-${{ github.run_id }}
 
+  # AUTHORED-BY Claude Opus 5.5
+  # The Suite holds every file in its coverage include to 100%. Each shard covers a third
+  # of the tests, so this job merges the shards' blob reports and applies the thresholds.
+  suite-coverage:
+    needs: [plan, shard]
+    if: needs.plan.outputs.suite == 'true' && needs.shard.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suite-blob-*
+          path: apps/suite/.vitest-reports
+          merge-multiple: true
+      - name: Merge the shards and check coverage thresholds
+        run: pnpm --filter @jeswr/app-suite exec vitest run --merge-reports --coverage
+
   # The single result for the whole gate: green only when every planned job is.
   gate:
-    needs: [plan, shard, suite-native]
+    needs: [plan, shard, suite-native, suite-coverage]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -146,6 +184,8 @@ jobs:
         run: |
           test "${{ needs.plan.result }}" = "success"
           test "${{ needs.shard.result }}" = "success"
+          test "${{ needs.suite-coverage.result }}" = "success" \
+            || { test "${{ needs.suite-coverage.result }}" = "skipped" && test "${{ needs.plan.outputs.suite }}" = "false"; }
           test "${{ needs.suite-native.result }}" = "success" \
             || { test "${{ needs.suite-native.result }}" = "skipped" && test "${{ needs.plan.outputs.native }}" = "false"; }
 
@@ -171,8 +211,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .turbo/cache
-          key: turbo-suite-${{ github.sha }}-${{ github.run_id }}
-          restore-keys: turbo-suite-
+          key: turbo-suite-1-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: turbo-suite-1-
       - name: Build Suite workspace dependencies
         run: pnpm exec turbo run build --filter='@jeswr/app-suite^...'
       - name: Export native Suite (manifest and per-page CSP)
