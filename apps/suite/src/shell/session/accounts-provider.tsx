@@ -91,7 +91,9 @@ export function AccountsProvider({
   children: ReactNode;
   backends?: readonly SessionBackend[];
 }) {
-  const [backends] = useState(() => supplied ?? [new DemoBackend(), new SolidBackend()]);
+  const [backends] = useState<readonly SessionBackend[]>(
+    () => supplied ?? [new DemoBackend(), new SolidBackend()],
+  );
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
   const current = useRef(state);
@@ -174,7 +176,10 @@ export function AccountsProvider({
       backends.map(async (backend) => {
         if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
         try {
-          return { backend, account: await backend.restore() };
+          const accounts = backend.restoreAll
+            ? await backend.restoreAll()
+            : [await backend.restore()].filter((account) => account !== null);
+          return { backend, accounts };
         } catch {
           return null;
         }
@@ -183,9 +188,13 @@ export function AccountsProvider({
       if (cancelled || revision !== generation.current) return;
       let next = remembered;
       for (const result of restored) {
-        if (!result?.account) continue;
-        sessions.current.set(result.account.id, result.backend);
-        next = accountsReducer(next, { type: "remember", account: result.account });
+        if (!result) continue;
+        for (const account of result.accounts) {
+          // Two backends must never claim one account; the first restore keeps it.
+          if (sessions.current.has(account.id)) continue;
+          sessions.current.set(account.id, result.backend);
+          next = accountsReducer(next, { type: "remember", account });
+        }
       }
       // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
       const demo = backends.find((backend) => backend.kind === "demo");
@@ -201,13 +210,20 @@ export function AccountsProvider({
       publish(next);
     });
     const unsubscribe = backends.map((backend) =>
-      backend.onExpired(() => {
-        const activeExpired =
-          current.current.activeId !== null &&
-          sessions.current.get(current.current.activeId) === backend;
-        for (const [id, owner] of sessions.current)
-          if (owner === backend) sessions.current.delete(id);
-        if (activeExpired) changeStatus("expired");
+      backend.onExpired((accountId) => {
+        // An ID ends that one account's session; without one, every session of this backend.
+        const ended = [...sessions.current]
+          .filter(
+            ([id, owner]) => owner === backend && (accountId === undefined || id === accountId),
+          )
+          .map(([id]) => id);
+        for (const id of ended) sessions.current.delete(id);
+        const activeId = current.current.activeId;
+        if (activeId !== null && ended.includes(activeId)) {
+          // Handles keyed to the old session (isActiveAccount(…, version)) end with it.
+          ++sessionVersion.current;
+          changeStatus("expired");
+        }
       }),
     );
     return () => {
@@ -310,10 +326,8 @@ export function AccountsProvider({
   const reauth = () => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     if (!account) return Promise.reject(new SignInError("unavailable"));
-    return signInWith(
-      account.kind,
-      account.issuer ? { issuer: account.issuer } : { webId: account.webId },
-    );
+    // Reauthenticate exactly this account: a provider hint could land in another account.
+    return signInWith(account.kind, { webId: account.webId });
   };
   const authenticatedFetch: typeof fetch = async (input, init) => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
