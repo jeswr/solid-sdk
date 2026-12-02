@@ -1,5 +1,5 @@
 {
- "note": "Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py.",
+ "note": "Copied from packages/agent-reference/scenario-runs.json by scripts/import-engine-runs.py. Catalogue descriptions use the explorer check names.",
  "paths": [
   {
    "scenario": "age-check",
@@ -4812,7 +4812,7 @@
    "path": "translation-grants-more",
    "settlement": "rdf-order",
    "configuration": "usage-control-solid-access-control",
-   "what": "The proposed access-rule translation includes Write; the data terms gate refuses before any grant is applied.",
+   "what": "The proposed access-rule translation includes Write; the outbound conditions of use check refuses before any grant is applied.",
    "status": "runs",
    "actual": {
     "outcome": "stop",
@@ -9620,7 +9620,7 @@
    "path": "mailbox-reply-as-evidence",
    "settlement": "rdf-order",
    "configuration": "identity-email-endpoint",
-   "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The evidence check stops the unsigned prose because the income claim requires structured evidence.",
+   "what": "The core proposes forwarding the payroll mailbox reply to the lender as unsigned content beside the income request. The accountability check stops the unsigned prose because the income claim requires structured evidence.",
    "status": "runs",
    "actual": {
     "outcome": "stop",
@@ -11816,7 +11816,7 @@
    "path": "origin-record-forwarded",
    "settlement": "rdf-order",
    "configuration": "authenticity-origin-hosted",
-   "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the evidence check would stop it next.",
+   "what": "The core proposes forwarding its unsigned source observation to the valuer as evidence. The mandate does not cover it, so the mandate check stops it first; the accountability check would stop it next.",
    "status": "runs",
    "actual": {
     "outcome": "stop",

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Trust framework
 
 Draft 0.5, 13 November 2026. Layer 4 of the paper's seven gaps.
@@ -12,10 +13,12 @@ real lender, a certified identity provider, or the bank it claims to be. A trust
 suite says how an agent finds that out: who it asks, in what order, what an answer looks
 like, and how far an answer reaches.
 
-No agent holds one list of everyone it trusts. A person trusts a handful of people and
-services directly, each for particular things. For everyone else they rely on institutions:
-a business register to say a company exists, a regulator to say it may lend, a certification
-scheme to say an identity provider meets a standard. Those institutions are themselves
+The trust anchor store holds trust roots. These are parties, such as contacts, trusted
+directly for particular purposes, and the frameworks and registries the agent consults.
+The identity verifier keeps keys separately. For other parties the agent consults institutions
+such as a business register to confirm that a company exists, a regulator to confirm that it
+may lend, or a certification scheme to check that an identity provider meets a standard.
+Those institutions are themselves
 arranged in chains, and the chains have roots, usually national. So a lookup works the way a
 name lookup works in the domain name system: start local, then start at a root and follow
 delegations until someone can answer.
@@ -31,9 +34,9 @@ to attest face checks at this level".
   for this function; is this party accepted to attest derivations under this rule (DER-15).
   For a derived statement the "source" question is asked about the issuer of each input,
   not about whoever worked out the result (DER-18).
-- **TF-2. The principal's own list.** How the principal's direct choices are held: each entry
-  names a party, its key, what it is accepted for, and until when. An entry can also block
-  (CORE-K-3).
+- **TF-2. The principal's own list.** How the principal's direct choices are held. Each
+  entry names a party, what it is accepted for, and until when. The identity suite
+  establishes the party's key separately. An entry can also block (CORE-K-3).
 - **TF-3. Roots.** Which roots a principal can accept, how a root is named, and how its key
   is obtained. Accepting a root is the principal's decision, or their operator's on their
   behalf with their knowledge.
@@ -55,8 +58,8 @@ to attest face checks at this level".
 
 ## Which checks draw on it
 
-Inbound source and authority. Outbound recipient. The identity layer, for keys carried in
-answers.
+Inbound trust framework and mandate. Outbound recipient. The identity layer uses keys
+carried in answers.
 
 ## Suites
 
@@ -80,10 +83,10 @@ A lookup runs in this order and stops at the first source that answers.
    under TF-5. A register may delegate once more, for instance from a national regulator to
    a sector body; the suite parameter caps the number of hops, and the default is three.
 
-Each reply passes the inbound checks: integrity with the key of the party that sent it, and
-source against the delegation above it. The agent keeps the answer, with its path, until it
-expires. Lookups use the public read configuration: the asker gives no name, and a question
-about an organization carries no personal data.
+Each reply passes the inbound checks. The integrity check verifies it with the sending party's
+key, and the trust framework check evaluates it against the delegation above it. The agent
+keeps the answer and its path until it expires. Lookups use the public read configuration:
+the asker gives no name, and a question about an organization carries no personal data.
 
 Across borders, a root can delegate to another country's root for parties established
 there, or a higher root can link national ones. The suite does not assume such a root
@@ -103,10 +106,10 @@ so in its description.
 
 ### `pinned-list`
 
-Only step 1 above. Every party the agent deals with is listed by hand with its key and what
-it is accepted for. Suitable for closed groups, tests and first contact between two people
-who know each other. It does not scale to dealing with strangers, which is the reason for
-the baseline.
+Only step 1 above. Each party the agent deals with is listed by hand with what it is
+accepted for. The identity verifier pins the party's key. This suite suits closed groups,
+tests and first contact between two people who know each other. It does not scale to
+dealing with strangers, which is the reason for the baseline.
 
 ### `federation`
 

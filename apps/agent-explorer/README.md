@@ -1,9 +1,10 @@
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Answerable agent explorer
 
-A no-build static site that replays `agent-trace/0.1` traces of software agents handling a mortgage request: every message, every inbound and outbound gate check, every decision. It also explains the reference architecture, the verifiable message, the spec layers and suites, the requirements, the specifications and the roadmap.
+A no-build static site that replays `agent-trace/0.1` traces of software agents handling a mortgage request: every message, every inbound and outbound gate check, every decision. Each gate has five named checks. Outbound Mandate includes the limits verdict from the trace. The gate can hold the exact action for step-up authorization by the principal or a named approver. The site also explains the reference architecture, the verifiable message, the spec layers and suites, the requirements, the specifications and the roadmap.
 
 - Run: `node scripts/bundle-data.mjs` once, then `python3 -m http.server` and open `http://localhost:8000/`, or serve the folder from any static host. No dependencies or external network calls. Trace loading needs HTTP; browsers block `fetch` from `file://`.
 - Data: `node scripts/bundle-data.mjs` (or `pnpm run bundle`) writes `data/bundle.js` (metadata and trace summaries) and one JSON document per trace in `data/traces/`, from `data/model.json`, `data/scenarios.json`, `data/roadmap.json`, `traces/*.json`, `tours/*.json` and `../../docs/specs/agent/*.md`. It includes optional requirement matrices from `../../packages/agent-reference/conformance/*.json` or a local copy in `data/conformance/`. Rerun it after any change to those files.

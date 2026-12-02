@@ -42,8 +42,8 @@
     },
     {
       "id": "trust-store",
-      "name": "Trust store",
-      "summary": "Where the agent looks up who is accepted for what. It is not one list. It starts with the principal's own short list, such as friends trusted for particular tasks, and for everything else follows delegations out to registers and trust frameworks, the way a name lookup follows the domain name system. It also holds the rules for which source is an authority for which kind of claim."
+      "name": "Trust anchor store",
+      "summary": "Holds trust roots: parties trusted directly, such as contacts, and the trust frameworks and registries the agent consults. The agent resolves other parties through those roots. The store holds no keys."
     },
     {
       "id": "record",
@@ -68,33 +68,33 @@
     {
       "id": "source",
       "n": 2,
-      "name": "Source",
-      "short": "Source trusted for this?",
-      "question": "Do I accept this source for this kind of claim, for the task in hand?",
+      "name": "Trust framework",
+      "short": "Source accepted for this?",
+      "question": "Does my trust framework accept this source for this kind of claim and this task?",
       "detail": "A bank is an authority on a balance, not on a salary. Each claim is checked against the source the sector's rules accept for it."
     },
     {
       "id": "authority",
       "n": 3,
-      "name": "Authority",
-      "short": "Sender has authority here?",
+      "name": "Mandate",
+      "short": "Sender’s mandate covers this?",
       "question": "Is the sending agent acting for who it says, and may that party deal with me in this context?",
       "detail": "Follows the mandate back to the person who signed it and checks how that person approved it. The receiver can ask for a stronger approval."
     },
     {
       "id": "terms",
       "n": 4,
-      "name": "Terms",
-      "short": "Agreed terms for this use?",
+      "name": "Conditions of use",
+      "short": "Can I accept the terms?",
       "question": "Is there an agreement that covers this exchange, and what terms of use arrive with the data?",
       "detail": "The terms stay attached to the data as a label, and the outbound gate reads them before the data is passed on."
     },
     {
       "id": "fitness",
       "n": 5,
-      "name": "Fitness",
-      "short": "Good enough for the task?",
-      "question": "Is this data good enough for this task?",
+      "name": "Reliance",
+      "short": "Can I rely on this?",
+      "question": "Can I rely on this data for this task?",
       "detail": "Is it fresh and complete? How sure was the source? If two sources disagree, which one wins? Payroll outranks a self-reported income, and a doctor outranks the patient's own notes."
     }
   ],
@@ -120,9 +120,13 @@
       "id": "mandate",
       "n": 1,
       "name": "Mandate",
-      "short": "Allowed by the mandate?",
-      "question": "Does the principal's mandate allow this action, for this purpose, with this party?",
-      "detail": "The mandate is a signed policy. Anything it does not allow is held for the principal or stopped."
+      "short": "Allowed and within limits?",
+      "question": "Does the principal’s mandate allow this action, for this purpose and party, and is it within the spending, rate and step limits?",
+      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal, or an approver the mandate names, to approve that exact action. A changed action needs fresh approval.",
+      "traceIds": [
+        "mandate",
+        "limits-approval"
+      ]
     },
     {
       "id": "recipient",
@@ -130,7 +134,7 @@
       "name": "Recipient",
       "short": "Recipient verified?",
       "question": "Is the other side who it claims to be, and accredited for this?",
-      "detail": "Looks the recipient up in the trust store: a pinned key, a sector register, or a federation."
+      "detail": "Checks the recipient against the trust anchor store and any required registry lookup. The identity verifier checks the recipient’s key separately."
     },
     {
       "id": "disclosure",
@@ -143,24 +147,16 @@
     {
       "id": "data-terms",
       "n": 4,
-      "name": "Data terms",
-      "short": "Data's own terms allow it?",
+      "name": "Conditions of use",
+      "short": "Terms allow this use?",
       "question": "Do the terms on each piece of data, and the principal's own rules, allow it to go to this recipient for this purpose?",
       "detail": "Reads the labels in memory. Also decides which terms go out with the data."
     },
     {
-      "id": "limits-approval",
-      "n": 5,
-      "name": "Limits and approval",
-      "short": "Within limits? Ask first?",
-      "question": "Is it inside the spending and rate limits, and does it need the principal's approval?",
-      "detail": "An approval is bound to the exact terms, so a changed offer needs a new approval."
-    },
-    {
       "id": "evidence",
-      "n": 6,
-      "name": "Evidence",
-      "short": "Sign; add terms and origin",
+      "n": 5,
+      "name": "Accountability",
+      "short": "Sign and record the action",
       "question": "Is the message signed, with its terms and provenance attached, and is the decision recorded?",
       "detail": "The last step before anything leaves. It is what makes the action checkable later."
     }
@@ -173,8 +169,8 @@
     },
     {
       "id": "ask-principal",
-      "name": "Ask the principal",
-      "summary": "The action waits for the principal's approval of the exact terms."
+      "name": "Step-up authorization",
+      "summary": "The gate asks the principal, or an approver the mandate names, to approve the exact action."
     },
     {
       "id": "stop",
@@ -204,7 +200,7 @@
         "id": "authority",
         "name": "Authority",
         "summary": "The mandate chain, and proof of how the person approved it.",
-        "readBy": "authority",
+        "readBy": "mandate",
         "signed": true
       },
       {
@@ -218,21 +214,21 @@
         "id": "evidence",
         "name": "Evidence",
         "summary": "Statements signed by the authority for each claim, or, for a derived answer, the record of how it was derived.",
-        "readBy": "source",
+        "readBy": "trust framework",
         "signed": true
       },
       {
         "id": "terms",
         "name": "Terms of use",
         "summary": "What the receiver may do with it, for what purpose, and for how long.",
-        "readBy": "terms",
+        "readBy": "conditions of use",
         "signed": true
       },
       {
         "id": "provenance",
         "name": "Provenance and quality",
         "summary": "Where each part came from, which activity produced it, how fresh it is and how sure the source was.",
-        "readBy": "fitness, record",
+        "readBy": "reliance, record",
         "signed": true
       }
     ]
@@ -508,7 +504,7 @@
         {
           "id": "pinned-list",
           "name": "Own list only",
-          "summary": "Only parties the principal has listed by hand, each with a pinned key. For closed groups and tests.",
+          "summary": "Only parties the principal trusts directly. The identity verifier pins their keys separately. For closed groups and tests.",
           "maturity": "this work",
           "basis": ""
         },
@@ -891,7 +887,7 @@
         "id": "ASI02",
         "name": "Tool misuse and exploitation",
         "risk": "The agent uses a tool it holds in a way nobody approved.",
-        "answer": "Every tool call is a proposed action. The mandate, limits and approval checks run on each one.",
+        "answer": "Every tool call is a proposed action. Every call passes the outbound mandate check, which applies the mandate’s limits.",
         "where": [
           "mandate",
           "limits-approval"
@@ -939,7 +935,7 @@
         "id": "ASI06",
         "name": "Memory and context poisoning",
         "risk": "A false fact is planted in memory and steers later decisions.",
-        "answer": "Only admitted items are stored. Each fact keeps its source, time, terms and confidence. The fitness check decides which source wins when two disagree.",
+        "answer": "Only admitted items are stored. Each fact keeps its source, time, terms and confidence. The reliance check decides which source wins when two disagree.",
         "where": [
           "fitness",
           "memory",
@@ -979,7 +975,7 @@
         "id": "ASI09",
         "name": "Human-agent trust exploitation",
         "risk": "The agent talks its principal into approving something they should not.",
-        "answer": "The approval request is built by the gate from the rule and the facts, not written by the model. High-risk approvals need a step-up check that the person is present.",
+        "answer": "The approval request is built by the gate from the rule and the facts, not written by the model. High-risk actions can require step-up authorization that confirms the approver is present.",
         "where": [
           "limits-approval",
           "human-approval",
@@ -1015,7 +1011,7 @@
       {
         "id": "R-status",
         "name": "Status and withdrawal",
-        "text": "Mandates, credentials and register entries can be withdrawn. The source and authority checks look up their status.",
+        "text": "Mandates, credentials and register entries can be withdrawn. The trust framework and mandate checks look up their status.",
         "check": "authority",
         "from": [
           "ASI03",
@@ -1107,7 +1103,7 @@
       {
         "ours": "The five inbound checks",
         "standard": "Verification and validation (W3C Verifiable Credentials 2.0)",
-        "note": "Integrity is verification: is it authentic and current. Source, authority, terms and fitness are validation: does it meet this receiver's rules."
+        "note": "Integrity is verification: is it authentic and current. Trust framework, mandate, conditions of use and reliance are validation: does it meet this receiver's rules."
       },
       {
         "ours": "Header and proof",
@@ -1160,6 +1156,16 @@
         "note": "Who is accepted for what, and who says so."
       },
       {
+        "ours": "Trust anchor store",
+        "standard": "Trust roots",
+        "note": "The parties the agent trusts directly and the frameworks and registries it consults. The identity verifier holds keys separately."
+      },
+      {
+        "ours": "Step-up authorization",
+        "standard": "Transaction approval",
+        "note": "The outbound gate holds an action until the principal, or an approver the mandate names, approves that exact action."
+      },
+      {
         "ours": "Agent description",
         "standard": "Agent card (A2A)",
         "note": "What an agent says about itself. Signed, and checked like any other claim."
@@ -1177,8 +1183,8 @@
     ]
   },
   "trustResolution": {
-    "title": "Trust is looked up, not stored in one place",
-    "text": "An agent does not carry one list of everyone it trusts. It keeps a short list of its own: people and services its principal has chosen, each for particular tasks. For everyone else it asks. A lookup starts at a root the principal accepts and follows delegations until it reaches the register that can answer, much as a name lookup follows the domain name system. A national root can point to the business register for companies and to a regulator's register for lenders. An international root can link national ones. Every answer comes back signed, says how fresh it is, and is kept with the path that produced it.",
+    "title": "How the agent resolves trust",
+    "text": "The trust anchor store holds parties the principal trusts directly for particular tasks and the frameworks and registries the agent consults. For other parties, a lookup starts at an accepted root and follows delegations to the register that can answer. A national root can point to the business register for companies and to a regulator’s register for lenders. An international root can link national ones. Each answer is signed, says how fresh it is, and is kept with the lookup path.",
     "levels": [
       {
         "id": "own-list",
@@ -1234,7 +1240,7 @@
       {
         "id": "sources",
         "name": "Source statements",
-        "summary": "Signed by whoever is the authority for each claim. The source check runs on these issuers, never on whoever worked out the answer."
+        "summary": "Signed by whoever is the authority for each claim. The trust framework check verifies that each issuer is accepted for its claim."
       },
       {
         "id": "rule",
@@ -1310,7 +1316,7 @@
     "partOf": "commitments",
     "name": "Settlement",
     "question": "How is money moved, and what shows that it was?",
-    "note": "A payment settles an agreement. Whichever is chosen, the same checks run: the amount, the payee, the mandate, the approval, and that it is paid once.",
+    "note": "A payment settles an agreement. Each method uses the same outbound checks. The mandate covers the amount and payee, and the gate holds the payment for step-up authorization when required. The record shows whether it was paid once.",
     "suites": [
       {
         "id": "rdf-order",

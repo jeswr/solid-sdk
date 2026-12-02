@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Requirements and alignment
 
 Draft 0.5, 13 November 2026. Not normative. This document explains why the core says what
@@ -28,7 +29,7 @@ with no trace yet.
 | Risk | Answer | Requirements | Evidence |
 |---|---|---|---|
 | ASI01 Agent goal hijack | Incoming content is data, never instructions. Whatever the core was told, each action it proposes is checked against the mandate. | CORE-D-6, CORE-IN-16, CORE-OUT-1, CORE-OUT-2 | Shown: `mortgage-injected-fee` |
-| ASI02 Tool misuse and exploitation | Every tool call is a proposed action and passes all six outbound checks. A tool not in the signed statement cannot be called. | CORE-OUT-1, CORE-OUT-6, CORE-L-13 | Shown: `mortgage-over-ask` |
+| ASI02 Tool misuse and exploitation | Every tool call is a proposed action and passes all five outbound checks. A tool not in the signed statement cannot be called. | CORE-OUT-1, CORE-OUT-6, CORE-L-13 | Shown: `mortgage-over-ask` |
 | ASI03 Identity and privilege abuse | The core holds no keys. Authority is a signed mandate with purpose, parties, limits and expiry, tied to the agent's key. It can be passed on only narrower. | CORE-IN-7, CORE-IN-8, CORE-S-3, AU-1 to AU-6 | Shown: `mortgage-main` |
 | ASI04 Agentic supply chain vulnerabilities | What the agent runs is written down and signed. Descriptions and register entries are verified like any other message. | CORE-L-10, CORE-L-13, CORE-K-2 | Partly: signed statement specified, not yet in a trace |
 | ASI05 Unexpected code execution | Code the core writes runs inside the core's boundary, with no keys. Its only effect is a proposal. | CORE-C-6, CORE-OUT-1 | By design |
@@ -60,7 +61,7 @@ Each is now a requirement.
 |---|---|---|
 | Freshness and single use | Every message has a time window and a one-time identifier | CORE-M-2, CORE-IN-2 |
 | Status and withdrawal | Mandates, credentials and register entries can be withdrawn, and checks look | CORE-S-1, CORE-S-2 |
-| Fitness for purpose | Admitted data carries its age and method; the receiver decides if that is good enough | CORE-IN-13 to CORE-IN-15, reliance layer |
+| Reliance | Admitted data carries its age and method; the receiver decides if that is good enough | CORE-IN-13 to CORE-IN-15, reliance layer |
 | Gated memory | Nothing enters memory except through the inbound checks | CORE-IN-17 |
 | Labels travel with data | Source and terms stay attached inside the agent and on anything derived | CORE-IN-12, UC-3 |
 | Budgets | Limits on spend, rate and steps; loops of asking for more are bounded | CORE-OUT-6 |
@@ -97,7 +98,7 @@ claims that are sent on (CORE-OUT-11).
 |---|---|---|
 | Verifiable message | Verifiable presentation (W3C Verifiable Credentials) | A message whose claims can be checked without trusting how it arrived |
 | Integrity check | Verification | Is it intact, current and from the key it says |
-| Source, authority, terms and fitness checks | Validation | Does it meet this receiver's rules |
+| Trust framework, mandate, conditions of use and reliance checks | Validation | Does it meet this receiver's rules |
 | Header and proof | Proof (Data Integrity); JWS header and signature; HTTP message signatures (RFC 9421) | |
 | Mandate | Delegation, "acting on behalf of" (OAuth); intent and payment mandates (payment protocols for agents) | |
 | Principal | Resource owner (OAuth); assigner (ODRL); controller (data protection law) | |

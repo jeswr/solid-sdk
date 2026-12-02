@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-28c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Data access
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -39,7 +40,7 @@ provenance parts always describe the thing actually conveyed (CORE-M-9).
 
 ## Which checks draw on it
 
-Outbound disclosure and data terms. Inbound source and fitness, for the evidence of what was
+Outbound disclosure and conditions of use. Inbound trust framework and reliance, for the evidence of what was
 conveyed.
 
 ## Suites
@@ -62,7 +63,7 @@ simplest form and the one that discloses most, which is why the other suites exi
 
 The data stays in a pod. The sender's outbound gate does two things as one action: it grants
 the receiver read access to the resource, and it sends a pointer with the terms of use. The
-six outbound checks run on "change who can read this" exactly as they run on "send this".
+five outbound checks run on "change who can read this" exactly as they run on "send this".
 
 - The grant MUST be no wider than the terms: same resource, same party, same period.
 - The receiver's read of the pod is an inbound message and passes its five checks.

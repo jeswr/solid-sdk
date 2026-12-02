@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Answerable: overview and map
 
 Draft 0.5, 13 November 2026.
@@ -35,18 +36,20 @@ the evidence behind the content, the terms for using it, and where it came from 
 it is.
 
 Every message that arrives passes five **inbound checks**, in order, before the agent's
-reasoning sees it: integrity, source, authority, terms, fitness. Every action the agent
-proposes passes six **outbound checks**, in order, before anything leaves: mandate, recipient,
-disclosure, data terms, limits and approval, evidence. The checks are ordinary code. They do
-not depend on a model behaving well. Each check writes its verdict, and the rule that decided
-it, to a **record**.
+reasoning sees it: integrity, trust framework, mandate, conditions of use, reliance. Every
+action the agent proposes passes five **outbound checks**, in order, before anything leaves:
+mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
+covers spending, rate and other limits. When the gate holds an action for **step-up
+authorization**, it asks the principal, or an approver the mandate names, to approve that exact
+action. The checks are ordinary code. Each check writes its verdict and the rule that decided
+it to a **record**.
 
 This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
 architecture, in the spirit of Kautz's taxonomy as set out by Garcez and Lamb ("Neurosymbolic
 AI: the 3rd wave", *Artificial Intelligence Review* 56, 2023,
 https://doi.org/10.1007/s10462-023-10448-w). A neural core, usually a language model,
 proposes, and symbolic gates decide, applying the checks' rules, the mandate and other
-policies, and the trust store, and writing each verdict to the record. In the reference runs a
+policies, and the trust anchor store, and writing each verdict to the record. In the reference runs a
 scripted program stands in for the neural core. The gates are the same.
 
 No single standard supplies all of this, and different communities will make different
@@ -110,16 +113,15 @@ choose a mechanism. Most checks draw on more than one layer.
 | Check | Layers it mainly draws on |
 |---|---|
 | Inbound 1. Integrity | Authenticity, identity, transport |
-| Inbound 2. Source | Trust framework, authenticity |
-| Inbound 3. Authority | Delegated authority, identity, trust framework |
-| Inbound 4. Terms | Usage control, shared meaning |
-| Inbound 5. Fitness | Reliance, shared meaning |
-| Outbound 1. Mandate | Delegated authority, usage control |
+| Inbound 2. Trust framework | Trust framework, authenticity |
+| Inbound 3. Mandate | Delegated authority, identity, trust framework |
+| Inbound 4. Conditions of use | Usage control, shared meaning |
+| Inbound 5. Reliance | Reliance, shared meaning |
+| Outbound 1. Mandate | Delegated authority, usage control, commitments |
 | Outbound 2. Recipient | Identity, trust framework |
 | Outbound 3. Disclosure | Data access, authenticity, usage control |
-| Outbound 4. Data terms | Usage control |
-| Outbound 5. Limits and approval | Delegated authority, commitments |
-| Outbound 6. Evidence | Accountability, authenticity, reliance |
+| Outbound 4. Conditions of use | Usage control |
+| Outbound 5. Accountability | Accountability, authenticity, reliance |
 
 ## Conventions
 

@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35c) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Content that does not fit
 
 Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
@@ -58,7 +59,7 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   message whose action and body name different purposes MUST be refused. The release MUST
   fall within a purpose and task recorded at a real admission of that statement. An admission
   without a task records no scope, and a later admission adds its own scope without widening
-  an earlier one. The sender MUST recheck the statement's fitness and terms after every wait,
+  an earlier one. The sender MUST recheck reliance and conditions of use for the statement after every wait,
   and no release decision, approval use or carriage of the message may happen before the last
   recheck passes. A part the sender presents as its own MUST NOT have the same digest as
   a whole content part the agent holds. This catches an exact copy; it does not detect an
@@ -76,7 +77,7 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   profile lists it. A profile SHOULD NOT list it for any claim on which an action that binds
   the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
-  only as unstructured content, the fitness check gives `ask-more` with
+  only as unstructured content, the reliance check gives `ask-more` with
   `structured-form-required` and names the kind of claim. The agent SHOULD ask the content's
   source, not its sender, when they differ: the merchant for the receipt, not the customer
   for a better photograph.
@@ -105,7 +106,7 @@ prose says. So the check works on what the prose *could* say.
   Everything else is free text, whatever its field is called. An identifier the core
   invents is free text: words can be written into one.
 - **UNS-9. The context rule.** Free text MAY leave without the principal's approval only when
-  every item in that set would itself pass the disclosure and data terms checks for this
+  every item in that set would itself pass the disclosure and conditions of use checks for this
   recipient and this purpose. Otherwise the disclosure check gives `ask-principal` with
   `context-not-clear`, and the principal is shown the text; or `fail` when the mandate does
   not let the principal decide.
@@ -154,9 +155,9 @@ hotel", and the agent does.
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. For these the outcome is to ask the principal, or the named role in an
-  organization. The record keeps the digest of what the person was shown and what they
-  decided.
+  meaning. For these the outcome is step-up authorization by the principal or an
+  approver the mandate names. The record keeps the digest of what the approver was shown
+  and what they decided.
 - **UNS-15. Unknown is not yes.** A term, a purpose or a kind of claim the agent does not
   have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.
 - **UNS-16. Rules written in advance.** Where there may be no time or no one to ask, the
