@@ -54,3 +54,21 @@ generation, and mail change events are coalesced before refreshing subscribers.
 Archive toasts restore only Inbox/Archive memberships changed by that operation,
 per message. Already archived messages produce no write or Undo action. Import
 callbacks are fenced by wizard lifetime and import generation.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+## Takeout, replies, own addresses, suggestions, draft files (lane 9)
+
+- `fileChunks(blob, chunkSize, onRead)` reads an `.mbox`/`.mbx` file, or streams every
+  `.mbox` entry of a Takeout `.zip` (`takeout.ts`, fflate `Unzip`) into the same importer.
+  `onRead` reports bytes of the chosen file, so progress stays within its size.
+- `replyPrefill(client, messageIri, "reply" | "all" | "forward")` (`reply.ts`) builds the
+  draft fields with `lib/compose` in the message's own account (`client.accountOf`). Replies
+  carry `inReplyTo`: the draft joins the answered conversation. `draftThreading` gives
+  In-Reply-To / References for a future `composeMessage` transport.
+- The importer learns the owner's own addresses (Delivered-To, senders of Sent mail;
+  `owner.ts`) and keeps them in `mail/<account>/account.ttl` (`schema:email`); Reply all
+  leaves them out. `client.ownerAddresses(account)` reads them.
+- `recentCorrespondents` (`correspondents.ts`) lists people from the newest 500 messages for
+  `rankRecipients`; Compose reads it only once an address is typed.
+- `attachToDraft` / `detachFromDraft` store files under `mail/attachments/<account>/` and list
+  them on the draft; discarding a draft deletes its files. Nothing is sent from here.
