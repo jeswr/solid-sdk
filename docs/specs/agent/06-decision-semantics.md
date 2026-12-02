@@ -257,9 +257,15 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   Where a statement of a needed kind arrived and failed, CORE-IN-20 decides the outcome and
   the reason is the one the statement failed for, such as `stale-data` or
   `structured-form-required`.
-- In CORE-IN-20, an operation "needs a claim of that kind" only while the kind is not
-  covered under CORE-IN-21. A failed statement of a kind that is already covered is not
-  admitted, and the operation is not held up for it.
+- A failed statement of a kind the operation needs holds the operation up under
+  CORE-IN-20, and its reason decides the reply, even when another statement of that kind
+  passed or is already held. Conflicting evidence is never resolved silently. The outcome is
+  ask for more when the sender could cure the failure. The passing statement stays
+  admitted. Answerable Core allows an agent to go ahead on the passing statement instead
+  (CORE-E-10). This document does not: it takes the stricter of the two courses.
+- When a statement of one needed kind failed and another needed kind is absent, there is
+  one reply. It keeps the failed statement's reason and also names every kind that is not
+  covered.
 - A statement that an approver chose to rely on under RL-8 is still not admitted. It covers
   its kind for the one action the approver approved. The stop that CORE-IN-20 requires for
   an action that depends on a claim that was not admitted does not apply to that action.

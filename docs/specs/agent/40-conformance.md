@@ -198,26 +198,50 @@ because two implementations sign different bytes.
 form ([05](05-model-and-wire.md)) with exactly these values left out, and no others:
 
 - proof values;
-- keys and key identifiers;
+- keys and key identifiers that sit in a proof or in the protected header of a signature,
+  where they say which key made that proof;
 - the one-time value in the header;
 - the time the message was made, in the header;
 - the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
   checked against the permitted set instead.
 
-A message identifier is not left out. It is replaced by the subject key of the message it
-names. Every other value is compared. That includes the time after which a message is not
+Three kinds of value differ between correct runs and are still compared. Each is replaced
+by what it stands for, and the replacements are compared. A message identifier is replaced
+by the subject key of the message it names. A digest of a message, an action or a set of
+terms is replaced by the subject key or the projection entry of the thing it is a digest
+of, and the run's digest has to be the digest of the run's own corresponding thing. A key,
+a key identifier or a thumbprint in a body is replaced by the scenario party whose key it
+is. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
+and in evidence. Such a key says who may act or who is spoken about, so it is never left
+out.
+
+Every other value is compared. That includes the time after which a message is not
 to be accepted, every time and period in the terms, the time and freshness of each item of
 evidence, the period of a grant, and the validity of a mandate or an approval. A scenario
 fixes its clock and its facts, so these are the same in every correct run. So a run that
 sends different data, evidence, terms, authority or provenance from the projection does not
 match, even when the same parts are present. The rest of the body of a `challenge`,
-including what it asks for, is compared like any other content.
+including what it asks for, is compared too. Where what a reply asks for depends on the
+reason code, it is compared with the body the permitted-reasons entry gives for the code
+the run chose, and not with the body for any other code.
 
 **Permitted reasons.** The permitted reasons for a subject are the codes of every question
 that the scenario's facts leave not established or not decided for it (CORE-E-9). For a
 reply, the set leaves out any code that CORE-X-1 rules out for the party that receives it.
 The allowance covers the reason on a reply, on the outcome for a message and on the outcome
-for an action. It covers nothing else: the kind of reply and the outcome are fixed.
+for an action. It covers nothing else: the kind of reply and the outcome are fixed, with
+the one exception that follows.
+
+**Where Core allows two courses.** CORE-E-10 lets an agent do either of two things when a
+statement of a needed kind failed and another statement of that kind passed: go ahead on
+the passing statement, or ask again with the failed statement's reason. For such a subject
+the projection gives both courses, each with its outcome, its reply if any, and everything
+that follows from it in the scenario. A run matches when it follows one course throughout.
+The failed statement's reason is permitted only on the course that asks again. When a
+statement failed and another needed kind is absent, the outcome is `ask-more` on every
+course, the reply names every kind that is not covered, and the permitted reasons are the
+failed statement's and `evidence-missing`. An implementation that claims Answerable
+Decision Semantics always asks again and always gives the failed statement's reason.
 
 **Matching.** A run matches the projection when all of the following hold.
 
@@ -249,11 +273,11 @@ with one, only from a trace that carries all of the following.
 
 | Needed | Where it goes | In the format today |
 |---|---|---|
-| The signed content of every message | `raw`, or `documentRef`, for every signed part that is present in a `packet` | Defined, and optional |
+| The signed content of every message | `raw` for every signed part that is present in a `packet`, or `rawRef` in the compact form. Where the message is given as a whole document, the packet-level group, inline or as `documentRef`. A reference counts as its record (CF-15) | Defined, and optional |
 | The outcome of every decision | `outcome` on every `decision` event | Defined |
 | Every parameter of an action that is not a message | A structured value on the event that dispatches the action | Not defined |
 | What an approver was shown, and the reply | A structured value on the `ask-principal` and `principal-reply` events, beside `chat.text` | Not defined |
-| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2, placed by `seq` before the event that dispatches the action | Defined as a kind. The fields are not |
+| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
 
 A trace without these is still a trace. It is not evidence for a claim to Answerable Core
 alone.
