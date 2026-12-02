@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 package org.jeswr.suite.e2e.sharesender;
 
 import android.content.ContentProvider;
@@ -37,7 +38,9 @@ public final class SharedFileProvider extends ContentProvider {
         if (file == null) return cursor;
         Object[] row = new Object[columns.length];
         for (int i = 0; i < columns.length; i++) {
-            if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) row[i] = file.getName();
+            if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) {
+                row[i] = SharedFiles.readMeta(getContext(), file.getName()).getProperty("display", file.getName());
+            }
             else if (OpenableColumns.SIZE.equals(columns[i])) row[i] = file.length();
         }
         cursor.addRow(row);
@@ -46,7 +49,8 @@ public final class SharedFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return resolve(uri) == null ? null : "application/pdf";
+        File file = resolve(uri);
+        return file == null ? null : SharedFiles.readMeta(getContext(), file.getName()).getProperty("mime", "application/pdf");
     }
 
     @Override

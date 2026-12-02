@@ -8,13 +8,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  checkBundledCsp,
+  checkChunkTraversal,
+  checkClientNavigation,
+  checkHostileProbes,
+  checkNoViolations,
+  checkOfflineStart,
+  checkPlatformFeatures,
+  checkRefusedShares,
+  checkStagedShare,
+  hostileFiles,
+  NOT_FOUND_PATHS,
+  nativeFileUrl,
+  OBSERVATION_MS,
+  probeExpression,
+} from "./bundled-checks.ts";
 import { parseDevtoolsSockets, quoteAndroidShell } from "./checks.ts";
 import {
   checkPrivateRead,
   checkShare,
   redactLogcat,
+  refusedStreamIntent,
   reportStatus,
   SHARE_SENDER,
+  SHARE_SENDER_AUTHORITY,
   senderIntent,
   sendIntent,
 } from "./real-suite-checks.ts";
@@ -28,6 +46,24 @@ const APP = "org.jeswr.suite";
 const CHROME = "com.android.chrome";
 const MAIN = `${APP}/.MainActivity`;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * MOB-P3c: records CSP violations from the first script of every later document, so startup, the
+ * deep link and client navigation are checked under the bundle's final policy. Directive and
+ * blocked origin only, never a URL path or query.
+ */
+const CSP_RECORDER = `(() => {
+  if (window.__mob07bCsp) return;
+  const seen = [];
+  Object.defineProperty(window, "__mob07bCsp", { value: seen });
+  document.addEventListener("securitypolicyviolation", (event) => {
+    let source = "inline";
+    try { source = new URL(event.blockedURI).origin; } catch {}
+    seen.push(event.effectiveDirective + " " + source);
+  }, true);
+})();`;
+/** The trusted top frame's share inbox, through the real Capacitor bridge. */
+const INTAKE = `(window.Capacitor?.Plugins?.SuiteShareIntake ?? window.Capacitor?.registerPlugin?.("SuiteShareIntake"))`;
+const PENDING = `(async () => (await ${INTAKE}.getPending()).batches)()`;
 // The latest fixed poll label. Labels are source literals, so they are safe to print in CI logs.
 let lastWait = "";
 
@@ -160,25 +196,30 @@ class Devtools {
     this.fail();
     this.socket.close();
   }
-  command(method, params = {}) {
+  command(method, params = {}, timeout = 12000) {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error("CDP command timeout"));
-      }, 12000);
+      }, timeout);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  async evaluate(expression) {
-    const response = await this.command("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-      timeout: 10000,
-      userGesture: true,
-    });
+  /** `timeout` bounds the page's promise; the CDP command waits two seconds longer. */
+  async evaluate(expression, timeout = 10000) {
+    const response = await this.command(
+      "Runtime.evaluate",
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        timeout,
+        userGesture: true,
+      },
+      timeout + 2000,
+    );
     if (response.exceptionDetails) throw new Error("Page evaluation failed");
     return response.result.value;
   }
@@ -229,6 +270,8 @@ async function trustedRun(tlsDir) {
   let seed;
   const forwards = [];
   let reversed = false;
+  let airplane = false;
+  let hostileStaged = false;
   const share = { senderStarted: null };
   const login = {
     customTab: false,
@@ -550,8 +593,339 @@ async function trustedRun(tlsDir) {
       socket,
       (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
     );
+    await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
     await navigate("/signin");
     return { serial, bundledPage: true, freshAppData: true, chromeCertificatePinned: true };
+  }
+  /** MOB-P3c: the four startup features and the build-time CSP, on the cold-loaded sign-in page. */
+  async function bundledOriginScenario() {
+    const observed = await poll("sign-in page under the bundled policy", () =>
+      app.evaluate(`!!document.querySelector('form[aria-label="Sign in with your WebID"]') && ({
+        platform: {
+          secureContext: globalThis.isSecureContext === true,
+          webCrypto: typeof globalThis.crypto?.subtle === 'object' && globalThis.crypto.subtle !== null,
+          webLocks: typeof navigator.locks?.request === 'function',
+          indexedDb: typeof globalThis.indexedDB?.open === 'function',
+        },
+        csp: document.querySelector('meta[http-equiv="Content-Security-Policy" i]')?.getAttribute('content') ?? null,
+        updateScreen: !!document.querySelector('.native-update'),
+        violations: window.__mob07bCsp ?? null,
+      })`),
+    );
+    const failures = [
+      ...checkPlatformFeatures(observed.platform),
+      ...checkBundledCsp(observed.csp),
+      ...(observed.updateScreen ? ["Startup check showed the update screen"] : []),
+      ...checkNoViolations(observed.violations, "startup"),
+    ];
+    report.bundledOrigin = { failures };
+    assert.deepEqual(failures, []);
+    return { platform: observed.platform, cspMeta: true, violations: 0 };
+  }
+  /** Fresh document token for client-navigation checks; a reload loses it. */
+  const markDocument = () =>
+    app.evaluate(
+      `(() => { window.__mob07bNav = Math.random().toString(36).slice(2); return { id: window.__mob07bNav, path: location.pathname }; })()`,
+    );
+  /** MOB-P3c: client navigation away from the cold deep link and back, under the final policy. */
+  async function clientNavigationScenario() {
+    const before = await markDocument();
+    assert(before.path.startsWith("/drive/p/"), "The deep-linked preview must be open");
+    await poll("preview back link", () =>
+      app.evaluate(
+        `(() => { const a = document.querySelector('a.drv-back'); if (!a) return false; a.click(); return true; })()`,
+      ),
+    );
+    const folder = await poll(
+      "client navigation to the folder",
+      () =>
+        app.evaluate(`(() => {
+          const path = location.pathname;
+          const rendered = /^\\/drive\\/(?:f\\/|my)/.test(path) && document.readyState === 'complete'
+            && !document.querySelector('[data-drive-preview]') && !!document.querySelector('main');
+          return rendered && { id: window.__mob07bNav ?? null, path, rendered };
+        })()`),
+      60000,
+    );
+    await app.evaluate("(history.back(), true)");
+    const back = await poll(
+      "history back to the deep-linked preview",
+      () =>
+        app.evaluate(`(() => {
+          const text = document.querySelector('.drv-preview-text')?.textContent;
+          return location.pathname.startsWith('/drive/p/') && text != null
+            && { id: window.__mob07bNav ?? null, path: location.pathname, rendered: true };
+        })()`),
+      60000,
+    );
+    const violations = await app.evaluate("window.__mob07bCsp ?? null");
+    const failures = [
+      ...checkClientNavigation(
+        {
+          documentBefore: before.id,
+          documentAfter: folder.id,
+          pathBefore: before.path,
+          pathAfter: folder.path,
+          rendered: folder.rendered,
+        },
+        "Back link",
+      ),
+      ...checkClientNavigation(
+        {
+          documentBefore: before.id,
+          documentAfter: back.id,
+          pathBefore: folder.path,
+          pathAfter: back.path,
+          rendered: back.rendered,
+        },
+        "History back",
+      ),
+      ...checkNoViolations(violations, "the deep link and client navigation"),
+    ];
+    report.clientNavigation = { failures };
+    assert.deepEqual(failures, []);
+    return {
+      coldDeepLink: "/drive/p/<ref>",
+      clientNavigations: 2,
+      sameDocument: true,
+      violations: 0,
+    };
+  }
+  /** Run the sender app and wait for its one fixed outcome line. */
+  async function sendFromSender(name, bytes, options) {
+    await shell("logcat", "-c");
+    await shell(...senderIntent(name, bytes, options));
+    const outcome = await poll("sender app outcome", async () => {
+      const log = await shell("logcat", "-d", "-s", "SuiteShareSender:I");
+      if (log.includes("share failed")) return "failed";
+      return log.includes("share started") && "started";
+    });
+    assert.equal(outcome, "started", "The sender app must start the share");
+  }
+  /** Lines of `find` run as the app, relative to its data directory. */
+  const appFiles = async (...args) =>
+    (await shell("run-as", APP, "find", ...args))
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  /**
+   * MOB-07b: hostile files staged in the app's own storage (named files, and a real share whose
+   * display name carries a traversal) must not load as a frame or navigation, nor run as a script,
+   * module, worker or stylesheet, through Capacitor's device-file path at the bundled origin.
+   */
+  async function hostileFilesScenario() {
+    const home = await shell("run-as", APP, "pwd");
+    assert(/^\/data\/(?:user\/\d+|data)\/org\.jeswr\.suite$/.test(home), "App data directory");
+    hostileStaged = true;
+    await shell("run-as", APP, "mkdir", "-p", "cache/mob07b");
+    const files = {};
+    for (const file of hostileFiles()) {
+      const encoded = Buffer.from(file.body).toString("base64");
+      await shell(
+        "run-as",
+        APP,
+        "sh",
+        "-c",
+        `echo ${encoded} | base64 -d > cache/mob07b/${file.name}`,
+      );
+      const size = await shell("run-as", APP, "wc", "-c", `cache/mob07b/${file.name}`);
+      assert.equal(Number.parseInt(size, 10), file.body.length, "Staged file must be exact");
+      files[file.name] = nativeFileUrl("android", `${home}/cache/mob07b/${file.name}`);
+    }
+    // A real share: hostile HTML bytes under a display name that tries to leave the inbox.
+    const tag = randomBytes(6).toString("hex");
+    const evil = `mob07b-evil-${tag}.html`;
+    const displayName = `../../../files/${evil}`;
+    const html = hostileFiles().find((file) => file.name === "hostile.html").body;
+    await sendFromSender(`mob07b-${tag}.html`, html, { mime: "text/html", display: displayName });
+    const batch = await poll("hostile share in the inbox", async () => {
+      const batches = await app.evaluate(PENDING);
+      return Array.isArray(batches) &&
+        batches.length === 1 &&
+        batches[0].items?.[0]?.kind === "file"
+        ? batches[0]
+        : false;
+    });
+    const inbox = (await appFiles("cache/share", "-type", "f")).map((path) =>
+      path.replace(/^cache\/share\//, ""),
+    );
+    const stray = await appFiles(".", "-name", `*evil-${tag}*`);
+    const staged = checkStagedShare({ displayName, nativeName: batch.items[0].name, inbox, stray });
+    const probe = {
+      files,
+      staged: nativeFileUrl("android", `${home}/cache/share/${batch.id}/item-0`),
+      notFound: NOT_FOUND_PATHS,
+      html: ["/tasks/l/work.2026/"],
+      observeMs: OBSERVATION_MS,
+      navigate: true,
+    };
+    // The probe waits about two seconds per check; a successful navigation destroys the page and
+    // the evaluation fails, which fails the scenario.
+    const result = await app.evaluate(probeExpression(probe), 120000);
+    const chunks = await app.evaluate(`(async () => {
+      const intake = ${INTAKE};
+      const read = (options) => intake.readChunk({ offset: 0, length: 16, ...options })
+        .then(() => "resolved", () => "rejected");
+      const id = ${JSON.stringify(batch.id)};
+      return {
+        control: await read({ batchId: id, index: 0 }),
+        attempts: [
+          await read({ batchId: "../../shared_prefs", index: 0 }),
+          await read({ batchId: "..", index: 0 }),
+          await read({ batchId: id + "/../" + id, index: 0 }),
+          await read({ batchId: id, index: -1 }),
+          await read({ batchId: id, index: 1 }),
+          await read({ batchId: id, index: 0, offset: -1 }),
+        ],
+      };
+    })()`);
+    const failures = [
+      ...staged,
+      ...checkHostileProbes(result, probe),
+      ...checkChunkTraversal(chunks),
+    ];
+    // Fixed labels and booleans only: no paths, batch ids or page text.
+    report.hostileFiles = {
+      failures,
+      control: result?.control,
+      code: result?.code,
+      navigation: result?.navigation,
+      violations: result?.violations,
+    };
+    await poll("hostile share on the share screen", async () => {
+      const observed = await shareObservation();
+      return observed.items.length === 1 && observed.items[0].includes(`evil-${tag}`);
+    });
+    await clickText(app, "Discard batch");
+    await poll("hostile batch discarded", async () => (await app.evaluate(PENDING))?.length === 0);
+    await shell("run-as", APP, "rm", "-rf", "cache/mob07b");
+    assert.deepEqual(failures, []);
+    return { stagedFiles: Object.keys(files).length, stagedShare: true, refusals: "all" };
+  }
+  /**
+   * MOB-07b: shares naming another app's content:// without a grant, a file:// path, the suite's
+   * own provider or another user's provider are refused whole, their text included.
+   */
+  async function refusedSharesScenario() {
+    const home = await shell("run-as", APP, "pwd");
+    const tag = randomBytes(6).toString("hex");
+    const sentinels = [1, 2, 3, 4].map((n) => `MOB-07b refused ${n} ${tag}`);
+    const html = hostileFiles().find((file) => file.name === "hostile.html").body;
+    await sendFromSender(`mob07b-${tag}.html`, html, {
+      mime: "text/html",
+      grant: false,
+      text: sentinels[0],
+    });
+    await shell(
+      ...refusedStreamIntent(`file://${home}/shared_prefs/CapacitorStorage.xml`, sentinels[1]),
+    );
+    await shell(
+      ...refusedStreamIntent(
+        `content://${APP}.fileprovider/pdf-preview/mob07b-${tag}.pdf`,
+        sentinels[2],
+      ),
+    );
+    await shell(
+      ...refusedStreamIntent(
+        `content://0@${SHARE_SENDER_AUTHORITY}/mob07b-${tag}.html`,
+        sentinels[3],
+      ),
+    );
+    // The receiver copies on one thread, so this control lands after every refused request.
+    const control = `MOB-07b control ${tag}`;
+    await shell(...sendIntent(control));
+    await poll("control share in the inbox", async () => {
+      const batches = await app.evaluate(PENDING);
+      return (
+        Array.isArray(batches) && batches.some((b) => b.items?.some((i) => i.text === control))
+      );
+    });
+    // A late refused batch would show up within the same observation window.
+    await delay(OBSERVATION_MS);
+    const failures = checkRefusedShares(await app.evaluate(PENDING), control, sentinels);
+    report.refusedShares = { failures };
+    await assertShare(control);
+    await clickText(app, "Discard batch");
+    await poll("control batch discarded", async () => (await app.evaluate(PENDING))?.length === 0);
+    assert.deepEqual(failures, []);
+    return {
+      refused: ["ungranted provider", "file://", "own provider", "other user"],
+      control: true,
+    };
+  }
+  /** MOB-P3c: a cold start with networking disabled reaches the sign-in card from the bundle. */
+  async function offlineStartScenario() {
+    if (reversed) {
+      await adb(["reverse", "--remove", "tcp:8443"]);
+      reversed = false;
+    }
+    airplane = true;
+    await shell("cmd", "connectivity", "airplane-mode", "enable");
+    const airplaneMode = await poll("airplane mode on", async () =>
+      (await shell("settings", "get", "global", "airplane_mode_on")) === "1" ? "1" : false,
+    );
+    app?.close();
+    app = undefined;
+    await shell("am", "force-stop", APP);
+    assert.equal(await shell("pm", "clear", APP), "Success");
+    await shell("am", "start", "-W", "-n", MAIN);
+    const socket = await poll("offline app WebView socket", async () => {
+      const pid = await shell("pidof", APP);
+      return parseDevtoolsSockets(await shell("cat", "/proc/net/unix"), pid)[0];
+    });
+    app = await connect(
+      9225,
+      socket,
+      (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
+    );
+    await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
+    await app.command("Page.navigate", { url: "https://localhost/" });
+    const signInLink = `[...document.querySelectorAll('a[href^="/signin"]')].find((a) => a.getClientRects().length)`;
+    const start = await poll(
+      "offline welcome page",
+      () =>
+        app.evaluate(`(() => {
+          if (!/^\\/welcome\\/?$/.test(location.pathname) || !${signInLink}) return false;
+          window.__mob07bNav = Math.random().toString(36).slice(2);
+          return { path: location.pathname, id: window.__mob07bNav, online: navigator.onLine };
+        })()`),
+      60000,
+    );
+    await app.evaluate(`(${signInLink}.click(), true)`);
+    const signIn = await poll(
+      "offline sign-in card",
+      () =>
+        app.evaluate(`(() => {
+          const form = document.querySelector('form[aria-label="Sign in with your WebID"]');
+          return /^\\/signin\\/?$/.test(location.pathname) && !!form && {
+            path: location.pathname,
+            id: window.__mob07bNav ?? null,
+            updateScreen: !!document.querySelector('.native-update'),
+            violations: window.__mob07bCsp ?? null,
+          };
+        })()`),
+      60000,
+    );
+    const failures = [
+      ...checkOfflineStart({
+        airplaneMode,
+        reverseRemoved: !reversed,
+        startPath: start.path,
+        signInPath: signIn.path,
+        webIdForm: true,
+        updateScreen: signIn.updateScreen,
+        sameDocument: start.id === signIn.id,
+      }),
+      ...checkNoViolations(signIn.violations, "the offline cold start"),
+    ];
+    report.offlineStart = { failures, navigatorOnLine: start.online };
+    assert.deepEqual(failures, []);
+    return {
+      airplaneMode: true,
+      freshAppData: true,
+      signInCard: true,
+      navigatorOnLine: start.online,
+    };
   }
   async function loginScenario() {
     await poll("WebID input", () =>
@@ -684,10 +1058,21 @@ async function trustedRun(tlsDir) {
     }
     await scenario("Build separate real-suite bundled debug APK", buildScenario);
     await scenario("Install and launch on disposable emulator", emulatorScenario);
+    await scenario(
+      "Bundled origin: secure-context features and build-time CSP",
+      bundledOriginScenario,
+    );
     await scenario("Native sign-in through Custom Tab and scheme callback", loginScenario);
     await scenario("Anonymous denial and exact authenticated Drive read", privateReadScenario);
+    await scenario(
+      "Client navigation from the cold deep link under the CSP",
+      clientNavigationScenario,
+    );
     await scenario("ACTION_SEND text reaches signed-in share screen", textShareScenario);
     await scenario("ACTION_SEND readable file reaches signed-in share screen", fileShareScenario);
+    await scenario("Hostile local files stay inert at the bundled origin", hostileFilesScenario);
+    await scenario("Hostile share sources are refused whole", refusedSharesScenario);
+    await scenario("Offline cold start reaches the sign-in card", offlineStartScenario);
     report.status = reportStatus(report.steps);
   } catch {
     report.status = "failed";
@@ -707,6 +1092,8 @@ async function trustedRun(tlsDir) {
         ...forwards.map((port) => () => adb(["forward", "--remove", `tcp:${port}`])),
         ...(reversed ? [() => adb(["reverse", "--remove", "tcp:8443"])] : []),
         ...(senderInstalled ? [() => adb(["uninstall", SHARE_SENDER])] : []),
+        ...(hostileStaged ? [() => shell("run-as", APP, "rm", "-rf", "cache/mob07b")] : []),
+        ...(airplane ? [() => shell("cmd", "connectivity", "airplane-mode", "disable")] : []),
       ];
       for (const cleanup of cleanups) {
         try {

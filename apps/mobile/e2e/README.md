@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY GPT-5.6 Codex -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 # Mobile native WebView end-to-end harnesses (MOB-07)
 
 iOS secure-store accepted residual (S4/S9): a commit after the final generation check but before Capacitor's queued JavaScript delivery may expose an already unlocked value to the allowed same-origin replacement document's `Capacitor.fromNative` wrapper; S9 cancels prompts and does not withdraw unlocked values.
@@ -273,7 +274,10 @@ pnpm exec turbo run build --filter='@jeswr/app-suite^...'
 ANDROID_SERIAL=emulator-5554 node apps/mobile/e2e/android-real-suite.mjs
 ```
 
-The driver owns these seven scenarios, each with bounded readiness/result waits and a report entry:
+The driver owns these twelve scenarios, each with bounded readiness/result waits and a report
+entry. It runs 8 right after launch, 9 right after the Drive read, and 10 to 12 last. Scenarios
+8 to 12 are the bundled-mode checks of MOB-P3c
+and the hostile local-file tests of MOB-07b (P3-BUNDLED-EXPORT E4-E6, §6):
 
 1. Start the existing **CSS 7.2.0** pin from `tools/storage-conformance`, isolated using the web
    suite's Components.js dependency-closure approach. Its in-memory backend listens on a private
@@ -316,6 +320,43 @@ The driver owns these seven scenarios, each with bounded readiness/result waits 
    own small Gradle project, built with the shipped project's wrapper
    (`./gradlew -p ../e2e/share-sender assembleDebug` from `android/`, which needs `ANDROID_HOME`
    set), and is never part of the suite's APK. The `mobile.yml` Android job compiles it too. The driver installs it for the run and uninstalls it afterwards.
+8. **Bundled origin** (before sign-in): on the cold-loaded `/signin` page, require
+   `isSecureContext`, `crypto.subtle`, `navigator.locks` and IndexedDB, no update screen, and a
+   build-time CSP `<meta>` with `frame-src 'none'`, `object-src 'none'`, no bare `'self'` and no
+   device-file or any-origin source in `script-src`/`worker-src`/`style-src`. The driver installs
+   a `securitypolicyviolation` recorder with `Page.addScriptToEvaluateOnNewDocument` (directive and
+   blocked origin only) before that load; startup must record no violation.
+9. **Deep link and client navigation** (after the Drive read, whose `Page.navigate` to
+   `/drive/p/<ref>` is the cold deep link): mark the document, follow the preview's back link (a
+   Next `Link`), then `history.back()`. Both must change the route in the same document and render
+   their destination; the deep-link document must record no CSP violation.
+10. **Hostile local files (MOB-07b).** `run-as` stages `hostile.html`, `hostile.svg`, a
+    `hostile.js` script/stylesheet polyglot, `hostile.css` and a PNG control in the app's cache.
+    The sender app then shares hostile HTML under the display name `../../../files/<evil>.html`;
+    the native inbox must record it as one sanitised segment (`ShareStore.sanitiseName`), keep only
+    `<batch>/item-N` and `batch.properties` under `cache/share`, and no file anywhere in the app's
+    data may carry the evil name. The shared probe (`bundled-checks.ts`, evaluated over CDP) then
+    loads each staged file and the staged share item through
+    `https://localhost/_capacitor_file_/…`: the PNG must load as an image and fetch with 200 (so
+    the refusals are not vacuous); HTML, SVG and the staged item must not be served to `fetch`,
+    must not load in an iframe, and main-frame navigations to them must leave the same document in
+    place; `hostile.js` must not run as a classic script, module or worker, and neither it nor
+    `hostile.css` may apply as a stylesheet. Encoded traversal paths (`%2F`, `%5C`, `%00`) must
+    reach the resolver's 404, and the dotted route `/tasks/l/work.2026/` must be served as HTML.
+    `readChunk` for the staged item must succeed while traversal batch ids, bad indexes and a
+    negative offset are rejected. The batch is discarded through the UI.
+11. **Refused share sources (MOB-07b).** Four shares carry a text sentinel each: the sender's own
+    non-exported provider **without** a grant (another app's `content://`), `file://` into the
+    suite's private storage, the suite's own `FileProvider` (confused deputy), and a
+    user-qualified `content://0@…` authority. A control text share follows through the same
+    single-thread receiver. After a further two-second window the inbox, read through the real
+    `SuiteShareIntake.getPending`, must hold exactly the control batch and no sentinel.
+12. **Offline cold start.** Remove the 8443 reverse, enable airplane mode (confirmed by
+    `airplane_mode_on`), clear the app's data and launch it. From `/` the bundle must reach
+    `/welcome`, and its "Sign in" link must reach the WebID sign-in card in the same document, with
+    no update screen and no CSP violation. Airplane mode is turned off in `finally`.
+    `navigator.onLine` is recorded but not required. The spec's "You're offline. Connect to sign
+    in." copy is not implemented in the suite yet, so the card itself is the evidence.
 
 Each run creates a two-day localhost certificate and private key outside the repository. Node
 trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
@@ -357,11 +398,38 @@ node apps/mobile/e2e/android-real-suite.mjs --seed-only
 
 `--seed-only` records `status: "seed-only"`, never an end-to-end pass. It still requires local
 socket/listener permission. The host tests cover fail-closed login/private-body verdicts, share
-intent arguments/quoting, signed-in share DOM verdicts, report completion and log redaction.
+intent arguments/quoting, signed-in share DOM verdicts, report completion and log redaction;
+`test/bundled-checks.test.ts` covers every bundled verdict and runs the injected probe in a
+`node:vm` page that refuses every hostile load.
 
 This lane proves the native browser leg, scheme return, authenticated private pod read and
-Android text/file intake **only when its emulator run passes**. Host tests and seed-only runs
+Android text/file intake, and on Android the bundled-mode properties of scenarios 8 to 12,
+**only when its emulator run passes**. Host tests and seed-only runs
 cannot establish those properties. It does not prove refresh/restore across process death,
 secure-store biometric behavior (covered separately by the fixture), saving incoming shares to
 a pod, file byte identity after intake, share-out/chooser UX, public TLS deployment, physical
 devices, iOS sign-in or iOS share-sheet intake. Those limitations remain explicit.
+
+## iOS bundled origin (MOB-P3c, MOB-07b)
+
+`ios-bundled.mjs` is the smallest iOS bundled-mode check; it runs in the `ios-e2e` job after the
+remote fixture. It writes a fixture export (a probe page, a 404 page, a `/tasks/l/[label]`
+placeholder, a real route manifest, a `build-info.json` with no predecessor origins, and the real
+CSP from `apps/suite/scripts/csp-hashes.mjs`), stages the same hostile files as the Android lane in
+a host temporary directory, and syncs the Debug shell with `SUITE_MODE=bundled MOBILE_DEBUG=1
+SUITE_EXPORT_DIR=<export>`. `AppUITests/FixtureTests/testBundledOrigin` launches the app, which
+serves the page through `SuiteSchemeHandler` at `capacitor://localhost` with **no fixture server**;
+the page runs the shared `bundled-checks.ts` probe against `capacitor://localhost/_capacitor_file_<host path>`
+and publishes its result in the `e2e-result` textarea. The UI test attaches it as
+`e2e-bundled.json`; the host applies the platform-feature, CSP and hostile-file verdicts and writes
+`artifacts/report-ios-bundled.json`. The driver restores the checked-in `Info.plist` afterwards.
+
+```sh
+TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' node apps/mobile/e2e/ios-bundled.mjs
+```
+
+The staged files live on the host because a simulator app process can read host paths; the PNG
+control must load through the device-file path, so a sandboxed simulator fails the check rather
+than passing it vacuously. This check does **not** cover the real suite export on iOS, sign-in or a
+pod read from `capacitor://localhost`, a deep link, share-sheet intake, or a cold start without
+networking; those remain follow-ups. It has not run outside CI.
