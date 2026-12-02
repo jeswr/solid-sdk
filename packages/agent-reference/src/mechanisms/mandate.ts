@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
@@ -33,7 +34,12 @@ import { Store } from "n3";
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
-import { instantNanoseconds, isIsoInstant } from "../core/schema.js";
+import {
+  instantAtOrBefore,
+  instantBefore,
+  instantNanoseconds,
+  isIsoInstant,
+} from "../core/schema.js";
 import type {
   ActionIntent,
   AuthorisationDecision,
@@ -374,9 +380,8 @@ export function actionDigest(intent: ActionIntent): string {
 export const NO_MANDATE_GRANT = "no applicable grant in the mandate (deny by default)";
 
 export function mandateWindowFailure(mandate: OwnerMandate, at: string): string | undefined {
-  const now = Date.parse(at);
-  if (now < Date.parse(mandate.validFrom)) return "mandate-invalid: not yet valid";
-  if (now >= Date.parse(mandate.validUntil)) return "mandate-invalid: expired";
+  if (!instantAtOrBefore(mandate.validFrom, at)) return "mandate-invalid: not yet valid";
+  if (!instantBefore(at, mandate.validUntil)) return "mandate-invalid: expired";
 }
 
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };

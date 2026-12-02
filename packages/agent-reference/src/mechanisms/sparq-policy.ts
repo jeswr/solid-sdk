@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { decodeAdapterJson } from "../wire/inspect.js";
@@ -44,6 +45,15 @@ function objectFor(left: string, value: string | number): Term {
   return /^[a-z][a-z0-9+.-]*:/i.test(value) ? namedNode(value) : literal(value);
 }
 
+function policyRuleId(
+  policy: OdrlPolicy,
+  kind: "permission" | "prohibition",
+  rule: OdrlRule,
+  index: number,
+): string {
+  return rule.id ?? derivedUrn("rule", { policy: policy.id, kind, i: index });
+}
+
 /**
  * Serialise one pilot-subset ODRL policy (the solid-odrl JSON shape) as Turtle for SPARQ,
  * keeping only rules assigned to `agent` (or unassigned). Rule nodes are the rule ids, so
@@ -60,7 +70,7 @@ export function odrlPolicyToTurtle(policy: OdrlPolicy, agent: string): string {
     (rules ?? []).forEach((r, i) => {
       const assignee = r.assignee ?? policy.assignee;
       if (assignee && assignee !== agent) return; // definite non-match for this subject
-      const node = namedNode(r.id ?? derivedUrn("rule", { policy: policy.id, kind, i }));
+      const node = namedNode(policyRuleId(policy, kind, r, i));
       quads.push(quad(p, namedNode(`${ODRL}${kind}`), node));
       quads.push(quad(node, namedNode(`${ODRL}action`), namedNode(`${ODRL}${r.action}`)));
       if (r.target) quads.push(quad(node, namedNode(`${ODRL}target`), namedNode(r.target)));
@@ -220,10 +230,25 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
         };
       const verdict = verdictFromResponse(run.stdout ?? "", run.status, label);
       if (verdict.effect !== "permit") return verdict;
-      const matches = policy.permissions?.filter(
-        (rule) => rule.id && rule.id === verdict.matchedRule,
+      const matches = (policy.permissions ?? []).filter(
+        (rule, i) => policyRuleId(policy, "permission", rule, i) === verdict.matchedRule,
       );
-      return matches?.length === 1 ? { ...verdict, matchedPermission: matches[0] } : verdict;
+      const conflicts =
+        (policy.prohibitions ?? []).some(
+          (rule, i) => policyRuleId(policy, "prohibition", rule, i) === verdict.matchedRule,
+        ) || policy.obligations?.some((rule) => rule?.id === verdict.matchedRule);
+      const [match] = matches;
+      const assignee = match?.assignee ?? policy.assignee;
+      return matches.length === 1 &&
+        match &&
+        !conflicts &&
+        (!assignee || assignee === request.agent)
+        ? { ...verdict, matchedPermission: match }
+        : {
+            effect: "indeterminate",
+            reason: "the evaluator did not identify a unique permission in the evaluated policy",
+            evaluator: verdict.evaluator,
+          };
     },
   };
 }

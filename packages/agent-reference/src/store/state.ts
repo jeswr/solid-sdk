@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
@@ -99,6 +100,11 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
+  readonly namedApproval?: {
+    readonly actionDigest: string;
+    readonly previousAnswer?: string;
+  };
   /**
    * Payload-free authorisation basis of a protected disclosure (domain conditions such as an
    * access grant); re-evaluated by the hosting role's checkers before every transmission.

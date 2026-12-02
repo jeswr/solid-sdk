@@ -1,10 +1,12 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { validateMessage } from "../src/core/schema.js";
 import type { JsonObject } from "../src/core/types.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
@@ -28,7 +30,7 @@ import { ActionIntentNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
-import { AgentRuntime } from "../src/runtime/agent.js";
+import { AgentRuntime, type NamedApprovalRequest } from "../src/runtime/agent.js";
 import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
@@ -58,6 +60,9 @@ const permission = {
 
 async function fixture({
   peopleRule = namedRule,
+  rules,
+  autonomousRules = [],
+  routeUntil,
   personDecisions,
   endpoint = true,
   block,
@@ -73,6 +78,9 @@ async function fixture({
   invoke = false,
 }: {
   peopleRule?: MandateRule["approvals"];
+  rules?: MandateRule[];
+  autonomousRules?: MandateRule[];
+  routeUntil?: string;
   personDecisions?: GateContext["personDecisions"];
   endpoint?: boolean;
   block?: "party" | "key" | "actor";
@@ -93,8 +101,8 @@ async function fixture({
     { name: "publisher", party: org, actor: "urn:publisher:agent" },
     mandateOf(
       "named-approver",
-      [],
-      [personDecisions ? permission : { ...permission, approvals: peopleRule }],
+      autonomousRules,
+      rules ?? [personDecisions ? permission : { ...permission, approvals: peopleRule }],
     ),
     [operation],
   );
@@ -134,10 +142,13 @@ async function fixture({
   const trust = cast.trust.get("publisher")!;
   cast.trust.set("publisher", {
     ...trust,
-    keys:
-      roleSigner === person
-        ? trust.keys.filter(({ subject, role }) => subject !== person || role !== "party")
-        : trust.keys,
+    keys: trust.keys
+      .filter(
+        ({ subject, role }) => roleSigner !== person || subject !== person || role !== "party",
+      )
+      .map((key) =>
+        routeUntil && key.kid === reviewer.actorKey.kid ? { ...key, validUntil: routeUntil } : key,
+      ),
     ...(block === "key" ? { blockedKeys: [{ kid: reviewer.actorKey.kid, from: at }] } : {}),
   });
   const resolver = new TrustResolver({
@@ -301,15 +312,15 @@ async function fixture({
         models: [],
       })
     : propose());
-  expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const pending = runtime.pendingApprovals()[0]!;
+  if (!autonomousRules.length) expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
     id: "urn:approval:note",
     signer: person,
     actor: publisher.identity.actor,
-    actionDigest: pending.actionDigest,
-    conversation: pending.conversation,
+    actionDigest: pending?.actionDigest ?? "",
+    conversation: pending?.conversation ?? conversation,
     issuedAt: at,
     validUntil: end,
   };
@@ -338,18 +349,37 @@ async function fixture({
   };
 }
 
+async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest) {
+  const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(async () => ({
+    outcome: "accepted",
+    providerRef: "named-approval-test",
+  }));
+  const result = await runtime.transmit(request, { send });
+  return { result, send };
+}
+
 it("routes a gate-built request to the named person's bound agent and releases once", async () => {
   const f = await fixture();
-  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([
-    {
+  const requests = await f.runtime.pendingNamedApprovalRequests();
+  expect(requests).toEqual([
+    expect.objectContaining({
       party: person,
       toActor: f.reviewer.identity.actor,
-      endpoints: ["mailto:agent@reviewer.example"],
       conversation,
       actionDigest: f.pending.actionDigest,
-      prompt: expect.stringContaining(`Action digest: ${f.pending.actionDigest}`),
-    },
+    }),
   ]);
+  const [request] = requests;
+  expect(f.store.load().outbox[request!.messageId]).toBeDefined();
+  const { result, send } = await sendRequest(f.runtime, request!);
+  expect(result.status).toBe("sent");
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      endpoints: ["mailto:agent@reviewer.example"],
+      message: expect.objectContaining({ to: { actor: f.reviewer.identity.actor, party: person } }),
+    }),
+  );
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
   const jws = await f.sign();
   expect((await f.runtime.submitOrganisationApproval(jws)).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
@@ -388,17 +418,26 @@ it.each([
 it("does not expose free text or action parameters when handing off the prompt", async () => {
   const f = await fixture();
   const [request] = await f.runtime.pendingNamedApprovalRequests();
-  expect(request?.prompt).toBe(
-    `Approve the pending use action? Action digest: ${f.pending.actionDigest}. 1 approval(s) required.`,
-  );
-  expect(request?.prompt).not.toContain("private text from the core");
+  const { send } = await sendRequest(f.runtime, request!);
+  const outbound = send.mock.calls[0]?.[0];
+  expect(validateMessage(outbound?.message).ok).toBe(true);
+  expect(outbound?.message).toMatchObject({
+    kind: "challenge",
+    body: {
+      detail: `Approve the pending use action? Action digest: ${f.pending.actionDigest}. 1 approval(s) required.`,
+    },
+  });
+  expect(JSON.stringify(outbound)).not.toContain("private text from the core");
 });
 
 it("uses the current identity suite when handing off a named request", async () => {
   const f = await fixture({ webId: true });
-  expect(await f.runtime.pendingNamedApprovalRequests()).toHaveLength(1);
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request).toBeDefined();
   await f.profiles!.swapProfile(f.reviewer.identity.actor, await testKey("stale-route"));
-  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  const { result, send } = await sendRequest(f.runtime, request!);
+  expect(result.status).toBe("refused");
+  expect(send).not.toHaveBeenCalled();
   expect(f.runtime.pendingApprovals()).toHaveLength(1);
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
@@ -406,6 +445,79 @@ it("uses the current identity suite when handing off a named request", async () 
       detail: expect.stringContaining(person),
     }),
   );
+});
+
+it("holds and records an outbox request when the recipient route expires during lookup", async () => {
+  const routeUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({ webId: true, routeUntil });
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const recipient = f.profiles!.recipient.bind(f.profiles);
+  vi.spyOn(f.profiles!, "recipient").mockImplementation(async (...args) => {
+    const result = await recipient(...args);
+    f.advance(routeUntil);
+    return result;
+  });
+
+  const { result, send } = await sendRequest(f.runtime, request!);
+  expect(result).toMatchObject({
+    status: "refused",
+    detail: `No current actor route to named approver: ${person}.`,
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.runtime.transmissions()).toContainEqual(
+    expect.objectContaining({ messageId: request!.messageId, status: "not-sent" }),
+  );
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-handoff-held",
+      actionDigest: f.pending.actionDigest,
+    }),
+  );
+});
+
+it("asks a named person again when their role approval no longer qualifies", async () => {
+  const roleUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({
+    peopleRule: { ...namedRule, people: [person, "urn:other"], roles: ["controller"], count: 2 },
+    role: true,
+    roleSigner: person,
+    roleUntil,
+  });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  expect((await sendRequest(f.runtime, first!)).result.status).toBe("sent");
+  expect((await f.submit({}, f.roleKey)).disposition).toBe("pending-approval");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  f.advance(roleUntil);
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request?.party).toBe(person);
+  expect(request?.messageId).not.toBe(first?.messageId);
+  expect((await sendRequest(f.runtime, request!)).result.status).toBe("sent");
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:now-named" })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("can request a fresh answer after a previously requested approval expires", async () => {
+  const validUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({
+    peopleRule: { ...namedRule, people: [person, "urn:other"], count: 2 },
+  });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  expect((await sendRequest(f.runtime, first!)).result.status).toBe("sent");
+  expect((await f.submit({ validUntil })).disposition).toBe("pending-approval");
+  f.advance(validUntil);
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("pending-approval");
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request?.party).toBe(person);
+  expect(request?.messageId).not.toBe(first?.messageId);
+  expect((await sendRequest(f.runtime, request!)).result.status).toBe("sent");
 });
 
 it("counts one person once across named and role signatures with different keys", async () => {
@@ -517,6 +629,104 @@ it("rechecks a consumed approval before an idempotent retry", async () => {
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({ type: "outcome", conclusion: "not-executed" }),
   );
+});
+
+it("uses the mandate in force after the final flush", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:second-review",
+        approvals: { ...namedRule, count: 2, people: [person, "urn:other"] },
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+      },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit();
+  expect(flushes).toBe(2);
+  expect(f.released()).toBe(0);
+  expect(f.store.load().usedApprovals["urn:approval:note"]).toBeUndefined();
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+  );
+});
+
+it("reevaluates an originally autonomous effect before retrying after the record flush", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    uncertain: true,
+    autonomousRules: [
+      {
+        ...permission,
+        id: "urn:rule:autonomous-before-review",
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+    ],
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+      },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect(f.released()).toBe(1);
+  onFlush = () => f.advance(changeAt);
+  await f.runtime.recover();
+  expect(f.released()).toBe(1);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+  );
+});
+
+it("counts a current quorum when a surplus approval expires during the final flush", async () => {
+  const expiresAt = "2026-11-13T09:00:00.000000500Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect((await f.submit({ validUntil: expiresAt })).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:current" })).disposition).toBe("pending-approval");
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance("2026-11-13T09:00:00.001Z");
+  };
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("accepted");
+  expect(flushes).toBe(2);
+  expect(f.released()).toBe(1);
 });
 
 it("does not execute or consume an approval that expires during the final record flush", async () => {

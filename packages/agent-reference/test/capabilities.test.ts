@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -141,7 +142,7 @@ it("does not count repeated signers, missing/expired/withdrawn roles or the requ
     requester: "urn:requester",
     at: "2026-11-13T09:00:00.000Z",
   };
-  expect(checkOrganisationApprovals(base)).toBe("invalid");
+  expect(checkOrganisationApprovals(base)).toBe("missing");
   const role = {
     kind: "statement" as const,
     id: "urn:role",
@@ -168,15 +169,22 @@ it("does not count repeated signers, missing/expired/withdrawn roles or the requ
       approvals: [approval, { ...approval, id: "urn:another" }],
     }),
   ).toBe("missing");
-  expect(checkOrganisationApprovals({ ...base, requester: "urn:alice" })).toBe("invalid");
-  expect(checkOrganisationApprovals({ ...base, at: "2027-01-01T00:00:00.000Z" })).toBe("invalid");
+  expect(
+    checkOrganisationApprovals({
+      ...base,
+      rule: { ...rule, count: 1 },
+      approvals: [approval, { ...approval, actionDigest: "sha-256:wrong", validUntil: base.at }],
+    }),
+  ).toBe("mismatch");
+  expect(checkOrganisationApprovals({ ...base, requester: "urn:alice" })).toBe("missing");
+  expect(checkOrganisationApprovals({ ...base, at: "2027-01-01T00:00:00.000Z" })).toBe("missing");
   memory.enter("urn:task", {
     ...role,
     id: "urn:withdrawal",
     statement: { ...role.statement, status: "withdrawn" },
   });
   memory.facts.set("urn:withdrawal", { ...role, id: "urn:withdrawal" });
-  expect(checkOrganisationApprovals(base)).toBe("invalid");
+  expect(checkOrganisationApprovals(base)).toBe("missing");
 });
 it("invoice-only payment data never establishes an account, and payment prose is refused", () => {
   const memory = new GateMemory();

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
@@ -107,7 +108,7 @@ import {
   type PilotLimits,
   parseBoundedJson,
 } from "../core/limits.js";
-import { instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   AnyMessage,
@@ -140,7 +141,7 @@ import {
   TYP,
   verifyStatement,
 } from "../mechanisms/statements.js";
-import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
+import { insideKeyWindow, type PinnedKey, type TrustStore } from "../mechanisms/trust.js";
 import {
   CONFIG_ENTRY_EMAIL,
   CONFIG_WEBID,
@@ -414,14 +415,13 @@ export class InboundGate {
       fetched = result.key;
     }
     const key = trust.actorResolver(at, () => fetched)(kid);
-    if (
-      !key ||
-      (fetched && (key.subject !== fetched.subject || key.party !== fetched.party)) ||
-      (gate.organizations &&
-        key.party &&
-        !(await this.currentOrganizationActorKey(key.party, key))?.ok)
-    )
+    if (!key || (fetched && (key.subject !== fetched.subject || key.party !== fetched.party)))
       return undefined;
+    const organization =
+      gate.organizations && key.party
+        ? await this.currentOrganizationActorKey(key.party, key)
+        : undefined;
+    if (gate.organizations && key.party && !organization?.ok) return undefined;
     const config = configurationById(configuration ?? "");
     const integrity = config?.integrity;
     if (integrity?.status === "selected" && key.alg !== integrity.alg) return undefined;
@@ -434,7 +434,15 @@ export class InboundGate {
       )
     )
       return undefined;
-    return key;
+    let { validFrom, validUntil } = key;
+    for (const binding of [fetched, organization?.ok ? organization : undefined]) {
+      if (binding?.validFrom && (!validFrom || instantBefore(validFrom, binding.validFrom)))
+        validFrom = binding.validFrom;
+      if (binding?.validUntil && (!validUntil || instantBefore(binding.validUntil, validUntil)))
+        validUntil = binding.validUntil;
+    }
+    const bound = { ...key, validFrom, validUntil };
+    return insideKeyWindow(bound, this.deps.now()) ? bound : undefined;
   }
 
   private currentOrganizationActorKey(party: string, key: { kid: string; subject: string }) {

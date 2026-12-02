@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
@@ -213,7 +214,11 @@ export interface OutboundDeps {
     releaseId: string,
     staged?: boolean,
   ) => ((reason: string) => void) | undefined;
-  readonly organisationApprovals?: (intent: ActionIntent, rule: ApprovalsRule) => ApprovalState;
+  readonly organisationApprovals?: (
+    intent: ActionIntent,
+    rule: ApprovalsRule,
+    at: string,
+  ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
   readonly personApproved?: (intent: ActionIntent) => boolean;
   readonly demandedApproval?: (intent: ActionIntent) =>
@@ -232,7 +237,7 @@ export interface Release {
   /** The decision the runtime acts on (limits can turn an autonomous permit into an ask). */
   readonly decision: AuthorisationDecision;
   readonly paymentBudget?: PaymentTaskBudget;
-  readonly approvalsCurrent?: () => boolean;
+  readonly ownerApprovalRequired?: boolean;
 }
 
 type ActionApproval = { id: Iri; decision: "approve" | "deny"; payment?: PaymentApprovalBinding };
@@ -408,10 +413,6 @@ export class OutboundGate {
     const action = IntentScopeNode.fromIntent(intent).action;
     if (!(PILOT_ODRL_SUBSET.actions as readonly string[]).includes(action)) return undefined;
     return `Approve the pending ${action} action? Action digest: ${actionDigest(intent)}. ${count} approval(s) required.`;
-  }
-
-  namedApprovalReleaseAllowed(to: AudienceRef): boolean {
-    return !this.deps.stopped?.() && !this.checkReleaseAuthorities({ to }, []);
   }
 
   refuseQueuedRelease(
@@ -2289,19 +2290,26 @@ export class OutboundGate {
     }
 
     // 5. Limits and approval. Each applicable requirement must pass.
-    const checkApprovers = () =>
-      approvals ? (this.deps.organisationApprovals?.(intent, approvals) ?? "missing") : "pass";
-    const approvalState = checkApprovers();
-    if (approvalState === "invalid") {
-      const reason = hasNamedApprover ? "approval-denied" : "not-authorised";
+    const approvalState = approvals
+      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
+      : "pass";
+    if (approvalState === "invalid" || approvalState === "mismatch") {
+      const reason =
+        approvalState === "mismatch"
+          ? "approval-mismatch"
+          : hasNamedApprover
+            ? "approval-denied"
+            : "not-authorised";
       this.verdict(
         verdicts,
         subject,
         "limits-approval",
         "fail",
-        hasNamedApprover
-          ? DESIGNATED_APPROVER_FAILURE
-          : "An approver lacks a current admitted role or is the requester.",
+        approvalState === "mismatch"
+          ? "An approval names a different action digest."
+          : hasNamedApprover
+            ? DESIGNATED_APPROVER_FAILURE
+            : "An approver lacks a current admitted role or is the requester.",
         { reason },
       );
       this.decide("stop", "The separation of duties requirement is not met.", reason);
@@ -2526,19 +2534,12 @@ export class OutboundGate {
       );
       return holdPayment();
     }
-    const ownerRequired =
-      effective.basis === "owner-approval" ||
+    const ownerApprovalRequired =
       !!demanded?.approvedBy ||
       !!limitText ||
       !!reliance.length ||
       emailDecision ||
       paymentApproved;
-    const approvalsCurrent =
-      approvals || ownerRequired
-        ? () =>
-            checkApprovers() === "pass" &&
-            (!ownerRequired || this.deps.personApproved?.(intent) === true)
-        : undefined;
     if (demanded?.approvedBy) {
       this.verdict(
         verdicts,
@@ -2554,7 +2555,7 @@ export class OutboundGate {
           },
         },
       );
-      return { outcome: "go", verdicts, decision, approvalsCurrent };
+      return { outcome: "go", verdicts, decision, ownerApprovalRequired };
     }
     this.verdict(
       verdicts,
@@ -2580,7 +2581,7 @@ export class OutboundGate {
             }
           : {},
     );
-    return { outcome: "go", verdicts, decision, approvalsCurrent };
+    return { outcome: "go", verdicts, decision, ownerApprovalRequired };
   }
 
   /**
