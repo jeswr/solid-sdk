@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // The requester's side of an access request (suite shell §6 "Request access"): write one ODRL
 // request to the resource owner's ldp:inbox, in exactly the shape `listRequests()` projects and
-// `decide()` approves. The requester's session credentials never leave the target's origin.
+// `decide()` approves. The requester's session credentials never leave the target's storage.
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { isHttpIri } from "@jeswr/rdf-serialize";
 import { policyToRdf } from "@jeswr/solid-odrl";
@@ -34,8 +34,9 @@ export class AccessRequestError extends Error {
 
 export interface RequestAccessOptions {
   /**
-   * The requester's session fetch. It is only ever called for URLs on the target's origin (the
-   * owner's storage description, and an owner profile or inbox hosted there).
+   * The requester's session fetch. Storage discovery reads stay on the target's origin; the owner
+   * profile and the inbox POST use it only inside the target's own storage root (as its storage
+   * description establishes it, never an assumed origin root).
    */
   fetch: typeof fetch;
   /** The requester's WebID: the request's assignee. */
@@ -118,7 +119,8 @@ function inboxOf(profile: DatasetCore, owner: string): string | undefined {
  * The request is an ODRL Offer whose rules assign `modes` on `target` to `webId`, the shape
  * `listRequests()` lists and `decide()` approves. It discovers the inbox from `inbox`, else the
  * owner's profile (`owner`, else the target storage description's solid:owner). The session fetch
- * only reaches the target's origin; anything elsewhere goes through `publicFetch` or not at all.
+ * reads discovery on the target's origin and writes only inside the target's storage root;
+ * anything elsewhere goes through `publicFetch` or not at all.
  * Discovery and validation fail closed before any write.
  */
 export async function requestAccess(options: RequestAccessOptions): Promise<RequestAccessResult> {
@@ -141,11 +143,30 @@ export async function requestAccess(options: RequestAccessOptions): Promise<Requ
   const message = text(options.message, "message");
   const requesterName = text(options.requesterName, "name");
   const origin = new URL("/", target).href;
-  const session = transport(originOnly(options.fetch, origin), options.signal);
+  // Discovery reads (HEAD/GET) stay on the target's origin.
+  const discovery = transport(originOnly(options.fetch, origin), options.signal);
   const publicFetch = options.publicFetch && publicTransport(options.publicFetch, options.signal);
-  /** The transport allowed to reach `url`: the session on the target's origin, else public. */
+
+  // The target's own storage, as its server describes it. Credentials go only inside it: on a
+  // multi-pod origin, an owner-written profile could otherwise point the session at the
+  // requester's own pod or a third party's container (a confused-deputy write).
+  let description: Awaited<ReturnType<typeof resolveStorageDescription>> | undefined;
+  try {
+    description = await resolveStorageDescription(target, {
+      fetch: discovery,
+      cache: createMemoryCache(),
+      ...(options.signal && { signal: options.signal }),
+    });
+  } catch {
+    options.signal?.throwIfAborted();
+  }
+  const storage =
+    description !== undefined && !description.evidence?.includes("assumed-origin-root")
+      ? description.root
+      : undefined;
+  /** The transport allowed to reach `url`: the session inside the target's storage, else public. */
   const via = (url: string): typeof fetch | undefined => {
-    if (isWithinPodScope(origin, url)) return session;
+    if (storage !== undefined && isWithinPodScope(storage, url)) return discovery;
     if (publicFetch === undefined) return undefined;
     try {
       publicHttpsUrl(url);
@@ -157,29 +178,12 @@ export async function requestAccess(options: RequestAccessOptions): Promise<Requ
 
   let inbox = options.inbox;
   if (inbox === undefined) {
-    let owner = options.owner;
-    if (owner === undefined) {
-      try {
-        owner =
-          (
-            await resolveStorageDescription(target, {
-              fetch: session,
-              cache: createMemoryCache(),
-              ...(options.signal && { signal: options.signal }),
-            })
-          ).owner ?? undefined;
-      } catch (cause) {
-        options.signal?.throwIfAborted();
-        throw new AccessRequestError("no-inbox", "The owner of this storage can't be found", {
-          cause,
-        });
-      }
-    }
+    const owner = options.owner ?? description?.owner ?? undefined;
     if (owner === undefined || !isHttpIri(owner))
       throw new AccessRequestError("no-inbox", "The owner of this storage can't be found");
     const profileFetch = via(owner);
     if (profileFetch === undefined)
-      throw new AccessRequestError("no-inbox", "The owner's profile is on another server");
+      throw new AccessRequestError("no-inbox", "The owner's profile is outside this storage");
     let profile: Awaited<ReturnType<typeof read>>;
     try {
       profile = await read(owner, profileFetch);
@@ -202,7 +206,7 @@ export async function requestAccess(options: RequestAccessOptions): Promise<Requ
   inbox = inboxUrl.href;
   const post = via(inbox);
   if (post === undefined)
-    throw new AccessRequestError("no-inbox", "The owner's inbox is on another server");
+    throw new AccessRequestError("no-inbox", "The owner's inbox is outside this storage");
 
   // The request's own IRI is unknown until the inbox names it: write it as the relative `<>`
   // by serializing against a fresh base inside the inbox, which no other term can equal.

@@ -1037,13 +1037,15 @@ it("notes unreadable inbox items, uncounted, each deniable, dismissable", async 
   expect(button(rows[0] as Element, "Deny").disabled).toBe(false);
   expect(rows[0]?.querySelector(`[aria-label="${DENY_UNREADABLE_UNAVAILABLE}"]`)).toBeNull();
   await click(note.querySelector("button") as HTMLButtonElement);
-  expect(view.host.querySelector(".hm-request-unreadable")).toBeNull();
   expect(view.host.querySelector(".hm-request-note")).toBeNull();
+  // Dismissing hides the note only; each item can still be denied.
+  expect(view.host.querySelectorAll(".hm-request-unreadable")).toHaveLength(2);
   expect(mocks.decide).not.toHaveBeenCalled();
   // Dismissed for the session: coming back to the page doesn't bring it back.
   await view.unmount();
   const again = await mount(h(RequestsPage));
   expect(again.host.querySelector(".hm-request-note")).toBeNull();
+  expect(again.host.querySelectorAll(".hm-request-unreadable")).toHaveLength(2);
 });
 
 it("denies an unreadable item through pod-access and drops it from the list", async () => {
@@ -1089,6 +1091,26 @@ it("opens the ConsentSheet a tray link names, and shows the requester's message"
   expect(messageText("   ")).toBeUndefined();
   expect(messageText(undefined)).toBeUndefined();
   expect(Array.from(messageText("x".repeat(400)) as string)).toHaveLength(300);
+  await view.unmount();
+});
+
+it("opens a tray-linked request that arrives in a later listing", async () => {
+  const late: Readable = { ...request, id: `${ROOT}inbox/late.ttl` };
+  mocks.search = new URLSearchParams({ request: late.id });
+  mocks.list.mockResolvedValue([request]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Request from MaraCoach"]')).not.toBeNull(),
+  );
+  expect(document.querySelector(".hm-request-sheet")).toBeNull();
+  mocks.list.mockResolvedValue([request, late]);
+  const later = Date.now() + 61_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await vi.waitFor(() => expect(document.querySelector(".hm-request-sheet")).not.toBeNull());
+  clock.mockRestore();
   await view.unmount();
 });
 

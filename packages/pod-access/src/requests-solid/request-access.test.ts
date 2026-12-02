@@ -19,6 +19,29 @@ const TARGET = `${POD}docs/report.ttl`;
 const NOW = new Date("2026-12-01T10:00:00.000Z");
 const STORAGE_DESCRIPTION = "http://www.w3.org/ns/solid/terms#storageDescription";
 
+const PIM_STORAGE = '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+
+/**
+ * A server that describes its storage: every HEAD links the storage description, the pod root is
+ * typed pim:Storage, and the description names the owner (unless the stub already serves one).
+ */
+function described(fetchFn: typeof fetch, root = POD, owner = OWNER): typeof fetch {
+  const description = `${new URL("/", root).href}.well-known/solid`;
+  return async (input, init) => {
+    const url = new Request(input).url;
+    const response = await fetchFn(input, init);
+    if (url === description && response.status === 404)
+      return new Response(`${PREFIXES}<${root}> solid:owner <${owner}> .`, {
+        headers: { "content-type": "text/turtle" },
+      });
+    if ((init?.method ?? "GET") !== "HEAD") return response;
+    const headers = new Headers(response.headers);
+    headers.append("link", `<${description}>; rel="${STORAGE_DESCRIPTION}"`);
+    if (url === root) headers.append("link", PIM_STORAGE);
+    return new Response(null, { status: response.status, headers });
+  };
+}
+
 /** Accept LDN POSTs into the inbox as new members, like a Solid server. */
 function acceptPosts(pod: PodStub, location: (url: string) => string | null = (url) => url) {
   let count = 0;
@@ -41,7 +64,7 @@ function acceptPosts(pod: PodStub, location: (url: string) => string | null = (u
 
 function options(pod: PodStub, extra: Partial<RequestAccessOptions> = {}): RequestAccessOptions {
   return {
-    fetch: pod.fetch,
+    fetch: described(pod.fetch),
     webId: ME,
     target: TARGET,
     modes: ["read"],
@@ -155,7 +178,9 @@ describe("requestAccess", () => {
   it("refuses with no-inbox when discovery can't name an owner", async () => {
     // No storage description link.
     const pod = buildPod();
-    expect(await code(requestAccess(options(pod, { owner: undefined })))).toBe("no-inbox");
+    expect(await code(requestAccess(options(pod, { owner: undefined, fetch: pod.fetch })))).toBe(
+      "no-inbox",
+    );
     // A description without an owner.
     const described = buildPod();
     described.intercept = (method, url) => {
@@ -205,8 +230,12 @@ describe("requestAccess", () => {
 
   it("refuses an unreadable profile", async () => {
     const pod = buildPod();
-    pod.intercept = () => new Response("down", { status: 500 });
-    expect(await code(requestAccess(options(pod)))).toBe("no-inbox");
+    pod.intercept = (method, url) =>
+      method === "GET" && url === `${POD}profile/card`
+        ? new Response("down", { status: 500 })
+        : undefined;
+    const error = await requestAccess(options(pod)).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-inbox", message: "The owner's profile can't be read" });
   });
 
   it("reads a foreign owner and inbox only without credentials, never through the session", async () => {
@@ -235,7 +264,11 @@ describe("requestAccess", () => {
     });
     // A Location outside the inbox is not reported.
     expect(result).toEqual({ inbox, url: null });
-    expect(session).not.toHaveBeenCalled();
+    // The session only ever read storage discovery on the target's origin.
+    for (const [input, init] of session.mock.calls as unknown as [string, RequestInit][]) {
+      expect(input.startsWith(POD)).toBe(true);
+      expect(init.method ?? "GET").not.toBe("POST");
+    }
     expect(publicFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -305,13 +338,13 @@ describe("requestAccess", () => {
     for (const failAt of ["HEAD", "GET", "POST"]) {
       const pod = buildPod();
       const controller = new AbortController();
-      const fetchFn: typeof fetch = async (input, init) => {
+      const fetchFn: typeof fetch = described(async (input, init) => {
         if ((init?.method ?? "GET") === failAt) {
           controller.abort();
           throw new Error("aborted");
         }
         return pod.fetch(input, init);
-      };
+      });
       await expect(
         requestAccess({
           ...options(pod, failAt === "HEAD" ? { owner: undefined } : {}),
@@ -320,6 +353,62 @@ describe("requestAccess", () => {
         }),
       ).rejects.toMatchObject({ name: "AbortError" });
     }
+  });
+
+  it("never sends the session to another pod on the same origin", async () => {
+    // A multi-pod server: the owner's profile, inside their pod, names the requester's own pod.
+    const Host = "https://host.example/";
+    const mallory = `${Host}mallory/`;
+    const owner = `${mallory}profile/card#me`;
+    const aliceInbox = `${Host}alice/inbox/`;
+    const session = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new Request(input).url.split("#")[0];
+      if (init?.method === "POST") return new Response(null, { status: 201 });
+      if (url === `${mallory}profile/card`)
+        return new Response(`${PREFIXES}<${owner}> ldp:inbox <${aliceInbox}> .`, {
+          headers: { "content-type": "text/turtle" },
+        });
+      return new Response(null, { status: url.endsWith("/solid") ? 404 : 200 });
+    });
+    const base = {
+      fetch: described(session as typeof fetch, mallory, owner),
+      webId: ME,
+      target: `${mallory}secret.ttl`,
+      modes: ["read"] as const,
+    };
+    expect(await code(requestAccess(base))).toBe("no-inbox");
+    expect(session.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    // With a credential-free transport, only that transport carries the request.
+    const publicFetch = vi.fn(async () => new Response(null, { status: 201 }));
+    expect(await requestAccess({ ...base, publicFetch: publicFetch as typeof fetch })).toEqual({
+      inbox: aliceInbox,
+      url: null,
+    });
+    expect(publicFetch).toHaveBeenCalledWith(
+      aliceInbox,
+      expect.objectContaining({ method: "POST", credentials: "omit" }),
+    );
+    expect(session.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("trusts no storage when the server only implies its origin is the root", async () => {
+    const pod = buildPod();
+    acceptPosts(pod);
+    // A description link but no pim:Storage anywhere: the root is only assumed.
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = new Request(input).url;
+      if (url === `${POD}.well-known/solid`)
+        return new Response(`${PREFIXES}<${POD}> solid:owner <${OWNER}> .`, {
+          headers: { "content-type": "text/turtle" },
+        });
+      const response = await pod.fetch(input, init);
+      if (init?.method !== "HEAD") return response;
+      const headers = new Headers(response.headers);
+      headers.append("link", `<${POD}.well-known/solid>; rel="${STORAGE_DESCRIPTION}"`);
+      return new Response(null, { status: response.status, headers });
+    };
+    expect(await code(requestAccess(options(pod, { fetch: fetchFn })))).toBe("no-inbox");
+    expect(writes(pod)).toEqual([]);
   });
 
   it("keeps the session on the target's origin", async () => {
