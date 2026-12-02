@@ -5,6 +5,7 @@ import {
   createSecureStore,
   isUnlockRefused,
   type RefreshTokenGrant,
+  refreshTokenGrantKey,
   refreshTokenKey,
   SecureStoreError,
   type SecureStorePlugin,
@@ -27,16 +28,16 @@ function native() {
     prompts: 0,
     getError: undefined as string | undefined,
     setError: undefined as string | undefined,
+    statusError: undefined as string | undefined,
   };
   const reject = (code: string) => Promise.reject(Object.assign(new Error("native"), { code }));
-  const plugin: SecureStorePlugin = {
+  const plugin = {
     takeMigrationNotice: async () => ({ signInAgain: false }),
-    status: vi.fn(async () => ({
-      available: true,
-      userPresence: state.userPresence,
-      hardwareBacked: true,
-    })),
-    get: vi.fn(async ({ key }) => {
+    status: vi.fn(async () => {
+      if (state.statusError) return reject(state.statusError);
+      return { available: true, userPresence: state.userPresence, hardwareBacked: true };
+    }),
+    get: vi.fn(async ({ key }: { key: string }) => {
       const item = items.get(key);
       if (item?.gated && item.value !== null) {
         state.prompts++;
@@ -44,35 +45,41 @@ function native() {
       }
       return { value: item?.value ?? null, version: item?.version ?? 0 };
     }),
-    set: vi.fn(async ({ key, value, userPresence, version }) => {
-      if (state.setError) return reject(state.setError);
-      const current = items.get(key)?.version ?? 0;
-      if (version !== current) return reject("stale");
-      items.set(key, { value, version: current + 1, gated: userPresence });
-      return { version: current + 1 };
-    }),
-    remove: vi.fn(async ({ key }) => {
+    set: vi.fn(
+      async ({
+        key,
+        value,
+        userPresence,
+        version,
+      }: {
+        key: string;
+        value: string;
+        userPresence: boolean;
+        version: number;
+      }) => {
+        if (state.setError) return reject(state.setError);
+        const current = items.get(key)?.version ?? 0;
+        if (version !== current) return reject("stale");
+        items.set(key, { value, version: current + 1, gated: userPresence });
+        return { version: current + 1 };
+      },
+    ),
+    remove: vi.fn(async ({ key }: { key: string }) => {
       const current = items.get(key)?.version ?? 0;
       items.set(key, { value: null, version: current + 1, gated: false });
       return {};
     }),
     clear: async () => ({}),
     cancel: async () => ({}),
-  };
-  const value = async (grant: RefreshTokenGrant) => {
-    const item = items.get(await refreshTokenKey(grant));
-    return item?.value == null
-      ? null
-      : (JSON.parse(item.value) as { v: number; tokens: Record<string, string> });
-  };
-  const raw = async (grant: RefreshTokenGrant) => items.get(await refreshTokenKey(grant));
-  return { plugin, state, items, value, raw };
+  } satisfies SecureStorePlugin;
+  const raw = async (grant: RefreshTokenGrant) => items.get(await refreshTokenGrantKey(grant));
+  return { plugin, state, items, raw };
 }
 
 function setup(unlock: () => boolean | Promise<boolean> = () => true) {
   const n = native();
-  const tokens = createRefreshTokenStore(createSecureStore(n.plugin), { unlock });
-  return { ...n, tokens };
+  const open = () => createRefreshTokenStore(createSecureStore(n.plugin), { unlock });
+  return { ...n, open, tokens: open() };
 }
 
 async function code(promise: Promise<unknown>) {
@@ -81,40 +88,78 @@ async function code(promise: Promise<unknown>) {
   return (error as SecureStoreError).code;
 }
 
+describe("refreshTokenGrantKey", () => {
+  test("hashes the account identity with the grant tag, and never collides across accounts", async () => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(
+        JSON.stringify([grantA.issuer, grantA.webId, grantA.clientId, grantA.grant]),
+      ),
+    );
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    expect(await refreshTokenGrantKey(grantA)).toBe(`pod-auth:refresh:${hex}`);
+    const keys = await Promise.all([grantA, grantB, bob].map(refreshTokenGrantKey));
+    expect(new Set(keys).size).toBe(3);
+    // Unlike S12's per-account key, which every grant of one account would share.
+    expect(keys).not.toContain(await refreshTokenKey(identity));
+    for (const key of keys) expect(key).toMatch(/^pod-auth:refresh:[0-9a-f]{64}$/);
+  });
+
+  test.each([
+    "issuer",
+    "webId",
+    "clientId",
+  ] as const)("rejects an empty or missing %s", async (field) => {
+    await expect(refreshTokenGrantKey({ ...grantA, [field]: "" })).rejects.toThrow(TypeError);
+    await expect(
+      refreshTokenGrantKey({ ...grantA, [field]: undefined } as unknown as RefreshTokenGrant),
+    ).rejects.toThrow(TypeError);
+  });
+});
+
 describe("createRefreshTokenStore", () => {
-  test("stores only refresh tokens under the S12 account key, one entry per grant", async () => {
+  test("stores each grant's token alone under its own key", async () => {
     const s = setup();
     expect(await s.tokens.get(grantA)).toBeNull();
     await s.tokens.set(grantA, "token-a");
     await s.tokens.set(grantB, "token-b");
     await s.tokens.set(bob, "token-bob");
-    expect([...s.items.keys()].sort()).toEqual(
-      [await refreshTokenKey(identity), await refreshTokenKey(bob)].sort(),
-    );
-    expect(await s.value(grantA)).toEqual({
-      v: 1,
-      tokens: { [grantA.grant]: "token-a", [grantB.grant]: "token-b" },
-    });
-    expect(await s.tokens.get(grantA)).toBe("token-a");
-    expect(await s.tokens.get(grantB)).toBe("token-b");
-    expect(await s.tokens.get(bob)).toBe("token-bob");
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+    expect((await s.raw(grantB))?.value).toBe("token-b");
+    expect((await s.raw(bob))?.value).toBe("token-bob");
+    expect(s.items.size).toBe(3);
     // A fresh instance (cold start) reads what the first wrote.
-    const cold = createRefreshTokenStore(createSecureStore(s.plugin), { unlock: () => true });
-    expect(await cold.get(grantB)).toBe("token-b");
+    expect(await s.open().get(grantB)).toBe("token-b");
   });
 
-  test("a cold start prompts once; rotations reuse the version and never prompt", async () => {
+  test("a write never prompts: not for a new grant, not beside a gated sibling, not on rotation", async () => {
     const s = setup();
     await s.tokens.set(grantA, "token-a");
-    const cold = createRefreshTokenStore(createSecureStore(s.plugin), { unlock: () => true });
+    expect((await s.raw(grantA))?.gated).toBe(true);
+    // Cold start: a new grant of the same account is written without reading grant A.
+    const cold = s.open();
+    await cold.set(grantB, "token-b");
+    expect(s.state.prompts).toBe(0);
+    // Unlocking grant A prompts once; its rotations reuse the version and never prompt.
     expect(await cold.get(grantA)).toBe("token-a");
     expect(s.state.prompts).toBe(1);
     await cold.set(grantA, "rotated-1");
     await cold.set(grantA, "rotated-2");
     expect(await cold.get(grantA)).toBe("rotated-2");
     expect(s.state.prompts).toBe(1);
-    expect(s.plugin.get).toHaveBeenCalledTimes(2);
     expect((await s.raw(grantA))?.version).toBe(3);
+  });
+
+  test("deleting one grant leaves its siblings, without reading anything", async () => {
+    const s = setup();
+    await s.tokens.set(grantA, "token-a");
+    await s.tokens.set(grantB, "token-b");
+    const cold = s.open();
+    await cold.delete(grantA);
+    expect(s.plugin.get).toHaveBeenCalledTimes(2);
+    expect(s.state.prompts).toBe(0);
+    expect((await s.raw(grantA))?.value).toBeNull();
+    expect(await cold.get(grantB)).toBe("token-b");
   });
 
   test.each([
@@ -135,6 +180,48 @@ describe("createRefreshTokenStore", () => {
     expect((await s.raw(grantA))?.gated).toBe(false);
   });
 
+  test("the gating policy is decided once, at the first read, so a rotation makes no extra bridge call", async () => {
+    const unlock = vi.fn(() => true);
+    const s = setup(unlock);
+    await s.tokens.set(grantA, "token-a");
+    const cold = s.open();
+    s.plugin.status.mockClear();
+    unlock.mockClear();
+    expect(await cold.get(grantA)).toBe("token-a");
+    expect(s.plugin.status).toHaveBeenCalledOnce();
+    // The issuer has rotated; the bridge now fails everything but the write itself.
+    s.state.statusError = "failed";
+    unlock.mockImplementation(() => {
+      throw new Error("preference unreadable");
+    });
+    await cold.set(grantA, "rotated");
+    await cold.set(grantB, "token-b");
+    expect((await s.raw(grantA))?.value).toBe("rotated");
+    expect(s.plugin.status).toHaveBeenCalledOnce();
+    expect(unlock).toHaveBeenCalledOnce();
+    // A later preference change applies from the next cold start.
+    s.state.statusError = undefined;
+    unlock.mockReturnValue(false);
+    await cold.set(grantA, "rotated-2");
+    expect((await s.raw(grantA))?.gated).toBe(true);
+    const fresh = s.open();
+    await fresh.get(bob);
+    await fresh.set(bob, "token-bob");
+    expect((await s.raw(bob))?.gated).toBe(false);
+  });
+
+  test("a failed policy decision fails that write and is retried on the next one", async () => {
+    const s = setup();
+    s.state.statusError = "unavailable";
+    expect(await code(s.tokens.set(grantA, "token-a"))).toBe("unavailable");
+    expect(s.items.size).toBe(0);
+    // A read never fails for the policy.
+    expect(await s.tokens.get(grantA)).toBeNull();
+    s.state.statusError = undefined;
+    await s.tokens.set(grantA, "token-a");
+    expect((await s.raw(grantA))?.value).toBe("token-a");
+  });
+
   test.each([
     "cancelled",
     "background",
@@ -142,7 +229,7 @@ describe("createRefreshTokenStore", () => {
   ])("a %s unlock rejects, keeps the token, and a later get prompts again", async (refused) => {
     const s = setup();
     await s.tokens.set(grantA, "token-a");
-    const cold = createRefreshTokenStore(createSecureStore(s.plugin), { unlock: () => true });
+    const cold = s.open();
     s.state.getError = refused;
     const error = await cold.get(grantA).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: refused });
@@ -156,117 +243,57 @@ describe("createRefreshTokenStore", () => {
   test("a stale write (signed out elsewhere) rejects and drops the memory copy", async () => {
     const s = setup();
     await s.tokens.set(grantA, "token-a");
-    // Another writer moves the version.
-    const other = createSecureStore(s.plugin);
-    const key = await refreshTokenKey(grantA);
-    await other.delete(key);
+    await createSecureStore(s.plugin).delete(await refreshTokenGrantKey(grantA));
     expect(await code(s.tokens.set(grantA, "rotated"))).toBe("stale");
-    // The next read goes back to the store, which has nothing.
     expect(await s.tokens.get(grantA)).toBeNull();
-    await s.tokens.set(grantB, "token-b");
-    expect(await s.tokens.get(grantB)).toBe("token-b");
   });
 
   test("other write failures keep the committed memory copy", async () => {
     const s = setup();
     await s.tokens.set(grantA, "token-a");
     s.state.setError = "full";
-    expect(await code(s.tokens.set(grantB, "token-b"))).toBe("full");
+    expect(await code(s.tokens.set(grantA, "rotated"))).toBe("full");
     s.state.setError = undefined;
     expect(await s.tokens.get(grantA)).toBe("token-a");
-    expect(await s.tokens.get(grantB)).toBeNull();
+    await s.tokens.set(grantA, "rotated");
     expect(s.plugin.get).toHaveBeenCalledTimes(1);
   });
 
-  test("deleting the last grant removes the key; a deleted grant can never be written again", async () => {
+  test("a deleted grant can never be written again; a new grant can", async () => {
     const s = setup();
     await s.tokens.set(grantA, "token-a");
     await s.tokens.delete(grantA);
     expect(s.plugin.remove).toHaveBeenCalledOnce();
-    expect(await s.value(grantA)).toBeNull();
     // A refresh that was in flight when the account signed out.
     expect(await code(s.tokens.set(grantA, "late"))).toBe("stale");
-    expect(await s.value(grantA)).toBeNull();
-    // A new sign-in is a new grant.
+    expect((await s.raw(grantA))?.value).toBeNull();
     await s.tokens.set(grantB, "token-b");
     expect(await s.tokens.get(grantB)).toBe("token-b");
   });
 
-  test("deleting one of several grants rewrites the value without prompting", async () => {
+  test("a failed delete rejects", async () => {
     const s = setup();
-    await s.tokens.set(grantA, "token-a");
-    await s.tokens.set(grantB, "token-b");
-    await s.tokens.delete(grantA);
-    expect(s.plugin.remove).not.toHaveBeenCalled();
-    expect(await s.value(grantA)).toEqual({ v: 1, tokens: { [grantB.grant]: "token-b" } });
-    expect(s.state.prompts).toBe(0);
-  });
-
-  test("deleting from a key never read deletes the whole key without a prompt", async () => {
-    const s = setup();
-    await s.tokens.set(grantA, "token-a");
-    await s.tokens.set(grantB, "token-b");
-    const cold = createRefreshTokenStore(createSecureStore(s.plugin), { unlock: () => true });
-    await cold.delete(grantA);
-    expect(s.state.prompts).toBe(0);
-    expect(await s.value(grantA)).toBeNull();
-  });
-
-  test("a failed rewrite on delete falls back to deleting the whole key", async () => {
-    const s = setup();
-    await s.tokens.set(grantA, "token-a");
-    await s.tokens.set(grantB, "token-b");
-    s.state.setError = "failed";
-    await s.tokens.delete(grantA);
-    expect(await s.value(grantA)).toBeNull();
-    s.state.setError = undefined;
-    expect(await s.tokens.get(grantB)).toBeNull();
-  });
-
-  test("a failed whole-key delete rejects", async () => {
-    const s = setup();
-    vi.mocked(s.plugin.remove).mockRejectedValueOnce(
-      Object.assign(new Error(), { code: "failed" }),
-    );
+    s.plugin.remove.mockRejectedValueOnce(Object.assign(new Error(), { code: "failed" }));
     expect(await code(s.tokens.delete(grantA))).toBe("failed");
   });
 
-  test("operations on one key run one at a time", async () => {
+  test("operations on one key run one at a time; a failure does not block the queue", async () => {
     const s = setup();
-    await Promise.all([
-      s.tokens.set(grantA, "token-a"),
-      s.tokens.set(grantB, "token-b"),
-      s.tokens.get(grantA),
-    ]);
-    expect(await s.value(grantA)).toEqual({
-      v: 1,
-      tokens: { [grantA.grant]: "token-a", [grantB.grant]: "token-b" },
-    });
-    // A failed operation does not block the queue.
+    await Promise.all([s.tokens.set(grantA, "token-a"), s.tokens.get(grantA)]);
+    expect((await s.raw(grantA))?.value).toBe("token-a");
     s.state.setError = "failed";
     const failed = s.tokens.set(grantA, "x");
-    const next = s.tokens.get(grantB);
+    const next = s.tokens.get(grantA);
     expect(await code(failed)).toBe("failed");
-    expect(await next).toBe("token-b");
+    expect(await next).toBe("token-a");
   });
 
-  test.each([
-    ["not JSON", "{"],
-    ["an array", "[]"],
-    ["null", "null"],
-    ["another format", JSON.stringify({ v: 2, tokens: {} })],
-    ["tokens not an object", JSON.stringify({ v: 1, tokens: [] })],
-    ["tokens null", JSON.stringify({ v: 1, tokens: null })],
-    ["a malformed grant", JSON.stringify({ v: 1, tokens: { A: "t" } })],
-    ["an empty token", JSON.stringify({ v: 1, tokens: { [grantA.grant]: "" } })],
-    ["a non-string token", JSON.stringify({ v: 1, tokens: { [grantA.grant]: 1 } })],
-  ])("a value holding %s reads as no tokens and is overwritten", async (_name, value) => {
+  test("an empty stored value reads as no token", async () => {
     const s = setup();
-    s.items.set(await refreshTokenKey(grantA), { value, version: 4, gated: false });
+    s.items.set(await refreshTokenGrantKey(grantA), { value: "", version: 4, gated: false });
     expect(await s.tokens.get(grantA)).toBeNull();
     await s.tokens.set(grantA, "fresh");
-    expect(await s.value(grantA)).toEqual({ v: 1, tokens: { [grantA.grant]: "fresh" } });
-    expect((await s.raw(grantA))?.version).toBe(5);
+    expect(await s.raw(grantA)).toMatchObject({ value: "fresh", version: 5 });
   });
 
   test.each([
@@ -284,9 +311,8 @@ describe("createRefreshTokenStore", () => {
     expect(s.plugin.get).not.toHaveBeenCalled();
   });
 
-  test("rejects an incomplete identity and an empty or non-string token", async () => {
+  test("rejects an empty or non-string token before the bridge", async () => {
     const s = setup();
-    await expect(s.tokens.get({ ...grantA, webId: "" })).rejects.toThrow(TypeError);
     expect(await code(s.tokens.set(grantA, ""))).toBe("invalid");
     expect(await code(s.tokens.set(grantA, 1 as unknown as string))).toBe("invalid");
     expect(s.plugin.set).not.toHaveBeenCalled();

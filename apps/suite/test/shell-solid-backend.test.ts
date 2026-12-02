@@ -16,7 +16,7 @@ import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
   MOBILE_REDIRECT_URI,
-  refreshTokenKey,
+  refreshTokenGrantKey,
   SecureStoreError,
   type SecureStorePlugin,
   USER_CANCELLED,
@@ -463,7 +463,7 @@ describe("native Solid shell over pod-auth", () => {
       nativeBindings.secureItems.clear();
       const tokens = storeOf(nativeHarness());
       await tokens.set(grant, "refresh-token");
-      const key = await refreshTokenKey(grant);
+      const key = await refreshTokenGrantKey(grant);
       expect([...nativeBindings.secureItems.keys()]).toEqual([key]);
       expect(nativeBindings.secureItems.get(key)).toMatchObject({ userPresence: false });
       expect(await tokens.get(grant)).toBe("refresh-token");
@@ -483,7 +483,7 @@ describe("native Solid shell over pod-auth", () => {
       });
       nativeBindings.secureItems.clear();
       await storeOf(nativeHarness()).set(grant, "refresh-token");
-      expect(nativeBindings.secureItems.get(await refreshTokenKey(grant))?.userPresence).toBe(
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
         gated,
       );
     });
@@ -506,12 +506,15 @@ describe("native Solid shell over pod-auth", () => {
       const h = nativeHarness({ loadSecureStorePlugin: load, unlockEnabled: () => true });
       const tokens = storeOf(h);
       expect(load).not.toHaveBeenCalled();
-      await expect(tokens.get(grant)).rejects.toMatchObject({ code: "failed" });
       nativeBindings.secureItems.clear();
+      await expect(tokens.set(grant, "refresh-token")).rejects.toMatchObject({ code: "failed" });
+      expect(nativeBindings.secureItems.size).toBe(0);
       await tokens.set(grant, "refresh-token");
       expect(await tokens.get(grant)).toBe("refresh-token");
       expect(load).toHaveBeenCalledTimes(2);
-      expect(nativeBindings.secureItems.get(await refreshTokenKey(grant))?.userPresence).toBe(true);
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        true,
+      );
     });
 
     it.each([

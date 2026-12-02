@@ -52,6 +52,7 @@ export {
   type RefreshTokenGrant,
   type RefreshTokenStore,
   type RefreshTokenStoreOptions,
+  refreshTokenGrantKey,
 } from "./refresh-tokens.js";
 export {
   createSecureStore,

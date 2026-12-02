@@ -154,19 +154,109 @@ test("web builds without a token store keep the refresh token in the record, as 
   expect(s.tokens.store.set).not.toHaveBeenCalled();
 });
 
-test("a token stored before the token store existed moves there and leaves the record", async () => {
+test("a token stored before the token store existed moves there on the first read, even a presence check", async () => {
   const s = setup();
   await s.load(false).sessions.setItem("account", record);
   const p = s.load();
   expect(await p.present(account)).toBe(true);
-  expect(s.tokens.store.set).not.toHaveBeenCalled();
-  expect(await p.sessions.getItem("account")).toEqual(record);
+  // The move checks the grant's own (empty) entry, writes, then strips the record.
+  expect(s.tokens.store.get).toHaveBeenCalledOnce();
   expect(s.tokens.store.set).toHaveBeenCalledOnce();
-  expect(s.tokens.store.get).not.toHaveBeenCalled();
   expect(await s.stored()).not.toHaveProperty("refreshToken");
   expect(s.tokens.values.get(await hex(await s.credential()))).toBe("test-refresh");
+  expect(await p.sessions.getItem("account")).toEqual(record);
   expect(await s.load().sessions.getItem("account")).toEqual(record);
-  expect(s.tokens.store.get).toHaveBeenCalledOnce();
+  expect(s.tokens.store.set).toHaveBeenCalledOnce();
+});
+
+test("every catalogued legacy token moves at once: superseded grants and other contexts too", async () => {
+  const s = setup();
+  const web = s.load(false);
+  const other = { ...record, refreshToken: "other-context", dpopKey: await keyPair() };
+  const replacement = { ...record, refreshToken: "replacement", dpopKey: await keyPair() };
+  await web.sessions.setItem("account", record);
+  await web.sessions.setItem("account", replacement); // keeps `record` as a superseded alias
+  await web.sessions.setItem("second-context", other);
+  await web.sessions.setItem("alias", other); // the same credential under a second key
+  const keys = await web.keys();
+  expect(keys.some((key) => key.startsWith("superseded:"))).toBe(true);
+  // Restoring one context moves every token, without any token being read for refresh.
+  const p = s.load();
+  expect(await p.sessions.getItem("account")).toEqual(replacement);
+  expect([...s.tokens.values.values()].sort()).toEqual(
+    ["other-context", "replacement", "test-refresh"].sort(),
+  );
+  expect(s.tokens.store.set).toHaveBeenCalledTimes(3);
+  for (const key of keys) {
+    const stored = await s.state.getItem(await s.credential(key));
+    expect(stored).not.toHaveProperty("refreshToken");
+  }
+  // Each grant reads back its own token.
+  for (const [key, expected] of [
+    ["second-context", other],
+    ["alias", other],
+  ] as const)
+    expect(await s.load().sessions.getItem(key)).toEqual(expected);
+});
+
+test("a token already in the store wins over the record's legacy copy, which is only stripped", async () => {
+  const s = setup();
+  await s.load(false).sessions.setItem("account", record);
+  s.tokens.values.set(await hex(await s.credential()), "rotated-already");
+  const p = s.load();
+  expect(await p.sessions.getItem("account")).toEqual({
+    ...record,
+    refreshToken: "rotated-already",
+  });
+  expect(s.tokens.store.set).not.toHaveBeenCalled();
+  expect(await s.stored()).not.toHaveProperty("refreshToken");
+});
+
+test("the eager move skips records that fail validation and runs once per instance", async () => {
+  const s = setup();
+  const web = s.load(false);
+  await web.sessions.setItem("account", record);
+  await web.sessions.setItem("broken", { ...record, dpopKey: await keyPair() });
+  await s.state.setItem(await s.credential("broken"), {
+    ...(await s.stored("broken"))!,
+    refreshToken: "",
+  });
+  const p = s.load();
+  expect(await p.present(account)).toBe(true);
+  expect(s.tokens.store.set).toHaveBeenCalledOnce();
+  // Reads after the first do not repeat the catalog walk.
+  s.tokens.store.get.mockClear();
+  await p.present(account);
+  expect(s.tokens.store.get).not.toHaveBeenCalled();
+});
+
+test("an unreadable catalog does not block the read and is retried on the next one", async () => {
+  const s = setup();
+  await s.load(false).sessions.setItem("account", record);
+  const getItem = s.raw.getItem;
+  let fail = true;
+  s.raw.getItem = async (key) => {
+    if (fail && JSON.parse(key)[1] === "accounts") throw new Error("read denied");
+    return await getItem(key);
+  };
+  const p = s.load();
+  await expect(p.sessions.getItem("account")).rejects.toBeInstanceOf(StorageFailure);
+  fail = false;
+  expect(await p.sessions.getItem("account")).toEqual(record);
+  expect(await s.stored()).not.toHaveProperty("refreshToken");
+});
+
+test("a web build discards a stored record without a refresh token (the web guard holds)", async () => {
+  const s = setup();
+  await s.load(false).sessions.setItem("account", record);
+  const { refreshToken: _token, ...rest } = record;
+  await s.state.setItem(await s.credential(), rest);
+  const web = s.load(false);
+  expect(await web.present(account)).toBe(false);
+  expect(await s.stored()).toBeNull();
+  await s.state.setItem(await s.credential(), rest);
+  expect(await web.sessions.getItem("account")).toBeNull();
+  expect(s.tokens.store.get).not.toHaveBeenCalled();
 });
 
 test("a failed migration keeps the token in the record for the next attempt", async () => {
@@ -382,6 +472,19 @@ test.each([
   f.tokens.failGet();
   expect((await auth.restore())?.webId).toBe(f.op.webId);
   expect(f.op.stats.refreshes).toBe(1);
+});
+
+test("a rotation the token store cannot write ends the session, as a failed IndexedDB write does", async () => {
+  // The issuer has already consumed the old token, so nothing usable is left to keep.
+  const f = fixture();
+  await f.load().login();
+  const auth = f.load();
+  f.tokens.failSet(new Locked("full"));
+  await expect(auth.restore()).rejects.toEqual(new Locked("full"));
+  expect(f.op.stats.refreshes).toBe(1);
+  expect(await auth.identity()).toBeNull();
+  expect(f.records()).toHaveLength(0);
+  expect(f.tokens.values.size).toBe(0);
 });
 
 test("signing out without an unlock still purges the grant and its token locally", async () => {

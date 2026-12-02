@@ -279,8 +279,10 @@ storage errors. Retain the verbatim ported `decideSilentRestore` decision and te
 
 `refreshTokens` (MOB-P4 S12, native only) moves refresh tokens out of `storage.sessions`: records are
 stored without `refreshToken`, the token is written to the store before its record, read only when a
-refresh needs it (never for `remembered()` or the restore presence check), and a record still holding
-a token migrates on its first non-logout read. Never delete anything on a token store error: restore
+refresh needs it (never for `remembered()` or the restore presence check). Legacy records that still
+hold a token migrate eagerly, once per instance, before the first non-logout read: every catalogued
+credential, superseded and other contexts included. A token the store already holds for that grant
+wins, and the record is only stripped. Never delete anything on a token store error: restore
 rejects with the store's error and keeps pointer, record and token, so a refused unlock (`cancelled`,
 `background`, `lockout`) leaves the user signed out but restorable. Logout and retirement purge an
 unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
