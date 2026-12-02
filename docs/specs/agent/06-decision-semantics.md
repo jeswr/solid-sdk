@@ -253,19 +253,35 @@ rules. Deciding to accept an issuer is validation, not verification.
 CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 [reliance document](16b-reliance.md), as follows. This reading is part of this document.
 
-- `evidence-missing` in CORE-IN-21 is for a kind of claim of which no statement arrived.
-  Where a statement of a needed kind arrived and failed, CORE-IN-20 decides the outcome and
-  the reason is the one the statement failed for, such as `stale-data` or
-  `structured-form-required`.
-- A failed statement of a kind the operation needs holds the operation up under
+- A failed statement falls into one of two classes by the reason it failed for. A failure
+  is **replaceable** when the sender could cure it with another statement, which is the
+  case CORE-IN-20 describes: from a source the receiver accepts, made by an accepted
+  method, fresher, or complete. The replaceable reasons are `source-unknown`,
+  `source-not-authoritative`, `method-not-accepted`, `stale-data`, `confidence-too-low`,
+  `completeness-not-established`, `superseded-by-better-source` and
+  `representation-out-of-scope`. A gate's configuration can name further cases ahead of these; the reference
+  engine has three: a stated confidence below the floor, income that needs corroboration (which asks with
+  `evidence-missing`), and a term whose registry meaning is not accepted (`unsupported-term`). Every other failure,
+  such as `malformed`, is not replaceable.
+- A replaceable failure of a kind the operation needs holds the operation up under
   CORE-IN-20, and its reason decides the reply, even when another statement of that kind
-  passed or is already held. Conflicting evidence is never resolved silently. The outcome is
-  ask for more when the sender could cure the failure. The passing statement stays
-  admitted. Answerable Core allows an agent to go ahead on the passing statement instead
-  (CORE-E-10). This document does not: it takes the stricter of the two courses.
-- When a statement of one needed kind failed and another needed kind is absent, there is
-  one reply. It keeps the failed statement's reason and also names every kind that is not
-  covered.
+  passed or is already held. Conflicting evidence is never resolved silently. The outcome
+  is ask for more. The passing statement stays admitted. Answerable Core allows an agent to
+  go ahead on the passing statement instead (CORE-E-10). This document does not: it takes
+  the stricter of the two courses.
+- A statement whose failure is not replaceable is not admitted and stays out of memory. It
+  does not hold the operation up and it gives no reason to the reply. For CORE-IN-21 it
+  counts as a statement that did not arrive. So when another statement of its kind passed
+  or is held, the operation goes ahead on that one. When it was the only evidence of its
+  kind, the kind is not covered and the outcome is ask for more with `evidence-missing`.
+- `evidence-missing` in CORE-IN-21 is therefore for a kind of which no statement arrived,
+  or of which the only statements failed in a way that is not replaceable. Where the kind
+  arrived only as unstructured content from a source accepted for it, the reason is
+  `structured-form-required` (UNS-5). Where a source rule blocks the only statements of a kind
+  that is not covered, the reason is `source-not-authoritative`.
+- When a statement of one needed kind failed in a replaceable way and another needed kind
+  is not covered, there is one reply. It keeps the failed statement's reason and also names
+  every kind that is not covered.
 - A statement that an approver chose to rely on under RL-8 is still not admitted. It covers
   its kind for the one action the approver approved. The stop that CORE-IN-20 requires for
   an action that depends on a claim that was not admitted does not apply to that action.

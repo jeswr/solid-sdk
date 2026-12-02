@@ -263,18 +263,22 @@ on.
   subject and still fit. Where a kind is not covered, the agent asks for more with the
   reason `evidence-missing`, and names each kind that is missing and what it would accept.
   Statements in the message that were admitted stay admitted. The message is not acted on
-  as a request. `evidence-missing` is only for evidence that is absent. Where a statement
-  of a needed kind arrived and was not admitted, that failure decides the reply and the
-  reason under CORE-E-9: `stale-data` for one that is too old, `structured-form-required`
-  for one that came only as unstructured content, and so on. When a statement failed and
-  another kind is absent, the reply names every kind that is not covered, and its reason is
-  the failed statement's or `evidence-missing`. The agent never relies on a failed
-  statement. When a statement of a needed kind failed and another statement of the same
+  as a request. `evidence-missing` is for evidence that is absent. A statement that failed
+  in a way no replacement request would answer, such as a malformed one, MAY be treated as
+  absent. Where a statement of a needed kind arrived and failed in a way the sender can
+  cure, that failure decides the reply and the reason under CORE-E-9: `stale-data` for one
+  that is too old, `structured-form-required` for one that came only as unstructured
+  content, and so on. When a statement failed and another kind is absent, the reply names
+  every kind that is not covered, and its reason is the failed statement's or
+  `evidence-missing`. As CORE-E-9 says, the agent asks for more only when the sender can
+  cure what holds the operation up, and refuses otherwise. The agent never relies on a
+  failed statement, except where an approver chooses to rely on it for one action under the
+  exception in CORE-E-2. When a statement of a needed kind failed and another statement of the same
   kind was admitted or is held and still fit, the agent MAY go ahead on the passing
   statement, or MAY ask again and give the failed statement's reason. In both cases the
   passing statement stays admitted, and the record shows the failure. A kind is also
-  covered, for one action only, by a statement an approver
-  chose to rely on under the exception in CORE-E-2.
+  covered, for one action only, by a statement an approver chose to rely on under the
+  exception in CORE-E-2.
 - **CORE-E-12.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.

@@ -205,13 +205,18 @@ form ([05](05-model-and-wire.md)) with exactly these values left out, and no oth
 - the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
   checked against the permitted set instead.
 
-Three kinds of value differ between correct runs and are still compared. Each is replaced
+Some values differ between correct runs and are still compared. Each is replaced
 by what it stands for, and the replacements are compared. A message identifier is replaced
 by the subject key of the message it names. A digest of a message, an action or a set of
 terms is replaced by the subject key or the projection entry of the thing it is a digest
-of, and the run's digest has to be the digest of the run's own corresponding thing. A key,
-a key identifier or a thumbprint in a body is replaced by the scenario party whose key it
-is. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
+of, and the run's digest has to be the digest of the run's own corresponding thing. Every
+other digest that depends on the run resolves the same way, such as the digest of the
+mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
+identifier or a thumbprint in a body is replaced by a key slot: the scenario party whose
+key it is, and a number that counts that party's distinct keys in the order they first
+appear in the run. Two different keys of one party get different slots, so an old key and
+the key it was rotated to never compare as equal, and the same key always gets the same
+slot. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
 and in evidence. Such a key says who may act or who is spoken about, so it is never left
 out.
 
@@ -238,10 +243,12 @@ the passing statement, or ask again with the failed statement's reason. For such
 the projection gives both courses, each with its outcome, its reply if any, and everything
 that follows from it in the scenario. A run matches when it follows one course throughout.
 The failed statement's reason is permitted only on the course that asks again. When a
-statement failed and another needed kind is absent, the outcome is `ask-more` on every
-course, the reply names every kind that is not covered, and the permitted reasons are the
-failed statement's and `evidence-missing`. An implementation that claims Answerable
-Decision Semantics always asks again and always gives the failed statement's reason.
+statement failed and another needed kind is absent, the operation does not go ahead on any
+course. The outcome is `ask-more` when the sender can cure what holds the operation up, and
+`refuse` when it cannot (CORE-E-9). The reply names every kind that is not covered, and the
+permitted reasons are the failed statement's and `evidence-missing`. An implementation that
+claims Answerable Decision Semantics asks again, with the failed statement's reason,
+whenever the failure is one of the replaceable ones its section 5.2 lists.
 
 **Matching.** A run matches the projection when all of the following hold.
 
@@ -286,8 +293,10 @@ Four things are therefore missing before this claim can be tested: the three fie
 format does not define, a tool that derives a projection from a trace, the permitted
 reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
 A projection cannot be worked out from an outline. A run under Answerable Decision
-Semantics gives one reason per subject, the first in check order, so the published traces
-supply one member of each permitted set and not the whole set.
+Semantics gives one reason per subject, the first in check order, and follows only the
+course that asks again. So a published trace is evidence for one member of each permitted
+set on that course. It is no evidence for the other members, or for any subject that is
+reached only on the course that goes ahead.
 
 ### Required scenarios for `baseline/0.1`
 
