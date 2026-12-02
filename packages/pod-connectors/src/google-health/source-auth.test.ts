@@ -153,8 +153,109 @@ describe("Google Health source authentication", () => {
   });
 
   it.each([
-    [400, { error: "invalid_grant", error_description: "private detail" }],
+    [400, { error: "invalid_client", error_description: "private detail" }],
+    [400, { error: "unauthorized_client", error_description: "private detail" }],
+    [400, { error: "unsupported_grant_type" }],
+    [400, { error: "invalid_request" }],
+    [400, { error: "invalid_scope" }],
+    [401, { error: "invalid_client", error_description: "private detail" }],
+    [401, { error: "invalid_grant" }],
     [401, {}],
+    [401, "private detail"],
+  ] as const)("reports a client configuration fault, not reauthorisation, for refresh refusal %i %j", async (status, body) => {
+    // int15 N4: a new user grant cannot repair the OAuth client or the token proxy.
+    const transport = vi.fn<typeof fetch>(async (input) =>
+      response(String(input) === config.tokenEndpoint ? status : 401, body),
+    );
+    const auth = createGoogleHealthSourceAuth({ config, token, fetch: transport });
+    const failure = await auth.fetch(endpoint("steps")).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(IntegrationAuthError);
+    expect(failure).toMatchObject({
+      reason: "not-configured",
+      message: expect.stringMatching(/token client configuration/),
+    });
+    expect(String(failure)).not.toContain("private detail");
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{}],
+    [{ error: "unknown_error" }],
+    [{ error: { status: "INVALID_ARGUMENT" } }],
+    ["<html>private detail</html>"],
+    [null],
+  ] as const)("treats an unrecognised refresh 400 (%j) as a sync error", async (body) => {
+    const transport = vi.fn<typeof fetch>(async (input) =>
+      String(input) === config.tokenEndpoint
+        ? new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 400 })
+        : response(401),
+    );
+    const auth = createGoogleHealthSourceAuth({ config, token, fetch: transport });
+    const failure = await auth.fetch(endpoint("steps")).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(IntegrationSyncError);
+    expect(failure).toMatchObject({ status: 400 });
+    expect(String(failure)).not.toContain("private detail");
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases a cancelled caller at once while the shared refresh completes", async () => {
+    // int15 N3: a cancelled run waited up to TOKEN_REQUEST_TIMEOUT_MS for the shared refresh.
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const onToken = vi.fn();
+    const transport = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input) === config.tokenEndpoint) {
+        started.resolve();
+        return pending.promise;
+      }
+      return response(
+        new Headers(init?.headers).get("authorization") === "Bearer fixture-old" ? 401 : 200,
+      );
+    });
+    const auth = createGoogleHealthSourceAuth({ config, token, fetch: transport, onToken });
+    const controller = new AbortController();
+    const reason = new Error("run cancelled");
+    const cancelled = auth.fetch(endpoint("steps"), { signal: controller.signal });
+    const other = auth.fetch(endpoint("sleep"));
+    await started.promise;
+    controller.abort(reason);
+    // Settles while the token request is still unanswered.
+    await expect(cancelled).rejects.toBe(reason);
+    expect(onToken).not.toHaveBeenCalled();
+    // The refresh was not cut off: the rotated credential is kept and other callers proceed.
+    pending.resolve(
+      response(200, { access_token: "fixture-new", refresh_token: "fixture-rotated" }),
+    );
+    expect((await other).status).toBe(200);
+    expect(onToken).toHaveBeenCalledWith(
+      expect.objectContaining({ accessToken: "fixture-new", refreshToken: "fixture-rotated" }),
+    );
+    expect(transport.mock.calls.filter(([url]) => url === config.tokenEndpoint)).toHaveLength(1);
+  });
+
+  it("does not leave an unhandled rejection when the only caller of a failing refresh cancels", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const transport = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) !== config.tokenEndpoint) return response(401);
+      started.resolve();
+      await pending.promise;
+      return response(400, { error: "invalid_grant" });
+    });
+    const auth = createGoogleHealthSourceAuth({ config, token, fetch: transport });
+    const controller = new AbortController();
+    const cancelled = auth.fetch(endpoint("steps"), { signal: controller.signal });
+    await started.promise;
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    pending.resolve(new Response(null, { status: 204 }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // A later run sees the classified failure of its own refresh attempt.
+    await expect(auth.fetch(endpoint("steps"))).rejects.toMatchObject({ reason: "reauthorise" });
+  });
+
+  it.each([
+    [400, { error: "invalid_grant", error_description: "private detail" }],
     [403, { error: { status: "PERMISSION_DENIED" } }],
   ] as const)("requires reauthorisation after refresh refusal %i", async (status, body) => {
     const transport = vi.fn<typeof fetch>(async (input) =>

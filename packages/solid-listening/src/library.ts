@@ -9,11 +9,13 @@
  * Two policies the generator cannot express live here:
  *  1. Each sector class is written together with its schema.org co-type
  *     ({@link LIBRARY_CO_TYPES}). A type alias would be removed by `mark()`.
- *  2. Writes run on a scratch store and return quads for the caller to merge. A
- *     generated wrapper's write checks alias migration over every typed subject of its
- *     dataset under a 10,000-read budget, which a whole library or a month of history
- *     exceeds. The entities declare no aliases, so there is nothing to migrate, and the
- *     scratch write applies the same datatype mappers and guards.
+ *  2. Writes run on a scratch store and return quads for the caller to merge, so the
+ *     caller can validate every value before it mutates the live dataset and can clear
+ *     the field's legacy predicates itself. The scratch write applies the same datatype
+ *     mappers and guards as a live wrapper. (An earlier runtime also needed this to stay
+ *     inside its 10,000-read alias-migration budget; the current runtime skips that
+ *     audit for a model without aliases, as this one is, so a live wrapper write on a
+ *     large dataset no longer fails.)
  */
 import type { EntityWrapper } from "@jeswr/model-runtime";
 import type { Quad } from "@rdfjs/types";

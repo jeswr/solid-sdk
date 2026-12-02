@@ -1383,7 +1383,7 @@ export function createOutbox(options: {
                 url: delivery.url,
                 container: item.container,
                 name: item.name,
-                contentType: item.contentType ?? 'application/octet-stream',
+                contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
                 body,
                 ifMatch: head.etag,
                 keepalive,
@@ -1396,7 +1396,7 @@ export function createOutbox(options: {
             await storage.delete(delivery.url, { ...deleteOptions, ifMatch: head.etag });
           } else {
             await storage.write(delivery.url, body ?? new Uint8Array(), {
-              contentType: item.contentType ?? 'application/octet-stream',
+              contentType: item.contentType ?? stored?.contentType ?? 'application/octet-stream',
               ifMatch: head.etag,
               keepalive,
             });
@@ -1416,11 +1416,14 @@ export function createOutbox(options: {
           // StorageClient.create's named Solid PUT uses If-None-Match: *. The copy is named,
           // so an exact target (mutually exclusive with a name) is not carried over.
           const { exactUrl: _exact, ...copyOptions } = stored ?? {};
+          // A create queued with only `createOptions.contentType` has no item content type;
+          // an undefined item value must not erase the stored one.
+          const contentType = item.contentType ?? copyOptions.contentType;
           const createOptions = {
             ...copyOptions,
             keepalive,
             name,
-            contentType: item.contentType,
+            contentType,
           };
           const delivery = describeRequest(
             {
@@ -1439,7 +1442,7 @@ export function createOutbox(options: {
               guard,
               {
                 ...delivery,
-                contentType: item.contentType,
+                contentType,
                 body,
                 createOptions,
                 keepalive,

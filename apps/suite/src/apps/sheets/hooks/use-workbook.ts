@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionResourceGrant } from "@/shell/session/types";
 import { loadOfflineCopy, saveOfflineCopy } from "../lib/collaboration/offline-copy";
 import type { OpenedWorkbook, Snapshot, SnapshotSaved, WorkbookService } from "../lib/contract";
-import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
+import { WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
 import { pendingSaves } from "../lib/pending-saves";
 import { directChild } from "../lib/workbook/layout";
 import { useWorkbookService } from "../state/service";
@@ -35,7 +35,9 @@ export function useWorkbook(container: string) {
       const opened = await service.openShared(container, account ? { account } : undefined);
       return { opened, shared: true };
     } catch (error) {
-      if (account && error instanceof PrivateWorkbookError && error.reason === "denied") {
+      // Any failed account read (denied, missing, network) ends the grant rather than leaving
+      // it live for a later read; the reader can consent again from the prompt.
+      if (account) {
         grant.handle.revoke();
         if (granted.current === grant) granted.current = undefined;
       }

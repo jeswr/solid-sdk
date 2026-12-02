@@ -15,6 +15,7 @@ import {
   GROUP_UNSAFE,
   GROUPS_UNVERIFIED,
   GroupDirectory,
+  type GroupFolder,
   ownerOnlyAccess,
   SECURING_BLOCKED,
   SECURING_INTERRUPTED,
@@ -23,6 +24,11 @@ import {
   SETTINGS_UNVERIFIED,
 } from "../src/index.js";
 
+/** Keep exactly the documents the owner was shown for `kind`. */
+async function keep(directory: GroupDirectory, kind: GroupFolder) {
+  const shown = (await directory.unverified()).find((found) => found.folder === kind);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+}
 const root = "https://pod.example/owner/";
 const owner = "https://pod.example/profile#me";
 const bob = "https://bob.example/#me";
@@ -365,7 +371,7 @@ describe("settings written under an earlier untrusted policy (review round 2)", 
         keepable: true,
       },
     ]);
-    await directory.verifyFolder("settings", "keep");
+    await keep(directory, "settings");
     expect(acls.get(`${folder}.acl`)?.body).toContain("sealedBy");
     expect((await directory.list())[0]).toMatchObject({ id: group.id, family: true });
     const grants = (
@@ -412,7 +418,7 @@ describe("a groups folder whose seal an external editor dropped (review round 5,
         keepable: true,
       },
     ]);
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect((await directory.list()).map((group) => group.id).sort()).toEqual(
       [family.id, team.id].sort(),
     );
@@ -661,7 +667,7 @@ describe("fail-safe cleanup with real ACLs (review round 4)", () => {
     expect(await directory.unverified()).toMatchObject([
       { folder: "settings", documents: [settings], planted: true, keepable: false },
     ]);
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SECURING_INTERRUPTED);
+    await expect(keep(directory, "settings")).rejects.toThrow(SECURING_INTERRUPTED);
     // The owner removes what the failed cleanup left; the blocker stays, never read.
     await directory.verifyFolder("settings", "discard");
     await expect(storage.read(settings)).rejects.toMatchObject({ code: "not-found" });
@@ -688,7 +694,7 @@ describe("fail-safe cleanup with real ACLs (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNSAFE);
     // Nor can the owner keep it once the folder needs verifying: a kept document must inherit.
     await putAcl(folder, policy(ownerRule()));
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SETTINGS_UNSAFE);
+    await expect(keep(directory, "settings")).rejects.toThrow(SETTINGS_UNSAFE);
     expect(acls.get(`${folder}.acl`)?.body).not.toContain("sealedBy");
   });
 });
@@ -775,7 +781,7 @@ describe("leftovers of an interrupted securing pass are never kept (review round
       },
     ]);
     // Before the fix, Keep sealed the planted settings and Family got Editor on private/.
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SECURING_INTERRUPTED);
+    await expect(keep(directory, "settings")).rejects.toThrow(SECURING_INTERRUPTED);
     expect(acls.get(`${folder}.acl`)?.body).not.toContain("sealedBy");
     expect(await storage.read(settings)).toBeDefined();
     const create = vi.fn(async () => [`${root}new/`]);
@@ -786,7 +792,7 @@ describe("leftovers of an interrupted securing pass are never kept (review round
     expect(acls.get(`${folder}.acl`)?.body).toContain("sealedBy");
     expect(acls.get(`${folder}.acl`)?.body).not.toContain("securingBy");
     expect(await directory.unverified()).toEqual([]);
-    await directory.verifyFolder("settings", "keep");
+    await keep(directory, "settings");
     await directory.setupFamily(group.id, [{ key: "calendar", role: "editor", create }]);
     expect(create).toHaveBeenCalledTimes(1);
     expect(puts).not.toContain(`${root}private/.acl`);
@@ -807,7 +813,7 @@ describe("leftovers of an interrupted securing pass are never kept (review round
     expect(await directory.unverified()).toMatchObject([
       { folder: "groups", planted: false, keepable: true },
     ]);
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect((await directory.list()).map((group) => group.name)).toEqual(["Family", "Team"]);
   });
   it("stops discarding when another tab sealed the folder, so the group it created survives", async () => {

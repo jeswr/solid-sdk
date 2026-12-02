@@ -46,6 +46,8 @@
       "types": "./dist/file-adapters.d.ts",
       "default": "./dist/file-adapters.js"
     },
+    "./core/testing": null,
+    "./core/storage-testing": null,
     "./core/*": {
       "types": "./dist/core/*.d.ts",
       "default": "./dist/core/*.js"

@@ -75,4 +75,56 @@ describe("library facade", () => {
     });
     expect(new entities.Listen.Wrapper(play, store, DataFactory).isInstance).toBe(true);
   });
+
+  // README "Exact divergences in the app's writes".
+  it("rejects DEL and every C1 control character in an IRI value or subject", () => {
+    for (let code = 0x7f; code <= 0x9f; code++) {
+      const iri = `https://pod.test/music/${String.fromCharCode(code)}x`;
+      expect(() => libraryFieldQuads("LibraryTrack", track, "url", iri)).toThrow(RangeError);
+      expect(() => libraryFieldQuads("LibraryTrack", iri, "loved", true)).toThrow(TypeError);
+      expect(() => libraryTypeQuads("LibraryTrack", iri)).toThrow(TypeError);
+    }
+    expect(
+      rows(libraryFieldQuads("LibraryTrack", track, "url", "https://pod.test/music/\u00a0x")),
+    ).toHaveLength(1);
+  });
+
+  it("rejects a blank-node subject for a write, a clearing write and a type stamp", () => {
+    expect(() => libraryFieldQuads("LibraryTrack", "_:b0", "loved", true)).toThrow(TypeError);
+    expect(() => libraryFieldQuads("LibraryTrack", "_:b0", "isrc", undefined)).toThrow(TypeError);
+    expect(() => libraryTypeQuads("LibraryTrack", "_:b0")).toThrow(TypeError);
+  });
+
+  it("rejects a value of the wrong JavaScript type instead of coercing it", () => {
+    expect(() => libraryFieldQuads("LibraryTrack", track, "isrc", 5 as never)).toThrow(RangeError);
+    expect(() => libraryFieldQuads("LibraryTrack", track, "loved", "yes" as never)).toThrow(
+      RangeError,
+    );
+  });
+
+  it("writes start and end times outside years 0000-9999 as valid xsd:dateTime", () => {
+    for (const field of ["startTime", "endTime"] as const) {
+      const [late] = libraryFieldQuads("Listen", track, field, new Date(Date.UTC(20000, 0, 1)));
+      expect(late?.object.value).toBe("20000-01-01T00:00:00.000Z");
+      const [early] = libraryFieldQuads("Listen", track, field, new Date(Date.UTC(-1, 0, 1)));
+      expect(early?.object.value).toBe("-0001-01-01T00:00:00.000Z");
+      for (const quad of [late, early])
+        expect(quad?.object.termType === "Literal" && quad.object.datatype.value).toBe(
+          `${XSD}dateTime`,
+        );
+    }
+  });
+
+  // The scratch store is not needed for size: this model declares no aliases, so the
+  // runtime skips its migration audit and a live wrapper write does not hit a read budget.
+  it("lets a generated wrapper write directly to a large live dataset", () => {
+    const store = new Store();
+    for (let i = 0; i < 4_000; i++) {
+      const play = new entities.Listen.Wrapper(`https://pod.test/h.ttl#p${i}`, store, DataFactory);
+      play.mark();
+      play.playedWork = track;
+      play.msPlayed = i;
+    }
+    expect(store.size).toBe(12_000);
+  });
 });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Fable 5.2
 import { createEmailRenderer } from "@jeswr/agent-channels/email-mime/send";
 import { createMastodonSend } from "@jeswr/agent-channels/mastodon/send";
 import { createInMemoryDirectBinding } from "@jeswr/agent-channels/testing";
@@ -14,7 +15,7 @@ import {
   verifyMessage,
 } from "../../agent-channels/test/fixtures/signed.js";
 import * as execution from "../src/index.js";
-import { harness } from "./helpers.js";
+import { harness, summarize as harnessSummary } from "./helpers.js";
 
 it("projects the gate's message and preview and binds the wire and account to approval", async () => {
   const h = harness();
@@ -282,4 +283,56 @@ it("preserves every character of a preview at the proposal record limit", () => 
   const prefix = `${heading}\n${summary}\n\n`;
   const wirePreview = `${"x".repeat(16384 - prefix.length - 2)} \n`;
   expect(execution.composeApprovalPreview(summary, wirePreview)).toBe(prefix + wirePreview);
+});
+
+it("produces an entry its own executor accepts and sends", async () => {
+  const h = harness();
+  const { proposal, renderable } = await h.enqueue();
+  const project = execution.createOutboxProjector({
+    bindings: h.options.bindings,
+    accounts: { gmail: { id: "mailbox" } },
+    sign: async () => ({ ok: true, renderable, preview: harnessSummary(renderable) }),
+    summarize: harnessSummary,
+  });
+  // The proposer's own preview and digest are discarded: only the projection is stored.
+  const entry = await project({
+    ...proposal,
+    renderedPreview: "draft",
+    intent: { ...proposal.intent, termsDigest: "placeholder" },
+  });
+  h.entries.set(entry.proposal.id, entry);
+  await expect(h.executor.transmit(entry.proposal.id)).resolves.toMatchObject({ status: "sent" });
+  expect(h.auditRecords).not.toContainEqual(expect.objectContaining({ type: "tamper-suspected" }));
+  expect(h.binding.send.transmit).toHaveBeenCalledWith(
+    entry.wire,
+    expect.objectContaining({ account: { id: "mailbox" } }),
+  );
+
+  // The gate summary alone (the pre-fix projection) is refused by the same executor.
+  const legacy = structuredClone(entry);
+  Object.assign(legacy.proposal, { id: "urn:proposal:legacy" });
+  legacy.proposal.renderedPreview = harnessSummary(renderable);
+  legacy.proposal.intent.termsDigest = execution.proposalTermsDigest(legacy);
+  h.entries.set(legacy.proposal.id, legacy);
+  await expect(h.executor.transmit(legacy.proposal.id)).resolves.toMatchObject({
+    status: "refused",
+  });
+  expect(h.binding.send.transmit).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a binding with no preview parser before signing", async () => {
+  const h = harness();
+  const { proposal } = await h.enqueue();
+  const sign = vi.fn();
+  const { preview: _preview, ...send } = h.binding.send;
+  const project = execution.createOutboxProjector({
+    bindings: { gmail: { ...h.binding, send: send as execution.SendBinding["send"] } },
+    accounts: { gmail: { id: "mailbox" } },
+    sign,
+    summarize: harnessSummary,
+  });
+  const result = project(proposal);
+  await expect(result).rejects.toBeInstanceOf(execution.ProposalRefusedError);
+  await expect(result).rejects.toMatchObject({ reason: "unsupported-binding" });
+  expect(sign).not.toHaveBeenCalled();
 });

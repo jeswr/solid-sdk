@@ -18,6 +18,7 @@
 
 import {
   type DecimalMapping,
+  exactDecimalWithinBounds,
   expandDatatype,
   fieldLiteralMapper,
   isExactDecimalLexical,
@@ -27,6 +28,7 @@ import {
   httpIriOrUndefined,
   isSafeAbsoluteIri,
   isTurtlePrefixName,
+  matchesStringPattern,
   type StringPattern,
 } from "./guards.js";
 import {
@@ -649,7 +651,13 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     if (g[key] !== undefined && jsType !== "string") fail(`${key} requires string values`);
   }
   for (const key of ["minInclusive", "maxInclusive"] as const) {
-    if (g[key] !== undefined && jsType !== "number") fail(`${key} requires numeric values`);
+    if (g[key] === undefined) continue;
+    // An exact decimal is compared as a lexical against the bound's decimal spelling, so
+    // only a bound with an exact spelling (a safe integer) has a reviewed projection.
+    if (field.decimal !== undefined) {
+      if (!Number.isSafeInteger(g[key]))
+        fail(`${key} on an exact decimal field must be a safe integer`);
+    } else if (jsType !== "number") fail(`${key} requires numeric values`);
   }
   for (const key of ["trim", "dropBlank", "sortOnRead"] as const) {
     if (g[key] !== undefined && collection !== "set") fail(`${key} requires a set field`);
@@ -675,6 +683,14 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     for (const key of ["trim", "dropBlank", "sanitizeText"] as const) {
       if (g[key] !== undefined) fail(`stringPattern cannot be combined with ${key}`);
     }
+    // A default or enum member outside the pattern could never be read or written: the
+    // guard would silently drop it, so the manifest is rejected instead.
+    const pattern = g.stringPattern;
+    const matches = (v: unknown) => typeof v === "string" && matchesStringPattern(pattern, v);
+    if (field.default !== undefined && !matches(field.default))
+      fail("field.default must match the field's stringPattern");
+    if (field.in?.some((member) => !matches(member)))
+      fail("field.in members must match the field's stringPattern");
   }
   if (field.decimal !== undefined) {
     // The exact mapping has no reviewed exact enum / text-guard projection: fail closed
@@ -698,6 +714,11 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     }
     if (field.default !== undefined && !isExactDecimalLexical(field.default))
       fail("an exact decimal field.default must be an exact decimal lexical string");
+    if (
+      field.default !== undefined &&
+      !exactDecimalWithinBounds(field.default, g.minInclusive, g.maxInclusive)
+    )
+      fail("an exact decimal field.default must satisfy the field's bounds");
   }
   if (g.emptyStringDrop !== undefined && collection === "set")
     fail("emptyStringDrop requires a singleton");

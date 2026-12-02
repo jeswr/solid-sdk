@@ -594,12 +594,13 @@ test("a grant revoked during its upgrade fails closed and leaves the account ses
   expect(f.ui.getCode).toHaveBeenCalledTimes(1);
 });
 
-test("revoking after the upgrade prevents the credentialed send", async () => {
+test("revoking once the challenge has arrived prevents any credentialed send", async () => {
   const url = `${shared}a`;
   const revoke = vi.fn((): boolean => f.auth.revokeResource!(shared));
   const f = fixture({}, {}, (request) => {
     if (request.url !== url || request.headers.has("authorization")) return undefined;
-    // The engine discards the original 401 body after the upgrade, immediately before the retry.
+    // The revoke runs when the engine discards this 401's body. Where it does so (before or after
+    // the upgrade) is an engine detail; the observable outcome must not depend on it.
     const body = new ReadableStream({ cancel: () => void revoke() });
     return Promise.resolve(
       new Response(body, { status: 401, headers: { "www-authenticate": "DPoP" } }),
@@ -607,10 +608,46 @@ test("revoking after the upgrade prevents the credentialed send", async () => {
   });
   await f.auth.login();
   await f.auth.grantResource!(shared);
-  await expect(f.auth.fetch(url)).rejects.toThrow("Credential boundary no longer allows");
+  const outcome = await f.auth.fetch(url).then(
+    (response) => response.status,
+    (error: unknown) => (error as Error).message,
+  );
   expect(revoke).toHaveReturnedWith(true);
+  // Either the send-time boundary check refuses the upgraded request, or the challenge is
+  // returned as it is: never a credentialed request after the revoke.
+  if (typeof outcome === "number") expect(outcome).toBe(401);
+  else expect(outcome).toMatch(/^Credential boundary no longer allows /);
   expect(f.requests.filter((r) => r.url === url)).toHaveLength(1);
   expect(f.credentialed(shared)).toHaveLength(0);
+  expect(f.auth.grants!()).toEqual([]);
+  expect((await f.auth.fetch(`${shared}b`)).status).toBe(401);
+  expect(f.credentialed(shared)).toHaveLength(0);
+});
+
+test("a revoke ends a shared grant for every holder; a send already started completes", async () => {
+  let revoked = false;
+  const f = fixture({}, {}, (request) => {
+    // Revoke as the credentialed send reaches transport: it has already started, so it completes.
+    if (request.headers.has("authorization") && request.url.startsWith(shared) && !revoked) {
+      revoked = true;
+      expect(f.auth.revokeResource!(shared)).toBe(true);
+    }
+    return undefined;
+  });
+  await f.auth.login();
+  // Two views granting the same container, and a nested URL, share one grant object.
+  const first = await f.auth.grantResource!(shared);
+  const second = await f.auth.grantResource!(shared);
+  const nested = await f.auth.grantResource!(`${shared}view/`);
+  expect(second).toBe(first);
+  expect(nested).toBe(first);
+  expect((await f.auth.fetch(`${shared}view/a`)).status).toBe(200);
+  expect(revoked).toBe(true);
+  // One revoke ended it for every holder: neither view's next read is credentialed.
+  expect(f.auth.grants!()).toEqual([]);
+  expect((await f.auth.fetch(`${shared}view/b`)).status).toBe(401);
+  expect((await f.auth.fetch(`${shared}c`)).status).toBe(401);
+  expect(f.credentialed(shared).map((r) => r.url)).toEqual([`${shared}view/a`]);
 });
 
 test("a granted sign-in remembers the established session, never the foreign URL", async () => {

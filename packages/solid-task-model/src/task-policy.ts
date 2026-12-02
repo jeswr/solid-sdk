@@ -68,6 +68,27 @@ export function httpObjects(doc: TermWrapper, predicate: string): string[] {
   return [...values];
 }
 
+/** True when the subject stores any value, readable or not, under `predicate`. */
+export function hasStoredValue(doc: TermWrapper, predicate: string): boolean {
+  return storedObjects(doc, predicate).length > 0;
+}
+
+/**
+ * The stored spelling of the scalar IRI the generated accessor read as `read`. The
+ * generated guard returns WHATWG-normalized text (percent-encoded path, lower-case host,
+ * no default port), which no longer equals the IRI in the pod; RDF compares IRIs as
+ * strings, so the direct accessor returns what is stored, as `parseTask` does. Only the
+ * lone, lexically safe http(s) object that normalizes to `read` is substituted.
+ */
+export function storedHttpIri(doc: TermWrapper, predicate: string, read: string): string {
+  const object = soleObject(doc, predicate);
+  return object?.termType === "NamedNode" &&
+    isLexicalHttpIri(object.value) &&
+    httpIriOrUndefined(object.value) === read
+    ? object.value
+    : read;
+}
+
 /**
  * Direct-accessor fallback for a lone stored http(s) IRI that WHATWG URL cannot parse
  * (e.g. `http://a%zz/`). The generated guard drops it; the original wrapper returned it,
