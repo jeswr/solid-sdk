@@ -69,7 +69,11 @@ export function validateReminder(reminder: Reminder): void {
   if (reminder.triggerTime !== undefined) asDate(reminder.triggerTime);
 }
 export function validateCalendar(calendar: Calendar): void {
-  if (!calendar.title.trim()) throw new TypeError("Calendar title is required");
+  // The writer strips control characters, so a title made only of them would be stored empty
+  // and could not be read back.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are not a title.
+  if (!calendar.title.replace(/[\x00-\x1f\x7f-\x9f]/g, "").trim())
+    throw new TypeError("Calendar title is required");
 }
 export function validateTimeZone(timeZone: string): void {
   if (

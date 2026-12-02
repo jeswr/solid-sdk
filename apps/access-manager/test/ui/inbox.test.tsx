@@ -281,6 +281,10 @@ describe("InboxView using requests-solid", () => {
     await review();
     expect(screen.getByTestId("approve-preview")).toHaveTextContent("Individual");
     expect(screen.getByTestId("approve-preview")).toHaveTextContent(
+      "A folder is shared with everything in it, including items added later",
+    );
+    // #610b B5: the old sentence was wrong for folder grants.
+    expect(screen.getByTestId("approve-preview")).not.toHaveTextContent(
       "Data added later is not included",
     );
     expect(screen.getByTestId("approve-preview")).toHaveTextContent("does not enforce an expiry");
@@ -302,7 +306,14 @@ describe("InboxView using requests-solid", () => {
   it("denies through the package without granting access", async () => {
     const pod = buildPod();
     renderInbox(pod);
+    // #610b B14: Deny asks first; backing out sends nothing.
     fireEvent.click(await screen.findByText("Deny"));
+    expect(screen.getByTestId("confirm-deny")).toHaveTextContent("Deny this request?");
+    fireEvent.click(screen.getByRole("button", { name: "Keep request" }));
+    expect(screen.queryByTestId("confirm-deny")).not.toBeInTheDocument();
+    expect(pod.log.some((call) => call.method === "PUT")).toBe(false);
+    fireEvent.click(screen.getByText("Deny"));
+    fireEvent.click(screen.getByRole("button", { name: "Deny request" }));
     await status(pod, "denied");
     await screen.findByText("Saved");
     expect(pod.has(`${ALICE}.acl`)).toBe(false);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 /**
@@ -9,7 +10,7 @@
 
 import type { DecisionPreview } from "@jeswr/pod-access/requests-solid";
 import { Button } from "@jeswr/suite-ui";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { relativePath } from "../../lib/permissions/view";
 import { PREVIEW_CHANGED, targetRoleText } from "../../lib/requests/model";
 
@@ -45,17 +46,31 @@ export interface PreviewPanelProps {
 
 export function PreviewPanel({ title, preview, error, onRetry, previous }: PreviewPanelProps) {
   const headingId = useId();
+  const changed = useRef<HTMLDivElement>(null);
+  // The button that was pressed is disabled while the new preview loads: put focus on what
+  // changed instead of losing it.
+  useEffect(() => {
+    if (previous) changed.current?.focus();
+  }, [previous]);
   return (
     <section className="hm-request-preview" aria-labelledby={headingId}>
       <h3 id={headingId}>{title}</h3>
-      {previous && (
-        <div role="status" className="hm-request-changed">
-          <p>{PREVIEW_CHANGED}</p>
-          <p className="hm-request-muted">Before</p>
-          <PreviewTargets preview={previous} label="Before" />
-          <p className="hm-request-muted">Now</p>
-        </div>
-      )}
+      {/* Mounted empty, then filled: a live region inserted with its text is often not read. */}
+      <div
+        role="status"
+        ref={changed}
+        tabIndex={-1}
+        className={previous ? "hm-request-changed" : undefined}
+      >
+        {previous && (
+          <>
+            <p>{PREVIEW_CHANGED}</p>
+            <p className="hm-request-muted">Before</p>
+            <PreviewTargets preview={previous} label="Before" />
+            <p className="hm-request-muted">Now</p>
+          </>
+        )}
+      </div>
       {preview ? (
         <>
           <PreviewTargets preview={preview} label={previous ? "Now" : title} />

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (public profile read, fallback reasons)
 //
 // App — the host shell's router-free root: logged out → <LoginScreen>; logged in
 // → a thin header (WebID + logout) over the LOCAL pod-health <HealthRecords>
@@ -13,6 +14,7 @@
 // `${podRoot}health/record.ttl` DOCUMENT (NOT the `health/` container) and
 // surfacing a banner when it does.
 
+import { publicFetch } from "@jeswr/app-session";
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 // SOLID-ELEMENTS (#115 / D-parity rollout #67/#68/#70): the framework-agnostic W3C
@@ -39,8 +41,13 @@ export function App() {
   // the data layer reads a single document) rather than stranding the view with no resource.
   const resource: HealthResource | null = useSessionResource(
     session,
-    (s) => discoverHealthResource(s.webId, s.podRoot, fetch),
-    (s) => ({ resourceUrl: `${s.podRoot}health/record.ttl`, isFallback: true }),
+    // The WebID profile is public: it is read without the session credential.
+    (s) => discoverHealthResource(s.webId, s.podRoot, fetch, publicFetch),
+    (s) => ({
+      resourceUrl: `${s.podRoot}health/record.ttl`,
+      isFallback: true,
+      reason: "unreadable",
+    }),
     [fetch],
   );
 
@@ -71,11 +78,19 @@ export function App() {
   );
 }
 
+function fallbackReason(reason: HealthResource["reason"]): string {
+  if (reason === "unreadable")
+    return "Health could not read your Type Index, so a registered record may be missing";
+  if (reason === "outside")
+    return "Your Type Index registers a health:HealthRecord outside your pod, which Health does not open";
+  return "No health:HealthRecord registration was found in your Type Index";
+}
+
 function FallbackNote({ resource }: { resource: HealthResource | null }) {
   return resource?.isFallback ? (
     <p className="app-note" role="note">
-      No <code>health:HealthRecord</code> registration was found in your Type Index; reading the
-      conventional <code>{resource.resourceUrl}</code> path instead.
+      {fallbackReason(resource.reason)}; reading the conventional{" "}
+      <code>{resource.resourceUrl}</code> path instead.
     </p>
   ) : null;
 }

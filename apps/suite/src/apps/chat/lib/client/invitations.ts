@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { readContainerMembers } from "@jeswr/ldp-container";
@@ -19,15 +20,43 @@ export interface InvitationDelivery {
 }
 export interface Invitation {
   room: string;
-  /** A sender claim. For own-pod rooms it is a loaded member, unless the room was unreachable. */
+  /**
+   * A sender claim. On a verified row it is a listed member other than the user. On an
+   * unverified row it is set only when every Offer for the room claims the same sender.
+   */
   actor?: string;
+  /**
+   * Unverified rows only: how many different sender claims the room's Offers carry, when more
+   * than one. No single claim is shown then, so a forged newer Offer cannot replace the
+   * sender of a genuine one.
+   */
+  senders?: number;
   /** Own-pod rooms that loaded: the room's name. */
   name?: string;
   /**
-   * True only for an own-pod room that loaded and names a claimed sender as a member. Foreign
-   * claims, unreachable rooms and rows from a scan that could not check rooms are false.
+   * True only for an own-pod room that loaded and lists a claimed sender, other than the user,
+   * as a member. It means "the room exists and a claimed sender is a member", not "this sender
+   * sent it": the claim is not authenticated. Foreign claims, unreachable rooms and rows from a
+   * scan that could not check rooms are false.
    */
   verified: boolean;
+}
+
+/**
+ * Recipient discovery reads other people's profile documents, which the recipient's server
+ * chooses: those reads go through `discoveryFetch`, which must carry no credentials. Only the
+ * inbox POST uses `fetch`, the session transport.
+ */
+export function deliveryFetch(
+  fetch: typeof globalThis.fetch,
+  discoveryFetch: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => {
+    // A request without an explicit POST is treated as a read and sent without credentials.
+    return init?.method?.toUpperCase() === "POST"
+      ? fetch(input, init)
+      : discoveryFetch(input, { ...init, credentials: "omit" });
+  };
 }
 
 export async function deliverInvitations(
@@ -148,8 +177,8 @@ export async function readInvitations({
 }): Promise<InvitationScan> {
   signal.throwIfAborted();
   const joined = new Set((await loadRooms(withAbortSignal(joinedFetch, signal), storage)).rooms);
-  // Own-pod claims are kept per room and sender, so a forged newer Offer from a non-member
-  // cannot displace a member's Offer for the same room before membership is checked.
+  // Claims are kept per room and sender, so a forged newer Offer cannot displace another
+  // sender's Offer for the same room, before membership is checked or in what is shown.
   const items = await readInboxInvitations({
     reader,
     webId,
@@ -161,8 +190,10 @@ export async function readInvitations({
       const room = invitationRoom(item.object, storage);
       if (joined.has(room)) return null;
       const own = isWithinPodScope(storage, room);
+      // Every room keeps one item per claimed sender, so a newer Offer never displaces another
+      // sender's Offer for the same room.
       return {
-        key: own ? JSON.stringify([room, item.actor ?? ""]) : room,
+        key: JSON.stringify([room, item.actor ?? ""]),
         value: { room, own, ...(item.actor ? { actor: item.actor } : {}) },
       };
     },
@@ -194,6 +225,17 @@ export async function readInvitations({
       ownUnchecked = true;
     }
   }
+  // Every sender claim per room ("" is an Offer with no actor), for unverified rows.
+  const senders = new Map<string, Set<string>>();
+  for (const item of items) {
+    const known = senders.get(item.room) ?? new Set<string>();
+    senders.set(item.room, known.add(item.actor ?? ""));
+  }
+  const unverified = (room: string): Invitation => {
+    const [first, ...others] = senders.get(room) as Set<string>;
+    if (others.length) return { room, senders: others.length + 1, verified: false };
+    return { room, ...(first ? { actor: first } : {}), verified: false };
+  };
   const claims = new Map<string, (string | undefined)[]>();
   const overBudget = new Set<string>();
   if (!ownUnchecked) {
@@ -237,16 +279,16 @@ export async function readInvitations({
           loaded = await check(room);
         } catch {
           signal.throwIfAborted();
-          // Unreachable or 5xx: keep the newest claim, unverified, with the fallback name.
-          verified.set(room, {
-            room,
-            ...(actors[0] ? { actor: actors[0] } : {}),
-            verified: false,
-          });
+          // Unreachable or 5xx: keep the room, unverified, with the fallback name.
+          verified.set(room, unverified(room));
           continue;
         }
         signal.throwIfAborted();
-        const actor = actors.find((claim) => claim && loaded?.members.includes(claim));
+        // The user's own WebID is never a verifying claim: anyone can write it, and the owner
+        // is not invited to their own room.
+        const actor = actors.find(
+          (claim) => claim && claim !== webId && loaded?.members.includes(claim),
+        );
         verified.set(
           room,
           loaded && actor ? { room, actor, name: loaded.name, verified: true } : null,
@@ -261,18 +303,7 @@ export async function readInvitations({
   const candidates = new Map<string, Invitation>();
   for (const item of items) {
     let invitation: Invitation | null | undefined;
-    if (!item.own)
-      invitation = {
-        room: item.room,
-        ...(item.actor ? { actor: item.actor } : {}),
-        verified: false,
-      };
-    else if (ownUnchecked || overBudget.has(item.room))
-      invitation = {
-        room: item.room,
-        ...(item.actor ? { actor: item.actor } : {}),
-        verified: false,
-      };
+    if (!item.own || ownUnchecked || overBudget.has(item.room)) invitation = unverified(item.room);
     else invitation = verified.get(item.room);
     if (!invitation || candidates.has(invitation.room)) continue;
     candidates.set(invitation.room, invitation);

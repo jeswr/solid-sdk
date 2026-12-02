@@ -262,7 +262,7 @@ describe("conditional compensation", () => {
   });
 });
 it("keeps completed results and labels the time budget as partial", async () => {
-  const { store, storage, index } = await fixture();
+  const { store, storage, index, protect } = await fixture();
   const first = await store.addReservation(input),
     second = await store.addReservation(input);
   index.findAll.mockResolvedValue(
@@ -273,6 +273,11 @@ it("keeps completed results and labels the time budget as partial", async () => 
   const read = storage.read;
   storage.read = async (url, options) => {
     if (url === second.id.split("#")[0]) {
+      // scan() reads documents concurrently: let the first one complete before the budget ends.
+      await vi.waitFor(() =>
+        expect(protect).toHaveBeenCalledWith(first.id.split("#")[0], false, false),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
       controller.abort();
       throw new Error("timeout");
     }

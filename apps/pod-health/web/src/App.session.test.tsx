@@ -11,9 +11,16 @@ import {
 import { ThemeProvider } from "@jeswr/app-shell";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { APP_NAME, LEGACY_CREDENTIALS } from "./auth/pod-auth";
+
+// The WebID profile is read with the credential-free fetch, never the session's.
+const publicFetch = vi.hoisted(() => vi.fn<typeof fetch>());
+vi.mock("@jeswr/app-session", async (original) => ({
+  ...(await original<typeof import("@jeswr/app-session")>()),
+  publicFetch,
+}));
 
 // Observe the host spinner's labels without Lit's node-export prop limitations.
 vi.mock("@jeswr/solid-elements/react", () => ({
@@ -34,7 +41,10 @@ const recordTurtle = `@prefix health: <https://jeswr.org/ns/sectors/health#>.
 <#record> a health:HealthRecord.
 <#pulse> a health:Observation; health:value "72"^^xsd:decimal.`;
 
-function renderHost(fake: ReturnType<typeof fakePodAuth>, reader = readProfile) {
+function renderHost(
+  fake: ReturnType<typeof fakePodAuth>,
+  reader: (webId: string) => Promise<typeof profile> = readProfile,
+) {
   return render(
     <StrictMode>
       <ThemeProvider storageKey="pod-health:app-shell-theme">
@@ -52,6 +62,11 @@ function renderHost(fake: ReturnType<typeof fakePodAuth>, reader = readProfile) 
   );
 }
 
+const turtle = (body: string) => new Response(body, { headers: { "content-type": "text/turtle" } });
+beforeEach(() => {
+  // A profile that advertises no Type Index, unless a test says otherwise.
+  publicFetch.mockReset().mockImplementation(async () => turtle(""));
+});
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
@@ -70,7 +85,7 @@ describe("Health with the shared session provider", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(APP_NAME);
     expect(
       container.querySelector(
-        "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+        "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
       ),
     ).toContainElement(screen.getByRole("status"));
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
@@ -103,8 +118,10 @@ describe("Health with the shared session provider", () => {
     const fake = fakePodAuth();
     const restoring = deferred<typeof identity | null>();
     fake.auth.restore.mockReturnValue(restoring.promise);
+    publicFetch.mockImplementation(async () =>
+      turtle(`<${WEB_ID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${index}>.`),
+    );
     const documents: Record<string, string> = {
-      [WEB_ID]: `<${WEB_ID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${index}>.`,
       [index]: `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
 <#health> a solid:TypeRegistration;
   solid:forClass <https://jeswr.org/ns/sectors/health#HealthRecord>;
@@ -121,18 +138,19 @@ describe("Health with the shared session provider", () => {
     sessionStorage.setItem("pod-health:pss.autologin.flow", "old flow");
     localStorage.setItem("pod-health:remembered-account", "old account");
     renderHost(fake);
-    expect(document.querySelector('main[aria-busy="true"]')).not.toBeNull();
+    expect(document.querySelector('main[data-loading="true"]')).not.toBeNull();
     await act(async () => restoring.resolve(identity));
     await waitFor(() => expect(document.querySelectorAll("tr.pod-health-row")).toHaveLength(2));
     expect(screen.getByText("72")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
     expect(fake.auth.restore).toHaveBeenCalledTimes(1);
+    // The session credential goes to the private index and the record, never to the profile.
     expect([...new Set(fake.auth.fetch.mock.calls.map(([url]) => String(url)))]).toEqual([
-      WEB_ID,
       index,
       record,
     ]);
+    expect([...new Set(publicFetch.mock.calls.map(([url]) => String(url)))]).toEqual([WEB_ID]);
     expect(globalThis.fetch).toBe(ambientFetch);
     expect(sessionStorage.getItem("pod-health:pss.autologin.flow")).toBeNull();
     expect(localStorage.getItem("pod-health:remembered-account")).toBeNull();
@@ -188,5 +206,77 @@ describe("Health with the shared session provider", () => {
     expect(fake.auth.logout).toHaveBeenCalledTimes(1);
     await screen.findByRole("heading", { name: "Sign in" });
     expect(document.querySelector(".pod-health-records")).toBeNull();
+  });
+
+  it("never reads a registered record outside the pod with the session fetch", async () => {
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue(identity);
+    const foreign = "https://evil.example/records/planted.ttl";
+    const publicIndex = "https://alice.example/settings/publicTypeIndex.ttl";
+    publicFetch.mockImplementation(async (input) =>
+      turtle(
+        String(input) === WEB_ID
+          ? `<${WEB_ID}> <http://www.w3.org/ns/solid/terms#publicTypeIndex> <${publicIndex}>.`
+          : `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+<#health> a solid:TypeRegistration;
+  solid:forClass <https://jeswr.org/ns/sectors/health#HealthRecord>;
+  solid:instance <${foreign}>.`,
+      ),
+    );
+    fake.auth.fetch.mockImplementation(async () => turtle(recordTurtle));
+    renderHost(fake);
+    await screen.findByText("72");
+    const credentialed = [...new Set(fake.auth.fetch.mock.calls.map(([url]) => String(url)))];
+    // An index outside the pod is read publicly; only the conventional record gets the session.
+    expect(credentialed).toEqual([`${POD_ROOT}health/record.ttl`]);
+    expect(publicFetch.mock.calls.map(([url]) => String(url))).not.toContain(foreign);
+    expect(screen.getByRole("note")).toHaveTextContent(
+      `Your Type Index registers a health:HealthRecord outside your pod, which Health does not open; reading the conventional ${POD_ROOT}health/record.ttl path instead.`,
+    );
+  });
+
+  it("says the Type Index could not be read instead of reporting no registration", async () => {
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue(identity);
+    publicFetch.mockImplementation(async () =>
+      turtle(`<${WEB_ID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${index}>.`),
+    );
+    fake.auth.fetch.mockImplementation(async (input) =>
+      String(input) === index ? new Response(null, { status: 403 }) : turtle(recordTurtle),
+    );
+    renderHost(fake);
+    await screen.findByText("72");
+    expect(screen.getByRole("note")).toHaveTextContent(
+      "Health could not read your Type Index, so a registered record may be missing;",
+    );
+  });
+
+  it("drops the first account's pending discovery when another account signs in", async () => {
+    const BOB = "https://bob.example/profile/card#me";
+    const BOB_ROOT = "https://storage.example/bob/";
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue(identity);
+    const aliceProfile = deferred<Response>();
+    publicFetch.mockImplementation(async (input) =>
+      String(input) === WEB_ID ? aliceProfile.promise : turtle(""),
+    );
+    fake.auth.fetch.mockImplementation(async () => turtle(recordTurtle));
+    renderHost(fake, async (webId: string) => ({ ...profile, webId }));
+    await screen.findByText("Finding your health records…");
+    await act(async () => fake.emit("logout", null));
+    await act(async () => fake.emit("login", { ...identity, webId: BOB, storages: [BOB_ROOT] }));
+    await screen.findByText("72");
+    // Alice's discovery lands late, pointing at her own record: it must not be read as Bob.
+    await act(async () =>
+      aliceProfile.resolve(
+        turtle(`<${WEB_ID}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${index}>.`),
+      ),
+    );
+    await act(async () => undefined);
+    const credentialed = [...new Set(fake.auth.fetch.mock.calls.map(([url]) => String(url)))];
+    expect(credentialed.filter((url) => !url.startsWith(BOB_ROOT) && url !== index)).toEqual([]);
+    expect(credentialed).toContain(`${BOB_ROOT}health/record.ttl`);
+    expect(credentialed).not.toContain(record);
+    expect(credentialed).not.toContain(`${POD_ROOT}health/record.ttl`);
   });
 });

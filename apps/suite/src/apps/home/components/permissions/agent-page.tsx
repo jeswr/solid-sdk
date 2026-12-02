@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 import { Button, EmptyState, ErrorState, LoadingSkeleton, toast } from "@jeswr/suite-ui";
 import { Globe, Users } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import type { ClientMetadata } from "../../lib/permissions";
 import { clientLogoSource } from "../../lib/permissions/demo-client";
@@ -20,8 +21,21 @@ import {
 } from "./permissions-page";
 
 export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
-  const [logo, setLogo] = useState<string>();
-  const [logoError, setLogoError] = useState(false);
+  // What was resolved, and for which logo address: a document that later names another logo
+  // must not keep showing the old image (or its failure).
+  const [resolved, setResolved] = useState<{ uri: string; source?: string }>();
+  const wanted = useRef(metadata.logoUri);
+  wanted.current = metadata.logoUri;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const current = resolved?.uri === metadata.logoUri ? resolved : undefined;
+  const logo = current?.source;
+  const logoError = current !== undefined && !current.source;
   return (
     <section className="hm-permission-about" aria-labelledby="client-about">
       <h2 id="client-about">What this app says about itself</h2>
@@ -58,15 +72,18 @@ export function ClientCard({ metadata }: { metadata: ClientMetadata }) {
           <Button
             variant="outline"
             onClick={async () => {
-              const source = await clientLogoSource(metadata.logoUri as string);
-              setLogo(source);
-              setLogoError(!source);
+              const uri = metadata.logoUri as string;
+              const source = await clientLogoSource(uri);
+              // Dropped when the card went away or now shows another logo address.
+              if (mounted.current && wanted.current === uri)
+                setResolved({ uri, ...(source ? { source } : {}) });
             }}
           >
             Show logo
           </Button>
         ))}
-      {logoError && <p role="status">Couldn't load the logo</p>}
+      {/* Always mounted: a live region inserted already filled is often not announced. */}
+      <p role="status">{logoError ? "Couldn't load the logo" : ""}</p>
       {!metadata.name &&
         !metadata.uri &&
         !metadata.policyUri &&
