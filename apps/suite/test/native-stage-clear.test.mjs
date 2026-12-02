@@ -1,8 +1,12 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { clearStage } from "../scripts/stage-native.mjs";
+
+const scripts = join(import.meta.dirname, "../scripts");
 
 const receipts = ".next/cache/next-agentic-upgrade-retries";
 let stage;
@@ -68,4 +72,84 @@ it("removes a link standing where a kept directory would be, without following i
 
   expect(await readdir(stage)).toEqual([]);
   expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("untouched");
+});
+
+it("removes links at deeper kept segments without following them", async () => {
+  const outside = join(stage, "..", "outside");
+  await mkdir(join(outside, "next-agentic-upgrade-retries"), { recursive: true });
+  await writeFile(join(outside, "next-agentic-upgrade-retries", "x.json"), "untouched");
+  await mkdir(join(stage, ".next"), { recursive: true });
+  await symlink(outside, join(stage, ".next/cache"));
+  await mkdir(join(stage, "browser/.next/cache"), { recursive: true });
+  await symlink(
+    join(outside, "next-agentic-upgrade-retries"),
+    join(stage, "browser/.next/cache/next-agentic-upgrade-retries"),
+  );
+
+  await clearStage(stage);
+
+  expect(await tree(stage)).toEqual([]);
+  expect(await readdir(join(stage, ".next"))).toEqual([]);
+  expect(await readFile(join(outside, "next-agentic-upgrade-retries", "x.json"), "utf8")).toBe(
+    "untouched",
+  );
+});
+
+it("removes a file standing where a kept directory would be", async () => {
+  await mkdir(join(stage, ".next/cache"), { recursive: true });
+  await writeFile(join(stage, ".next/cache/next-agentic-upgrade-retries"), "not a directory");
+
+  await clearStage(stage);
+
+  expect(await readdir(join(stage, ".next/cache"))).toEqual([]);
+});
+
+it("removes a stage that is a link, leaving the link's target alone", async () => {
+  const outside = join(stage, "..", "outside");
+  await mkdir(join(outside, "src"), { recursive: true });
+  await writeFile(join(outside, "src/page.tsx"), "untouched");
+  await symlink(outside, stage);
+
+  await clearStage(stage);
+
+  await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(join(outside, "src/page.tsx"), "utf8")).toBe("untouched");
+});
+
+it("removes a stage that is a regular file", async () => {
+  await writeFile(stage, "stale");
+
+  await clearStage(stage);
+
+  await expect(lstat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps the receipts when the browser-test stage itself is cleared", async () => {
+  const browser = join(stage, "browser");
+  await mkdir(join(browser, receipts), { recursive: true });
+  await mkdir(join(browser, "www"), { recursive: true });
+  await writeFile(join(browser, receipts, "ghi.json"), "{}");
+  await writeFile(join(browser, "www/index.html"), "stale");
+
+  await clearStage(browser);
+
+  expect(await tree(browser)).toEqual([`${receipts}/ghi.json`]);
+});
+
+it("honours a custom keep list", async () => {
+  await mkdir(join(stage, "a/b"), { recursive: true });
+  await mkdir(join(stage, "c"), { recursive: true });
+  await writeFile(join(stage, "a/b/kept.txt"), "kept");
+  await writeFile(join(stage, "a/gone.txt"), "gone");
+  await writeFile(join(stage, "c/gone.txt"), "gone");
+
+  await clearStage(stage, [["a", "b"]]);
+
+  expect(await tree(stage)).toEqual(["a/b/kept.txt"]);
+});
+
+it("is how the native build clears its stage", async () => {
+  const source = await readFile(join(scripts, "build-native.mjs"), "utf8");
+  expect(source).toMatch(/^await clearStage\(stage\);$/m);
+  expect(source).not.toMatch(/rm\(stage\b/);
 });

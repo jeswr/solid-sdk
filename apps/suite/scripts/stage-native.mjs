@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+// AUTHORED-BY Claude Fable 5.2
+import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { filesUnder } from "./route-manifest.mjs";
 
@@ -8,19 +9,25 @@ import { filesUnder } from "./route-manifest.mjs";
  * Next stops an agent-run build once to show an upgrade reminder, and lets the retry through only
  * if the receipt it left under the build directory's cache is still there. Staging rebuilds the
  * stage from scratch, so these are the paths it must leave in place for the retry to continue.
+ * Next honours a receipt for five minutes from the start of the stopped build, so the retry gets
+ * through only when that build and the restaging took less than that; after a slower build the
+ * way through is the Next upgrade the reminder asks for.
  */
 const retryReceipts = [".next", "cache", "next-agentic-upgrade-retries"];
 export const stageKeep = [retryReceipts, ["browser", ...retryReceipts]];
 
 /** Empties a stage directory, leaving only the given paths (each a list of path segments). */
 export async function clearStage(stage, keep = stageKeep) {
-  let entries;
+  let stat;
   try {
-    entries = await readdir(stage, { withFileTypes: true });
+    stat = await lstat(stage);
   } catch (error) {
     if (error?.code === "ENOENT") return;
     throw error;
   }
+  // A link or file standing as the stage is removed, never followed or emptied in place.
+  if (!stat.isDirectory()) return rm(stage, { recursive: true, force: true });
+  const entries = await readdir(stage, { withFileTypes: true });
   for (const entry of entries) {
     const path = join(stage, entry.name);
     const kept = keep.filter((segments) => segments[0] === entry.name);
