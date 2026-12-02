@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
@@ -55,6 +56,7 @@ export async function mapCodeClaim(
     policy: MappingPolicy;
     trust: TrustStore;
     publisherBlock?: PublisherBlockCheck;
+    onPublisher?: (publisher: string) => void;
     resolver: DocumentResolver;
     at: string;
     verifier: string;
@@ -256,6 +258,7 @@ export async function mapCodeClaim(
   });
   if (entry.relation === "approximate" && options.policy.approximate === "ask-more")
     return fail("confidence-too-low", "ask-more");
+  options.onPublisher?.(route.registry);
   return { ok: true, statement };
 }
 

@@ -44,7 +44,13 @@ function pod(docs: Record<string, string>, failing: string[] = []) {
         ...(url === root ? [`<${PIM_STORAGE}>; rel="type"`] : []),
       ];
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // A WAC server (CSS) always reports the requester's permissions.
+          "wac-allow": 'user="read write append control",public=""',
+        },
       });
     }
     const doc = docs[url];

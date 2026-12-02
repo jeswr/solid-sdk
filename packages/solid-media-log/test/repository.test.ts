@@ -20,6 +20,8 @@ function typeIndex(sources = new Map<string, string[]>()): TypeIndex {
   return {
     find: vi.fn(async (type: string) => sources.get(type) ?? []),
     findAll: vi.fn(async () => sources),
+    findRegistrations: vi.fn(async () => []),
+    findAllRegistrations: vi.fn(async () => new Map()),
     register: vi.fn(async () => undefined),
     unregister: vi.fn(async () => {}),
     listClasses: vi.fn(async () => []),
@@ -793,6 +795,8 @@ it.each([
       return new Response(null, {
         headers: {
           Link: `<${url}.acl>; rel="acl", <http://www.w3.org/ns/ldp#BasicContainer>; rel="type"${url === root ? ', <http://www.w3.org/ns/pim/space#Storage>; rel="type"' : ""}`,
+          // A WAC server (CSS) always reports the requester's permissions.
+          "WAC-Allow": 'user="read write append control",public=""',
         },
       });
     }

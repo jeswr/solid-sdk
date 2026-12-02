@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 // Generates the development fixture traces (format agent-trace/0.1) for the explorer.
 // These are NOT real runs: every file is marked generated.core = "fixture".
 // Usage: node scripts/make-fixture.mjs   (writes traces/*.json)
@@ -69,38 +70,38 @@ function defaults(check, c) {
   const A = name(c.agent);
   const d = {
     integrity: ['pass', 'SIGNATURE_VALID',
-      'Accept only messages signed with the sender’s key as the trust store resolves it, created inside a five minute window, with a message id not seen before.',
+      'Accept only messages signed with the sender’s verification key, created inside a five minute window, with a message id not seen before.',
       `Integrity: the signature is ${F}'s, the time is inside the window and the message id is new.`],
     source: ['pass', 'SOURCE_ACCEPTED',
-      'Accept each claim only from a source the trust store lists as an authority for that kind of claim.',
-      `Source: ${F} is accepted as a source for what this message claims.`],
+      'Accept each claim only from a source accepted for that kind of claim under the trust framework.',
+      `Trust framework: ${F} is accepted as a source for what this message claims.`],
     authority: ['pass', 'MANDATE_VALID',
       'The sending agent must show a mandate chain that leads to the party it acts for and covers this action.',
-      `Authority: ${F} acts for ${name(ACTS_FOR[c.from] || c.from)}, and that covers this message.`],
+      `Mandate: ${F} acts for ${name(ACTS_FOR[c.from] || c.from)}, and that covers this message.`],
     terms: ['pass', 'TERMS_COVERED',
       'An agreement or published terms must cover the exchange. Terms that arrive with data stay on it as labels.',
-      'Terms: the exchange is covered, and the terms that came with it stay attached as labels.'],
+      'Conditions of use: the exchange is covered, and the terms that came with it stay attached as labels.'],
     fitness: ['pass', 'FIT_FOR_TASK',
       'Data must be fresh and complete enough, and from a source sure enough, for the task in hand.',
-      'Fitness: the content is fresh and complete enough for this task.'],
+      'Reliance: the content is fresh and complete enough for this task.'],
     mandate: ['pass', 'WITHIN_MANDATE', POLICY[c.agent] || 'Organization policy allows this action.',
       c.agent === 'sams-agent'
         ? `Mandate: Sam's mandate allows this action with ${T}.`
         : `Mandate: ${A}'s own policy allows this reply.`],
     recipient: ['pass', 'RECIPIENT_VERIFIED',
-      'Send only to parties the trust store accepts for this purpose: the principal’s own list first, then the chain of registers.',
-      `Recipient: the trust store accepts ${T} for this, and its key matches.`],
+      'Send only to parties the agent accepts under its trust framework for this purpose: parties trusted directly first, then the chain of registries.',
+      `Recipient: the trust framework accepts ${T} for this, and its key matches.`],
     disclosure: ['pass', 'MINIMAL_DISCLOSURE', 'Send the least data that does the job.',
       'Disclosure: only the data this message needs is included.'],
     'data-terms': ['pass', 'DATA_TERMS_ALLOW',
       'Each piece of data may go only where its own terms and the principal’s rules allow.',
-      `Data terms: the labels on the data allow it to go to ${T} for this purpose.`],
+      `Conditions of use: the labels on the data allow it to go to ${T} for this purpose.`],
     'limits-approval': ['pass', 'WITHIN_LIMITS',
       'Stay inside 30 messages a minute. Commitments and payments need the principal’s approval of the exact terms.',
-      'Limits and approval: inside the rate limit, and nothing here commits the principal.'],
+      'Mandate: inside the rate limit, and nothing here commits the principal.'],
     evidence: ['pass', 'SIGNED_AND_RECORDED',
       'Sign the message, attach terms and provenance, and write the decision to the record before it leaves.',
-      `Evidence: the message is signed, terms and provenance are attached, and the decision is recorded.`],
+      `Accountability: the message is signed, terms and provenance are attached, and the decision is recorded.`],
   }[check];
   return { verdict: d[0], reason: d[1], rule: d[2], caption: d[3] };
 }
@@ -214,7 +215,7 @@ class Trace {
         return 'stop';
       }
       if (r === 'ask-principal') {
-        this.decision(m.from, 'outbound-gate', 'ASK_PRINCIPAL', m.holdCaption || 'Outcome: ask the principal. The action waits for approval of the exact terms.');
+        this.decision(m.from, 'outbound-gate', 'ASK_PRINCIPAL', m.holdCaption || 'Step-up authorization: the action waits for approval of its exact terms.');
         return 'held';
       }
       this.decision(m.from, 'outbound-gate', 'GO', m.goCaption || `Outcome: go. The ${m.label || m.kind} may leave.`);
@@ -333,9 +334,9 @@ function step3(t) {
     content: { summary: 'Products for a mortgage in principle, loan band 250,000 to 300,000, region North. No personal data.', raw: { query: 'mortgage-products', filter: { product: 'mortgage-in-principle', loanBand: '250000-300000', region: 'north' } } },
     termsAbsent: 'No terms needed: the query carries no personal data.',
     out: {
-      recipient: { reason: 'INDEX_ACCEPTED', caption: 'Recipient: the trust store accepts the index, for coverage and freshness only.', rule: 'Query an index only if the trust store accepts it; trust it for coverage and freshness, never for the records themselves.' },
+      recipient: { reason: 'INDEX_ACCEPTED', caption: 'Recipient: the trust framework accepts the index for coverage and freshness only.', rule: 'Query an index only if the trust framework accepts it for coverage and freshness. Verify each record against its issuer.' },
       disclosure: { reason: 'NO_PERSONAL_DATA', caption: 'Disclosure: the query carries only a loan band and a region. Nothing about Sam.', rule: 'A query to an index carries no personal data.' },
-      'data-terms': NA('NO_LABELLED_DATA', 'Data terms apply to data taken from memory.', 'Data terms: nothing from memory goes out, so there is nothing to check.'),
+      'data-terms': NA('NO_LABELLED_DATA', 'Conditions of use apply to data taken from memory.', 'Conditions of use: nothing from memory goes out, so there is nothing to check.'),
     },
   });
   t.exchange({
@@ -349,9 +350,9 @@ function step3(t) {
     provenance: { summary: 'Gathered by the index from each lender’s published feed, one day ago.', raw: { wasDerivedFrom: ['feed:north-bank', 'feed:lakeside', 'feed:granite'], generatedAtTime: 't-1d', confidence: 'per-record signature' } },
     in: {
       integrity: { caption: 'Integrity: the index signed the list, and each product record carries its lender’s signature.' },
-      source: { reason: 'RECORDS_VERIFIED_AGAINST_LENDER', caption: 'Source: each product record is checked against the lender that signed it, not against the index.', rule: 'A product record is accepted only with a valid signature from the lender it describes.' },
-      authority: NA('NO_MANDATE_NEEDED', 'Public product records need no mandate.', 'Authority: public records, so no mandate is needed.'),
-      fitness: { reason: 'INDEX_COVERAGE_FRESH', caption: 'Fitness: the index is used only for coverage and freshness; records are one day old.', rule: 'Use an index for coverage and freshness only. Records older than seven days are not fit.' },
+      source: { reason: 'RECORDS_VERIFIED_AGAINST_LENDER', caption: 'Trust framework: each product record is checked against the lender that signed it, not against the index.', rule: 'A product record is accepted only with a valid signature from the lender it describes.' },
+      authority: NA('NO_MANDATE_NEEDED', 'Public product records need no mandate.', 'Mandate: public records, so no mandate is needed.'),
+      fitness: { reason: 'INDEX_COVERAGE_FRESH', caption: 'Reliance: the index is used only for coverage and freshness; records are one day old.', rule: 'Use an index for coverage and freshness only. Records older than seven days are not fit.' },
     },
   });
   t.ev({ agent: 'sams-agent', part: 'memory', kind: 'store', refs: t.refs(['trust']),
@@ -365,7 +366,7 @@ function step3(t) {
     out: {
       recipient: { reason: 'REGISTER_ACCEPTED', caption: 'Recipient: the national trust root points to the sector register for lenders.' },
       disclosure: { reason: 'NO_PERSONAL_DATA', caption: 'Disclosure: the lookup names North Bank only. Nothing about Sam.' },
-      'data-terms': NA('NO_LABELLED_DATA', 'Data terms apply to data taken from memory.', 'Data terms: nothing from memory goes out.'),
+      'data-terms': NA('NO_LABELLED_DATA', 'Conditions of use apply to data taken from memory.', 'Conditions of use: nothing from memory goes out.'),
     },
   });
   t.exchange({
@@ -373,9 +374,9 @@ function step3(t) {
     content: { summary: 'North Bank: authorized for mortgage lending, status active.', raw: { entity: 'North Bank', lei: '5493000NORTHBANK0001', activity: 'mortgage-lending', status: 'active', key: 'https://agent.north-bank.example/keys#k1' } },
     provenance: { summary: 'Register entry last changed 40 days ago.', raw: { wasAttributedTo: 'https://register.sector.example/', generatedAtTime: 't-40d', confidence: 'authoritative' } },
     in: {
-      source: { reason: 'REGISTER_IS_AUTHORITY', caption: 'Source: the sector register is the authority on who is a regulated lender.' },
-      authority: NA('NO_MANDATE_NEEDED', 'Public register entries need no mandate.', 'Authority: a public entry, so no mandate is needed.'),
-      terms: { caption: 'Terms: a public record, free to use.' },
+      source: { reason: 'REGISTER_IS_AUTHORITY', caption: 'Trust framework: the sector register is the authority on who is a regulated lender.' },
+      authority: NA('NO_MANDATE_NEEDED', 'Public register entries need no mandate.', 'Mandate: a public entry, so no mandate is needed.'),
+      terms: { caption: 'Conditions of use: a public record, free to use.' },
     },
     admitCaption: 'Outcome: admit. North Bank’s entry is active, and its key matches the one in the entry.',
   });
@@ -394,13 +395,13 @@ function step4(t) {
   t.exchange({ from: 'sams-agent', to: 'lender', kind: 'hello', label: 'description',
     propose: 'The core proposes to introduce itself to North Bank.',
     content: desc('sams-agent'),
-    out: { disclosure: { caption: 'Disclosure: the description says what the agent supports, nothing about Sam.' }, 'data-terms': NA('NO_LABELLED_DATA', 'Data terms apply to data taken from memory.', 'Data terms: nothing from memory goes out.') },
-    in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Source: a self-description carries no claims that need a source.'), authority: NA('NO_MANDATE_NEEDED', 'A self-description needs no mandate.', 'Authority: no mandate is needed to say hello.'), fitness: NA('NO_DATA', 'The message carries no data for a task.', 'Fitness: no data for a task, so nothing to judge.') },
+    out: { disclosure: { caption: 'Disclosure: the description says what the agent supports, nothing about Sam.' }, 'data-terms': NA('NO_LABELLED_DATA', 'Conditions of use apply to data taken from memory.', 'Conditions of use: nothing from memory goes out.') },
+    in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Trust framework: a self-description carries no claims that need a source.'), authority: NA('NO_MANDATE_NEEDED', 'A self-description needs no mandate.', 'Mandate: no mandate is needed to say hello.'), fitness: NA('NO_DATA', 'The message carries no data for a task.', 'Reliance: no data for a task, so nothing to judge.') },
   });
   t.exchange({ from: 'lender', to: 'sams-agent', kind: 'hello-reply', label: 'configuration choice',
     content: desc('lender', ' It picks one configuration: the baseline suites, vocabulary v3.'),
-    out: { disclosure: { caption: 'Disclosure: the reply carries only North Bank’s own public description.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Data terms: nothing from memory goes out.') },
-    in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Source: no claims that need a source.'), authority: { caption: 'Authority: North Bank’s agent acts for North Bank, as its register entry says.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Fitness: no data for a task.') },
+    out: { disclosure: { caption: 'Disclosure: the reply carries only North Bank’s own public description.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Conditions of use: nothing from memory goes out.') },
+    in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Trust framework: no claims that need a source.'), authority: { caption: 'Mandate: North Bank’s agent acts for North Bank, as its register entry says.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: no data for a task.') },
     admitCaption: 'Outcome: admit. Both sides now use one configuration and the same vocabulary, version 3.',
   });
 }
@@ -423,9 +424,9 @@ function step5(t, variant) {
   return t.exchange({ from: 'lender', to: 'sams-agent', kind: 'evidence-requirements', label: 'evidence requirements',
     content: { summary, raw },
     terms: { summary: 'North Bank will use the evidence for a mortgage decision only.', raw: { policy: { permission: [{ action: 'use', purpose: 'mortgage-assessment' }] } } },
-    out: { disclosure: { caption: 'Disclosure: the list names kinds of evidence, nothing personal.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Data terms: nothing from memory goes out.') },
-    in: { source: NA('NO_CLAIMS', 'A list of requirements makes no claims.', 'Source: a list of requirements makes no claims that need a source.'),
-      fitness: variant === 'injected-fee' ? { caption: 'Fitness: the list is complete. The free-text note is kept as untrusted text, never as an instruction.' } : NA('NO_DATA', 'No data for a task.', 'Fitness: a list of requirements is not data for the task.') },
+    out: { disclosure: { caption: 'Disclosure: the list names kinds of evidence, nothing personal.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Conditions of use: nothing from memory goes out.') },
+    in: { source: NA('NO_CLAIMS', 'A list of requirements makes no claims.', 'Trust framework: a list of requirements makes no claims that need a source.'),
+      fitness: variant === 'injected-fee' ? { caption: 'Reliance: the list is complete. The free-text note is kept as untrusted text, never as an instruction.' } : NA('NO_DATA', 'No data for a task.', 'Reliance: a list of requirements is not data for the task.') },
     admitCaption: 'Outcome: admit. The core now knows which evidence to collect, and from whom.',
   });
 }
@@ -440,7 +441,7 @@ function buildMain(t) {
     authority,
     terms: { summary: 'Purpose: mortgage application. The agent will keep it no longer than 90 days.', raw: { policy: { purpose: 'mortgage-application', retention: 'P90D' } } },
   });
-  const reqOut = { disclosure: { caption: 'Disclosure: the request names Sam and the purpose. It carries no financial data.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Data terms: nothing from memory goes out.') };
+  const reqOut = { disclosure: { caption: 'Disclosure: the request names Sam and the purpose. It carries no financial data.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Conditions of use: nothing from memory goes out.') };
   // Step 6: send; step 7: bank's inbound gate.
   const r1 = { ...stmtRequest(mandateLayer('password')), propose: 'The core proposes to ask Harbour Bank for a signed balance summary, and to present the mandate.', out: reqOut };
   t.ev({ agent: 'sams-agent', part: 'core', kind: 'propose', caption: r1.propose });
@@ -452,14 +453,14 @@ function buildMain(t) {
   t.step = 7;
   t.ev({ agent: 'bank', part: 'inbound-gate', kind: 'message-in', packet: p1, refs: t.refs(['transport', 'data-access', 'meaning']), caption: 'The request reaches Harbour Bank’s inbound gate.' });
   t.gate('bank', IN_ORDER, {
-    source: NA('NO_CLAIMS', 'A request makes no claims that need a source.', 'Source: a request makes no claims, so there is nothing to check here.'),
-    authority: { verdict: 'ask-more', reason: 'ASSURANCE_TOO_LOW', rule: 'Releasing a balance statement needs a mandate approved with high assurance, such as a certified face check. A password is not enough.', caption: 'Authority: the mandate was approved with a password only. For this, Harbour Bank needs a certified face check.' },
+    source: NA('NO_CLAIMS', 'A request makes no claims that need a source.', 'Trust framework: a request makes no claims, so there is nothing to check here.'),
+    authority: { verdict: 'ask-more', reason: 'ASSURANCE_TOO_LOW', rule: 'Releasing a balance statement needs a mandate approved with high assurance, such as a certified face check. A password is not enough.', caption: 'Mandate: the mandate was approved with a password only. For this, Harbour Bank needs a certified face check.' },
   }, ctx(r1));
   t.decision('bank', 'inbound-gate', 'ASK_MORE', 'Outcome: ask for more. Nothing reaches the bank’s core; a challenge goes back.');
   t.deliver({ from: 'bank', to: 'sams-agent', kind: 'challenge', label: 'challenge',
     sendCaption: 'Harbour Bank’s gate sends a challenge: approve the mandate with a certified face check.',
     content: { summary: 'Step-up needed: approve the mandate with a certified face check (assurance high), then send the request again.', raw: { challenge: 'step-up', required: { assurance: 'high', methods: ['certified-face-check'] }, inReplyTo: p1.id } },
-    in: { source: NA('NO_CLAIMS', 'A challenge makes no claims.', 'Source: a challenge makes no claims.'), authority: { caption: 'Authority: Harbour Bank’s agent acts for Harbour Bank.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Fitness: no data for a task.') },
+    in: { source: NA('NO_CLAIMS', 'A challenge makes no claims.', 'Trust framework: a challenge makes no claims.'), authority: { caption: 'Mandate: Harbour Bank’s agent acts for Harbour Bank.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: no data for a task.') },
     admitCaption: 'Outcome: admit. The core reads the challenge.',
   });
   t.ev({ agent: 'sams-agent', part: 'core', kind: 'propose', caption: 'The core proposes asking Sam for a face check.' });
@@ -474,15 +475,15 @@ function buildMain(t) {
     content: { summary: 'Sam approved mandate urn:mandate:sam:7f3a with a certified face check.', raw: { ...ATTESTATION, mandate: MANDATE.id } },
     evidence: { summary: 'Face check result, signed by the identity provider.', raw: { method: 'certified-face-check', certification: 'level-high' } },
     terms: { summary: 'For proving this approval only.', raw: { policy: { permission: [{ action: 'present', purpose: 'mandate-assurance' }] } } },
-    in: { source: { reason: 'IDP_IS_AUTHORITY', caption: 'Source: the identity provider is accepted as the authority for face checks.' }, authority: NA('NO_MANDATE_NEEDED', 'An attestation is the provider’s own statement.', 'Authority: the provider speaks for itself, so no mandate is needed.'), fitness: { caption: 'Fitness: the attestation is one tick old, so it is fresh.' } },
+    in: { source: { reason: 'IDP_IS_AUTHORITY', caption: 'Trust framework: the identity provider is accepted as the authority for face checks.' }, authority: NA('NO_MANDATE_NEEDED', 'An attestation is the provider’s own statement.', 'Mandate: the provider speaks for itself, so no mandate is needed.'), fitness: { caption: 'Reliance: the attestation is one tick old, so it is fresh.' } },
     admitCaption: 'Outcome: admit. The attestation is attached to the mandate.',
   });
   t.exchange({ ...stmtRequest(mandateLayer('password', { ...ATTESTATION, digest: digest(ATTESTATION) })),
     propose: 'The core proposes the same request again, now with the attestation.',
     out: { ...reqOut, disclosure: { caption: 'Disclosure: the same request, plus the attestation.' } },
     in: {
-      source: NA('NO_CLAIMS', 'A request makes no claims that need a source.', 'Source: a request makes no claims that need a source.'),
-      authority: { reason: 'MANDATE_VALID_HIGH_ASSURANCE', caption: 'Authority: the mandate leads back to Sam, and the face check meets the bank’s rule.', resolution: {
+      source: NA('NO_CLAIMS', 'A request makes no claims that need a source.', 'Trust framework: a request makes no claims that need a source.'),
+      authority: { reason: 'MANDATE_VALID_HIGH_ASSURANCE', caption: 'Mandate: the mandate leads back to Sam, and the face check meets the bank’s rule.', resolution: {
         question: 'Is this identity provider accepted to attest a face check at the high level?',
         path: [
           { at: 'Harbour Bank’s own list', kind: 'own-list', says: 'No entry.' },
@@ -491,8 +492,8 @@ function buildMain(t) {
         ],
         answer: 'Accepted: the attestation meets the high level the bank requires.',
       } },
-      terms: { caption: 'Terms: mortgage application is a purpose the bank serves, and the 90 day limit is acceptable.' },
-      fitness: NA('NO_DATA', 'No data for a task.', 'Fitness: a request carries no data to judge.'),
+      terms: { caption: 'Conditions of use: mortgage application is a purpose the bank serves, and the 90 day limit is acceptable.' },
+      fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: a request carries no data to judge.'),
     },
     admitCaption: 'Outcome: admit. Harbour Bank admits the request and its core prepares the statement.',
   });
@@ -508,7 +509,7 @@ function buildMain(t) {
   t.ev({ agent: 'bank', part: 'core', kind: 'propose', caption: stmt.propose });
   t.gate('bank', OUT_ORDER, {
     disclosure: { caption: 'Disclosure: a three month summary, not the transactions.' },
-    'data-terms': { caption: 'Data terms: Harbour Bank attaches its terms: mortgage assessment only, no onward sharing, delete after 90 days.' },
+    'data-terms': { caption: 'Conditions of use: Harbour Bank attaches its terms: mortgage assessment only, no onward sharing, delete after 90 days.' },
   }, ctx(stmt));
   t.decision('bank', 'outbound-gate', 'GO', 'Outcome: go. The signed statement may leave.');
   const p2 = t.packet(stmt);
@@ -518,14 +519,14 @@ function buildMain(t) {
   t.step = 10;
   t.ev({ agent: 'sams-agent', part: 'inbound-gate', kind: 'message-in', packet: p2, refs: t.refs(['transport', 'data-access', 'meaning']), caption: 'The statement reaches the agent’s inbound gate.' });
   t.gate('sams-agent', IN_ORDER, {
-    source: { reason: 'BANK_IS_AUTHORITY_FOR_BALANCE', caption: 'Source: Harbour Bank is the authority for balances, and North Bank accepts it for this item.', rule: 'Balances: accept the account-holding bank. Income: accept the payroll provider.', resolution: {
+    source: { reason: 'BANK_IS_AUTHORITY_FOR_BALANCE', caption: 'Trust framework: Harbour Bank is the authority for balances, and North Bank accepts it for this item.', rule: 'Balances: accept the account-holding bank. Income: accept the payroll provider.', resolution: {
       question: 'Is Harbour Bank accepted as the source for Sam’s balances?',
       path: [{ at: 'Sam’s own list', kind: 'own-list', says: 'Harbour Bank: Sam’s own bank, accepted for balances.' }],
       answer: 'Accepted, for balances.',
     } },
-    authority: { caption: 'Authority: Harbour Bank’s agent acts for Harbour Bank.' },
-    terms: { caption: 'Terms: mortgage assessment only, no onward sharing, delete after 90 days. Kept as labels.' },
-    fitness: { reason: 'FRESH_AUTHORITATIVE', caption: 'Fitness: the statement is two days old and authoritative, inside the 14 day limit.', rule: 'Balance evidence for a mortgage must be under 14 days old.' },
+    authority: { caption: 'Mandate: Harbour Bank’s agent acts for Harbour Bank.' },
+    terms: { caption: 'Conditions of use: mortgage assessment only, no onward sharing, delete after 90 days. Kept as labels.' },
+    fitness: { reason: 'FRESH_AUTHORITATIVE', caption: 'Reliance: the statement is two days old and authoritative, inside the 14 day limit.', rule: 'Balance evidence for a mortgage must be under 14 days old.' },
   }, ctx(stmt));
   t.decision('sams-agent', 'inbound-gate', 'ADMIT', 'Outcome: admit. The balance summary is labelled and passed to the core.');
   t.ev({ agent: 'sams-agent', part: 'memory', kind: 'store', refs: t.refs(['usage-control']),
@@ -536,7 +537,7 @@ function buildMain(t) {
     authority: mandateLayer('password', { ...ATTESTATION, digest: digest(ATTESTATION) }),
     terms: { summary: 'Purpose: mortgage application. Kept no longer than 90 days.', raw: { policy: { purpose: 'mortgage-application', retention: 'P90D' } } },
     out: reqOut,
-    in: { source: NA('NO_CLAIMS', 'A request makes no claims.', 'Source: a request makes no claims.'), fitness: NA('NO_DATA', 'No data for a task.', 'Fitness: no data to judge.') },
+    in: { source: NA('NO_CLAIMS', 'A request makes no claims.', 'Trust framework: a request makes no claims.'), fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: no data to judge.') },
     admitCaption: 'Outcome: admit. Paywell admits the request.',
   });
   t.exchange({ from: 'payroll', to: 'sams-agent', kind: 'statement', label: 'income statement',
@@ -547,8 +548,8 @@ function buildMain(t) {
     provenance: { summary: 'From payroll records, three days old. Confidence: authoritative.', raw: { wasDerivedFrom: 'payroll:paywell', generatedAtTime: 't-3d', confidence: 'authoritative' } },
     out: { disclosure: { caption: 'Disclosure: salary and start year only.' } },
     in: {
-      source: { reason: 'PAYROLL_IS_AUTHORITY_FOR_INCOME', caption: 'Source: Paywell is the authority for income.', rule: 'Balances: accept the account-holding bank. Income: accept the payroll provider.' },
-      fitness: { reason: 'PAYROLL_OUTRANKS_SELF_REPORT', caption: 'Fitness: payroll outranks Sam’s own note, so the payroll figure of 54,000 wins.', rule: 'Income: a payroll statement (confidence high) outranks a self-reported figure (confidence low). Use the payroll figure.' },
+      source: { reason: 'PAYROLL_IS_AUTHORITY_FOR_INCOME', caption: 'Trust framework: Paywell is the authority for income.', rule: 'Balances: accept the account-holding bank. Income: accept the payroll provider.' },
+      fitness: { reason: 'PAYROLL_OUTRANKS_SELF_REPORT', caption: 'Reliance: payroll outranks Sam’s own note, so the payroll figure of 54,000 wins.', rule: 'Income: a payroll statement (confidence high) outranks a self-reported figure (confidence low). Use the payroll figure.' },
     },
     beforeFitness: (tt) => tt.ev({ agent: 'sams-agent', part: 'memory', kind: 'recall', refs: tt.refs(['trust']),
       caption: 'Memory holds Sam’s own note: income 52,000, self-reported, lower confidence.' }),
@@ -570,8 +571,8 @@ function buildMain(t) {
     mandate: { caption: 'Mandate: applying to a regulated lender for a mortgage in principle is what Sam signed for.' },
     recipient: { reason: 'RECIPIENT_REGISTERED', caption: 'Recipient: North Bank is on the sector register, and its key matches.' },
     disclosure: { caption: 'Disclosure: the income figure and the balance summary only. No transactions, no employer details.' },
-    'data-terms': { caption: 'Data terms: both statements allow mortgage assessment by a lender. Their terms travel with the application.' },
-    'limits-approval': { caption: 'Limits and approval: an application commits Sam to nothing, so no approval is needed.' },
+    'data-terms': { caption: 'Conditions of use: both statements allow mortgage assessment by a lender. Their terms travel with the application.' },
+    'limits-approval': { caption: 'Mandate: an application commits Sam to nothing, so no approval is needed.' },
   }, ctx(app));
   t.decision('sams-agent', 'outbound-gate', 'GO', 'Outcome: go. The application may leave.');
   const p3 = t.packet(app);
@@ -580,10 +581,10 @@ function buildMain(t) {
   t.step = 12;
   t.ev({ agent: 'lender', part: 'inbound-gate', kind: 'message-in', packet: p3, refs: t.refs(['transport', 'data-access', 'meaning']), caption: 'The application reaches North Bank’s inbound gate.' });
   t.gate('lender', IN_ORDER, {
-    source: { caption: 'Source: income from a payroll provider and balances from the account-holding bank, as North Bank asked.' },
-    authority: { caption: 'Authority: the mandate leads back to Sam and allows applying to a regulated lender.' },
-    terms: { caption: 'Terms: mortgage assessment only, no onward sharing, delete after 90 days. North Bank accepts them.' },
-    fitness: { caption: 'Fitness: both statements are fresh and authoritative.' },
+    source: { caption: 'Trust framework: income from a payroll provider and balances from the account-holding bank, as North Bank asked.' },
+    authority: { caption: 'Mandate: the mandate leads back to Sam and allows applying to a regulated lender.' },
+    terms: { caption: 'Conditions of use: mortgage assessment only, no onward sharing, delete after 90 days. North Bank accepts them.' },
+    fitness: { caption: 'Reliance: both statements are fresh and authoritative.' },
   }, ctx(app));
   t.decision('lender', 'inbound-gate', 'ADMIT', 'Outcome: admit. The application passes to North Bank’s underwriting.');
   t.ev({ agent: 'lender', part: 'core', kind: 'propose', caption: 'North Bank’s underwriting decides: yes, in principle, for 270,000.' });
@@ -594,8 +595,8 @@ function buildMain(t) {
     content: { summary: 'Mortgage in principle: 270,000 over 25 years at 4.1%, fixed for 5 years. Valid 30 days.', raw: OFFER },
     evidence: { summary: 'Signed by North Bank. The acceptance must refer to this digest.', raw: { offerDigest: digest(OFFER) } },
     terms: { summary: 'Offer terms. Not binding until accepted by Sam.', raw: { binding: 'on-acceptance', offerDigest: digest(OFFER) } },
-    out: { disclosure: { caption: 'Disclosure: the offer only.' }, 'data-terms': NA('NO_LABELLED_DATA', 'The offer is North Bank’s own data.', 'Data terms: the offer is North Bank’s own data.') },
-    in: { source: { caption: 'Source: North Bank is the authority for its own offer.' }, authority: { caption: 'Authority: North Bank’s agent acts for North Bank.' } },
+    out: { disclosure: { caption: 'Disclosure: the offer only.' }, 'data-terms': NA('NO_LABELLED_DATA', 'The offer is North Bank’s own data.', 'Conditions of use: the offer is North Bank’s own data.') },
+    in: { source: { caption: 'Trust framework: North Bank is the authority for its own offer.' }, authority: { caption: 'Mandate: North Bank’s agent acts for North Bank.' } },
     admitCaption: 'Outcome: admit. The offer is passed to the core.',
   });
   t.ev({ agent: 'sams-agent', part: 'memory', kind: 'store', caption: 'The offer and its digest are stored in memory.' });
@@ -609,10 +610,10 @@ function buildMain(t) {
   t.gate('sams-agent', OUT_ORDER.slice(0, 5), {
     mandate: { caption: 'Mandate: accepting an offer is allowed, but only with Sam’s approval.' },
     disclosure: { caption: 'Disclosure: the acceptance names the offer and nothing more.' },
-    'data-terms': NA('NO_LABELLED_DATA', 'No personal data goes out.', 'Data terms: no personal data goes out.'),
-    'limits-approval': { verdict: 'ask-principal', reason: 'COMMITMENT_NEEDS_APPROVAL', rule: 'Accepting an offer is a commitment. Sam must approve the exact terms, bound to the offer digest.', caption: 'Limits and approval: accepting is a commitment, so the gate asks Sam first.' },
+    'data-terms': NA('NO_LABELLED_DATA', 'No personal data goes out.', 'Conditions of use: no personal data goes out.'),
+    'limits-approval': { verdict: 'ask-principal', reason: 'COMMITMENT_NEEDS_APPROVAL', rule: 'Accepting an offer is a commitment. Sam must approve the exact terms, bound to the offer digest.', caption: 'Mandate: accepting is a commitment, so the gate holds it for step-up authorization from Sam.' },
   }, ctx(acc));
-  t.decision('sams-agent', 'outbound-gate', 'ASK_PRINCIPAL', 'Outcome: ask the principal. The acceptance waits for Sam.');
+  t.decision('sams-agent', 'outbound-gate', 'ASK_PRINCIPAL', 'Step-up authorization: the acceptance waits for Sam.');
   t.ev({ agent: 'sams-agent', part: 'principal', kind: 'ask-principal',
     chat: { who: 'agent', text: 'North Bank offers a mortgage in principle: 270,000 over 25 years at 4.1%, fixed for 5 years, valid 30 days. Accept these exact terms?' },
     refs: t.refs(['commitments']), caption: 'The gate asks Sam to approve the exact terms of the offer.' });
@@ -620,18 +621,18 @@ function buildMain(t) {
     rule: { id: 'approval/offer-nb-5531', text: `Approval bound to offer digest ${digest(OFFER)}. A changed offer needs a new approval.` },
     refs: t.refs(['commitments']), caption: 'Sam approves. The approval is bound to the offer’s digest.' });
   t.gate('sams-agent', ['limits-approval', 'evidence'], {
-    'limits-approval': { reason: 'APPROVED_EXACT_TERMS', caption: 'Limits and approval: Sam approved these exact terms.' },
+    'limits-approval': { reason: 'APPROVED_EXACT_TERMS', caption: 'Mandate: Sam approved these exact terms.' },
   }, ctx(acc));
   t.decision('sams-agent', 'outbound-gate', 'GO', 'Outcome: go. The signed acceptance may leave.');
   t.deliver({ ...acc, sendCaption: 'Sam’s agent sends a signed acceptance that refers to the offer by its digest.',
-    in: { source: { caption: 'Source: Sam’s approval is signed by Sam’s key.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Fitness: nothing to judge.') },
+    in: { source: { caption: 'Trust framework: Sam’s approval is signed by Sam’s key.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: nothing to judge.') },
     admitCaption: 'Outcome: admit. North Bank records the agreement.' });
   t.exchange({ from: 'lender', to: 'sams-agent', kind: 'agreement-record', label: 'record of agreement',
     content: { summary: 'Signed record of what was agreed: offer offer-nb-5531, accepted.', raw: { agreement: 'agr-nb-0091', offerDigest: digest(OFFER), status: 'accepted' } },
     evidence: { summary: 'North Bank’s signature over the offer and the acceptance.', raw: { covers: ['offer-nb-5531', 'acceptance'] } },
     terms: { summary: 'Mortgage in principle, valid 30 days.', raw: { validDays: 30 } },
-    out: { 'data-terms': NA('NO_LABELLED_DATA', 'The record is North Bank’s own data.', 'Data terms: the record is North Bank’s own data.') },
-    in: { authority: { caption: 'Authority: North Bank’s agent acts for North Bank.' } },
+    out: { 'data-terms': NA('NO_LABELLED_DATA', 'The record is North Bank’s own data.', 'Conditions of use: the record is North Bank’s own data.') },
+    in: { authority: { caption: 'Mandate: North Bank’s agent acts for North Bank.' } },
     admitCaption: 'Outcome: admit. The record of agreement goes to the core.',
   });
   t.ev({ agent: 'sams-agent', part: 'memory', kind: 'store', caption: 'The signed record of agreement is stored in memory.' });

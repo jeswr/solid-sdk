@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Bounded page-side cache warming through StorageClient. The client supplied by
  * the app carries authentication; the worker only intercepts/caches its reads.
@@ -463,7 +464,8 @@ async function warmGetResponse(
   const buf = body.buffer ?? null;
   state.warmed += 1;
   // A successful GET establishes readability. StorageClient's allow describes
-  // user modes only, so allow.read=false can still mean public read access.
+  // user modes only, and is null when WAC-Allow may describe an anonymous
+  // caller, so it cannot prove a resource unreadable.
   // Let a refused listing (or child GET) prune the subtree instead.
   if (item.kind === 'typeIndex')
     for (const url of typeIndexTargets(item.url, decodeBody(buf)))

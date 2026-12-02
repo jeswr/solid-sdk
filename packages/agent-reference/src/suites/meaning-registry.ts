@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 /** The registry suite interprets one qualified field; the signed payroll claim stays intact. */
@@ -28,6 +29,7 @@ async function checkEmployment(
     resolver: DocumentResolver;
     trust: TrustStore;
     publisherBlock?: PublisherBlockCheck;
+    onPublisher?: (publisher: string) => void;
     at: string;
     verifier: string;
     record: <T extends { type: string }>(record: T) => void;

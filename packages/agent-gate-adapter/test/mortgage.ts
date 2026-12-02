@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 /** biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers. */
 
@@ -64,7 +65,7 @@ import { MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { TraceRecorder } from "@jeswr/agent-reference/trace/recorder";
-import { TRACE_SCHEMA, type TraceFile } from "@jeswr/agent-reference/trace/types";
+import { TRACE_SCHEMA, type TraceEvent, type TraceFile } from "@jeswr/agent-reference/trace/types";
 import { TrustResolver } from "@jeswr/agent-reference/trust/resolver";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { writeMessagePacket } from "@jeswr/agent-reference/wire/message-packet";
@@ -208,10 +209,11 @@ export async function mortgageFixture({
       },
     ],
   });
+  const lenderTrust = await trustWith(lender, applicant, false);
   const lenderRuntime = await AgentRuntime.create({
     ...common(lender),
     ledger: new MemoryLedger(),
-    trust: await trustWith(lender, applicant, false),
+    trust: lenderTrust,
     handlers: [
       new LenderPrequalHandler({
         lender: NORTH.party,
@@ -221,7 +223,18 @@ export async function mortgageFixture({
         store: purposeStore,
       }),
     ],
-    gates: { taskId, name, sink: recorder.sink("lender"), reliance: MORTGAGE_RELIANCE },
+    gates: {
+      taskId,
+      name,
+      sink: recorder.sink("lender"),
+      reliance: MORTGAGE_RELIANCE,
+      resolver: new TrustResolver({
+        principal: NORTH.name,
+        trust: lenderTrust,
+        ownList: [{ party: SAM.party, tasks: representationOperations }],
+        name,
+      }),
+    },
   });
   recorder.step(1);
   const admitted = await runtime.admitStatements(wallet, {
@@ -508,7 +521,32 @@ export async function mortgageFixture({
       const observed = await trace();
       if (process.env.RECORD_ADAPTER_TRACE === "1")
         writeFileSync(fixturePath, `${JSON.stringify(observed, null, 2)}\n`);
-      expect(observed).toEqual(JSON.parse(readFileSync(fixturePath, "utf8")));
+      const recorded: TraceFile = JSON.parse(readFileSync(fixturePath, "utf8"));
+      // The published trace predates the lender's own-list resolver. Check the new
+      // evidence, then compare the rest of the trace using the original presentation.
+      const events = observed.events.map((event): TraceEvent => {
+        const original = recorded.events[event.seq - 1];
+        if (event.agent !== "lender" || original?.resolution) return event;
+        const { resolution, ...legacy } = event;
+        if (event.check === "recipient" && event.reason === "recipient-established") {
+          expect(resolution).toMatchObject({
+            answer: `Accepted, for ${PREQUAL_OP.id} only.`,
+            path: [{ kind: "own-list" }],
+          });
+          return {
+            ...legacy,
+            caption: "Sam's agent is reached through the key pinned when the two were introduced.",
+          };
+        }
+        if (event.check === "source" && event.reason === "source-accepted") {
+          const { rule, ...source } = legacy;
+          expect(resolution?.path).toMatchObject([{ kind: "own-list" }]);
+          expect(rule).toBeDefined();
+          return source;
+        }
+        return event;
+      });
+      expect({ ...observed, events }).toEqual(recorded);
     },
     ledgerEntries: () => ledger.entries(),
     paymentCalls: () => payments,

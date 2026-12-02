@@ -61,6 +61,7 @@ import {
   PARTIAL_REVOKE,
   RECORD_CHANGED,
   RECORDS_UNTRUSTED,
+  partialRevokeText,
   REVOKE_FAILED,
   REVOKE_SCOPE,
   REVOKE_UNSUPPORTED,
@@ -72,6 +73,7 @@ import {
   type HistoryEntry,
   HistoryRevokeError,
   HistoryUntrustedError,
+  IncompleteFolderCheckError,
 } from "../src/apps/home/lib/permissions/history";
 import { UnsupportedAccessError } from "../src/apps/home/lib/permissions/vocab";
 import { type HistoryBinding, useAccessHistory } from "../src/apps/home/state/history";
@@ -119,7 +121,12 @@ beforeEach(() => {
     reset: async () => {},
   };
   mocks.read.mockResolvedValue([active, denied, removed]);
-  mocks.revoke.mockResolvedValue({ removed: [], alreadyGone: [] });
+  mocks.revoke.mockResolvedValue({
+    removed: [],
+    alreadyGone: [],
+    copiesRemoved: [],
+    stillHeld: [],
+  });
   mocks.trusted.mockResolvedValue(undefined);
 });
 
@@ -428,4 +435,30 @@ it("looks up names only at public HTTPS WebIDs, without a referrer", async () =>
     referrerPolicy: "no-referrer",
   });
   vi.stubGlobal("fetch", realFetch);
+});
+
+it("words a partial revoke without naming a place both removed and not removed", () => {
+  const folder = `${ROOT}notes/`;
+  const items = Array.from({ length: 12 }, (_, i) => `${ROOT}notes/${i}.ttl`);
+  const text = partialRevokeText(
+    new HistoryRevokeError(
+      [folder],
+      [
+        ...items.map((url) => ({ url, error: new Error("x") })),
+        { url: items[0] as string, error: new Error("again") },
+        { url: folder, error: new IncompleteFolderCheckError() },
+        { url: folder, error: new IncompleteFolderCheckError() },
+      ],
+    ),
+    ROOT,
+  );
+  expect(text).toContain(PARTIAL_REVOKE);
+  expect(text).toContain("and 2 more.");
+  expect(text).toContain("Not everything inside notes/ could be checked");
+  expect(text).not.toContain("notes/, notes/");
+  expect(text).toContain("Removed: notes/.");
+  expect(text).not.toMatch(/Not removed:[^.]*notes\/[,.]/);
+  expect(
+    partialRevokeText(new HistoryRevokeError([], [{ url: folder, error: new Error("x") }]), ROOT),
+  ).toBe(`${PARTIAL_REVOKE} Not removed: notes/.`);
 });

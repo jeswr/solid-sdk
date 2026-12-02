@@ -138,6 +138,9 @@ it("the public testing helper supports subscriptions, empty events, transport an
   expect(first).toHaveBeenCalledTimes(1);
   expect(await fake.auth.identity()).toBeNull();
   expect(await (await fake.auth.fetch("https://storage.example/")).text()).toBe("private files");
+  expect(await (await fake.auth.nonInteractiveFetch("https://storage.example/")).text()).toBe(
+    "private files",
+  );
   // Account-pinned reads use the same transport mock as the default fetch.
   const pinned = fake.auth.fetchFor({ webId: WEB_ID, issuer: identity.issuer });
   expect(pinned).toBe(fake.auth.fetch);

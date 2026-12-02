@@ -34,6 +34,7 @@ import {
   HistoryRevokeError,
   HistoryUnfinishedError,
   HistoryUntrustedError,
+  IncompleteFolderCheckError,
   isActiveGrant,
   placesText,
   type RevokeOutcome,
@@ -79,18 +80,42 @@ function revokeErrorText(caught: unknown, storage: string): string {
   if (caught instanceof HistoryChangedError)
     return caught.message === DEFAULT_CHANGED ? RECORD_CHANGED : caught.message;
   if (caught instanceof HistoryUnfinishedError) return caught.message;
-  if (caught instanceof HistoryRevokeError)
-    return `${PARTIAL_REVOKE} Not removed: ${caught.failed.map(({ url }) => relativePath(url, storage)).join(", ")}.${
-      caught.removed.length
-        ? ` Removed: ${caught.removed.map((url) => relativePath(url, storage)).join(", ")}.`
-        : ""
-    }`;
+  if (caught instanceof HistoryRevokeError) return partialRevokeText(caught, storage);
   console.error("Revoking access failed", caught);
   return REVOKE_FAILED;
 }
 /** What a removal does and does not do, shown wherever removing is offered. */
 export const REVOKE_SCOPE =
-  "This removes only the access this approval gave. They may still have access to these places another way: through a parent folder, a group, public sharing, or a copy kept inside a subfolder.";
+  "This removes only the access this approval gave, including copies of it kept on items inside a shared folder. They may still have access to these places another way: through a parent folder, a group, public sharing, or something shared with them directly.";
+
+/** Name up to ten places, then say how many more. */
+function placeList(urls: readonly string[], storage: string): string {
+  const names = urls.slice(0, 10).map((url) => relativePath(url, storage));
+  return urls.length > 10 ? `${names.join(", ")} and ${urls.length - 10} more` : names.join(", ");
+}
+
+/** What a partial revoke changed and what it left, without listing a place as both. */
+export function partialRevokeText(error: HistoryRevokeError, storage: string): string {
+  const unchecked = [
+    ...new Set(
+      error.failed
+        .filter(({ error: cause }) => cause instanceof IncompleteFolderCheckError)
+        .map(({ url }) => url),
+    ),
+  ];
+  const notRemoved = [
+    ...new Set(
+      error.failed
+        .filter(({ error: cause }) => !(cause instanceof IncompleteFolderCheckError))
+        .map(({ url }) => url),
+    ),
+  ];
+  return `${PARTIAL_REVOKE}${notRemoved.length ? ` Not removed: ${placeList(notRemoved, storage)}.` : ""}${
+    unchecked.length
+      ? ` Not everything inside ${placeList(unchecked, storage)} could be checked; if trying again doesn't help, remove what's left in Permissions.`
+      : ""
+  }${error.removed.length ? ` Removed: ${placeList(error.removed, storage)}.` : ""}`;
+}
 
 /** A WebID is the identity: shown whole, selectable, and wrapped rather than cut off. */
 function WebId({ id }: { id: string }) {
@@ -146,6 +171,10 @@ export function ActiveGrantRow({
         `Removed the access this approval gave ${name}. ${name} may still have access another way; check Permissions.${
           outcome.alreadyGone.length
             ? ` ${placesText(outcome.alreadyGone.length)} no longer exist, so there was nothing to remove there.`
+            : ""
+        }${
+          outcome.stillHeld.length
+            ? ` ${name} still has their own access to ${placesText(outcome.stillHeld.length)} inside: ${placeList(outcome.stillHeld, storage)}. Change it in Permissions.`
             : ""
         }`,
       );

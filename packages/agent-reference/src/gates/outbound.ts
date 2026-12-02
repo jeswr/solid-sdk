@@ -1,3 +1,8 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -104,17 +109,20 @@ import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from ".
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import {
   type AdmittedFact,
+  type AuthorityRefusal,
   alternativeInstalled,
   type CheckVerdict,
   checkRefs,
   claimRequest,
   defaultName,
+  factAuthorities,
   type GateContext,
   type GateMemory,
   type ItemTerms,
   idWords,
   NOT_APPLICABLE,
   PASS_CODE,
+  recheckRetainedAuthorities,
   refsFor,
   resolutionTrace,
   ruleText,
@@ -315,7 +323,103 @@ export class OutboundGate {
     };
   }
 
-  private readonly pendingGo = new Set<string>();
+  private readonly pendingGo = new Map<string, readonly Iri[]>();
+  private authorities?: Set<Iri>;
+
+  /** The authorities relied on by the successful check of this exact action. */
+  actionAuthorities(intent: ActionIntent): readonly Iri[] {
+    return this.pendingGo.get(actionDigest(intent)) ?? [];
+  }
+
+  private relyOnResolution(resolution: Resolution | undefined): void {
+    if (resolution?.outcome === "accepted")
+      for (const authority of resolution.authorities ?? []) this.authorities?.add(authority);
+  }
+
+  private relyOnRetainedAuthorities(authorities: readonly Iri[] | undefined, at: string) {
+    const refusal = recheckRetainedAuthorities(this.deps.gate.resolver, authorities, at);
+    if (!refusal) for (const party of authorities ?? []) this.authorities?.add(party);
+    return refusal;
+  }
+
+  private refuseRetainedSource(
+    verdicts: CheckVerdict[],
+    subject: string,
+    refusal: AuthorityRefusal,
+  ) {
+    const reason = "source-not-authoritative";
+    const caption = refusal.detail;
+    this.verdict(verdicts, subject, "evidence", "fail", caption, {
+      reason,
+      ...(refusal.block ? resolutionTrace(refusal.block, this.deps.gate) : {}),
+    });
+    this.decide("stop", caption, reason);
+    return reason;
+  }
+
+  /** CORE-K-3 for the authorities an effect or release relies on. */
+  checkAuthorityBlocks(
+    authorities: readonly Iri[],
+    at: string,
+    question?: (party: Iri) => string | undefined,
+  ) {
+    if (!authorities.length) return undefined;
+    const resolver = this.deps.gate.resolver;
+    if (!resolver)
+      return { detail: "The current own-list policy is unavailable for the retained authorities." };
+    for (const party of authorities) {
+      if (!isAuthorityIri(party))
+        return { detail: "Reliance requires absolute IRIs for the supporting authorities." };
+      const block = resolver.resolveBlock({
+        party,
+        at,
+        question: question?.(party) ?? `May the agent still rely on ${party} for this release?`,
+      });
+      if (block)
+        return {
+          detail: block.path[0]?.says ?? block.answer,
+          block,
+        };
+    }
+  }
+
+  checkReleaseAuthorities(message: AnyMessage, authorities: readonly Iri[] | undefined) {
+    const recipient = this.releaseRecipientRefusal(message.to);
+    if (recipient) return { ...recipient, recipient: true };
+    if (authorities === undefined) return { detail: "Release authority provenance is missing." };
+    const parties = new Set(authorities);
+    if (message.to?.party) parties.add(message.to.party);
+    if (message.to?.actor) parties.add(message.to.actor);
+    return this.checkAuthorityBlocks([...parties], this.deps.now());
+  }
+
+  refuseQueuedRelease(
+    message: AnyMessage,
+    refusal: { detail: string; block?: Resolution; recipient?: boolean },
+  ): void {
+    const gate = this.deps.gate;
+    const check = refusal.recipient ? "recipient" : "evidence";
+    gate.sink?.emit({
+      part: "outbound-gate",
+      kind: "check",
+      check,
+      verdict: "fail",
+      messageId: message.id,
+      caption: refusal.detail,
+      ...checkRefs(gate, check),
+      reason: "not-authorised",
+      ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
+    });
+    gate.sink?.emit({
+      part: "outbound-gate",
+      kind: "decision",
+      verdict: OUTCOME_VERDICT.stop,
+      outcome: "stop",
+      messageId: message.id,
+      caption: refusal.detail,
+      reason: "not-authorised",
+    });
+  }
   private activePayment: PaymentFacts | undefined;
   private activePaymentDocument: unknown;
 
@@ -507,7 +611,10 @@ export class OutboundGate {
         at,
         question: `May the agent rely on ${this.name(platform)} for term approval?`,
       });
-      if (!blocked) return false;
+      if (!blocked) {
+        this.authorities?.add(platform);
+        return false;
+      }
       caption = "The agent cannot rely on the blocked deliberation platform for term approval.";
     }
     const reason = "source-not-authoritative";
@@ -1293,18 +1400,29 @@ export class OutboundGate {
     mayAskBudget = true,
     actionApprovalUnavailable?: string,
   ): Release {
-    const checked = this.checkAction(
-      intent,
-      decision,
-      evidence,
-      budgetExceeded,
-      approval,
-      mayAskBudget && actionApprovalUnavailable === undefined,
-      actionApprovalUnavailable,
-    );
-    if (!this.deps.stopped?.()) return checked;
     const subject = actionDigest(intent);
     this.pendingGo.delete(subject);
+    const previous = this.authorities;
+    const authorities = new Set<Iri>();
+    this.authorities = authorities;
+    let checked: Release;
+    try {
+      checked = this.checkAction(
+        intent,
+        decision,
+        evidence,
+        budgetExceeded,
+        approval,
+        mayAskBudget && actionApprovalUnavailable === undefined,
+        actionApprovalUnavailable,
+      );
+    } finally {
+      this.authorities = previous;
+    }
+    if (!this.deps.stopped?.()) {
+      if (checked.outcome === "go") this.pendingGo.set(subject, [...authorities]);
+      return checked;
+    }
     const verdicts = [...checked.verdicts];
     this.stopForPrincipal(subject, intent.conversation, verdicts);
     return {
@@ -1414,6 +1532,7 @@ export class OutboundGate {
     let paymentApprovalReason: string | undefined;
     let paymentApproved = false;
     if (scope.action === "pay") {
+      let bindingRefusal: AuthorityRefusal | undefined;
       const facts = PaymentFacts.fromIntent(
         intent,
         this.deps.identity.party ?? this.deps.identity.actor,
@@ -1476,6 +1595,14 @@ export class OutboundGate {
             this.deps.now(),
             this.deps.identity.actor,
             (label) => this.recipientAllows(scope.recipient, label),
+            (fact) => {
+              const current = this.deps.memory.facts.get(fact.id);
+              bindingRefusal = this.relyOnRetainedAuthorities(
+                current ? factAuthorities(current) : undefined,
+                this.deps.now(),
+              );
+              return bindingRefusal ? "source-not-authoritative" : undefined;
+            },
           ),
         mandate: () =>
           decision.outcome === "deny" || decision.outcome === "indeterminate"
@@ -1505,8 +1632,13 @@ export class OutboundGate {
           subject,
           v.check === "receipt" ? "receipt" : v.check,
           v.ok ? "pass" : v.ask ? "ask-principal" : "fail",
-          v.fact,
-          { reason: v.reason ?? PASS_CODE[v.check] },
+          (v.check === "P4" ? bindingRefusal?.detail : undefined) ?? v.fact,
+          {
+            reason: v.reason ?? PASS_CODE[v.check],
+            ...(v.check === "P4" && bindingRefusal?.block
+              ? resolutionTrace(bindingRefusal.block, ctx)
+              : {}),
+          },
         );
       if (result.ok) {
         this.checkedPayments.set(subject, facts);
@@ -1517,7 +1649,7 @@ export class OutboundGate {
         const outcome = missing ? "ask-more" : "stop";
         this.decide(
           outcome,
-          result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
+          bindingRefusal?.detail ?? result.verdicts.at(-1)?.fact ?? "The payment is stopped.",
           result.reason,
         );
         if (result.reason === "amount-differs")
@@ -1736,29 +1868,48 @@ export class OutboundGate {
       };
     }
 
+    const denyRetainedSource = (block: AuthorityRefusal): Release => {
+      const reason = this.refuseRetainedSource(verdicts, subject, block);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
+    };
+    const at = this.deps.now();
+    // A held self-report may be put to the principal without admitting it as a fact.
+    // Apply the own-list veto to its issuer wherever an own-list policy is installed.
+    if (ctx.resolver)
+      for (const held of reliance) {
+        const block = this.relyOnRetainedAuthorities([String(held.statement.issuer)], at);
+        if (block) return denyRetainedSource(block);
+      }
     for (const claimType of requiredClaims) {
-      const admitted = [...this.deps.memory.facts.values()].some(
-        (f) =>
-          f.claimType === claimType &&
-          taskItems.some((i) => i.id === f.id && i.accepted && i.digest === f.digest) &&
-          !!f.statement &&
+      let blocked: AuthorityRefusal | undefined;
+      const admitted = [...this.deps.memory.facts.values()].find((fact) => {
+        if (fact.claimType !== claimType || !fact.statement) return false;
+        if (
+          !taskItems.some(
+            (item) => item.id === fact.id && item.accepted && item.digest === fact.digest,
+          ) ||
           fitnessOf(
             StatementQualityNode.from({
-              ...f.statement,
-              method: f.method ?? f.statement.method,
+              ...fact.statement,
+              method: fact.method ?? fact.statement.method,
             } as unknown as import("./quality.js").QualityClaim),
             ctx.reliance,
-            this.deps.now(),
-          ).verdict === "pass" &&
-          evaluateItemTerms(f.terms, {
+            at,
+          ).verdict !== "pass" ||
+          evaluateItemTerms(fact.terms, {
             name: this.deps.gate.name,
             agent: this.deps.identity.actor,
             action: "use",
-            target: f.id,
+            target: fact.id,
             purpose: scope.purpose,
-            at: this.deps.now(),
-          }).verdict === "pass",
-      );
+            at,
+          }).verdict !== "pass"
+        )
+          return false;
+        const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+        blocked ??= block;
+        return !block;
+      });
       const proposedSupport = [intent.parameters.support, intent.parameters.evidence].flatMap(
         (v) => (Array.isArray(v) ? v : []),
       );
@@ -1771,6 +1922,7 @@ export class OutboundGate {
         !evidence.some((item) => this.deps.authoredProofSupports?.(intent, item, claimType))
       ) {
         if (reliance.some((h) => h.statement.claimType === claimType)) continue;
+        if (blocked) return denyRetainedSource(blocked);
         const refusal = Object.entries(this.deps.memory.refusals).find(([key]) =>
           key.startsWith(`${ctx.taskId ?? scope.conversation}|${claimType}|`),
         )?.[1];
@@ -1851,6 +2003,12 @@ export class OutboundGate {
     const support = [intent.parameters.support, intent.parameters.evidence].flatMap((v) =>
       Array.isArray(v) ? v : [],
     );
+    for (const id of support) {
+      const fact = this.disclosedFact(intent, String(id));
+      if (!fact) continue;
+      const block = this.relyOnRetainedAuthorities(factAuthorities(fact), at);
+      if (block) return denyRetainedSource(block);
+    }
     if (
       support.some((id) => !this.disclosedFact(intent, String(id)) && !relianceIds.has(String(id)))
     ) {
@@ -2322,7 +2480,6 @@ export class OutboundGate {
           },
         },
       );
-      this.pendingGo.add(subject);
       return { outcome: "go", verdicts, decision };
     }
     this.verdict(
@@ -2347,7 +2504,6 @@ export class OutboundGate {
             }
           : {},
     );
-    this.pendingGo.add(subject);
     return { outcome: "go", verdicts, decision };
   }
 
@@ -2370,6 +2526,18 @@ export class OutboundGate {
       at: this.deps.now(),
     });
     return resolution ? { party: label, resolution } : undefined;
+  }
+
+  private releaseRecipientRefusal(address: Partial<AudienceRef> | undefined) {
+    if (!address?.party && !address?.actor) return undefined;
+    if (!this.deps.gate.resolver)
+      return { detail: "The current own-list policy is unavailable for the recipient." };
+    const blocked = this.recipientBlock(address);
+    if (blocked)
+      return {
+        detail: blocked.resolution.path[0]?.says ?? blocked.resolution.answer,
+        block: blocked.resolution,
+      };
   }
 
   /** Recipient: looked up through the trust resolver. Returns false when it fails. */
@@ -2398,6 +2566,7 @@ export class OutboundGate {
       );
       return false;
     }
+    if (resolver && party) this.authorities?.add(party);
     const needsRegistration =
       !!party && !!this.deps.recipientPinned && !this.deps.recipientPinned(party, purpose);
     if (needsRegistration && (!gate.trust?.levels.includes("register") || !resolver || !task)) {
@@ -2444,6 +2613,7 @@ export class OutboundGate {
     });
     const resolution = resolutionTrace(r, this.deps.gate);
     if (r.outcome === "accepted") {
+      this.relyOnResolution(r);
       this.verdict(verdicts, subject, "recipient", "pass", `${this.name(party)}: ${r.answer}`, {
         ...resolution,
         ...(r.rule ? { rule: { id: r.rule.id, text: r.path.at(-1)?.says ?? r.answer } } : {}),
@@ -2492,20 +2662,23 @@ export class OutboundGate {
 
   private registeredRecipient(actor?: Iri, party?: Iri, task?: Iri): boolean {
     const gate = this.deps.gate;
-    return (
-      !!actor &&
-      !!party &&
-      !!task &&
-      this.deps.recipientBound?.(actor, party) === true &&
-      gate.trust?.levels.includes("register") === true &&
-      gate.resolver?.resolveRecipient({
-        party,
-        task,
-        taskLabel: gate.taskLabel?.(task) ?? idWords(task, this.name),
-        registeredRole: true,
-        at: this.deps.now(),
-      }).outcome === "accepted"
-    );
+    if (
+      !actor ||
+      !party ||
+      !task ||
+      this.deps.recipientBound?.(actor, party) !== true ||
+      !gate.trust?.levels.includes("register")
+    )
+      return false;
+    const resolution = gate.resolver?.resolveRecipient({
+      party,
+      task,
+      taskLabel: gate.taskLabel?.(task) ?? idWords(task, this.name),
+      registeredRole: true,
+      at: this.deps.now(),
+    });
+    this.relyOnResolution(resolution);
+    return resolution?.outcome === "accepted";
   }
 
   /** Disclosure: is what goes out what the request and the purpose need, and no more? */
@@ -2648,13 +2821,15 @@ export class OutboundGate {
 
   private recipientRole(party: string | undefined, role: string): Resolution | undefined {
     if (!party) return undefined;
-    return this.deps.gate.resolver?.resolveRecipient({
+    const resolution = this.deps.gate.resolver?.resolveRecipient({
       party,
       task: role,
       taskLabel: idWords(role, this.name),
       registeredRole: true,
       at: this.deps.now(),
     });
+    this.relyOnResolution(resolution);
+    return resolution;
   }
 
   private recipientAllows(party: string | undefined, role: string): boolean {
@@ -3118,10 +3293,31 @@ export class OutboundGate {
 
   /** UNS-9 / CORE-OUT-12: a real release boundary, independent of trace collection. */
   checkMessage(message: AnyMessage, opts: Parameters<OutboundGate["checkMessageRelease"]>[1] = {}) {
-    const checked = this.checkMessageRelease(message, opts);
-    if (!this.deps.stopped?.()) return checked;
-    this.stopForPrincipal(checked.digest, message.conversation);
-    return { ...checked, outcome: "stop" as const, reason: "stopped-by-principal" };
+    const previous = this.authorities;
+    const authorities = new Set(opts.intent ? this.actionAuthorities(opts.intent) : []);
+    this.authorities = authorities;
+    try {
+      const checked = this.checkMessageRelease(message, opts);
+      if (this.deps.stopped?.()) {
+        this.stopForPrincipal(checked.digest, message.conversation);
+        return { ...checked, outcome: "stop" as const, reason: "stopped-by-principal" };
+      }
+      if (checked.outcome === "go") {
+        const refusal = this.checkReleaseAuthorities(message, [...authorities]);
+        if (refusal) {
+          this.refuseQueuedRelease(message, refusal);
+          return {
+            ...checked,
+            outcome: "stop" as const,
+            reason: "not-authorised",
+            detail: refusal.detail,
+          };
+        }
+      }
+      return { ...checked, authorities: [...authorities] };
+    } finally {
+      this.authorities = previous;
+    }
   }
 
   private checkMessageRelease(
@@ -3138,6 +3334,7 @@ export class OutboundGate {
   ): {
     outcome: OutboundOutcome;
     reason?: string;
+    detail?: string;
     digest: string;
     intent: ActionIntent;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
@@ -3384,23 +3581,26 @@ export class OutboundGate {
     // CORE-K-3: the release boundary reads the principal's block before the registration
     // check and before the shortcut that skips the recipient check for a matching intent. An
     // address that names only the actor is checked against the party its key is bound to.
-    const releaseBlock = this.recipientBlock(envelope.to);
-    if (releaseBlock) {
+    const recipientRefusal = this.releaseRecipientRefusal(envelope.to);
+    if (recipientRefusal) {
+      const { block, detail } = recipientRefusal;
       this.verdict(
         verdicts,
         digest,
         "recipient",
         "fail",
-        `${this.name(releaseBlock.party)}: ${releaseBlock.resolution.answer}`,
-        { reason: "not-authorised", ...resolutionTrace(releaseBlock.resolution, this.deps.gate) },
+        block ? `${this.name(intent.recipient)}: ${block.answer}` : detail,
+        { reason: "not-authorised", ...(block && resolutionTrace(block, this.deps.gate)) },
       );
       this.decide(
         "stop",
-        "The principal blocked this recipient; nothing leaves.",
+        block ? "The principal blocked this recipient; nothing leaves." : detail,
         "not-authorised",
       );
-      return finish("stop", "not-authorised");
+      return { ...finish("stop", "not-authorised"), detail };
     }
+    if (envelope.to?.party) this.authorities?.add(envelope.to.party);
+    if (envelope.to?.actor) this.authorities?.add(envelope.to.actor);
     if (
       this.deps.recipientPinned &&
       envelope.to &&
@@ -3620,6 +3820,8 @@ export class OutboundGate {
           return finish("stop", "evidence-invalid");
         }
         if (fact) {
+          const block = this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
+          if (block) return finish("stop", this.refuseRetainedSource(verdicts, digest, block));
           const needed = purpose ? purposes?.[purpose] : undefined;
           const reason = !needed
             ? "missing-context"
@@ -4300,9 +4502,9 @@ export class OutboundGate {
   }
 
   /** Evidence, then go, for an effect (no message): the activity is recorded first. */
-  sealEffect(intent: ActionIntent, releaseId: string, params: unknown): void {
+  sealEffect(intent: ActionIntent, releaseId: string, params: unknown) {
     this.setAction(intent);
-    this.deps.reservePayment?.(intent, releaseId);
+    const abortPayment = this.deps.reservePayment?.(intent, releaseId, true);
     this.pendingGo.delete(actionDigest(intent));
     const verdicts: CheckVerdict[] = [];
     this.verdict(
@@ -4325,7 +4527,7 @@ export class OutboundGate {
       { effectRelease: true },
       this.releaseObservation(intent, [intent.parameters, params]),
     );
-    this.deps.consumeApproval?.(intent);
+    return abortPayment;
   }
 
   /** The principal starts something in chat. */
