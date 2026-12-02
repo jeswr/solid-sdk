@@ -415,3 +415,21 @@
 .hm-page :where(button, [data-slot="button"]) {
   min-height: 40px;
 }
+.hm-domain-search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 480px;
+  padding-block: var(--space-2);
+}
+.hm-search-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hm-search-more a {
+  overflow-wrap: anywhere;
+}
