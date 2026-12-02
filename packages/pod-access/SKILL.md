@@ -303,7 +303,10 @@ later one. A finish racing a revoke can still re-apply one target: revoke again 
 profile, or storage description solid:owner). The session fetch reads discovery only on the target's
 origin (`originOnly` guard) and reads the profile or POSTs only inside the described storage root
 (never an assumed origin root: shared-origin pods are separate); everything else goes only through
-`publicFetch` with `publicHttpsUrl`. Validate and
+`publicFetch` with `publicHttpsUrl`. Without a found pim:Storage root (no `rel="type"` Link, or
+a target deeper than the 8-ancestor walk) the session is never used, so callers without
+`publicFetch` (e.g. the suite's WAC sharing adapter) get `no-inbox` with no fallback; keep this
+documented in README. Validate and
 discover before the single POST; refusals are typed `AccessRequestError` codes (README).
 `denyUnreadable` records a create-only, records-key-named denial for an unreadable inbox member
 (verified as a listed member inside storage, never a readable request); `listRequests` hides those

@@ -1008,7 +1008,12 @@ storage description's `solid:owner`. The session `fetch` reads storage discovery
 origin, and reads the owner profile and POSTs only inside the target's storage root as its storage
 description establishes it (never an assumed origin root, so another pod on a shared origin gets
 no credentials). An owner profile or inbox elsewhere is reached only through `publicFetch`
-(credentials omitted, public HTTPS), and without it the call refuses. Failures throw `AccessRequestError`
+(credentials omitted, public HTTPS), and without it the call refuses. Limits: without an explicit `owner` or
+`inbox`, discovery needs a storage description; and to use the session at all, the target's storage
+root must be found (an ancestor advertising `rel="type"` pim:Storage within the storage-description
+walk, at most 8 ancestors). On servers that send no pim:Storage Link header, or for targets deeper
+than that walk, the profile and inbox can only be reached through `publicFetch`, so a caller without
+one gets `no-inbox` with no fallback. The suite's WAC sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError`
 with `code`: `invalid` (requester, target with query/fragment, modes without read or write, text
 over `MAX_REQUEST_TEXT`), `no-inbox` (discovery), `forbidden` (inbox 401/403) or `failed`; only
 `failed` can follow a write attempt. Returns `{ inbox, url }` (`url` only for a Location inside
