@@ -70,7 +70,13 @@ export function memoryAccess(model: "wac" | "acp" = "wac") {
     | undefined;
   const suffix = model === "wac" ? ".acl" : ".acr";
   function advertise(url: string, endpoint = url + suffix) {
-    heads.set(url, { link: `<${endpoint}>; rel="acl"` });
+    // A WAC server (CSS) reports the requester's permissions on every resource it governs.
+    heads.set(
+      url,
+      model === "wac"
+        ? { link: `<${endpoint}>; rel="acl"`, "wac-allow": 'user="read write append control"' }
+        : { link: `<${endpoint}>; rel="acl"` },
+    );
   }
   function put(url: string, body: string, etag: string | null = '"1"') {
     docs.set(url, { body, etag });

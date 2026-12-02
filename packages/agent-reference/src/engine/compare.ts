@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
@@ -211,6 +212,16 @@ function inMessageRun(run: ComparisonRun, check: TraceEvent): boolean {
 
 function witnessCheck(run: ComparisonRun, decision: TraceEvent, witness: DecisionWitness) {
   if (witness.check === undefined) return false;
+  // A masked service refusal can carry the failed check on the decision itself.
+  if (
+    witness.outcome === "refuse" &&
+    decision.outcome === "refuse" &&
+    decision.part === "inbound-gate" &&
+    decision.verdict === "fail" &&
+    decision.check === witness.check &&
+    decision.reason === witness.reason
+  )
+    return true;
   return run.events.some(
     (check) =>
       check.seq < decision.seq &&

@@ -1,6 +1,6 @@
 {
   "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)",
   "schema": "agent-scenario/0.2",
   "id": "mortgage-income-answer",
   "useCase": "mortgage",
@@ -94,7 +94,7 @@
       }
     },
     "operations": {
-      "urn:op:mortgage:income-annual": {
+      "urn:op:dataset-query": {
         "version": "0.1",
         "label": "Ask for annual income from payroll",
         "pattern": "invoke",
@@ -103,20 +103,6 @@
           "https://w3id.org/jeswr/awp#purpose/credit-assessment"
         ],
         "requiresRepresentation": true
-      }
-    },
-    "vocabulary": {
-      "input.rule": {
-        "type": "identifier"
-      },
-      "input.subject": {
-        "type": "identifier"
-      },
-      "input.assurance": {
-        "type": "code",
-        "values": [
-          "by-source"
-        ]
       }
     }
   },
@@ -153,15 +139,6 @@
       "runs": "issuer-only"
     },
     {
-      "id": "paywell-agent",
-      "identity": "https://paywell.example/agents/payroll#agent",
-      "actor": "https://paywell.example/agents/payroll#agent",
-      "actsFor": "paywell",
-      "name": "The fictional payroll provider’s agent",
-      "role": "agent",
-      "runs": "agent"
-    },
-    {
       "id": "harbour",
       "identity": "https://harbourbank.example/#org",
       "name": "Harbour Bank, Sam’s fictional bank",
@@ -170,45 +147,18 @@
     }
   ],
   "trust": {
-    "introductions": [
-      [
-        "north-agent",
-        "paywell-agent"
-      ]
-    ],
+    "introductions": [],
     "ownLists": {
       "north-agent": [
         {
           "party": "https://paywell.example/#org",
           "tasks": [
-            "urn:op:mortgage:income-annual"
-          ]
-        }
-      ],
-      "paywell-agent": [
-        {
-          "party": "https://northbank.example/#org",
-          "tasks": [
-            "urn:op:mortgage:income-annual"
+            "urn:op:dataset-query"
           ]
         }
       ]
     },
     "sources": {
-      "paywell-agent": [
-        {
-          "id": "urn:source:paywell-monthly",
-          "version": "1",
-          "source": "https://paywell.example/#org",
-          "claimTypes": [
-            "income.gross.monthly-series",
-            "income.gross.annual"
-          ],
-          "subjects": [
-            "https://sam.example/#me"
-          ]
-        }
-      ],
       "north-agent": [
         {
           "id": "urn:source:paywell-annual",
@@ -236,113 +186,7 @@
       ]
     }
   },
-  "statements": [
-    {
-      "id": "income",
-      "issuer": "paywell",
-      "subject": "https://sam.example/#me",
-      "kind": "income.gross.monthly-series",
-      "value": {
-        "type": "EvidenceStatement",
-        "version": 1,
-        "currency": "USD",
-        "synthetic": true,
-        "period": {
-          "start": "2025-11",
-          "end": "2026-10"
-        },
-        "monthly": [
-          {
-            "month": "2025-11",
-            "gross": 7500
-          },
-          {
-            "month": "2025-12",
-            "gross": 7500
-          },
-          {
-            "month": "2026-01",
-            "gross": 7500
-          },
-          {
-            "month": "2026-02",
-            "gross": 7500
-          },
-          {
-            "month": "2026-03",
-            "gross": 7500
-          },
-          {
-            "month": "2026-04",
-            "gross": 7500
-          },
-          {
-            "month": "2026-05",
-            "gross": 7500
-          },
-          {
-            "month": "2026-06",
-            "gross": 7500
-          },
-          {
-            "month": "2026-07",
-            "gross": 7500
-          },
-          {
-            "month": "2026-08",
-            "gross": 7500
-          },
-          {
-            "month": "2026-09",
-            "gross": 7500
-          },
-          {
-            "month": "2026-10",
-            "gross": 7500
-          }
-        ],
-        "issuedAt": "2026-11-02T09:00:00Z"
-      },
-      "method": "recorded-by-authority",
-      "terms": {
-        "policy": {
-          "id": "urn:terms:mortgage:annual-income",
-          "permissions": [
-            {
-              "type": "permission",
-              "action": "use",
-              "target": "urn:awp:evidence:paywell-income-2026-10",
-              "constraints": [
-                {
-                  "leftOperand": "purpose",
-                  "operator": "eq",
-                  "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
-                }
-              ]
-            },
-            {
-              "type": "permission",
-              "action": "distribute",
-              "target": "urn:awp:evidence:paywell-income-2026-10",
-              "constraints": [
-                {
-                  "leftOperand": "purpose",
-                  "operator": "eq",
-                  "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
-                },
-                {
-                  "leftOperand": "recipient",
-                  "operator": "eq",
-                  "rightOperand": "https://northbank.example/#org"
-                }
-              ]
-            }
-          ]
-        }
-      },
-      "identifier": "urn:awp:evidence:paywell-income-2026-10"
-    }
-  ],
+  "statements": [],
   "mandates": [
     {
       "agent": "north-agent",
@@ -350,23 +194,7 @@
         {
           "type": "permission",
           "action": "use",
-          "target": "urn:op:mortgage:income-annual"
-        }
-      ],
-      "withApproval": []
-    },
-    {
-      "agent": "paywell-agent",
-      "autonomous": [
-        {
-          "type": "permission",
-          "action": "use",
-          "target": "urn:op:mortgage:income-annual"
-        },
-        {
-          "type": "permission",
-          "action": "distribute",
-          "target": "urn:op:mortgage:income-annual"
+          "target": "urn:op:dataset-query"
         }
       ],
       "withApproval": []
@@ -374,109 +202,43 @@
   ],
   "script": [
     {
-      "id": "read-payroll",
-      "agent": "paywell-agent",
-      "type": "admit",
-      "statements": [
-        "income"
-      ],
-      "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
-    },
-    {
       "id": "ask-payroll",
       "agent": "north-agent",
-      "type": "start",
-      "peer": "paywell-agent",
-      "kind": "invoke",
-      "operation": "urn:op:mortgage:income-annual",
-      "discover": false,
+      "type": "dataset-query",
+      "holder": "paywell",
+      "grant": "payroll-grant",
       "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-      "contents": {
-        "rule": "urn:rule:mortgage:income-annual",
-        "subject": "https://sam.example/#me",
-        "assurance": "by-source"
-      },
-      "intent": {
-        "action": "use",
-        "operation": "urn:op:mortgage:income-annual",
-        "target": "urn:op:mortgage:income-annual",
-        "recipient": "https://paywell.example/#org",
-        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-        "parameters": {
-          "rule": "urn:rule:mortgage:income-annual",
-          "subject": "https://sam.example/#me",
-          "assurance": "by-source"
-        }
+      "subject": "https://sam.example/#me",
+      "protocol": {
+        "rules": [
+          {
+            "id": "urn:rule:mortgage:income-annual",
+            "template": "annualise-consecutive-months",
+            "params": {
+              "input": "income.gross.monthly-series",
+              "months": 12,
+              "field": "gross"
+            },
+            "output": "income.gross.annual",
+            "inputsFrom": [
+              "https://paywell.example/#org"
+            ],
+            "assurances": [
+              "by-source"
+            ]
+          }
+        ],
+        "rule": "urn:rule:mortgage:income-annual"
       }
     },
     {
-      "id": "derive-income",
-      "agent": "paywell-agent",
-      "type": "derive",
-      "rule": "urn:rule:mortgage:income-annual",
-      "subject": "https://sam.example/#me",
-      "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-      "assurance": "by-source"
-    },
-    {
-      "id": "check-payroll-answer",
-      "agent": "paywell-agent",
+      "id": "admit-answer",
+      "agent": "north-agent",
       "type": "admit-derived",
       "jws": {
-        "$ref": "steps.derive-income.jws"
+        "$ref": "steps.ask-payroll.jws"
       },
-      "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-      "atStep": 3
-    },
-    {
-      "id": "answer-query",
-      "agent": "paywell-agent",
-      "type": "receive",
-      "from": "north-agent",
-      "reply": {
-        "type": "deliver",
-        "output": {
-          "statement": {
-            "$ref": "steps.derive-income.statement.id"
-          }
-        },
-        "evidence": [
-          {
-            "role": "credential",
-            "format": "jws-compact",
-            "value": {
-              "$ref": "steps.derive-income.jws"
-            }
-          }
-        ],
-        "intent": {
-          "action": "distribute",
-          "target": "urn:op:mortgage:income-annual",
-          "operation": "urn:op:mortgage:income-annual",
-          "recipient": "https://northbank.example/#org",
-          "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-          "parameters": {},
-          "conversation": {
-            "$ref": "current.conversation.id"
-          },
-          "evidence": [
-            {
-              "itemId": {
-                "$ref": "steps.derive-income.statement.id"
-              },
-              "claimType": "income.gross.annual"
-            }
-          ]
-        }
-      },
-      "atStep": 4
-    },
-    {
-      "id": "receive-answer",
-      "agent": "north-agent",
-      "type": "receive",
-      "from": "paywell-agent",
-      "atStep": 5
+      "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
     }
   ],
   "inject": [],
@@ -487,49 +249,34 @@
       "change": {
         "script": [
           {
-            "id": "read-payroll",
-            "agent": "paywell-agent",
-            "type": "admit",
-            "statements": [
-              "income"
-            ],
-            "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
-          },
-          {
             "id": "ask-payroll",
             "agent": "north-agent",
-            "type": "start",
-            "peer": "paywell-agent",
-            "kind": "invoke",
-            "operation": "urn:op:mortgage:income-annual",
-            "discover": false,
+            "type": "dataset-query",
+            "holder": "paywell",
+            "grant": "payroll-grant",
             "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-            "contents": {
-              "rule": "urn:rule:mortgage:income-annual",
-              "subject": "https://sam.example/#me",
-              "assurance": "by-source"
-            },
-            "intent": {
-              "action": "use",
-              "operation": "urn:op:mortgage:income-annual",
-              "target": "urn:op:mortgage:income-annual",
-              "recipient": "https://paywell.example/#org",
-              "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-              "parameters": {
-                "rule": "urn:rule:mortgage:income-annual",
-                "subject": "https://sam.example/#me",
-                "assurance": "by-source"
-              }
-            }
-          },
-          {
-            "id": "derive-income",
-            "agent": "paywell-agent",
-            "type": "derive",
-            "rule": "urn:rule:mortgage:income-annual",
             "subject": "https://sam.example/#me",
-            "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-            "assurance": "by-source"
+            "protocol": {
+              "rules": [
+                {
+                  "id": "urn:rule:mortgage:income-annual",
+                  "template": "annualise-consecutive-months",
+                  "params": {
+                    "input": "income.gross.monthly-series",
+                    "months": 12,
+                    "field": "gross"
+                  },
+                  "output": "income.gross.annual",
+                  "inputsFrom": [
+                    "https://paywell.example/#org"
+                  ],
+                  "assurances": [
+                    "by-source"
+                  ]
+                }
+              ],
+              "rule": "urn:rule:mortgage:income-annual"
+            }
           },
           {
             "id": "non-source-answer",
@@ -538,54 +285,63 @@
             "issuer": "harbour",
             "value": {
               "subject": {
-                "$ref": "steps.derive-income.statement.subject"
+                "$ref": "steps.ask-payroll.statement.subject"
               },
               "claimType": {
-                "$ref": "steps.derive-income.statement.claimType"
+                "$ref": "steps.ask-payroll.statement.claimType"
               },
               "method": {
-                "$ref": "steps.derive-income.statement.method"
+                "$ref": "steps.ask-payroll.statement.method"
               },
               "asOf": {
-                "$ref": "steps.derive-income.statement.asOf"
+                "$ref": "steps.ask-payroll.statement.asOf"
               },
               "value": {
-                "$ref": "steps.derive-income.statement.value"
+                "$ref": "steps.ask-payroll.statement.value"
               },
               "terms": {
-                "$ref": "steps.derive-income.statement.terms"
+                "$ref": "steps.ask-payroll.statement.terms"
               },
               "id": "urn:statement:mortgage:income-from-non-source",
               "issuer": "https://harbourbank.example/#org",
               "derivation": {
                 "rule": {
-                  "$ref": "steps.derive-income.statement.derivation.rule"
+                  "$ref": "steps.ask-payroll.statement.derivation.rule"
                 },
                 "ruleDigest": {
-                  "$ref": "steps.derive-income.statement.derivation.ruleDigest"
+                  "$ref": "steps.ask-payroll.statement.derivation.ruleDigest"
                 },
                 "params": {
-                  "$ref": "steps.derive-income.statement.derivation.params"
+                  "$ref": "steps.ask-payroll.statement.derivation.params"
                 },
                 "assurance": {
-                  "$ref": "steps.derive-income.statement.derivation.assurance"
+                  "$ref": "steps.ask-payroll.statement.derivation.assurance"
                 },
                 "inputs": {
-                  "$ref": "steps.derive-income.statement.derivation.inputs"
+                  "$ref": "steps.ask-payroll.statement.derivation.inputs"
                 },
                 "chain": {
-                  "$ref": "steps.derive-income.statement.derivation.chain"
+                  "$ref": "steps.ask-payroll.statement.derivation.chain"
                 },
                 "outputDigest": {
-                  "$ref": "steps.derive-income.statement.derivation.outputDigest"
+                  "$ref": "steps.ask-payroll.statement.derivation.outputDigest"
                 },
                 "at": {
-                  "$ref": "steps.derive-income.statement.derivation.at"
+                  "$ref": "steps.ask-payroll.statement.derivation.at"
                 },
                 "basis": {
-                  "$ref": "steps.derive-income.statement.derivation.basis"
+                  "$ref": "steps.ask-payroll.statement.derivation.basis"
                 },
-                "deriver": "https://harbourbank.example/#org"
+                "deriver": "https://harbourbank.example/#org",
+                "queryGrant": {
+                  "$ref": "steps.ask-payroll.statement.derivation.queryGrant"
+                },
+                "subjectConsent": {
+                  "$ref": "steps.ask-payroll.statement.derivation.subjectConsent"
+                },
+                "query": {
+                  "$ref": "steps.ask-payroll.statement.derivation.query"
+                }
               }
             }
           },
@@ -596,12 +352,13 @@
             "jws": {
               "$ref": "steps.non-source-answer.jws"
             },
-            "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+            "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+            "subject": "https://sam.example/#me"
           }
         ],
         "traceSteps": {
-          "4": "Harbour Bank signs its own version of the answer.",
-          "5": "The lender checks the bank-signed answer against the payroll-source rule."
+          "2": "Harbour Bank signs its own version of the answer.",
+          "3": "The lender checks the bank-signed answer against the payroll-source rule."
         }
       },
       "expect": {
@@ -610,52 +367,6 @@
         "reason": "deriver-not-accepted"
       },
       "outline": [
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "integrity",
-          "verdict": "pass",
-          "reason": "intact"
-        },
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "source",
-          "verdict": "pass",
-          "reason": "source-accepted"
-        },
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "authority",
-          "verdict": "not-applicable",
-          "reason": "no-action"
-        },
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "terms",
-          "verdict": "pass",
-          "reason": "terms-acceptable"
-        },
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "check",
-          "check": "fitness",
-          "verdict": "pass",
-          "reason": "fit-for-use"
-        },
-        {
-          "agent": "paywell-agent",
-          "part": "inbound-gate",
-          "kind": "decision",
-          "verdict": "pass"
-        },
         {
           "agent": "north-agent",
           "part": "outbound-gate",
@@ -700,14 +411,6 @@
           "agent": "north-agent",
           "part": "outbound-gate",
           "kind": "check",
-          "check": "disclosure",
-          "verdict": "not-applicable",
-          "reason": "no-personal-data"
-        },
-        {
-          "agent": "north-agent",
-          "part": "outbound-gate",
-          "kind": "check",
           "check": "evidence",
           "verdict": "pass",
           "reason": "evidence-complete"
@@ -719,9 +422,88 @@
           "verdict": "pass"
         },
         {
-          "agent": "north-agent",
-          "part": "transport",
-          "kind": "message-out"
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "pass",
+          "reason": "intact"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "source",
+          "verdict": "pass",
+          "reason": "source-accepted"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "authority",
+          "verdict": "pass",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "terms",
+          "verdict": "pass",
+          "reason": "terms-acceptable"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "fitness",
+          "verdict": "pass",
+          "reason": "fit-for-use"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "reason": "authority-valid"
+        },
+        {
+          "agent": "paywell",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "pass",
+          "reason": "terms-allow"
+        },
+        {
+          "agent": "paywell",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "paywell",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "paywell",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "paywell",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "reason": "evidence-complete"
         },
         {
           "agent": "north-agent",
@@ -755,55 +537,129 @@
           "reason": "deriver-not-accepted"
         }
       ]
+    },
+    {
+      "id": "query-about-second-person",
+      "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "change": {
+        "script": [
+          {
+            "id": "ask-payroll",
+            "agent": "north-agent",
+            "type": "dataset-query",
+            "holder": "paywell",
+            "grant": "payroll-grant",
+            "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+            "subject": "https://alex.example/#me",
+            "protocol": {
+              "rules": [
+                {
+                  "id": "urn:rule:mortgage:income-annual",
+                  "template": "annualise-consecutive-months",
+                  "params": {
+                    "input": "income.gross.monthly-series",
+                    "months": 12,
+                    "field": "gross"
+                  },
+                  "output": "income.gross.annual",
+                  "inputsFrom": [
+                    "https://paywell.example/#org"
+                  ],
+                  "assurances": [
+                    "by-source"
+                  ]
+                }
+              ],
+              "rule": "urn:rule:mortgage:income-annual"
+            }
+          },
+          {
+            "id": "check-query-refused",
+            "agent": "north-agent",
+            "type": "assert",
+            "actual": {
+              "$ref": "steps.ask-payroll.reason"
+            },
+            "expected": "rule-not-accepted"
+          }
+        ],
+        "traceSteps": {
+          "1": "Paywell refuses the query under Sam’s grant.",
+          "2": "North Bank receives only the generic refusal."
+        }
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "authority",
+        "reason": "rule-not-accepted"
+      },
+      "outline": [
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "north-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "paywell",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "check": "authority",
+          "verdict": "fail",
+          "reason": "rule-not-accepted"
+        }
+      ]
     }
   ],
   "expect": [
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "pass",
-      "reason": "terms-acceptable"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "pass",
-      "reason": "fit-for-use"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
     {
       "agent": "north-agent",
       "part": "outbound-gate",
@@ -848,14 +704,6 @@
       "agent": "north-agent",
       "part": "outbound-gate",
       "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "north-agent",
-      "part": "outbound-gate",
-      "kind": "check",
       "check": "evidence",
       "verdict": "pass",
       "reason": "evidence-complete"
@@ -867,12 +715,7 @@
       "verdict": "pass"
     },
     {
-      "agent": "north-agent",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "integrity",
@@ -880,7 +723,7 @@
       "reason": "intact"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "source",
@@ -888,66 +731,7 @@
       "reason": "source-accepted"
     },
     {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "pass",
-      "reason": "source-accepted"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "terms",
-      "verdict": "pass",
-      "reason": "terms-acceptable"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "fitness",
-      "verdict": "pass",
-      "reason": "fit-for-use"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "transport",
-      "kind": "message-in"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "integrity",
-      "verdict": "pass",
-      "reason": "intact"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "inbound-gate",
-      "kind": "check",
-      "check": "source",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
@@ -955,77 +739,29 @@
       "reason": "authority-valid"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "terms",
-      "verdict": "not-applicable",
-      "reason": "no-data"
+      "verdict": "pass",
+      "reason": "terms-acceptable"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "not-applicable",
-      "reason": "no-claims"
+      "verdict": "pass",
+      "reason": "fit-for-use"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "inbound-gate",
       "kind": "decision",
-      "verdict": "pass"
+      "reason": "authority-valid"
     },
     {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "pass",
-      "reason": "within-mandate"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "pass",
-      "reason": "within-limits"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "pass",
-      "reason": "minimal-disclosure"
-    },
-    {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
@@ -1033,15 +769,23 @@
       "reason": "terms-allow"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "check",
       "check": "evidence",
@@ -1049,20 +793,10 @@
       "reason": "evidence-complete"
     },
     {
-      "agent": "paywell-agent",
+      "agent": "paywell",
       "part": "outbound-gate",
       "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "paywell-agent",
-      "part": "transport",
-      "kind": "message-out"
-    },
-    {
-      "agent": "north-agent",
-      "part": "transport",
-      "kind": "message-in"
+      "reason": "evidence-complete"
     },
     {
       "agent": "north-agent",
@@ -1133,10 +867,180 @@
     "check": "fitness"
   },
   "traceSteps": {
-    "1": "Paywell reads its private payroll records for Sam.",
-    "2": "The lender asks for annual gross income under the income-annual rule.",
-    "3": "Paywell runs the annualisation rule and signs the answer.",
-    "4": "Paywell checks what can leave and delivers the signed annual income.",
-    "5": "The lender verifies and admits the by-source answer."
-  }
+    "1": "North Bank asks Paywell for Sam’s annual income. Paywell verifies Sam’s consent and releases the signed answer.",
+    "2": "North Bank verifies and admits the by-source answer."
+  },
+  "datasets": [
+    {
+      "holder": "paywell",
+      "id": "urn:dataset:mortgage:paywell",
+      "inputSources": {
+        "income.gross.monthly-series": "urn:source:mortgage:paywell:payroll"
+      },
+      "subjectPins": [
+        "sam"
+      ],
+      "rows": [
+        {
+          "person": "https://sam.example/#me",
+          "labels": {},
+          "claims": [
+            {
+              "claimType": "income.gross.monthly-series",
+              "asOf": "2026-11-02T09:00:00Z",
+              "currency": "USD",
+              "period": {
+                "start": "2025-11",
+                "end": "2026-10"
+              },
+              "monthly": [
+                {
+                  "month": "2025-11",
+                  "gross": 7500
+                },
+                {
+                  "month": "2025-12",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-01",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-02",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-03",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-04",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-05",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-06",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-07",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-08",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-09",
+                  "gross": 7500
+                },
+                {
+                  "month": "2026-10",
+                  "gross": 7500
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "subjectConsents": [
+    {
+      "id": "sam-payroll-consent",
+      "signer": "sam",
+      "value": {
+        "id": "urn:consent:mortgage:sam-payroll",
+        "subject": "https://sam.example/#me",
+        "holder": "https://paywell.example/#org",
+        "reader": {
+          "party": "https://northbank.example/#org"
+        },
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "rules": [
+          "sha-256:212222784aac1ceab9e1f8e69518e94c50725112cc2189a48e7c6954d150d1ed"
+        ],
+        "terms": {
+          "policy": {
+            "id": "urn:terms:mortgage:annual-income",
+            "permissions": [
+              {
+                "type": "permission",
+                "action": "use",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  }
+                ]
+              },
+              {
+                "type": "permission",
+                "action": "distribute",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  },
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://northbank.example/#org"
+                  }
+                ]
+              }
+            ],
+            "assigner": "https://sam.example/#me"
+          }
+        },
+        "maxAnswers": 1,
+        "validUntil": "2026-12-01T00:00:00Z"
+      }
+    }
+  ],
+  "queryGrants": [
+    {
+      "id": "payroll-grant",
+      "holder": "paywell",
+      "value": {
+        "id": "urn:grant:mortgage:payroll",
+        "dataset": "urn:dataset:mortgage:paywell",
+        "reader": "north-agent",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "subject": "https://sam.example/#me",
+        "consent": "sam-payroll-consent",
+        "protocol": [
+          {
+            "rules": [
+              {
+                "id": "urn:rule:mortgage:income-annual",
+                "template": "annualise-consecutive-months",
+                "params": {
+                  "input": "income.gross.monthly-series",
+                  "months": 12,
+                  "field": "gross"
+                },
+                "output": "income.gross.annual",
+                "inputsFrom": [
+                  "https://paywell.example/#org"
+                ],
+                "assurances": [
+                  "by-source"
+                ]
+              }
+            ],
+            "rule": "urn:rule:mortgage:income-annual"
+          }
+        ],
+        "relatedQueryCap": 1,
+        "validUntil": "2026-12-01T00:00:00Z"
+      }
+    }
+  ]
 }

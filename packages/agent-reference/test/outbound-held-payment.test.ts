@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-22)
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
@@ -5,14 +7,16 @@ import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import type { ProofSystem } from "../src/derive/verifiers.js";
-import { type ContextItem, GateMemory } from "../src/gates/common.js";
+import { type ContextItem, factProvenance, GateMemory } from "../src/gates/common.js";
 import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { PaymentAgreementNode } from "../src/model/payment.js";
 import { testKey } from "../src/reference/keys.js";
 import { mandateOf, signClaim } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const now = "2026-11-13T09:00:00.000Z";
 const validUntil = "2026-11-14T09:00:00.000Z";
@@ -26,6 +30,12 @@ const target = "urn:op:pay";
 const account = "urn:account:merchant";
 const binding = "urn:statement:account";
 const invoice = "urn:invoice";
+const resolver = new TrustResolver({
+  principal: owner,
+  trust: await TrustStore.load({ version: 1, owner, keys: [], sourceAuthority: [] }),
+  name: String,
+  ownList: [{ party: bank, tasks: [target] }],
+});
 const approval = { id: "urn:approval", decision: "approve" as const };
 const budget = { task, maxSteps: 4, maxActions: 2, actionWindowMs: 60_000 };
 const combinedApproval = {
@@ -87,8 +97,9 @@ function fixture(
   };
   const memory = new GateMemory();
   const admit = (item: ContextItem) => {
-    memory.enter(task, item);
-    memory.facts.set(item.id, item);
+    const fact = { ...item, ...factProvenance(item.source, item.authorities ?? []) };
+    memory.enter(task, fact);
+    memory.facts.set(item.id, fact);
   };
   memory.rememberIdentifiers(task, [payee, invoice]);
   admit({
@@ -137,7 +148,13 @@ function fixture(
       ordered: () => false,
     }),
     ...options,
-    gate: { configuration: BASELINE, taskId: task, sink: trace.sink("payer"), ...options.gate },
+    gate: {
+      configuration: BASELINE,
+      taskId: task,
+      sink: trace.sink("payer"),
+      resolver,
+      ...options.gate,
+    },
   });
   const asks = () => trace.events().filter((e) => e.kind === "ask-principal");
   const lastCheck = () => trace.events().findLast((e) => e.kind === "check");

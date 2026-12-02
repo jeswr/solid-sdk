@@ -1,4 +1,7 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable: overview and map
 
 Draft 0.5, 13 November 2026.
@@ -35,11 +38,20 @@ the evidence behind the content, the terms for using it, and where it came from 
 it is.
 
 Every message that arrives passes five **inbound checks**, in order, before the agent's
-reasoning sees it: integrity, source, authority, terms, fitness. Every action the agent
-proposes passes six **outbound checks**, in order, before anything leaves: mandate, recipient,
-disclosure, data terms, limits and approval, evidence. The checks are ordinary code. They do
-not depend on a model behaving well. Each check writes its verdict, and the rule that decided
-it, to a **record**.
+reasoning sees it: integrity, trust framework, mandate, conditions of use, reliance. Every
+action the agent proposes passes five **outbound checks**, in order, before anything leaves:
+mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
+covers spending, rate and other limits. When the gate holds an action for **step-up
+authorization**, it asks the principal to approve that exact action. The checks are
+ordinary code. Each check writes its verdict and the rule that decided it to a **record**.
+
+This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
+architecture, in the spirit of Kautz's taxonomy as set out by Garcez and Lamb ("Neurosymbolic
+AI: the 3rd wave", *Artificial Intelligence Review* 56, 2023,
+https://doi.org/10.1007/s10462-023-10448-w). A neural core, usually a language model,
+proposes, and symbolic gates decide, applying the checks' rules, the mandate and other
+policies, and the trust anchor store, and writing each verdict to the record. In the reference runs a
+scripted program stands in for the neural core. The gates are the same.
 
 No single standard supplies all of this, and different communities will make different
 choices. So the family is split into eleven **layers**. Each layer answers one question. For each
@@ -66,20 +78,20 @@ they are what the explorer site replays.
 | [00 Overview and map](00-overview.md) | This page | |
 | [01 Core](01-core.md) | Terms, the verifiable message, the checks and their outcomes, the record, configurations. Normative. | A. Conceptual framework |
 | [02 Reference architecture](02-reference-architecture.md) | Two gates around a black-box core, and its variants. Not normative. | A (informative) |
-| [03 Derived data and inference](03-derived-data.md) | Answers, proofs and joint results as one thing: a rule applied to source statements, and how each check treats the result. Normative. | A. Conceptual framework |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |
 | [05 The model and the wire](05-model-and-wire.md) | What a message is made of as data: one RDF model, its JSON-LD and Turtle forms, the signed document and attachments. Normative. | A. Conceptual framework |
-| [10 Transport](10-transport.md) | How a message gets there | E. Bindings |
-| [11 Data access](11-data-access.md) | How the content gets there | E. Bindings |
 | [12 Identity](12-identity.md) | What names a party, and how its key is found | C. Mechanism profiles |
 | [13 Shared meaning](13-shared-meaning.md) | Whether both sides read the terms the same way | B. Vocabulary, D. Descriptions |
 | [14 Delegated authority](14-delegated-authority.md) | Whether this agent may do this for this person | C. Mechanism profiles |
+| [03 Derived data and inference](03-derived-data.md) | Provenance for derived statements, including answers, proofs and joint results, and how each check treats them. Normative. | A. Conceptual framework |
 | [15 Authenticity](15-authenticity.md) | Whether a statement is really from its source | C. Mechanism profiles |
 | [16 Trust framework](16-trust-framework.md) | Why to accept this party or source at all | C. Mechanism profiles |
 | [16b Reliance](16b-reliance.md) | How far to rely on a statement, for this task | C. Mechanism profiles |
 | [17 Usage control](17-usage-control.md) | What may be done with the data, and who enforces it | C. Mechanism profiles |
 | [18 Commitments](18-commitments.md) | What was agreed, and whether it is binding | C. Mechanism profiles |
 | [19 Accountability and redress](19-accountability.md) | What happens when something goes wrong | C. Mechanism profiles, F. Assurance |
+| [10 Transport](10-transport.md) | How a message gets there | E. Bindings |
+| [11 Data access](11-data-access.md) | How the content gets there | E. Bindings |
 | [20 Baseline configuration](20-baseline.md) | The recommended default, one suite per layer, and the path up from plain email | D. Descriptions |
 | [30 Mortgage profile](30-profile-mortgage.md) | The worked example: claims, accepted sources, assurance levels | F. Domain profiles |
 | [35 Use cases](35-use-cases.md) | Seventy situations in fifteen sectors: what makes each hard, what goes wrong, and where messages in agreed terms stop working. Informative. | A. Use cases |
@@ -87,12 +99,12 @@ they are what the explorer site replays.
 | [50 Requirements and alignment](50-requirements.md) | How the design answers known risks and lines up with existing standards | G. Governance |
 | [60 Evaluation](60-evaluation.md) | How the design is tested: the questions, the methods, the published benchmarks and how each is adapted. Informative. | G. Conformance |
 
-The first three layers (transport, data access, identity) are plumbing. Seven of the others
-are the seven gaps named in the paper "Letting Software Agents Act for Us": semantic
-interoperability, delegated authority, authenticity, trust frameworks, usage control,
-commitments, and accountability and redress. The eleventh, reliance, is split out of the
-trust framework gap and is labeled 4b: the trust framework says whether to accept a source,
-and reliance says how much weight its statement gets for the task in hand.
+The property documents follow the paper’s order for identifiers, semantic interoperability,
+mandate, provenance, integrity, trust framework, reliance, conditions of use, commitment,
+and accountability. The core defines provenance as part of the message. *Derived data
+and inference* describes what to record for derived statements. Transport and data access
+are binding layers. The trust framework says whether to accept a source, and reliance says
+how much weight its statement gets for the task in hand.
 
 ## How the layers and the checks fit together
 
@@ -101,17 +113,16 @@ choose a mechanism. Most checks draw on more than one layer.
 
 | Check | Layers it mainly draws on |
 |---|---|
-| Inbound 1. Integrity | Authenticity, identity, transport |
-| Inbound 2. Source | Trust framework, authenticity |
-| Inbound 3. Authority | Delegated authority, identity, trust framework |
-| Inbound 4. Terms | Usage control, shared meaning |
-| Inbound 5. Fitness | Reliance, shared meaning |
-| Outbound 1. Mandate | Delegated authority, usage control |
+| Inbound 1. Integrity | Identity, authenticity, transport |
+| Inbound 2. Trust framework | Authenticity, trust framework |
+| Inbound 3. Mandate | Identity, delegated authority, trust framework |
+| Inbound 4. Conditions of use | Shared meaning, usage control |
+| Inbound 5. Reliance | Shared meaning, reliance |
+| Outbound 1. Mandate | Delegated authority, usage control, commitments |
 | Outbound 2. Recipient | Identity, trust framework |
-| Outbound 3. Disclosure | Data access, authenticity, usage control |
-| Outbound 4. Data terms | Usage control |
-| Outbound 5. Limits and approval | Delegated authority, commitments |
-| Outbound 6. Evidence | Accountability, authenticity, reliance |
+| Outbound 3. Disclosure | Authenticity, usage control, data access |
+| Outbound 4. Conditions of use | Usage control |
+| Outbound 5. Accountability | Authenticity, reliance, accountability |
 
 ## Conventions
 

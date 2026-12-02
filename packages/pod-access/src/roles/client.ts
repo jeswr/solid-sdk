@@ -26,6 +26,7 @@ import {
   retainWacPrincipals,
   subjectAgent,
 } from "./rdf.js";
+import { hasSecuringMark, markSecuring } from "./seal.js";
 import type {
   AccessModesSnapshot,
   AgentRef,
@@ -189,7 +190,8 @@ export async function planMoveGrants(
     ownUrl: destination.ownUrl,
   });
 }
-function validators(snapshot: Snapshot) {
+/** Internal: what must be unchanged between planning a write and making it. */
+export function validators(snapshot: Snapshot) {
   return [
     snapshot.resource,
     snapshot.model,
@@ -285,6 +287,7 @@ async function plan(
   desired: Map<string, Row>,
   options: GrantMutationOptions & Pick<SetGrantsOptions, "ownOnly">,
   agent?: AgentRef,
+  securing = false,
 ): Promise<Write | undefined> {
   const before = options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const keys = new Set([...before.keys(), ...desired.keys()]);
@@ -300,9 +303,14 @@ async function plan(
       new Store([...sealed.dataset]),
       [...desired.values()].map((row) => row.agent),
     );
+  // The securing mark goes into the same write as the policy, so no state has one without the other.
+  const unmarked =
+    securing &&
+    !(snapshot.own && hasSecuringMark(snapshot.own.dataset, snapshot.own.url, options.webId));
   // Moves must also preserve an existing empty own ACR. An empty ACP selection still
   // inherits controls; WAC's empty selection is refused by the lockout check below.
-  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own)) return undefined;
+  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own) && !unmarked)
+    return undefined;
   const me = agentKey({ type: "webid", id: options.webId });
   // Require direct, independently established management; public/group/client access
   // must not be the only safeguard against the caller locking themselves out.
@@ -388,6 +396,7 @@ async function plan(
       folderScope(snapshot, options),
     );
   }
+  if (securing) markSecuring(dataset, snapshot.ownUrl, options.webId);
   // Re-read generated RDF through the same strict role policy boundary before persistence.
   const emitted = readPolicy(
     dataset,
@@ -546,7 +555,13 @@ async function prepare(
     )
       throw roleError("unsupported", url, "Partial permissions need a richer policy model");
   const writes: Write[] = [];
-  const resourceWrite = await plan(snapshot, desired, options);
+  const resourceWrite = await plan(
+    snapshot,
+    desired,
+    options,
+    undefined,
+    options.securing === true,
+  );
   if (resourceWrite) writes.push(resourceWrite);
   if (comments) {
     const next = editableRows(comments);
@@ -986,6 +1001,8 @@ export async function setScopedGrants(
   selection: ScopedGrantSelection,
   options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
 ): Promise<SetGrantsResult> {
+  if ("securing" in options || "ownOnly" in options)
+    throw roleError("unsupported", url, "Scoped edits do not accept securing or ownOnly");
   // Refuse malformed selections before any request, as setGrants does.
   for (const scope of SCOPES) {
     const seen = new Set<string>();

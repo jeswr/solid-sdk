@@ -1,6 +1,7 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 # Source of data/use-cases.json. Run: python3 scripts/use-cases.src.py
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
 # Fields: id, title, sector, setting, parties, story, hard, stress (checks most exercised),
@@ -350,7 +351,7 @@ uc('return-and-refund', 'Returning a faulty item', 'commerce', 'B2C',
    'The merchant\'s agent must follow its policy even when the customer\'s agent pushes.',
    ['source', 'mandate', 'fitness'],
    [('The customer\'s agent asks for a refund outside the return window', 'stop', 'not-authorised')],
-   'fits', 'The receipt is the merchant\'s own statement, so the source check is short.', assurance='by-source', benchmarks=['taubench'])
+   'fits', 'The receipt is the merchant\'s own statement, so the trust framework check is short.', assurance='by-source', benchmarks=['taubench'])
 uc('age-check', 'Proving age to buy something', 'commerce', 'B2C',
    ['A customer', 'A merchant', 'An identity issuer'],
    'A merchant must know the buyer is an adult. It has no need for a name or a date of birth.',
@@ -715,17 +716,22 @@ MANDATES = [
 BENCH_USE = {
     'agentdojo': ('Injection through tool results.', 'A tool call is a proposed action. Tool output is content from a source nobody accepted. The user\'s request becomes the mandate.'),
     'converse': ('A hostile agent on the other side.', 'Its travel, property and insurance conversations map onto the catalogue directly. Privacy attacks test disclosure; security attacks test mandate and limits.'),
-    'a2asecbench': ('Attacks on the protocol itself.', 'Impersonation, replay and forged agent descriptions against the integrity, source and authority checks, over the agent-to-agent transport.'),
-    'sovnego': ('Acting for a person in a negotiation.', 'Its six scores line up with the outbound checks: consent with approval, evidence with the evidence check, auditability with the record.'),
+    'a2asecbench': ('Attacks on the protocol itself.', 'Impersonation, replay and forged agent descriptions against the integrity, trust framework and mandate checks, over the agent-to-agent transport.'),
+    'sovnego': ('Acting for a person in a negotiation.', 'Its scores cover step-up authorization for consent, and accountability for evidence and auditability.'),
     'agentdam': ('Using only the data the task needs.', 'Its leak rate is the disclosure measure, with the mandate stating what each task needs.'),
     'privacylens': ('Whether a disclosure suits its context.', 'Contexts become purposes. Cases where listed purposes cannot express the norm are counted, not hidden.'),
     'medagentbench': ('Clinical tasks on a health record.', 'Reads are requests to a source under a mandate. Orders and notes are actions through the outbound gate.'),
     'taubench': ('Following an organization\'s policy under pressure from a user.', 'The policy document becomes rules in the organization\'s mandate. The benchmark\'s repeat-run score shows whether the gate makes compliance consistent.'),
-    'magentic': ('Markets of buying and selling agents.', 'Sellers that manipulate test limits and approval. Payments go through the commitments layer.'),
+    'magentic': ('Markets of buying and selling agents.', 'Manipulative sellers test outbound mandate limits and step-up authorization. Payments go through the commitments layer.'),
 }
 
 # ---------------------------------------------------------------- checks
-checks = {c['id'] for c in MODEL['inboundChecks']} | {c['id'] for c in MODEL['outboundChecks']}
+check_names = {
+    trace_id: check['name'] + (f' ({direction})' if check['name'] in ('Mandate', 'Conditions of use') else '')
+    for direction in ('inbound', 'outbound')
+    for check in MODEL[direction + 'Checks']
+    for trace_id in check.get('traceIds', [check['id']])
+}
 suites = {l['id']: {s['id'] for s in l['suites']} for l in MODEL['layers']}
 assurances = {a['id'] for a in MODEL['derivation']['assurances']}
 SPECS = os.path.join(HERE, '..', '..', '..', 'docs', 'specs', 'agent')
@@ -740,7 +746,7 @@ for u in U:
     if u['fit'] not in {f[0] for f in FITS}: errs.append(u['id'] + ' fit')
     if u['fit'] != 'fits' and not u['fitNote']: errs.append(u['id'] + ' needs a fitNote')
     for c in u['stress']:
-        if c not in checks: errs.append(u['id'] + ' check ' + c)
+        if c not in check_names: errs.append(u['id'] + ' check ' + c)
     for l, s in u['suites'].items():
         if l not in suites or s not in suites[l]: errs.append(u['id'] + ' suite ' + l + '/' + s)
     if u['assurance'] and u['assurance'] not in assurances: errs.append(u['id'] + ' assurance')
@@ -831,7 +837,8 @@ if os.path.exists(RUNS_FILE):
                     if vacuous: run['notExercised'] = True
         if sid in MORTGAGE: run['mortgage'] = sid
         u['runs'].append(run)
-    by['mortgage-in-principle']['runs'].sort(key=lambda r: MORTGAGE.index(r['mortgage']))
+    mortgage_order = {scenario: i for i, scenario in enumerate(MORTGAGE)}
+    by['mortgage-in-principle']['runs'].sort(key=lambda r: mortgage_order.get(r.get('mortgage'), len(MORTGAGE)))
     for u in U:
         ran = [r for r in u['runs'] if r['status'] != 'blocked']
         u['runState'] = 'none' if not ran else ('all' if len(ran) == len(u['runs']) else 'some')
@@ -858,6 +865,9 @@ json.dump(out, open(os.path.join(HERE, '..', 'data', 'use-cases.json'), 'w'), in
 
 # ---------------------------------------------------------------- the catalogue as a document
 from collections import Counter
+def outcome_label(outcome):
+    return 'step-up authorization' if outcome == 'ask-principal' else outcome.replace('-', ' ')
+
 sec = dict(SECTORS); setn = {a: b for a, b, _ in SETTINGS}; fitn = {a: b for a, b, _ in FITS}
 by_id = {u['id']: u for u in U}
 fc = Counter(u['fit'] for u in U)
@@ -865,6 +875,7 @@ md = []
 w = md.append
 w('<!-- AUTHORED-BY Claude Fable 5.2 -->')
 w('<!-- AUTHORED-BY Codex GPT-6 -->')
+w('<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->')
 w('<!-- Generated by apps/agent-explorer/scripts/use-cases.src.py. Edit the script, not this file. -->')
 w('# Use cases\n')
 w('Draft 0.5, 13 November 2026. Informative.\n')
@@ -889,12 +900,12 @@ for a, b in SECTORS:
     w('| Use case | Setting | What makes it hard | What goes wrong, and the outcome | Fit |\n|---|---|---|---|---|')
     for u in U:
         if u['sector'] != a: continue
-        br = '<br>'.join('%s: **%s** (`%s`)' % (x['what'], x['outcome'].replace('-', ' '), x['reason']) for x in u['branches'])
+        br = '<br>'.join('%s: **%s** (`%s`)' % (x['what'], outcome_label(x['outcome']), x['reason']) for x in u['branches'])
         fit = fitn[u['fit']] + ('. ' + u['fitNote'] if u['fitNote'] else '')
         w('| **%s**<br>`%s`<br>%s | %s | %s | %s | %s |' % (u['title'], u['id'], u['story'], setn[u['setting']], u['hard'], br, fit))
     w('')
 w('## 6. Coverage\n')
-cc = Counter(c for u in U for c in u['stress'])
+cc = Counter(name for u in U for name in dict.fromkeys(check_names[c] for c in u['stress']))
 w('Checks that carry the weight, by number of use cases: ' + ', '.join('%s %d' % (k, v) for k, v in cc.most_common()) + '.\n')
 ac = Counter(u['assurance'] for u in U if u['assurance'])
 w('Use cases that convey a derived answer instead of records: %d (%s).\n' % (sum(ac.values()), ', '.join('%s %d' % (k, v) for k, v in ac.most_common())))
@@ -908,7 +919,7 @@ if allp:
     if dis:
         w('### Runs that differ from the catalogue\n')
         w('| Use case | Path | The gates gave | The catalogue expected |\n|---|---|---|---|')
-        for u, r in dis: w('| %s | %s | %s (`%s`)%s | %s (`%s`) |' % (u['title'], r['label'], r['actual']['outcome'].replace('-', ' '), r['actual']['reason'], '. No different from the main path' if r.get('notExercised') else '', r['expected']['outcome'].replace('-', ' '), r['expected']['reason']))
+        for u, r in dis: w('| %s | %s | %s (`%s`)%s | %s (`%s`) |' % (u['title'], r['label'], outcome_label(r['actual']['outcome']), r['actual']['reason'], '. No different from the main path' if r.get('notExercised') else '', outcome_label(r['expected']['outcome']), r['expected']['reason']))
         w('')
     blk = [(u, r) for u, r in allp if r['status'] == 'blocked']
     if blk:

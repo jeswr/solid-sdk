@@ -1,4 +1,7 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
@@ -60,6 +63,7 @@ import {
   type AdmissionBasis,
   admissionBases,
   type LookupLimits,
+  OWN_LIST,
   type RegisterFetch,
   RegisterLookups,
   readTrustRegisters,
@@ -76,6 +80,7 @@ export type GateOutcome = "admitted" | "unstructured" | "refused";
 export interface GateVerdict {
   readonly outcome: GateOutcome;
   readonly reason?: string;
+  readonly detail?: string;
   readonly messageId?: string;
   readonly conversation?: string;
   readonly digest: string;
@@ -259,13 +264,18 @@ const storedVerdict = z.discriminatedUnion("outcome", [
     ...finalFields,
   }),
   z.strictObject({ outcome: z.literal("unstructured"), ...finalFields }),
-  z.strictObject({ outcome: z.literal("refused"), reason: reasonCode, ...finalFields }),
+  z.strictObject({
+    outcome: z.literal("refused"),
+    reason: reasonCode,
+    detail: z.string().optional(),
+    ...finalFields,
+  }),
 ]);
 export type StoredVerdict = z.infer<typeof storedVerdict>;
 type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
-  | { outcome: "refused"; reason: string };
+  | { outcome: "refused"; reason: string; detail?: string };
 export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
   put(
@@ -412,16 +422,23 @@ function inboundAddress(input: InboundInput) {
   return { digest, scope: digestBytes(input.account) };
 }
 
-function refused(reason: string): Extract<Decision, { outcome: "refused" }> {
-  return { outcome: "refused", reason };
+function refused(reason: string, detail?: string): Extract<Decision, { outcome: "refused" }> {
+  return { outcome: "refused", reason, ...(detail !== undefined && { detail }) };
 }
 
-function refusalReason(previous: StoredVerdict | undefined) {
-  if (previous?.outcome === "checking") return "result-uncertain";
-  if (previous?.outcome === "refused") return previous.reason;
+function savedRefusal(previous: StoredVerdict | undefined) {
+  if (previous?.outcome === "checking") return refused("result-uncertain");
+  if (previous?.outcome === "refused") {
+    // Round 6 could save the own-list sentinel as a party name.
+    const detail = previous.detail === `${OWN_LIST} is blocked.` ? undefined : previous.detail;
+    return refused(previous.reason, detail);
+  }
 }
 
-function inboundDecision(step: StepResult): Decision {
+// Only the daemon's named own-list refusals carry detail into the content-free verdict.
+type GateStep = StepResult & { readonly ownListBlocked?: true };
+
+function inboundDecision(step: GateStep): Decision {
   switch (step.disposition) {
     case "accepted":
       if (step.reason) return refused(reasonCode.safeParse(step.reason).data ?? "indeterminate");
@@ -436,7 +453,10 @@ function inboundDecision(step: StepResult): Decision {
         };
       return refused("indeterminate");
     case "rejected":
-      return refused(reasonCode.safeParse(step.reason).data ?? "indeterminate");
+      return refused(
+        reasonCode.safeParse(step.reason).data ?? "indeterminate",
+        step.ownListBlocked ? step.detail : undefined,
+      );
     case "pending-approval":
       return refused("ask-principal");
     case "duplicate":
@@ -449,14 +469,15 @@ function inboundDecision(step: StepResult): Decision {
 type GateRuntime = Pick<
   AgentRuntime,
   | "identity"
-  | "receive"
   | "commitBindingEvent"
   | "admittedFacts"
   | "publicKeys"
   | "recordHead"
   | "witnessRecordHead"
   | "close"
->;
+> & {
+  receive(...args: Parameters<AgentRuntime["receive"]>): Promise<GateStep>;
+};
 type RecordHead = ReturnType<GateRuntime["recordHead"]>;
 
 function persistDecision(
@@ -781,13 +802,14 @@ export function createGate(
         // A polling retry can reuse its completed import verdict. An HTTP retry
         // cannot turn a prior admission into a fresh one.
         (delivery && previous?.outcome === "admitted"
-          ? "replay-conflict"
-          : refusalReason(previous)) ??
-        (!delivery ? refusalReason(await verdicts.get(accountKey)) : undefined);
+          ? refused("replay-conflict")
+          : savedRefusal(previous)) ??
+        (!delivery ? savedRefusal(await verdicts.get(accountKey)) : undefined);
       if (priorRefusal) {
-        await prepare({ ...refused(priorRefusal), digest }, undefined);
-        await event("binding-rejection", priorRefusal);
-        return { ...refused(priorRefusal), digest };
+        const verdict = { ...priorRefusal, digest };
+        await prepare(verdict, undefined);
+        await event("binding-rejection", priorRefusal.reason);
+        return verdict;
       }
       const carrier = message && collectCarriers(message);
       const jws = carrier?.copies.values().next().value;
@@ -1343,12 +1365,12 @@ function registerRuntime(
       };
       // The key seam can only say the key is unknown or the lookup failed; when the runtime
       // refused for exactly that, the gate decides with the lookup's own reason.
-      let result =
-        scope.refusal &&
-        received.result.disposition === "rejected" &&
-        received.result.reason === scope.refusal.seam
-          ? { ...received.result, reason: scope.refusal.decision }
-          : received.result;
+      const refusal =
+        received.result.disposition === "rejected" && received.result.reason === scope.refusal?.seam
+          ? scope.refusal
+          : undefined;
+      let result = refusal ? { ...received.result, reason: refusal.decision } : received.result;
+      let block = refusal?.block;
       const verifiedWith = (kid: string) =>
         since().some(
           (r) =>
@@ -1374,7 +1396,8 @@ function registerRuntime(
           scope,
         );
         if (admitted.block) {
-          const blocked = lookups.blockedRecord(admitted.block, admitted.kid ?? "");
+          block = admitted.block;
+          const blocked = lookups.blockedRecord(block, admitted.kid ?? "");
           if (blocked) records.push(blocked);
           result = {
             disposition: "rejected",
@@ -1388,7 +1411,9 @@ function registerRuntime(
         await runtime.commitBindingEvent({ type: TRUST_LOOKUP_EVENT, binding, ...lookup });
       if (basis)
         await runtime.commitBindingEvent({ binding, ...basis, type: TRUST_ADMISSION_EVENT });
-      return result;
+      return block && block !== OWN_LIST
+        ? { ...result, detail: `${block} is blocked.`, ownListBlocked: true }
+        : result;
     },
     commitBindingEvent: (record) => runtime.commitBindingEvent(record),
     admittedFacts: (options) => runtime.admittedFacts(options),
@@ -1466,11 +1491,7 @@ async function openRuntime(
       handlers: [...new Set([...(admission?.handlers ?? []), ...(outbound?.handlers ?? [])])],
       gates: {
         ...(admission && { taskId: admission.taskId, reliance: admission.reliance }),
-        // The resolver answers source and recipient questions only when the operator has
-        // configured registers or blocks; without them the pinned trust store decides as before.
-        ...((lookups.config.registers.length > 0 || lookups.config.blocked.length > 0) && {
-          resolver: lookups.resolver,
-        }),
+        resolver: lookups.resolver,
         webId: lookups.keySeam,
       },
       store,
