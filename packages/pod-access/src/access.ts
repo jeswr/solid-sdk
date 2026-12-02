@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { StorageError } from "@jeswr/storage-client";
 import { Store } from "n3";
 import { createLwsAccess } from "./lws.js";
@@ -49,16 +50,20 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
     }
   }
 
-  async function document(url: string) {
+  async function document(url: string, mutate: boolean) {
     const selected = model();
     if (storage.protocol !== "solid" || (selected !== "wac" && selected !== "acp")) unsupported();
     if (selected === "acp") dialect();
     const head = await storage.head(url);
-    // `head.allow` is not trusted here. Authentication is reactive (anonymous first, upgraded
-    // only on a 401), so on a publicly readable resource the HEAD succeeds anonymously and
-    // `allow` describes the anonymous caller, however much Control the signed-in user holds.
-    // The ACL read and the If-Match write below are authorised by the server, and a real
-    // 401/403 propagates as the storage client's `forbidden` error.
+    // Authentication is reactive (anonymous first, upgraded only on a 401), so on a publicly
+    // readable resource the HEAD is answered anonymously. storage-client reports that anonymous
+    // WAC-Allow view as `allow: null` (unknown); a non-null `allow` is the identified
+    // requester's own `user` modes. Refuse a mutation early only on that identified denial of
+    // Control. `null` defers to the server, which authorises the ACL read and the If-Match
+    // write; a real 401/403 propagates as the storage client's `forbidden` error.
+    if (mutate && head.allow !== null && !head.allow.control) {
+      throw new StorageError("forbidden", { url: head.url, method: "PUT", status: 403 });
+    }
     const rels = selected === "wac" ? ["acl"] : ["acl", `${ACP}accessControl`];
     const links = rels.flatMap((rel) => head.links.get(rel) ?? []);
     if (links.length === 0) return unsupported();
@@ -151,7 +156,7 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
     },
     async grants(url) {
       if (storage.protocol === "lws") return lws.grants(url);
-      const doc = await document(url);
+      const doc = await document(url, false);
       return parse(doc.url, () =>
         doc.model === "wac"
           ? wacGrants(doc.dataset, doc.target, doc.url)
@@ -177,7 +182,7 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
         )
       )
         unsupported();
-      const doc = await document(url);
+      const doc = await document(url, true);
       if (inherit && doc.kind !== "container")
         throw new TypeError("Inheritance requires a container");
       const id = `${doc.url}#grant-${crypto.randomUUID()}`;
@@ -195,7 +200,7 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
     async revoke(url, key) {
       if (storage.protocol === "lws") return lws.revoke(url, key);
       const value = validateRevokeKey(key);
-      const doc = await document(url);
+      const doc = await document(url, true);
       const changed = parse(doc.url, () =>
         doc.model === "wac"
           ? revokeWac(doc.dataset, doc.target, value, doc.url)

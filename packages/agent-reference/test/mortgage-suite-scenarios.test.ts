@@ -108,45 +108,88 @@ it.each([
   const { profile, scenario } = loadCase(root, id);
   expect(profile.id).toBe("mortgage");
   clearDocumentCaches();
-  const first = await runScenario(profile, scenario);
+  const options = { linked: id === "mortgage-income-answer" };
+  const first = await runScenario(profile, scenario, options);
   clearDocumentCaches();
-  const second = await runScenario(profile, scenario);
+  const second = await runScenario(profile, scenario, options);
   expect(
     second.every(
       ({ trace }, index) => JSON.stringify(trace) === JSON.stringify(first[index]?.trace),
     ),
   ).toBe(true);
   expect(first.map(({ path }) => path)).toEqual(
-    id === "mortgage-income-answer" ? ["main", "answer-from-non-source"] : ["main"],
+    id === "mortgage-income-answer"
+      ? ["main", "answer-from-non-source", "query-about-second-person"]
+      : ["main"],
   );
   for (const { path, trace, disagrees } of first) {
     expect(disagrees).toBe(false);
     if (!trace) throw new Error(`Missing live trace: ${id}/${path}`);
     const file = `${id}${path === "main" ? "" : `--${path}`}--baseline.json`;
     compareOutline(file, trace);
-    if (path !== "main")
+    if (path === "answer-from-non-source")
       expect(checkRefusal(trace, "deriver-not-accepted").agent).toBe("north-agent");
+    if (path === "query-about-second-person") {
+      expect(checkRefusal(trace, "rule-not-accepted")).toMatchObject({ agent: "paywell" });
+      expect(
+        trace.events.filter((event) => event.agent === "paywell" && event.verdict === "fail"),
+      ).toEqual([expect.objectContaining({ reason: "rule-not-accepted" })]);
+      expect(
+        trace.events.some((event) => event.agent === "paywell" && event.outcome === "go"),
+      ).toBe(false);
+    }
     if (id === "mortgage-income-answer" && path === "main") {
       expect(trace.configuration.layers["data-access"]).toBe("by-query");
-      expect(lenderEvidence(trace.events)).toEqual([
+      const lenderEvents = trace.events.filter(({ agent }) => agent === "north-agent");
+      expect(
+        lenderEvents.filter(
+          ({ kind, fact }) => kind === "store" && fact?.claimType === "income.gross.annual",
+        ),
+      ).toEqual([
         expect.objectContaining({
-          claimType: "income.gross.annual",
-          issuer: paywell,
-          value: 90000,
-          derivation: expect.objectContaining({
-            assurance: "by-source",
-            rule: "urn:rule:mortgage:income-annual",
+          fact: expect.objectContaining({
+            subject: sam,
+            source: "https://paywell.example/#org",
+            value: 90000,
+            method: "derived",
+            terms: expect.objectContaining({ id: "urn:terms:mortgage:annual-income" }),
           }),
         }),
       ]);
-      const lenderEvents = trace.events.filter(({ agent }) => agent === "north-agent");
-      expect(
-        lenderEvents.some(
-          ({ kind, fact }) => kind === "store" && fact?.claimType === "income.gross.annual",
-        ),
-      ).toBe(true);
-      const payrollEvents = trace.events.filter(({ agent }) => agent === "paywell-agent");
-      expect(JSON.stringify(payrollEvents)).toContain('"gross":7500');
+      const stored = lenderEvents.find(
+        ({ kind, fact }) => kind === "store" && fact?.claimType === "income.gross.annual",
+      );
+      const view = trace.linked?.[stored?.linked?.[0] ?? ""];
+      expect(view?.what).toBe("memory-item");
+      expect(JSON.parse(view?.jsonld ?? "{}")["@graph"]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "assurance", value: "by-source" }),
+          expect.objectContaining({
+            name: "rule",
+            value: { id: "urn:rule:mortgage:income-annual" },
+          }),
+          expect.objectContaining({
+            name: "queryGrant",
+            value: { id: expect.stringMatching(/^sha-256:/) },
+          }),
+          expect.objectContaining({
+            name: "subjectConsent",
+            value: { id: expect.stringMatching(/^sha-256:/) },
+          }),
+        ]),
+      );
+      expect(view?.jsonld).not.toMatch(/\b7500\b|"name":"monthly"|"gross":/);
+      const payroll = scenario.datasets.find((dataset) => dataset.holder === "paywell");
+      expect(payroll?.rows).toEqual([
+        expect.objectContaining({
+          person: sam,
+          claims: [
+            expect.objectContaining({
+              monthly: expect.arrayContaining([expect.objectContaining({ gross: 7500 })]),
+            }),
+          ],
+        }),
+      ]);
       expect(JSON.stringify(lenderEvents)).not.toContain('"gross":');
       expect(JSON.stringify(lenderEvents)).not.toMatch(/\b7500\b/);
     }

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80a)
 // AUTHORED-BY Codex GPT-6 (Review round 7)
@@ -13,6 +14,7 @@ import { PURPOSE } from "@jeswr/agent-reference/profile/vocabulary";
 import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
+import { TrustResolver } from "@jeswr/agent-reference/trust/resolver";
 import { resolve } from "path";
 import { parseArgs } from "util";
 import { Adapter, trackCheckpoint } from "./adapter.js";
@@ -180,7 +182,15 @@ export async function adapterCli(args: string[]) {
         store: tracked.store,
         ledger,
         retainApprovalPrompts: true,
-        gates: { taskId: "urn:gate-adapter:mortgage-preview" },
+        gates: {
+          taskId: "urn:gate-adapter:mortgage-preview",
+          resolver: new TrustResolver({
+            principal: stored.identity.party ?? stored.identity.actor,
+            trust,
+            ownList: [{ party: peer.party, tasks: [PREQUAL_OP.id] }],
+            name: String,
+          }),
+        },
       });
       if (wallet.length)
         await runtime.admitStatements(wallet, {

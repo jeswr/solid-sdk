@@ -1,8 +1,11 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Core
 
 Draft 0.6, 13 November 2026. Normative unless a section says otherwise.
@@ -50,7 +53,7 @@ makes a signed statement. The holder keeps it and presents it. The verifier chec
 
 **Evidence.** Information offered in support of a claim or a decision.
 
-**Terms.** Rules attached to data that say what the receiver may and may not do with it, and
+**Conditions of use.** Rules attached to data that say what the receiver may and may not do with it, and
 what it must do.
 
 **Verifiable message.** A message whose sender, authority, content, evidence, terms and
@@ -206,22 +209,25 @@ Each check gives one verdict.
 | `pass` | The check's question is answered yes, with support |
 | `fail` | The question is answered no |
 | `ask-more` | Inbound only. The question could be answered yes if the sender supplied something more |
-| `ask-principal` | Outbound only. The action is allowed only with the principal's approval |
+| `ask-principal` | Outbound only. The action is allowed only with the principal's step-up authorization |
 | `indeterminate` | The question could not be decided: a term was not understood, a lookup failed, a required fact was missing |
 | `not-applicable` | The question does not arise for this message or action, and the check says why |
 
 A run of inbound checks ends in one of three outcomes: **admit**, **ask for more**, or
-**refuse**. A run of outbound checks ends in one of three outcomes: **go**, **ask the
-principal**, or **stop**.
+**refuse**. A run of outbound checks ends in one of three outcomes: **go**, **step-up
+authorization**, or **stop**. For step-up authorization, the gate holds the action and asks
+the principal to approve that exact action.
 
-- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. A later check
-  MUST NOT run on a message whose integrity check did not pass.
+- **CORE-C-1.** Checks MUST run in the order given in sections 5.2 and 5.3. The outbound
+  mandate check runs in two parts, as section 5.3 states: its limits part runs after the
+  conditions of use check and before the accountability check. A later check MUST NOT run on
+  a message whose integrity check did not pass.
 - **CORE-C-2.** The outcome is admit, or go, only when every check gave `pass` or
   `not-applicable`.
 - **CORE-C-3.** `indeterminate` MUST NOT be treated as `pass`. Inbound, an indeterminate
   verdict leads to ask for more when the sender could resolve it and to refuse otherwise.
-  Outbound, it leads to stop, or to ask the principal when the mandate allows the principal
-  to decide such cases.
+  Outbound, it leads to stop, or to step-up authorization when the mandate allows the
+  principal to decide such cases.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 and
@@ -234,10 +240,10 @@ principal**, or **stop**.
 | # | Check | Question |
 |---|---|---|
 | 1 | Integrity | Is the message intact, in its time window, not seen before, meant for me, and whose key signed it? |
-| 2 | Source | Do I accept this source for this kind of claim, for the task in hand? |
-| 3 | Authority | Is the sending agent acting for who it says, and may that party deal with me in this context? |
-| 4 | Terms | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
-| 5 | Fitness | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
+| 2 | Trust framework | Do I accept this source for this kind of claim, for the task in hand? |
+| 3 | Mandate | Is the sending agent acting for who it says, and may that party deal with me in this context? |
+| 4 | Conditions of use | Can I keep the terms attached to this data, and are they compatible with what I need it for? |
+| 5 | Reliance | Is this data good enough for the task: fresh enough, produced in an acceptable way, sure enough, and consistent with what I already hold? |
 
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
 this authentic and current. The other four are *validation*: does it meet this receiver's
@@ -254,7 +260,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-3.** A message that fails integrity MUST NOT be shown to the core, stored in
   memory, or answered in a way that reveals anything beyond a reason code.
 
-**Source.**
+**Trust framework.**
 
 - **CORE-IN-4.** For each claim the receiver intends to rely on, it MUST decide whether the
   claim's source is accepted as an authority for that kind of claim, about that subject, for
@@ -265,7 +271,7 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-6.** When the decision rests on a lookup, the receiver MUST keep the path of the
   lookup with the decision: who was asked, what each said, and how fresh each answer was.
 
-**Authority.**
+**Mandate.**
 
 - **CORE-IN-7.** When the sender acts for a principal, the receiver MUST verify the mandate or
   other statement of authority back to the principal who made it, MUST check that it covers
@@ -274,10 +280,10 @@ rules. Deciding to accept an issuer is validation, not verification.
 - **CORE-IN-8.** A receiver MAY require a stronger approval of the mandate for some actions
   than for others. When the approval presented is weaker than the receiver requires, the
   verdict is `ask-more`, and the receiver sends a `challenge` that states the level it needs.
-- **CORE-IN-9.** A request made on no one's behalf, such as a public read, has an authority
+- **CORE-IN-9.** A request made on no one's behalf, such as a public read, has a mandate
   verdict of `not-applicable`, with that reason.
 
-**Terms.**
+**Conditions of use.**
 
 - **CORE-IN-10.** The receiver MUST read the terms attached to incoming data before admitting
   it, MUST decide whether it can keep every prohibition and every duty, and MUST refuse or
@@ -290,7 +296,7 @@ rules. Deciding to accept an issuer is validation, not verification.
   anything derived from it, under the propagation rules of the usage control suite in force
   (DER-22).
 
-**Fitness.**
+**Reliance.**
 
 - **CORE-IN-13.** The receiver MUST decide whether each item is fit for the task, using the
   quality information in the message and its own rules: age, method of production, the
@@ -318,16 +324,16 @@ rules. Deciding to accept an issuer is validation, not verification.
   with an expiry, and the message is checked again from the start. A no refuses it. An entry
   made this way is never treated as more than the principal's own word.
 - **CORE-IN-20. A statement that fails, and the message that carried it.** A statement that
-  fails the source or the fitness check is not admitted and stays out of memory, whatever
-  happens to the rest of the message. When the operation the message belongs to needs a
-  claim of that kind, and the sender could cure the failure with another statement (from a
-  source the receiver accepts, made by an accepted method, fresher, or complete), the outcome
+  fails the trust framework or the reliance check is not admitted and stays out of memory,
+  whatever happens to the rest of the message. When the operation the message belongs to
+  needs a claim of that kind, and the sender could cure the failure with another statement
+  (from a source the receiver accepts, made by an accepted method, fresher, or complete), the outcome
   for the message is ask for more: the receiver names the kind of claim and what it would
   accept, and gives the reason the statement failed. When nothing the sender could supply
   would cure it, the outcome is refuse. An action proposed later that depends on a claim
   that was not admitted MUST stop, with the reason that claim failed for.
 - **CORE-IN-21. A message that lacks a claim its operation needs.** When the operation a
-  message belongs to declares the kinds of claim it needs, the fitness check on the message
+  message belongs to declares the kinds of claim it needs, the reliance check on the message
   MUST establish that each kind is covered: by a statement admitted from this message, or by
   one already held for this task about the same subject and still fit. Where a kind is not
   covered, the outcome for the message is ask for more, with the reason `evidence-missing`.
@@ -342,12 +348,18 @@ tool, changing who can read something, making a payment, accepting an offer.
 
 | # | Check | Question |
 |---|---|---|
-| 1 | Mandate | Does the principal's mandate allow this action, for this purpose, with this party? |
+| 1 | Mandate | Does the principal's mandate allow this action, for this purpose, with this party, and is it within the spending, rate and step limits? |
 | 2 | Recipient | Is the other side who it claims to be, and accepted for this? |
 | 3 | Disclosure | Is this the least data that does the job? |
-| 4 | Data terms | Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver? |
-| 5 | Limits and approval | Is the action within the limits on spend, rate and number of steps, and does it need the principal's approval? |
-| 6 | Evidence | Is everything the receiver will need to check attached, and is the decision written to the record? |
+| 4 | Conditions of use | Do the terms on every item being sent allow this use and this recipient, and are the right terms attached for the receiver? |
+| 5 | Accountability | Is everything the receiver will need to check attached, and is the decision written to the record? |
+
+The mandate check runs in two parts. Its first part, at row 1, asks whether the mandate
+allows the action. Its second part applies the limits in CORE-OUT-6 and runs after the
+conditions of use check and before the accountability check. A trace records the two parts
+under the check ids `mandate` and `limits-approval`. Where the mandate permits an exception
+or requires exact-action approval, the gate holds the action for step-up authorization under
+CORE-OUT-7. A prohibition still stops the action.
 
 - **CORE-OUT-1.** Every action the core proposes MUST pass the outbound checks. There MUST be
   no other way for the core to cause an effect outside the agent.
@@ -368,14 +380,14 @@ tool, changing who can read something, making a payment, accepting an offer.
   needs, and MUST prefer, among the ways the configuration allows and the recipient accepts,
   the one that reveals least: a derived statement before the statements it came from, and
   among derived statements the one that shows the fewest parties the least (DER-21).
-- **CORE-OUT-5.** The data terms check MUST evaluate the terms attached to each item to be
+- **CORE-OUT-5.** The conditions of use check MUST evaluate the terms attached to each item to be
   sent, including items derived from data received from others, and MUST attach to the
   outgoing message terms at least as strict as those the sender is itself bound by.
 - **CORE-OUT-6.** An agent MUST enforce limits on spend, on the rate of actions and on the
   number of steps in one task. Loops of asking for more MUST be bounded. If the mandate
   allows a task-budget exception for a payment, the signed approval MUST cover the task and
   the current step limit, action limit and action-window duration.
-- **CORE-OUT-7.** When an action needs the principal's approval, the request shown to the
+- **CORE-OUT-7.** When an action needs step-up authorization, the request shown to the
   principal MUST be produced by the checking code from the action and the rule that requires
   approval. It MUST NOT be text written by the core. The approval MUST be bound to the exact
   action by digest, MUST expire, and MUST be usable once. A payment approval request that
@@ -384,7 +396,7 @@ tool, changing who can read something, making a payment, accepting an offer.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the principal to approve in that form, as an ordinary
   request for approval.
-- **CORE-OUT-9.** The evidence check MUST write the decision to the record before the action
+- **CORE-OUT-9.** The accountability check MUST write the decision to the record before the action
   is taken, and the result after. If the record cannot be written, the action MUST NOT be
   taken.
 - **CORE-OUT-10.** The principal MUST be able to stop the agent. A stopped agent takes no
@@ -393,8 +405,8 @@ tool, changing who can read something, making a payment, accepting an offer.
   that was derived, estimated or reported by the principal MUST NOT be presented as a
   first-hand statement from an authority.
 - **CORE-OUT-12.** Sending a message is itself an action. The recipient, disclosure and
-  evidence checks MUST run on every message that leaves, whether or not it asks for
-  anything. The disclosure and data terms checks may give `not-applicable` only when the
+  accountability checks MUST run on every message that leaves, whether or not it asks for
+  anything. The disclosure and conditions of use checks may give `not-applicable` only when the
   gate itself has established that the message carries no data of the principal's, not
   because the core says so. Free text written by the core is treated as in UNS-8 to UNS-13.
 - **CORE-OUT-13.** A read that contacts another party is a message to that party. Fetching a
@@ -482,17 +494,17 @@ locally signed outgoing envelope in the saved state that names the party.
 
 | Layer | Question |
 |---|---|
+| Identity | What names a party, and how is its key found? |
+| Shared meaning | Do both sides read the terms the same way? |
+| Delegated authority | May this agent do this for this person? |
+| Authenticity | Is this statement really from its source? |
+| Trust framework | Why should I accept this party or source at all? |
+| Reliance | How far should I rely on this, for this task? |
+| Usage control | What may be done with the data, and who enforces it? |
+| Commitments | What was agreed, and is it binding? |
+| Accountability and redress | What happens when something goes wrong? |
 | Transport | How does a message get there? |
 | Data access | How does the content get there? |
-| Identity | What names a party, and how is its key found? |
-| 1. Shared meaning | Do both sides read the terms the same way? |
-| 2. Delegated authority | May this agent do this for this person? |
-| 3. Authenticity | Is this statement really from its source? |
-| 4. Trust framework | Why should I accept this party or source at all? |
-| 4b. Reliance | How far should I rely on this, for this task? |
-| 5. Usage control | What may be done with the data, and who enforces it? |
-| 6. Commitments | What was agreed, and is it binding? |
-| 7. Accountability and redress | What happens when something goes wrong? |
 
 ### 8.2 Suites
 
@@ -548,13 +560,13 @@ profile MAY add codes.
 |---|---|
 | Integrity | `malformed`, `bounds-exceeded`, `unsigned-not-allowed`, `unknown-key`, `bad-signature`, `configuration-mismatch`, `sender-key-mismatch`, `wrong-audience`, `expired`, `not-yet-valid`, `lifetime-too-long`, `replay-conflict` |
 | Interaction | `unsupported-configuration`, `unsupported-operation`, `unsupported-kind`, `unsupported-term`, `protocol-violation`, `terms-digest-mismatch`, `round-limit`, `conversation-closed` |
-| Source | `source-accepted`, `source-not-authoritative`, `source-unknown`, `lookup-failed`, `status-withdrawn`, `rule-not-accepted`, `deriver-not-accepted` |
-| Authority | `representation-missing`, `representation-invalid`, `representation-expired`, `representation-out-of-scope`, `mandate-invalid`, `mandate-withdrawn`, `assurance-insufficient` |
+| Trust framework | `source-accepted`, `source-not-authoritative`, `source-unknown`, `lookup-failed`, `status-withdrawn`, `rule-not-accepted`, `deriver-not-accepted` |
+| Inbound mandate | `representation-missing`, `representation-invalid`, `representation-expired`, `representation-out-of-scope`, `mandate-invalid`, `mandate-withdrawn`, `assurance-insufficient` |
 | Policy | `not-authorised`, `prohibited`, `purpose-not-permitted`, `insufficient-scope`, `missing-context`, `indeterminate-policy`, `terms-not-acceptable`, `no-agreement` |
-| Fitness | `stale-data`, `method-not-accepted`, `confidence-too-low`, `superseded-by-better-source`, `partial-result`, `completeness-not-established`, `structured-form-required` |
+| Reliance | `stale-data`, `method-not-accepted`, `confidence-too-low`, `superseded-by-better-source`, `partial-result`, `completeness-not-established`, `structured-form-required` |
 | Disclosure | `excessive-scope`, `minimal-disclosure`, `form-not-available`, `rule-unbounded`, `context-not-clear` |
-| Limits | `approval-required`, `approval-denied`, `limit-exceeded`, `budget-exceeded`, `stopped-by-principal` |
-| Evidence | `evidence-invalid`, `evidence-missing`, `record-unavailable`, `derivation-not-verified` |
+| Outbound mandate limits and step-up authorization | `approval-required`, `approval-denied`, `limit-exceeded`, `budget-exceeded`, `stopped-by-principal` |
+| Accountability | `evidence-invalid`, `evidence-missing`, `record-unavailable`, `derivation-not-verified` |
 | Execution | `execution-failed`, `result-uncertain` |
 | Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |

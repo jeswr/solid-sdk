@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Delegated authority
 
 Draft 0.5, 13 November 2026. Layer 2 of the paper's seven gaps.
@@ -40,9 +41,9 @@ trust framework layer covers the third, and a domain profile states the fourth.
 
 ## Which checks draw on it
 
-Inbound authority, on the receiving side. Outbound mandate, and limits and approval, on the
-sending side. The same mandate is read by both: the agent's own outbound gate enforces it,
-and the receiver's inbound gate verifies it.
+The inbound mandate check verifies the sender's mandate. The outbound mandate check
+enforces permissions and limits, and determines when the gate must hold an action for
+step-up authorization.
 
 ## Suites
 
@@ -74,7 +75,7 @@ approved it. Three levels are defined:
 | `attested` | An identity provider the receiver accepts attests that this person approved this mandate, by a stated method such as a certified face check | The provider's signed attestation, naming the mandate by digest, the method and the time |
 
 **Asking for more.** A receiver sets the level it needs for each kind of action. When the
-level presented is too low, the authority verdict is `ask-more` with reason
+level presented is too low, the mandate verdict is `ask-more` with reason
 `assurance-insufficient`, and the receiver sends a `challenge` naming the level and the
 methods it accepts. The agent's outbound gate treats getting a stronger approval as an action
 that needs the principal: it asks them, in words built by the gate, to approve the same

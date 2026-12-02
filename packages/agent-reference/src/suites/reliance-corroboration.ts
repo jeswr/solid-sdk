@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 4)
 // AUTHORED-BY Codex GPT-6
 /** Corroboration uses admitted signed observations, never a core-supplied source count. */
 import { z } from "zod";
@@ -52,7 +53,7 @@ export function corroborateIncome(
       controllers[options.settings.payroll] === controllers[options.settings.bank]
     )
       return fail();
-    for (const candidate of candidates) {
+    for (const [candidateIndex, candidate] of candidates.entries()) {
       try {
         const bank = SuiteValuesNode.fromSignedPayload(candidate);
         const credits = bank.node("salaryCredits");
@@ -124,7 +125,7 @@ export function corroborateIncome(
           currency: payroll.string("currency"),
           period: payroll.node("period")?.toObject(),
         });
-        return { ok: true as const };
+        return { ok: true as const, candidateIndex };
       } catch {
         /* A malformed or unqualified observation contributes no source. */
       }

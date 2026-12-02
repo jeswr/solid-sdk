@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -115,6 +116,73 @@ function openFile({ node }, file) {
 function openText(setup, input) {
   return openFile(setup, new File([input], "trace.json", { type: "application/json" }));
 }
+
+const gateChecks = [
+  ["Integrity", ["integrity"]],
+  ["Trust framework", ["source"]],
+  ["Mandate", ["authority"]],
+  ["Conditions of use", ["terms"]],
+  ["Reliance", ["fitness"]],
+  ["Mandate", ["mandate", "limits-approval"]],
+  ["Recipient", ["recipient"]],
+  ["Disclosure", ["disclosure"]],
+  ["Conditions of use", ["data-terms"]],
+  ["Accountability", ["evidence"]],
+];
+
+test("the architecture diagram renders five named checks in order at each gate", async () => {
+  const { AX } = await browser();
+  const svg = AX.diagram.agent({ name: "Sam's agent", full: true, anchors: "arch" }).svg;
+  const [, inbound, outbound] = svg.split(/data-anchor="arch\.(?:inbound|outbound)-gate"/);
+  const names = (gate) =>
+    [...gate.matchAll(/class="row-name">([^<]+)<\/text>/g)].map((row) => row[1]);
+  assert.deepEqual(
+    names(inbound),
+    gateChecks.slice(0, 5).map(([name]) => name),
+  );
+  assert.deepEqual(
+    names(outbound),
+    gateChecks.slice(5).map(([name]) => name),
+  );
+});
+
+test("the outbound Mandate row displays a recorded limits failure and both verdicts", async () => {
+  const { AX } = await browser();
+  const trace = JSON.parse(read("../traces/mortgage-stopped--baseline.json"));
+  const index = trace.events.findIndex(
+    (e) => e.check === "limits-approval" && e.verdict === "fail",
+  );
+  assert.ok(index >= 0);
+  const event = trace.events[index];
+  assert.equal(event.part, "outbound-gate");
+  const state = AX.gateAt(trace, event.agent, event.part, index);
+  assert.equal(state.checks.mandate, "pass");
+  const svg = AX.diagram.agent({
+    name: "Sam's agent",
+    gates: { [event.part]: state },
+    lit: event,
+    anchors: "stage",
+  }).svg;
+  assert.match(svg, /class="row lit has-v v-fail" data-anchor="stage.check"><title>1\. Mandate:/);
+  assert.match(svg, /mandate: Pass\s+limits-approval: Fail/);
+});
+
+test("the reference architecture table documents every trace check ID", () => {
+  const spec = read("../../../docs/specs/agent/02-reference-architecture.md");
+  const table = spec.match(/\| Check name \| Trace check ID \|\n[^\n]+\n((?:\|[^\n]+\n)+)/);
+  assert.ok(table);
+  const rows = table[1]
+    .trim()
+    .split("\n")
+    .map((row) => {
+      const [, name, ids] = row.split("|");
+      return [
+        name.trim().replace(/ \((inbound|outbound)\)$/, ""),
+        [...ids.matchAll(/`([^`]+)`/g)].map((id) => id[1]),
+      ];
+    });
+  assert.deepEqual(rows, gateChecks);
+});
 
 test("opens the committed engine trace locally with its own configuration and provenance", async () => {
   const setup = await browser();

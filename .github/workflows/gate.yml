@@ -33,8 +33,10 @@ jobs:
   shard:
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
-    # The nightly and manual full runs start cold and run every task, so they get longer.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 120 }}
+    # agent-reference's suite alone runs close to an hour on a hosted runner, so its shard
+    # gets a longer limit. The nightly and manual full runs start cold and run every task,
+    # so every shard gets 120 minutes there.
+    timeout-minutes: ${{ matrix.timeout || (github.event_name == 'pull_request' && 60) || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +45,7 @@ jobs:
             filter: --filter=@jeswr/app-suite
           - name: agent-reference
             filter: --filter=@jeswr/agent-reference
+            timeout: 120
           - name: agent-chat
             filter: --filter=@jeswr/app-agent-chat
           - name: agents

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b) -->
@@ -26,8 +27,6 @@ It was chosen by four rules.
 
 | Layer | Suite | Why this one |
 |---|---|---|
-| Transport | `direct-http` | Every platform has it. The message is the body of a POST. |
-| Data access | `by-value` | The data travels in the message. Nothing else has to be online. |
 | Identity | `pinned-key` | A party is named by the thumbprint of its key. No resolver to trust. |
 | Shared meaning | `fixed-vocabulary` | Terms are agreed before the exchange, in a published profile. |
 | Delegated authority | `mandate-signed` | One signed ODRL document. Stronger approval can be asked for when needed. |
@@ -37,6 +36,8 @@ It was chosen by four rules.
 | Usage control | `odrl-rules` | Terms are decided by code alone, with three outcomes. |
 | Commitments | `signed-offer-acceptance` | Two signed messages, tied by a digest. |
 | Accountability | `local-ledger` | Each side keeps a signed chain of its own decisions. |
+| Transport | `direct-http` | Every platform has it. The message is the body of a POST. |
+| Data access | `by-value` | The data travels in the message. Nothing else has to be online. |
 
 The baseline supports derived statements with two kinds of assurance: `by-source`, where
 the source answers a question over its own records and signs the answer, and `recomputed`,
@@ -78,9 +79,10 @@ Stated plainly, so that nobody adopts it expecting more.
 - **No proof of independent interoperation yet.** The conformance document says what
   evidence exists.
 
-Each of these has a suite that addresses it: `by-reference-solid`, `by-query` and
-`aggregate-mpc` for data access; `selective-disclosure` and `zk-query-proof` for
-authenticity, which give derived statements the `proved` assurance; `mandate-credential` for authority; `regulator-claim` for accountability.
+Alternative suites include `mandate-credential` for authority, `selective-disclosure` and
+`zk-query-proof` for authenticity, and `regulator-claim` for accountability. The two
+authenticity suites give derived statements the `proved` assurance. Other data access
+suites are `by-reference-solid`, `by-query` and `aggregate-mpc`.
 
 ## Starting from email
 
@@ -92,8 +94,6 @@ way for two parties to move up from it one layer at a time.
 
 | Layer | Suite | Difference from the baseline |
 |---|---|---|
-| Transport | `email` | The verifiable message is an attachment. The body is prose. |
-| Data access | `by-value` | |
 | Identity | `email-endpoint` | A party is named by an address; its key is found from the domain. |
 | Shared meaning | `plain-language-upgrade` | Prose can be read and answered. It cannot be evidence. |
 | Delegated authority | `mandate-signed` | |
@@ -103,6 +103,8 @@ way for two parties to move up from it one layer at a time.
 | Usage control | `human-approval` | Anything the rules do not settle goes to the person. |
 | Commitments | `signed-offer-acceptance` | |
 | Accountability | `local-ledger` | |
+| Transport | `email` | The verifiable message is an attachment. The body is prose. |
+| Data access | `by-value` | |
 
 A person with no agent reads the email and replies as they always have. A person with an
 agent gets more: their agent verifies the attachment, knows who sent it and on whose

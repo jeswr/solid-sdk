@@ -1,10 +1,14 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 CI fixes)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
+import { factProvenance } from "../src/gates/common.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { FictionalOriginDirectory } from "../src/standins/origin-hosted.js";
 import { OriginHostedVerifier } from "../src/suites/authenticity-origin.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 it("ignores the message pointer, checks the independent register and never turns an origin observation into a transferable proof", async () => {
@@ -143,14 +147,18 @@ it("stops transferable origin evidence even when an action has an independent pe
   memory.facts.set("urn:product", {
     id: "urn:product",
     claimType: "mortgage.product",
-    source,
+    ...factProvenance(source, [register]),
     label: "The unsigned product",
   });
   const gate = new OutboundGate({
     identity: { actor: "urn:sam-agent", party: "urn:sam" },
     now: () => at,
     mandate: () => undefined,
-    gate: { configuration: BASELINE, originHosted: origin },
+    gate: {
+      configuration: BASELINE,
+      originHosted: origin,
+      resolver: new TrustResolver({ principal: "Sam", trust, name: String, ownList: [] }),
+    },
     memory,
     isReplyTo: () => true,
     offerTerms: () => undefined,
