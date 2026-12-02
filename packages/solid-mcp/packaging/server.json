@@ -50,10 +50,7 @@
           "isSecret": false,
           "default": "true",
           "format": "boolean",
-          "choices": [
-            "true",
-            "false"
-          ]
+          "choices": ["true", "false"]
         },
         {
           "name": "SOLID_MCP_CLIENT_ID",
