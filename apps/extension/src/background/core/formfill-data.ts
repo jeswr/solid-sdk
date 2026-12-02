@@ -38,6 +38,11 @@ export interface FormFillData {
     readonly postalCode: string | null;
     readonly countryName: string | null;
   };
+  /**
+   * Set when the address is empty because the pod's knowledge store could not be fully
+   * read or was over budget (see formfill-pkg.ts). A reason code only; never a value.
+   */
+  readonly addressWithheld?: 'unreadable' | 'over-budget';
 }
 
 /**

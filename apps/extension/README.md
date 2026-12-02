@@ -357,6 +357,61 @@ navigating the tab to another origin writes nothing. Profile/address-book discov
 30-second loading timeout; once open, the preview allows review until you decide, with only
 a 24-hour safety cap. Forms are never filled on page load or submitted by the extension.
 
+**Where the address comes from.** Contact details always come from your profile and linked
+address book. Address does too, unless a storage your profile declares holds a personal
+knowledge graph at `private/pkg/` (the `@jeswr/pkg-memory` layout, one fact per
+`private/pkg/mcp/<uuid>.trig`). Then the address comes *only* from that graph, and only
+from a fact that is definitely true and Current by pkg-memory's belief rules: not
+retracted, superseded, historical, invalidated or contradicted; recorded as `Documented`,
+or as `SelfReportedExplicit` / `DocumentedViaSummary` with no unresolved contradiction.
+Hedged, third-party, inferred and merely mentioned facts are never used. Form-fill adds
+one rule of its own: an address outside its `schema:validFrom`..`validThrough` period, or
+with a bound it cannot read, is not used.
+
+*What is read.* To decide which address is current, the worker fetches and parses **every**
+fact resource in the store, whatever it is about (contact, preferences, health, finance),
+because any of them may retract or replace an address. Only the chosen address is used.
+The rest is discarded when the read ends: nothing is cached, shown, or sent anywhere, and
+nothing reaches a page except the values you approve in the preview.
+
+*Discovery and its limit.* The store is looked for under each `pim:storage` the public
+profile gives for your account, on one of the profile's pod origins (at most four; a
+malformed value is ignored). A profile that declares no storage is not probed, so a
+knowledge graph on such a pod is not found and the profile address is used. Declare the
+storage in the profile to have the graph honoured.
+
+*Several current addresses.* More than one address can qualify at once, for example a work
+address beside a home one, or a new address recorded without a link retiring the old one.
+All of them are definite and Current, and pkg-memory does not rank them, so the extension
+takes one whole and shows it in the preview: an address marked `vcard:Home` first, because
+that flag is the only statement about which one is your residence; then the most recently
+published fact; then the lowest nanopublication IRI. Home outranks recency: publication
+time says when a fact was written to the store, not when you moved.
+
+*When no address is offered.* If the graph exists but has no qualifying address, the
+Address category is empty. The extension does not fall back to the profile address, which
+may be the one a fact was retracted to replace. The same happens, and the preview says so,
+when the graph cannot be checked completely:
+
+- it could not be fully read: any answer for `private/pkg/` other than a plain 404 or 410
+  (403 and 401 mean "may not read", not "does not exist"), a network error, a redirect, an
+  unexpected media type, malformed data, or more than four declared storages;
+- it is over budget: more than 512 facts, 4 MiB, 200,000 quads or 10 seconds across the
+  graph. Bodies are cut off at the byte budget while downloading and the deadline aborts
+  requests in flight.
+
+Only a non-redirected 404 or 410 on `private/pkg/` means there is no graph, and then the
+profile address is used as before.
+
+*Not applied.* The store's ODRL policy (`private/pkg/mcp-policy.ttl`) and its personal-data
+categories are not consulted. They govern what MCP clients may read; form-fill acts as the
+owner's own agent, behind per-site consent and a preview of every value.
+
+The reader (`src/background/core/formfill-pkg.ts`) is a small vendored copy of the
+pkg-memory rules, pinned to the real package by `test/formfill-pkg-drift.test.ts`. It
+checks only the fields those rules read; unlike the store it does not reject a resource
+for an extra, unlinked named graph.
+
 Form-fill consent is independent of app/API consent. Ordinary sites can use it without
 calling `window.solid`; it never enables that API or discloses your profile identifier.
 The worker stores only `{origin, profileId, categories, createdAt, expiresAt?}` in the separate
