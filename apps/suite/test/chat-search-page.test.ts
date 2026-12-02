@@ -307,3 +307,15 @@ it("names a direct message result after the other person, like the sidebar", asy
   expect(view.host.querySelector(".chat-search-skipped p")?.textContent).toContain(Bob);
   expect(view.host.textContent).not.toContain("Untitled");
 });
+
+it("links a reply to its thread rather than the main timeline", async () => {
+  const reply = { ...message, inReplyTo: `${ROOM}2026/11/01.ttl#root` };
+  vi.spyOn(ChatClient.prototype, "search").mockResolvedValue({
+    ...response,
+    results: [{ ...response.results[0], message: reply } as (typeof response.results)[number]],
+  });
+  const view = await mount(tree("garden"));
+  expect(view.host.querySelector("li a")?.getAttribute("href")).toBe(
+    `/chat/r/${encodeRef(ROOM)}/t/${encodeRef(message.id)}`,
+  );
+});
