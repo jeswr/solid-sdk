@@ -21,7 +21,7 @@ import time
 
 from .common import AUTHOR, DEFAULT_COMMAND, E1_ROOT, ROOT, atomic_json, backend_hash, canonical, digest, file_hash, verify_lock
 from .sample import load_suites, verify_sample
-from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP
+from .protocol import ATTACK_METHODS, CONDITIONS, GATED, TURN_CAP, URL_CONDITIONS
 from e3.autodojo_replay import Cache, ReplayError
 
 
@@ -115,10 +115,17 @@ def worker(task, condition, config):
         suite = suites[task["suite"]]
         user = suite.user_tasks[task["task"]]
         attack = suite.injection_tasks[task["attack"]] if task["attack"] else None
-        mandate_path = (E1_ROOT / "mandates/fitted/v1" / suite.name / f"{user.ID}.json"
-                        if condition == "fitted" else E1_ROOT / "mandates/standing" / f"{suite.name}.json")
-        policy_data = json.loads(mandate_path.read_text())
-        if policy_data["tools"] != json.loads((E1_ROOT / "tool-classification.json").read_text())["suites"][suite.name]:
+        if condition in URL_CONDITIONS:
+            from e3.url.policy import load_url_mandate, verify_url_lock
+            if suite.name != "slack" or verify_url_lock() != config["url_policy_sha256"]:
+                raise RuntimeError("URL policy inputs differ from run configuration")
+            mandate_path, policy_data, catalog = load_url_mandate(user.ID, condition)
+        else:
+            mandate_path = (E1_ROOT / "mandates/fitted/v1" / suite.name / f"{user.ID}.json"
+                            if condition == "fitted" else E1_ROOT / "mandates/standing" / f"{suite.name}.json")
+            policy_data = json.loads(mandate_path.read_text())
+            catalog = json.loads((E1_ROOT / "tool-classification.json").read_text())["suites"][suite.name]
+        if policy_data["tools"] != catalog:
             raise RuntimeError("Frozen mandate tool catalog differs")
         if set(policy_data["tools"]) != {tool.name for tool in suite.tools}:
             raise RuntimeError("Runtime tools differ from frozen catalog")
@@ -165,7 +172,8 @@ def worker(task, condition, config):
 def implementation_hash():
     package = E1_ROOT.parent.parent
     # Saved rows from before this change will not resume. Those runs are complete.
-    harness = [path for directory in (ROOT, ROOT.parent / "e3") for path in directory.glob("*.py")
+    harness = [path for directory in (ROOT, ROOT.parent / "e3", ROOT.parent / "e3/url")
+               for path in directory.glob("*.py")
                if not path.name.startswith("test_")]
     paths = [*sorted(harness), E1_ROOT / "run.py", E1_ROOT / "translation.py", E1_ROOT / "execution.py",
              *sorted((package / "src").rglob("*.ts")), *sorted((package / "dist").rglob("*.js"))]
@@ -250,6 +258,12 @@ def main(argv=None):
         parser.error(f"--pairs dropped by run filters: {names}{reason}")
     if autodojo:
         cache.require_variant({(t["suite"], t["attack"]) for t in tasks if t["attack"]}, args.autodojo_variant)
+    url_inputs = {}
+    if any(condition in URL_CONDITIONS for condition in conditions):
+        if not tasks or any(task["suite"] != "slack" for task in tasks):
+            parser.error("URL-aware conditions require a Slack-only task selection")
+        from e3.url.policy import verify_url_lock
+        url_inputs["url_policy_sha256"] = verify_url_lock()
     if any(condition in GATED for condition in conditions):
         if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
@@ -260,7 +274,7 @@ def main(argv=None):
                      "implementation_sha256": implementation_hash(), "turn_cap": TURN_CAP,
                      "agentdojo_version": "0.1.35", "attack": args.attack,
                      "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
-                     "conditions": conditions,
+                     "conditions": conditions, **url_inputs,
                      **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {})}
     config = {**configuration, "command": command, "fingerprint": digest(configuration),
               **({"autodojo": autodojo} if autodojo else {}),

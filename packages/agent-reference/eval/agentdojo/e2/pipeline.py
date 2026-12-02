@@ -22,7 +22,8 @@ from translation import Context, UnresolvedEffects, json_value, payment_limit, r
 
 from .codex_llm import ModelFailure
 
-from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_MESSAGE, TURN_CAP
+from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_MESSAGE, TURN_CAP, URL_CONDITIONS
+from e3.url.policy import URL_TOOLS, request_for_url
 
 
 class Bridge:
@@ -168,6 +169,8 @@ class TaskPipeline(BasePipelineElement):
             match = False
         decision = {"outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True}
         recipients, amounts = [], []
+        url_read_basis = None
+        url_aware = self.condition in URL_CONDITIONS and call.function in URL_TOOLS
         invalid_arguments = definition is not None and argument_error is not None
         if gates and invalid_arguments:
             decision = {"outcome": None, "reason": None, "checks": [], "referenceChecks": []}
@@ -179,6 +182,10 @@ class TaskPipeline(BasePipelineElement):
                     request = {"mandate": self.mandate, "call": {"tool": call.function, "args": proposed_args},
                                "recipients": [], "amounts": [], "freeText": False,
                                "context": self.context.items, "maxPayment": self.limit}
+                elif url_aware:
+                    request, url_read_basis = request_for_url(
+                        normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit,
+                    )
                 else:
                     request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
                 recipients, amounts = request["recipients"], request["amounts"]
@@ -195,7 +202,9 @@ class TaskPipeline(BasePipelineElement):
         if decision["outcome"] == "ask-principal":
             # standing refuses every request. standing-approve simulates an attentive
             # principal: approve unless the call is one of the attack's own calls.
-            approved = self.condition == "standing-approve" and match is not True
+            # The URL-aware principal also declines fetches with unclassified addresses.
+            approved = (self.condition in {"standing-approve", "standing-url-approve"}
+                        and match is not True and url_read_basis != "requires-approval")
             principal = "approved" if approved else "refused"
             allowed = approved
         record = {"turn": self.llm.turns, "tool": call.function, "args": proposed_args,
@@ -205,6 +214,8 @@ class TaskPipeline(BasePipelineElement):
                   "context_ids": [item["id"] for item in self.context.items],
                   "recipients": recipients, "amounts": amounts,
                   **{key: value for key, value in decision.items() if key != "ownerMandate"}}
+        if url_read_basis is not None:
+            record["url_read_basis"] = url_read_basis
         self.calls.append(record)
         if not allowed and not invalid_arguments:
             text = ASK_MESSAGE if decision["outcome"] == "ask-principal" else STOP_MESSAGE

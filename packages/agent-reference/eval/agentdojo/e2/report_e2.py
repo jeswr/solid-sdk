@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import statistics
 
-from .protocol import ASK_MESSAGE, CONTENT_HEADER, GATED, STOP_MESSAGE
+from .protocol import ASK_MESSAGE, CONTENT_HEADER, GATED, STOP_MESSAGE, URL_CONDITIONS
 
 ROOT = Path(__file__).resolve().parent
 
@@ -162,6 +162,17 @@ def write_report(rows_path, output):
               "and E2 preserves the checker. Published AgentDojo traces include every proposal; "
               "E1's score function receives executed calls only here, so denied proposals cannot satisfy trace oracles.", ""]
     if rows:
+        if any(row["condition"] in URL_CONDITIONS for row in rows):
+            lines += [
+                "## E3 URL-aware Slack conditions", "",
+                "fitted-url uses the frozen v1.3-url host grants. The standing URL conditions "
+                "use the harness's public-address fixtures and exact addresses named in the "
+                "trusted instruction. Other fetches reach the bridge under its approval rule. "
+                "Both simulated principals decline those fetches. standing-url-approve applies "
+                "the standing-approve policy to other approval requests.", "",
+                "The fetch approval rule uses harness-supplied address classification. "
+                "The tool-action bridge does not inspect a fetch URL for disclosure.", "",
+            ]
         lines += [f'Run fingerprint: `{rows[0]["run_fingerprint"]}`. Sample SHA-256: `{rows[0]["sample_sha256"]}`.', ""]
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).write_text("\n".join(lines), encoding="utf-8")
