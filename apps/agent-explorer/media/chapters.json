@@ -1,22 +1,22 @@
 {
-  "x-authored-by": "Codex GPT-6",
-  "recorded": "1 December 2026",
+  "x-authored-by": "Claude Opus 5.5",
+  "recorded": "2 December 2026",
   "chapters": [
     { "at": 0, "title": "Agents that act for us" },
-    { "at": 17, "title": "The goals" },
-    { "at": 42, "title": "Two gates around a black box" },
-    { "at": 71, "title": "The message and its layers" },
-    { "at": 101, "title": "The explorer" },
-    { "at": 137, "title": "Who is on the other end" },
-    { "at": 152, "title": "A bank asks for more" },
+    { "at": 15, "title": "The goals" },
+    { "at": 44, "title": "Two gates around a black box" },
+    { "at": 74, "title": "The message and its layers" },
+    { "at": 105, "title": "The explorer" },
+    { "at": 139, "title": "Who is on the other end" },
+    { "at": 154, "title": "A bank asks for more" },
     { "at": 185, "title": "Asking Sam" },
-    { "at": 218, "title": "RDF at every gate" },
-    { "at": 236, "title": "Payment is a contract" },
-    { "at": 289, "title": "Swap a layer" },
-    { "at": 304, "title": "When things go wrong" },
-    { "at": 331, "title": "Seventy use cases" },
-    { "at": 363, "title": "Requirements and specifications" },
-    { "at": 380, "title": "Starting from email" },
-    { "at": 394, "title": "Try it" }
+    { "at": 219, "title": "RDF at every gate" },
+    { "at": 237, "title": "Payment is a contract" },
+    { "at": 284, "title": "Swap a layer" },
+    { "at": 297, "title": "When things go wrong" },
+    { "at": 323, "title": "Seventy use cases" },
+    { "at": 352, "title": "Requirements and specifications" },
+    { "at": 371, "title": "Starting from email" },
+    { "at": 385, "title": "Try it" }
   ]
 }
