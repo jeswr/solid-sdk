@@ -4,7 +4,10 @@ import type { CalendarEvent } from "../src/apps/calendar/lib/model";
 import {
   eventZoneTime,
   localZone,
+  SKIPPED_TIME,
   zoneChoices,
+  zoneFieldDate,
+  zoneInstant,
   zoneLabel,
 } from "../src/apps/calendar/state/time-zone";
 
@@ -80,5 +83,29 @@ describe("event zone time", () => {
     expect(
       eventZoneTime(timed("Asia/Tokyo", "1990-11-01T14:00:00Z"), "Europe/London"),
     ).toBeUndefined();
+  });
+});
+
+describe("editor fields in the event's zone", () => {
+  it("shows and reads wall-clock time in the zone, both directions and across DST", () => {
+    const winter = new Date("2027-01-04T14:00:00Z");
+    const field = zoneFieldDate(winter, "America/New_York");
+    expect([field.getHours(), field.getMinutes()]).toEqual([9, 0]);
+    expect(zoneInstant(field, "America/New_York").toISOString()).toBe("2027-01-04T14:00:00.000Z");
+    const summer = zoneInstant(new Date(2027, 6, 5, 9), "America/New_York");
+    expect(summer.toISOString()).toBe("2027-07-05T13:00:00.000Z");
+    const tokyo = zoneInstant(new Date(2027, 0, 4, 9), "Asia/Tokyo");
+    expect(tokyo.toISOString()).toBe("2027-01-04T00:00:00.000Z");
+    expect(zoneFieldDate(tokyo, "Asia/Tokyo").getHours()).toBe(9);
+  });
+  it("passes dates and zoneless values through, and refuses skipped times", () => {
+    const date = new Date("2027-01-04T14:00:00Z");
+    expect(zoneFieldDate(date, undefined)).toBe(date);
+    expect(zoneInstant(date, undefined)).toBe(date);
+    expect(zoneFieldDate("2027-01-04", "Asia/Tokyo")).toBe("2027-01-04");
+    expect(zoneInstant(undefined, "Asia/Tokyo")).toBeUndefined();
+    expect(() => zoneInstant(new Date(2027, 2, 14, 2, 30), "America/New_York")).toThrow(
+      SKIPPED_TIME,
+    );
   });
 });

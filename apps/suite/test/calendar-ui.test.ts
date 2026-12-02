@@ -51,6 +51,7 @@ import {
   useEventMutations,
   useEventsInRange,
 } from "../src/apps/calendar/state/calendar-context";
+import { SKIPPED_TIME } from "../src/apps/calendar/state/time-zone";
 import {
   type CalendarView,
   type Occurrence,
@@ -1468,7 +1469,7 @@ it("keeps a zoned series when editing its title from a London occurrence", async
   expect((editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement).value).toBe(
     "America/New_York",
   );
-  expect(editor.textContent).toContain("Sun 1 Nov, 09:00–10:00 New York time (5 hours behind)");
+  expect(editor.textContent).toContain("Sun 1 Nov, 14:00–15:00 London time (5 hours ahead)");
   await changeField(
     editor.querySelector('[aria-label="Title"]') as HTMLInputElement,
     "Renamed New York weekly",
@@ -2383,4 +2384,71 @@ it("reuses the warmed two-month window when stepping between weeks", async () =>
   await mounted.render(screen());
   await settle();
   expect(reads.length).toBeGreaterThan(before);
+});
+it.each([
+  ["winter, New York", "2027-01-04T09:00:00.000Z", "America/New_York", "2027-01-04T14:00:00.000Z"],
+  ["summer, New York", "2027-07-05T08:00:00.000Z", "America/New_York", "2027-07-05T13:00:00.000Z"],
+  // US clocks have changed, UK clocks have not.
+  [
+    "US DST only, New York",
+    "2027-03-16T09:00:00.000Z",
+    "America/New_York",
+    "2027-03-16T13:00:00.000Z",
+  ],
+  ["ahead, Tokyo", "2027-01-04T09:00:00.000Z", "Asia/Tokyo", "2027-01-04T00:00:00.000Z"],
+])("reads typed times in the chosen event time zone (%s)", async (_, typed, zone, saved) => {
+  mocks.path = "/calendar/e/new";
+  const name = `Zoned ${zone} ${typed}`;
+  mocks.extra = {
+    start: typed,
+    end: new Date(Date.parse(typed) + 3_600_000).toISOString(),
+    cal: `${DEMO_ROOT}calendar/work.ttl#it`,
+    return: "/calendar/week?d=2027-01-04",
+  };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, name);
+  await changeField(editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement, zone);
+  expect(editor.querySelector(".cal-field [role=status]")?.textContent).toContain("London time");
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  await settle();
+  const account = mocks.session as PodSession;
+  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/work/`,
+    new Date(Date.parse(saved) - 86_400_000),
+    new Date(Date.parse(saved) + 86_400_000),
+  );
+  const created = events.find((e) => e.data.name === name);
+  if (!created) throw new Error("Missing zoned event");
+  expect((created.data.start as Date).toISOString()).toBe(saved);
+  expect(+(created.data.end as Date) - +(created.data.start as Date)).toBe(3_600_000);
+  expect(created.data.timeZone).toBe(zone);
+});
+it("refuses a typed time that the event zone's clock change skips", async () => {
+  mocks.path = "/calendar/e/new";
+  mocks.extra = {
+    start: "2027-03-14T02:30:00.000Z",
+    end: "2027-03-14T03:30:00.000Z",
+    cal: `${DEMO_ROOT}calendar/work.ttl#it`,
+  };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "Gap");
+  await changeField(
+    editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement,
+    "America/New_York",
+  );
+  expect(editor.querySelector(".cal-field [role=status]")?.textContent).toBe(SKIPPED_TIME);
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(editor.querySelector('[role="alert"]')?.textContent).toBe(SKIPPED_TIME);
 });

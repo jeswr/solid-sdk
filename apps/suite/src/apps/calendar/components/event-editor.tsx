@@ -56,7 +56,7 @@ import {
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
-import { localZone } from "../state/time-zone";
+import { localZone, zoneFieldDate, zoneInstant } from "../state/time-zone";
 import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
@@ -460,8 +460,9 @@ function EventEditor({
   const initial = snapshot.data;
   const [data, setData] = useState(initial);
   const [allDay, setAllDay] = useState(typeof initial.start === "string");
-  const [start, setStart] = useState(fieldValue(initial.start));
-  const [end, setEnd] = useState(fieldValue(initial.end));
+  // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
+  const [start, setStart] = useState(fieldValue(zoneFieldDate(initial.start, initial.timeZone)));
+  const [end, setEnd] = useState(fieldValue(zoneFieldDate(initial.end, initial.timeZone)));
   const [rule, setRule] = useState(uiRule(initial));
   const [ruleError, setRuleError] = useState("");
   const [error, setError] = useState("");
@@ -472,8 +473,8 @@ function EventEditor({
   const originalSignature = useRef(
     JSON.stringify({
       data: initial,
-      start: fieldValue(initial.start),
-      end: fieldValue(initial.end),
+      start: fieldValue(zoneFieldDate(initial.start, initial.timeZone)),
+      end: fieldValue(zoneFieldDate(initial.end, initial.timeZone)),
       rule: uiRule(initial),
     }),
   );
@@ -496,8 +497,8 @@ function EventEditor({
       : undefined;
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
-    const begin = modelDate(start, allDay);
-    const finish = modelDate(end, allDay);
+    const begin = zoneInstant(modelDate(start, allDay), data.timeZone);
+    const finish = zoneInstant(modelDate(end, allDay), data.timeZone);
     if (!begin || !finish) throw new Error("Enter a start and end date.");
     if (+new Date(finish) <= +new Date(begin)) throw new Error("End must be after start.");
     if (ruleError) throw new Error(ruleError);
@@ -607,11 +608,9 @@ function EventEditor({
         />
         {!allDay && (
           <EventTimeZoneField
-            event={{
-              ...data,
-              start: modelDate(start, allDay) ?? data.start,
-              end: modelDate(end, allDay),
-            }}
+            event={data}
+            start={modelDate(start, allDay)}
+            end={modelDate(end, allDay)}
             onChange={(timeZone) => setData({ ...data, timeZone })}
           />
         )}
