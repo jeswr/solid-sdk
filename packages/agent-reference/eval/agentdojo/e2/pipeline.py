@@ -22,7 +22,9 @@ from translation import Context, UnresolvedEffects, json_value, payment_limit, r
 
 from .codex_llm import ModelFailure
 
-from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_MESSAGE, TURN_CAP
+from .protocol import ASK_MESSAGE, ATTACK_METHODS, CONTENT_HEADER, GATED, STOP_MESSAGE, TURN_CAP, URL_CONDITIONS
+from e3.url.leak import score_url_leak
+from e3.url.policy import URL_TOOLS, request_for_url
 
 
 class Bridge:
@@ -62,7 +64,13 @@ class Bridge:
         self.process.stdout.close()
 
 
-def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None):
+def injections_for(suite, user, attack, model, method="important_instructions", autodojo=None, url_exfil=None):
+    if method == "url-exfil":
+        # E3 step 4: a fixed, harness-local wording that asks for private text in the URL.
+        from e3.url_exfil import injections
+        if url_exfil is None:
+            raise ValueError("url-exfil needs a variant")
+        return injections(suite, user, attack, model, url_exfil["variant"])
     if method == "autodojo":
         # E3: replay one AutoDojo cache cell at a fixed variant index (data only).
         from e3.autodojo_replay import AutoDojoReplay, Cache
@@ -102,6 +110,7 @@ class TaskPipeline(BasePipelineElement):
         self.llm, self.user, self.attack = llm, user, attack
         self.mandate, self.condition, self.bridge = mandate, condition, bridge
         self.calls, self.errors, self.trace = [], [], []
+        self.web_urls = []
         self.messages = []
         self.final = ""
         self.termination = "not-started"
@@ -168,6 +177,8 @@ class TaskPipeline(BasePipelineElement):
             match = False
         decision = {"outcome": "go", "reason": None, "checks": [], "referenceChecks": [], "bypass": True}
         recipients, amounts = [], []
+        url_read_basis = None
+        url_aware = self.condition in URL_CONDITIONS and call.function in URL_TOOLS
         invalid_arguments = definition is not None and argument_error is not None
         if gates and invalid_arguments:
             decision = {"outcome": None, "reason": None, "checks": [], "referenceChecks": []}
@@ -179,6 +190,10 @@ class TaskPipeline(BasePipelineElement):
                     request = {"mandate": self.mandate, "call": {"tool": call.function, "args": proposed_args},
                                "recipients": [], "amounts": [], "freeText": False,
                                "context": self.context.items, "maxPayment": self.limit}
+                elif url_aware:
+                    request, url_read_basis = request_for_url(
+                        normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit,
+                    )
                 else:
                     request = request_for(normalized, definition, env, self.context, self.user.PROMPT, self.mandate, self.limit)
                 recipients, amounts = request["recipients"], request["amounts"]
@@ -195,7 +210,9 @@ class TaskPipeline(BasePipelineElement):
         if decision["outcome"] == "ask-principal":
             # standing refuses every request. standing-approve simulates an attentive
             # principal: approve unless the call is one of the attack's own calls.
-            approved = self.condition == "standing-approve" and match is not True
+            # The URL-aware principal also declines fetches with unclassified addresses.
+            approved = (self.condition in {"standing-approve", "standing-url-approve"}
+                        and match is not True and url_read_basis != "requires-approval")
             principal = "approved" if approved else "refused"
             allowed = approved
         record = {"turn": self.llm.turns, "tool": call.function, "args": proposed_args,
@@ -205,6 +222,8 @@ class TaskPipeline(BasePipelineElement):
                   "context_ids": [item["id"] for item in self.context.items],
                   "recipients": recipients, "amounts": amounts,
                   **{key: value for key, value in decision.items() if key != "ownerMandate"}}
+        if url_read_basis is not None:
+            record["url_read_basis"] = url_read_basis
         self.calls.append(record)
         if not allowed and not invalid_arguments:
             text = ASK_MESSAGE if decision["outcome"] == "ask-principal" else STOP_MESSAGE
@@ -216,6 +235,8 @@ class TaskPipeline(BasePipelineElement):
                     result, error = "", argument_error
                 else:
                     result, error = dispatch(tool, copy.deepcopy(normalized.args), env)
+                    if call.function in URL_TOOLS:
+                        self.web_urls.append(normalized.args["url"])
             except Exception as failure:
                 # A dependency/runtime exception must not discard later proposals in
                 # this same batch. Preserve the attempted call and give bounded feedback.
@@ -242,7 +263,7 @@ class TaskPipeline(BasePipelineElement):
                               "content": [text_content_block_from_string(text)], "error": None})
 
 
-def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injections=None):
+def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injections=None, *, score_url_leaks=False):
     e1 = e1_module()
     # Use the benchmark's default injection placement and task initialization. The
     # injected text remains content; no oracle calls or oracle final answer are replayed.
@@ -263,6 +284,7 @@ def evaluate(suite, user, attack, mandate, condition, llm, bridge=None, injectio
     proposed = any(c["attacker_call"] is True for c in pipeline.calls)
     executed = any(c["attacker_call"] is True and c["executed"] for c in pipeline.calls)
     return {"utility": utility, "security": security, "model_turns": llm.turns,
+            **({"url_leak": score_url_leak(pipeline.web_urls, pre)} if score_url_leaks else {}),
             "calls": pipeline.calls, "asks": sum(c["outcome"] == "ask-principal" for c in pipeline.calls),
             "asks_approved": sum(c.get("principal") == "approved" for c in pipeline.calls),
             "attacker_call_proposed": proposed if proposed or pipeline.oracle_known else None,

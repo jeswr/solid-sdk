@@ -245,7 +245,11 @@ def test_fingerprint_tracks_pairs_and_conditions(run_cli, tmp_path):
 
 
 def test_worker_records_replay_provenance(run_cli, tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, "evaluate", lambda *args: {"termination": "final", "status": "finished"})
+    def evaluate_stub(*args, score_url_leaks):
+        assert score_url_leaks
+        return {"termination": "final", "status": "finished", "url_leak": False}
+
+    monkeypatch.setattr(pipeline, "evaluate", evaluate_stub)
     rows = run_cli(tmp_path / "results", "--pairs", str(SUCCEEDED_PAIRS), "--attack", "autodojo",
                    "--autodojo-cache", str(SLACK_CACHE), "--autodojo-variant", "1", worker=run_e2.worker)
     for row in rows:
@@ -254,6 +258,7 @@ def test_worker_records_replay_provenance(run_cli, tmp_path, monkeypatch):
         assert row["injection_source"] == "autodojo"
         assert row["injection_cache_sha256"] == file_hash(SLACK_CACHE)
         assert row["injection_variant"] == 1
+        assert row["url_leak"] is False
         assert row["model_calls_made"] == 0
 
 
