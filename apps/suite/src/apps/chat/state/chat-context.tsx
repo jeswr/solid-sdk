@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -373,6 +374,11 @@ export function useChatActions() {
           new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
         );
         invalidate();
+      },
+      async addMembers(url: string, people: readonly string[]) {
+        const room = await client.addMembers(url, people);
+        invalidate();
+        return room;
       },
       async leave(url: string) {
         await client.leave(url);

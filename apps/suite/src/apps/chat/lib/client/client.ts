@@ -17,6 +17,7 @@ import {
 } from "../../../../lib/parallel";
 import { encodeRef } from "../../../../lib/refs";
 import {
+  addRoomMembers as addModelRoomMembers,
   ChatIoError,
   type ChatMessage,
   ChatModelError,
@@ -711,6 +712,31 @@ export class ChatClient {
         this.resolvedNames.get(this.webId) ?? this.webId,
         signal,
       ),
+    };
+  }
+  /** Add people to a room this account created; invitations go to the new members only. */
+  async addMembers(
+    url: string,
+    people: readonly string[],
+    { signal }: { signal?: AbortSignal } = {},
+  ): Promise<CreatedRoom> {
+    signal?.throwIfAborted();
+    const { document, added } = await addModelRoomMembers(
+      this.fetch,
+      this.storageUrl,
+      url,
+      this.webId,
+      people,
+    );
+    const room = roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
+    return {
+      ...room,
+      invitations: added.length
+        ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
+        : [],
     };
   }
   async createRoom({

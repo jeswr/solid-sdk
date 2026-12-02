@@ -24,7 +24,7 @@ import {
   LoadingSkeleton,
   toast,
 } from "@jeswr/suite-ui";
-import { Copy, Info, MessageSquare } from "lucide-react";
+import { Copy, Info, MessageSquare, UserPlus } from "lucide-react";
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { decodeIdentifierRef, decodeRef, encodeIdentifierRef, encodeRef } from "@/lib/refs";
@@ -42,6 +42,7 @@ import {
   useRooms,
   useSend,
 } from "../state/chat-context";
+import { AddPeopleDialog } from "./add-people";
 import { ChatFailure, RoomName, useProfile } from "./chat-app";
 import { Composer } from "./composer";
 import { ThreadPane } from "./thread";
@@ -167,6 +168,7 @@ export function RoomView({
   const [deleting, setDeleting] = useState<Message>();
   const [deleteModeration, setDeleteModeration] = useState(false);
   const [task, setTask] = useState<Message>();
+  const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const read = useRef(0);
@@ -332,6 +334,13 @@ export function RoomView({
           </ul>
           {!session.subscribe && <p className="chat-hint">Updates every 30 s</p>}
         </div>
+        {data.creator === session.webId &&
+          data.memberContainers !== undefined &&
+          !data.isDirect && (
+            <IconButton label="Add people" variant="ghost" onClick={() => setAdding(true)}>
+              <UserPlus size={18} aria-hidden="true" />
+            </IconButton>
+          )}
         <IconButton label="Copy invite link" variant="ghost" onClick={copy}>
           <Copy size={18} aria-hidden="true" />
         </IconButton>
@@ -477,6 +486,15 @@ export function RoomView({
         </AlertDialogContent>
       </AlertDialog>
       {task && <TaskDialog message={task} url={url} onClose={() => setTask(undefined)} />}
+      {adding && (
+        <AddPeopleDialog
+          room={data}
+          onClose={() => {
+            setAdding(false);
+            room.retry();
+          }}
+        />
+      )}
     </div>
   );
   if (thread === undefined) return roomPane;

@@ -393,3 +393,77 @@ it("keeps the New messages line from when the room opened after marking it read"
   await settle();
   expect(view.host.querySelector(".chat-unread-line")).not.toBeNull();
 });
+
+async function fill(field: HTMLInputElement, value: string) {
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+      field,
+      value,
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("lets the room's creator add people from the header, and nobody else", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Garden", members: [] });
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
+  );
+  await settle();
+  await click(view.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(dialog.textContent).toContain("Add people");
+  await accessible(dialog);
+  const submit = () => dialog.querySelector('button[type="submit"]') as HTMLButtonElement;
+  expect(submit().disabled).toBe(true);
+  const input = dialog.querySelector('[role="combobox"]') as HTMLInputElement;
+  // Typed but not added: the picker must be used first.
+  await fill(input, BOB);
+  const form = dialog.querySelector("form") as HTMLFormElement;
+  await act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+    "Add the account ID using the people picker first.",
+  );
+  await click(dialog.querySelector(".su-picker-input button") as HTMLElement);
+  expect(submit().disabled).toBe(false);
+  const added = vi.spyOn(ChatClient.prototype, "addMembers");
+  await click(submit());
+  await settle();
+  expect(added).toHaveBeenCalledWith(room.url, [BOB]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect((await client.room(room.url)).members).toContain(BOB);
+  // Adding someone already in the room has nothing to do.
+  await click(view.host.querySelector('button[aria-label="Add people"]') as HTMLElement);
+  const again = document.querySelector('[role="dialog"]') as HTMLElement;
+  await fill(again.querySelector('[role="combobox"]') as HTMLInputElement, BOB);
+  await click(again.querySelector(".su-picker-input button") as HTMLElement);
+  expect(again.textContent).toContain("Everyone you chose is already in this room.");
+  // A failure keeps the dialog open with a plain message; Cancel closes it.
+  added.mockRejectedValueOnce(new Error("offline"));
+  await fill(
+    again.querySelector('[role="combobox"]') as HTMLInputElement,
+    "https://carol.example/#me",
+  );
+  await click(again.querySelector(".su-picker-input button") as HTMLElement);
+  await click(again.querySelector('button[type="submit"]') as HTMLElement);
+  await settle();
+  expect(again.querySelector('[role="alert"]')?.textContent).toBe(
+    "Couldn't add these people. Try again.",
+  );
+  const cancel = [...again.querySelectorAll("button")].find(
+    (node) => node.textContent === "Cancel",
+  ) as HTMLElement;
+  await click(cancel);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await view.unmount();
+  // A member who did not create the room sees no Add people button.
+  const owner = new ChatClient(pod.fetch, ROOT, BOB);
+  const theirs = await owner.createRoom({ name: "Theirs", members: [ME] });
+  const other = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: theirs.url }) }),
+  );
+  await settle();
+  expect(other.host.querySelector('button[aria-label="Add people"]')).toBeNull();
+});

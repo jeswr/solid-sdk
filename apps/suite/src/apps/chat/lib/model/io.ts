@@ -15,6 +15,7 @@ import { DataFactory, Store } from "n3";
 import { type ConcurrentMapper, createConcurrentMapper } from "../../../../lib/parallel";
 import {
   buildRoomV2,
+  listMembers,
   memberContainer,
   memberDocument,
   ownContainer,
@@ -47,7 +48,7 @@ import {
   type RoomInput,
   readJoinedRooms,
 } from "./rooms";
-import { ChatModelError, segment, strongEtag } from "./validation";
+import { ChatModelError, httpIri, segment, strongEtag } from "./validation";
 
 /** Every subject with an `acl:mode` is a rule, whether or not it is typed `acl:Authorization`. */
 class AclRules extends AclResource {
@@ -700,4 +701,72 @@ export async function createRoom(
   const etag = await create(url, dataset);
   if (etag === null && resume) return loadChat(fetch, base, url);
   return { url, dataset, etag };
+}
+/** The ACL a container advertises, read with HEAD; never guessed. */
+async function advertisedAcl(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+): Promise<string> {
+  const response = checked(await scoped(fetch, base)(container, { method: "HEAD" }));
+  const ref = aclLink(response.headers.get("link"));
+  if (!ref) throw new ChatModelError("invalid-input");
+  return assertWithinPodScope(base, new URL(ref, container).href);
+}
+/** Replace an ACL with a freshly built one, conditional on the version that was read. */
+async function replaceAcl(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  container: string,
+  build: (acl: string) => Store,
+): Promise<void> {
+  const acl = await advertisedAcl(fetch, base, container);
+  const { condition } = await optionalCondition(fetch, base, acl);
+  await saveChat(fetch, base, acl, build(acl), condition);
+}
+/**
+ * Add people to a member-container (v2) room the actor created. Access comes first: each new
+ * member gets their own container (Write for them, Read for everyone), every existing member
+ * container and the room grant Read to the full list, and only then does the descriptor list
+ * them, so a listed member can always read and post. Rerunning after a failure completes it.
+ */
+export async function addRoomMembers(
+  fetch: typeof globalThis.fetch,
+  storage: string,
+  room: string,
+  actor: string,
+  people: readonly string[],
+): Promise<{ document: ChatDocument; added: string[] }> {
+  const base = roomContainer(storage);
+  const container = assertWithinPodScope(base, roomContainer(room));
+  const index = await loadChat(fetch, base, roomIndex(container));
+  const layout = await readRoomLayout(container, index.dataset);
+  // Direct messages (unnamed rooms) stay between their two people.
+  if (!layout || layout.memberContainers === undefined || layout.name === "")
+    throw new ChatModelError("invalid-input");
+  if (layout.creator !== actor) throw new ChatModelError("not-author");
+  const listed = new Set([actor, ...layout.members]);
+  const added = [...new Set(people.map(httpIri))].filter((person) => !listed.has(person));
+  if (!added.length) return { document: index, added };
+  const members = [...listed, ...added].filter((member) => member !== actor);
+  for (const member of added) {
+    const own = await memberContainer(container, member);
+    await ensureContainer(fetch, base, own);
+    await replaceAcl(fetch, base, own, (acl) =>
+      buildRoomAcl(own, acl, actor, members, "v2", member),
+    );
+  }
+  for (const { url, owner } of layout.memberContainers)
+    await replaceAcl(fetch, base, url, (acl) =>
+      buildRoomAcl(url, acl, actor, members, "v2", owner),
+    );
+  await replaceAcl(fetch, base, container, (acl) =>
+    buildRoomAcl(container, acl, actor, members, "v2"),
+  );
+  const dataset = new Store([...index.dataset]);
+  await listMembers(dataset, container, added);
+  const etag = await saveChat(fetch, base, index.url, dataset, {
+    ifMatch: strongEtag(index.etag),
+  });
+  return { document: { url: index.url, dataset, etag }, added };
 }
