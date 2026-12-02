@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
+import { compareUniqueId } from "./validation";
+
 /**
  * Threads (reply to a message). A reply names its parent with `inReplyTo`; a reply to a reply
  * joins the root's thread, as in Slack, so a thread is always one level deep. Only messages in
@@ -25,7 +27,7 @@ export interface ThreadSummary {
 export const MAX_THREAD_DEPTH = 32;
 
 function byTime(a: ThreadMessage, b: ThreadMessage): number {
-  return (a.published ?? "").localeCompare(b.published ?? "") || (a.id < b.id ? -1 : 1);
+  return (a.published ?? "").localeCompare(b.published ?? "") || compareUniqueId(a.id, b.id);
 }
 
 /** The root of each reply whose chain resolves to a loaded message that is not itself a reply. */

@@ -548,7 +548,13 @@ export function RoomPageRoute() {
   }
   return <RoomRoute reference={params.ref} thread={params.msgRef} />;
 }
-export function RoomRoute({ reference, thread }: { reference: string; thread?: string }) {
+export function RoomRoute({
+  reference,
+  thread,
+}: {
+  reference: string;
+  thread?: string | undefined;
+}) {
   return (
     <Suspense>
       <RoomRouteContent reference={reference} thread={thread} />

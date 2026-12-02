@@ -159,12 +159,13 @@ it("folds replies under their first message in the main timeline and opens threa
     expect(onThread).toHaveBeenLastCalledWith(target);
   }
   // One reply reads in the singular; a summary without times leaves the time out.
+  const { published: _published, ...timelessReply } = replyA;
   await view.render(
     h(ChatProvider, {
       session: session(createDemoPod({ root: ROOT })),
       children: h(Timeline, {
         ...timelineProps,
-        messages: [root, { ...replyA, published: undefined }],
+        messages: [root, timelessReply],
         onThread,
       }),
     }),
@@ -301,7 +302,7 @@ it("tells a non-member they must join to reply", async () => {
 });
 
 it("decodes thread routes, refusing messages outside the room", async () => {
-  const { pod, room, parent } = await setup();
+  const { pod, room, parent, reply } = await setup();
   const mountRoute = (thread: string) =>
     mount(
       h(ChatProvider, {
@@ -311,7 +312,7 @@ it("decodes thread routes, refusing messages outside the room", async () => {
     );
   let view = await mountRoute(encodeIdentifierRef(parent.id));
   await settle();
-  expect(articles(view.host.querySelector("aside") as HTMLElement)).toEqual([parent.id]);
+  expect(articles(view.host.querySelector("aside") as HTMLElement)).toEqual([parent.id, reply.id]);
   await view.unmount();
   for (const bad of ["%%%", encodeIdentifierRef("https://evil.example/x.ttl#y")]) {
     view = await mountRoute(bad);
@@ -380,6 +381,7 @@ it("keeps the New messages line from when the room opened after marking it read"
   const bob = new ChatClient(pod.fetch, ROOT, BOB);
   const later = await bob.send(room.url, "After", { at: new Date(Date.now() + 1000) });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const markRead = vi.spyOn(PreferencesStore.prototype, "markRead");
   const view = await mount(
     h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
