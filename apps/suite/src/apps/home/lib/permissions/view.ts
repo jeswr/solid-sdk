@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { decodeRef, encodeRef } from "../../../../lib/refs";
+import type { HomeCaps } from "./caps";
 import type { AgentRow, PermissionLine } from "./types";
 
 export type PermissionsView = "overview" | "advanced";
@@ -35,17 +36,37 @@ export function dataTypeLabel(line: PermissionLine, storage: string): string {
   return "Other data";
 }
 
-export function featureLabel(line: PermissionLine, name: string): string {
-  return line.purpose?.label || `Used by ${name}`;
+/** Label caps: a known-false flag hides what the storage can't attach to a grant (§6). */
+export type LabelCaps = Pick<HomeCaps, "grantExpiry" | "grantPurpose"> | undefined;
+
+/** The purpose text a line may show, or "" when it has none or the storage can't carry one. */
+function purposeText(line: PermissionLine, caps: LabelCaps): string {
+  return caps?.grantPurpose === false ? "" : line.purpose?.label || "";
 }
 
-export function durationLabel(line: PermissionLine): string {
-  return line.expiresAt ? `Until ${permissionDate(line.expiresAt)}` : "Until revoked";
+/** The expiry a line may show; access on a storage without expiry lasts until revoked. */
+export function shownExpiry(line: PermissionLine, caps: LabelCaps): string | undefined {
+  return caps?.grantExpiry === false ? undefined : line.expiresAt;
 }
 
-export function consequenceText(line: PermissionLine, name: string, storage: string): string {
-  return line.purpose?.label
-    ? `${line.purpose.label} will stop working in ${name}`
+export function featureLabel(line: PermissionLine, name: string, caps?: LabelCaps): string {
+  return purposeText(line, caps) || `Used by ${name}`;
+}
+
+export function durationLabel(line: PermissionLine, caps?: LabelCaps): string {
+  const expiresAt = shownExpiry(line, caps);
+  return expiresAt ? `Until ${permissionDate(expiresAt)}` : "Until revoked";
+}
+
+export function consequenceText(
+  line: PermissionLine,
+  name: string,
+  storage: string,
+  caps?: LabelCaps,
+): string {
+  const purpose = purposeText(line, caps);
+  return purpose
+    ? `${purpose} will stop working in ${name}`
     : `${name} will lose access to your ${dataTypeLabel(line, storage)}`;
 }
 

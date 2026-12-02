@@ -29,9 +29,11 @@ import {
 import {
   agentName,
   consequenceText,
+  type LabelCaps,
   type PermissionsView,
   relativePath,
 } from "../lib/permissions/view";
+import { useHomeCaps } from "./caps";
 
 interface RemovedLine {
   row: AgentRow;
@@ -279,6 +281,14 @@ export function technicalDetailsEnabled(): boolean {
   }
 }
 
+/** Optional binding fields, so test doubles and other mounts can leave them out. */
+export interface PermissionsExtras {
+  /** Label and gating flags (§6); absent flags keep the grant records' own labels. */
+  caps?: LabelCaps;
+  /** Writes a new expiry for one line; absent while no access API can change one. */
+  changeDuration?: (line: PermissionLine, expiresAt: string | undefined) => Promise<void>;
+}
+
 export function usePermissions() {
   const session = useHomeSession();
   const identity = `${session.webId}\u0000${session.storageUrl}`;
@@ -306,6 +316,13 @@ export function usePermissions() {
       : initialPermissionsState,
   );
   const [online, setOnline] = useState(true);
+  const { grantExpiry, grantPurpose } = useHomeCaps(session);
+  const caps: LabelCaps = {
+    ...(grantExpiry === undefined ? {} : { grantExpiry }),
+    ...(grantPurpose === undefined ? {} : { grantPurpose }),
+  };
+  const capsRef = useRef(caps);
+  capsRef.current = caps;
   const [clients, setClients] = useState(sessionCache.clients);
   const generation = useRef(0);
   const mounted = useRef(false);
@@ -594,7 +611,7 @@ export function usePermissions() {
         }
         toast.success(
           line
-            ? consequenceText(line, name, session.storageUrl)
+            ? consequenceText(line, name, session.storageUrl, capsRef.current)
             : target === "makePrivate"
               ? "Public and signed-in access removed"
               : `${name} no longer has access`,
@@ -635,6 +652,9 @@ export function usePermissions() {
     revoke,
     undo,
     collapse: (key: string) => dispatch({ type: "collapse", key }),
+    // No access API can change an existing grant's expiry yet (pod-access has none for WAC
+    // receipts or LWS grants), so the binding offers no changeDuration and the control explains.
+    ...({ caps } as PermissionsExtras),
   };
 }
 export type PermissionsBinding = ReturnType<typeof usePermissions>;

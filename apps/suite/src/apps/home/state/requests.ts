@@ -28,7 +28,12 @@ import { inStorage } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
 import { type RequestCaps, requestCaps } from "../lib/requests/caps";
 import { listInboxRequests } from "../lib/requests/listing";
-import { type RequestCard, type RequestLists, splitRequests } from "../lib/requests/model";
+import {
+  type RequestCard,
+  type RequestLists,
+  splitRequests,
+  type UnreadableRequest,
+} from "../lib/requests/model";
 
 /** Focus refreshes at most this often (§3). */
 export const FOCUS_REFRESH_MS = 60_000;
@@ -135,6 +140,11 @@ export interface RequestsBinding extends RequestLists {
   /** Whether the note about unreadable inbox items was dismissed in this session. */
   unreadableDismissed: boolean;
   dismissUnreadable(): void;
+  /**
+   * Deny an inbox item that couldn't be read (§5.4). Absent: `@jeswr/pod-access/requests-solid`
+   * `decide()` refuses unreadable requests and offers no other way to deny one, so Deny explains.
+   */
+  denyUnreadable?: (entry: UnreadableRequest) => Promise<void>;
 }
 
 export function useRequests(): RequestsBinding {

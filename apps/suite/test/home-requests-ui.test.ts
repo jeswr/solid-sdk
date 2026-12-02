@@ -85,9 +85,12 @@ import {
   SHARE_PREVIEW_TITLE,
 } from "../src/apps/home/components/requests/request-review";
 import {
+  DENY_UNREADABLE_UNAVAILABLE,
   EMPTY_DECIDED,
   EMPTY_PENDING,
   RequestsPage,
+  UNREADABLE_TITLE,
+  UnreadableRow,
   unreadableText,
 } from "../src/apps/home/components/requests/requests-page";
 import {
@@ -1003,7 +1006,7 @@ it("disables Select all and Share when nothing in the request can be shared", as
   expect(button(sheet, "Share").disabled).toBe(true);
 });
 
-it("notes unreadable inbox items in one quiet line, uncounted, with no Deny, dismissable", async () => {
+it("notes unreadable inbox items, uncounted, each with a Deny that says why it can't run, dismissable", async () => {
   const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
   const worse: AccessRequestEntry = { id: `${ROOT}inbox/worse`, status: "unreadable" };
   mocks.list.mockResolvedValue([bad, worse]);
@@ -1017,8 +1020,16 @@ it("notes unreadable inbox items in one quiet line, uncounted, with no Deny, dis
   expect(unreadableText(1)).toBe(
     "1 item in your inbox isn't an access request or couldn't be read.",
   );
-  expect(() => button(view.host, "Deny")).toThrow();
+  // §5.4: each unreadable item is a row with Deny only. pod-access can't deny one yet, so Deny
+  // is disabled and explains why; nothing from the item itself is shown.
+  const rows = view.host.querySelectorAll(".hm-request-unreadable");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.querySelector("h3")?.textContent).toBe(UNREADABLE_TITLE);
+  expect(rows[0]?.textContent).not.toContain("inbox/bad");
+  expect(button(rows[0] as Element, "Deny").disabled).toBe(true);
+  expect(rows[0]?.querySelector(`[aria-label="${DENY_UNREADABLE_UNAVAILABLE}"]`)).not.toBeNull();
   await click(button(note, "Dismiss"));
+  expect(view.host.querySelector(".hm-request-unreadable")).toBeNull();
   expect(view.host.querySelector(".hm-request-note")).toBeNull();
   expect(mocks.decide).not.toHaveBeenCalled();
   // Dismissed for the session: coming back to the page doesn't bring it back.
@@ -1205,4 +1216,29 @@ it("closes when the preview finds the request was already decided", async () => 
   const { onDone } = await review();
   expect(mocks.toast.info).toHaveBeenCalledWith("This request was already decided");
   expect(onDone).toHaveBeenCalledWith("already-decided");
+});
+
+it("denies an unreadable item through the injected SDK call after confirmation", async () => {
+  const entry = { id: `${ROOT}inbox/bad`, status: "unreadable" as const };
+  const onDeny = vi.fn(async () => {});
+  const view = await mount(h("ul", null, h(UnreadableRow, { entry, onDeny })));
+  await click(button(view.host, "Deny"));
+  await click(button(document.body, "Keep reviewing"));
+  expect(onDeny).not.toHaveBeenCalled();
+  await click(button(view.host, "Deny"));
+  const confirm = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  expect(confirm.textContent).toContain("Deny this request?");
+  await click(button(confirm, "Deny"));
+  expect(onDeny).toHaveBeenCalledWith(entry);
+  expect(mocks.toast.success).toHaveBeenCalledWith("Request denied");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+  onDeny.mockRejectedValueOnce(new Error("refused"));
+  await click(button(view.host, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't deny this request", {
+    duration: Infinity,
+  });
+  // A failed denial keeps the confirmation open to try again.
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
 });

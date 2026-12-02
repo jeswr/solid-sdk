@@ -35,6 +35,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
 import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
 import {
   ADD_ONLY_TEXT,
@@ -59,7 +60,7 @@ import {
 import { useCardSummaries, useRequestCaps, useRequests } from "../../state/requests";
 import { PreviewPanel } from "./decision-preview";
 
-export const EXPIRY_UNAVAILABLE = "Expiring access isn't available on this storage";
+export { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
 /** Shown once an approval failed: it may already be pinned, so its choices can't change. */
 export const FROZEN_NOTE =
   "Approving may have already started, so these choices stay as you sent them.";
