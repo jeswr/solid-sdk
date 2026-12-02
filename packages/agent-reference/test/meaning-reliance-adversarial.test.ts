@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -7,6 +8,7 @@ import { testKey } from "../src/reference/keys.js";
 import { negotiatedRequestMatches } from "../src/suites/meaning-negotiated.js";
 import { certifiedQuality } from "../src/suites/reliance-certificate.js";
 import { corroborateIncome } from "../src/suites/reliance-corroboration.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 
 const at = "2026-11-13T09:00:00Z";
 const period = { start: "2026-10", end: "2026-10" };
@@ -189,6 +191,8 @@ it("requires a genuine accepted certificate for this source, dataset, category, 
   const options = {
     policy,
     reference: "urn:certificate",
+    blockPolicy: new TrustResolver({ principal: "Sam", trust, name: String }),
+    currentTime: () => at,
     resolver: { resolve: async () => signed },
     trust,
     at,
@@ -197,6 +201,7 @@ it("requires a genuine accepted certificate for this source, dataset, category, 
     record: () => {},
   };
   expect(await certifiedQuality(claim, options)).toBe(true);
+  expect(await certifiedQuality(claim, { ...options, blockPolicy: undefined })).toBe(false);
   expect(await certifiedQuality(claim, { ...options, carriedBy: "urn:another-index" })).toBe(false);
   expect(await certifiedQuality({ ...claim, qualityDataset: "urn:other-dataset" }, options)).toBe(
     false,

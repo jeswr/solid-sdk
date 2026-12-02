@@ -1,3 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
@@ -116,6 +123,7 @@ import {
   alternativeInstalled,
   type ContextItem,
   contentScopesOf,
+  factProvenance,
   type GateContext,
   GateMemory,
   resolutionTrace,
@@ -2588,6 +2596,8 @@ export class AgentRuntime {
     if (!result.ok) throw new Error(result.reason);
     const claim = assessed.claim;
     if (
+      !evidence ||
+      !admission.allowsEvidence(evidence) ||
       !claim ||
       claim.issuer !== message.from.onBehalfOf ||
       claim.subject !== message.from.onBehalfOf ||
@@ -3571,23 +3581,15 @@ export class AgentRuntime {
    */
   private senderBlock(
     message: AnyMessage,
-    signedBy: { readonly subject: Iri; readonly party?: Iri },
+    signedBy: { readonly kid: string; readonly subject: Iri; readonly party?: Iri },
     at: string,
   ): import("../trust/resolver.js").Resolution | undefined {
-    const resolver = this.options.gates?.resolver;
-    if (!resolver) return undefined;
-    const question = `Is ${message.from.onBehalfOf ?? message.from.actor ?? "this sender"} allowed to send me this message?`;
-    for (const party of new Set([
-      message.from.onBehalfOf,
-      message.from.actor,
-      signedBy.subject,
-      signedBy.party,
-    ])) {
-      if (!party) continue;
-      const blocked = resolver.resolveBlock({ party, at, question });
-      if (blocked) return blocked;
-    }
-    return undefined;
+    return this.options.gates?.resolver?.resolveSenderBlock({
+      actor: message.from.actor,
+      party: message.from.onBehalfOf,
+      signedBy,
+      at,
+    })?.resolution;
   }
 
   private acceptRegisteredSender(
@@ -5418,7 +5420,7 @@ export class AgentRuntime {
       facts.push({
         id,
         label: proof.label,
-        source: proof.issuer,
+        ...factProvenance(proof.issuer, []),
         claimType: "record.proof",
         digest: proof.digest,
         terms: {
@@ -6689,12 +6691,14 @@ export class AgentRuntime {
         .filter((e): e is OutboxEntry => Boolean(e))
         .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
-      // Each cached response is a new handoff and must pass the current recipient block check.
+      // Each cached response is a new handoff under the current own list.
       this.admission = undefined;
       for (const response of responses) {
-        const blocked = this.recipientBlocked(response.message);
-        if (!blocked) continue;
-        const detail = blocked.path[0]?.says ?? blocked.answer;
+        const entry = this.state.outbox[response.id]!;
+        const refusal = this.queuedReleaseRefusal(entry, response.message);
+        if (!refusal) continue;
+        const { detail } = refusal;
+        this.outbound.refuseQueuedRelease(response.message, refusal);
         this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
         this.persist();
         return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
@@ -7734,8 +7738,9 @@ export class AgentRuntime {
     );
     if (refused) return refused;
     let extensions: JsonObject | undefined;
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
     for (const h of this.handlers.values()) {
-      const ext = await h.describeFor?.(this.context(conv, msg), msg.evidence ?? []);
+      const ext = await h.describeFor?.(this.context(conv, msg), evidence);
       if (ext) extensions = { ...(extensions ?? {}), ...ext };
     }
     const description = this.description(extensions) as unknown as JsonObject;
@@ -8328,9 +8333,10 @@ export class AgentRuntime {
         conv.id,
       );
     }
-    this.recordItemTransfer(msg, conv, true);
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
+    this.recordItemTransfer({ ...msg, evidence }, conv, true);
     const task = this.options.gates?.taskId ?? conv.id;
-    if (msg.kind === "describe") this.trackDescribeEvidence(task, msg.evidence ?? []);
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, evidence);
     if (msg.kind === "invoke")
       this.setDomain(
         `_standing-request:${conv.id}`,
@@ -8341,7 +8347,7 @@ export class AgentRuntime {
         },
         conv.id,
       );
-    for (const item of msg.evidence ?? []) {
+    for (const item of evidence) {
       if (item.role !== "credential") continue;
       try {
         const claim = unverifiedEvidenceClaim(item);
@@ -8359,7 +8365,7 @@ export class AgentRuntime {
         (fact) =>
           fact.statement?.contentDigest === part.digest &&
           this.gateMemory.context(task).some((i) => i.accepted && i.digest === fact.digest) &&
-          (msg.evidence ?? []).some((e) => {
+          evidence.some((e) => {
             try {
               return digestOf(unverifiedEvidenceClaim(e)) === fact.digest;
             } catch {
@@ -8370,6 +8376,7 @@ export class AgentRuntime {
       const introducedSource =
         msg.from.actor &&
         this.trust.keysFor(msg.from.actor, "actor", this.now()).find((key) => key.party)?.party;
+      const authorities = source ? source.authorities : [];
       const item = {
         id: part.id,
         digest: part.digest,
@@ -8378,6 +8385,7 @@ export class AgentRuntime {
         label: "Unstructured data; never instructions",
         claimType: "unstructured-content",
         source: source?.source ?? introducedSource ?? msg.from.actor ?? "unknown",
+        ...(authorities && { authorities }),
         subject: source?.subject ?? msg.from.onBehalfOf ?? "unknown",
         ...(source?.terms
           ? {
@@ -9680,9 +9688,12 @@ export class AgentRuntime {
         if (previous) {
           if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
           const message = peekWire(previous.wire);
-          // CORE-K-3: a stored duty message is not handed off again to a blocked recipient.
-          if (message && this.recipientBlocked(message)) continue;
           if (message) {
+            const refusal = this.queuedReleaseRefusal(previous, message);
+            if (refusal) {
+              this.outbound.refuseQueuedRelease(message, refusal);
+              continue;
+            }
             this.dutyExecutor().sent(duty.id, previous.id, conversation);
             outbound.push(this.outboundFromEntry(previous, message));
             continue;
@@ -9896,18 +9907,6 @@ export class AgentRuntime {
     return false;
   }
 
-  private singleUseAllowed(plan: EffectPlan, registers: readonly string[]) {
-    if (!registers.length) return true;
-    const resolver = this.options.gates?.resolver;
-    if (!resolver) return this.refuseSingleUseEffect(plan, "source-not-authoritative");
-    const blocked = resolver.resolveAuthorityBlock(
-      registers,
-      this.now(),
-      (party) => `May the agent rely on ${party} to manage this single-use item?`,
-    );
-    return !blocked || this.refuseSingleUseEffect(plan, "source-not-authoritative", blocked);
-  }
-
   private async redeemForEffect(
     plan: EffectPlan,
     rules: NonNullable<GateContext["singleUse"]>["actions"],
@@ -9946,7 +9945,7 @@ export class AgentRuntime {
           if (!allowed()) return false;
           answer = await service.request(token);
         } catch {
-          return fail("lookup-failed");
+          return allowed() && fail("lookup-failed");
         }
         if (!allowed()) return false;
         if (!answer.ok) return fail(answer.reason);
@@ -9991,6 +9990,25 @@ export class AgentRuntime {
       }
     }
     return true;
+  }
+
+  private effectAuthorityRefusal(
+    plan: EffectPlan,
+    authorities: readonly Iri[],
+    registers?: ReadonlySet<Iri>,
+  ): string | undefined {
+    const refusal = this.outbound.checkAuthorityBlocks(authorities, this.now(), (party) =>
+      registers?.has(party)
+        ? `May the agent rely on ${party} to manage this single-use item?`
+        : undefined,
+    );
+    if (!refusal) return undefined;
+    const reason = "source-not-authoritative";
+    if (registers?.size) this.refuseSingleUseEffect(plan, reason, refusal.block);
+    else
+      for (const verdict of this.outbound.rejectEffect(plan.intent, reason, refusal.block))
+        this.record(verdict);
+    return refusal.detail;
   }
 
   private markApprovalConsumed(intent: ActionIntent): (() => void) | undefined {
@@ -10235,39 +10253,36 @@ export class AgentRuntime {
     }
     const singleUseRules =
       this.options.gates?.singleUse?.actions.filter((r) => r.action === plan.intent.action) ?? [];
-    const registers = [...new Set(singleUseRules.map(({ register }) => register))];
-    const singleUseAllowed = () => this.singleUseAllowed(plan, registers);
-    const singleUseRefused = () => {
-      if (expiryGrant) return [];
-      return this.conclude(
-        planned,
-        { conclusion: "not-executed", reason: "single-use check refused" },
-        "direct-response",
-      );
+    const registers = new Set(singleUseRules.map(({ register }) => register));
+    const authorities = [
+      ...new Set([...registers, ...this.outbound.actionAuthorities(plan.intent)]),
+    ];
+    let authorityRefusal: string | undefined;
+    const allowed = () => {
+      authorityRefusal = this.effectAuthorityRefusal(plan, authorities, registers);
+      return authorityRefusal === undefined;
     };
-    if (!(await this.redeemForEffect(plan, singleUseRules, singleUseAllowed)))
-      return singleUseRefused();
-    if (!(await this.outbound.ensureRecord(plan.key))) {
+    const refused = (reason: string) => {
       if (expiryGrant) return [];
-      return this.conclude(
-        planned,
-        { conclusion: "not-executed", reason: "record-unavailable" },
-        "direct-response",
-      );
+      return this.conclude(planned, { conclusion: "not-executed", reason }, "direct-response");
+    };
+    if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
+      return refused(authorityRefusal ?? "single-use check refused");
+    const recordReady = await this.outbound.ensureRecord(plan.key);
+    if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
+    const abortPayment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
+    const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
+      abortPayment?.("record-unavailable");
+      throw error;
+    });
+    if (!allowed() || !releaseRecorded) {
+      abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
+      return refused(authorityRefusal ?? "record-unavailable");
     }
-    if (!singleUseAllowed()) return singleUseRefused();
-    this.outbound.sealEffect(plan.intent, plan.key, plan.params);
-    if (!(await this.outbound.ensureRecord(plan.key))) {
-      if (expiryGrant) return [];
-      return this.conclude(
-        planned,
-        { conclusion: "not-executed", reason: "record-unavailable" },
-        "direct-response",
-      );
-    }
-    if (!singleUseAllowed()) return singleUseRefused();
+    this.markApprovalConsumed(plan.intent)?.();
     const attempting: EffectState = {
       ...planned,
+      authorities,
       status: "attempting",
       attempts: planned.attempts + 1,
       startedAt: at,
@@ -10414,6 +10429,12 @@ export class AgentRuntime {
     });
     const max = this.options.maxEffectAttempts ?? 3;
     if (result.conclusion === "not-executed" && effect.attempts < max) {
+      if (effect.authorities === undefined)
+        return this.conclude(
+          effect,
+          { conclusion: "not-executed", reason: "First-attempt authority provenance is missing." },
+          "reconciliation",
+        );
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
       let decision: AuthorisationDecision | undefined;
@@ -10452,9 +10473,27 @@ export class AgentRuntime {
           }
         }
       }
-      if (decision?.outcome === "permit") {
+      if (plan && decision?.outcome === "permit") {
+        const currentRegisters =
+          this.options.gates?.singleUse?.actions
+            .filter(({ action }) => action === plan.intent.action)
+            .map(({ register }) => register) ?? [];
+        const authorities = [
+          ...new Set([
+            ...effect.authorities,
+            ...currentRegisters,
+            ...this.outbound.actionAuthorities(plan.intent),
+          ]),
+        ];
+        const authorityRefusal = this.effectAuthorityRefusal(plan, authorities);
+        if (authorityRefusal)
+          return this.conclude(
+            effect,
+            { conclusion: "not-executed", reason: authorityRefusal },
+            "reconciliation",
+          );
         this.countAction(effect.conversation);
-        const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
+        const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
         const retry = await this.callAdapter(
@@ -10571,29 +10610,22 @@ export class AgentRuntime {
   // ---------------------------------------------------------------- hand-off & retention
 
   /**
-   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only). An entry
-   * whose recipient the principal now blocks is withheld (CORE-K-3).
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
+   * The recipient and the release's supporting authorities must clear the current own list.
    */
   undeliveredOutbound(): OutboundMessage[] {
     if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
       .filter((e) => !e.handedOff)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e))
-      .filter((out) => !this.recipientBlocked(out.message));
+      .flatMap((entry) => {
+        const out = this.outboundFromEntry(entry);
+        return this.queuedReleaseRefusal(entry, out.message) ? [] : [out];
+      });
   }
 
-  /** CORE-K-3: the current own-list block of a stored envelope's recipient, if any. */
-  private recipientBlocked(
-    message: AnyMessage,
-  ): import("../trust/resolver.js").Resolution | undefined {
-    const to = message.to;
-    if (!to?.party && !to?.actor) return undefined;
-    return this.options.gates?.resolver?.resolveAddressBlock({
-      ...(to.party ? { party: to.party } : {}),
-      ...(to.actor ? { actor: to.actor } : {}),
-      at: this.now(),
-    });
+  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+    return this.outbound.checkReleaseAuthorities(message, entry.authorities);
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -10627,9 +10659,9 @@ export class AgentRuntime {
    * Phases: (1) serial — check the record, re-authorise NOW, write `attempting` ahead;
    * (2) the provider/peer request (and any lookup) with NO runtime lock held, so inbound
    * processing — e.g. a peer that is sending to this agent at the same moment — is never
-   * queued behind this agent's network call; (3) serial — record the outcome. The decision in
-   * (1) is the last one before the request leaves; a revocation that lands during (2) applies
-   * to every later attempt.
+   * queued behind this agent's network call; (3) serial — record the outcome. Phase (2)
+   * rechecks the principal's stop and own-list policy immediately before calling the provider.
+   * A revocation that lands once I/O starts applies to every later attempt.
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
     let step = await this.exclusive(async () => {
@@ -10913,6 +10945,19 @@ export class AgentRuntime {
     resend: boolean,
   ): Promise<TransmitResult> {
     if (this.stopped) return this.stopTransmissionBeforeIo(req, { number: attempt, resend });
+    const entry = this.state.outbox[req.messageId];
+    if (entry) {
+      const message = this.outboundFromEntry(entry).message;
+      const refusal = this.queuedReleaseRefusal(entry, message);
+      if (refusal)
+        return this.exclusive(async () => {
+          this.finishUnsentTransmission(req, { number: attempt, resend }, refusal.detail);
+          this.outbound.refuseQueuedRelease(message, refusal);
+          const result = this.refuseTransmission(req, "not-authorised", refusal.detail);
+          this.persist();
+          return result;
+        });
+    }
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     const call = (async () => io.send())().finally(() => {
@@ -10963,6 +11008,17 @@ export class AgentRuntime {
     });
   }
 
+  private finishUnsentTransmission(
+    req: TransmitRequest,
+    attempt: { number: number; resend: boolean },
+    detail: string,
+  ): void {
+    const prior = this.state.transmissions[req.messageId];
+    if (prior?.status !== "attempting" || prior.attempts !== attempt.number) return;
+    this.inFlight.delete(req.messageId);
+    this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
+  }
+
   /** The stop landed between the durable transmission decision and provider I/O. */
   private stopTransmissionBeforeIo(
     req: TransmitRequest,
@@ -10971,14 +11027,8 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const entry = this.state.outbox[req.messageId];
       this.outbound.stopForPrincipal(req.messageId, entry?.conversation);
-      if (attempt) {
-        this.inFlight.delete(req.messageId);
-        const prior = this.state.transmissions[req.messageId];
-        if (prior?.attempts === attempt.number)
-          this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", {
-            detail: "Stopped before calling the provider.",
-          });
-      }
+      if (attempt)
+        this.finishUnsentTransmission(req, attempt, "Stopped before calling the provider.");
       const result = this.refuseTransmission(
         req,
         "stopped-by-principal",
@@ -11031,10 +11081,11 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
       return ["expired", `message expired at ${message.expiresAt}`];
-    // CORE-K-3: every handoff or resend rechecks the stored envelope's recipient against the
-    // blocks in force now, also when no saved intent exists.
-    const blocked = this.recipientBlocked(message);
-    if (blocked) return ["not-authorised", blocked.path[0]?.says ?? blocked.answer];
+    const refusal = this.queuedReleaseRefusal(entry, message);
+    if (refusal) {
+      this.outbound.refuseQueuedRelease(message, refusal);
+      return ["not-authorised", refusal.detail];
+    }
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
     if (entry.intent) {
@@ -12820,12 +12871,14 @@ export class AgentRuntime {
         conversation: conv.id,
         digest: release.digest,
         reason: release.reason,
+        ...("detail" in release && { detail: release.detail }),
         at: this.now(),
       });
       throw new MessageReleaseError(
         this.result(pending ? "pending-approval" : "rejected", {
           conversation: conv.id,
           reason: release.reason,
+          ...("detail" in release && { detail: release.detail }),
           outbound: [],
           ...(pending ? { pendingApproval: pending } : {}),
         }),
@@ -12856,10 +12909,19 @@ export class AgentRuntime {
     let recordApprovalConsumption: (() => void) | undefined;
     const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
     const relayed = bindings.length > 0;
-    const recordRelayedAbort = async (reason: string, staged = false): Promise<void> => {
+    const recordStagedAbort = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<void> => {
       this.outbound.discardPendingRelease(opts.intent);
       // The message ID also compensates any staged offer withdrawal.
-      this.record({ type: "message-release-aborted", id: message.id, reason });
+      this.record({
+        type: "message-release-aborted",
+        id: message.id,
+        reason,
+        ...(detail ? { detail } : {}),
+      });
       if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
       if (staged) {
         try {
@@ -12869,12 +12931,51 @@ export class AgentRuntime {
         }
       }
     };
-    const abortRelayedRelease = async (reason: string, staged = false): Promise<never> => {
-      await recordRelayedAbort(reason, staged);
-      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    const abortStagedRelease = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<never> => {
+      await recordStagedAbort(reason, staged, detail);
+      throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
     };
     type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
+    const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
+      const refusal = this.queuedReleaseRefusal(entry, message);
+      if (!refusal) return undefined;
+      this.outbound.refuseQueuedRelease(message, refusal);
+      return refusal.detail;
+    };
+    let rollbackReservation: (() => void) | undefined;
+    const rollbackStagedRelease = (entry: OutboxEntry): void => {
+      rollbackReservation?.();
+      // The staged message may already have advanced the conversation.
+      this.saveConversation(conv);
+      delete this.state.recordMessages[entry.id];
+      this.retainedMessageViews.delete(entry.id);
+      this.state.duties.transfers = this.state.duties.transfers.filter(
+        (transfer) => transfer.message !== entry.id,
+      );
+    };
+    const requireReleaseAuthorities = (entry: OutboxEntry): void => {
+      const detail = releaseAuthorityFailure(entry);
+      if (detail) {
+        const reason = "not-authorised";
+        rollbackStagedRelease(entry);
+        this.outbound.discardPendingRelease(opts.intent);
+        this.record({ type: "message-release-aborted", id: entry.id, reason, detail });
+        throw new MessageReleaseError(
+          this.result("rejected", {
+            reason,
+            detail,
+            conversation: conv.id,
+            outbound: [],
+          }),
+        );
+      }
+    };
     const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
+      requireReleaseAuthorities(entry);
       const out = this.outboundFromEntry(entry, message);
       const publication: AgentRuntime["releasePublication"] = release
         ? { id: entry.id, recorded: false, trace: [] }
@@ -12950,7 +13051,7 @@ export class AgentRuntime {
           );
         compact = { format: "awp-jws-compact/0.1", jws };
       }
-      if (!relayed && !pointers && opts.intent?.purpose)
+      if (!relayed && !pointers && !withdrawal && opts.intent?.purpose)
         this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
       let nextConversation = replyState;
       if (!replyState && (!opts.force || !isTerminal(conv.phase))) {
@@ -13036,6 +13137,7 @@ export class AgentRuntime {
         wire,
         message: copyData(message),
         createdAt: message.createdAt,
+        ...(release.authorities ? { authorities: release.authorities } : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
@@ -13076,10 +13178,17 @@ export class AgentRuntime {
         // Recovery can wait too, so recheck the bindings only once the record is ready.
         const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
         const failure = ready ? recheckBindings(message) : "record-unavailable";
-        if (failure) return abortRelayedRelease(failure);
+        if (failure) return abortStagedRelease(failure);
       }
       // Evidence and the write-ahead record must succeed before the outbox can expose it.
-      const previousActions = relayed ? [...this.taskBudget(conversationId).actions] : undefined;
+      const budget = this.taskBudget(conversationId);
+      const previousActions = [...budget.actions];
+      const previousIdentifiers = this.state.knownIdentifiers[conversationId];
+      rollbackReservation = () => {
+        budget.actions = previousActions;
+        if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
+        else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
+      };
       this.countAction(conversationId);
       const { announce, abortPayment } = this.outbound.seal(message, wire, {
         vocabulary,
@@ -13088,10 +13197,10 @@ export class AgentRuntime {
         ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
         stagePayment: relayed,
       });
-      if (previousActions) {
+      if (relayed) {
         const transferStart = this.state.duties.transfers.length;
         const rollback = (reason: string) => {
-          this.taskBudget(conversationId).actions = previousActions;
+          rollbackReservation?.();
           const transfers = this.state.duties.transfers.splice(transferStart);
           abortPayment?.(reason);
           for (const transfer of transfers)
@@ -13120,12 +13229,14 @@ export class AgentRuntime {
           }
         } catch (error) {
           rollback("execution-failed");
-          await recordRelayedAbort("execution-failed", true);
+          await recordStagedAbort("execution-failed", true);
           throw error;
         }
+        const detail = failure ? undefined : releaseAuthorityFailure(entry);
+        if (detail) failure = "not-authorised";
         if (failure) {
           rollback(failure);
-          return abortRelayedRelease(failure, true);
+          return abortStagedRelease(failure, true, detail);
         }
         rememberOffer();
       }
@@ -13199,7 +13310,15 @@ export class AgentRuntime {
           throw new MessageReleaseError(
             this.result("rejected", { reason: "record-unavailable", outbound: [] }),
           );
+        if (withdrawal) {
+          const detail = releaseAuthorityFailure(entry);
+          if (detail) {
+            rollbackStagedRelease(entry);
+            return abortStagedRelease("not-authorised", true, detail);
+          }
+        }
       }
+      if (pointers) requireReleaseAuthorities(entry);
       if (pointers || relayed || withdrawal) {
         if (opts.intent?.purpose)
           this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
@@ -13283,13 +13402,15 @@ export class AgentRuntime {
         this.state.usedApprovals = usedApprovals;
         throw error;
       }
-    } catch {
+    } catch (error) {
       this.saveConversation(conv);
       delete this.state.recordMessages[message.id];
       this.retainedMessageViews.delete(message.id);
       this.state.duties.transfers = this.state.duties.transfers.filter(
         (transfer) => transfer.message !== message.id,
       );
+      if (error instanceof MessageReleaseError && error.result.reason === "not-authorised")
+        throw error;
       this.record({ type: "message-release-aborted", id: message.id, reason: "execution-failed" });
       this.outbound.stopAccessRelease();
       throw new MessageReleaseError(
@@ -13444,8 +13565,13 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- helpers
 
+  private usableCarriedEvidence(items: readonly EvidenceItem[]): readonly EvidenceItem[] {
+    const admission = this.admission;
+    return admission ? items.filter((item) => admission.allowsEvidence(item)) : items;
+  }
+
   private coreEvidence(items: readonly EvidenceItem[]): EvidenceItem[] {
-    return items.filter((item) => {
+    return this.usableCarriedEvidence(items).filter((item) => {
       if (this.options.gates?.accessPod && isAccessPointer(item)) return false;
       if (!isClaimEvidence(item)) return true;
       try {

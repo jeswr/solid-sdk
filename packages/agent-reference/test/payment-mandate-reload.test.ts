@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
@@ -26,6 +28,79 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("rechecks the retained account registry at P4 independently of the bank", async () => {
+  const registry = "urn:account-registry";
+  const f = await paymentFixture("pay", false, {}, false, [], undefined, undefined, registry);
+  expect((await f.pay(f.rt, "allowed")).effect?.conclusion).toBe("completed");
+  const firstAuthorities = f.store.load().effects["urn:effect:allowed"]?.authorities;
+
+  f.ownList.push({ party: registry, tasks: [], block: true });
+  const restarted = await f.make();
+  expect((await f.pay(restarted, "blocked")).decisions.at(-1)).toMatchObject({
+    outcome: "deny",
+    reason: "source-not-authoritative",
+  });
+  expect(f.effects()).toBe(1);
+  expect(
+    f.recorder.events().findLast(({ check, verdict }) => check === "P4" && verdict === "fail"),
+  ).toMatchObject({
+    reason: "source-not-authoritative",
+    resolution: expect.objectContaining({
+      path: [{ at: "Payer's own list", kind: "own-list", says: `${registry} is blocked.` }],
+    }),
+  });
+  expect(firstAuthorities).toContain(registry);
+});
+
+it("releases the payment reservation if a block lands during the final effect flush", async () => {
+  const registry = "urn:account-registry";
+  let afterReservation: (() => void) | undefined;
+  const f = await paymentFixture(
+    "pay",
+    false,
+    {
+      recordMirror: {
+        flush: async () => {
+          afterReservation?.();
+          return true;
+        },
+      },
+    },
+    false,
+    [],
+    undefined,
+    undefined,
+    registry,
+  );
+  afterReservation = () => {
+    if (f.ledger.entries().some(({ record }) => record.type === "payment-reserved")) {
+      f.ownList.push({ party: registry, tasks: [], block: true });
+      afterReservation = undefined;
+    }
+  };
+  const refused = await f.pay(f.rt, "blocked-at-flush");
+  expect(refused.effect?.conclusion).toBe("not-executed");
+  expect(f.effects()).toBe(0);
+  expect(f.store.load()).toMatchObject({
+    paymentTotals: {},
+    paymentOrders: {},
+    paymentOrderKeys: {},
+    paymentReleases: {},
+    paymentReservations: {},
+  });
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "payment-reservation-released",
+      releaseId: "urn:effect:blocked-at-flush",
+      reason: "source-not-authoritative",
+    }),
+  );
+  expect(f.ownList.pop()).toMatchObject({ party: registry, block: true });
+  const retried = await f.pay(f.rt, "retry-after-block", 500, "blocked-at-flush");
+  expect(retried.effect?.conclusion).toBe("completed");
+  expect(f.effects()).toBe(1);
+});
 
 it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {
   const names = new Map([
