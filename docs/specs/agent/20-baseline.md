@@ -42,8 +42,9 @@ It was chosen by four rules.
 | Data access | `by-value` | The data travels in the message. Nothing else has to be online. |
 
 The IRI of the baseline is `https://answerableagents.org/ns/config/baseline/0.1`. Its
-description in RDF names these eleven profiles by IRI, and `rdf-order` for settlement
-(CORE-L-16). The public read configuration is
+description in RDF names version 0.1 of each of these eleven profiles by IRI, `rdf-order`
+for settlement, the versions of the vocabularies it fixes, and one parameter, the signature
+algorithm EdDSA (CORE-L-16). The public read configuration is
 `https://answerableagents.org/ns/config/public-read/0.1` and the entry configuration is
 `https://answerableagents.org/ns/config/entry-email/0.1`.
 

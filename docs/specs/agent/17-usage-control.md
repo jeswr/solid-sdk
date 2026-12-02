@@ -53,21 +53,43 @@ accountability layer's question.
   disagree. The stricter prevails; if the receiver cannot work under the stricter, it does
   not admit the data.
 - **UC-10. Actions are a taxonomy.** The actions a profile supports form a SKOS concept
-  scheme, mapped to the actions of the policy language. A narrower action is included in
-  its broader action: a permission for an action permits its narrower actions, and a
-  prohibition of an action prohibits them. Neither reaches a broader action. A domain
-  profile, or two agents through the shared meaning profile (SM-7), MAY add an action
-  narrower than a supported one. A receiver that does not know an added action reads a
-  prohibition of it as a prohibition of its nearest known broader action, and reads a
-  permission for it as permitting nothing. A duty it cannot read is a duty it cannot keep:
-  the terms are not acceptable. An action with no known broader action is
-  `unsupported-term` (UC-1).
+  scheme, mapped to the actions of the policy language. The scheme has a version, and the
+  configuration fixes it (CORE-L-16). Terms are read against that version and no other.
+  - *Prohibitions.* A prohibition of an action prohibits that action and every action
+    narrower than it. An action with several broader actions is prohibited when any one of
+    them is, at any distance.
+  - *Permissions.* A permission for an action permits the actions narrower than it that
+    the fixed version of the scheme lists. An action added to the scheme later is not
+    covered until the terms are issued again under a version that lists it.
+  - *Sharing is never inherited.* An action that sends data to a party that does not
+    already hold it, `share` and anything narrower than it, is permitted only by a
+    permission that names that action itself. A permission for `use`, or for any other
+    action, never permits it. In the scheme, `share` is not narrower than `use`. This
+    keeps UC-8 and CORE-E-3: with no terms, and with terms that say only "use", nothing is
+    passed on.
+  - *Adding actions.* A domain profile, or two agents through the shared meaning profile
+    (SM-7), MAY add an action narrower than a supported one.
+  - *Actions the receiver does not know.* A permission that names an action the receiver
+    does not know permits nothing. A prohibition that names one is read as a prohibition
+    of every broader action the receiver knows, not only the nearest. When the receiver
+    cannot establish all the broader actions of an action it does not know, it cannot
+    establish what the prohibition covers: the result is not decided, never permitted. A
+    duty the receiver cannot read is a duty it cannot keep: the terms are not acceptable.
+    An action with no known broader action is `unsupported-term` (UC-1).
 - **UC-11. Purposes are a taxonomy.** Purposes form a SKOS concept scheme. A domain profile
   adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common
   scheme or another of its own, and maps each to the Data Privacy Vocabulary where a term
-  there fits. A permission for a purpose covers its narrower purposes. A prohibition of a
-  purpose covers them too. A receiver that does not know a purpose reads a prohibition as
-  covering its nearest known broader purpose, and reads a permission as covering nothing.
+  there fits. The schemes have versions, and the configuration fixes them.
+  - A prohibition of a purpose covers that purpose and every purpose narrower than it. A
+    purpose with several broader purposes is prohibited when any one of them is, at any
+    distance. A receiver MUST check every broader purpose, not one branch.
+  - A permission for a purpose covers the purposes narrower than it that the fixed
+    versions list.
+  - A permission that names a purpose the receiver does not know covers nothing. A
+    prohibition that names one is read as covering every broader purpose the receiver
+    knows. When the receiver cannot establish all the broader purposes of a purpose, its
+    own or one the terms name, the result is not decided (`missing-context`), never
+    permitted.
 
 ## Which checks draw on it
 
@@ -110,11 +132,11 @@ The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
 
 | Name here | ODRL 2.2 term | How close |
 |---|---|---|
-| `use` | `odrl:use` | The same. Every other action is narrower than it |
+| `use` | `odrl:use` | The same term. Here `read`, `store`, `derive` and `aggregate` are narrower than it and `share` is not (UC-10). ODRL includes every action in `use`; this profile does not follow it for sharing |
 | `read` | `odrl:read` | The same |
-| `store` | `odrl:archive` | Close. ODRL means keeping a copy for good; here it means keeping beyond the interaction |
+| `store` | `odrl:archive` | Close. Both mean storage that is not transient, and both take a time limit as a constraint. Here the line is drawn at the end of the interaction, which ODRL does not define |
 | `derive` | `odrl:derive` | The same |
-| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party |
+| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party, and the permission is never inherited (UC-10) |
 | `aggregate` | `odrl:aggregate` | The same |
 | delete by a date | `odrl:delete`, with a `odrl:dateTime` constraint | The same |
 | inform the assigner on sharing | `odrl:inform` | The same |
@@ -146,15 +168,16 @@ a purpose of the Data Privacy Vocabulary (`dpv:`).
 |---|---|---|
 | `service-provision` | Doing what the principal or the other party asked for | `dpv:ServiceProvision`, the same |
 | `current-interaction` | The interaction in which the data arrived, and nothing after it. The default of CORE-E-3. Narrower than `service-provision` | `dpv:RequestedServiceProvision`, broader |
-| `credit-checking` | Assessing whether a party can pay | `dpv:CreditChecking`, the same |
+| `credit-checking` | Assessing whether a party can pay | `dpv-fin:CreditChecking`, the same. The term is in the finance extension of the Data Privacy Vocabulary, `https://w3id.org/dpv/sector/finance#`, not in its core |
 | `marketing` | Promoting products or services | `dpv:Marketing`, the same |
 | `research` | Research, including statistics over many subjects | `dpv:ResearchAndDevelopment`, the same |
 | `legal-compliance` | Doing what a law or a regulator requires | `dpv:LegalCompliance`, the same |
 
 A domain profile adds its own. The mortgage domain profile's `credit-assessment` is narrower
 than its `mortgage-application` and than `credit-checking`. So terms that permit
-`mortgage-application` permit `credit-assessment`, and terms that prohibit `credit-checking`
-prohibit it. Legal bases are not purposes and are not in this scheme.
+`mortgage-application` permit `credit-assessment`. Terms that prohibit `credit-checking`
+prohibit it, and so do terms that prohibit `mortgage-application`: a prohibition on either
+branch applies, and a receiver that looked at one branch only would miss the other. Legal bases are not purposes and are not in this scheme.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
 the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its

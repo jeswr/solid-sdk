@@ -47,9 +47,12 @@ add terms there by the route they use for content. There is no second mechanism.
   addition as it treats a new term for content: `fixed-vocabulary` takes it only from a
   version the configuration lists, `registry-lookup` takes it as a signed mapping from an
   accepted publisher, and `negotiated` takes it once the approver each side's mandate
-  authorizes has approved it. A receiver that does not know an added term falls back to its
-  nearest known broader concept only where the list's own rule says so, and never in a way
-  that permits or establishes more. Otherwise SM-3 applies.
+  authorizes has approved it. A receiver that does not know an added term reads it through
+  its broader concepts only where the list's own rule says so, and only to refuse, to
+  prohibit or to ask. A broader concept never makes an unknown term permit, pass or
+  establish anything. A term with several broader concepts is read through all of them,
+  and when the receiver cannot establish them all the result is not decided. Otherwise
+  SM-3 applies.
 
 ## Which checks draw on it
 
@@ -68,7 +71,8 @@ Outbound disclosure (am I sending what was asked for, in the form asked for).
 ### `fixed-vocabulary`
 
 Both sides use vocabularies published by one body, each at a named version, and listed in
-the configuration. A domain profile names the vocabulary for its claims; the mortgage domain profile
+the configuration (`ans:vocabulary`, CORE-L-16), so that two agents that name the same
+configuration read the same versions. A domain profile names the vocabulary for its claims; the mortgage domain profile
 does this for income, balances and offers. Terms of use are written in ODRL with a stated
 set of actions and constraints. An agent's description lists the exact versions it
 implements. A message that uses a term outside those versions is `indeterminate` at the

@@ -40,8 +40,13 @@ tool may fold it out of sight.
   `https://answerableagents.org/ns#` (written `ans:`). The terms already in
   `https://w3id.org/jeswr/awp#` keep their IRIs, because the message context, the reference
   implementation and its traces use them. Moving them under `https://answerableagents.org/`
-  is planned and is not done in this draft. Until then the new schemes take the existing
-  terms as their members and add no second IRI for the same thing.
+  is planned and is not done in this draft. Until then the new concept schemes take the
+  existing terms as their members and mint no second IRI for a value that has one. There
+  is one exception. A configuration has a new IRI under `https://answerableagents.org/ns/`
+  as well as the older identifier a message header carries, because the older identifier
+  names a mechanism (`signed-ed25519`) and not the configuration the documents define
+  (`baseline`). The description links the two with `ans:carriedAs` and does not say they
+  are the same thing.
 
   | Kind of thing | Form of the IRI |
   |---|---|
@@ -50,6 +55,9 @@ tool may fold it out of sight.
   | A new concept | `https://answerableagents.org/ns/<list in the singular>/<identifier>`, such as `…/ns/method/measured`. A group of a scheme is `…/ns/<list>/<group>` |
   | A layer | `https://answerableagents.org/ns/layer/<layer>` |
   | A profile | `https://answerableagents.org/ns/profile/<layer>/<profile>` |
+  | One version of a profile | The profile's IRI, then `/<version>` |
+  | One version of a vocabulary | `https://answerableagents.org/ns/vocab/<list>/<version>` |
+  | A parameter | `https://answerableagents.org/ns/parameter/<parameter>` |
   | A configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` |
   | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` |
 
@@ -90,7 +98,8 @@ tool may fold it out of sight.
   `skos:exactMatch`, `skos:closeMatch` or `skos:broadMatch`, whichever is true (MW-4). The
   section "The closed lists" says which is which. A scheme that is open to additions says
   what a receiver does with a value it does not know. An unknown value never widens what is
-  permitted or established.
+  permitted or established. A scheme has a version. A configuration names the versions it
+  fixes (CORE-L-16), and a broader or narrower relation is read from those versions only.
 
 ## The context
 
@@ -193,7 +202,7 @@ The members of a scheme are the existing `awp:` terms where they exist.
 
 | List | Where it is defined | Published as | Open to additions |
 |---|---|---|---|
-| Reason codes | Answerable Core, section 9 | Scheme `…/ns/reason-codes`, groups as top concepts. Codes added by profiles: `…/ns/reason-codes/reference` | Yes, narrower than a registry concept. An unknown code is read as its nearest known broader concept and never as a pass (CORE-X-2, CORE-X-3) |
+| Reason codes | Answerable Core, section 9 | Scheme `…/ns/reason-codes`, groups as top concepts. Codes added by profiles: `…/ns/reason-codes/reference` | Yes, narrower than a registry concept. On the wire only a code the context lists is sent. An unknown code is read through its known broader concepts and never as a pass (CORE-X-2 to CORE-X-3) |
 | Results of a question | Answerable Core, section 5.3 | Scheme `…/ns/results` | No |
 | Verdicts | Answerable Decision Semantics, section 5.1 | Scheme `…/ns/verdicts`, each narrower than one result | No. Another engine defines its own verdicts, narrower than the results |
 | Outcomes | Answerable Core, section 5.3 | Scheme `…/ns/outcomes` | No |
@@ -204,11 +213,14 @@ The members of a scheme are the existing `awp:` terms where they exist.
 | Profile status | The profile tables | Scheme `…/ns/profile-statuses` | No |
 | Configurations | The baseline document; the conformance document | Descriptions in RDF (CORE-L-16) | Yes |
 | Ways of assuring a derived statement | Derived data, section 5 | Scheme `…/ns/assurances` | No |
-| Methods of production | Reliance, `precedence-rules` | Scheme `…/ns/methods`, each with its PROV-O reading | Yes, by a domain profile, narrower than a listed method (RL-9) |
+| Methods of production | Reliance, `precedence-rules` | Scheme `…/ns/methods`, each with its PROV-O reading | Yes, by a domain profile, narrower than a listed method. An unknown method is never accepted (RL-9) |
 | Provenance terms | Derived data (DER-8); reliance | PROV-O, reused as it is. No scheme | Not ours to extend |
-| Actions in terms of use | Usage control, `odrl-rules` | ODRL 2.2 actions, reused. Scheme `…/ns/uses` holds our names and the mapping | Yes, narrower than a listed action (UC-10) |
+| Actions in terms of use | Usage control, `odrl-rules` | ODRL 2.2 actions, reused. Scheme `…/ns/uses` holds our names and the mapping. `share` is not under `use` | Yes, narrower than a listed action. Sharing is never inherited (UC-10) |
 | Constraints and duties in terms of use | Usage control, `odrl-rules` | ODRL 2.2 left operands and actions, reused as they are. No scheme | By a usage control profile |
-| Purposes | Usage control; each domain profile | Scheme `…/ns/purposes`, mapped to the Data Privacy Vocabulary. A domain profile adds its own scheme, such as `…/ns/purposes/mortgage` | Yes, narrower than a listed purpose (UC-11) |
+| Purposes | Usage control; each domain profile | Scheme `…/ns/purposes`, mapped to the Data Privacy Vocabulary. A domain profile adds its own scheme, such as `…/ns/purposes/mortgage` | Yes, narrower than a listed purpose. A prohibition on any broader purpose applies (UC-11) |
+| How content is conveyed: by value, by reference (Answerable Core, section 4.3) | Answerable Core, section 4.3 | Not a list of its own. Each form is a data access profile (`by-value`, `by-reference-solid`), so it has a profile IRI | By registering a data access profile |
+| The basis of a request (`agreement`, `public`, `represented`, `grant`, `invocation`) | The message model | Left as named individuals of the class `awp:BasisKind` in the ontology, with a label and a definition each. The message shape closes the list. No value is broader than another, so a scheme would add nothing | No. A new basis is a new context version |
+| Roles of evidence, kinds of grant, what a proof binds, conclusions about an effect | The message model; derived data (DER-13a) | Left as named individuals of `awp:EvidenceRole`, `awp:GrantKind`, `awp:ProofBinding` and `awp:OutcomeConclusion`, for the same reason | No |
 | Kinds of claim, rules and operations | Each domain profile | Left to the domain profile's own vocabulary (SM-1). They are content, and the shared meaning layer already governs them | By the domain profile |
 | Approval levels | Delegated authority, `mandate-signed` | Left as a list of three in the profile. Its order is not a broader and narrower relation, and lining it up with national schemes is an open question there | No |
 | Maturity of what a profile builds on | The profile tables | Left as prose. The cells combine several standards and are not used by any check | |

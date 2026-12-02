@@ -149,7 +149,9 @@ the principal, or a designated approver, to approve that exact action.
 - **CORE-C-4.** A `not-applicable` verdict MUST carry a reason. A check MUST NOT be skipped
   silently.
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
-  Answerable Core and MUST identify the rule that decided it, when a rule did.
+  Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
+  a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
+  context lists, and the record MAY carry the added code beside it.
 
 ### 5.2 Inbound checks
 

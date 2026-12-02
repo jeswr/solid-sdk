@@ -107,14 +107,30 @@ function profileRows(): { file: string; id: string; name: string; status: string
 describe("the control vocabularies as SKOS concept schemes", () => {
   it("adds to the published terms and never retypes or relabels them", () => {
     expect(registries.size).toBeGreaterThan(500);
-    // The overlay states SKOS and Dublin Core only: no rdfs:label, no class other than SKOS.
+    // The overlay states SKOS, a source and a version only: no rdfs:label, no class but SKOS.
     for (const quad of registries.match(null, null, null)) {
       expect(quad.predicate.value, quad.subject.value).toMatch(
-        /^http:\/\/www\.w3\.org\/2004\/02\/skos\/core#|^http:\/\/purl\.org\/dc\/terms\/source$|^http:\/\/www\.w3\.org\/1999\/02\/22-rdf-syntax-ns#type$/,
+        /^http:\/\/www\.w3\.org\/2004\/02\/skos\/core#|^http:\/\/purl\.org\/dc\/terms\/(source|hasVersion)$|^http:\/\/www\.w3\.org\/2002\/07\/owl#versionInfo$|^http:\/\/www\.w3\.org\/1999\/02\/22-rdf-syntax-ns#type$/,
       );
       if (quad.predicate.value === `${RDF}type`)
         expect([`${SKOS}Concept`, `${SKOS}ConceptScheme`]).toContain(quad.object.value);
+      // A version is stated about a scheme and about nothing else.
+      if (/versionInfo$|hasVersion$/.test(quad.predicate.value))
+        expect(
+          registries.countQuads(quad.subject, `${RDF}type`, `${SKOS}ConceptScheme`, null),
+          quad.subject.value,
+        ).toBe(1);
     }
+    // Everything that takes part in a scheme is typed as a concept, whatever else types it.
+    for (const predicate of ["inScheme", "topConceptOf", "broader", "notation", "prefLabel"])
+      for (const node of registries.getSubjects(SKOS + predicate, null, null))
+        expect(
+          registries.countQuads(node, `${RDF}type`, `${SKOS}Concept`, null) +
+            registries.countQuads(node, `${RDF}type`, `${SKOS}ConceptScheme`, null),
+          `${predicate} ${node.value}`,
+        ).toBe(1);
+    for (const node of registries.getObjects(null, `${SKOS}broader`, null))
+      expect(registries.countQuads(node, `${RDF}type`, `${SKOS}Concept`, null), node.value).toBe(1);
     // Every concept under the old namespace is a term the engine's ontology already defines.
     for (const concept of registries.getSubjects(`${RDF}type`, `${SKOS}Concept`, null)) {
       if (!concept.value.startsWith(AWP) || concept.value.startsWith(`${AWP}purpose/`)) continue;
@@ -137,13 +153,30 @@ describe("the control vocabularies as SKOS concept schemes", () => {
           1,
         );
       expect(broaderChain(concept.value), concept.value).not.toContain(concept.value);
+      // A top concept of a scheme has no broader concept in that scheme.
+      for (const scheme of objects(registries, concept.value, `${SKOS}topConceptOf`)) {
+        expect(schemes, concept.value).toContain(scheme);
+        for (const broader of objects(registries, concept.value, `${SKOS}broader`))
+          expect(objects(registries, broader, `${SKOS}inScheme`), concept.value).not.toContain(
+            scheme,
+          );
+      }
     }
+    expect(objects(registries, `${AWP}purpose/credit-assessment`, `${SKOS}topConceptOf`)).toEqual(
+      [],
+    );
     for (const scheme of registries.getSubjects(`${RDF}type`, `${SKOS}ConceptScheme`, null)) {
       expect(objects(registries, scheme.value, `${SKOS}prefLabel`), scheme.value).toHaveLength(1);
       expect(
         registries.countQuads(null, `${SKOS}topConceptOf`, scheme, null),
         scheme.value,
       ).toBeGreaterThan(0);
+      // Each scheme has a version, and the version is described where configurations fix it.
+      const versions = objects(registries, scheme.value, `${DCT}hasVersion`);
+      expect(versions, scheme.value).toEqual([
+        `${scheme.value.replace(NS, `${NS}vocab/`)}/${objects(registries, scheme.value, `${OWL}versionInfo`)[0]}`,
+      ]);
+      expect(objects(profiles, versions[0] as string, `${DCT}isVersionOf`)).toEqual([scheme.value]);
     }
   });
 
@@ -258,6 +291,23 @@ describe("the control vocabularies as SKOS concept schemes", () => {
         registries.countQuads(`${NS}use/${action[1]}`, `${SKOS}inScheme`, `${NS}uses`, null),
         action[1],
       ).toBe(1);
+    // Sharing is never reached from use, so no permission is inherited by it (UC-10).
+    expect(objects(registries, `${NS}use/share`, `${SKOS}broader`)).toEqual([]);
+    expect(objects(registries, `${NS}use/share`, `${SKOS}topConceptOf`)).toEqual([`${NS}uses`]);
+    for (const use of registries.getSubjects(`${SKOS}inScheme`, `${NS}uses`, null))
+      if (broaderChain(use.value).includes(`${NS}use/use`))
+        expect(broaderChain(use.value), use.value).not.toContain(`${NS}use/share`);
+    // A purpose with two parents keeps both, so a prohibition on either branch is found (UC-11).
+    expect(objects(registries, `${AWP}purpose/credit-assessment`, `${SKOS}broader`).sort()).toEqual(
+      [`${AWP}purpose/mortgage-application`, `${NS}purpose/credit-checking`].sort(),
+    );
+    // Credit checking is in the finance extension of DPV, not in its core.
+    expect(objects(registries, `${NS}purpose/credit-checking`, `${SKOS}exactMatch`)).toEqual([
+      "https://w3id.org/dpv/sector/finance#CreditChecking",
+    ]);
+    expect(registries.countQuads(null, null, "https://w3id.org/dpv#CreditChecking", null)).toBe(0);
+    for (const file of ["17-usage-control.md", "30-profile-mortgage.md"])
+      expect(spec(file), file).not.toMatch(/dpv:CreditChecking|dpv#CreditChecking/);
     // A purpose a domain profile adds is narrower than a common purpose.
     for (const purpose of registries.getSubjects(`${SKOS}inScheme`, `${NS}purposes/mortgage`, null))
       expect(
@@ -319,10 +369,17 @@ describe("profiles and configurations in RDF", () => {
       ]);
       const layer = objects(profiles, row.iri, `${ANS}layer`)[0] as string;
       expect(row.iri.startsWith(`${layer.replace("/layer/", "/profile/")}/`), row.iri).toBe(true);
+      // Each row has one version, with the IRI CORE-L-15 gives it.
+      const versions = objects(profiles, row.iri, `${DCT}hasVersion`);
+      expect(versions).toEqual([`${row.iri}/0.1`]);
+      expect(objects(profiles, versions[0] as string, `${DCT}isVersionOf`)).toEqual([row.iri]);
+      expect(objects(profiles, versions[0] as string, `${OWL}versionInfo`)).toEqual(["0.1"]);
       // The resource with the specification role points into the document the row is in.
-      const artifacts = objects(profiles, row.iri, `${PROF}hasResource`).flatMap((resource) =>
-        objects(profiles, resource, `${PROF}hasArtifact`),
-      );
+      const artifacts = objects(profiles, row.iri, `${PROF}hasResource`)
+        .filter((resource) =>
+          objects(profiles, resource, `${PROF}hasRole`).includes(`${PROF}role/specification`),
+        )
+        .flatMap((resource) => objects(profiles, resource, `${PROF}hasArtifact`));
       expect(artifacts).toEqual([
         `https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/${row.file}#${row.id}`,
       ]);
@@ -364,7 +421,7 @@ describe("profiles and configurations in RDF", () => {
       expect(objects(profiles, iri, `${DCT}identifier`)).toEqual([`${engine.id}/0.1`]);
       expect(objects(profiles, iri, `${ANS}selects`).sort()).toEqual(
         Object.entries(engine.layers)
-          .map(([layer, profile]) => `${NS}profile/${layer}/${profile}`)
+          .map(([layer, profile]) => `${NS}profile/${layer}/${profile}/0.1`)
           .sort(),
       );
       expect(objects(profiles, iri, `${ANS}carriedAs`)).toEqual([engine.pilotConfiguration]);
@@ -400,15 +457,56 @@ describe("profiles and configurations in RDF", () => {
             node.value.startsWith(`${NS}layer/`),
         );
       expect(selected, row[1]).toContain(
-        `${layer?.value.replace("/layer/", "/profile/")}/${row[2]}`,
+        `${layer?.value.replace("/layer/", "/profile/")}/${row[2]}/0.1`,
       );
     }
   });
 
-  const configuration = (body: string) =>
-    `${profilesTtl}\n${prefixes}<https://example.org/config/test/0.1> a awp:Configuration ;
+  // What a configuration fixes besides its profiles (CORE-L-6, CORE-L-16).
+  it("pins the versions of the profiles and vocabularies each configuration selects, and its parameters", () => {
+    for (const config of profiles.getSubjects(`${RDF}type`, `${AWP}Configuration`, null)) {
+      expect(config.value).toMatch(/\/0\.1$/);
+      expect(
+        config.value.endsWith(`/${objects(profiles, config.value, `${DCT}identifier`)[0]}`),
+      ).toBe(true);
+      for (const selected of objects(profiles, config.value, `${ANS}selects`)) {
+        expect(profiles.countQuads(selected, `${RDF}type`, `${ANS}ProfileVersion`, null)).toBe(1);
+        expect(profiles.countQuads(selected, `${RDF}type`, `${ANS}LayerProfile`, null)).toBe(0);
+      }
+      const vocabularies = objects(profiles, config.value, `${ANS}vocabulary`);
+      expect(vocabularies).toContain("https://w3id.org/jeswr/awp/context/v1");
+      for (const scheme of [
+        "reason-codes",
+        "reason-codes/reference",
+        "uses",
+        "purposes",
+        "methods",
+      ])
+        expect(vocabularies, config.value).toContain(`${NS}vocab/${scheme}/0.1`);
+      for (const vocabulary of vocabularies)
+        expect(
+          profiles.countQuads(vocabulary, `${RDF}type`, `${ANS}VocabularyVersion`, null),
+          vocabulary,
+        ).toBe(1);
+      // The jws profile leaves the algorithm open, so the configuration fixes it.
+      const parameters = objects(profiles, config.value, `${ANS}parameter`);
+      expect(
+        parameters.map((parameter) => [
+          objects(profiles, parameter, "https://schema.org/propertyID")[0],
+          objects(profiles, parameter, "https://schema.org/value")[0],
+        ]),
+      ).toEqual([[`${NS}parameter/signature-algorithm`, "EdDSA"]]);
+      const carried = objects(profiles, config.value, `${ANS}carriedAs`)[0] as string;
+      const integrity = CONFIGURATIONS[carried]?.integrity;
+      expect(integrity?.status === "selected" && integrity.alg).toBe("EdDSA");
+    }
+  });
+
+  const Fixed = `; ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>, <${NS}vocab/reason-codes/0.1>`;
+  const configuration = (body: string, iri = "https://example.org/config/test/0.1") =>
+    `${profilesTtl}\n${prefixes}<${iri}> a awp:Configuration ;
       rdfs:label "Test" ; dcterms:identifier "test/0.1" ; owl:versionInfo "0.1" ;
-      dcterms:conformsTo <${NS}spec/core/0.7> ${body} .`;
+      dcterms:conformsTo <${NS}spec/core/0.7> ${Fixed} ${body} .`;
   const ten = [
     "meaning/fixed-vocabulary",
     "authority/mandate-signed",
@@ -421,12 +519,12 @@ describe("profiles and configurations in RDF", () => {
     "transport/direct-http",
     "data-access/by-value",
   ]
-    .map((profile) => `<${NS}profile/${profile}>`)
+    .map((profile) => `<${NS}profile/${profile}/0.1>`)
     .join(", ");
 
   it("accepts exactly one profile for each layer", async () => {
     const report = await validate(
-      configuration(`; ans:selects ${ten}, <${NS}profile/identity/pinned-key>`),
+      configuration(`; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>`),
     );
     expect(report.conforms).toBe(true);
   });
@@ -442,7 +540,7 @@ describe("profiles and configurations in RDF", () => {
   it("refuses two profiles for one layer", async () => {
     const report = await validate(
       configuration(
-        `; ans:selects ${ten}, <${NS}profile/identity/pinned-key>, <${NS}profile/identity/did>`,
+        `; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>, <${NS}profile/identity/did/0.1>`,
       ),
     );
     expect(report.conforms).toBe(false);
@@ -463,7 +561,7 @@ describe("profiles and configurations in RDF", () => {
         await validate(
           marked(
             '; dcterms:description "The asker is not named."',
-            `, <${NS}profile/identity/pinned-key>`,
+            `, <${NS}profile/identity/pinned-key/0.1>`,
           ),
         )
       ).conforms,
@@ -475,7 +573,7 @@ describe("profiles and configurations in RDF", () => {
       (
         await validate(
           configuration(
-            `; ans:selects ${ten}, <${NS}profile/identity/pinned-key>, <${NS}profile/identity/unknown>`,
+            `; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>, <${NS}profile/identity/unknown/0.1>`,
           ),
         )
       ).conforms,
@@ -484,15 +582,147 @@ describe("profiles and configurations in RDF", () => {
       (
         await validate(
           configuration(
-            `; ans:selects ${ten}, <${NS}profile/identity/pinned-key>, <${NS}profile/settlement/rdf-order>, <${NS}profile/settlement/x402>`,
+            `; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>, <${NS}profile/settlement/rdf-order/0.1>, <${NS}profile/settlement/x402/0.1>`,
           ),
         )
       ).conforms,
     ).toBe(false);
     const withoutCore = configuration(
-      `; ans:selects ${ten}, <${NS}profile/identity/pinned-key>`,
-    ).replace(`dcterms:conformsTo <${NS}spec/core/0.7> `, "");
+      `; ans:selects ${ten}, <${NS}profile/identity/pinned-key/0.1>`,
+    ).replace(`dcterms:conformsTo <${NS}spec/core/0.7> `, "rdfs:seeAlso <https://example.org/> ");
     expect((await validate(withoutCore)).conforms).toBe(false);
+  });
+
+  const eleven = `${ten}, <${NS}profile/identity/pinned-key/0.1>`;
+  const conforms = async (turtle: string) => (await validate(turtle)).conforms;
+
+  it("refuses a profile selected without its version, and a configuration IRI without one", async () => {
+    expect(
+      await conforms(configuration(`; ans:selects ${ten}, <${NS}profile/identity/pinned-key>`)),
+    ).toBe(false);
+    expect(await conforms(configuration(`; ans:selects ${eleven}`))).toBe(true);
+    expect(
+      await conforms(configuration(`; ans:selects ${eleven}`, "https://example.org/config/test")),
+    ).toBe(false);
+  });
+
+  it("refuses a profile for a layer that is not one of the eleven or settlement", async () => {
+    const extra = `<https://example.org/profile/extra/thing> a ans:LayerProfile, prof:Profile ;
+        rdfs:label "Thing" ; dcterms:identifier "thing" ; ans:layer <https://example.org/layer/extra> ;
+        ans:status <${NS}profile-status/sketch> ; prof:isProfileOf <${NS}spec/core/0.7> ;
+        dcterms:hasVersion <https://example.org/profile/extra/thing/0.1> ;
+        prof:hasResource <https://example.org/profile/extra/thing/resource> .
+      <https://example.org/layer/extra> a ans:Layer .
+      <https://example.org/profile/extra/thing/resource> a prof:ResourceDescriptor ;
+        prof:hasRole <${PROF}role/specification> ; prof:hasArtifact <https://example.org/spec> .
+      <https://example.org/profile/extra/thing/0.1> a ans:ProfileVersion ;
+        dcterms:isVersionOf <https://example.org/profile/extra/thing> ; owl:versionInfo "0.1" .`;
+    const report = await validate(
+      `${configuration(`; ans:selects ${eleven}, <https://example.org/profile/extra/thing/0.1>`)}\n${extra}`,
+    );
+    expect(report.conforms).toBe(false);
+    expect(report.results.map((result) => result.focusNode?.value)).toContain(
+      "https://example.org/config/test/0.1",
+    );
+  });
+
+  it("refuses settlement marked not applicable beside a settlement profile, or marked twice", async () => {
+    const marker = (
+      name: string,
+    ) => `<https://example.org/config/test/0.1/${name}> a ans:LayerNotApplicable ;
+        ans:layer <${NS}layer/settlement> ; dcterms:description "Nothing is paid." .`;
+    const settled = `<${NS}profile/settlement/rdf-order/0.1>`;
+    expect(await conforms(configuration(`; ans:selects ${eleven}, ${settled}`))).toBe(true);
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:notApplicable <https://example.org/config/test/0.1/a>`)}\n${marker("a")}`,
+      ),
+    ).toBe(true);
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven}, ${settled} ; ans:notApplicable <https://example.org/config/test/0.1/a>`)}\n${marker("a")}`,
+      ),
+    ).toBe(false);
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven}, ${settled} ; ans:notApplicable <https://example.org/config/test/0.1/a>, <https://example.org/config/test/0.1/b>`)}\n${marker("a")}\n${marker("b")}`,
+      ),
+    ).toBe(false);
+    expect(
+      await conforms(
+        `${configuration(`; ans:selects ${eleven} ; ans:notApplicable <https://example.org/config/test/0.1/a>, <https://example.org/config/test/0.1/b>`)}\n${marker("a")}\n${marker("b")}`,
+      ),
+    ).toBe(false);
+  });
+
+  it("refuses specification versions that are blank or not described, and a configuration that fixes no vocabulary", async () => {
+    const valid = configuration(`; ans:selects ${eleven}`);
+    expect(
+      await conforms(
+        valid.replace(
+          `dcterms:conformsTo <${NS}spec/core/0.7> `,
+          `dcterms:conformsTo [ dcterms:isVersionOf <${NS}spec/core>, <${NS}spec/decision-semantics> ] `,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      await conforms(
+        valid.replace(
+          `dcterms:conformsTo <${NS}spec/core/0.7> `,
+          `dcterms:conformsTo <${NS}spec/core/0.7>, <https://example.org/spec/unknown/9> `,
+        ),
+      ),
+    ).toBe(false);
+    expect(await conforms(valid.replace(Fixed, ""))).toBe(false);
+    expect(
+      await conforms(
+        valid.replace(Fixed, "; ans:vocabulary <https://example.org/vocab/unknown/1>"),
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts a parameter that is described and refuses one that is not", async () => {
+    const value = (
+      parameter: string,
+    ) => `<https://example.org/config/test/0.1/p> a <https://schema.org/PropertyValue> ;
+        <https://schema.org/propertyID> <${parameter}> ; <https://schema.org/value> "ES256" .`;
+    const body = `; ans:selects ${eleven} ; ans:parameter <https://example.org/config/test/0.1/p>`;
+    expect(
+      await conforms(`${configuration(body)}\n${value(`${NS}parameter/signature-algorithm`)}`),
+    ).toBe(true);
+    expect(
+      await conforms(`${configuration(body)}\n${value("https://example.org/parameter/unknown")}`),
+    ).toBe(false);
+    expect(await conforms(configuration(body))).toBe(false);
+  });
+
+  it("refuses a description of an agent with no claims, or that accepts what it does not implement", async () => {
+    const description = (body: string) => `${profilesTtl}\n${prefixes}
+      <https://sam.example/agent#description> a awp:ImplementationDescription ${body} .`;
+    const core = `dcterms:conformsTo <${NS}spec/core/0.7>`;
+    expect(
+      await conforms(
+        description(
+          `; ans:implements <${NS}config/baseline/0.1>, <${NS}config/entry-email/0.1> ; ans:accepts <${NS}config/baseline/0.1> ; ${core}`,
+        ),
+      ),
+    ).toBe(true);
+    expect(await conforms(description(""))).toBe(false);
+    expect(
+      await conforms(
+        description(
+          `; ans:implements <${NS}config/baseline/0.1> ; ans:accepts <${NS}config/entry-email/0.1> ; ${core}`,
+        ),
+      ),
+    ).toBe(false);
+    expect(await conforms(description(`; ans:implements <${NS}config/baseline/0.1>`))).toBe(false);
+    expect(
+      await conforms(
+        description(
+          `; ans:implements <${NS}config/baseline/0.1> ; dcterms:conformsTo [ dcterms:isVersionOf <${NS}spec/core> ]`,
+        ),
+      ),
+    ).toBe(false);
   });
 
   it("expresses what an agent implements and accepts, and the configuration chosen", async () => {

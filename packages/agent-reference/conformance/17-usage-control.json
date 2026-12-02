@@ -95,7 +95,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The supported actions are a concept scheme mapped to ODRL; the engine does not read the scheme or fall back to a broader action."
+      "note": "The supported actions are a concept scheme mapped to ODRL with share outside use; the engine does not read the scheme, apply inheritance from it, or read prohibitions through broader actions."
     },
     {
       "id": "UC-11",
@@ -104,7 +104,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The common and mortgage purposes are concept schemes mapped to the Data Privacy Vocabulary; the engine does not read the schemes."
+      "note": "The common and mortgage purposes are concept schemes mapped to the Data Privacy Vocabulary; the engine does not read the schemes or check every broader purpose of a purpose."
     }
   ]
 }

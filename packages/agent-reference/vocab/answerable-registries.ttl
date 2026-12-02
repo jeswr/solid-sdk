@@ -11,11 +11,14 @@
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
 @prefix dpv: <https://w3id.org/dpv#> .
+@prefix dpv-fin: <https://w3id.org/dpv/sector/finance#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 
 # ---- Reason codes (Answerable Core, section 9) ----
 
 <https://answerableagents.org/ns/reason-codes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/0.1> ;
     skos:prefLabel "Answerable Core reason codes"@en ;
     skos:definition "The registry of reason codes in section 9 of Answerable Core. A reason code explains a result. It never grants anything."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#9-reason-codes> .
@@ -666,6 +669,8 @@
 # acts on that broader concept (CORE-X-3).
 
 <https://answerableagents.org/ns/reason-codes/reference> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1> ;
     skos:prefLabel "Reason codes added by profiles"@en ;
     skos:definition "Reason codes that layer profiles and the reference implementation add to the Answerable Core registry. Each is narrower than a registry concept."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#9-reason-codes> .
@@ -817,6 +822,8 @@
 # ---- Results of a question (Answerable Core, section 5.3) ----
 
 <https://answerableagents.org/ns/results> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/results/0.1> ;
     skos:prefLabel "Results of a question"@en ;
     skos:definition "What can be true of one question about one message or one action. Answerable Core distinguishes these. An engine's verdicts are narrower."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#53-a-question-that-is-not-decided> .
@@ -852,6 +859,8 @@
 # ---- Verdicts (Answerable Decision Semantics, section 5.1) ----
 
 <https://answerableagents.org/ns/verdicts> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/verdicts/0.1> ;
     skos:prefLabel "Verdicts of Answerable Decision Semantics"@en ;
     skos:definition "The six verdicts a check of the standard engine can give. Each is narrower than one result of Answerable Core."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/06-decision-semantics.md#51-verdicts-and-outcomes> .
@@ -907,6 +916,8 @@
 # ---- Outcomes (Answerable Core, section 5.3) ----
 
 <https://answerableagents.org/ns/outcomes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/outcomes/0.1> ;
     skos:prefLabel "Outcomes"@en ;
     skos:definition "What an agent does once the questions about a message or an action are settled."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#53-a-question-that-is-not-decided> .
@@ -970,6 +981,8 @@
 # ---- Kinds of message (Answerable Core, section 4.2) ----
 
 <https://answerableagents.org/ns/message-kinds> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/message-kinds/0.1> ;
     skos:prefLabel "Kinds of message"@en ;
     skos:definition "The common set of message kinds. A domain profile may add kinds. A receiver that does not implement a kind answers unsupported-kind. It does not fall back to a broader kind."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#42-kinds-of-message> .
@@ -1054,6 +1067,8 @@
 # ---- Checks (Answerable Decision Semantics and the reference architecture) ----
 
 <https://answerableagents.org/ns/checks> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/checks/0.1> ;
     skos:prefLabel "Checks of the standard engine"@en ;
     skos:definition "The checks of Answerable Decision Semantics and the settlement checks of the commitments layer, by the trace check identifiers of the reference architecture. A closed list: an engine that claims Answerable Decision Semantics runs these and no others."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/02-reference-architecture.md#trace-check-ids> .
@@ -1222,6 +1237,8 @@
 # ---- Ways a derived statement is assured (derived data, section 5) ----
 
 <https://answerableagents.org/ns/assurances> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/assurances/0.1> ;
     skos:prefLabel "Ways of assuring a derived statement"@en ;
     skos:definition "The five ways a receiver can be assured of a derived statement."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/03-derived-data.md> .
@@ -1264,6 +1281,8 @@
 # ---- Methods of production (reliance, RL-1) with their PROV-O reading ----
 
 <https://answerableagents.org/ns/methods> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/methods/0.1> ;
     skos:prefLabel "Methods of production"@en ;
     skos:definition "How a statement was produced. The source states its own method. A domain profile may add methods narrower than these."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md> .
@@ -1274,7 +1293,7 @@
     skos:notation "recorded-by-authority" ;
     skos:prefLabel "Recorded by an authority"@en ;
     skos:definition "Taken from the records of the party that is the authority for the claim."@en ;
-    skos:scopeNote "PROV-O: the statement is a prov:Entity with prov:wasAttributedTo the authority, and prov:hadPrimarySource its record where one is named."@en .
+    skos:scopeNote "PROV-O: the statement is a prov:Entity with prov:wasAttributedTo the authority."@en .
 
 <https://answerableagents.org/ns/method/measured> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/methods> ;
@@ -1298,7 +1317,7 @@
     skos:notation "estimated" ;
     skos:prefLabel "Estimated"@en ;
     skos:definition "Worked out by the source without a published rule."@en ;
-    skos:scopeNote "PROV-O: prov:wasGeneratedBy a prov:Activity with no prov:hadPlan."@en .
+    skos:scopeNote "PROV-O: prov:wasGeneratedBy a prov:Activity. PROV-O cannot say that no rule was applied: a missing plan shows nothing. The method concept is what says so."@en .
 
 <https://answerableagents.org/ns/method/derived> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/methods> ;
@@ -1306,7 +1325,7 @@
     skos:notation "derived" ;
     skos:prefLabel "Derived"@en ;
     skos:definition "The result of applying a published rule to other statements."@en ;
-    skos:scopeNote "PROV-O: prov:wasDerivedFrom each input, and prov:wasGeneratedBy a prov:Activity that prov:used each input, with the rule as prov:hadPlan and the deriver as prov:wasAssociatedWith (DER-8)."@en .
+    skos:scopeNote "PROV-O: prov:wasDerivedFrom each input, and prov:wasGeneratedBy a prov:Activity that prov:used each input, with a prov:qualifiedAssociation whose prov:agent is the deriver and whose prov:hadPlan is the rule (DER-8)."@en .
 
 <https://answerableagents.org/ns/method/model-output> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/methods> ;
@@ -1319,8 +1338,10 @@
 # ---- Permitted uses (usage control, odrl-rules) aligned to ODRL 2.2 ----
 
 <https://answerableagents.org/ns/uses> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/uses/0.1> ;
     skos:prefLabel "Uses of data"@en ;
-    skos:definition "The actions the odrl-rules profile supports in permissions, prohibitions and duties, and how each maps to an ODRL 2.2 action. On the wire a policy carries the ODRL action. A narrower use is included in its broader use."@en ;
+    skos:definition "The actions the odrl-rules profile supports in permissions, prohibitions and duties, and how each maps to an ODRL 2.2 action. On the wire a policy carries the ODRL action. A narrower use is included in its broader use. Sharing stands apart from use, so that no permission reaches it by inheritance."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
 
 <https://answerableagents.org/ns/use/use> a skos:Concept ;
@@ -1328,7 +1349,7 @@
     skos:topConceptOf <https://answerableagents.org/ns/uses> ;
     skos:notation "use" ;
     skos:prefLabel "Use"@en ;
-    skos:definition "Use the data in any way. Every other use is narrower than this."@en ;
+    skos:definition "Use the data inside the receiving agent. Reading, storing, deriving and aggregating are narrower than this. Sharing is not."@en ;
     skos:exactMatch odrl:use .
 
 <https://answerableagents.org/ns/use/read> a skos:Concept ;
@@ -1359,8 +1380,8 @@
     skos:inScheme <https://answerableagents.org/ns/uses> ;
     skos:notation "share" ;
     skos:prefLabel "Share"@en ;
-    skos:definition "Pass the data to a named party or kind of party."@en ;
-    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:topConceptOf <https://answerableagents.org/ns/uses> ;
+    skos:definition "Pass the data to a named party or kind of party. It is not narrower than use: a permission to use never permits sharing (UC-10)."@en ;
     skos:closeMatch odrl:distribute .
 
 <https://answerableagents.org/ns/use/aggregate> a skos:Concept ;
@@ -1390,6 +1411,8 @@
 # ---- Purposes aligned to the Data Privacy Vocabulary ----
 
 <https://answerableagents.org/ns/purposes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/purposes/0.1> ;
     skos:prefLabel "Purposes"@en ;
     skos:definition "Common purposes that domain profiles hang their own purposes under, each mapped to a Data Privacy Vocabulary purpose. A purpose is matched as written or through skos:broader. It is never matched by resemblance."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
@@ -1416,7 +1439,7 @@
     skos:notation "credit-checking" ;
     skos:prefLabel "Checking credit"@en ;
     skos:definition "Assessing whether a party can pay."@en ;
-    skos:exactMatch dpv:CreditChecking .
+    skos:exactMatch dpv-fin:CreditChecking .
 
 <https://answerableagents.org/ns/purpose/marketing> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/purposes> ;
@@ -1445,6 +1468,8 @@
 # ---- Purposes of the mortgage domain profile: how a domain profile adds purposes ----
 
 <https://answerableagents.org/ns/purposes/mortgage> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1> ;
     skos:prefLabel "Purposes of the mortgage domain profile"@en ;
     skos:definition "The purposes the mortgage domain profile defines. Each is narrower than a purpose in the common scheme or than another purpose here."@en ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .
@@ -1461,13 +1486,12 @@
 
 <https://w3id.org/jeswr/awp#purpose/credit-assessment> a skos:Concept ;
     skos:inScheme <https://answerableagents.org/ns/purposes/mortgage> ;
-    skos:topConceptOf <https://answerableagents.org/ns/purposes/mortgage> ;
     skos:notation "credit-assessment" ;
     skos:prefLabel "Credit assessment"@en ;
     skos:definition "Assessing affordability within an application."@en ;
     skos:broader <https://w3id.org/jeswr/awp#purpose/mortgage-application> ;
     skos:broader <https://answerableagents.org/ns/purpose/credit-checking> ;
-    skos:broadMatch dpv:CreditChecking ;
+    skos:broadMatch dpv-fin:CreditChecking ;
     dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .
 
 <https://w3id.org/jeswr/awp#purpose/product-search> a skos:Concept ;

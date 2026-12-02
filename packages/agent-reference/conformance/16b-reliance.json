@@ -86,7 +86,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The methods are a concept scheme with their PROV-O reading; the engine matches methods as written and does not read the scheme."
+      "note": "The methods are a concept scheme with their PROV-O reading; the engine does not read the scheme or apply exclusions through broader methods."
     }
   ]
 }

@@ -1023,7 +1023,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Every profile row in the layer documents has an IRI and a prof:Profile description in vocab/answerable-profiles.ttl; the engine does not read it."
+      "note": "Every profile row in the layer documents has an IRI, a prof:Profile description and one described version in vocab/answerable-profiles.ttl; the engine does not read it."
     },
     {
       "id": "CORE-L-15",
@@ -1032,7 +1032,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Profile IRIs carry no version and each description states its version; no profile has a second version yet."
+      "note": "Each profile has version 0.1 at the IRI the clause gives; no profile has a second version yet."
     },
     {
       "id": "CORE-L-16",
@@ -1041,7 +1041,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The baseline, public read and entry configurations are described in RDF and meet the configuration shape, but the engine selects configurations from its own registry and does not read the description."
+      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, fixed vocabulary versions and the signature algorithm, and meet the configuration shape, but the engine selects configurations from its own registry and does not read the description."
     },
     {
       "id": "CORE-L-17",
@@ -1050,7 +1050,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Configuration IRIs include the version; no configuration has been republished."
+      "note": "Configuration IRIs end with the version and pin profile and vocabulary versions; no configuration has been republished."
     },
     {
       "id": "CORE-L-18",
@@ -1098,7 +1098,16 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Every reason code the engine can emit is a concept with a broader registry concept, written as its short code; the engine has no way to take a code added during an exchange."
+      "note": "Every reason code the engine can emit is a concept with a broader registry concept outside the Pass and Not applicable groups; the engine has no way to take a code added during an exchange."
+    },
+    {
+      "id": "CORE-X-2a",
+      "status": "partly",
+      "code": ["src/core/types.ts", "src/wire/document.ts"],
+      "tests": ["test/registries-profiles.test.ts", "test/vocabulary.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The context and the message shape admit only listed reason codes, so nothing else is sent; the engine has no added codes outside the context, so sending the nearest listed concept and recording the added code beside it is not exercised."
     },
     {
       "id": "CORE-X-3",
@@ -1107,7 +1116,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The engine does not resolve a broader concept for a reason code outside its pinned context; it does not treat such a code as a pass."
+      "note": "The engine does not resolve broader concepts for a reason code it does not know; its message shape refuses a reason outside the pinned context, so such a code is never read as a pass."
     },
     {
       "id": "CORE-X-4",
@@ -1116,7 +1125,7 @@
       "tests": ["test/registries-profiles.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "Guidance for a sender; each code the reference profiles add has a broader registry concept that is not in the Pass or Not applicable group."
+      "note": "Each code the reference profiles add has a broader registry concept that is not in the Pass or Not applicable group, so a refusal stays a refusal when read that way."
     }
   ]
 }

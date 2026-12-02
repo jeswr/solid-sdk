@@ -372,7 +372,7 @@ missing.
   approval, the agent asks for more: it names what it would accept and gives the reason.
   When nothing the sender could supply would cure it, the agent refuses. A failed statement
   is answered under this clause, and an absent one under CORE-E-10. Each reply carries a
-  reason code from section 9. The code MUST be one for a question that this agent, in this
+  reason code from section 9, or one that the message context in force lists (CORE-X-2). The code MUST be one for a question that this agent, in this
   run, found not established or not decided, and its record MUST show that finding. When
   there are several such questions, the agent MAY give the code for any one of them, except
   that a code CORE-X-1 rules out for this party is not sent. The same holds for the reason
@@ -485,7 +485,10 @@ The identifier is the one a trace uses for the layer. Each layer has the IRI
 
 - **CORE-L-6.** A configuration names exactly one profile for each of the eleven layers, or marks a
   layer "not applicable" with a reason, and fixes any parameters the profiles leave open. A
-  configuration with any layer unresolved MUST NOT be used.
+  configuration with any layer unresolved MUST NOT be used. The description of CORE-L-16
+  carries what a configuration fixes in three ways: the version of each profile, the version
+  of each vocabulary, and a value for each parameter that a selected profile version leaves
+  to the configuration. Everything else about a profile is fixed by its version.
 - **CORE-L-7.** A configuration has an identifier. Messages name it (CORE-M-3).
 - **CORE-L-8.** Changing the transport profile or the data access profile MUST NOT change the
   verdict of any check other than through the data actually disclosed. A transport is
@@ -522,6 +525,8 @@ way as the content of a message.
 |---|---|---|
 | Layer | `https://answerableagents.org/ns/layer/<layer>` | `https://answerableagents.org/ns/layer/identity` |
 | Profile | `https://answerableagents.org/ns/profile/<layer>/<profile>` | `https://answerableagents.org/ns/profile/identity/pinned-key` |
+| One version of a profile | The profile's IRI, then `/<version>` | `https://answerableagents.org/ns/profile/identity/pinned-key/0.1` |
+| One version of a vocabulary | `https://answerableagents.org/ns/vocab/<list>/<version>` | `https://answerableagents.org/ns/vocab/reason-codes/0.1` |
 | Configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` | `https://answerableagents.org/ns/config/baseline/0.1` |
 | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` | `https://answerableagents.org/ns/spec/core/0.7` |
 
@@ -533,26 +538,35 @@ with shapes in
 
 - **CORE-L-14.** A profile MUST have an IRI. The identifier of CORE-L-1 is the last part of
   that IRI. The profile is described as a `prof:Profile` of the W3C Profiles Vocabulary. The
-  description states its layer, its status, its version, the standards it selects
+  description states its layer, its status, its versions, the standards it selects
   (`prof:isProfileOf`, by their own IRIs where they have one), and its resources with their
   roles (`prof:hasResource`): at least the section that specifies it.
 - **CORE-L-15.** A profile's IRI does not change. A change to what the profile requires is a
   new version. The IRI of one version is the profile's IRI followed by `/` and the version.
-- **CORE-L-16.** A configuration MUST have an IRI that includes its version, and a
-  description in RDF. The description is one instantiation of this specification. It names
-  the version of Answerable Core it is written for (`dcterms:conformsTo`), the version of
-  Answerable Decision Semantics when its outlines are compared check by check, and exactly
-  one profile for each of the eleven layers by IRI (`ans:selects`), or the layer marked not
-  applicable with a reason (`ans:notApplicable`), as CORE-L-6 requires. A configuration names
-  at most one settlement profile beside its commitments profile. A description that does not
-  meet the configuration shape MUST NOT be used.
+  A published version MUST NOT change.
+- **CORE-L-16.** A configuration MUST have an IRI that ends with its version, and a
+  description in RDF. The description is one instantiation of this specification. It names:
+  the version of Answerable Core it is written for (`dcterms:conformsTo`), and the version
+  of Answerable Decision Semantics when its outlines are compared check by check; exactly
+  one version of a profile for each of the eleven layers, by the IRI of that version
+  (`ans:selects`), or the layer marked not applicable with a reason (`ans:notApplicable`),
+  as CORE-L-6 requires; the version of each vocabulary it fixes (`ans:vocabulary`): the
+  message context and each concept scheme its profiles read; and a value for each parameter
+  a selected profile version leaves open (`ans:parameter`). A configuration names at most
+  one settlement profile beside its commitments profile. A profile IRI without a version
+  MUST NOT be selected. A description that does not meet the configuration shape MUST NOT
+  be used.
 - **CORE-L-17.** A published version of a configuration MUST NOT change. A different choice
-  in any layer is a different configuration or a new version.
+  in any layer, a different version of a profile or of a vocabulary, or a different value
+  of a parameter is a different configuration or a new version. Two agents that name the
+  same configuration therefore apply the same profile versions and read the same
+  vocabulary versions (CORE-L-11).
 - **CORE-L-18.** An agent's description (CORE-L-9) names each configuration it implements
   (`ans:implements`) and each it accepts (`ans:accepts`) by IRI, and names the versions of
-  the specifications it claims (`dcterms:conformsTo`). A message names the configuration
-  chosen (CORE-M-3, CORE-L-11) by its identifier. A description in RDF grants nothing
-  more than any other description does (CORE-L-10).
+  the specifications it claims (`dcterms:conformsTo`), including one version of Answerable
+  Core. Every configuration it accepts is one it implements. A message names the
+  configuration chosen (CORE-M-3, CORE-L-11) by its identifier. A description in RDF grants
+  nothing more than any other description does (CORE-L-10).
 
 Here `ans:` is `https://answerableagents.org/ns#`. A description of an agent, in Turtle:
 
@@ -570,10 +584,23 @@ The baseline configuration, in part:
 <https://answerableagents.org/ns/config/baseline/0.1> a awp:Configuration, prof:Profile ;
     dcterms:identifier "baseline/0.1" ;
     dcterms:conformsTo <https://answerableagents.org/ns/spec/core/0.7> ;
-    ans:selects <https://answerableagents.org/ns/profile/identity/pinned-key>,
-        <https://answerableagents.org/ns/profile/authenticity/jws>,
-        <https://answerableagents.org/ns/profile/transport/direct-http> .
+    ans:selects <https://answerableagents.org/ns/profile/identity/pinned-key/0.1>,
+        <https://answerableagents.org/ns/profile/authenticity/jws/0.1>,
+        <https://answerableagents.org/ns/profile/transport/direct-http/0.1> ;
+    ans:vocabulary <https://w3id.org/jeswr/awp/context/v1>,
+        <https://answerableagents.org/ns/vocab/reason-codes/0.1>,
+        <https://answerableagents.org/ns/vocab/uses/0.1> ;
+    ans:parameter <https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm> .
+
+<https://answerableagents.org/ns/config/baseline/0.1/parameter/signature-algorithm>
+    a schema:PropertyValue ;
+    schema:propertyID <https://answerableagents.org/ns/parameter/signature-algorithm> ;
+    schema:value "EdDSA" .
 ```
+
+The RDF carries one parameter for the baseline: the signature algorithm, which the `jws`
+profile leaves to the configuration. The baseline's other choices are fixed by the versions
+of its profiles and vocabularies.
 
 The reference implementation writes configuration identifiers in the older form
 `https://w3id.org/jeswr/awp#config/<name>/<version>` in the message header. The description
@@ -623,21 +650,35 @@ which group (CORE-C-4, CORE-C-5).
 
 - **CORE-X-1.** A reason code sent to another party MUST NOT reveal more than that party needs
   to act on it. The full reason stays in the sender's record.
-- **CORE-X-2.** A reason code on the wire or in the record names a concept. It is written as
-  the short code, which the message context maps to the concept's IRI, or as the IRI itself.
-  A layer profile or a domain profile MAY add a reason code. So may two agents, through the
-  shared meaning profile in force (SM-7). An added code is a concept in a scheme of its own.
-  It MUST be `skos:broader` at least one concept of the registry, directly or through other
-  added codes. An existing registry concept MUST NOT be changed. A broader concept is added to the registry only by a new version of this
-  document.
-- **CORE-X-3.** A receiver that does not know a reason code acts on its nearest broader
-  concept that it does know. It learns the broader concept from the scheme of the profile
-  that added the code, or through the shared meaning profile in force. A receiver MUST NOT
-  treat a code it does not know as a code from the Pass or Not applicable group, whatever
-  the code's broader concepts say. A code with no broader concept the receiver knows is a
-  term it does not understand: the result is not decided (`unsupported-term`, SM-3).
-- **CORE-X-4.** A sender that uses an added code SHOULD expect the receiver to act on the
-  broader registry concept. A refusal MUST still be a refusal when read that way.
+- **CORE-X-2.** A reason code names a concept. A layer profile or a domain profile MAY add
+  a reason code. So may two agents, through the shared meaning profile in force (SM-7). An
+  added code is a concept in a scheme of its own. It MUST be `skos:broader` at least one
+  concept of the registry, directly or through other added codes, and at least one of
+  those registry concepts MUST be outside the Pass and Not applicable groups unless the
+  added code is itself a passing code. An existing registry concept MUST NOT be changed. A
+  broader concept is added to the registry only by a new version of this document.
+- **CORE-X-2a.** On the wire, the `reason` of a reply is a short code that the message
+  context in force lists. Context version 1 lists the registry and the codes of the
+  reference scheme below, and its shape admits no other value. A code the context does not
+  list is not sent. The sender sends its nearest broader concept that the context lists
+  and that is outside the Pass and Not applicable groups, and keeps the added code in its
+  own record beside the code it sent. When several such concepts are equally near, the
+  sender picks one, as CORE-E-9 allows for several questions. That is what "a reason code
+  from section 9" means in CORE-E-9 and in CORE-C-5: the code sent, and the code a verdict
+  is compared by, is one the context lists; an added code refines it in the record. A later
+  context version MAY list more codes.
+- **CORE-X-3.** An agent can still meet a code it does not know: in a record or a trace it
+  is given, or under a context version that lists codes its engine does not implement. It
+  reads the code as its nearest broader concepts that it does know and that are outside the
+  Pass and Not applicable groups. It learns them from the scheme of the profile that added
+  the code, at the version the configuration fixes, or through the shared meaning profile
+  in force. When several are equally near, it acts on all of them, as if each had been
+  given. An agent MUST NOT treat a code it does not know as a code from the Pass or Not
+  applicable group, whatever the code's broader concepts say. When every broader concept
+  it knows is in one of those two groups, or it knows none, the code is a term it does not
+  understand: the result is not decided (`unsupported-term`, SM-3).
+- **CORE-X-4.** A refusal MUST still be a refusal when read as CORE-X-2a and CORE-X-3 say.
+  A code that can only be read as a pass is not a reason for refusing anything.
 
 The reason codes that the layer profiles and the reference implementation add, such as
 `capacity` (broader: Interaction) and `receipt-mismatch` (broader: `evidence-invalid`), are
