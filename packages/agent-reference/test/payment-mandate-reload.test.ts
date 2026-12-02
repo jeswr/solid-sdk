@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -101,6 +102,90 @@ it("releases the payment reservation if a block lands during the final effect fl
   const retried = await f.pay(f.rt, "retry-after-block", 500, "blocked-at-flush");
   expect(retried.effect?.conclusion).toBe("completed");
   expect(f.effects()).toBe(1);
+});
+
+it.each([
+  false,
+  true,
+])("applies a lower autonomous cap after the final flush (owner approval: %s)", async (approved) => {
+  const highFrom = "2026-11-13T09:00:01.000Z";
+  const lowFrom = "2026-11-13T09:00:02.000Z";
+  let duringFinalFlush = () => {};
+  const f = await paymentFixture("pay", true, {
+    recordMirror: {
+      async flush() {
+        duringFinalFlush();
+        return true;
+      },
+    },
+  });
+  const original = decodeMandate(f.payer.mandateJws);
+  const rules = original.autonomous.permissions ?? [];
+  const base = required(rules.find((rule) => rule.target === op));
+  const cap = (perAction: number) =>
+    ({ perAction, perPeriod: 200, period: "calendar-month", currency: "GBP" }) as const;
+  const time = (operator: "lt" | "gteq", rightOperand: string) =>
+    ({ leftOperand: "dateTime", operator, rightOperand }) as const;
+  const cappedRule = (id: string, amount: number, constraints: ReturnType<typeof time>[]) => ({
+    ...base,
+    id,
+    limit: cap(amount),
+    constraints,
+  });
+  expect(
+    await f.rt.reloadMandate(
+      await signMandate(f.payer.ownerKey, {
+        ...original,
+        version: original.version + 1,
+        autonomous: {
+          ...original.autonomous,
+          permissions: [
+            ...rules.filter((rule) => rule.target !== op),
+            cappedRule("urn:rule:early-cap", 25, [time("lt", highFrom)]),
+            cappedRule("urn:rule:high-cap", 100, [time("gteq", highFrom), time("lt", lowFrom)]),
+            cappedRule("urn:rule:late-cap", 25, [time("gteq", lowFrom)]),
+          ],
+        },
+      }),
+    ),
+  ).toMatchObject({ ok: true });
+
+  let approval: string | undefined;
+  if (approved) {
+    const held = await f.pay(f.rt, "cap-drop", 50);
+    const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+    expect(held.pendingApproval).toBe(actionDigest);
+    approval = await f.cast.approval(
+      "payer",
+      actionDigest,
+      conversation,
+      "approve",
+      "",
+      required(f.rt.paymentApprovalBinding(actionDigest)),
+    );
+  }
+  f.advance(highFrom);
+  let crossed = false;
+  duringFinalFlush = () => {
+    if (f.ledger.entries().some(({ record }) => record.type === "payment-reserved")) {
+      f.advance(lowFrom);
+      crossed = true;
+    }
+  };
+  if (approval) await f.rt.submitApproval(approval);
+  else await f.pay(f.rt, "cap-drop", 50);
+  expect(crossed).toBe(true);
+  expect(f.effects()).toBe(approved ? 1 : 0);
+  expect(f.rt.effectStates()).toMatchObject([
+    approved ? { conclusion: "completed" } : { conclusion: "not-executed" },
+  ]);
+  if (!approved)
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+    );
+  expect(f.store.load().paymentTotals).toEqual(
+    approved ? { "urn:rule:late-cap|GBP|2026-11": 5000 } : {},
+  );
 });
 
 it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {

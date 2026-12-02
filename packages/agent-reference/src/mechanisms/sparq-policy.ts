@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -138,6 +139,7 @@ export function verdictFromResponse(
   stdout: string,
   status: number | null,
   binary: string,
+  resolvePermission?: (rule: string) => OdrlRule | undefined,
 ): EngineVerdict {
   const fail = (why: string): EngineVerdict => ({
     effect: "indeterminate",
@@ -172,13 +174,29 @@ export function verdictFromResponse(
         .join(", ")
     : "";
   switch (doc.effect) {
-    case "permit":
+    case "permit": {
+      const rules = new Set(matched);
+      const rule = matched[0];
+      const permission = rule === undefined ? undefined : resolvePermission?.(rule);
+      if (
+        (doc.matchedRules !== undefined &&
+          (!Array.isArray(doc.matchedRules) || matched.length !== doc.matchedRules.length)) ||
+        rules.size > 1 ||
+        (rule !== undefined && (!rule || (resolvePermission && !permission)))
+      )
+        return {
+          effect: "indeterminate",
+          reason: "the evaluator did not identify a unique permission in the evaluated policy",
+          evaluator,
+        };
       return {
         effect: "permit",
         reason: reasons || "permitted",
         evaluator,
-        ...(matched[0] ? { matchedRule: matched[0] } : {}),
+        ...(rule === undefined ? {} : { matchedRule: rule }),
+        ...(permission ? { matchedPermission: permission } : {}),
       };
+    }
     case "deny":
       // A deny naming rules is a prohibition carve-out; an empty one is "no permission".
       return matched.length > 0
@@ -228,31 +246,22 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
           effect: "indeterminate",
           reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
         };
-      const verdict = verdictFromResponse(run.stdout ?? "", run.status, label);
-      if (verdict.effect !== "permit") return verdict;
       // A permit that names no rule carries no matched permission. The mandate check then
       // refuses it as indeterminate whenever any permission in the policy names approvers or
       // a limit, because it cannot tell which rule applies.
-      if (verdict.matchedRule === undefined) return verdict;
-      const matches = (policy.permissions ?? []).filter(
-        (rule, i) => policyRuleId(policy, "permission", rule, i) === verdict.matchedRule,
-      );
-      const conflicts =
-        (policy.prohibitions ?? []).some(
-          (rule, i) => policyRuleId(policy, "prohibition", rule, i) === verdict.matchedRule,
-        ) || policy.obligations?.some((rule) => rule?.id === verdict.matchedRule);
-      const [match] = matches;
-      const assignee = match?.assignee ?? policy.assignee;
-      return matches.length === 1 &&
-        match &&
-        !conflicts &&
-        (!assignee || assignee === request.agent)
-        ? { ...verdict, matchedPermission: match }
-        : {
-            effect: "indeterminate",
-            reason: "the evaluator did not identify a unique permission in the evaluated policy",
-            evaluator: verdict.evaluator,
-          };
+      return verdictFromResponse(run.stdout ?? "", run.status, label, (id) => {
+        const matches = (policy.permissions ?? []).filter(
+          (rule, i) => policyRuleId(policy, "permission", rule, i) === id,
+        );
+        const conflicts =
+          (policy.prohibitions ?? []).some(
+            (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
+          ) || policy.obligations?.some((rule) => rule?.id === id);
+        const [match] = matches;
+        const assignee = match?.assignee ?? policy.assignee;
+        if (matches.length === 1 && !conflicts && (!assignee || assignee === request.agent))
+          return match;
+      });
     },
   };
 }

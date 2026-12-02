@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
@@ -267,6 +268,13 @@ export interface RuntimeState {
   outbox: Record<Iri, OutboxEntry>;
   effects: Record<string, EffectState>;
   pending: Record<string, PendingAction>;
+  namedApprovalInbox?: Record<
+    Iri,
+    import("../wire/approval-release.js").PendingNamedApproval & {
+      readonly configuration: string;
+      readonly answer?: string;
+    }
+  >;
   approvals: Record<
     string,
     {

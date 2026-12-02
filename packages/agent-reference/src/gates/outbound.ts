@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
@@ -205,9 +206,19 @@ export interface OutboundDeps {
     purpose: string | undefined,
     recipient?: { actor?: Iri; party?: Iri },
   ) => boolean;
-  readonly paymentApprovalMatches?: (facts: PaymentFacts, intent: ActionIntent) => boolean;
+  readonly paymentApprovalMatches?: (
+    facts: PaymentFacts,
+    intent: ActionIntent,
+    at?: string,
+  ) => boolean;
   readonly paymentRecord?: (facts: PaymentFacts, intent: ActionIntent) => HeldPayment;
-  readonly paymentSpent?: (rule: string, currency: string, intent: ActionIntent) => number;
+  readonly paymentSpent?: (
+    rule: string,
+    currency: string,
+    intent: ActionIntent,
+    at: string,
+    releaseId?: string,
+  ) => number;
   readonly consumeApproval?: (intent: ActionIntent) => void;
   readonly reservePayment?: (
     intent: ActionIntent,
@@ -1005,28 +1016,49 @@ export class OutboundGate {
     overBudget: boolean,
   ): boolean {
     if (
-      this.exceededLimit(intent) ||
+      this.actionLimits(intent, matched, this.deps.now()).text ||
       this.deps.demandedApproval?.(intent) ||
       this.personalReliance(intent).length ||
       (!!this.deps.gate.email && intent.operation === "urn:op:email")
     )
       return true;
-    if (intent.action !== "pay") return false;
+    return intent.action === "pay" && overBudget;
+  }
+
+  /** Shared by the proposal gate and the synchronous check at the adapter boundary. */
+  actionLimits(
+    intent: ActionIntent,
+    matched: MatchedMandatePermission | undefined,
+    at: string,
+    releaseId?: string,
+  ) {
     const limit = (matched?.rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
-    return overBudget || this.paymentExceedsLimit(intent, matched?.rule.id, limit);
+    const paymentExceeded =
+      intent.action === "pay" &&
+      this.paymentExceedsLimit(intent, matched?.rule.id, limit, at, releaseId);
+    return {
+      limit,
+      paymentExceeded,
+      text: paymentExceeded
+        ? "This payment exceeds the mandate's per-action or calendar-month limit."
+        : this.exceededLimit(intent),
+    };
   }
 
   private paymentExceedsLimit(
     intent: ActionIntent,
     rule: string | undefined,
     limit: PaymentLimit | undefined,
+    at: string,
+    releaseId?: string,
   ): boolean {
     if (!limit) return false;
     const amount = Math.round(Number(intent.parameters.amount) * 100);
     return (
       intent.parameters.currency !== limit.currency ||
       amount > Math.round(limit.perAction * 100) ||
-      (this.deps.paymentSpent?.(rule ?? "", limit.currency, intent) ?? Infinity) + amount >
+      (this.deps.paymentSpent?.(rule ?? "", limit.currency, intent, at, releaseId) ?? Infinity) +
+        amount >
         Math.round(limit.perPeriod * 100)
     );
   }
@@ -1523,6 +1555,15 @@ export class OutboundGate {
     return this.heldPaymentPayee(facts, intent, this.deps.paymentRecord?.(facts, intent), at);
   }
 
+  paymentOwnerApprovalMatches(intent: ActionIntent, at: string): boolean {
+    const facts = PaymentFacts.fromIntent(
+      intent,
+      this.deps.identity.party ?? this.deps.identity.actor,
+      at,
+    );
+    return this.deps.paymentApprovalMatches?.(facts, intent, at) === true;
+  }
+
   private heldPaymentPayee(
     facts: PaymentFacts,
     intent: ActionIntent,
@@ -1538,9 +1579,10 @@ export class OutboundGate {
     });
   }
 
-  private paymentApprovalAllowed(
-    scope: Pick<IntentScopeNode, "action" | "target" | "purpose" | "recipient">,
+  paymentApprovalAllowed(
+    scope: Pick<ActionIntent, "action" | "target" | "purpose" | "recipient">,
     verifiedPayee?: Iri,
+    at = this.deps.now(),
   ): boolean {
     const mandate = this.deps.mandate();
     return (
@@ -1554,7 +1596,7 @@ export class OutboundGate {
           target: scope.target,
           purpose: scope.purpose,
           recipient: scope.recipient,
-          at: this.deps.now(),
+          at,
         },
         verifiedPayee,
       ).effect === "permit"
@@ -1612,6 +1654,11 @@ export class OutboundGate {
           },
         }
       : {};
+    const {
+      limit,
+      paymentExceeded,
+      text: limitText,
+    } = this.actionLimits(intent, matched, this.deps.now());
 
     let verifiedPayee: Iri | undefined;
     let askPayment: ((budget?: PaymentTaskBudget, roleNotice?: string) => Release) | undefined;
@@ -1628,11 +1675,9 @@ export class OutboundGate {
       const held = this.deps.paymentRecord?.(facts, intent);
       if (held?.agreement) facts.attachAgreement(held.agreement);
       verifiedPayee = this.heldPaymentPayee(facts, intent, held);
-      const limit = (matched?.rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
-      const exceeded = this.paymentExceedsLimit(intent, matched?.rule.id, limit);
       const payeeScoped = isPayeeScopedRule(matched?.rule);
       const canAsk = !matched?.withApproval && this.paymentApprovalAllowed(scope, verifiedPayee);
-      const requiresLimitApproval = exceeded && canAsk && payeeScoped;
+      const requiresLimitApproval = paymentExceeded && canAsk && payeeScoped;
       paymentApproved =
         (this.deps.personApproved?.(intent) === true || decision.basis === "owner-approval") &&
         this.deps.paymentApprovalMatches?.(facts, intent) === true;
@@ -1688,7 +1733,7 @@ export class OutboundGate {
             ? { reason: mandateReason(decision) }
             : requiresLimitApproval
               ? { requiresApproval: true }
-              : exceeded && !paymentApproved
+              : paymentExceeded && !paymentApproved
                 ? { reason: "limit-exceeded", ask: canAsk }
                 : {},
         approval: () =>
@@ -2400,13 +2445,6 @@ export class OutboundGate {
     if (designatedApproved && decision.outcome === "approval-required")
       decision = { ...decision, outcome: "permit", reason: "approval-given" };
 
-    const paymentLimit = (matched?.rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)
-      ?.limit;
-    const paymentExceeded =
-      scope.action === "pay" && this.paymentExceedsLimit(intent, matched?.rule.id, paymentLimit);
-    const limitText = paymentExceeded
-      ? "This payment exceeds the mandate's per-action or calendar-month limit."
-      : this.exceededLimit(intent);
     if (paymentExceeded) {
       const mayAsk = this.paymentApprovalAllowed(scope, verifiedPayee);
       if (!mayAsk) {

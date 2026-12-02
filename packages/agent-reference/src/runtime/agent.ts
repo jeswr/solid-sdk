@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
@@ -327,7 +328,13 @@ import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../tr
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
-import { effectAdapterParameters, snapshotApprovalRelease } from "../wire/approval-release.js";
+import {
+  effectAdapterParameters,
+  NAMED_APPROVAL_OPERATION,
+  namedApprovalInputSchema,
+  type PendingNamedApproval,
+  snapshotApprovalRelease,
+} from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
 import { digest as documentDigest, sign as signDocument } from "../wire/authenticity.js";
 import { decodeAdapterJson, decodeCompactPayload, decodeJws } from "../wire/inspect.js";
@@ -1259,8 +1266,8 @@ export class AgentRuntime {
           }
         : {}),
       settlement: this.options.settlement,
-      paymentApprovalMatches: (facts, intent) => {
-        const binding = this.usableOwnerApproval(intent)?.payment;
+      paymentApprovalMatches: (facts, intent, at) => {
+        const binding = this.usableOwnerApproval(intent, at)?.payment;
         return (
           binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
         );
@@ -1314,14 +1321,21 @@ export class AgentRuntime {
             !(this.reauthorising && this.state.paymentOrderKeys[key] === actionDigest(intent)),
         };
       },
-      paymentSpent: (rule, currency, intent) => {
-        const key = periodKey(rule, currency, this.now());
-        const reservation = this.reauthorising
-          ? Object.values(this.state.paymentReservations).find(
-              (r) => r.digest === actionDigest(intent) && r.period === key,
-            )
-          : undefined;
-        return (this.state.paymentTotals[key] ?? 0) - (reservation?.amountMinor ?? 0);
+      paymentSpent: (rule, currency, intent, at, releaseId) => {
+        const period = periodKey(rule, currency, at);
+        const digest = actionDigest(intent);
+        const reservation = releaseId
+          ? this.state.paymentReservations[releaseId]
+          : this.reauthorising
+            ? Object.values(this.state.paymentReservations).find(
+                (r) => r.digest === digest && r.period === period,
+              )
+            : undefined;
+        const ownAmount =
+          reservation?.digest === digest && reservation.period === period
+            ? reservation.amountMinor
+            : 0;
+        return (this.state.paymentTotals[period] ?? 0) - ownAmount;
       },
       consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
       reservePayment: (intent, releaseId, staged = false) => {
@@ -2763,6 +2777,43 @@ export class AgentRuntime {
     ];
   }
 
+  /** Approval requests addressed to this runtime's principal, awaiting their decision. */
+  pendingIncomingNamedApprovals(): readonly PendingNamedApproval[] {
+    const at = this.now();
+    return Object.values(this.state.namedApprovalInbox ?? {})
+      .filter((request) => !request.answer && instantBefore(at, request.expiresAt))
+      .map(({ configuration: _configuration, answer: _answer, ...request }) => request);
+  }
+
+  /** Sign a pending request after the local principal approves it. Return the same proof on retry. */
+  approveNamedApproval(requestId: Iri): Promise<string | undefined> {
+    return this.exclusive(async () => {
+      const at = this.now();
+      const inbox = this.state.namedApprovalInbox;
+      const request = inbox && Object.hasOwn(inbox, requestId) ? inbox[requestId] : undefined;
+      if (!request || this.stopped || !instantBefore(at, request.expiresAt)) return;
+      if (request.answer) return request.answer;
+      const integrity = configurationById(request.configuration)?.integrity;
+      const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
+      const signer = this.identity.party;
+      if (!key || !signer) return;
+      const answer = await signCompact(key, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: this.newId(),
+        signer,
+        actor: request.requester,
+        conversation: request.conversation,
+        actionDigest: request.actionDigest,
+        issuedAt: at,
+        validUntil: request.expiresAt,
+      });
+      if (!instantBefore(this.now(), request.expiresAt)) return;
+      inbox![requestId] = { ...request, answer };
+      this.persist();
+      return answer;
+    });
+  }
+
   /** Queue private approval requests. The provider receives the prompt and current route at send time. */
   pendingNamedApprovalRequests(): Promise<readonly NamedApprovalRequest[]> {
     return this.exclusive(async () => {
@@ -2777,8 +2828,12 @@ export class AgentRuntime {
         if (!rule?.people?.length) continue;
         const approvals = this.designatedApprovals(pending.intent, rule, at);
         if (approvals.state !== "missing") continue;
-        const prompt = this.outbound.namedApprovalPrompt(pending.intent, rule.count);
-        if (!prompt) continue;
+        const input = namedApprovalInputSchema.safeParse({
+          action: pending.intent.action,
+          actionDigest: pending.actionDigest,
+          count: rule.count,
+        });
+        if (!input.success) continue;
         const configuration = this.approvalConfiguration(pending.conversation);
         const integrity = configurationById(configuration ?? "")?.integrity;
         const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
@@ -2798,11 +2853,12 @@ export class AgentRuntime {
               return (
                 entry.namedApproval?.actionDigest === pending.actionDigest &&
                 entry.namedApproval.previousAnswer === lastAnswer &&
-                message?.kind === "challenge" &&
+                message?.kind === "invoke" &&
+                message.body.operation.id === NAMED_APPROVAL_OPERATION.id &&
                 message.to?.actor === actor &&
                 message.to.party === party &&
                 message.configuration === configuration &&
-                message.body.detail === prompt &&
+                digestOf(message.body.input) === digestOf(input.data) &&
                 instantBefore(at, message.expiresAt)
               );
             });
@@ -2812,7 +2868,7 @@ export class AgentRuntime {
               (await this.queueNamedApprovalRequest(
                 pending,
                 { actor, party },
-                prompt,
+                input.data,
                 configuration,
                 key,
                 at,
@@ -2844,7 +2900,7 @@ export class AgentRuntime {
   private async queueNamedApprovalRequest(
     pending: PendingAction,
     to: { actor: Iri; party: Iri },
-    prompt: string,
+    input: Pick<PendingNamedApproval, "action" | "actionDigest" | "count">,
     configuration: string,
     key: SigningKey,
     at: string,
@@ -2861,22 +2917,15 @@ export class AgentRuntime {
       configuration,
       id,
       conversation: pending.conversation,
-      kind: "challenge",
+      kind: "invoke",
       from: this.selfRef(),
       to,
       createdAt: at,
       expiresAt,
       body: {
-        ref: pending.actionDigest,
-        reason: "approval-required",
-        detail: prompt,
-        needs: {
-          approval: pending.actionDigest,
-          label: "Organisation approval",
-          id,
-          nonce: id,
-          expiresAt,
-        },
+        operation: NAMED_APPROVAL_OPERATION,
+        basis: { kind: "public" },
+        input,
       },
     } satisfies AnyMessage;
     if (!validateMessage(message).ok) return undefined;
@@ -7115,7 +7164,7 @@ export class AgentRuntime {
     this.retainedMessageViews.set(msg.id, msg);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
     try {
-      outbound = await this.dispatch(msg);
+      outbound = await this.dispatch(msg, checked.signedBy);
     } catch (error) {
       if (
         !(error instanceof MessageReleaseError) ||
@@ -7709,13 +7758,20 @@ export class AgentRuntime {
     );
   }
 
-  private async dispatch(msg: AnyMessage): Promise<{
+  private async dispatch(
+    msg: AnyMessage,
+    sender: Extract<IntegrityResult, { ok: true }>["signedBy"],
+  ): Promise<{
     disposition: Disposition;
     outbound: OutboundMessage[];
     reason?: string;
     detail?: string;
     pending?: { actionDigest: string; intent: ActionIntent };
   }> {
+    if (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id) {
+      this.receiveNamedApproval(msg, sender?.subject);
+      return { disposition: "accepted", outbound: [] };
+    }
     const opening =
       msg.kind === "describe" ||
       msg.kind === "invoke" ||
@@ -7912,6 +7968,47 @@ export class AgentRuntime {
       case "receipt":
         return this.onReceipt(conv, msg);
     }
+  }
+
+  private receiveNamedApproval(msg: Message<"invoke">, requester: Iri | undefined): void {
+    if (!this.options.accepted.includes(msg.configuration))
+      this.reject(
+        "unsupported-configuration",
+        "The approval request configuration is not accepted.",
+      );
+    if (!requester) this.reject("unsigned-not-allowed", "An approval request must be signed.");
+    if (!this.identity.party || msg.to?.party !== this.identity.party)
+      this.reject("wrong-audience", "The approval request is addressed to a different principal.");
+    const at = this.now();
+    if (!instantBefore(at, msg.expiresAt)) this.reject("expired", "The approval request expired.");
+    const input = namedApprovalInputSchema.safeParse(msg.body.input);
+    if (
+      !input.success ||
+      msg.body.operation.version !== NAMED_APPROVAL_OPERATION.version ||
+      msg.body.basis.kind !== "public" ||
+      msg.body.challenge ||
+      msg.body.purpose ||
+      msg.inReplyTo ||
+      msg.authorship ||
+      msg.content?.length ||
+      msg.evidence?.length
+    )
+      this.reject("malformed", "Invalid named approval request.");
+    this.state.namedApprovalInbox ??= {};
+    const inbox = this.state.namedApprovalInbox;
+    for (const [id, request] of Object.entries(inbox))
+      if (!instantBefore(at, request.expiresAt)) delete inbox[id];
+    if (Object.keys(inbox).length >= this.limits.maxSeenMessages)
+      this.reject("capacity", "The named approval inbox is full.");
+    this.admission?.admitNamedApproval(msg);
+    inbox[msg.id] = {
+      ...input.data,
+      requestId: msg.id,
+      requester,
+      conversation: msg.conversation,
+      expiresAt: msg.expiresAt,
+      configuration: msg.configuration,
+    };
   }
 
   /** An authenticated unsupported notice can only close a conversation we opened. */
@@ -9363,16 +9460,9 @@ export class AgentRuntime {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
-    const approvals = new Map<string, (typeof this.state.approvals)[string]>();
-    for (const [digest, a] of Object.entries(this.state.approvals)) {
-      if (
-        instantBefore(at, a.validUntil) &&
-        instantAtOrBefore(a.issuedAt, at) &&
-        !this.approvalBeforeStop(a.issuedAt) &&
-        (quiet || !this.state.usedApprovals[a.id])
-      )
-        approvals.set(digest, a);
-    }
+    const digest = actionDigest(intent);
+    const answer = this.currentOwnerAnswer(intent, at, quiet);
+    const approvals = answer ? new Map([[digest, answer]]) : new Map();
     let matched: MatchedMandatePermission | undefined;
     let decision: AuthorisationDecision =
       withdrawal?.reason === "expiry"
@@ -9380,7 +9470,7 @@ export class AgentRuntime {
             type: "authorisation-decision",
             at,
             action: intent,
-            actionDigest: actionDigest(intent),
+            actionDigest: digest,
             decider: this.identity.actor,
             policy: {
               id: withdrawal.grant.pointer.id,
@@ -9417,7 +9507,7 @@ export class AgentRuntime {
               actionWindowMs: this.limits.actionWindowMs,
             }
           : overBudget,
-        quiet ? undefined : approvals.get(actionDigest(intent)),
+        quiet ? undefined : answer,
         phase !== "retry",
         actionApprovalUnavailable,
         matched,
@@ -10535,36 +10625,48 @@ export class AgentRuntime {
     const at = this.now();
     const digest = actionDigest(intent);
     const ownerHeld = this.state.approvals[digest];
-    const owner = this.usableOwnerApproval(intent, at, false);
-    let rule: ApprovalsRule | undefined;
+    const answer = this.currentOwnerAnswer(intent, at, false);
+    const owner = answer?.decision === "approve" ? answer : undefined;
+    let matched: MatchedMandatePermission | undefined;
     const decision = expiryWithdrawal
       ? undefined
       : this.mandateDecision(
           intent,
           at,
-          owner ? new Map([[digest, owner]]) : new Map(),
+          answer ? new Map([[digest, answer]]) : new Map(),
           (match) => {
-            rule = match.rule.approvals;
+            matched = match;
           },
         );
+    const rule = matched?.rule.approvals;
     const held = this.state.organisationApprovals[digest] ?? [];
     const designated = rule && this.designatedApprovals(intent, rule, at);
-    const needsOwner = ownerApprovalRequired || decision?.basis === "owner-approval";
+    const limit = decision && this.outbound.actionLimits(intent, matched, at, plan.key);
+    const needsOwner =
+      ownerApprovalRequired || decision?.basis === "owner-approval" || !!limit?.text;
+    const validOwner =
+      owner && (intent.action !== "pay" || this.outbound.paymentOwnerApprovalMatches(intent, at));
     let reason: string | undefined;
     if (this.stopped) reason = "stopped-by-principal";
     else if (held.some((a) => a.actionDigest !== digest)) reason = "approval-mismatch";
+    else if (decision && decision.outcome !== "permit" && decision.outcome !== "approval-required")
+      reason =
+        decision.approval && answer?.decision === "deny" ? "approval-denied" : "not-authorised";
+    else if (
+      limit?.paymentExceeded &&
+      !this.outbound.paymentApprovalAllowed(intent, this.outbound.paymentPayee(intent, at), at)
+    )
+      reason = "limit-exceeded";
     else if (
       (decision?.outcome === "approval-required" && designated?.state !== "pass") ||
       (designated && designated.state !== "pass") ||
-      (needsOwner && !owner) ||
+      (needsOwner && !validOwner) ||
       (saved.status === "attempting" &&
         !designated &&
         !needsOwner &&
         (!!ownerHeld || held.length > 0))
     )
       reason = "approval-denied";
-    else if (decision && decision.outcome !== "permit" && decision.outcome !== "approval-required")
-      reason = "not-authorised";
     else if (
       !intent.effectAdapter &&
       (designated ||
@@ -10572,9 +10674,45 @@ export class AgentRuntime {
     )
       reason = "approval-mismatch";
 
-    if (reason)
+    if (reason) {
       for (const verdict of this.outbound.rejectEffect(intent, reason)) this.record(verdict);
+    } else if (matched?.rule.id) {
+      this.movePaymentReservation(plan, matched.rule.id, at);
+    }
     return reason;
+  }
+
+  /** Charge the payment to the rule and calendar month that actually authorised execution. */
+  private movePaymentReservation(plan: EffectPlan, rule: Iri, at: string): void {
+    const reservation = this.state.paymentReservations[plan.key];
+    if (!reservation) return;
+    const period = periodKey(rule, String(plan.intent.parameters.currency), at);
+    if (period === reservation.period) return;
+    const { amountMinor } = reservation;
+    const oldTotal = this.state.paymentTotals[reservation.period]! - amountMinor;
+    if (oldTotal === 0) delete this.state.paymentTotals[reservation.period];
+    else this.state.paymentTotals[reservation.period] = oldTotal;
+    this.record({
+      type: "payment-reservation-released",
+      releaseId: plan.key,
+      period: reservation.period,
+      amountMinor,
+      totalMinor: oldTotal,
+      reason: "mandate-changed",
+      at,
+    });
+    const totalMinor = (this.state.paymentTotals[period] ?? 0) + amountMinor;
+    this.state.paymentTotals[period] = totalMinor;
+    this.state.paymentReservations[plan.key] = { ...reservation, period };
+    this.record({
+      type: "payment-reserved",
+      releaseId: plan.key,
+      rule,
+      period,
+      amountMinor,
+      totalMinor,
+      at,
+    });
   }
 
   private async runEffect(
@@ -11103,7 +11241,7 @@ export class AgentRuntime {
         const approvalRefusal = this.finalEffectRefusal(
           plan,
           effect,
-          capture.ownerApprovalRequired ?? false,
+          capture.ownerApprovalRequired === true || decision.basis === "owner-approval",
           expiryWithdrawal,
         );
         if (approvalRefusal)
@@ -11693,7 +11831,9 @@ export class AgentRuntime {
     if (
       !pending?.namedApproval ||
       actionDigest(pending.intent) !== digest ||
-      message.kind !== "challenge" ||
+      message.kind !== "invoke" ||
+      message.body.operation.id !== NAMED_APPROVAL_OPERATION.id ||
+      message.body.operation.version !== NAMED_APPROVAL_OPERATION.version ||
       !party ||
       this.lastNamedApprovalAnswer(digest, party) !== request.previousAnswer ||
       this.approvalConfiguration(pending.conversation) !== message.configuration
@@ -11702,7 +11842,8 @@ export class AgentRuntime {
     const rule = this.namedApprovalRule(pending, at);
     if (
       !rule?.people?.includes(party) ||
-      this.outbound.namedApprovalPrompt(pending.intent, rule.count) !== message.body.detail
+      digestOf(message.body.input) !==
+        digestOf({ action: pending.intent.action, actionDigest: digest, count: rule.count })
     )
       return false;
     const approvals = this.designatedApprovals(pending.intent, rule, at, { actors });
@@ -11773,6 +11914,11 @@ export class AgentRuntime {
   private unlistedTransmission(message: AnyMessage): [TransmissionRefusal, string] | undefined {
     if (
       (message.kind === "invoke" || message.kind === "propose" || message.kind === "deliver") &&
+      !(
+        message.kind === "invoke" &&
+        message.body.operation.id === NAMED_APPROVAL_OPERATION.id &&
+        this.state.outbox[message.id]?.namedApproval
+      ) &&
       !this.operationListed(message.conversation, message.body.operation)
     )
       return [
@@ -12399,10 +12545,15 @@ export class AgentRuntime {
     at = this.now(),
     allowUsed = this.reauthorising,
   ) {
+    const answer = this.currentOwnerAnswer(intent, at, allowUsed);
+    return answer?.decision === "approve" ? answer : undefined;
+  }
+
+  private currentOwnerAnswer(intent: ActionIntent, at: string, allowUsed: boolean) {
     const digest = actionDigest(intent);
     const approval = this.state.approvals[digest];
     if (
-      approval?.decision === "approve" &&
+      approval &&
       instantBefore(at, approval.validUntil) &&
       instantAtOrBefore(approval.issuedAt, at) &&
       !this.approvalBeforeStop(approval.issuedAt) &&

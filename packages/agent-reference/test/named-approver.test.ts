@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
@@ -139,6 +140,7 @@ async function fixture({
     [],
   );
   cast.pin("publisher", "reviewer");
+  cast.pin("reviewer", "publisher");
   cast.pin("publisher", "other");
   const roleKey = await testKey("named-approver-role");
   const directoryKey = await testKey("named-approver-directory");
@@ -346,6 +348,7 @@ async function fixture({
     ledger,
     pending,
     reviewer,
+    openReviewer: async () => (await cast.runtime("reviewer", [])).runtime,
     other,
     roleKey,
     profiles,
@@ -371,8 +374,10 @@ async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest)
   return { result, send };
 }
 
-it("routes a gate-built request to the named person's bound agent and releases once", async () => {
+it("delivers a typed approval request to the named person's runtime and releases once", async () => {
   const f = await fixture();
+  const reviewer = await f.openReviewer();
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([]);
   const requests = await f.runtime.pendingNamedApprovalRequests();
   expect(requests).toEqual([
     expect.objectContaining({
@@ -384,23 +389,45 @@ it("routes a gate-built request to the named person's bound agent and releases o
   ]);
   const [request] = requests;
   expect(f.store.load().outbox[request!.messageId]).toBeDefined();
-  const { result, send } = await sendRequest(f.runtime, request!);
-  expect(result.status).toBe("sent");
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      endpoints: ["mailto:agent@reviewer.example"],
-      message: expect.objectContaining({ to: { actor: f.reviewer.identity.actor, party: person } }),
-    }),
+  const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(
+    async ({ wire, endpoints, message }) => {
+      expect(endpoints).toEqual(["mailto:agent@reviewer.example"]);
+      expect(message.to).toEqual({ actor: f.reviewer.identity.actor, party: person });
+      expect(await reviewer.receive(wire)).toMatchObject({
+        disposition: "accepted",
+        admitted: true,
+        outbound: [],
+      });
+      expect(await reviewer.receive(wire)).toMatchObject({ disposition: "duplicate" });
+      return { outcome: "accepted", providerRef: "named-approval-test" };
+    },
   );
+  expect((await f.runtime.transmit(request!, { send })).status).toBe("sent");
+  expect(send).toHaveBeenCalledTimes(1);
   expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
-  const jws = await f.sign();
-  expect((await f.runtime.submitOrganisationApproval(jws)).disposition).toBe("accepted");
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([
+    {
+      requestId: request!.messageId,
+      requester: "urn:publisher:agent",
+      conversation,
+      expiresAt: expect.any(String),
+      action: "use",
+      actionDigest: f.pending.actionDigest,
+      count: 1,
+    },
+  ]);
+  expect(f.released()).toBe(0);
+  const jws = await reviewer.approveNamedApproval(request!.messageId);
+  expect(jws).toEqual(expect.any(String));
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([]);
+  expect(await reviewer.approveNamedApproval(request!.messageId)).toBe(jws);
+  expect((await f.runtime.submitOrganisationApproval(jws!)).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
   expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
   // Re-park the same intent on a different local task. The valid digest alone cannot
   // make an already consumed approval usable again.
   expect((await f.propose("urn:task:retry-note")).pendingApproval).toBe(f.pending.actionDigest);
-  expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
+  expect(await f.runtime.submitOrganisationApproval(jws!)).toMatchObject({
     disposition: "rejected",
     reason: "approval-denied",
     outbound: [],
@@ -434,11 +461,11 @@ it("does not expose free text or action parameters when handing off the prompt",
   const { send } = await sendRequest(f.runtime, request!);
   const outbound = send.mock.calls[0]?.[0];
   expect(validateMessage(outbound?.message).ok).toBe(true);
-  expect(outbound?.message).toMatchObject({
-    kind: "challenge",
-    body: {
-      detail: `Approve the pending use action? Action digest: ${f.pending.actionDigest}. 1 approval(s) required.`,
-    },
+  expect(outbound?.message.kind).toBe("invoke");
+  expect(outbound?.message.body).toEqual({
+    operation: { id: "urn:op:awp:named-approval", version: "0.1" },
+    basis: { kind: "public" },
+    input: { action: "use", actionDigest: f.pending.actionDigest, count: 1 },
   });
   expect(JSON.stringify(outbound)).not.toContain("private text from the core");
 });

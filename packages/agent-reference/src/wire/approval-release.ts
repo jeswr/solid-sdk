@@ -1,13 +1,30 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 /** Construction/persistence boundary: snapshot the fields the pending continuation will release. */
+import { z } from "zod";
 import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
-import type { ActionIntent, Json, JsonObject, OperationRef } from "../core/types.js";
+import type { ActionIntent, Iri, Json, JsonObject, OperationRef } from "../core/types.js";
 import type { ApprovalReleaseBinding } from "../gates/approval-release.js";
-import { actionDigest } from "../mechanisms/mandate.js";
+import { actionDigest, PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import { copyData } from "../model/copy.js";
 import type { EffectPlan, HandlerReply, OutboundPlan } from "../runtime/operations.js";
+
+export const NAMED_APPROVAL_OPERATION = { id: "urn:op:awp:named-approval", version: "0.1" };
+
+export const namedApprovalInputSchema = z.strictObject({
+  action: z.enum(PILOT_ODRL_SUBSET.actions),
+  actionDigest: z.string().regex(/^sha-256:[0-9a-f]{64}$/),
+  count: z.number().int().min(1).max(16),
+});
+
+export type PendingNamedApproval = z.infer<typeof namedApprovalInputSchema> & {
+  readonly requestId: Iri;
+  readonly conversation: Iri;
+  readonly requester: Iri;
+  readonly expiresAt: string;
+};
 
 /** Pass a detached, canonical value to an adapter when an approval binds its input. */
 export function effectAdapterParameters(plan: EffectPlan): JsonObject {

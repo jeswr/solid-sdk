@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
@@ -3939,6 +3940,19 @@ export class Admission {
     if (representedParty && sender.party && representedParty !== sender.party) return;
     const party = sender.party ?? representedParty;
     if (party) this.deps.rememberConfiguration?.(party, msg.configuration);
+  }
+
+  /** The runtime validated a signed request for its local approver. Keep it outside the core. */
+  admitNamedApproval(msg: AnyMessage): void {
+    this.rememberConfiguration(msg);
+    this.outcome = "admit";
+    this.gate.decisionEvent(
+      "admit",
+      "The signed request is held for the named approver.",
+      undefined,
+      this.subject,
+      digestOf(msg),
+    );
   }
 
   /** Authority: the representation statement (the pilot's check). Runs source first. */

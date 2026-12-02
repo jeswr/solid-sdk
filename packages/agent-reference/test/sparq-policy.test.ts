@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 import { expect, it, vi } from "vitest";
 import { SPARQ_DECIDE_API, sparqPolicyEngine } from "../src/mechanisms/sparq-policy.js";
 
+const { decide } = vi.hoisted(() => ({ decide: vi.fn<() => unknown[]>() }));
 vi.mock("child_process", () => ({
   spawnSync: () => ({
     status: 0,
@@ -9,12 +11,13 @@ vi.mock("child_process", () => ({
       api: SPARQ_DECIDE_API,
       evaluator: { crate: "sparq-policy", function: "decide", version: "test" },
       effect: "permit",
-      matchedRules: ["urn:rule:permit"],
+      matchedRules: decide(),
     }),
   }),
 }));
 
 it("permits only when the evaluator's rule ID identifies one permission in the evaluated policy", () => {
+  decide.mockReturnValue(["urn:rule:permit"]);
   const engine = sparqPolicyEngine({ binary: "/fictional/sparq-policy-decide" });
   const request = {
     agent: "urn:actor",
@@ -49,4 +52,22 @@ it("permits only when the evaluator's rule ID identifies one permission in the e
       request,
     ),
   ).toMatchObject({ effect: "indeterminate" });
+
+  const second = { ...permission, id: "urn:rule:second" };
+  const evaluated = { ...policy, permissions: [permission, second] };
+  for (const badId of ["urn:rule:unknown", second.id]) {
+    decide.mockReturnValue([permission.id, badId]);
+    expect(engine.evaluate(evaluated, request)).toMatchObject({ effect: "indeterminate" });
+  }
+  decide.mockReturnValue([permission.id, permission.id]);
+  expect(engine.evaluate(evaluated, request)).toMatchObject({
+    effect: "permit",
+    matchedPermission: permission,
+  });
+  decide.mockReturnValue([]);
+  expect(engine.evaluate(evaluated, request)).toEqual({
+    effect: "permit",
+    evaluator: expect.any(String),
+    reason: "permitted",
+  });
 });
