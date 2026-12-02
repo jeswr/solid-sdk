@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { TooltipProvider } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -153,6 +154,37 @@ it("hides the collaboration chip for an unsaved draft", async () => {
   const view = await mount();
   try {
     expect(view.host.querySelector(".docs-collab")).toBeNull();
+  } finally {
+    await view.close();
+  }
+});
+
+it("leaves ], [ and Mod+Alt+N/P to an open dialog or menu and to handled keys (L8)", async () => {
+  const view = await mount("https://pod.test/docs/plan.ttl");
+  try {
+    for (const role of ["dialog", "menu"]) {
+      const overlay = document.createElement("div");
+      overlay.setAttribute("role", role);
+      const control = document.createElement("button");
+      overlay.append(control);
+      document.body.append(overlay);
+      expect((await press(control, { key: "]" })).defaultPrevented).toBe(false);
+      expect(pane()).toBeNull();
+      expect((await press(control, { key: "[" })).defaultPrevented).toBe(false);
+      const step = await press(control, { code: "KeyN", key: "x", ctrlKey: true, altKey: true });
+      expect(step.defaultPrevented).toBe(false);
+      overlay.remove();
+    }
+    // A key some other handler already claimed is not acted on again.
+    const handled = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "]" });
+    handled.preventDefault();
+    await act(async () => {
+      document.body.dispatchEvent(handled);
+    });
+    expect(pane()).toBeNull();
+    // Outside any overlay the shortcut still works.
+    expect((await press(document.body, { key: "]" })).defaultPrevented).toBe(true);
+    expect(pane()).not.toBeNull();
   } finally {
     await view.close();
   }

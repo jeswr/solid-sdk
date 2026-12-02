@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Badge, FileTypeIcon } from "@jeswr/suite-ui";
 import { Star } from "lucide-react";
@@ -10,19 +11,31 @@ import type { DocsStore, DocumentEntry } from "../lib/model";
 import { ModifiedTime } from "./modified-time";
 
 const MAX_THUMBNAIL_READS = 4;
-let reading = 0;
-const waiting: (() => void)[] = [];
-/** A page of cards must not open one connection per document at once. */
-async function limited<T>(task: () => Promise<T>): Promise<T> {
-  if (reading >= MAX_THUMBNAIL_READS) await new Promise<void>((resolve) => waiting.push(resolve));
-  reading++;
-  try {
-    return await task();
-  } finally {
-    reading--;
-    waiting.shift()?.();
-  }
+/**
+ * At most `max` reads at once. A finishing read hands its slot straight to the
+ * next waiter, so a newcomer cannot slip in between. A queued read whose card
+ * went away (`cancelled`) is skipped and resolves to undefined.
+ */
+export function createReadLimiter(max: number) {
+  let reading = 0;
+  const waiting: (() => void)[] = [];
+  return async <T,>(
+    task: () => Promise<T>,
+    cancelled: () => boolean = () => false,
+  ): Promise<T | undefined> => {
+    if (reading >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    else reading++;
+    try {
+      return cancelled() ? undefined : await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else reading--;
+    }
+  };
 }
+/** A page of cards must not open one connection per document at once. */
+const limited = createReadLimiter(MAX_THUMBNAIL_READS);
 
 /** Text only: the body is reduced to sanitised plain lines before it is rendered. */
 function Thumbnail({ url, store }: { url: string; store: Pick<DocsStore, "read"> }) {
@@ -30,7 +43,10 @@ function Thumbnail({ url, store }: { url: string; store: Pick<DocsStore, "read">
   useEffect(() => {
     let active = true;
     setLines(null);
-    void limited(() => store.read(url)).then(
+    void limited(
+      () => store.read(url),
+      () => !active,
+    ).then(
       (stored) => {
         if (active) setLines(stored ? thumbnailLines(stored.data.body, stored.data.format) : []);
       },
@@ -71,7 +87,8 @@ export function DocumentGrid({
       {entries.map((entry) => (
         <li key={entry.url} className="docs-card">
           <Link href={`/docs/d/${encodeRef(entry.url)}`} className="docs-card-open">
-            <Thumbnail url={entry.url} store={store} />
+            {/* Keyed by modification time: a changed document is read again. */}
+            <Thumbnail key={entry.modified ?? ""} url={entry.url} store={store} />
             <span className="docs-card-title">
               <FileTypeIcon
                 contentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document"

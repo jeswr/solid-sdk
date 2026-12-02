@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { type BlockChange, type DocumentNode, diffDocuments } from "../diff";
@@ -102,16 +103,28 @@ export function versionDiffMarks(before: Node, after: DocumentNode): VersionDiff
   return marks;
 }
 
+/** Visually hidden words a screen reader speaks; ins/del roles alone go unannounced. */
+export const DIFF_ADDED = "Added:";
+export const DIFF_REMOVED = "Removed:";
+export const DIFF_REMOVED_END = "End of removed text.";
+function hidden(text: string): HTMLElement {
+  const element = document.createElement("span");
+  element.className = "su-sr-only";
+  element.textContent = text;
+  return element;
+}
 function widget(tag: "ins" | "div", text: string) {
   return () => {
     const element = document.createElement(tag);
     element.className = tag === "ins" ? "docs-diff-inserted" : "docs-diff-inserted-block";
     // Text only: version content never reaches the DOM as markup.
-    element.textContent = text || "Content added";
-    element.setAttribute("aria-label", `Added: ${text || "content"}`);
+    element.append(hidden(`${DIFF_ADDED} `), text || "Content added");
     element.contentEditable = "false";
     return element;
   };
+}
+function marker(text: string) {
+  return () => hidden(text);
 }
 
 export function versionDiffDecorations(doc: Node, marks: readonly VersionDiffMark[]) {
@@ -119,7 +132,15 @@ export function versionDiffDecorations(doc: Node, marks: readonly VersionDiffMar
   marks.forEach((mark, index) => {
     if (mark.kind === "deleted" && mark.to > mark.from)
       decorations.push(
+        Decoration.widget(mark.from, marker(`${DIFF_REMOVED} `), {
+          side: -1,
+          key: `docs-diff-${index}-removed`,
+        }),
         Decoration.inline(mark.from, mark.to, { nodeName: "del", class: "docs-diff-deleted" }),
+        Decoration.widget(mark.to, marker(` ${DIFF_REMOVED_END}`), {
+          side: 1,
+          key: `docs-diff-${index}-removed-end`,
+        }),
       );
     else if (mark.kind === "formatted" && mark.to > mark.from)
       decorations.push(
@@ -129,7 +150,14 @@ export function versionDiffDecorations(doc: Node, marks: readonly VersionDiffMar
         }),
       );
     else if (mark.kind === "deleted-block")
-      decorations.push(Decoration.node(mark.from, mark.to, { class: "docs-diff-deleted-block" }));
+      decorations.push(
+        Decoration.node(mark.from, mark.to, { class: "docs-diff-deleted-block" }),
+        // Inside the block, so it is read with the removed text.
+        Decoration.widget(mark.from + 1, marker(`${DIFF_REMOVED} `), {
+          side: -1,
+          key: `docs-diff-${index}-removed-block`,
+        }),
+      );
     else if (mark.kind === "inserted" || mark.kind === "inserted-block")
       decorations.push(
         Decoration.widget(mark.at, widget(mark.kind === "inserted" ? "ins" : "div", mark.text), {

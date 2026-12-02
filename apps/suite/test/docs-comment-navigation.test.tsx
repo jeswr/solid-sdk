@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { toast } from "@jeswr/suite-ui";
 import { Editor, EditorContent, getSchema } from "@tiptap/react";
@@ -137,10 +138,21 @@ it("filters threads with Open, Resolved and All chips and groups unanchored thre
   expect(editor.view.dom.querySelectorAll(".docs-comment-anchor")).toHaveLength(1);
   fireEvent.click(button("All"));
   expect(articles()).toHaveLength(4);
+  const resolvedOnly = threads.filter(({ root }) => root.resolved);
   threads = threads.filter(({ root }) => !root.resolved);
   await act(async () => window.dispatchEvent(new Event("focus")));
   fireEvent.click(button("Resolved"));
   await screen.findByText("No resolved comments");
+  // Only resolved threads under the default Open filter: not "No comments yet" (L3).
+  threads = resolvedOnly;
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  fireEvent.click(button("Open"));
+  await screen.findByText("No open comments");
+  expect(screen.queryByText("No comments yet")).toBeNull();
+  threads = [];
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  fireEvent.click(button("All"));
+  await screen.findByText("No comments yet");
 });
 
 it("opens the thread named by #comment=<uuid>, widening the filter when it is hidden", async () => {
@@ -216,6 +228,10 @@ it("toggles the pane and copies a thread link from the comment menu", async () =
   await waitFor(() => expect(success).toHaveBeenCalledWith("Link copied"));
   expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/docs/d/ref#comment=alpha`);
   expect(within(article).queryByRole("button", { name: "Copy link" })).toBeNull();
+  // Focus returns to the menu trigger instead of falling to <body> (L4).
+  expect(document.activeElement).toBe(
+    within(article).getByRole("button", { name: "Comment options" }),
+  );
   writeText.mockRejectedValueOnce(new Error("denied"));
   fireEvent.click(within(article).getByRole("button", { name: "Comment options" }));
   fireEvent.click(within(article).getByRole("button", { name: "Copy link" }));

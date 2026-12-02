@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Badge } from "@jeswr/suite-ui";
+import { Badge, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@jeswr/suite-ui";
 import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -38,11 +39,20 @@ export function SaveIndicator({ status, state }: { status: string; state: SaveSt
  */
 export function CollabChip() {
   // A link, so the explanation's "Settings › Storage" destination is one keyboard stop.
+  // The tooltip opens on hover and on keyboard focus (spec 6.1: a Badge with a tooltip);
+  // aria-description keeps the sentence available to screen readers while it is closed.
   return (
-    <Badge asChild variant="outline" className="docs-collab">
-      <Link href="/settings/storage" title={COLLAB_CHIP_HINT} aria-description={COLLAB_CHIP_HINT}>
-        {COLLAB_CHIP_TEXT}
-      </Link>
-    </Badge>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge asChild variant="outline" className="docs-collab">
+            <Link href="/settings/storage" aria-description={COLLAB_CHIP_HINT}>
+              {COLLAB_CHIP_TEXT}
+            </Link>
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent>{COLLAB_CHIP_HINT}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }

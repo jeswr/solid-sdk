@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { TooltipProvider } from "@jeswr/suite-ui";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createReadLimiter, DocumentGrid } from "../src/apps/docs/components/document-grid";
 import { DocumentList } from "../src/apps/docs/components/document-list";
 import { THUMBNAIL_CHARACTERS, thumbnailLines } from "../src/apps/docs/lib/convert/thumbnail";
 import type { DocumentEntry } from "../src/apps/docs/lib/model";
@@ -154,10 +156,11 @@ it("limits concurrent thumbnail reads, ignores late results and survives blocked
   await act(async () => {
     for (const resolve of pending.splice(0)) resolve(undefined);
   });
-  await vi.waitFor(() => expect(state.store.read).toHaveBeenCalledTimes(6));
+  // The sixth card unmounted while queued, so its read never starts (L6).
   await act(async () => {
     for (const resolve of pending.splice(0)) resolve(undefined);
   });
+  expect(state.store.read).toHaveBeenCalledTimes(5);
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new Error("blocked");
   });
@@ -166,6 +169,79 @@ it("limits concurrent thumbnail reads, ignores late results and survives blocked
   await vi.waitFor(() => expect(host.querySelector("table.docs-table")).not.toBeNull());
   await act(async () => window.dispatchEvent(new Event("storage")));
   expect(button("List view").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("hands a finished read's slot to the next waiter, so the cap holds (L6)", async () => {
+  const limited = createReadLimiter(2);
+  let running = 0;
+  let peak = 0;
+  const releases: (() => void)[] = [];
+  const task = () =>
+    new Promise<string>((resolve) => {
+      running++;
+      peak = Math.max(peak, running);
+      releases.push(() => {
+        running--;
+        resolve("done");
+      });
+    });
+  const first = limited(task);
+  const second = limited(task);
+  const third = limited(task);
+  const skipped = limited(task, () => true);
+  await Promise.resolve();
+  expect(releases).toHaveLength(2);
+  releases.shift()?.();
+  // A newcomer arriving as the slot is handed over must still wait.
+  const late = limited(task);
+  await vi.waitFor(() => expect(releases).toHaveLength(2));
+  expect(peak).toBe(2);
+  for (const release of [releases.shift(), releases.shift()]) release?.();
+  await vi.waitFor(() => expect(releases).toHaveLength(1));
+  releases.shift()?.();
+  await expect(Promise.all([first, second, third, skipped, late])).resolves.toEqual([
+    "done",
+    "done",
+    "done",
+    undefined,
+    "done",
+  ]);
+  expect(peak).toBe(2);
+  // Every slot came back: two more reads start at once.
+  void limited(task);
+  void limited(task);
+  await Promise.resolve();
+  expect(releases).toHaveLength(2);
+  for (const release of releases.splice(0)) release();
+});
+
+it("reads a card's thumbnail again when the document's modified time changes (L6)", async () => {
+  const read = vi.fn().mockResolvedValue({ data: { body: "<p>One</p>", format: "text/html" } });
+  const store = { read };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (modified: string) =>
+    act(async () =>
+      root.render(
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(DocumentGrid, {
+            entries: [entry("Plan", { modified })],
+            starred: [],
+            store,
+            actions: () => null,
+          }),
+        ),
+      ),
+    );
+  await render("2026-11-10T10:00:00Z");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  await render("2026-11-10T10:00:00Z");
+  expect(read).toHaveBeenCalledTimes(1);
+  await render("2026-11-11T10:00:00Z");
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });
 
 it("reduces bodies to at most 400 characters of plain text lines", () => {

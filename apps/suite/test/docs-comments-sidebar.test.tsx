@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { Editor, EditorContent, getSchema } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
@@ -187,7 +188,7 @@ it("creates, highlights and persists a comment on a read-only document; replies,
   view.unmount();
   render(<Harness />);
   fireEvent.click(button("Comments, 0 open"));
-  await screen.findByText("No comments yet");
+  await screen.findByText("No open comments");
 });
 it("activates from highlights, follows edits, labels orphan threads, and supports Escape and focus restoration", async () => {
   vi.spyOn(DocumentCommentStore.prototype, "list").mockResolvedValue([thread]);

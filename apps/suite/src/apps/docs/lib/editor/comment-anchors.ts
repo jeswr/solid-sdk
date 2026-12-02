@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import type { Node } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
 import {
@@ -43,6 +44,10 @@ interface Projection {
   text: string;
   /** Document position of every UTF-16 unit of `text`. */
   positions: number[];
+  /** Code points of `text`, built on first fuzzy use. */
+  points?: string[];
+  /** UTF-16 offset of every code point, plus the end of the text. */
+  offsets?: number[];
 }
 // Documents are immutable, so one projection serves every comment resolved against it.
 const projections = new WeakMap<Node, Projection>();
@@ -104,8 +109,15 @@ export function quoteRange(doc: Node, anchor: CommentAnchor): CommentRange | und
   }
   return best;
 }
-/** Shorter quotes match almost anything at half similarity, so they are never guessed. */
-export const MIN_FUZZY_QUOTE_LENGTH = 4;
+/**
+ * Shorter quotes match almost anything at half similarity, so they are never guessed.
+ * At half similarity an 8-code-point quote can still land on a 4-character fragment,
+ * so quotes under CONTEXT_FREE_FUZZY_LENGTH must also keep some of their saved
+ * prefix or suffix right next to the candidate.
+ */
+export const MIN_FUZZY_QUOTE_LENGTH = 8;
+export const CONTEXT_FREE_FUZZY_LENGTH = 32;
+const MIN_CONTEXT_AGREEMENT = 4;
 const FUZZY_THRESHOLD = 0.5;
 const FUZZY_RADIUS = 4096;
 const MAX_FUZZY_HINTS = 8;
@@ -122,6 +134,54 @@ function occurrences(text: string, value: string, limit: number): number[] {
   return found;
 }
 
+/** The projection's code points and their UTF-16 offsets, computed once per document. */
+function codePoints(projection: Projection): { points: string[]; offsets: number[] } {
+  if (!projection.points || !projection.offsets) {
+    const points = Array.from(projection.text);
+    const offsets: number[] = [];
+    let unit = 0;
+    for (const point of points) {
+      offsets.push(unit);
+      unit += point.length;
+    }
+    offsets.push(unit);
+    projection.points = points;
+    projection.offsets = offsets;
+  }
+  return { points: projection.points, offsets: projection.offsets };
+}
+
+/** Code point index of a UTF-16 offset (the first code point starting at or after it). */
+function codePointAt(offsets: readonly number[], unit: number): number {
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((offsets[middle] as number) < unit) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Code points of saved context still adjacent to a candidate range. */
+function contextAgreement(
+  points: readonly string[],
+  { start, end }: { start: number; end: number },
+  anchor: CommentAnchor,
+): number {
+  const prefix = Array.from(anchor.prefix);
+  const suffix = Array.from(anchor.suffix);
+  let before = 0;
+  while (
+    before < prefix.length &&
+    prefix[prefix.length - 1 - before] === points[start - before - 1]
+  )
+    before++;
+  let after = 0;
+  while (after < suffix.length && suffix[after] === points[end + after]) after++;
+  return before + after;
+}
+
 /**
  * Last resort (DOC-09 §7.2): the quote was edited and its Yjs identities are gone.
  * The stored anchor has no text position, so the search starts where the saved
@@ -130,22 +190,21 @@ function occurrences(text: string, value: string, limit: number): number[] {
 export function fuzzyQuoteRange(doc: Node, anchor: CommentAnchor): CommentRange | undefined {
   const length = Array.from(anchor.exact).length;
   if (length < MIN_FUZZY_QUOTE_LENGTH || !anchor.exact.trim()) return undefined;
-  const { text, positions } = project(doc);
-  // UTF-16 offset of every code point, plus the end of the text.
-  const offsets: number[] = [];
-  let unit = 0;
-  for (const point of text) {
-    offsets.push(unit);
-    unit += point.length;
-  }
-  offsets.push(unit);
-  const codePoint = (index: number) => Array.from(text.slice(0, Math.max(0, index))).length;
+  const projection = project(doc);
+  const { text, positions } = projection;
+  const { points, offsets } = codePoints(projection);
   const hints = new Set<number>();
   for (const index of occurrences(text, anchor.prefix, 3))
-    hints.add(codePoint(index + anchor.prefix.length));
-  for (const index of occurrences(text, anchor.suffix, 3)) hints.add(codePoint(index) - length);
+    hints.add(codePointAt(offsets, index + anchor.prefix.length));
+  for (const index of occurrences(text, anchor.suffix, 3))
+    hints.add(codePointAt(offsets, index) - length);
   for (let start = 0; start < offsets.length && hints.size < MAX_FUZZY_HINTS; start += FUZZY_RADIUS)
     hints.add(start);
+  // Short quotes need saved context beside the hit; a quote with no saved context cannot.
+  const required =
+    length < CONTEXT_FREE_FUZZY_LENGTH
+      ? Math.min(MIN_CONTEXT_AGREEMENT, Array.from(anchor.prefix + anchor.suffix).length)
+      : 0;
   let best: { start: number; end: number; confidence: number } | undefined;
   for (const hint of hints) {
     const start = Math.max(0, hint);
@@ -168,7 +227,11 @@ export function fuzzyQuoteRange(doc: Node, anchor: CommentAnchor): CommentRange 
       // Malformed stored selectors leave the comment unanchored.
       return undefined;
     }
-    if (result.status === "anchored" && result.confidence > (best?.confidence ?? 0))
+    if (
+      result.status === "anchored" &&
+      result.confidence > (best?.confidence ?? 0) &&
+      contextAgreement(points, result.range, anchor) >= required
+    )
       best = { ...result.range, confidence: result.confidence };
   }
   if (!best) return undefined;
@@ -176,6 +239,25 @@ export function fuzzyQuoteRange(doc: Node, anchor: CommentAnchor): CommentRange 
     from: positions[offsets[best.start] as number] as number,
     to: (positions[(offsets[best.end] as number) - 1] as number) + 1,
   };
+}
+
+/**
+ * Text fallbacks per document node and anchor, misses included (null). Documents are
+ * immutable and the fallbacks read only the document text, so a cached answer is
+ * exact; it spares the full-document fuzzy search on every render and keystroke.
+ */
+const fallbacks = new WeakMap<Node, Map<string, CommentRange | null>>();
+function textRange(doc: Node, anchor: CommentAnchor): CommentRange | undefined {
+  let cache = fallbacks.get(doc);
+  if (!cache) {
+    cache = new Map();
+    fallbacks.set(doc, cache);
+  }
+  const key = JSON.stringify([anchor.exact, anchor.prefix, anchor.suffix]);
+  if (cache.has(key)) return cache.get(key) ?? undefined;
+  const range = quoteRange(doc, anchor) ?? fuzzyQuoteRange(doc, anchor);
+  cache.set(key, range ?? null);
+  return range;
 }
 export function resolveCommentAnchor(
   state: EditorState,
@@ -215,5 +297,5 @@ export function resolveCommentAnchor(
       return undefined;
     }
   }
-  return quoteRange(state.doc, anchor) ?? fuzzyQuoteRange(state.doc, anchor);
+  return textRange(state.doc, anchor);
 }

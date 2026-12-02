@@ -144,6 +144,8 @@ function CommentMessage({
                     onClick={() => {
                       setMenu(false);
                       actions.copyLink(comment);
+                      // The menu item unmounts; keep focus on its trigger, as Escape does.
+                      trigger.current?.focus();
                     }}
                   >
                     Copy link
@@ -362,7 +364,13 @@ export function CommentsSidebar({
         />
       )}
       {threads.length === 0 && (
-        <p>{filter === "resolved" ? "No resolved comments" : "No comments yet"}</p>
+        <p>
+          {filter === "resolved"
+            ? "No resolved comments"
+            : filter === "open"
+              ? "No open comments"
+              : "No comments yet"}
+        </p>
       )}
       {anchored.map(renderThread)}
       {unanchored.length > 0 && (

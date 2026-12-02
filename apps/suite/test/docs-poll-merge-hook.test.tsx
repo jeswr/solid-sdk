@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -63,7 +64,8 @@ it("merges others' changes every 30 seconds only while visible and online, one r
   );
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(mocks.reconnect).toHaveBeenCalledTimes(1);
-  await act(async () => vi.advanceTimersByTimeAsync(90_000));
+  // Within the run's timeout (twice the interval) the loop waits for it.
+  await act(async () => vi.advanceTimersByTimeAsync(59_000));
   expect(mocks.reconnect).toHaveBeenCalledTimes(1);
   finish();
   visibility = "hidden";

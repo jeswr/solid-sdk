@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import { toast } from "@jeswr/suite-ui";
@@ -138,13 +139,17 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
     reveal(thread.root);
     activate(thread.root.url);
   }, [linked, threads, reveal, activate]);
-  const visible = filterThreads(threads, filter).sort((a, b) => {
-    const position = (comment: DocumentComment) =>
-      editor && comment.anchor
-        ? (resolveCommentAnchor(editor.state, comment.anchor)?.from ?? Number.MAX_SAFE_INTEGER)
-        : Number.MAX_SAFE_INTEGER;
-    return position(a.root) - position(b.root);
-  });
+  // Each root resolves once per render: the sort, navigation and orphan checks share it.
+  const anchors = new Map<DocumentComment, number>();
+  if (editor)
+    for (const { root } of threads) {
+      const range = root.anchor && resolveCommentAnchor(editor.state, root.anchor);
+      if (range) anchors.set(root, range.from);
+    }
+  const position = (comment: DocumentComment) => anchors.get(comment) ?? Number.MAX_SAFE_INTEGER;
+  const visible = filterThreads(threads, filter).sort(
+    (a, b) => position(a.root) - position(b.root),
+  );
   useEffect(() => {
     if (!editor) return;
     const decorate = () => {
@@ -223,9 +228,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
   };
   /** Mod+Alt+N / P: move through the anchored threads in document order. */
   const step = (direction: 1 | -1) => {
-    const anchored = visible.filter(
-      ({ root }) => editor && root.anchor && resolveCommentAnchor(editor.state, root.anchor),
-    );
+    const anchored = visible.filter(({ root }) => anchors.has(root));
     const url = adjacentComment(
       anchored.map(({ root }) => root.url),
       active,
@@ -294,9 +297,7 @@ export function useDocumentComments(runtime: DocumentPersistence, editor: Editor
             act((current) => current.setResolved(root, resolved, runtime.session.webId)),
           copyLink: (root) => void copyLink(root),
         }}
-        orphan={(comment) =>
-          !editor || !comment.anchor || !resolveCommentAnchor(editor.state, comment.anchor)
-        }
+        orphan={(comment) => !anchors.has(comment)}
       />
     ) : null,
   };

@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { Editor, type JSONContent } from "@tiptap/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentNode } from "../src/apps/docs/lib/diff";
-import { versionDiffDecorations, versionDiffMarks } from "../src/apps/docs/lib/editor/version-diff";
+import {
+  DIFF_ADDED,
+  DIFF_REMOVED,
+  DIFF_REMOVED_END,
+  versionDiffDecorations,
+  versionDiffMarks,
+} from "../src/apps/docs/lib/editor/version-diff";
 import { groupVersions } from "../src/apps/docs/lib/editor/version-groups";
 
 const editors: Editor[] = [];
@@ -116,8 +123,36 @@ it("renders decorations with text-only widgets", () => {
     .filter((type) => typeof type.toDOM === "function")
     .map((type) => (type.toDOM as () => HTMLElement)());
   expect(rendered.some((element) => element.tagName === "INS")).toBe(true);
-  expect(rendered.some((element) => element.textContent === "Content added")).toBe(true);
+  expect(rendered.some((element) => element.textContent === "Added: Content added")).toBe(true);
   for (const element of rendered) expect(element.querySelector("img")).toBeNull();
+});
+
+it("announces insertions and removals with visually hidden text, not aria-label (L5)", () => {
+  const before = doc("<p>Hello world</p><p>Gone</p>");
+  const set = versionDiffDecorations(before, [
+    { kind: "inserted", at: 1, text: "brave" },
+    { kind: "inserted-block", at: 0, text: "New" },
+    { kind: "deleted", from: 7, to: 12 },
+    { kind: "deleted-block", from: 13, to: 19 },
+  ]);
+  const rendered = set
+    .find()
+    .map((decoration) => (decoration as unknown as { type: { toDOM?: () => HTMLElement } }).type)
+    .filter((type) => typeof type.toDOM === "function")
+    .map((type) => (type.toDOM as () => HTMLElement)());
+  const ins = rendered.find((element) => element.tagName === "INS") as HTMLElement;
+  expect(ins.getAttribute("aria-label")).toBeNull();
+  expect(ins.querySelector(".su-sr-only")?.textContent).toBe(`${DIFF_ADDED} `);
+  expect(ins.textContent).toBe("Added: brave");
+  const block = rendered.find((element) => element.tagName === "DIV") as HTMLElement;
+  expect(block.textContent).toBe("Added: New");
+  const hiddenText = rendered
+    .filter((element) => element.className === "su-sr-only")
+    .map((element) => element.textContent);
+  // Inline removal: start and end markers; removed block: a start marker inside it.
+  expect(hiddenText).toEqual([`${DIFF_REMOVED} `, ` ${DIFF_REMOVED_END}`, `${DIFF_REMOVED} `]);
+  const positions = set.find().map(({ from }) => from);
+  expect(positions).toContain(14);
 });
 
 it("groups named versions first and the rest by local day", () => {

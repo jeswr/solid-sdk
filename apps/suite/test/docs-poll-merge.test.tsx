@@ -1,13 +1,16 @@
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { CollabChip } from "../src/apps/docs/components/save-indicator";
 import {
+  COLLAB_CHIP_HINT,
   COLLAB_CHIP_TEXT,
   POLL_MERGE_INTERVAL,
   startPollMerge,
@@ -36,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it("merges every 30 seconds and never overlaps a slow run", async () => {
@@ -55,7 +59,7 @@ it("merges every 30 seconds and never overlaps a slow run", async () => {
   expect(sync).toHaveBeenCalledTimes(1);
   expect(tick).toHaveBeenCalledTimes(1);
   // The first run is still in flight: neither time nor a visibility change starts another.
-  await vi.advanceTimersByTimeAsync(120_000);
+  await vi.advanceTimersByTimeAsync(59_999);
   wake?.();
   expect(sync).toHaveBeenCalledTimes(1);
   finish();
@@ -66,6 +70,33 @@ it("merges every 30 seconds and never overlaps a slow run", async () => {
   await vi.advanceTimersByTimeAsync(120_000);
   expect(sync).toHaveBeenCalledTimes(2);
   expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("keeps ticking and polling when a run never settles (L1)", async () => {
+  const sync = vi.fn(() => new Promise<void>(() => {}));
+  const tick = vi.fn();
+  const stop = startPollMerge(sync, options({ tick }));
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(sync).toHaveBeenCalledTimes(1);
+  // The status tick has its own timer, so it keeps time while the run hangs.
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(tick).toHaveBeenCalledTimes(2);
+  expect(sync).toHaveBeenCalledTimes(1);
+  // At twice the interval the hung run stops holding the loop; the next cycle follows.
+  await vi.advanceTimersByTimeAsync(1);
+  expect(tick).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(sync).toHaveBeenCalledTimes(2);
+  stop();
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(tick).toHaveBeenCalledTimes(4);
+  // A custom timeout applies too.
+  const quick = vi.fn(() => new Promise<void>(() => {}));
+  const stopQuick = startPollMerge(quick, options({ interval: 1000, timeout: 500 }));
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(quick).toHaveBeenCalledTimes(2);
+  stopQuick();
 });
 
 it("pauses while hidden or offline and merges at once on returning to the page", async () => {
@@ -123,11 +154,24 @@ it("keeps polling after a failed merge and tears down mid-run without rescheduli
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("shows the collaboration chip with the spec wording and a link to storage settings", () => {
+it("shows the collaboration chip with the spec wording and a link to storage settings", async () => {
   vi.useRealTimers();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   render(<CollabChip />);
   const chip = screen.getByRole("link", { name: COLLAB_CHIP_TEXT });
   expect(chip.textContent).toBe("Editing alone — changes merge when others reconnect");
   expect(chip.getAttribute("href")).toBe("/settings/storage");
-  expect(chip.getAttribute("title")).toContain("Live co-editing isn't available");
+  expect(chip.getAttribute("aria-description")).toBe(COLLAB_CHIP_HINT);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  // Keyboard users reach the explanation: focusing the chip opens its tooltip (L7).
+  fireEvent.focus(chip);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toContain("Live co-editing isn't available");
 });

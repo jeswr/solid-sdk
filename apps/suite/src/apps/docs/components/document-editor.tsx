@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AppIcon,
@@ -77,6 +78,15 @@ import {
 import { TableActions } from "./table-actions";
 import { trashDocumentWithUndo } from "./trash-actions";
 import { VersionHistory } from "./version-history";
+/** Page-level shortcuts stand down for handled keys and keys typed in a dialog or menu. */
+export function behindOverlay(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true;
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    !!target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[aria-modal="true"]')
+  );
+}
 export function DocumentEditor({
   session,
   resource,
@@ -308,6 +318,8 @@ function HydratedEditor({ runtime }: { runtime: DocumentPersistence }) {
   }, []);
   useEffect(() => {
     const outsideKeys = (event: KeyboardEvent) => {
+      // An open dialog or menu owns the keyboard: nothing moves behind it.
+      if (behindOverlay(event)) return;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.altKey &&
