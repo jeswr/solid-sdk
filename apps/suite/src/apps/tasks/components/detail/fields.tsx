@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -33,6 +34,7 @@ import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { labelColour } from "../../lib/views/label-colours";
 import { memberName } from "../../lib/views/member-name";
 import { type PriorityLevel, priorityValue, type TaskView } from "../../lib/views/types";
+import { announceAssignment, canAnnounce } from "../../state/assignment-announce";
 import { offerNotificationPermission } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
 import { LabelDot } from "../label-chip";
@@ -320,12 +322,22 @@ function AssigneeField({
               return;
             }
             setError("");
-            void tasks.updateTask(stored, (task) => {
-              task.assignee = assignee;
-            });
+            void tasks
+              .updateTask(stored, (task) => {
+                task.assignee = assignee;
+              })
+              .then((saved) => {
+                if (saved && tasks.groupSession)
+                  void announceAssignment(tasks.groupSession, {
+                    assignee,
+                    task: saved.task.id,
+                    tracker: project.tracker.id,
+                    title: saved.task.title ?? view.title,
+                  });
+              });
           }}
         />
-        {view.assignee && view.assignee !== tasks.webId && (
+        {view.assignee && view.assignee !== tasks.webId && !canAnnounce(tasks.groupSession) && (
           <p className="su-muted">
             {memberName(view.assignee)} will see this when they open the project
           </p>

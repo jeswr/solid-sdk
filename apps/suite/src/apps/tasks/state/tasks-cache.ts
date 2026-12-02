@@ -40,6 +40,8 @@ export interface TasksSnapshot {
   tasks: Record<string, TaskLoad>;
   saving: string[];
   views: TaskView[];
+  /** Archived trackers (`prov:invalidatedAtTime`), hidden from `projects` (06-tasks §5.2). */
+  archived?: StoredProject[];
   projectFamilyConfirmation?: ProjectFamilyConfirmation | undefined;
 }
 interface ProjectFamilyConfirmation {
@@ -303,6 +305,7 @@ export class TasksCache {
       tasks,
       views,
       projects,
+      archived: visible.projects.filter((project) => project.tracker.archivedAt),
       saving: this.pending.flatMap((entry) => entry.urls),
     };
     for (const listener of this.listeners) listener();

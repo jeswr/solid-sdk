@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, IconButton } from "@jeswr/suite-ui";
 import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
@@ -11,6 +12,7 @@ import { shiftWeek, weekStrip } from "../../lib/views/upcoming";
 import { useNow } from "../../state/clock";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { useSearchedViews } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { useDropTarget } from "../dnd/use-task-drag";
 import { CrossProjectView } from "./cross-project-view";
@@ -61,8 +63,9 @@ export function UpcomingView() {
   const grouped = (preferences.groupBy[viewId] ?? "none") !== "none";
   const { range, change, weekStart } = useTaskDateRange("upcoming", now);
   const start = dateFromDayKey(range.from);
-  const strip = weekStrip(start, tasks.views, now).filter((day) => day.dayKey <= range.to);
-  const rows = filterDateRange(tasks.views, range, "upcoming").sort(compareDue);
+  const views = useSearchedViews();
+  const strip = weekStrip(start, views, now).filter((day) => day.dayKey <= range.to);
+  const rows = filterDateRange(views, range, "upcoming").sort(compareDue);
   const days = rangeDays(range).map((dayKey) => ({
     dayKey,
     label: shortDayLabel(dateFromDayKey(dayKey)),

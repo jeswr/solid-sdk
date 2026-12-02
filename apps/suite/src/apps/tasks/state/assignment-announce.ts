@@ -1,0 +1,40 @@
+// AUTHORED-BY Claude Opus 5.5
+/**
+ * 06-tasks §5.7: assigning a task to someone else sends an LDN `as:Announce` to their inbox
+ * (actor = the assigner, object = the task, target = the tracker, summary "{name} assigned you
+ * '{title}'") through the SDK notify API. Delivery is best effort: the assignment itself is
+ * already saved, and a recipient without an inbox simply is not notified.
+ */
+import { assignmentAnnounce, createNotify, type Notify } from "@jeswr/pod-access/notify";
+import type { PodSession } from "@/lib/session/types";
+
+export type AnnounceSession = Pick<PodSession, "webId" | "displayName" | "fetch" | "mode">;
+
+/** In-browser demo pods have no reachable inboxes (`caps.notifyAgents` false). */
+export function canAnnounce(session: Pick<PodSession, "mode"> | undefined): boolean {
+  return session !== undefined && session.mode !== "demo";
+}
+
+export async function announceAssignment(
+  session: AnnounceSession,
+  assignment: { assignee: string | undefined; task: string; tracker: string; title: string },
+  notifier: (options: { webId: string; fetch: typeof fetch }) => Notify = createNotify,
+): Promise<boolean> {
+  const { assignee } = assignment;
+  if (!assignee || assignee === session.webId || !canAnnounce(session)) return false;
+  try {
+    const notify = notifier({ webId: session.webId, fetch: session.fetch });
+    const result = await notify(assignee, {
+      ...assignmentAnnounce(
+        assignment.task,
+        assignment.tracker,
+        session.displayName || "Someone",
+        assignment.title || "Untitled",
+      ),
+      actor: session.webId,
+    });
+    return result.delivered;
+  } catch {
+    return false;
+  }
+}
