@@ -551,4 +551,149 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     );
     await view.unmount();
   });
+  // AUTHORED-BY Claude Opus 5.5
+  it("lists contacts reached from their card under Frequently contacted, most used first", async () => {
+    const view = await setup();
+    // Contact links would navigate away; the test only needs their click handlers.
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    try {
+      await act(async () => env.push("/contacts/frequent"));
+      await settle(() =>
+        expect(view.host.querySelector(".con-list h3")?.textContent).toBe(
+          "No frequent contacts yet",
+        ),
+      );
+      expect(view.host.textContent).toContain(
+        "People you email, call or visit from their card appear here.",
+      );
+      expect(view.host.querySelector('.con-list a[href="/contacts/import"]')).toBeNull();
+      await act(async () => env.push("/contacts"));
+      await settle(() => expect(findRow(view.host, "Ada Fern")).not.toBeNull());
+      for (const name of ["Ada Fern", "Bob Meadow"]) {
+        const row = findRow(view.host, name);
+        row.focus();
+        await key(row, "Enter");
+        await settle(() =>
+          expect(view.host.querySelector(".con-detail-header")?.textContent).toContain(name),
+        );
+        const detail = view.host.querySelector(".con-detail") as HTMLElement;
+        const links = detail.querySelectorAll<HTMLAnchorElement>(
+          '.con-contact-points a[href^="mailto:"], .con-contact-points a[href^="tel:"], .con-profile a',
+        );
+        expect(links.length).toBeGreaterThan(0);
+        const times = name === "Bob Meadow" ? 2 : 1;
+        for (let i = 0; i < times; i++) await click(links[0] as Element);
+        await click(button(detail, "Back to contacts"));
+      }
+      const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
+      expect(nav.textContent).toBe("Frequently contacted2");
+      await click(nav);
+      await settle(() =>
+        expect(view.host.querySelector("#con-list-title")?.textContent).toBe(
+          "Frequently contacted",
+        ),
+      );
+      const rows = [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+        row.getAttribute("aria-label"),
+      );
+      expect(rows).toEqual(["Bob Meadow", "Ada Fern"]);
+      // Search keeps the most-used-first order.
+      await act(async () => env.push("/contacts/frequent?q=ada"));
+      await settle(() =>
+        expect(
+          [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+            row.getAttribute("aria-label"),
+          ),
+        ).toEqual(["Ada Fern"]),
+      );
+      const stored = JSON.parse(
+        localStorage.getItem(`solid-suite:contacts:usage:${DEMO_WEBID}`) ?? "[]",
+      );
+      expect(stored.map((entry: [string, { count: number }]) => entry[1].count)).toEqual([2, 1]);
+    } finally {
+      document.removeEventListener("click", stay);
+      await view.unmount();
+    }
+  });
+
+  it("still opens contact links when this browser cannot store usage counts", async () => {
+    const view = await setup();
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key) => {
+      if (String(key).includes(":usage:")) throw new Error("quota");
+    });
+    try {
+      const row = findRow(view.host, "Ada Fern");
+      row.focus();
+      await key(row, "Enter");
+      await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
+      await click(
+        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element,
+      );
+      expect(toast.error).not.toHaveBeenCalled();
+      const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
+      expect(nav.textContent).toBe("Frequently contacted0");
+    } finally {
+      setItem.mockRestore();
+      document.removeEventListener("click", stay);
+      await view.unmount();
+    }
+  });
+
+  it("looks up another site's public profile only on request, without credentials", async () => {
+    const view = await setup();
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));
+    await settle(() => expect(view.host.querySelector(".con-migration")).toBeNull());
+    const remote = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          '<https://bob.demo.pod/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M." .',
+          { headers: { "content-type": "text/turtle" } },
+        ),
+    );
+    vi.stubGlobal("fetch", remote);
+    try {
+      const bob = findRow(view.host, "Bob Meadow");
+      bob.focus();
+      await key(bob, "Enter");
+      const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
+      await settle(() => expect(profile()).not.toBeNull());
+      expect(remote).not.toHaveBeenCalled();
+      expect(profile().textContent).toContain("This reads the profile from bob.demo.pod.");
+      await click(button(profile(), "Look up public profile"));
+      await settle(() =>
+        expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile: Bob M."),
+      );
+      expect(profile().querySelector("button")).toBeNull();
+      expect(String(remote.mock.calls[0]?.[0])).toBe("https://bob.demo.pod/profile/card");
+      expect(remote.mock.calls[0]?.[1]?.credentials).toBe("omit");
+      expect(view.fetch.mock.calls.some((call) => String(call[0]).includes("bob.demo.pod"))).toBe(
+        false,
+      );
+      // A profile without a name says so and can be asked again.
+      remote.mockResolvedValue(
+        new Response(
+          "<https://bob.demo.pod/profile/card#me> a <http://xmlns.com/foaf/0.1/Person> .",
+          {
+            headers: { "content-type": "text/turtle" },
+          },
+        ),
+      );
+      await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
+      const again = findRow(view.host, "Bob Meadow");
+      again.focus();
+      await key(again, "Enter");
+      await settle(() => expect(profile()?.querySelector("button")).not.toBeNull());
+      await click(button(profile(), "Look up public profile"));
+      await settle(() =>
+        expect(profile().textContent).toContain("No public name found at bob.demo.pod."),
+      );
+      expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile");
+    } finally {
+      vi.unstubAllGlobals();
+      await view.unmount();
+    }
+  });
 });
