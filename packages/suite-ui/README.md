@@ -7,7 +7,11 @@ Normative tokens from `01-design-system` §2.1–2.7 and Amendment 2026-10-25. I
 `styles/theme.css` (Tailwind v4), `styles/density.css`, `styles/components.css`,
 and `styles/collections.css`, in that order. Set `.dark` for dark
 mode and `data-density="comfortable|compact"` for density. Coarse pointers force
-comfortable rows and 44px controls. Reduced motion zeros motion durations.
+comfortable rows and 44px controls. Under `prefers-reduced-motion: reduce` the duration tokens
+become 0ms and nothing moves; overlays (dialogs, sheets, menus, popovers, tooltips, toasts and the
+shell scrim) appear with an 80ms opacity fade instead (§2.6). That media query also defines
+`--duration-fade: 80ms`; write `opacity var(--duration-fade, var(--duration-base))` for a fade
+of your own that should shorten, not vanish, under reduced motion.
 
 `tokens` exports the typed inventory, including both themes and compact values.
 `fonts` exports `onest`, `sourceSerif`, and `sourceCode` for Next.js root layouts;

@@ -1417,6 +1417,34 @@
   .suite-skeleton {
     animation: none;
   }
+  /* AUTHORED-BY Claude Opus 5.5: §2.6, overlays still appear with an 80ms opacity fade. */
+  :is(
+    [data-slot="dialog-overlay"],
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-overlay"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-overlay"],
+    [data-slot="sheet-content"],
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="hover-card-content"],
+    [data-slot="tooltip-content"]
+  ):not([data-state="closed"]) {
+    animation: suite-reduced-fade-in var(--duration-fade, 80ms) linear;
+  }
+}
+/* Opacity only: nothing moves under reduced motion. */
+@keyframes suite-reduced-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* DS-05: anatomy copied from the mockups' states strip. */
@@ -1617,10 +1645,14 @@
 }
 @media (prefers-reduced-motion: reduce) {
   html [data-sonner-toaster][data-sonner-theme],
-  html [data-sonner-toaster] [data-sonner-toast][data-mounted],
   html [data-sonner-toaster] [data-sonner-toast][data-mounted] * {
     animation: none;
     transition: none;
+  }
+  /* AUTHORED-BY Claude Opus 5.5: toasts fade (80ms) in place; their transform jumps. */
+  html [data-sonner-toaster] [data-sonner-toast][data-mounted] {
+    animation: none;
+    transition: opacity var(--duration-fade, 80ms) linear;
   }
 }
 
