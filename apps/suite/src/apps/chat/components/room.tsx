@@ -297,6 +297,7 @@ export function RoomView({
       (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
     )
     .at(-1);
+  const attach = (file: File) => client.attach(url, file);
   const confirmDelete = (message: Message) => {
     setDeleteError("");
     setDeleteModeration(message.author !== session.webId);
@@ -423,6 +424,7 @@ export function RoomView({
         <Composer
           url={url}
           send={send.send}
+          attach={attach}
           editing={editing}
           onEdit={setEditing}
           lastOwn={canRewrite ? lastOwn : undefined}
@@ -498,6 +500,7 @@ export function RoomView({
               : undefined
         }
         send={send.send}
+        attach={attach}
         onDelete={confirmDelete}
         onTask={setTask}
         retry={send.retry}

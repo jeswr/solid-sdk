@@ -24,6 +24,7 @@ export function ThreadPane({
   canModerate,
   disabledReason,
   send,
+  attach,
   onDelete,
   onTask,
   retry,
@@ -40,6 +41,7 @@ export function ThreadPane({
   canModerate: boolean;
   disabledReason: string | undefined;
   send: (text: string, inReplyTo: string) => void;
+  attach?: ((file: File) => Promise<string>) | undefined;
   onDelete: (message: Message) => void;
   onTask: (message: Message) => void;
   retry: (id: string) => void;
@@ -119,6 +121,7 @@ export function ThreadPane({
             draftKey={root}
             label="Reply"
             send={(text) => send(text, root)}
+            attach={attach}
             editing={editing}
             onEdit={setEditing}
             lastOwn={lastOwn}

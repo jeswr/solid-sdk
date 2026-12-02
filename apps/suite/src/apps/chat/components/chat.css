@@ -645,3 +645,17 @@
     border-inline-start: 0;
   }
 }
+.chat-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.chat-attachment:hover {
+  background: var(--app-chat-soft);
+}

@@ -220,6 +220,52 @@ async function roomLayout(
   const document = await optionalChat(fetch, room, roomIndex(room));
   return readRoomLayout(room, document.dataset);
 }
+/** Largest attachment Chat uploads; bigger files belong in Drive. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** A file name that is safe as one path segment and never mistaken for chat data or an ACL. */
+export function attachmentName(name: string): string {
+  const clean = name
+    .normalize("NFKC")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "")
+    .slice(0, 100);
+  const safe = clean || "file";
+  return /\.(?:ttl|acl|meta)$/i.test(safe) ? `${safe}.txt` : safe;
+}
+/**
+ * Upload a file into the room: the sender's own member container in a v2 room (where they have
+ * write access and the room's Files list finds it), or the room container in a v1 room. The
+ * random prefix keeps names unique, so an existing file is never overwritten (If-None-Match).
+ */
+export async function uploadAttachment(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  actor: string,
+  file: Blob & { name: string },
+): Promise<string> {
+  if (file.size > MAX_ATTACHMENT_BYTES) throw new ChatModelError("too-large");
+  const base = roomContainer(room);
+  const layout = await roomLayout(fetch, room);
+  const container = ownContainer(room, layout, actor);
+  const url = assertWithinPodScope(
+    container,
+    `${crypto.randomUUID().slice(0, 8)}-${attachmentName(file.name)}`,
+  );
+  // A plain file, never RDF: the pod must not parse it as room data.
+  const type =
+    /^[\w.+-]+\/[\w.+-]+$/.test(file.type) &&
+    !/turtle|rdf|ld\+json|n3|n-triples|n-quads|trig/i.test(file.type)
+      ? file.type
+      : "application/octet-stream";
+  checked(
+    await scoped(fetch, base)(url, {
+      method: "PUT",
+      headers: { "content-type": type, ...conditions({ ifNoneMatch: "*" }) },
+      body: file,
+    }),
+  );
+  return url;
+}
 async function ensureDayParents(fetch: typeof globalThis.fetch, base: string, url: string) {
   const month = new URL("./", url).href;
   await ensureContainer(fetch, base, new URL("../", month).href);

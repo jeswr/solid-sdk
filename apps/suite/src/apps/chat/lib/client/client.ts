@@ -48,6 +48,7 @@ import {
   sendMessage,
   strongEtag,
   unreact,
+  uploadAttachment,
 } from "../model";
 import { copyMessageTask, loadProfileName, loadRoomFiles } from "../model/extras";
 import {
@@ -60,6 +61,7 @@ import {
   type SearchMessage,
   type SearchSnippet,
 } from "../search";
+import { attachmentLinks } from "../text";
 import { aggregateReactions, type ReactionSummary } from "../timeline";
 import {
   deliverInvitations,
@@ -460,7 +462,7 @@ export class ChatClient {
             .toWellFormed(),
           text: message.content.toWellFormed(),
           createdAt,
-          hasAttachment: false,
+          hasAttachment: attachmentLinks(message.content, room.url).length > 0,
           inReplyTo: message.inReplyTo ?? null,
         };
         snapshot.set(message.id, { room: summary, message, record });
@@ -898,6 +900,11 @@ export class ChatClient {
       this.profiles.set(webId, pending);
     }
     return pending;
+  }
+  /** Upload a file into the room for a message to link to; returns its address. */
+  async attach(room: string, file: Blob & { name: string }): Promise<string> {
+    assertWithinPodScope(this.storageUrl, roomContainer(room));
+    return uploadAttachment(this.fetch, room, this.webId, file);
   }
   async files(room: string) {
     return (await loadRoomFiles(this.fetch, room, { reader: this.webId, map: this.readMap })).files;

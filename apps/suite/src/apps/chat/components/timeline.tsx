@@ -162,7 +162,7 @@ function MessageArticle({
         {message.deleted ? (
           <p className="chat-deleted">Message deleted</p>
         ) : (
-          <MessageText text={message.content} />
+          <MessageText text={message.content} room={url} />
         )}
         {message.task && !message.deleted && (
           <p className="chat-task-marker">Task: {message.task.title}</p>
