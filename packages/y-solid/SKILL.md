@@ -1,6 +1,6 @@
 ---
 name: y-solid
-description: Use when maintaining @jeswr/y-solid, its Solid store, scope compatibility, or container listing behavior.
+description: Use when maintaining @jeswr/y-solid, its Solid store, the v2 YSolidProvider (storage-client log mode, y-protocol-v1 live mode), scope compatibility, or container listing behavior.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 
@@ -12,3 +12,25 @@ streaming read, then uses `@jeswr/ldp-container`'s `parseContainerMembers`. It s
 sub-containers and sorts URLs locally. Preserve listing/update byte caps, all-3xx/opaque
 redirect refusal, and canonical checked values for resource requests. Scope guards come
 directly from `@jeswr/guarded-fetch`; the existing public re-exports stay compatible.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+
+## v2 provider invariants (`YSolidProvider`, `SolidLogStore`)
+
+- Order comes from the 16-byte `JYU1`/`JYS1` header, never the name (LWS chooses names). Apply
+  every snapshot and every update; never filter by timestamp or keep only the newest snapshot.
+- A headered body that does not decode falls back to the legacy (whole body) reading; a body
+  that decodes neither way is skipped, reported, and never deleted.
+- Compaction: write the snapshot, require `created: true`, then delete only members that this
+  run read and folded, with `If-Match` their read ETag. Treat 412 and 404 as "leave it".
+- Loading re-lists when a member vanishes (bounded rounds), then fails rather than reporting
+  synced.
+- Containment goes through `SolidLogStore.isMember`; notification objects only trigger a re-list.
+- Live: the ticket endpoint must share the container's origin; the socket URL must be `wss:`
+  (loopback `ws:` only for an `http:` loopback endpoint) and match the expanded `roomTemplate`.
+  Socket updates decode on a throwaway doc before touching the live one. On a drop, persist the
+  diff since the last relay-confirmed state vector. Reconnect backoff resets only after sync step 2.
+- `destroy()` must leave no timers (awareness interval included when the provider owns it),
+  sockets, listeners or subscriptions; tests assert `vi.getTimerCount()`.
+- Tests: `src/testStorage.ts` (memory storage-client + hooks for races) and `src/testRelay.ts`
+  (in-process y-protocol-v1 relay) are test-only and excluded from the build.
