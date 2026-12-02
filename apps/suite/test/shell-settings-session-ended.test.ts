@@ -1,9 +1,20 @@
 // AUTHORED-BY Claude Opus 5.5
 // PR #810 review: Settings › Storage must not resolve the account fetch during render (it throws
-// once the session ends), and onboarding must not re-read the profile on every provider render.
+// once the session ends) and keeps a walk on the account it started for; onboarding must not
+// re-read the profile on every provider render, but must re-read after signing in again.
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, h, mount } from "./drive-ui-dom";
 
+const alice = {
+  id: "alice",
+  kind: "solid",
+  name: "Alice",
+  webId: "https://alice.example/profile/card#me",
+  storageUrl: "https://alice.example/",
+};
+const ended = (): typeof fetch => {
+  throw new Error("Sign in to continue");
+};
 const fixture = vi.hoisted(() => ({
   status: "expired" as string,
   active: {
@@ -50,7 +61,9 @@ const { useProfileEditor } = await import("../src/shell/onboarding/onboarding");
 
 beforeEach(() => {
   fixture.status = "expired";
-  fixture.fetchFor.mockClear();
+  fixture.active = { ...alice };
+  fixture.fetchFor.mockReset();
+  fixture.fetchFor.mockImplementation(ended);
   podClient.create.mockClear();
   profile.load.mockClear();
 });
@@ -86,4 +99,38 @@ it("reads the onboarding profile once per account, not once per provider render"
     h(Harness, { account: { ...fixture.active, id: "bob", webId: "https://bob.example/#me" } }),
   );
   expect(profile.load).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a storage walk on the account it started for after a switch", async () => {
+  fixture.status = "ready";
+  fixture.fetchFor.mockImplementation(() => fixture.fetch);
+  let walkFetch: typeof fetch | undefined;
+  podClient.create.mockImplementationOnce(async (options: { fetch: typeof fetch }) => {
+    walkFetch = options.fetch;
+    return new Promise(() => {});
+  });
+  const view = await mount(h(StorageSettings));
+  fixture.active = {
+    ...alice,
+    id: "bob",
+    webId: "https://bob.example/#me",
+    storageUrl: "https://bob.example/",
+  };
+  await view.render(h(StorageSettings));
+  // A request still in flight from Alice's walk must not go out as Bob.
+  await walkFetch?.("https://alice.example/");
+  expect(fixture.fetchFor).toHaveBeenLastCalledWith(expect.objectContaining({ id: "alice" }));
+});
+
+it("re-reads the onboarding profile after signing in again", async () => {
+  function Harness({ account }: { account: typeof fixture.active }) {
+    useProfileEditor(account as Parameters<typeof useProfileEditor>[0]);
+    return null;
+  }
+  const view = await mount(h(Harness, { account: { ...alice } }));
+  expect(profile.load).not.toHaveBeenCalled();
+  fixture.status = "ready";
+  fixture.fetchFor.mockImplementation(() => fixture.fetch);
+  await view.render(h(Harness, { account: { ...alice } }));
+  expect(profile.load).toHaveBeenCalledOnce();
 });
