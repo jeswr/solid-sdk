@@ -257,14 +257,17 @@ test("AUTH and ACCESS facilities open separate client-credentials sessions and c
   expect(await (await login?.fetch("http://localhost:31337/x"))?.text()).toBe("account");
   await login?.logout();
   expect(sessions[0]?.logout).toHaveBeenCalledOnce();
-  await auth?.restore(wire);
+  // The Node agent keeps no persisted session, so restore is declared unsupported.
+  expect(auth?.restore).toBeUndefined();
+  await auth?.login(wire);
   expect(await (await auth?.anonymousFetch(running.root))?.status).toBe(401);
+  expect(await (await running.anonymousFetch(running.root)).status).toBe(401);
   const second = await running.secondIdentity?.();
   expect(second?.webId).toMatch(/^http:\/\/localhost:31337\/conformance-.*\/profile\/card#me$/);
   expect(second?.webId).not.toBe(running.webId);
   expect(await running.secondIdentity?.()).toBe(second);
   await running.stop();
-  // The restored and second-identity sessions are closed with the target.
+  // The second login and the second identity's session are closed with the target.
   expect(sessions[1]?.logout).toHaveBeenCalledOnce();
   expect(sessions[2]?.logout).toHaveBeenCalledOnce();
 });

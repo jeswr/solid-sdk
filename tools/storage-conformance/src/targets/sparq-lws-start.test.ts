@@ -30,9 +30,13 @@ async function fakeBinary() {
   await writeFile(
     bin,
     `#!/usr/bin/env node
-require("node:fs").appendFileSync(${JSON.stringify(starts)}, "x");
+const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(starts)}, "x");
+// The first launch dies as if its port had been taken, so the target must retry.
+if (fs.readFileSync(${JSON.stringify(starts)}, "utf8") === "x") process.exit(1);
+const [host, port] = process.env.SOLID_SERVER_BIND.split(":");
 require("node:http").createServer((req, res) => { res.writeHead(req.url === "/readyz" ? 200 : 404); res.end(); })
-  .listen(Number(process.env.SOLID_SERVER_PORT), "127.0.0.1");
+  .listen(Number(port), host);
 `,
   );
   await chmod(bin, 0o755);
@@ -75,7 +79,10 @@ test("CID sessions, a second identity, restart and stop on a ready binary", asyn
       authentication: [`${running.webId}#key`],
     });
     expect(forCid).toHaveBeenCalledWith(
-      expect.objectContaining({ boundary: [running.root], allowInsecureLoopback: true }),
+      expect.objectContaining({
+        boundary: [running.root, running.root.replace(/alice\/$/, ".lws/")],
+        allowInsecureLoopback: true,
+      }),
     );
     expect(await (await fetch(`${running.webId.replace(/alice$/, "nobody")}`)).status).toBe(404);
     const login = await running.auth?.login(fetch);
@@ -90,8 +97,13 @@ test("CID sessions, a second identity, restart and stop on a ready binary", asyn
     });
     expect(running.auth?.foreignUrl).toMatch(/\/elsewhere$/);
     expect(await (await running.auth?.anonymousFetch(running.webId))?.status).toBe(200);
+    expect(await (await running.anonymousFetch(running.webId)).status).toBe(200);
+    // forCid keeps no persisted session, so restore is declared unsupported.
+    expect(running.auth?.restore).toBeUndefined();
+    expect(running.serviceEndpoints?.notifications).toMatch(/\/\.lws\/subscriptions\/$/);
     await running.restart?.();
-    expect(await readFile(starts, "utf8")).toBe("xx");
+    // One failed launch (port lost), the ready one, and the restart.
+    expect(await readFile(starts, "utf8")).toBe("xxx");
   } finally {
     await running.stop();
   }

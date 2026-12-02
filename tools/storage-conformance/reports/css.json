@@ -246,10 +246,16 @@
     "reason": null
   },
   {
-    "test": "SC-AUTH-login-restore-logout",
+    "test": "SC-AUTH-login-logout",
     "status": "pass",
     "feature": null,
     "reason": null
+  },
+  {
+    "test": "SC-AUTH-restore",
+    "status": "fail",
+    "feature": null,
+    "reason": "sdk-gap:session-restore"
   },
   {
     "test": "SC-NOTIFY-container-events",

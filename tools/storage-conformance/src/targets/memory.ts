@@ -103,6 +103,8 @@ export function memoryTarget(
         storage,
         jsonLdWrites: true,
         fetch: transport.fetch,
+        // Fixed owner: the seam has no credentials, so an anonymous request is the same request.
+        anonymousFetch: transport.fetch,
         accessModel,
         serviceEndpoints: {
           trash: `${root}.trash/`,

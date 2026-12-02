@@ -102,7 +102,10 @@ async function lwsRequestGrantRevoke(target: RunningTarget, url: string): Promis
   assert.deepEqual((await requester.effective(url))?.me, ["read"]);
   await owner.revoke(url, grant.id);
   assert(!(await owner.grants(url)).some((entry) => entry.agent === bob.webId));
-  assert([401, 403].includes((await readStatus(bob.fetch, url)).status));
+  assert(
+    [401, 403].includes((await readStatus(bob.fetch, url)).status),
+    "Revocation must remove the grantee's access",
+  );
 }
 
 export const accessCases: readonly ConformanceCase[] = [

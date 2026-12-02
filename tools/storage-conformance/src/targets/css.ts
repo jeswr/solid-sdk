@@ -269,11 +269,12 @@ export function createCssTarget(
             notifications: `${base}.notifications/WebSocketChannel2023/`,
             realtimeCollab: `${root}.sync/`,
           },
+          anonymousFetch: (input, init) => fetch(input, init),
           auth: {
             anonymousFetch: (input, init) => fetch(input, init),
             login: ownerSession,
-            // Client credentials are the persisted material; a new session needs no interaction.
-            restore: ownerSession,
+            // No `restore`: pod-auth's Node client-credentials agent keeps its session in memory
+            // only, so there is no persisted session to restore (sdk-gap:session-restore).
             foreignUrl: base,
           },
           secondIdentity() {

@@ -5,12 +5,19 @@ import type { ChangeEvent, Subscription } from "@jeswr/pod-notifications";
 import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, test } from "vitest";
 import { accessCases, solidShareRevoke, wacAllowUser } from "./access-cases.js";
-import { authCases, authRoundtrip, observedTransport } from "./auth-cases.js";
+import { authCases, authRoundtrip, observedTransport, restoreRoundtrip } from "./auth-cases.js";
 import { container, text } from "./case-helpers.js";
 import { storageCases } from "./cases.js";
 import { facilityPresent, SECOND_IDENTITY } from "./facilities.js";
 import { ConformanceGap, evaluateCase, runTarget } from "./harness.js";
-import { live, nextEvent, notifyCases, notifyProbe } from "./notify-cases.js";
+import {
+  live,
+  nextEvent,
+  notifyCases,
+  notifyProbe,
+  probeSubscription,
+  pushSubscription,
+} from "./notify-cases.js";
 import { casesFor, sparqCases } from "./sparq-cases.js";
 import { realtimeProbe, StorageUpdateStore, syncCases } from "./sync-cases.js";
 import { memoryTarget } from "./targets/memory.js";
@@ -67,11 +74,14 @@ describe("facilities", () => {
 
   test("hidden facilities are detected rather than reported absent", async () => {
     const target = await memory();
-    const challenged = { ...target, fetch: async () => new Response(null, { status: 401 }) };
+    const challenged = {
+      ...target,
+      anonymousFetch: async () => new Response(null, { status: 401 }),
+    };
     expect(await facilityPresent("authentication", challenged)).toBe(true);
     const second = { ...target, authFetchFor: async () => target.fetch };
     expect(await facilityPresent("secondIdentity", second)).toBe(true);
-    const broken = { ...target, fetch: async () => new Response(null, { status: 500 }) };
+    const broken = { ...target, anonymousFetch: async () => new Response(null, { status: 500 }) };
     await expect(facilityPresent("authentication", broken)).rejects.toThrow();
     const failing = {
       ...target,
@@ -96,7 +106,12 @@ describe("facilities", () => {
       needs: ["authentication"],
       async run() {},
     };
-    const hidden = { ...target, fetch: async () => new Response(null, { status: 403 }) };
+    // The owner's session reads the root; only an uncredentialed read reveals the challenge.
+    const hidden = {
+      ...target,
+      fetch: async () => new Response("owner"),
+      anonymousFetch: async () => new Response(null, { status: 403 }),
+    };
     expect(await evaluateCase(scenario, hidden, features)).toEqual([
       {
         test: "X-auth:absence:authentication",
@@ -111,7 +126,7 @@ describe("facilities", () => {
         reason: "target-lacks:authentication",
       },
     ]);
-    const broken = { ...target, fetch: async () => new Response(null, { status: 500 }) };
+    const broken = { ...target, anonymousFetch: async () => new Response(null, { status: 500 }) };
     expect((await evaluateCase(scenario, broken, features))[0]?.reason).toBe(
       "absence-check-failed:authentication",
     );
@@ -208,6 +223,42 @@ describe("SC-AUTH", () => {
     const auth = fakeAuth(target.root);
     await expect(authCases[0]?.run({ ...target, auth })).resolves.toBeUndefined();
   });
+
+  test("restore reuses a persisted session and clears it on logout", async () => {
+    const auth = fakeAuth("https://pod.example/");
+    await restoreRoundtrip("https://pod.example/", auth, auth.transport);
+    const sticky = fakeAuth("https://pod.example/", { sticky: true });
+    await expect(
+      restoreRoundtrip("https://pod.example/", sticky, sticky.transport),
+    ).rejects.toThrow("Logout");
+    const blank: TargetAuth = {
+      ...auth,
+      restore: async () => ({ fetch: auth.anonymousFetch, async logout() {} }),
+    };
+    await expect(restoreRoundtrip("https://pod.example/", blank, auth.transport)).rejects.toThrow();
+  });
+
+  test("a target without session persistence reports a stable restore gap", async () => {
+    const { restore: _unused, ...auth } = fakeAuth("https://pod.example/");
+    await expect(
+      restoreRoundtrip("https://pod.example/", auth, auth.transport),
+    ).rejects.toMatchObject({
+      reason: "sdk-gap:session-restore",
+    });
+    const target = await memory();
+    const rows = await evaluateCase(
+      authCases[1] as ConformanceCase,
+      { ...target, auth },
+      target.storage.features,
+    );
+    expect(rows[0]).toMatchObject({ status: "fail", reason: "sdk-gap:session-restore" });
+  });
+
+  test("the restore scenario uses the declared facility", async () => {
+    const target = await memory();
+    const auth = fakeAuth(target.root);
+    await expect(authCases[1]?.run({ ...target, auth })).resolves.toBeUndefined();
+  });
 });
 
 /** A scripted subscription so notification helpers can be exercised without a server. */
@@ -270,6 +321,44 @@ describe("SC-NOTIFY helpers", () => {
     expect(await realtimeProbe(ok)).toBe(true);
     const denied = { ...target, fetch: async () => new Response(null, { status: 401 }) };
     await expect(notifyProbe(denied)).rejects.toThrow();
+  });
+
+  test("the LWS probe sends an LWS subscription request", () => {
+    const lws = probeSubscription("lws", "https://pod.example/");
+    expect(lws.contentType).toBe("application/lws+json");
+    expect(JSON.parse(lws.body)).toMatchObject({
+      "@context": ["https://www.w3.org/ns/lws/v1"],
+      topic: ["https://pod.example/"],
+    });
+    expect(probeSubscription("solid", "https://pod.example/").contentType).toBe(
+      "application/ld+json",
+    );
+  });
+
+  test("a route that refuses the probe body still exists", async () => {
+    const target = await memory("lws");
+    for (const status of [400, 415, 422]) {
+      const refusing = { ...target, fetch: async () => new Response(null, { status }) };
+      expect(await notifyProbe(refusing)).toBe(true);
+    }
+  });
+
+  test("a webhook-only target reports the relay gap", async () => {
+    const target = await memory();
+    const liveUpdates = target.storage.features.liveUpdates;
+    const webhookOnly = {
+      ...target,
+      storage: {
+        ...target.storage,
+        features: {
+          ...target.storage.features,
+          liveUpdates: { ...liveUpdates, detail: { ...liveUpdates.detail, channels: ["webhook"] } },
+        },
+      },
+    } as unknown as RunningTarget;
+    await expect(pushSubscription(webhookOnly, [target.root], "resource")).rejects.toMatchObject({
+      reason: "sdk-gap:notify-relay",
+    });
   });
 
   test("advertised push without a working channel fails instead of polling", async () => {
