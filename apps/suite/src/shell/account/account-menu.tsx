@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -35,12 +36,20 @@ export function AccountMenu() {
   if (!active) return null;
   const signout = async (all: boolean) => {
     setOpen(false);
+    // Signing out of the active account leaves the others signed in; the first one takes over.
+    const next = all ? undefined : accounts.find((account) => account.id !== active.id);
+    const current = location.pathname + location.search + location.hash;
     try {
       await (all ? signOutAll() : signOut(active.id));
     } catch {
       toast.error(t("account.signOutError"));
     } finally {
-      if (all || accounts.length === 1) router.replace("/welcome");
+      if (!next) router.replace("/welcome");
+      else {
+        const destination = routeAfterSwitch(current);
+        if (destination !== current) router.replace(destination);
+        toast(t("account.nowUsing", { name: next.name }));
+      }
     }
   };
   return (
