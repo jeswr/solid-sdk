@@ -657,7 +657,7 @@ STRAINS = [
      ['research-data-access', 'cohort-count', 'probing-counterparty', 'salary-benchmark']),
     ('many', 'More than one principal',
      'Two applicants, two parents, a daughter acting for her father.',
-     'Each principal has a mandate of their own. An agreement that binds several needs each one\'s approval of the same terms. Authority passed on can only narrow.',
+     'Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. Authority passed on can only narrow.',
      'Who may decide for whom is law, and differs by place and by family.',
      ['joint-mortgage', 'consent-for-a-child', 'carer-acts-for-parent', 'home-purchase']),
     ('own-words', 'What the agent itself writes',

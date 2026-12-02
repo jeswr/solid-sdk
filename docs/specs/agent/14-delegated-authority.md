@@ -21,8 +21,9 @@ trust framework layer covers the third, and a domain profile states the fourth.
 ## What a delegated authority suite must define
 
 - **AU-1. The mandate.** What is signed: which actions, for which purposes, with which
-  parties or kinds of party, within which limits, from when until when, and which actions
-  need the principal's approval first. In ODRL's words the principal is the assigner and the
+  parties or kinds of party, within which limits, from when until when, which actions
+  need approval first, and who may give it: the principal, or a designated approver named
+  as a person or as a role in an organization. In ODRL's words the principal is the assigner and the
   agent is the assignee.
 - **AU-2. Who can grant.** Whose signature makes a mandate effective, and how the receiver
   ties that signature to the principal.
@@ -77,10 +78,12 @@ approved it. Three levels are defined:
 **Asking for more.** A receiver sets the level it needs for each kind of action. When the
 level presented is too low, the mandate verdict is `ask-more` with reason
 `assurance-insufficient`, and the receiver sends a `challenge` naming the level and the
-methods it accepts. The agent's outbound gate treats getting a stronger approval as an action
-that needs the principal: it asks them, in words built by the gate, to approve the same
-mandate at that level. The new approval statement is attached and the request is sent again
-with the same content and a new message identifier.
+methods it accepts. When the receiver asks for stronger approval of the mandate itself
+(CORE-IN-8), the outbound gate asks the principal to approve the same mandate at that
+level. The gate builds the request. The new approval statement is attached and the request
+is sent again with the same content and a new message identifier. When the receiver asks
+for stronger approval of the action, the gate asks the approver the mandate authorizes for
+that action (CORE-OUT-7, CORE-OUT-8).
 
 The receiver checks the identity provider through its trust framework suite, like any other
 source: is this provider accepted for attesting approvals at this level.
@@ -126,9 +129,9 @@ and this suite is a sketch that records where they would fit.
 
 Not normative. Approval fatigue is a known failure: a person asked too often approves
 without reading. The mandate is the main defense, because it lets routine actions go without
-asking. Beyond that, an implementation should group requests where the rule allows, should
-rank them by what is at stake, and should never show the principal text written by the core
-(CORE-OUT-7).
+asking. An implementation should group requests where the rule allows and rank them by
+what is at stake. The gate builds the request shown to the approver the mandate authorizes.
+The core never writes the request (CORE-OUT-7).
 
 ## Open questions
 
