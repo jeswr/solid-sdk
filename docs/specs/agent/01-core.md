@@ -266,9 +266,11 @@ on.
   as a request. `evidence-missing` is only for evidence that is absent. Where a statement
   of a needed kind arrived and was not admitted, that failure decides the reply and the
   reason under CORE-E-9: `stale-data` for one that is too old, `structured-form-required`
-  for one that came only as unstructured content, and so on. A kind is also covered, for
-  one action only, by a statement an approver chose to rely on under the exception in
-  CORE-E-2.
+  for one that came only as unstructured content, and so on. That holds only while the
+  kind is not otherwise covered. When a kind is already covered, a further statement of
+  that kind that fails is not admitted, and its failure does not hold up the operation or
+  decide the reply. A kind is also covered, for one action only, by a statement an approver
+  chose to rely on under the exception in CORE-E-2.
 - **CORE-E-12.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.

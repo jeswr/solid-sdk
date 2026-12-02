@@ -250,6 +250,21 @@ rules. Deciding to accept an issuer is validation, not verification.
   message that passed stay admitted. The operation does not go ahead, and the core is not
   handed the message as a request to act on.
 
+CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
+[reliance document](16b-reliance.md), as follows. This reading is part of this document.
+
+- `evidence-missing` in CORE-IN-21 is for a kind of claim of which no statement arrived.
+  Where a statement of a needed kind arrived and failed, CORE-IN-20 decides the outcome and
+  the reason is the one the statement failed for, such as `stale-data` or
+  `structured-form-required`.
+- In CORE-IN-20, an operation "needs a claim of that kind" only while the kind is not
+  covered under CORE-IN-21. A failed statement of a kind that is already covered is not
+  admitted, and the operation is not held up for it.
+- A statement that an approver chose to rely on under RL-8 is still not admitted. It covers
+  its kind for the one action the approver approved. The stop that CORE-IN-20 requires for
+  an action that depends on a claim that was not admitted does not apply to that action.
+  It applies to every other action that depends on the statement.
+
 ### 5.3 Outbound checks
 
 An **action** is anything that has an effect outside the agent: sending a message, calling a

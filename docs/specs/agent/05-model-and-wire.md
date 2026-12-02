@@ -127,6 +127,11 @@ agent needs to know which is in use.
 
 ## Inside an agent
 
+The clauses in this section, MW-19 to MW-22, describe the inside of an agent. They apply to
+an implementation that claims Answerable Decision Semantics. Another party cannot observe
+them. Any other engine owes the result they protect: what it decides, and the reason it
+gives, do not depend on how a message was laid out as bytes.
+
 - **MW-19. Checks read the graph.** This clause applies to an implementation that claims
   Answerable Decision Semantics. Every check of both gates, and every mechanism a check
   calls, reads through typed access to the graph: the message, the statements it carries,

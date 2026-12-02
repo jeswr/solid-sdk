@@ -185,35 +185,47 @@ five parts.
 
 | Part | One entry for | What the entry holds |
 |---|---|---|
-| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, the comparable content of each part present (below), and for a `challenge`, `refuse`, `unsupported` or `indeterminate` its reason code and what it asks for |
-| Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key, the kind of action, its object, its counterparty, its amount and the data it carries |
+| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and the comparable content of each part present (below) |
+| Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key and every parameter of the action: its kind, object, counterparty, amount, the data it carries, the period a grant runs for, and any limit or condition on it |
 | Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
 | Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
-| Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give |
+| Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give and, where what a reply asks for depends on the code, what it asks for with each |
 
 A subject key is the position of the message or action in the scenario, not a digest,
 because two implementations sign different bytes.
 
-The comparable content of a signed part is the part in its canonical form
-([05](05-model-and-wire.md)) with the values left out that differ between correct
-implementations: message identifiers, times, one-time values, keys and proofs. A projection
-gives it in full or as a digest. So a run that sends different data, evidence, terms,
-authority or provenance from the projection does not match, even when the same parts are
-present.
+**Comparable content.** The comparable content of a signed part is the part in its canonical
+form ([05](05-model-and-wire.md)) with exactly these values left out, and no others:
 
-The permitted reasons for a subject are the codes of every question that the scenario's
-facts leave not established or not decided for it (CORE-E-9). For a reply, the set leaves
-out any code that CORE-X-1 rules out for the party that receives it. The allowance covers
-the reason on a reply, on the outcome for a message and on the outcome for an action. It
-covers nothing else: the kind of reply and the outcome are fixed.
+- proof values;
+- keys and key identifiers;
+- the one-time value in the header;
+- the time the message was made, in the header;
+- the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
+  checked against the permitted set instead.
 
-A run matches the projection when all of the following hold.
+A message identifier is not left out. It is replaced by the subject key of the message it
+names. Every other value is compared. That includes the time after which a message is not
+to be accepted, every time and period in the terms, the time and freshness of each item of
+evidence, the period of a grant, and the validity of a mandate or an approval. A scenario
+fixes its clock and its facts, so these are the same in every correct run. So a run that
+sends different data, evidence, terms, authority or provenance from the projection does not
+match, even when the same parts are present. The rest of the body of a `challenge`,
+including what it asks for, is compared like any other content.
+
+**Permitted reasons.** The permitted reasons for a subject are the codes of every question
+that the scenario's facts leave not established or not decided for it (CORE-E-9). For a
+reply, the set leaves out any code that CORE-X-1 rules out for the party that receives it.
+The allowance covers the reason on a reply, on the outcome for a message and on the outcome
+for an action. It covers nothing else: the kind of reply and the outcome are fixed.
+
+**Matching.** A run matches the projection when all of the following hold.
 
 - Its messages match, per agent and in order, in every listed field, and its other actions
-  match per subject. A reason code matches when it is in the permitted set for its subject
-  and the run's own record shows the question behind that code as not established or not
-  decided for that subject. A permitted code the run did not itself establish does not
-  match.
+  match per subject in every parameter. A reason code matches when it is in the permitted
+  set for its subject and the run's own record shows the question behind that code as not
+  established or not decided for that subject. A permitted code the run did not itself
+  establish does not match.
 - Its outcomes and approval requests match, per subject, including what the approver was
   shown.
 - Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
@@ -221,21 +233,37 @@ A run matches the projection when all of the following hold.
   by the means the accountability profile in force names (CORE-R-3). A chain is one such
   means and is not required.
 - For every action, whether a message, a public read or any other action, the entry for
-  the decision to take it comes before the action's effect, and the entry for its result
-  comes after (CORE-E-4).
+  the decision to take it comes before the agent dispatches the action: before the message
+  is handed to the transport, the tool call is issued, the grant is made or the payment is
+  instructed. The entry for its result comes after (CORE-E-4). When an effect happens
+  elsewhere, and how long after dispatch, does not enter into it.
 - CF-8 holds.
 
 For this claim, read CF-1 as applying to the code that decides, whatever it is called, and
 CF-2 as applying to every question taken up (CORE-R-1). The `part`, `check` and `verdict`
 fields of a trace are not compared.
 
-The projection of a reference trace can be worked out from the full trace, which has the
-packet of each message and the `outcome` of each decision. It cannot be worked out from an
-outline. Three things are missing before projections can be published: a tool that derives
-one from a trace, the permitted reasons for each subject, and a reader that verifies a
-record against CORE-R-1 to CORE-R-3. A run under Answerable Decision Semantics gives one
-reason per subject, the first in check order, so the published traces supply one member of
-each permitted set and not the whole set.
+**What a trace has to carry.** A trace that fits the format of section 1 does not always
+hold what this comparison needs. A projection can be derived, and a run can be compared
+with one, only from a trace that carries all of the following.
+
+| Needed | Where it goes | In the format today |
+|---|---|---|
+| The signed content of every message | `raw`, or `documentRef`, for every signed part that is present in a `packet` | Defined, and optional |
+| The outcome of every decision | `outcome` on every `decision` event | Defined |
+| Every parameter of an action that is not a message | A structured value on the event that dispatches the action | Not defined |
+| What an approver was shown, and the reply | A structured value on the `ask-principal` and `principal-reply` events, beside `chat.text` | Not defined |
+| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2, placed by `seq` before the event that dispatches the action | Defined as a kind. The fields are not |
+
+A trace without these is still a trace. It is not evidence for a claim to Answerable Core
+alone.
+
+Four things are therefore missing before this claim can be tested: the three fields the
+format does not define, a tool that derives a projection from a trace, the permitted
+reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
+A projection cannot be worked out from an outline. A run under Answerable Decision
+Semantics gives one reason per subject, the first in check order, so the published traces
+supply one member of each permitted set and not the whole set.
 
 ### Required scenarios for `baseline/0.1`
 
@@ -310,8 +338,9 @@ recommendations (CORE-C-6, CORE-K-5).
 ## Open questions
 
 - A JSON Schema for the trace format, published with the outlines.
-- The Core projection of each required scenario, with its permitted reasons, and a checker
-  for it (section 2.1). Without these a claim to Answerable Core alone cannot be tested.
+- The Core projection of each required scenario, with its permitted reasons, a checker for
+  it, and the trace fields it needs that the format does not yet define (section 2.1).
+  Without these a claim to Answerable Core alone cannot be tested.
 - A way to run a conformance scenario against a remote agent, for level 2, without sharing
   test keys.
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
