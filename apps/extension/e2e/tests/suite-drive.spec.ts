@@ -19,7 +19,7 @@
  *    account, so the check is that Drive's footer names the extension session and shows no
  *    demo-pod card.
  * 3. "the suite's own sign-out [is] gone": checked on the shell's account menu, which hides
- *    "Manage account" and "Sign out" for an extension account (the extension's toolbar avatar
+ *    "Manage your account" and "Sign out" for an extension account (the extension's toolbar avatar
  *    offers them). "Sign out of all accounts" stays: it ends this origin's binding (I6).
  * 4. "revoking ... sends Drive back to the demo pod on next focus": the shell holds no
  *    credential to renew, so a lost grant removes the account and the person lands on
@@ -106,18 +106,10 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
   extensionId,
 }) => {
   test.setTimeout(120_000);
-  console.log(Date.now() % 1000000, 'DBG start');
   await performLogin(context, extensionId);
-  console.log(Date.now() % 1000000, 'DBG logged in');
 
   // --- /drive needs a session; /signin offers the extension (adaptation 1) ---------------
   const page = await context.newPage();
-  page.on('console', (m) => console.log(Date.now() % 1000000, 'DBG console', m.type(), m.text().slice(0, 300)));
-  page.on('close', () => console.log(Date.now() % 1000000, 'DBG page closed'));
-  page.on('crash', () => console.log(Date.now() % 1000000, 'DBG page crashed'));
-  page.on('pageerror', (e) => console.log(Date.now() % 1000000, 'DBG pageerror', e.message));
-  page.on('framenavigated', (f) => console.log(Date.now() % 1000000, 'DBG nav', f.url()));
-  context.on('close', () => console.log(Date.now() % 1000000, 'DBG context closed'));
   await page.goto(`${SUITE}/drive`);
   await page.waitForURL(`${SUITE}/signin?next=%2Fdrive*`);
   const useExtension = page.getByRole('button', { name: 'Use the Solid extension', exact: true });
@@ -134,16 +126,14 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     consent.getByText('This site can read and change everything in this pod'),
   ).toBeVisible();
   await expect(consent.locator('.targets')).toContainText(POD);
+  // Whole-pod access is never preselected: the person ticks the pod itself.
+  const podBox = consent.getByRole('checkbox', { name: POD, exact: true });
+  await expect(podBox).not.toBeChecked();
+  await podBox.check();
   await clickClosingControl(consent, consent.getByRole('button', { name: 'Share', exact: true }));
 
   // --- Drive lists the seeded pod through window.solid.fetch ------------------------------
-  page.on('console', (m) => console.log(Date.now() % 1000000, 'DBG console', m.type(), m.text().slice(0, 300)));
-  console.log(Date.now() % 1000000, 'DBG consent done');
-  await new Promise((r) => setTimeout(r, 8000));
-  console.log(Date.now() % 1000000, 'DBG url', page.url());
-  console.log(Date.now() % 1000000, 'DBG text', (await page.locator('body').innerText()).slice(0, 1500));
-  console.log(Date.now() % 1000000, 'DBG state', await page.evaluate(async () => { const s = (window as any).solid; return JSON.stringify({ webId: s.webId, grants: s.listGrants ? await s.listGrants() : null, stored: localStorage.getItem('suite.accounts.v1') }); }));
-  await page.waitForURL(`${SUITE}/drive/**`, { timeout: 5000 });
+  await page.waitForURL(`${SUITE}/drive/**`);
   await expect(page.getByRole('heading', { level: 2, name: 'My Drive', exact: true })).toBeVisible();
   const grid = page.getByRole('grid', { name: 'My Drive', exact: true });
   await expect(grid).toBeVisible();
@@ -210,10 +200,10 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     await expect(image).toBeHidden();
 
     // --- No second profile or sign-out for the extension account (adaptation 3) -----------
-    await page.getByRole('button', { name: /^Account menu/ }).click();
+    await page.getByRole('button', { name: /^Account: / }).click();
     const menu = page.getByRole('dialog', { name: 'Account menu' });
     await expect(menu.getByText('Signed in through the Solid browser extension')).toBeVisible();
-    await expect(menu.getByRole('link', { name: 'Manage account', exact: true })).toHaveCount(0);
+    await expect(menu.getByRole('link', { name: 'Manage your account', exact: true })).toHaveCount(0);
     await expect(menu.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
   } finally {
