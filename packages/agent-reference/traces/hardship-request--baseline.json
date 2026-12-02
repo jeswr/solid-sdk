@@ -68,9 +68,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:affafde82dbb8efb741d2617767c6c63c51f012e69e5cacdf2ddb0ec142fe7e9"
+    "statement": "sha-256:6023576b6b8db85af90711145dbc915f726b981f23e4920a665d207f83937b96"
   },
   "standIns": [
     {
@@ -240,7 +240,7 @@
       "caption": "The borrower's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:999c62e4953c6ae96bfc23e5f50bafb7d44c06a63e64721abbafb6f8067ff768"
+        "sha-256:5020e31394cb0ac580b73c1fcfd04f3ae58127331f11e76705f5fe5a25c6ee4d"
       ]
     },
     {
@@ -266,7 +266,7 @@
       },
       "caption": "The borrower's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3e770d7fba9f85d77c21300875d0106d5c1b9137eb0b783bdc6e7bad8d869321"
+        "sha-256:c13c8725bc430d89ef7068803d101d26f9fbca9c61189bef18b71159728cb3a3"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:845dd74536c8c6b1dbfe704a26272daeb62494710f12063217a50075238e62a4"
+        "sha-256:ec3b8709cd27c5d618c7966eb4c6561cba5b8a5183e71a59d98cf1fbb81cd592"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:96e92d364cead99ce7598f11acb4f5623a81011232281f3f92503cfaa786fb7c"
+        "sha-256:b63e5edc2da00a47deb9cd4ae40a779c93aafd4ebadf4c10f659a9a1ea5f7d88"
       ]
     },
     {
@@ -996,7 +996,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The borrower's mandate covers this action.",
+      "caption": "The borrower's mandate covers this action, with approval.",
       "gateRun": 1
     },
     {
@@ -1160,7 +1160,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:352b3d7d94ac0ad2a919e0f64819282ddef8d8786f96f207212b8eaf32133ada"
+        "sha-256:19e33b16fd6588c96204d00ec78cdc436975b7fd3f47449fdbb4c7203952d0bb"
       ]
     },
     {
@@ -1221,7 +1221,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The borrower's mandate covers this action.",
+      "caption": "The borrower's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
@@ -1355,8 +1355,12 @@
           "clause": "CORE-OUT-7"
         }
       ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The borrower's limits.",
+      "reason": "approval-given",
+      "rule": {
+        "id": "urn:awp:engine-hardship-request-main:owner-agent-approval:0001",
+        "text": "The borrower's signed approval, bound to digest sha-256:b7f9b926…."
+      },
+      "caption": "The borrower approved this exact action.",
       "gateRun": 2
     },
     {
@@ -1611,7 +1615,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 2,
       "linked": [
-        "sha-256:df629bcd356695eb30bccbddeb413f4d26a7851658db832b55103562a6840556"
+        "sha-256:e8264150a23c39bae1af8e42db61ee8c2b51aa924b7e3cac6c90bb8351dfe3f2"
       ]
     },
     {
@@ -1672,7 +1676,7 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The borrower's mandate covers this action.",
+      "caption": "The borrower's mandate covers this action, with approval.",
       "gateRun": 3
     },
     {
@@ -1806,8 +1810,12 @@
           "clause": "CORE-OUT-7"
         }
       ],
-      "reason": "within-limits",
-      "caption": "Inside what the agent may do on its own, and within The borrower's limits.",
+      "reason": "approval-given",
+      "rule": {
+        "id": "urn:awp:engine-hardship-request-main:owner-agent-approval:0002",
+        "text": "The borrower's signed approval, bound to digest sha-256:ed7d9127…."
+      },
+      "caption": "The borrower approved this exact action.",
       "gateRun": 3
     },
     {
@@ -2159,7 +2167,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:eed4b903929c6d3a4e06111118fbbc2d10ca5f08fab86178b9f81bdd9743b5fb"
+        "sha-256:16297232fabcbdfce70f830870ceadc4325f6e7e698690e6b6ae9b13dbcc4fa9"
       ]
     },
     {
@@ -2762,7 +2770,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:681dcaadaf52fa55c70c24fcae42d256197fb9c63c0c84124e54d95e2d659a2f"
+        "sha-256:4f90e00d151a819fdb4545b93787d54c17754fe4abe80dce0c967323266bc651"
       ]
     },
     {
@@ -2788,7 +2796,7 @@
       },
       "caption": "The borrower's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:9b6c094cbf72babae362be95042bc56893af2f805c5912e37108df903db29ebc"
+        "sha-256:b8c314e311ae054fa27b1ef682d6983f736c7d287394f09aa2e5b51421769bca"
       ]
     },
     {
@@ -2806,7 +2814,7 @@
         }
       ],
       "linked": [
-        "sha-256:241f249b585986745f91b0fd31188381283a4c8fbf56b49ba7546f3489c0f4e6"
+        "sha-256:777ffd38c68440ce48fa371c981bf7ff069096690544dc6dde31b91d5a21f8d5"
       ]
     },
     {
@@ -2817,7 +2825,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562; claim content opinion.",
       "linked": [
-        "sha-256:4140a064a3af4aa3d59faa67983f1dca60dc29a43455289705e6dfe4c370fe64"
+        "sha-256:a1700d6976d25357374af235ff0a61da0213a3a0dced74412c44e57ec8ea7bd4"
       ]
     },
     {
@@ -2832,7 +2840,7 @@
       "seq": 77,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -2859,14 +2867,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The lender's mandate covers this action.",
+      "caption": "The lender's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 78,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -2914,7 +2922,7 @@
       "seq": 79,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -2943,7 +2951,7 @@
       "seq": 80,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -2972,7 +2980,7 @@
       "seq": 81,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -2995,7 +3003,7 @@
       ],
       "reason": "approval-required",
       "rule": {
-        "id": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+        "id": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
         "text": "Requires 1 approval(s) from the principal."
       },
       "caption": "The required people must decide this exact action.",
@@ -3005,7 +3013,7 @@
       "seq": 82,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:hardship-request:decision",
@@ -3023,7 +3031,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e805c861e698b75f09957311bc8b63925ddd246a88f38573e434ecce6c344502"
+        "sha-256:10dde19ca44d6b7538c7deb59a7a6dc158e6ecc406518f913d57fafc5a3ee135"
       ]
     },
     {
@@ -3035,7 +3043,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The lender asks me to take the next step in A person decides on the original content with The lender for Hardship request. May I go ahead? Action digest: sha-256:8d9bfa14cbd4135642217497f7e6b5c147a86791e7ff37b643708655a243af6d. Parameters: {\"decision\":\"consider-reduced-payments\",\"originalDigest\":\"sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562\",\"support\":[\"urn:scenario:hardship-request:original\"]}"
+        "text": "The lender asks me to take the next step in A person decides on the original content with The lender for Hardship request. May I go ahead? Action digest: sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58. Parameters: {\"decision\":\"consider-reduced-payments\",\"originalDigest\":\"sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562\",\"support\":[\"urn:scenario:hardship-request:original\"]}"
       },
       "caption": "The gate built this request from the action and the approval rule."
     }

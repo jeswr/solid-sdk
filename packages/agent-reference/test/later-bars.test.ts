@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { readFileSync } from "fs";
@@ -224,6 +225,7 @@ it("asks the hiring principal even when rejection cites only the original refere
     parameters: { support: string[]; originalDigest: string };
   };
   reject.intent = patch(reject.intent, { parameters: { support: reference.parameters.support } });
+  reject.params = patch(reject.params, { support: reference.parameters.support });
   change.script.push({
     id: "decline-rejection",
     type: "approve",

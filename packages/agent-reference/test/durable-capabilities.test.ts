@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -80,7 +81,7 @@ it("over-limit payment stops when the mandate gives the principal no discretion"
 });
 it("a person-decision profile defeats an autonomous mandate and resumes only the exact signed approval", async () => {
   const f = await fixture("use", true, {
-    personDecisions: [{ action: "use", decider: "principal" }],
+    personDecisions: [{ action: "use" }],
   });
   const held = await f.pay(f.rt, "judgement");
   expect(held.pendingApproval).toBeDefined();
@@ -129,7 +130,7 @@ it("persists a signed minute-precision owner approval without changing the gate 
   const validUntil = "2026-11-13T10:00Z";
   const run = async (durable: boolean) => {
     const f = await fixture("use", true, {
-      personDecisions: [{ action: "use", decider: "principal" }],
+      personDecisions: [{ action: "use" }],
     });
     let runtime = f.rt;
     const store = durable ? new FileStateStore(file) : f.store;
@@ -310,7 +311,7 @@ it("reconciles an uncertain pre-stop action without retrying on its consumed app
     "use",
     true,
     {
-      personDecisions: [{ action: "use", decider: "principal" }],
+      personDecisions: [{ action: "use" }],
     },
     true,
   );

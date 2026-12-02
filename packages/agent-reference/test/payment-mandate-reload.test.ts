@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -285,13 +286,9 @@ it.each([
   "expired",
   "refused",
 ] as const)("allows only a current, unused owner binding at P6 when the person check passes (%s)", async (status) => {
-  const f = await paymentFixture(
-    "pay",
-    true,
-    { personDecisions: [{ action: "pay", decider: { role: "urn:role:finance" } }] },
-    false,
-    ["urn:payee"],
-  );
+  const f = await paymentFixture("pay", true, { personDecisions: [{ action: "pay" }] }, false, [
+    "urn:payee",
+  ]);
   const held = await f.pay(f.rt, "stored-binding", 600);
   const { actionDigest, conversation, intent } = required(f.rt.pendingApprovals()[0]);
   const stored = {

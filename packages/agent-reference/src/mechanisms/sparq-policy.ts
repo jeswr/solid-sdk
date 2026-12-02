@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { decodeAdapterJson } from "../wire/inspect.js";
 /**
@@ -217,7 +218,12 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
           effect: "indeterminate",
           reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
         };
-      return verdictFromResponse(run.stdout ?? "", run.status, label);
+      const verdict = verdictFromResponse(run.stdout ?? "", run.status, label);
+      if (verdict.effect !== "permit") return verdict;
+      const matches = policy.permissions?.filter(
+        (rule) => rule.id && rule.id === verdict.matchedRule,
+      );
+      return matches?.length === 1 ? { ...verdict, matchedPermission: matches[0] } : verdict;
     },
   };
 }

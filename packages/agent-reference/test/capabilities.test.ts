@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
+import { digestOf } from "../src/core/canonical.js";
 import { CORE_REASON_CODES } from "../src/core/types.js";
 import { loadCase } from "../src/engine/load.js";
 import { patch, runScenario } from "../src/engine/run.js";
@@ -124,7 +126,7 @@ it("does not count repeated signers, missing/expired/withdrawn roles or the requ
     signer: "urn:alice",
     actor: "urn:agent",
     kid: "key-alice",
-    actionDigest: "digest",
+    actionDigest: digestOf(intent),
     conversation: "urn:task",
     issuedAt: "2026-11-13T09:00:00.000Z",
     validUntil: "2026-12-01T00:00:00.000Z",

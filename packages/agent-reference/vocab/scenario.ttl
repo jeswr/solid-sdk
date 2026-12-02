@@ -1610,7 +1610,7 @@ awps:person a rdf:Property;
     rdfs:range rdfs:Resource.
 awps:personDecisions a rdf:Property;
     rdfs:label "person decisions";
-    rdfs:comment "Records decisions reserved for the principal or a designated approver named by role or party identifier.";
+    rdfs:comment "Records decisions requiring human judgment. The mandate authorizes the approver.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdf:List.
 awps:personMayRelyOn a rdf:Property;

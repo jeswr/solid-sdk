@@ -1,8 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import { instantAtOrBefore, instantBefore } from "../core/schema.js";
+import { instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
 export const organisationApprovalSchema = z.strictObject({
@@ -12,8 +13,8 @@ export const organisationApprovalSchema = z.strictObject({
   actor: z.string(),
   actionDigest: z.string(),
   conversation: z.string(),
-  issuedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  issuedAt: iso,
+  validUntil: iso,
 });
 export type OrganisationApproval = z.infer<typeof organisationApprovalSchema> & {
   kid: string;
@@ -47,13 +48,6 @@ export type ApprovalsRule = Readonly<{
   people?: readonly string[];
   distinctFromRequester: boolean;
 }>;
-export const personDeciderSchema = z.union([
-  z.literal("principal"),
-  z.string().min(1),
-  z.strictObject({ role: z.string() }),
-  z.strictObject({ person: approverIdentifierSchema }),
-]);
-export type PersonDecider = z.infer<typeof personDeciderSchema>;
 export type ApprovalState = "pass" | "missing" | "invalid";
 
 export const ORGANISATION_APPROVAL_TYP = "awp-organisation-approval+jws";
@@ -68,7 +62,6 @@ export function checkOrganisationApprovals(input: {
   organization: string;
   requester: string;
   at: string;
-  otherRule?: ApprovalsRule;
   personKeyBound?: (approval: OrganisationApproval) => boolean;
   blocked?: (approval: OrganisationApproval) => boolean;
   requesterMatches?: (approval: OrganisationApproval) => boolean;
@@ -76,10 +69,8 @@ export function checkOrganisationApprovals(input: {
 }): ApprovalState {
   if (input.rule.distinctFromRequester && !input.requester) return "invalid";
   const signers = new Set<string>();
-  const keys = new Set<string>();
-  const personNamed = !!(input.rule.people?.length || input.otherRule?.people?.length);
-  const digest = personNamed ? digestOf(input.intent) : undefined;
-  const at = Date.parse(input.at);
+  const keys = new Map<string, string>();
+  const digest = digestOf(input.intent);
   const roles = input.memory
     .context(input.task)
     .filter(
@@ -101,23 +92,20 @@ export function checkOrganisationApprovals(input: {
           s?.subject === approval.signer &&
           rule.roles?.includes(String(s.role)) &&
           s.status === "active" &&
-          Date.parse(String(s.validFrom)) <= at &&
-          Date.parse(String(s.validUntil)) > at,
+          instantAtOrBefore(s.validFrom, input.at) &&
+          instantBefore(input.at, s.validUntil),
       ) && !bound.some(({ statement }) => statement?.status === "withdrawn")
     );
   };
   for (const approval of input.approvals) {
     if (
-      (digest !== undefined && approval.actionDigest !== digest) ||
+      approval.actionDigest !== digest ||
       !instantBefore(input.at, approval.validUntil) ||
       !instantAtOrBefore(approval.issuedAt, input.at) ||
       input.blocked?.(approval)
     )
       return "invalid";
-    if (!matches(approval, input.rule)) {
-      if (!input.otherRule || !matches(approval, input.otherRule)) return "invalid";
-      continue;
-    }
+    if (!matches(approval, input.rule)) return "invalid";
     if (
       input.rule.distinctFromRequester &&
       (approval.signer === input.requester ||
@@ -125,8 +113,10 @@ export function checkOrganisationApprovals(input: {
         input.requesterMatches?.(approval))
     )
       return "invalid";
+    const previousSigner = keys.get(approval.kid);
+    if (previousSigner && previousSigner !== approval.signer) return "invalid";
     signers.add(approval.signer);
-    keys.add(approval.kid);
+    keys.set(approval.kid, approval.signer);
   }
-  return Math.min(signers.size, keys.size) >= input.rule.count ? "pass" : "missing";
+  return signers.size >= input.rule.count ? "pass" : "missing";
 }

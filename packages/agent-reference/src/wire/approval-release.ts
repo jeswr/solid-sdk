@@ -1,12 +1,20 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 /** Construction/persistence boundary: snapshot the fields the pending continuation will release. */
-import { digestOf } from "../core/canonical.js";
+import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
 import type { ActionIntent, Json, JsonObject, OperationRef } from "../core/types.js";
 import type { ApprovalReleaseBinding } from "../gates/approval-release.js";
 import { actionDigest } from "../mechanisms/mandate.js";
 import { copyData } from "../model/copy.js";
-import type { HandlerReply, OutboundPlan } from "../runtime/operations.js";
+import type { EffectPlan, HandlerReply, OutboundPlan } from "../runtime/operations.js";
+
+/** Pass a detached, canonical value to an adapter when an approval binds its input. */
+export function effectAdapterParameters(plan: EffectPlan): JsonObject {
+  return plan.intent.effectAdapter
+    ? (JSON.parse(canonicalJson(plan.params)) as JsonObject)
+    : copyData(plan.params);
+}
 
 export function intentEvidenceMatches(value: string, digest: string): boolean {
   try {

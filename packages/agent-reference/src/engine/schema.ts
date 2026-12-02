@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
@@ -18,7 +19,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
-import { approvalsRuleSchema, personDeciderSchema } from "../gates/approvals.js";
+import { approvalsRuleSchema } from "../gates/approvals.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
@@ -200,7 +201,6 @@ const baseDomainProfileSchema = z.strictObject({
     .array(
       z.strictObject({
         action: z.string(),
-        decider: personDeciderSchema,
       }),
     )
     .default([]),

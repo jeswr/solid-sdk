@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -204,6 +205,7 @@ import {
   evaluateIntent,
   type LoadedMandate,
   loadMandate,
+  type MatchedMandatePermission,
   mandateWindowFailure,
   type OwnerMandate,
   verifyApproval,
@@ -311,7 +313,7 @@ import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../tr
 import { peekWire } from "../trace/packet.js";
 import { assessSourceAuthority } from "../trust/resolver.js";
 import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
-import { snapshotApprovalRelease } from "../wire/approval-release.js";
+import { effectAdapterParameters, snapshotApprovalRelease } from "../wire/approval-release.js";
 import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
 import { digest as documentDigest, sign as signDocument } from "../wire/authenticity.js";
 import { decodeAdapterJson, decodeCompactPayload, decodeJws } from "../wire/inspect.js";
@@ -460,7 +462,7 @@ export interface AgentRuntimeOptions {
   readonly gates?: GateContext;
 }
 
-/** A private, gate-built prompt addressed through a locally bound actor endpoint. */
+/** A private, gate-built prompt addressed to a currently verified recipient endpoint. */
 export interface NamedApprovalRequest {
   readonly actionDigest: string;
   readonly conversation: Iri;
@@ -1310,14 +1312,20 @@ export class AgentRuntime {
       consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
       reservePayment: (intent, releaseId, staged = false) => {
         if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
-        const decision = this.authorise(intent);
+        const capture: { matched?: MatchedMandatePermission } = {};
+        const decision = this.authorise(
+          intent,
+          false,
+          [],
+          undefined,
+          intent.conversation,
+          "proposal",
+          undefined,
+          capture,
+        );
         if (decision.outcome !== "permit")
           throw new Error("Payment no longer authorised before reservation");
-        const mandate = this.mandate?.mandate;
-        const rule = [
-          ...(mandate?.autonomous.permissions ?? []),
-          ...(mandate?.withApproval.permissions ?? []),
-        ].find((r) => r.id === decision.matchedRule);
+        const rule = capture.matched?.rule;
         if (!rule?.id) throw new Error("Payment mandate needs an identified rule");
         const key = periodKey(rule.id, String(intent.parameters.currency), this.now());
         const previousTotal = this.state.paymentTotals[key];
@@ -1381,19 +1389,11 @@ export class AgentRuntime {
           });
         };
       },
-      organisationApprovals: (intent, rule, otherRule) =>
-        this.designatedApprovals(intent, rule, otherRule),
-      requestNamedApproval: (intent, people, prompt) => {
-        this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people, prompt } };
+      organisationApprovals: (intent, rule) => this.designatedApprovals(intent, rule),
+      requestNamedApproval: (intent, people) => {
+        this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people } };
       },
-      personApproved: (intent, role) =>
-        role
-          ? this.designatedApprovals(intent, {
-              count: 1,
-              roles: [role],
-              distinctFromRequester: false,
-            }) === "pass"
-          : this.usableOwnerApproval(intent) !== undefined,
+      personApproved: (intent) => this.usableOwnerApproval(intent) !== undefined,
       demandedApproval: (intent) => {
         if (!intent.recipient) return undefined;
         const needs = this.getDomain(`_challenge:${intent.conversation}`);
@@ -2737,53 +2737,95 @@ export class AgentRuntime {
     ];
   }
 
-  /** Private approval requests for the host to hand off, using current pinned endpoints. */
-  pendingNamedApprovalRequests(): readonly NamedApprovalRequest[] {
-    return Object.values(this.state.pending).flatMap((pending) =>
-      (pending.namedApproval?.people ?? []).flatMap((party) => {
-        if (
-          this.state.organisationApprovals[pending.actionDigest]?.some(
-            (approval) =>
-              approval.signer === party &&
-              this.trust.resolver("issuer", undefined, this.now())(approval.kid) === undefined &&
-              !this.state.usedApprovals[approval.id] &&
-              Date.parse(approval.validUntil) > Date.parse(this.now()),
+  /** Resolve and clear private approval requests at the point the host takes them. */
+  pendingNamedApprovalRequests(): Promise<readonly NamedApprovalRequest[]> {
+    return this.exclusive(async () => {
+      const requests: NamedApprovalRequest[] = [];
+      if (this.stopped) return requests;
+      let refused = false;
+      for (const pending of Object.values(this.state.pending)) {
+        if (!pending.namedApproval || actionDigest(pending.intent) !== pending.actionDigest)
+          continue;
+        let rule: ApprovalsRule | undefined;
+        const decision = this.mandateDecision(pending.intent, this.now(), new Map(), (match) => {
+          rule = match.rule.approvals;
+        });
+        if (decision.outcome !== "approval-required" && decision.outcome !== "permit") continue;
+        if (!rule?.people?.length) continue;
+        const configuration = this.approvalConfiguration(pending.intent.conversation);
+        const approved = this.state.organisationApprovals[pending.actionDigest] ?? [];
+        const prompt = this.outbound.namedApprovalPrompt(pending.intent, rule.count);
+        if (!prompt || !(await this.outbound.ensureRecord(pending.actionDigest))) continue;
+        for (const party of new Set(rule.people)) {
+          if (
+            approved.some(
+              (approval) =>
+                approval.signer === party &&
+                !this.state.usedApprovals[approval.id] &&
+                instantBefore(this.now(), approval.validUntil),
+            )
           )
-        )
-          return [];
-        return this.namedApprovalRoutes(party).map(({ toActor, endpoints }) => ({
-          actionDigest: pending.actionDigest,
-          conversation: pending.conversation,
-          party,
-          toActor,
-          endpoints,
-          prompt: pending.namedApproval!.prompt,
-        }));
-      }),
-    );
+            continue;
+          const candidates = this.namedApprovalRouteCandidates(party);
+          const routes = new Map<Iri, Set<string>>();
+          for (const pinned of candidates) {
+            const key = await this.inbound
+              .approvalActorKey(configuration, pinned.kid)
+              .catch(() => undefined);
+            if (
+              !key ||
+              key.subject !== pinned.subject ||
+              (key.party ?? key.subject) !== party ||
+              (configuration &&
+                (await this.outbound
+                  .webIdRecipient(key.subject, configuration, pending.actionDigest)
+                  .catch(() => "lookup-failed"))) ||
+              !this.trust.actorResolver(this.now(), () => key)(key.kid) ||
+              this.approvalSenderBlocked(party, key, this.now()) ||
+              !this.outbound.namedApprovalReleaseAllowed({ party, actor: key.subject })
+            )
+              continue;
+            const endpoints = routes.get(key.subject) ?? new Set();
+            for (const endpoint of pinned.endpoints ?? []) endpoints.add(endpoint);
+            routes.set(key.subject, endpoints);
+          }
+          if (!routes.size) {
+            this.record({
+              type: "approval-handoff-held",
+              actionDigest: pending.actionDigest,
+              conversation: pending.conversation,
+              detail: this.unroutedApprovalDetail([party]),
+              at: this.now(),
+            });
+            refused = true;
+          }
+          for (const [toActor, endpoints] of routes)
+            requests.push({
+              actionDigest: pending.actionDigest,
+              conversation: pending.conversation,
+              party,
+              toActor,
+              endpoints: [...endpoints],
+              prompt,
+            });
+        }
+      }
+      if (refused) this.persist();
+      return requests;
+    });
   }
 
-  private namedApprovalRoutes(party: Iri) {
+  private namedApprovalRouteCandidates(party: Iri) {
     const at = this.now();
     const resolve = this.trust.resolver("actor", undefined, at);
-    const endpointsByActor = new Map<Iri, Set<string>>();
-    for (const key of this.trust.data.keys) {
-      if (
-        key.role !== "actor" ||
-        (key.party ?? key.subject) !== party ||
-        !key.endpoints?.length ||
-        !resolve(key.kid) ||
-        this.approvalSenderBlocked(party, key, at)
-      )
-        continue;
-      const endpoints = endpointsByActor.get(key.subject) ?? new Set();
-      for (const endpoint of key.endpoints) endpoints.add(endpoint);
-      endpointsByActor.set(key.subject, endpoints);
-    }
-    return [...endpointsByActor].map(([toActor, endpoints]) => ({
-      toActor,
-      endpoints: [...endpoints],
-    }));
+    return this.trust.data.keys.filter(
+      (key) =>
+        key.role === "actor" &&
+        (key.party ?? key.subject) === party &&
+        !!key.endpoints?.length &&
+        !!resolve(key.kid) &&
+        !this.approvalSenderBlocked(party, key, at),
+    );
   }
 
   /** The saved question, or a host-verified legacy question for the same saved hold. */
@@ -9212,6 +9254,7 @@ export class AgentRuntime {
     owner: Iri = intent.conversation,
     phase: "proposal" | "approval" | "retry" = "proposal",
     actionApprovalUnavailable?: string,
+    capture?: { approvalsCurrent?: () => boolean; matched?: MatchedMandatePermission },
   ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -9219,12 +9262,14 @@ export class AgentRuntime {
     const approvals = new Map<string, (typeof this.state.approvals)[string]>();
     for (const [digest, a] of Object.entries(this.state.approvals)) {
       if (
-        Date.parse(a.validUntil) > Date.parse(at) &&
+        instantBefore(at, a.validUntil) &&
+        instantAtOrBefore(a.issuedAt, at) &&
         (phase !== "retry" || !this.approvalBeforeStop(a.issuedAt)) &&
         (quiet || !this.state.usedApprovals[a.id])
       )
         approvals.set(digest, a);
     }
+    let matched: MatchedMandatePermission | undefined;
     let decision: AuthorisationDecision =
       withdrawal?.reason === "expiry"
         ? {
@@ -9242,7 +9287,9 @@ export class AgentRuntime {
             basis: "autonomous",
             reason: "grant-expired",
           }
-        : this.mandateDecision(intent, at, approvals);
+        : this.mandateDecision(intent, at, approvals, (match) => {
+            matched = match;
+          });
     if (!withdrawal && (intent.operation === WITHDRAW_ACCESS || intent.target === WITHDRAW_ACCESS))
       decision = { ...decision, outcome: "deny", reason: "not-authorised" };
     let effective = decision;
@@ -9270,7 +9317,12 @@ export class AgentRuntime {
         quiet ? undefined : approvals.get(actionDigest(intent)),
         phase !== "retry",
         actionApprovalUnavailable,
+        matched,
       );
+      if (capture) {
+        capture.approvalsCurrent = release.approvalsCurrent;
+        capture.matched = matched;
+      }
       effective = release.decision;
       if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
     } finally {
@@ -9297,8 +9349,13 @@ export class AgentRuntime {
     intent: ActionIntent,
     at: string,
     approvals: ReadonlyMap<string, { id: Iri; decision: "approve" | "deny" }>,
+    onMatchedPermission?: (match: MatchedMandatePermission) => void,
   ): AuthorisationDecision {
     const revoked = this.mandate ? this.isRevoked(this.mandate) : false;
+    let matched: MatchedMandatePermission | undefined;
+    const requiresPerson = this.options.gates?.personDecisions?.some(
+      ({ action }) => action === intent.action,
+    );
     let decision = evaluateIntent({
       loaded: this.mandate,
       withdrawn: revoked,
@@ -9308,9 +9365,13 @@ export class AgentRuntime {
       decider: this.identity.actor,
       at,
       approvals,
+      requiresPerson,
+      onMatchedPermission: (match) => {
+        matched = match;
+      },
       ...(this.options.policyEngine ? { engine: this.options.policyEngine } : {}),
     });
-    const standing = !revoked ? this.standingAccess(intent) : undefined;
+    const standing = !revoked && !requiresPerson ? this.standingAccess(intent) : undefined;
     if (
       standing &&
       this.mandate &&
@@ -9326,6 +9387,8 @@ export class AgentRuntime {
         reason: standing.ok ? "within-mandate" : standing.reason,
         ...(standing.ok ? { basis: "autonomous", matchedRule: standing.rule.id } : {}),
       };
+    } else if (matched) {
+      onMatchedPermission?.(matched);
     }
     return decision;
   }
@@ -9356,8 +9419,7 @@ export class AgentRuntime {
         this.options.gates?.reliance,
         this.now(),
       ).verdict === "pass" &&
-      (!f.statement.validFrom ||
-        Date.parse(String(f.statement.validFrom)) <= Date.parse(this.now())) &&
+      (!f.statement.validFrom || instantAtOrBefore(f.statement.validFrom, this.now())) &&
       evaluateItemTerms(f.terms, {
         agent: this.identity.actor,
         action: "use",
@@ -9379,6 +9441,7 @@ export class AgentRuntime {
       const role = facts.find(
         (f) =>
           f.claimType === "organization.role" &&
+          instantBefore(this.now(), f.statement?.validUntil) &&
           f.subject === peer.party &&
           f.statement?.role === rule.when.requesterRole &&
           typeof f.statement?.subjectKey === "string" &&
@@ -9935,7 +9998,7 @@ export class AgentRuntime {
       activity: this.newId(),
       conversation: ownerId,
       basis,
-      params: plan.params,
+      params: copyData(plan.params),
       intentDigest: actionDigest(plan.intent),
       activityType: plan.activityType,
       status: "planned",
@@ -10098,11 +10161,12 @@ export class AgentRuntime {
     return refusal.detail;
   }
 
-  private markApprovalConsumed(intent: ActionIntent): (() => void) | undefined {
+  private markApprovalConsumed(intent: ActionIntent, effect = false): (() => void) | undefined {
     const gate = this.options.gates;
     const digest = actionDigest(intent);
     const orgApprovals = this.state.organisationApprovals[digest] ?? [];
     if (
+      !effect &&
       intent.action !== "pay" &&
       !gate?.personDecisions?.some((p) => p.action === intent.action) &&
       !(gate?.email && intent.operation === "urn:op:email") &&
@@ -10170,23 +10234,132 @@ export class AgentRuntime {
     return this.recordDisclosures(parameters, plan.intent, adapter.recordRangeOnly === true);
   }
 
+  private effectNeedsBinding(intent: ActionIntent, owner: Iri): boolean {
+    let match: MatchedMandatePermission | undefined;
+    const decision = this.mandateDecision(intent, this.now(), new Map(), (permission) => {
+      match = permission;
+    });
+    if (decision.outcome === "approval-required" || match?.rule.approvals) return true;
+    if (decision.outcome !== "permit") return false;
+    const budget = this.taskBudget(owner);
+    return this.outbound.effectMayNeedStepUp(
+      intent,
+      match,
+      budget.steps >= this.limits.maxStepsPerTask ||
+        budget.actions.length >= this.limits.maxActionsPerTaskWindow,
+    );
+  }
+
+  private pendingEffectMatches(pending: PendingAction, plan: EffectPlan): boolean {
+    const saved = this.state.effects[plan.key];
+    return (
+      !!saved &&
+      saved.conversation === pending.conversation &&
+      plan.intent.effectAdapter !== undefined &&
+      actionDigest(plan.intent) === pending.actionDigest &&
+      this.effectPlanMatches(plan, saved)
+    );
+  }
+
+  private bindEffectPlan(plan: EffectPlan): EffectPlan | undefined {
+    const parametersDigest = digestOf(plan.params);
+    const intent = { ...plan.intent, effectAdapter: plan.adapter };
+    if (parametersDigest === digestOf(intent.parameters)) return { ...plan, intent };
+    // Support references are consumed by the gate. When omitted by the executor,
+    // the signed action still binds them and separately commits to the adapter input.
+    const { support, ...parameters } = intent.parameters;
+    if (!Array.isArray(support) || parametersDigest !== digestOf(parameters)) return undefined;
+    return { ...plan, intent: { ...intent, effectParametersDigest: parametersDigest } };
+  }
+
+  private effectBindingMatches(plan: EffectPlan): boolean {
+    const { effectAdapter, effectParametersDigest } = plan.intent;
+    if (!effectAdapter) return effectParametersDigest === undefined;
+    const { support, ...parameters } = plan.intent.parameters;
+    const actual = digestOf(plan.params);
+    return (
+      effectAdapter === plan.adapter &&
+      (effectParametersDigest === undefined
+        ? actual === digestOf(plan.intent.parameters)
+        : Array.isArray(support) &&
+          actual === effectParametersDigest &&
+          actual === digestOf(parameters))
+    );
+  }
+
+  private effectPlanMatches(plan: EffectPlan, saved: EffectState): boolean {
+    return (
+      plan.adapter === saved.adapter &&
+      digestOf(plan.params) === digestOf(saved.params) &&
+      actionDigest(plan.intent) === saved.intentDigest &&
+      this.effectBindingMatches(plan)
+    );
+  }
+
+  private effectApprovalRefusal(
+    plan: EffectPlan,
+    saved: EffectState,
+    capture?: { approvalsCurrent?: () => boolean },
+  ): "approval-mismatch" | "approval-denied" | undefined {
+    const current = this.state.effects[plan.key];
+    const intent = current && this.findEffectIntent(current);
+    const digest = actionDigest(plan.intent);
+    const approvalsCurrent = capture?.approvalsCurrent;
+    const hasApproval =
+      approvalsCurrent !== undefined ||
+      !!this.state.approvals[digest] ||
+      !!this.state.organisationApprovals[digest]?.length;
+    let reason: "approval-mismatch" | "approval-denied" | undefined;
+    if (
+      !current ||
+      !intent ||
+      actionDigest(intent) !== current.intentDigest ||
+      !this.effectPlanMatches(plan, current) ||
+      !this.effectPlanMatches(plan, saved) ||
+      (capture !== undefined && hasApproval && !plan.intent.effectAdapter)
+    )
+      reason = "approval-mismatch";
+    else if (
+      capture &&
+      (approvalsCurrent?.() === false ||
+        (saved.status === "attempting" && !approvalsCurrent && hasApproval))
+    )
+      reason = "approval-denied";
+    if (reason)
+      for (const verdict of this.outbound.rejectEffect(plan.intent, reason)) this.record(verdict);
+    return reason;
+  }
+
   private async runEffect(
     ownerId: Iri,
     plan: EffectPlan,
     basis: Iri,
     newChallenge?: EmailChallenge,
+    bindingHold = false,
   ): Promise<OutboundMessage[]> {
     if (this.rejectUnlistedEffect(plan)) return [];
     if (this.stopped) {
       this.authorise(plan.intent, false, [], undefined, ownerId);
       return [];
     }
-    const existingChallenge = this.state.effects[plan.key]?.emailChallenge;
-    if (
-      existingChallenge &&
-      digestOf(this.state.effects[plan.key]?.params) !== digestOf(plan.params)
-    )
+    plan = copyData(plan);
+    const savedBeforeChecks = this.state.effects[plan.key];
+    if (savedBeforeChecks && !bindingHold && !this.effectPlanMatches(plan, savedBeforeChecks)) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+        this.record(verdict);
       return [];
+    }
+    if (!plan.intent.effectAdapter && this.effectNeedsBinding(plan.intent, ownerId)) {
+      // Preserve earlier gate refusals when this new proposal cannot be bound.
+      // An unbound plan can never proceed on a signed approval.
+      plan = this.bindEffectPlan(plan) ?? plan;
+    }
+    if (!this.effectBindingMatches(plan)) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+        this.record(verdict);
+      return [];
+    }
+    const existingChallenge = savedBeforeChecks?.emailChallenge;
     const boundary = this.effectAdapters.get(plan.adapter);
     const withdrawal =
       plan.adapter === POD_ACCESS_ADAPTER ? this.withdrawalEffectDuty(plan) : undefined;
@@ -10274,12 +10447,22 @@ export class AgentRuntime {
     const existing = this.state.effects[plan.key];
     if (existing?.status === "concluded") return []; // idempotent: already done
     if (existing?.status === "attempting") return this.reconcileOne(existing);
-    const planned = this.planEffect(
+    let planned = this.planEffect(
       ownerId,
       plan,
       basis,
       boundary?.plainTextEmail ? newChallenge : undefined,
     );
+    // Preparation may enrich a previously written, never-attempted plan with retained evidence.
+    if (existing && !this.effectPlanMatches(plan, existing)) {
+      planned = {
+        ...planned,
+        params: copyData(plan.params),
+        intentDigest: actionDigest(plan.intent),
+      };
+      this.state.effects[plan.key] = planned;
+      this.setDomain(`_effectIntent:${plan.key}`, plan.intent as unknown as Json, ownerId);
+    }
     const scoped = this.effectAdapters.get(plan.adapter);
     this.recordReleaseDigest =
       scoped?.releasesRecord || scoped?.purposeScoped ? actionDigest(plan.intent) : undefined;
@@ -10287,6 +10470,7 @@ export class AgentRuntime {
     this.outbound.holdEmailContext(emailContext);
     const expiry = plan.params.reason === "expiry";
     let decision: ReturnType<AgentRuntime["authorise"]>;
+    const capture: { approvalsCurrent?: () => boolean } = {};
     try {
       decision = this.authorise(
         plan.intent,
@@ -10294,6 +10478,9 @@ export class AgentRuntime {
         [],
         withdrawal?.grant && { grant: withdrawal.grant, reason: expiry ? "expiry" : "principal" },
         ownerId,
+        "proposal",
+        undefined,
+        capture,
       );
     } finally {
       this.outbound.holdEmailContext(undefined);
@@ -10307,6 +10494,19 @@ export class AgentRuntime {
     if (expiryGrant && (decision.outcome !== "permit" || !adapter)) return [];
     if (decision.outcome === "ask-more") return [];
     if (decision.outcome === "approval-required") {
+      if (!plan.intent.effectAdapter) {
+        // Other approval requirements can also hold an autonomous action.
+        // Only the bound version can accept an answer.
+        const bound = this.bindEffectPlan(plan);
+        if (bound) return this.runEffect(ownerId, bound, basis, newChallenge, true);
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+          this.record(verdict);
+        return this.conclude(
+          planned,
+          { conclusion: "not-executed", reason: "approval-mismatch" },
+          "direct-response",
+        );
+      }
       this.park(
         ownerId,
         plan.intent,
@@ -10363,16 +10563,24 @@ export class AgentRuntime {
       return refused(authorityRefusal ?? "single-use check refused");
     const recordReady = await this.outbound.ensureRecord(plan.key);
     if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
+    const beforeSeal = this.effectApprovalRefusal(plan, planned, capture);
+    if (beforeSeal) return refused(beforeSeal);
     const abortPayment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
     const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
       abortPayment?.("record-unavailable");
       throw error;
     });
+    if (releaseRecorded && capture.approvalsCurrent) await this.refreshApprovalActors(plan.intent);
     if (!allowed() || !releaseRecorded) {
       abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
       return refused(authorityRefusal ?? "record-unavailable");
     }
-    this.markApprovalConsumed(plan.intent)?.();
+    const approvalRefusal = this.effectApprovalRefusal(plan, planned, capture);
+    if (approvalRefusal) {
+      abortPayment?.(approvalRefusal);
+      return refused(approvalRefusal);
+    }
+    this.markApprovalConsumed(plan.intent, true)?.();
     const attempting: EffectState = {
       ...planned,
       authorities,
@@ -10384,7 +10592,10 @@ export class AgentRuntime {
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
-    const result = await this.callAdapter(() => adapter.execute(plan.key, plan.params), "adapter");
+    const result = await this.callAdapter(
+      () => adapter.execute(plan.key, effectAdapterParameters(plan)),
+      "adapter",
+    );
     return this.conclude(attempting, result, "direct-response");
   }
 
@@ -10528,6 +10739,13 @@ export class AgentRuntime {
     // uncertain, so later reconciles neither refuse it again nor leave it open (sst-ans.98).
     const unreconcilable = (reason: string) =>
       this.conclude(effect, { conclusion: "uncertain", reason }, "reconciliation", true);
+    if (plan && this.effectApprovalRefusal(plan, effect))
+      return this.conclude(
+        effect,
+        { conclusion: "uncertain", reason: "approval-mismatch" },
+        "reconciliation",
+        true,
+      );
     if (
       plan
         ? this.rejectUnlistedEffect(plan)
@@ -10563,6 +10781,7 @@ export class AgentRuntime {
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
       let decision: AuthorisationDecision | undefined;
+      const capture: { approvalsCurrent?: () => boolean } = {};
       if (plan && (await this.publicationMatches(adapter, plan))) {
         const { intent } = plan;
         const record = adapter.releasesRecord
@@ -10592,6 +10811,8 @@ export class AgentRuntime {
               },
               effect.conversation,
               "retry",
+              undefined,
+              capture,
             );
           } finally {
             this.recordReleaseDigest = undefined;
@@ -10615,6 +10836,7 @@ export class AgentRuntime {
           plan.intent.operation === DATASET_QUERY_OPERATION
             ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
             : undefined;
+        if (capture.approvalsCurrent) await this.refreshApprovalActors(plan.intent);
         const authorityRefusal = this.effectAuthorityRefusal(plan, authorities);
         if (authorityRefusal)
           return this.conclude(
@@ -10622,13 +10844,21 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: authorityRefusal },
             "reconciliation",
           );
+        const approvalRefusal = this.effectApprovalRefusal(plan, effect, capture);
+        if (approvalRefusal)
+          return this.conclude(
+            effect,
+            { conclusion: "not-executed", reason: approvalRefusal },
+            "reconciliation",
+          );
+        this.markApprovalConsumed(plan.intent, true)?.();
         if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
         this.countAction(effect.conversation);
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
         const retry = await this.callAdapter(
-          () => adapter.execute(effect.key, effect.params as JsonObject),
+          () => adapter.execute(plan.key, effectAdapterParameters(plan)),
           "adapter",
         );
         return this.conclude(retrying, retry, "reconciliation");
@@ -11468,11 +11698,15 @@ export class AgentRuntime {
 
   private unroutedApprovalRecord(request: PendingAction["namedApproval"]) {
     const unroutedApprovers = request?.people.filter(
-      (party) => !this.namedApprovalRoutes(party).length,
+      (party) => !this.namedApprovalRouteCandidates(party).length,
     );
     return unroutedApprovers?.length
-      ? { detail: `No current actor route to named approver: ${unroutedApprovers.join(", ")}.` }
+      ? { detail: this.unroutedApprovalDetail(unroutedApprovers) }
       : {};
+  }
+
+  private unroutedApprovalDetail(parties: readonly Iri[]): string {
+    return `No current actor route to named approver: ${parties.join(", ")}.`;
   }
 
   private approvalSenderBlocked(party: Iri, key: PinnedKey, at: string): boolean {
@@ -11483,11 +11717,7 @@ export class AgentRuntime {
     );
   }
 
-  private designatedApprovals(
-    intent: ActionIntent,
-    rule: ApprovalsRule,
-    otherRule?: ApprovalsRule,
-  ) {
+  private designatedApprovals(intent: ActionIntent, rule: ApprovalsRule) {
     const digest = actionDigest(intent);
     const at = this.now();
     const gate = this.options.gates;
@@ -11502,10 +11732,8 @@ export class AgentRuntime {
     return checkOrganisationApprovals({
       intent,
       rule,
-      otherRule,
       approvals: (this.state.organisationApprovals[digest] ?? []).filter(
         (a) =>
-          a.actionDigest === digest &&
           (!this.retrying || !this.approvalBeforeStop(a.issuedAt)) &&
           (this.reauthorising || !this.state.usedApprovals[a.id]),
       ),
@@ -11577,7 +11805,7 @@ export class AgentRuntime {
     const resolved = new Map<string, PinnedKey>();
     for (const kid of keys) {
       if (this.trust.resolver("issuer", undefined, this.now())(kid)) continue;
-      const key = await this.inbound.approvalActorKey(configuration, kid);
+      const key = await this.inbound.approvalActorKey(configuration, kid).catch(() => undefined);
       if (key) resolved.set(kid, key);
     }
     this.currentApprovalActors = { configuration, keys: resolved };
@@ -11651,6 +11879,19 @@ export class AgentRuntime {
           (check.signer.role !== "issuer" && !waiting.namedApproval)
         )
           return refuse("approval-denied");
+        const continuation = waiting.continuation as unknown as Continuation;
+        if (
+          continuation.type === "effect" &&
+          !this.pendingEffectMatches(waiting, continuation.plan)
+        ) {
+          this.persist();
+          return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+        }
+        let designated = false;
+        this.mandateDecision(waiting.intent, this.now(), new Map(), (match) => {
+          designated = !!match.rule.approvals;
+        });
+        if (!designated) return refuse("approval-denied");
         // A previously accepted signature can expire while another approver decides.
         const approvals = (this.state.organisationApprovals[a.actionDigest] ?? []).filter((prior) =>
           instantBefore(at, prior.validUntil),
@@ -11674,7 +11915,6 @@ export class AgentRuntime {
           jws,
           at: this.now(),
         });
-        const continuation = waiting.continuation as unknown as Continuation;
         if (continuation.type === "effect" && this.rejectUnlistedEffect(continuation.plan)) {
           this.persist();
           return this.result("rejected", { reason: "unsupported-operation", outbound: [] });
@@ -11729,8 +11969,9 @@ export class AgentRuntime {
           actionDigest: a.actionDigest,
           decision: "approve",
         });
-        for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
-          this.state.usedApprovals[approval.id] = true;
+        if (continuation.type !== "effect")
+          for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
+            this.state.usedApprovals[approval.id] = true;
         this.persist();
         return result;
       } finally {
@@ -11740,10 +11981,12 @@ export class AgentRuntime {
   }
 
   private usableOwnerApproval(intent: ActionIntent) {
-    const approval = this.state.approvals[actionDigest(intent)];
+    const digest = actionDigest(intent);
+    const approval = this.state.approvals[digest];
     if (
       approval?.decision === "approve" &&
-      Date.parse(approval.validUntil) > Date.parse(this.now()) &&
+      instantBefore(this.now(), approval.validUntil) &&
+      instantAtOrBefore(approval.issuedAt, this.now()) &&
       (!this.retrying || !this.approvalBeforeStop(approval.issuedAt)) &&
       (this.reauthorising || !this.state.usedApprovals[approval.id])
     )
@@ -11912,6 +12155,13 @@ export class AgentRuntime {
         reason: "approval-denied",
         detail: "no action is waiting with this digest",
       };
+    const continuation = waiting.continuation as unknown as Continuation;
+    if (
+      a.decision === "approve" &&
+      continuation.type === "effect" &&
+      !this.pendingEffectMatches(waiting, continuation.plan)
+    )
+      return { ok: false, reason: "approval-mismatch", approval: a };
     if (a.conversation !== waiting.conversation)
       return {
         ok: false,
@@ -12080,9 +12330,12 @@ export class AgentRuntime {
       if (
         !carriedIntent ||
         actionDigest(pending.intent) !== a.actionDigest ||
-        actionDigest(carriedIntent) !== a.actionDigest
-      )
+        actionDigest(carriedIntent) !== a.actionDigest ||
+        (cont.type === "effect" && !this.pendingEffectMatches(pending, cont.plan))
+      ) {
+        this.persist();
         return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+      }
     }
     const task = this.state.tasks[pending.conversation];
     if (task && cont.type === "effect") {

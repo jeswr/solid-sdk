@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
@@ -662,7 +663,6 @@ export interface GateContext {
   readonly rules?: readonly import("../derive/rules.js").DerivationRule[];
   readonly personDecisions?: readonly {
     readonly action: string;
-    readonly decider: import("./approvals.js").PersonDecider;
   }[];
   readonly requester?: string;
   readonly singleUse?: {

@@ -2482,3 +2482,6 @@ awp:AcceptedConfigurationsProperty a sh:PropertyShape;
     sh:maxCount 1;
     sh:class <https://schema.org/ItemList>;
     sh:node awp:ItemListShape .
+
+awp:ActionIntentShape sh:property [ sh:path awp:effectAdapter; sh:maxCount 1; sh:datatype xsd:string ],
+    [ sh:path awp:effectParametersDigest; sh:maxCount 1; sh:datatype xsd:string ].

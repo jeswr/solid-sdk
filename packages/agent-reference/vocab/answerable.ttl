@@ -1700,3 +1700,15 @@ awp:acceptedConfigurations a rdf:Property;
     rdfs:domain [ <http://www.w3.org/2002/07/owl#unionOf> (awp:RefuseBody awp:UnsupportedBody awp:IndeterminateBody) ];
     rdfs:range <https://schema.org/ItemList>;
     rdfs:comment "The configuration identifiers the receiver accepts, ordered by policy preference." .
+
+awp:effectAdapter a rdf:Property;
+    rdfs:label "effectAdapter";
+    rdfs:comment "The local adapter included in the exact action bound by an effect approval.";
+    rdfs:domain awp:ActionIntent;
+    rdfs:range xsd:string.
+
+awp:effectParametersDigest a rdf:Property;
+    rdfs:label "effectParametersDigest";
+    rdfs:comment "The digest of the adapter parameters when the approved action also carries gate-only support references.";
+    rdfs:domain awp:ActionIntent;
+    rdfs:range xsd:string.

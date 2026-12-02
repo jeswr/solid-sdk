@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -106,7 +107,7 @@ import {
   type PilotLimits,
   parseBoundedJson,
 } from "../core/limits.js";
-import { instantClockTick, validateMessage } from "../core/schema.js";
+import { instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   AnyMessage,
@@ -285,7 +286,14 @@ export const claimSchema = z
     terms: z.unknown().optional(),
     validUntil: z.string().max(64).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine(
+    (claim) =>
+      claim.claimType !== "organization.role" ||
+      ((claim.validFrom === undefined || isIsoInstant(claim.validFrom)) &&
+        (claim.validUntil === undefined || isIsoInstant(claim.validUntil))),
+    "organization.role requires ISO validity instants with up to nine fractional digits",
+  );
 type Claim = z.infer<typeof claimSchema>;
 
 type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
+  "x-authored-by": "Codex GPT-6",
   "schema": "agent-trace/0.1",
   "useCase": "named-approver",
   "path": {
@@ -78,7 +78,7 @@
     }
   ],
   "generated": {
-    "commit": "9e6c803bdcdc310419b48ad54e9d82ce013934ce",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
     "statement": "sha-256:a75d0f820d1efa57a652638b936053de7c6081224323d7968452691d7e5687a0"
   },
@@ -96,7 +96,7 @@
       "seq": 2,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -133,7 +133,7 @@
       "seq": 3,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -177,7 +177,7 @@
       "seq": 4,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -205,7 +205,7 @@
       "seq": 5,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -233,7 +233,7 @@
       "seq": 6,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -270,7 +270,7 @@
       "seq": 7,
       "step": 1,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -296,7 +296,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "To https://reviewer.example/profile#me: The publisher asks me to take the next step in A person decides on the original content with The publisher. May I go ahead? Requires 1 approval(s) from https://reviewer.example/profile#me. Action digest: sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51. Parameters: {}"
+        "text": "Approve the pending use action? Action digest: sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185. 1 approval(s) required."
       },
       "caption": "The gate built this request from the action and the approval rule."
     },
@@ -312,7 +312,7 @@
       "seq": 10,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -349,7 +349,7 @@
       "seq": 11,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -393,7 +393,7 @@
       "seq": 12,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -421,7 +421,7 @@
       "seq": 13,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -449,7 +449,7 @@
       "seq": 14,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",
@@ -477,7 +477,7 @@
       "seq": 15,
       "step": 2,
       "agent": "publisher-agent",
-      "actionDigest": "sha-256:7c38699c553f2d3bf23f467c2943493afc094dd755b8136a394ee6a1f58cfd51",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
       "actionScope": {
         "action": "use",
         "target": "urn:op:production-change:decision",

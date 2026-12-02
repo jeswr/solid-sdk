@@ -835,7 +835,7 @@
         "named-approver--unnamed--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The named-approver tests cover current identity binding, digest, expiry, single use and a mixed role/person quorum. The new traces show release after the named signer approves and refusal of another signer. A payment approval prompt stating the one-use task-budget exception and an approval-mismatch refusal still lack committed traces.",
+      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity suite, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. The named-approver traces show release after the named signer approves and refusal of another signer. A payment approval prompt stating the one-use task-budget exception and an approval-mismatch refusal still lack committed traces.",
       "bead": "sst-ans.326"
     },
     {
