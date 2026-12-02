@@ -22,15 +22,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # AUTHORED-BY Claude Opus 5.5
+  # Which shards have any task to run, and whether the native Suite export is affected
+  # (scripts/gate-plan.mjs). A shard with nothing to run is not started, which keeps
+  # runners free for the jobs that do; the shard list lives in that script.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      native: ${{ steps.plan.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Resolve --affected base (pull requests)
+        if: github.event_name == 'pull_request'
+        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Plan shards
+        id: plan
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
+
   # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
   # One runner used to run every affected task. Four heavy Vitest suites then shared four
   # cores for up to two hours, tests timed out under the load and the runner sometimes
-  # lost contact with GitHub. Each heavy suite now has a runner to itself and `rest` takes
-  # everything else, so no suite competes with another for cores.
+  # lost contact with GitHub. Each heavy suite now has a runner to itself (agent-reference
+  # has four) and `rest` takes everything else, so no suite competes with another for cores.
   #
-  # `--affected` and `--filter` intersect: a shard whose packages are unaffected runs no
-  # tasks. A package added to a heavy shard's `filter` must also be excluded from `rest`.
+  # `--affected` and `--filter` intersect. A package added to a heavy shard's filter must
+  # also be excluded from `rest` (both in scripts/gate-plan.mjs).
   shard:
+    needs: [plan]
     name: gate (${{ matrix.name }})
     runs-on: ubuntu-latest
     # The nightly and manual full runs start cold and run every task, so every shard gets
@@ -38,38 +65,7 @@ jobs:
     timeout-minutes: ${{ (github.event_name == 'pull_request' && 60) || 120 }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: suite
-            filter: --filter=@jeswr/app-suite
-          - name: agent-reference-1
-            filter: --filter=@jeswr/agent-reference
-            shard: 1/4
-          - name: agent-reference-2
-            filter: --filter=@jeswr/agent-reference
-            shard: 2/4
-          - name: agent-reference-3
-            filter: --filter=@jeswr/agent-reference
-            shard: 3/4
-          - name: agent-reference-4
-            filter: --filter=@jeswr/agent-reference
-            shard: 4/4
-          - name: agent-chat
-            filter: --filter=@jeswr/app-agent-chat
-          - name: agents
-            filter: >-
-              --filter=@jeswr/personal-agent
-              --filter=@jeswr/app-agent-daemon
-              --filter=@jeswr/agent-gate-adapter
-          - name: rest
-            root: true
-            filter: >-
-              --filter=!@jeswr/app-suite
-              --filter=!@jeswr/agent-reference
-              --filter=!@jeswr/app-agent-chat
-              --filter=!@jeswr/personal-agent
-              --filter=!@jeswr/app-agent-daemon
-              --filter=!@jeswr/agent-gate-adapter
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       TURBO_TELEMETRY_DISABLED: 1
       # agent-reference's suite ran close to an hour on one runner; four runners each take
@@ -140,69 +136,45 @@ jobs:
 
   # The single result for the whole gate: green only when every shard is.
   gate:
-    needs: [shard]
+    needs: [plan, shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every shard to pass
-        run: test "${{ needs.shard.result }}" = "success"
+      - name: Require the plan and every planned shard to pass
+        run: test "${{ needs.plan.result }}" = "success" && test "${{ needs.shard.result }}" = "success"
 
   # AUTHORED-BY Codex GPT-6
   suite-native:
+    needs: [plan]
+    # Skipped when neither the Suite, its dependencies nor a root file it uses changed.
+    if: needs.plan.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       TURBO_TELEMETRY_DISABLED: 1
-      AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: Resolve --affected base (pull requests)
-        if: github.event_name == 'pull_request'
-        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The native export depends only on the Suite and the packages it builds from. When
-      # none of them changed, the remaining steps are skipped and the job passes. Turbo maps
-      # root files (this workflow, the workspace manifest, .npmrc, package.json) to the root
-      # package only, so a change to any of them also counts. An unreadable plan fails.
-      - name: Check whether the Suite is affected
-        id: suite
-        run: |
-          base="${TURBO_SCM_BASE:-${{ github.event.before }}}"
-          if [ -n "$AFFECTED" ] && [ "$AFFECTED" != " " ] && git cat-file -e "$base^{commit}" 2>/dev/null \
-            && git diff --quiet "$base" HEAD -- .github/workflows/gate.yml pnpm-workspace.yaml pnpm-lock.yaml .npmrc package.json turbo.json; then
-            pnpm exec turbo run build $AFFECTED --filter=@jeswr/app-suite --dry=json > "$RUNNER_TEMP/suite-plan.json"
-            count=$(node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");const n=JSON.parse(t.slice(t.indexOf("{"))).packages?.length;if(!Number.isInteger(n))process.exit(1);console.log(n)' "$RUNNER_TEMP/suite-plan.json")
-          else
-            count=1
-          fi
-          echo "affected=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       # The `suite` shard builds the same dependencies, so its cache serves this job too.
       - name: Restore Turbo cache
-        if: steps.suite.outputs.affected == 'true'
         uses: actions/cache/restore@v4
         with:
           path: .turbo/cache
           key: turbo-suite-${{ github.sha }}-${{ github.run_id }}
           restore-keys: turbo-suite-
       - name: Build Suite workspace dependencies
-        if: steps.suite.outputs.affected == 'true'
         run: pnpm exec turbo run build --filter='@jeswr/app-suite^...'
       - name: Export native Suite (manifest and per-page CSP)
-        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite build:native
       - name: Scan fixtures, verify CSP, report bundle size (40 MB maximum)
-        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite check:native
       - name: Install Chromium for native export browser tests
-        if: steps.suite.outputs.affected == 'true'
         working-directory: apps/suite
         run: |
           # The runner image already carries Chromium's system libraries. If the
@@ -210,5 +182,4 @@ jobs:
           timeout 600 pnpm exec playwright install --with-deps chromium \
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
       - name: Exercise native export routing under the final CSP
-        if: steps.suite.outputs.affected == 'true'
         run: pnpm --filter @jeswr/app-suite test:native-browser
