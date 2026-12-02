@@ -34,7 +34,7 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type MutableRefObject, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing } from "../groups/group-sharing";
 import {
@@ -88,6 +88,37 @@ export interface ShareSaveEvent {
   change: "people" | "general" | "group" | "additional";
 }
 const emptyProfile = () => ({ loading: false });
+/** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
+export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
+/**
+ * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
+ * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
+ * adapter ignores the abort signal.
+ */
+async function reloadWithin(adapter: SharingAdapter, url: string): Promise<SharingState> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Sharing reload timed out"));
+    }, SAVE_RELOAD_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([adapter.load(url, controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+/**
+ * Writes in flight, owned by the dialog (not by the content, whose load effect re-runs on Retry
+ * or after a group save): each write releases only its own hold, and group saves hold it too.
+ */
+interface SaveGuard {
+  busy(): boolean;
+  acquire(): () => void;
+  setGroupBusy(busy: boolean): void;
+}
 const focusable =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
@@ -99,9 +130,32 @@ export function ShareDialog(props: ShareDialogProps) {
   const [mobile, setMobile] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
   // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
-  const saving = useRef(false);
+  const writes = useRef(0);
+  const groupBusy = useRef(false);
+  const [blocked, setBlocked] = useState(false);
+  const guard = useMemo<SaveGuard>(() => {
+    const sync = () => setBlocked(writes.current > 0 || groupBusy.current);
+    return {
+      busy: () => writes.current > 0 || groupBusy.current,
+      acquire() {
+        writes.current += 1;
+        sync();
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          writes.current -= 1;
+          sync();
+        };
+      },
+      setGroupBusy(busy) {
+        groupBusy.current = busy;
+        sync();
+      },
+    };
+  }, []);
   const onOpenChange = (next: boolean) => {
-    if (!next && saving.current) return;
+    if (!next && guard.busy()) return;
     props.onOpenChange(next);
   };
   useEffect(() => {
@@ -135,7 +189,8 @@ export function ShareDialog(props: ShareDialogProps) {
               {...props}
               onOpenChange={onOpenChange}
               mobile={mobile}
-              savingRef={saving}
+              guard={guard}
+              blocked={blocked}
             />
           )}
         </Content>
@@ -161,8 +216,9 @@ function SharingContent({
   additionalAction,
   onSaved,
   selfWebId,
-  savingRef,
-}: ShareDialogProps & { mobile: boolean; savingRef: MutableRefObject<boolean> }) {
+  guard,
+  blocked,
+}: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
   const id = useId();
   const { accountIds } = useDisplayPreferences();
   const header = useRef<HTMLElement>(null);
@@ -184,7 +240,6 @@ function SharingContent({
   const [saving, setSaving] = useState("");
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
-  const busy = savingRef;
   const alive = useRef(true);
   const generation = useRef(0);
   const toasts = useRef<(string | number)[]>([]);
@@ -241,7 +296,6 @@ function SharingContent({
   useEffect(() => {
     alive.current = true;
     generation.current += 1;
-    busy.current = false;
     setAnnouncement("");
     setSaving("");
     setSelected([]);
@@ -264,13 +318,12 @@ function SharingContent({
     );
     return () => {
       alive.current = false;
-      busy.current = false;
       controller.abort();
       for (const toastId of toasts.current) toast.dismiss(toastId);
     };
   }, [adapter, url, attempt]);
   const readOnly = !online || state?.readOnly || !state?.canManage;
-  const disabled = !!readOnly || !!saving;
+  const disabled = !!readOnly || !!saving || blocked;
   const grants = sharingGrantPolicy(state);
   const grantsDisabled = disabled || grants.disabled;
   const warning =
@@ -290,7 +343,7 @@ function SharingContent({
     partial?: () => boolean,
   ) {
     if (
-      busy.current ||
+      guard.busy() ||
       !alive.current ||
       !navigator.onLine ||
       !online ||
@@ -300,7 +353,7 @@ function SharingContent({
       return;
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
-    busy.current = true;
+    const release = guard.acquire();
     refocus.current = { origin: document.activeElement, row };
     setSaving(row);
     setError("");
@@ -309,7 +362,7 @@ function SharingContent({
     try {
       await write();
       wrote = true;
-      const loaded = await adapter.load(url, new AbortController().signal);
+      const loaded = await reloadWithin(adapter, url);
       if (!active()) return;
       setState(loaded);
       if (loaded.readOnly)
@@ -318,12 +371,18 @@ function SharingContent({
       setAnnouncement("Saved");
     } catch (cause) {
       if (!active()) return;
-      setError(cause instanceof ShareError ? cause.message : "Couldn't change sharing. Try again.");
+      setError(
+        cause instanceof ShareError
+          ? cause.message
+          : wrote
+            ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
+            : "Couldn't change sharing. Try again.",
+      );
       if (cause instanceof ShareError && cause.code === "forbidden")
         setState((before) => before && { ...before, readOnly: "forbidden" });
       else {
         try {
-          const loaded = await adapter.load(url, new AbortController().signal);
+          const loaded = await reloadWithin(adapter, url);
           if (active()) setState(loaded);
         } catch {
           /* Keep last confirmed access visible. */
@@ -335,8 +394,9 @@ function SharingContent({
           url,
           change: row === "general" || row === "additional" ? row : "people",
         });
+      // Only this write's own hold is released, whether or not the content reloaded meanwhile.
+      release();
       if (active()) {
-        busy.current = false;
         setSaving("");
         setSettled((value) => value + 1);
       }
@@ -682,6 +742,7 @@ function SharingContent({
               url={url}
               targets={groupTargets}
               disabled={disabled}
+              onBusyChange={guard.setGroupBusy}
               onSaved={() => {
                 saved.current?.({ url, change: "group" });
                 setAnnouncement("Saved");
@@ -824,7 +885,7 @@ function SharingContent({
           {announcement}
         </span>
         {/* A save in flight must finish (or fail) before the dialog can close. */}
-        <Button disabled={!!saving} onClick={() => onOpenChange(false)}>
+        <Button disabled={!!saving || blocked} onClick={() => onOpenChange(false)}>
           Done
         </Button>
       </footer>
