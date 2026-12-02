@@ -215,7 +215,9 @@ other digest that depends on the run resolves the same way, such as the digest o
 mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
 identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
 scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing
-key" or "the lender, key after rotation". A run states which of its keys is which. A key
+key" or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or the seed it is made from), and
+a run's key takes a name only when it is that published key. A run cannot name its own
+keys. A key
 that the scenario does not name is not replaced. It compares as itself, so it matches
 nothing in the projection. A grant, a mandate or a confirmation bound to the wrong key
 therefore never matches, and neither does an old key where the scenario names the key it
@@ -251,8 +253,9 @@ course. The outcome is `ask-more` when the sender can cure what holds the operat
 `refuse` when it cannot (CORE-E-9). The reply names every kind that is not covered, and the
 permitted reasons are the failed statement's and `evidence-missing`. An implementation that
 claims Answerable Decision Semantics asks again, with the failed statement's reason, when
-the failure is one of the replaceable ones its section 5.2 lists. For any other failure of
-an item beside a passing statement of the same kind, it goes ahead on the passing
+the failure is one of the replaceable ones its section 5.2 lists. It also asks again in the
+configured cases its section 5.2 names, whatever the failure's class. For any other failure
+of an item beside a passing statement of the same kind, it goes ahead on the passing
 statement.
 
 **Matching.** A run matches the projection when all of the following hold.

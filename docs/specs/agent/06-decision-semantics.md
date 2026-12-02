@@ -281,8 +281,9 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   it takes the stricter of the two courses.
 - **Configured cases.** A gate's configuration can name cases that hold a message up
   before the rule above is applied, and whatever kinds of claim the operation declares.
-  The reference engine has three. A statement whose stated confidence is below the floor
-  holds the message up with `confidence-too-low`. A statement of the kind
+  The reference engine has three. A statement whose stated confidence is below the floor,
+  or has no accepted calibration method, holds the message up with `confidence-too-low`,
+  whether or not its kind is one the operation needs. A statement of the kind
   `income.gross.monthly-series` that lacks corroboration holds it up with
   `evidence-missing`. A statement of that same kind with a term whose registry meaning is
   not accepted holds it up with `unsupported-term`. In each case the outcome is ask for
@@ -298,7 +299,9 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   admitted without them. A payment receipt is the case in the reference engine. When such a
   statement fails for any reason, replaceable or not, the outcome for the message is
   refuse, with the reason the statement failed for. This holds even when every kind the
-  operation declares is covered.
+  operation declares is covered. The coverage rule below comes first: when a needed kind is
+  not covered, the reply is the ask for more that rule gives, and that reply does not decide
+  the receipt.
 - **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
   more in one reply with one reason code. The reason is `source-not-authoritative` when a
   source rule blocks the statements of any kind that is not covered. Otherwise it is
