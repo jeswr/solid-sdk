@@ -18,13 +18,8 @@
 // genuinely-missing container and surfaces as the underlying RdfFetchError.
 //
 // ── AUTH SEAM ────────────────────────────────────────────────────────────────
-// The authenticated `fetch` is INJECTED, never imported (see the data layer's
-// own note in src/pod/rdf.ts). Pass the session's fetch via `fetch`; omit it and
-// the data layer falls back to the global fetch — which, in a real session,
-// @solid/reactive-authentication patches so a plain fetch transparently upgrades
-// with a DPoP token. That wiring is the create-solid-app shell's job (#18-gated:
-// https://github.com/solid-contrib/reactive-authentication/issues/18); this
-// facade is deliberately unaware of it and works today against a stub fetch.
+// Pass the host's pod-auth session fetch explicitly. The data layer defaults to
+// unauthenticated global fetch and stays independent of the sign-in flow.
 
 import { RdfFetchError } from '@jeswr/fetch-rdf';
 import { ContainerDataset } from '@solid/object';
@@ -62,11 +57,7 @@ export interface GalleryListing {
 
 /** Options for {@link listGallery}. */
 export interface ListGalleryOptions {
-  /**
-   * The authenticated fetch (e.g. the one @solid/reactive-authentication patches
-   * onto globalThis.fetch). Omit to use the ambient global fetch. The injectable
-   * auth seam — unit tests pass a stub here.
-   */
+  /** Authenticated transport for pod reads; defaults to unauthenticated global fetch. */
   fetch?: typeof fetch;
   /**
    * A cooperative cancellation signal. The data layer's `freshRdf` does not (yet)
@@ -104,6 +95,17 @@ export class GalleryAccessError extends Error {
 /** Stable order: alphabetical by name, locale-aware. */
 function byName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name);
+}
+
+/**
+ * True when `child` names a direct member of the slash-terminated `container`: the
+ * container URL plus exactly one path segment (optionally slash-terminated), with no
+ * dot segment, query, fragment or percent-encoded separator a server might decode.
+ */
+function isDirectChild(child: string, container: string): boolean {
+  if (!child.startsWith(container)) return false;
+  const segment = child.slice(container.length);
+  return /^(?!\.{1,2}\/?$)[^/?#]+\/?$/.test(segment) && !/%(2e|2f|5c)/i.test(segment);
 }
 
 /**
@@ -150,6 +152,10 @@ export async function listGallery(
   const photoUrls: string[] = [];
   for (const child of container?.contains ?? []) {
     if (child.id === url) continue; // the container's self-description
+    // The listing is pod data: a container the user can read but does not control could
+    // list any URL. Only its own direct children are read (with the session fetch) or
+    // offered as navigation targets.
+    if (!isDirectChild(child.id, url)) continue;
     if (child.isContainer) {
       folders.push({ url: child.id, name: child.name });
     } else {

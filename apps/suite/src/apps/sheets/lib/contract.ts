@@ -8,8 +8,9 @@
  * - `WorkbookService`: all pod I/O for spreadsheets under `<storage>/sheets/`.
  *   One workbook is a container `<storage>/sheets/<slug>/` holding `index.ttl`
  *   (metadata, `schema:SpreadsheetDigitalDocument` + `schema:Dataset`), the
- *   engine snapshot `workbook.json` (authoritative: formulas, formats, sheet
- *   order) and, per sheet, a derived canonical `sheets/<n>.csv` plus a
+ *   engine snapshot `workbook.json` (metadata, sheet list and a cell checkpoint),
+ *   an append-only Yjs `collab/<instanceId>/` log (authoritative cells and row/column order),
+ *   and, per sheet, a derived canonical `sheets/<n>.csv` plus a
  *   `sheets/<n>.jsonld` column descriptor (`n` is the 1-based sheet position,
  *   see `model/rdf.ts` `workbookLayout`). CSVs and descriptors are rewritten
  *   from the snapshot on every save; they are never read back into the engine.
@@ -21,6 +22,8 @@
  */
 
 import type { WorkbookMetadata } from "@jeswr/solid-sheets";
+import type { SessionResourceGrant } from "@/shell/session/types";
+import type { WorkbookCollaboration } from "./collaboration/persistence";
 import type { DraftAnchor } from "./comments/anchors";
 import type { CellAnchor } from "./comments/selector";
 import type { Snapshot } from "./model/snapshot";
@@ -61,6 +64,11 @@ export interface WorkbookVersion {
 export interface OpenedWorkbook {
   /** Confirmed lack of write access; missing permission hints remain unknown. */
   readonly readOnly?: boolean;
+  /**
+   * Read with the account's per-file grants (index and snapshot only). The cell log under
+   * `collab/` is not granted, so such a workbook shows its snapshot without collaboration.
+   */
+  readonly account?: true;
   readonly container: string;
   readonly metadata: WorkbookMetadata;
   readonly snapshot: Snapshot;
@@ -109,10 +117,22 @@ export class WorkbookNotFoundError extends Error {
 /** Unsafe shared link or a shared resource that cannot be opened anonymously. */
 export class WorkbookLinkError extends Error {
   constructor(
-    message = "Shared spreadsheets must use a container URL on the same origin as your pod.",
+    message = "Open a direct workbook link in the owner's Sheets folder on the same origin as your pod.",
   ) {
     super(message);
     this.name = "WorkbookLinkError";
+  }
+}
+
+/** A shared workbook its reader can't open: anonymously ("private") or with their account. */
+export class PrivateWorkbookError extends WorkbookLinkError {
+  constructor(readonly reason: "private" | "denied") {
+    super(
+      reason === "private"
+        ? "This spreadsheet is private. You need access from its owner's pod to open it."
+        : "Your account doesn't have access to this spreadsheet. Ask its owner to share it with you.",
+    );
+    this.name = "PrivateWorkbookError";
   }
 }
 
@@ -126,22 +146,46 @@ export interface CreateFromCsvInput {
   readonly title: string;
   readonly csv: string;
   readonly sheetName?: string;
+  /** Comma, semicolon or tab; omitted means the content decides (pass tab for `.tsv`). */
+  readonly delimiter?: "," | ";" | "\t" | undefined;
 }
 
 export interface WorkbookService {
+  /** Pod-backed JSON snapshots, independent of the workbook RDF model. */
+  versions?(container: string): import("./versions").VersionHistory;
+  /** Hydrate the append-only cell log before mounting a grid. */
+  collaborate?(
+    container: string,
+    snapshot: Snapshot,
+    readOnly: boolean,
+  ): Promise<WorkbookCollaboration>;
   /** `<storage>/sheets/` */
   readonly root: string;
+  /** The signed-in account, which scopes this browser's offline copies. */
+  readonly webId?: string;
   /** Workbooks in `root` (direct child containers with a readable index), newest first. */
   list(): Promise<WorkbookSummary[]>;
   /** Create-only: allocates `<slug>/`, `<slug>-2/`, … and registers the class in the Type Index once. */
   create(input: CreateWorkbookInput): Promise<OpenedWorkbook>;
-  /** Imports every CSV field as text into a one-sheet workbook (formulas are not executed). */
+  /**
+   * Imports comma, semicolon or tab separated text into a one-sheet workbook. Canonically
+   * written number and boolean columns become typed cells; everything else, including
+   * formula-looking fields and leading-zero identifiers, stays text. Formulas are not executed.
+   */
   createFromCsv(input: CreateFromCsvInput): Promise<OpenedWorkbook>;
   /** Imports a browser-read Excel workbook, preserving supported formats and formulas. */
   createFromXlsx(input: { title: string; data: Uint8Array }): Promise<OpenedWorkbook>;
   open(container: string): Promise<OpenedWorkbook>;
-  /** Public same-origin shared links only; anonymous and view-only, with no redirects. */
-  openShared(container: string): Promise<OpenedWorkbook>;
+  /**
+   * Same-origin shared links, view-only, with no redirects. Anonymous by default; with
+   * `account` the session reads it, which needs a grant from `grantShared` first.
+   */
+  openShared(container: string, options?: { account?: boolean }): Promise<OpenedWorkbook>;
+  /**
+   * Present when the account can open private workbooks shared from another pod: lets the
+   * session use the index and snapshot addresses until sign-out. Call only from the consent click.
+   */
+  grantShared?(container: string): Promise<SessionResourceGrant>;
   /**
    * Writes `workbook.json` with If-Match `base.snapshotEtag` (a freshly read ETag
    * when `force`); that guarded snapshot write owns the revision. Derived CSVs and
@@ -159,7 +203,7 @@ export interface WorkbookService {
     container: string,
     snapshot: Snapshot,
     base: WorkbookVersion,
-    options?: { force?: boolean; title?: string },
+    options?: { force?: boolean; title?: string; snapshotCurrent?: boolean },
   ): Promise<SaveResult>;
   /** Updates only the title in `index.ttl` (If-Match). */
   rename(container: string, title: string, base: WorkbookVersion): Promise<SaveResult>;
@@ -170,12 +214,15 @@ export interface WorkbookService {
 }
 
 export interface WorkbookServiceOptions {
+  readonly subscribe?: (listener: (url: string) => void) => () => void;
   readonly fetch: typeof globalThis.fetch;
   /** Pristine, credential-free transport for public shared workbooks. Defaults to global fetch. */
   readonly publicFetch?: typeof globalThis.fetch;
   /** Storage root (ends in `/`). */
   readonly podRoot: string;
   readonly webId: string;
+  /** Lets `fetch` use the account for one address on another pod (see `grantShared`). */
+  readonly grantResource?: (url: string) => Promise<SessionResourceGrant>;
   /** Injectable clock for workbook creation and modification dates. */
   readonly now?: () => Date;
 }
@@ -193,6 +240,8 @@ export type CsvImportResult =
 export type SortResult = { status: "sorted" } | { status: "blocked"; reason: string };
 
 export interface SheetEngine {
+  /** Open the native cell link editor (also edits/removes an existing link). */
+  editLink?(): Promise<void>;
   sortRange?(options: {
     scope: "range" | "sheet";
     column: number;
@@ -233,20 +282,48 @@ export interface SheetEngine {
   snapshot(): Snapshot;
   /** Fires after every user mutation (cell edit, format, sheet add/rename/move/delete…). */
   onChange(listener: () => void): () => void;
-  /** CSV of one sheet (default: the active sheet), cached formula results as values. */
-  exportCsv(sheetId?: string): string;
+  /**
+   * CSV of one sheet (default: the active sheet), cached formula results as values. Pass
+   * `escapeFormulas` for a file the user downloads (see `workbookToCsv`).
+   */
+  exportCsv(sheetId?: string, options?: { readonly escapeFormulas?: boolean }): string;
   activeSheet(): ActiveSheet;
-  /** Adds text cells or explicitly reports a loading/access lock so the caller can retry. */
+  /**
+   * Adds the cells of a comma, semicolon or tab separated file (see `readDelimited`), or
+   * explicitly reports a loading/access lock so the caller can retry.
+   */
   importCsv(
     csv: string,
-    options: { mode: "new-sheet" | "replace-active"; name?: string },
+    options: {
+      mode: "new-sheet" | "replace-active";
+      name?: string;
+      delimiter?: "," | ";" | "\t" | undefined;
+    },
   ): CsvImportResult;
+  /**
+   * Appends every sheet of a parsed workbook (e.g. `readXlsx` output) as new sheets with
+   * unique names and activates the first. Like CSV import, it has no native undo step.
+   * Formulas that refer to a renamed imported sheet are rewritten to its new name. The
+   * merged workbook must stay within the Excel import limits (`xlsx/common.ts` `LIMITS`),
+   * so a downloaded copy can be imported again.
+   */
+  importSheets?(
+    workbook: Snapshot,
+  ):
+    | { status: "imported"; sheets: number }
+    | Extract<CsvImportResult, { status: "blocked" }>
+    | { status: "blocked"; reason: "too-many-sheets" | "too-many-cells" };
   setDark(dark: boolean): void;
-  setReadOnly(readOnly: boolean): void;
+  /**
+   * Locks editing. `collaborationReadOnly` is the workbook's real access (default: `readOnly`);
+   * pass it separately for a UI-only lock such as viewing version history.
+   */
+  setReadOnly(readOnly: boolean, collaborationReadOnly?: boolean): void;
   dispose(): void;
 }
 
 export interface MountEngineOptions {
+  readonly collaboration?: WorkbookCollaboration | undefined;
   readonly workbookRevision?: string;
   readonly commentsLoading?: boolean;
   readonly readOnly?: boolean;

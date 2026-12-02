@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { isContainerUrl } from "@jeswr/guarded-fetch";
 import { ContainerDataset } from "@solid/object";
@@ -16,7 +17,7 @@ import { fetchBoundedRdf } from "./bounded-rdf.js";
 import type { PodChild } from "./pod.js";
 import { hasPodFetchLimits, podOperationFetch } from "./pod-operation.js";
 import { handlesProfileRedirects } from "./profile-redirects.js";
-import { wacAclLink } from "./wac-link.js";
+import { auxiliaryLinks } from "./wac-link.js";
 
 /** Conditional mutation headers supported by a pod. */
 export interface PodConditions {
@@ -39,8 +40,16 @@ export interface PodReadOptions {
 
 /** Server metadata for an exact resource, including a not-yet-created resource. */
 export interface PodHeadResult {
-  /** Absolute WAC ACL URL from a unique, unanchored server Link relation. */
+  /** Absolute WAC ACL URL from a unique, unanchored server Link relation, absent on ACP. */
   acl?: string;
+  /** Absolute targets of unanchored ACP access-control Links. */
+  acr?: string[];
+  /** Absolute targets of every unanchored server `rel="describedby"` Link. */
+  describedby?: string[];
+  /** Complete absolute ACL, ACP access-control, describedby and linkset links; absent means unknown. */
+  auxiliaryResources?: readonly string[];
+  /** Whether the exact target exists (false on HTTP 404). */
+  exists?: boolean;
 }
 
 /** Raw resource bytes, media type and optional ETag. */
@@ -69,7 +78,7 @@ export interface PodPort {
   readonly webId: string;
   /** Read raw bytes. The configured WebID may be read for discovery, even when off-pod. */
   read(url: string, options?: PodReadOptions): Promise<PodReadResult>;
-  /** Inspect without following redirects; retain WAC discovery links on HTTP 404. */
+  /** Inspect without redirects; retain auxiliary Links on 404, throw on invalid metadata/errors. */
   head?(url: string): Promise<PodHeadResult>;
   /** List a container's immediate children. */
   list(container: string): Promise<PodEntry[]>;
@@ -142,8 +151,15 @@ export function podSearchLimits(source: PodSource): SolidMcpConfig["searchLimits
 
 /** Fetch-backed PodPort, preserving the existing pod scope and configured-identity exception. */
 export function createFetchPodPort(input: SolidMcpConfig): PodPort {
+  return createFetchPodPortWithHead(input);
+}
+
+/** @internal The built-in fetch adapter always supplies HEAD discovery. */
+export function createFetchPodPortWithHead(
+  input: SolidMcpConfig,
+): PodPort & Required<Pick<PodPort, "head">> {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
-  const pod: PodPort = {
+  const pod: ReturnType<typeof createFetchPodPortWithHead> = {
     root: config.podRoot,
     webId: config.webId ?? "",
     async head(url) {
@@ -155,13 +171,14 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
       });
       void response.body?.cancel().catch(() => {});
       if ((!response.ok && response.status !== 404) || (response.url && response.url !== target))
-        throw new Error("WAC ACL discovery failed");
-      try {
-        return { acl: new URL(wacAclLink(response.headers.get("link") ?? ""), target).href };
-      } catch {
-        // ACP, absent, malformed or ambiguous WAC links cannot protect audit data.
-        return {};
-      }
+        throw Object.assign(new Error("WAC ACL discovery failed"), { status: response.status });
+      const header = response.headers.get("link") ?? "";
+      // Preserve strict governing-association discovery as well as the complete link set.
+      // Never turn malformed, ambiguous or unsupported metadata into an empty success.
+      return {
+        ...auxiliaryLinks(header, target),
+        exists: response.status !== 404,
+      };
     },
     async read(url, options: PodReadOptions = {}) {
       // Only the operator-configured identity retains the legacy off-pod exception.

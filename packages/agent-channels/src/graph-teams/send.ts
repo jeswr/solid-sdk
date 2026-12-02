@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
@@ -9,8 +10,15 @@ import { record } from "../graph-mail/rest.js";
 import type { OriginFetchOptions } from "../origins.js";
 import { AGENT_FOOTER, TEAMS_CARD } from "../profiles.js";
 import { sendAttempt } from "../provider/attempt.js";
-import type { AccountRef, RenderableProposal, Wire } from "../types.js";
-import { card, envelopes } from "./card.js";
+import type {
+  AccountRef,
+  EnvelopeVerifier,
+  ProposalContext,
+  RenderableProposal,
+  Wire,
+} from "../types.js";
+import { card, envelopes, htmlFor } from "./card.js";
+import { preview } from "./preview.js";
 import { BASE, graphTeamsRest, id, json, responseJson } from "./rest.js";
 
 const MEDIA_TYPE = "application/vnd.jeswr.teams-message+json";
@@ -18,7 +26,7 @@ export interface GraphTeamsSendOptions {
   readonly account: AccountRef;
   /** Trusted actor -> existing chat. Inbound IDs never select a send destination. */
   readonly recipients: ReadonlyMap<string, string>;
-  readonly verify: (compactJws: string) => Promise<unknown>;
+  readonly verify: EnvelopeVerifier;
   readonly verifyApproval: (wire: Wire, account: AccountRef) => Promise<boolean>;
   /** Pure, stable ID derived from the signed content; injectable for fixtures. */
   readonly attachmentIdFor?: (compactJws: string) => string;
@@ -50,14 +58,18 @@ export function createGraphTeamsSend(
     )
       throw new ChannelParseError("Teams proposal is expired or not yet valid");
   }
-  const render: NonNullable<ChannelBinding["send"]>["render"] = async (proposal, carriage) => {
+  const render: NonNullable<ChannelBinding["send"]>["render"] = async (
+    proposal,
+    carriage,
+    context,
+  ) => {
     if (canonicalJson(carriage) !== canonicalJson(TEAMS_CARD))
       throw new ChannelParseError("unsupported Teams carriage");
     const compactJws = proposal.compactJws;
     const decoded = decodeEmailProposal(compactJws);
     assertJsonBounds(proposal.message);
     const proposed = canonicalJson(proposal.message);
-    const payload = await verify(compactJws);
+    const payload = await verify(compactJws, context);
     assertJsonBounds(payload);
     const checked = validateMessage(payload);
     if (
@@ -75,14 +87,7 @@ export function createGraphTeamsSend(
     const attachmentId = attachmentIdFor(compactJws);
     if (typeof attachmentId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(attachmentId))
       throw new ChannelParseError("invalid Teams attachment id");
-    const content = `${text
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;")
-      // HTML collapses newlines; <br> keeps the visible lines (ingest maps it back to "\n").
-      .replaceAll("\n", "<br>")}<attachment id="${attachmentId}"></attachment>`;
+    const content = htmlFor(text, attachmentId);
     const bytes = canonicalJson({
       account: account.id,
       chat,
@@ -111,24 +116,29 @@ export function createGraphTeamsSend(
       throw new ChannelParseError("invalid Teams wire");
     return wire;
   }
-  async function checked(input: Wire) {
+  async function checked(input: Wire, context: ProposalContext | undefined) {
     const wire = snapshot(input);
     const plan = json(wire.bytes);
     const request = record(plan.request);
     const blocks = envelopes(request.attachments);
     if (blocks.length !== 1) throw new ChannelParseError("Teams wire requires one envelope");
     const proposal = decodeEmailProposal(json(blocks[0] as string)["agent:compactJws"] as string);
-    if ((await render(proposal, TEAMS_CARD)).bytes !== wire.bytes)
+    if ((await render(proposal, TEAMS_CARD, context)).bytes !== wire.bytes)
       throw new ChannelParseError("Teams wire differs from signed proposal");
     return { wire, proposal, chat: id(plan.chat), body: canonicalJson(request) };
   }
   return {
     render,
-    async validate(input, proposal) {
+    preview,
+    async validate(input, proposal, context) {
       try {
         const wire = snapshot(input);
         const compactJws = proposal.compactJws;
-        const expected = await render({ message: proposal.message, compactJws }, TEAMS_CARD);
+        const expected = await render(
+          { message: proposal.message, compactJws },
+          TEAMS_CARD,
+          context,
+        );
         current(decodeEmailProposal(compactJws));
         return wire.bytes === expected.bytes
           ? { ok: true }
@@ -142,7 +152,7 @@ export function createGraphTeamsSend(
         if (io.dryRun !== false) return { outcome: "rejected", detail: "dry-run" };
         if (accountId(io.account) !== account.id)
           throw new ProviderRejectedError("Teams account differs from configured sender");
-        const { wire, proposal, chat, body } = await checked(input);
+        const { wire, proposal, chat, body } = await checked(input, io.expected);
         current(proposal);
         const response = await rest(
           `${BASE}/chats/${encodeURIComponent(chat)}/messages`,

@@ -5,10 +5,17 @@
   "description": "The reference agent runtime of the accountable agent architecture: the pilot's transport-neutral core, mechanisms, stores and the synthetic mortgage scenario, lifted out of @jeswr/personal-agent/pilot. Experimental; synthetic test use only.",
   "type": "module",
   "license": "MIT",
-  "x-authored-by": "Claude Opus 5.5",
+  "x-authored-by": "Claude Opus 5.5; Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-09-c)",
   "securityCritical": true,
   "engines": {
     "node": ">=24"
+  },
+  "browser": {
+    "./dist/bindings/direct-http-guarded-fetch.js": "./dist/bindings/direct-http-guarded-fetch.browser.js",
+    "./dist/derive/adapters/load-sparq-zk-query.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/derive/adapters/load-sparq-zk-result.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/derive/adapters/sparq-aggregate.js": "./dist/derive/adapters/browser-loaders.js",
+    "./dist/platform/index.js": "./dist/platform/browser.js"
   },
   "exports": {
     ".": {
@@ -20,25 +27,72 @@
       "default": "./dist/*.js"
     },
     "./package.json": "./package.json",
-    "./traces/*": "./traces/*"
+    "./traces/*": "./traces/*",
+    "./profiles/*.json": "./profiles/*.json",
+    "./scenarios/*.json": "./scenarios/*.json",
+    "./schemas/*.json": "./schemas/*.json",
+    "./outlines/*.json": "./outlines/*.json",
+    "./vocab/answerable-stores.ttl": "./vocab/answerable-stores.ttl",
+    "./vocab/answerable-stores.shacl.ttl": "./vocab/answerable-stores.shacl.ttl",
+    "./vocab/context/store-v1.jsonld": "./vocab/context/store-v1.jsonld",
+    "./vocab/scenario.ttl": "./vocab/scenario.ttl",
+    "./vocab/context/scenario-v1.jsonld": "./vocab/context/scenario-v1.jsonld",
+    "./vocab/context/scenario-v1.README.md": "./vocab/context/scenario-v1.README.md",
+    "./vocab/*": "./vocab/*",
+    "./wire": {
+      "types": "./dist/wire/index.d.ts",
+      "default": "./dist/wire/index.js"
+    },
+    "./model": {
+      "types": "./dist/model/index.d.ts",
+      "default": "./dist/model/index.js"
+    },
+    "./eval/e0/e0-compact.json": "./eval/e0/e0-compact.json"
   },
   "files": [
     "dist",
     "traces",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "profiles",
+    "scenarios",
+    "schemas",
+    "outlines",
+    "vocab",
+    "eval/e0/e0-compact.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/generate-traces.mjs",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs && node scripts/export-schemas.mjs --check",
+    "traces": "node scripts/generate-traces.mjs && node scripts/run-scenarios.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "biome check src test scripts",
-    "test": "vitest run"
+    "lint": "biome check src test scripts eval/e0/run.mjs eval/e0/vitest.config.ts && pnpm run check:rdf-pipeline",
+    "test": "vitest run --exclude test/platform/scenarios.browser.test.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD} && vitest run --config eval/e0/vitest.config.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD --passWithNoTests} && vitest run --config vitest.browser-platform.config.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD --passWithNoTests}",
+    "embed": "node scripts/embed-package-files.mjs",
+    "scenarios": "node scripts/run-scenarios.mjs",
+    "schemas": "node scripts/export-schemas.mjs",
+    "proofs": "node scripts/generate-proofs.mjs",
+    "codegen": "node scripts/federation-codegen.mjs --out src/generated",
+    "check:rdf-pipeline": "node scripts/check-rdf-pipeline.mjs",
+    "eval:e0": "pnpm --filter '@jeswr/agent-reference^...' build && tsc -p tsconfig.build.json && node eval/e0/run.mjs"
   },
   "dependencies": {
+    "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/guarded-fetch": "workspace:*",
+    "@jeswr/ldp-container": "workspace:*",
+    "@jeswr/model-runtime": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/solid-odrl": "workspace:*",
+    "@jeswr/solid-vc": "workspace:*",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "@rdfjs/wrapper": "^0.34.0",
+    "@solid/object": "^0.6.0",
     "canonicalize": "^1.0.8",
+    "fflate": "0.8.3",
     "jose": "^6.2.3",
+    "jsonld": "^9.0.0",
     "n3": "^2.1.0",
+    "rdf-validate-shacl": "^0.6.5",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -46,6 +100,8 @@
     "@types/n3": "^1.26.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.9",
+    "@jeswr/federation-codegen": "workspace:*",
+    "@types/jsonld": "^1.5.15"
   }
 }

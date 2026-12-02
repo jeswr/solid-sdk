@@ -13,7 +13,8 @@
 - `.` (`dist/index.d.ts`): `ANONYMOUS_SCOPE`, `AppShellConfig`, `CACHE_PREFIX`, `CACHE_PROVENANCE_HEADER`, `CacheMetadata`, `CacheStorageLike`, `DB_PREFIX`, `DEFAULT_CACHE_NAME`, `DEFAULT_DB_NAME`, `DEFAULT_WARM_BUDGET`, `InvalidateDeps`, `InvalidateOutcome`, `NotificationActivityType`, `NotificationFrame`, `NotificationsClientConfig`, `OfflineClient`, `OfflineClientConfig`, `OfflineEvent`, `OfflineStatusSnapshot`, `OfflineStatusSurface`, `PageCache`, `PageCacheOptions`, `PageToWorkerMessage`, `PurgeDeps`, `PurgeResult`, `ResolvedAppShellConfig`, `ResolvedWarmBudget`, `ResourceFreshness`, `RevalidationEvent`, `ShellCache`, `ShellCacheStorage`, `ShellDeps`, `ShellResult`, `ShellServeSource`, `StatusListener`, `StatusSurfaceOptions`, `SweepResult`, `UpdatedEvent`, `UpdatedListener`, `WarmBudget`, `WarmConfig`, `WarmController`, `WarmDeps`, `WarmResult`, `WarmVisit`, `assetConfigCandidates`, `cacheNameForWebId`, `cacheProvenance`, `cleanupOldShellCaches`, `containerChildren`, `createOfflineClient`, `createPageCache`, `createStatusSurface`, `createWarmController`, `dbNameForWebId`, `deriveSeeds`, `handleNavigation`, `handleNotification`, `handlePrecachedAsset`, `isPrecachedAsset`, `isScopeChange`, `onIdle`, `parseWacAllow`, `precacheAppShell`, `purgeForWebId`, `resolveAppShellConfig`, `resolveAssetShellConfig`, `resolveBudget`, `resolveServingShellConfig`, `resyncSweep`, `sameShellConfig`, `scopeFor`, `scopeHash`, `shellBucketComplete`, `shellCacheName`, `typeIndexTargets`, `userCanRead`, `warm`
 - `./worker` (`dist/worker.d.ts`): _(no named exports)_
 - `./react` (`dist/react.d.ts`): `OfflineStatusSnapshot`, `OfflineStatusSurface`, `ResourceFreshness`, `ResourceState`, `UseOfflineResourceOptions`, `UseOfflineResourceResult`, `UseOfflineStatusResult`, `useOfflineResource`, `useOfflineStatus`
-- `./outbox` (`dist/outbox.d.ts`): `ConflictRecord`, `GuardPolicy`, `GuardedDelivery`, `JsonValue`, `Outbox`, `OutboxGuard`, `OutboxItem`, `OutboxOperation`, `QueueOption`, `QueueingStorageClient`, `QueueingWriteResult`, `ReplayDelegate`, `ReplayOptions`, `createOutbox`, `withOutbox`
+- `./outbox` (`dist/outbox.d.ts`): `ConflictRecord`, `GuardPolicy`, `GuardedDelivery`, `JsonValue`, `Outbox`, `OutboxGuard`, `OutboxItem`, `OutboxOperation`, `QuarantinedRecord`, `QueueOption`, `QueueingStorageClient`, `QueueingWriteResult`, `ReplayDelegate`, `ReplayOptions`, `createOutbox`, `discardQuarantined`, `quarantinedRecords`, `withOutbox`
+- `./journal` (`dist/journal.d.ts`): `DurableJournal`, `IntentStorage`, `browserIntentStorage`, `withJournalLock`
 - `./merge` (`dist/merge.d.ts`): `mergeRdf`
 
 ### `dist/index.d.ts`
@@ -1147,6 +1148,18 @@ interface ConflictRecord {
     remoteEtag: string | null;
     contentType: string;
 }
+/**
+ * A stored record that cannot be shown or sent: a malformed envelope, an item with an invalid
+ * required field, or a conflict with an invalid field. Nothing here is copied from the record's
+ * body except an `itemId` in the shape the outbox generates. `id` is a surrogate derived from the
+ * IndexedDB key. A quarantined conflict still holds its URL until it is discarded.
+ */
+interface QuarantinedRecord {
+    id: string;
+    itemId?: string;
+    conflict: boolean;
+    invalid: true;
+}
 /** Persistable input. Signals and credentials are never stored. */
 interface OutboxOperation {
     op: OutboxItem['op'];
@@ -1158,6 +1171,8 @@ interface OutboxOperation {
     container?: string;
     name?: string;
     label?: string;
+    /** Defaults to waiting. Imports may preserve failures that require an explicit Retry. */
+    initialStatus?: 'waiting' | 'failed';
     createOptions?: Omit<CreateOptions, 'signal'>;
     deleteOptions?: {
         recursive?: boolean;
@@ -1208,6 +1223,9 @@ interface Outbox {
     replay(client: StorageClient, options?: ReplayOptions): Promise<void>;
     /** Uses the client supplied to withOutbox or the most recent replay. */
     retry(id?: string): Promise<void>;
+    /** Drop an intent, even during replay. An already-started request may still complete. */
+    discard(id: string): Promise<void>;
+    /** Also accepts a quarantined conflict's ID, for `'theirs'` only. */
     resolve(id: string, strategy: 'mine' | 'theirs' | 'both'): Promise<void>;
     on(event: 'change' | 'conflict', listener: () => void): () => void;
     /** Deletes only this WebID's queue. Logout deliberately does not call this. */
@@ -1231,16 +1249,68 @@ interface QueueingStorageClient extends StorageClient {
     create(container: string, body: Body | null, opts?: CreateOptions & QueueOption): Promise<QueueingWriteResult>;
     delete(url: string, opts?: DeleteOptions & QueueOption): Promise<void>;
 }
-/** A separate DB from read metadata: logout may purge the cache, never unsent writes. */
+/**
+ * A separate DB from read metadata: logout may purge the cache, never unsent writes.
+ * `namespace` gives an application its own queue (database, channel and replay lock) for the
+ * same WebID, so its replay never sees, sends or changes another queue's records.
+ */
 declare function createOutbox(options: {
     webId: string;
     idb?: IDBFactory;
     now?: () => number;
+    namespace?: string;
 }): Outbox;
+/**
+ * Stored records withheld from `pending()`/`conflicts()` because they are invalid. A
+ * quarantined conflict holds its URL until it is discarded or resolved with `'theirs'`.
+ * Empty for an outbox that createOutbox did not make or that is closed.
+ */
+declare function quarantinedRecords(outbox: Outbox): QuarantinedRecord[];
+/** Deletes one quarantined record by its `QuarantinedRecord.id`, sending nothing. */
+declare function discardQuarantined(outbox: Outbox, id: string): Promise<void>;
 /** Opt-in only. Patch/move and every read keep the wrapped client's behavior. */
 declare function withOutbox(client: StorageClient, outbox: Outbox): QueueingStorageClient;
 
-export { type ConflictRecord, type GuardPolicy, type GuardedDelivery, type JsonValue, type Outbox, type OutboxGuard, type OutboxItem, type OutboxOperation, type QueueOption, type QueueingStorageClient, type QueueingWriteResult, type ReplayDelegate, type ReplayOptions, createOutbox, withOutbox };
+export { type ConflictRecord, type GuardPolicy, type GuardedDelivery, type JsonValue, type Outbox, type OutboxGuard, type OutboxItem, type OutboxOperation, type QuarantinedRecord, type QueueOption, type QueueingStorageClient, type QueueingWriteResult, type ReplayDelegate, type ReplayOptions, createOutbox, discardQuarantined, quarantinedRecords, withOutbox };
+```
+
+### `dist/journal.d.ts`
+
+```ts
+interface IntentStorage {
+    readonly length: number;
+    key(index: number): string | null;
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
+}
+declare const browserIntentStorage: () => Storage;
+declare class DurableJournal<T extends {
+    id: string;
+    startedAt: string;
+}> {
+    readonly prefix: string;
+    private decode;
+    private warn;
+    private unavailableMessage;
+    private storage;
+    constructor(prefix: string, decode: (value: unknown) => T, warn: (message: string) => void, unavailableMessage: string, storage?: () => IntentStorage);
+    private access;
+    private forget;
+    private keys;
+    private prune;
+    private snapshot;
+    list(): T[];
+    /** False means memory-only storage. Migrations must retain their durable source. */
+    put(intent: T): boolean;
+    remove(intent: T): void;
+    /** Web Locks serialize cooperating tabs; conditional pod writes still guard other clients. */
+    lock<T>(work: () => Promise<T>): Promise<T>;
+}
+/** Serialize a handoff that spans journal namespaces (for example a legacy account key). */
+declare function withJournalLock<T>(key: string, work: () => Promise<T>): Promise<T>;
+
+export { DurableJournal, type IntentStorage, browserIntentStorage, withJournalLock };
 ```
 
 ### `dist/merge.d.ts`

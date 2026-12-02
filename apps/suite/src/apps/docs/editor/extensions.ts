@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+
+import { createChipExtension } from "@jeswr/suite-sdk/chips/tiptap";
 import Collaboration from "@tiptap/extension-collaboration";
 import Highlight from "@tiptap/extension-highlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
@@ -20,6 +22,7 @@ import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { editorShortcut, validLink } from "../lib/editor/logic";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
+import { Autoformat } from "./autoformat";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
 import { protectiveLinkRel } from "./link-rel";
@@ -242,6 +245,7 @@ const AccessibleTaskItem = TaskItem.extend({
 
 export function baseExtensions(fetchImpl: typeof fetch) {
   return [
+    createChipExtension(),
     SafeStarterKit.configure({
       code: false,
       paragraph: false,
@@ -277,6 +281,7 @@ export function baseExtensions(fetchImpl: typeof fetch) {
     CharacterCount,
     PasteDestinations,
     EditorKeys,
+    Autoformat,
     FindDecorations,
     CommentDecorations,
     SuggestionInsert,

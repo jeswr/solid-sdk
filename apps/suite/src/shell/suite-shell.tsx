@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   AppRail,
   type AppSlug,
@@ -18,7 +19,7 @@ import {
 } from "@jeswr/suite-ui/shell";
 import { OfflinePill } from "@jeswr/suite-ui/sync";
 import { useRouter } from "next/navigation";
-import { type ReactNode, Suspense, useEffect, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
 import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
@@ -36,6 +37,7 @@ import { ShortcutsProvider, useShortcutSettings } from "./shortcuts/provider";
 import { useRecentTitle } from "./sync/offline-provider";
 import { useSyncSnapshot } from "./sync/online";
 import { ShellSyncSheet } from "./sync/shell-sync-sheet";
+import { UndoShortcuts } from "./undo/shortcuts";
 
 export interface SuiteShellProps {
   app: AppSlug;
@@ -51,6 +53,14 @@ export interface SuiteShellProps {
   children: ReactNode;
 }
 
+function saveShellPreferences(value: ShellPreferences) {
+  try {
+    localStorage.setItem("suite.shell.v1", JSON.stringify(value));
+  } catch {
+    /* Memory-only preferences. */
+  }
+}
+
 function Frame({
   app: slug,
   pageTitle,
@@ -62,6 +72,7 @@ function Frame({
   searchSource,
   children,
 }: SuiteShellProps) {
+  const t = useT();
   // The registry compares slash-free routes; the native export adds a trailing slash.
   const pathname = useRoutePathname();
   const router = useRouter();
@@ -71,13 +82,27 @@ function Frame({
   const { active } = useAccounts();
   const { characterKeys } = useShortcutSettings();
   const env = useSuiteEnvironment();
-  const app = appRegistry.find((item) => item.slug === slug);
-  const title = app ? `${pageTitle} · ${app.name} · Solid Suite` : undefined;
+  const app = appRegistry
+    .map((item) => ({ ...item, name: t(`apps.${item.slug}`) }))
+    .find((item) => item.slug === slug);
+  const title = app
+    ? `${pageTitle === app.name ? app.name : `${pageTitle} · ${app.name}`} · Solid Suite`
+    : undefined;
   useEffect(() => {
     if (title) document.title = title;
   }, [title]);
   useRecentTitle(title);
   const [preferences, setPreferences] = useState<ShellPreferences>(defaultShellPreferences);
+  const previousPathname = useRef(pathname);
+  useEffect(() => {
+    if (previousPathname.current === pathname) return;
+    previousPathname.current = pathname;
+    if (!preferences.sidebarOpen || window.matchMedia("(min-width: 1024px)").matches) return;
+    // Save the close like the sheet's own close does, so a reload doesn't reopen the drawer.
+    const closed = { ...preferences, sidebarOpen: false };
+    setPreferences(closed);
+    saveShellPreferences(closed);
+  }, [pathname, preferences]);
   const [rail, setRail] = useState<RailPreferences>(() => parseRailPreferences(null));
   useEffect(() => {
     try {
@@ -96,11 +121,7 @@ function Frame({
   if (!app) return null;
   const updateShell = (value: ShellPreferences) => {
     setPreferences(value);
-    try {
-      localStorage.setItem("suite.shell.v1", JSON.stringify(value));
-    } catch {
-      /* Memory-only preferences. */
-    }
+    saveShellPreferences(value);
   };
   const updateRail = (value: RailPreferences) => {
     const valid = parseRailPreferences(value);
@@ -112,7 +133,10 @@ function Frame({
     }
   };
   const account = active && <AccountMenu />;
-  const apps = visibleApps(env.NEXT_PUBLIC_SHOW_BACKLOG_APPS);
+  const apps = visibleApps(env.NEXT_PUBLIC_SHOW_BACKLOG_APPS).map((item) => ({
+    ...item,
+    name: t(`apps.${item.slug}`),
+  }));
   return (
     <RailPreferencesProvider
       value={{ value: rail, update: updateRail, status: "ready", retry: () => {} }}
@@ -140,7 +164,12 @@ function Frame({
           />
         }
         sidebar={
-          sidebar ?? { label: `${app.name} sections`, sections: app.sidebar?.({ pathname }) ?? [] }
+          sidebar === undefined
+            ? {
+                label: t("shell.sections", { name: app.name }),
+                sections: app.sidebar?.({ pathname }) ?? [],
+              }
+            : sidebar
         }
         {...(details ? { details } : {})}
         topBar={{
@@ -150,7 +179,7 @@ function Frame({
             <>
               {actions}
               <a className="suite-feedback-link" href="/feedback">
-                Give feedback
+                {t("shell.feedback")}
               </a>
             </>
           ),
@@ -183,21 +212,25 @@ function Frame({
  * Global shortcuts (and the palette and help sheet they open) exist only while the
  * session is usable: an expired session's re-auth dialog must stay the only layer.
  */
-function ReadyShortcuts() {
+function ReadyShortcuts({ hasSidebar }: { hasSidebar: boolean }) {
   const { status } = useAccounts();
   return status === "ready" ? (
-    <GlobalShortcuts
-      onOpenApps={() => {
-        // The rail and mobile tab bar own their launchers. Activate the visible native
-        // trigger once the palette has closed, so focus and cleanup match pointer entry.
-        setTimeout(() => {
-          const triggers = document.querySelectorAll<HTMLButtonElement>(
-            '[data-slot="app-launcher-trigger"]',
-          );
-          [...triggers].find((trigger) => trigger.getClientRects().length > 0)?.click();
-        }, 0);
-      }}
-    />
+    <>
+      <UndoShortcuts />
+      <GlobalShortcuts
+        hasSidebar={hasSidebar}
+        onOpenApps={() => {
+          // The rail and mobile tab bar own their launchers. Activate the visible native
+          // trigger once the palette has closed, so focus and cleanup match pointer entry.
+          setTimeout(() => {
+            const triggers = document.querySelectorAll<HTMLButtonElement>(
+              '[data-slot="app-launcher-trigger"]',
+            );
+            [...triggers].find((trigger) => trigger.getClientRects().length > 0)?.click();
+          }, 0);
+        }}
+      />
+    </>
   ) : null;
 }
 
@@ -206,7 +239,7 @@ export function SuiteShell(props: SuiteShellProps) {
     <Suspense>
       <SessionGuard>
         <ShortcutsProvider>
-          <ReadyShortcuts />
+          <ReadyShortcuts hasSidebar={props.sidebar !== null} />
           <Frame {...props} />
         </ShortcutsProvider>
       </SessionGuard>

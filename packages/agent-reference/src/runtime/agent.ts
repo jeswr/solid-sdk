@@ -1,4 +1,61 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40)
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-34b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35e)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 3)
+// AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38i)
 /**
  * The pilot agent runtime: one deterministic engine shared by every scenario.
  *
@@ -12,10 +69,19 @@
  * Integrity success, representation acceptance, source authority and authorisation are
  * four different records; none implies another.
  */
-// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { AsyncLocalStorage } from "async_hooks";
+
 import type { JWK } from "jose";
-import { derivedUrn, digestOf, newUrn } from "../core/canonical.js";
+import { emailEnvelopeSchema, emailPinSchema } from "../bindings/email.js";
+import { isAgentDescriptionAddress } from "../bindings/email-mime.js";
+import {
+  canonicalJson,
+  derivedUrn,
+  digestBytes,
+  digestContent,
+  digestOf,
+  isIri,
+  newUrn,
+} from "../core/canonical.js";
 import {
   type ConversationEvent,
   type ConversationState,
@@ -23,14 +89,28 @@ import {
   openConversation,
   transition,
 } from "../core/conversation.js";
-import { type PilotLimits, resolveLimits } from "../core/limits.js";
-import { validateMessage } from "../core/schema.js";
+import {
+  MAX_DUPLICATE_MESSAGES,
+  MAX_SENDER_BUCKETS,
+  MAX_UNATTRIBUTED_MESSAGES,
+  type PilotLimits,
+  resolveLimits,
+  withinWindow,
+} from "../core/limits.js";
+import {
+  instantAtOrBefore,
+  instantBefore,
+  instantClockTick,
+  isIsoInstant,
+  validateMessage,
+} from "../core/schema.js";
 import type {
   ActionIntent,
   Agreement,
   AnyMessage,
   AuthorisationDecision,
   BodyByKind,
+  ContentPart,
   EvidenceItem,
   Iri,
   Json,
@@ -40,47 +120,253 @@ import type {
   OperationRef,
   ReasonCode,
   RepresentationAssessment,
+  VerificationResult,
 } from "../core/types.js";
-import { type GateContext, GateMemory } from "../gates/common.js";
-import { type Admission, InboundGate } from "../gates/inbound.js";
-import { OutboundGate, type ProposalOrigin } from "../gates/outbound.js";
-import { type KeyAlg, type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
+import { SPARQ_ZK_QUERY } from "../derive/adapters/sparq-zk-query.js";
+import { resultSupportsSubject, SPARQ_ZK_RESULT } from "../derive/adapters/sparq-zk-result.js";
+import { evaluateRule, isBooleanRule, queryFor } from "../derive/rules.js";
+import { contributorUpperBound, proofRequestPolicy } from "../derive/verification.js";
+import type {
+  DerivedRequest,
+  FixedJointSession,
+  ProofBinds,
+  StoredDerivedRequest,
+} from "../derive/verifiers.js";
+import {
+  PAYMENT_INSTRUCTION_ADAPTER,
+  VALUATION_OP,
+  valuationFeeInput,
+} from "../domains/mortgage.js";
+import {
+  CALENDAR_ADAPTER,
+  calendarHoldInput,
+  meetingTermsSchema,
+  PAYMENT_OP,
+  SCHEDULE_OP,
+} from "../domains/scheduling.js";
+import { checkApprovalRelease } from "../gates/approval-release.js";
+import {
+  type ApprovalsRule,
+  assessOrganisationApprovals,
+  ORGANISATION_APPROVAL_TYP,
+  type OrganisationApproval,
+  organisationApprovalSchema,
+} from "../gates/approvals.js";
+import {
+  type AdmittedFact,
+  alternativeInstalled,
+  type ContextItem,
+  contentScopesOf,
+  factProvenance,
+  type GateContext,
+  GateMemory,
+  resolutionTrace,
+} from "../gates/common.js";
+import {
+  type Admission,
+  claimSchema,
+  INBOUND_RATE_REFUSAL,
+  InboundGate,
+  type IntegrityResult,
+} from "../gates/inbound.js";
+import {
+  declaredPurpose,
+  OutboundGate,
+  type ProposalOrigin,
+  releasePurpose,
+} from "../gates/outbound.js";
+import { paymentDigest, periodKey, sameAmount } from "../gates/payment.js";
+import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
+import { type AccessPointer, isAccessPointer } from "../mechanisms/access-pointer.js";
+import {
+  DATASET_QUERY_OPERATION,
+  DATASET_QUERY_TYP,
+  datasetRequestSchema,
+  presentedSubjectGrant,
+} from "../mechanisms/dataset-query.js";
+import {
+  anchorReceiptSchema,
+  forumAnswerSchema,
+  forumClaimSchema,
+  RECORD_LIMITS,
+  RECORD_PROOF_GRANT_TYP,
+  rangeEntrySchema,
+  recordProofGrantSchema,
+  recordRequestSchema,
+  recordSegmentSchema,
+  verifiedWitnessReceipt,
+} from "../mechanisms/forum.js";
+import { readImplementationRecord } from "../mechanisms/implementation-record.js";
+import { jointPayloadSchema } from "../mechanisms/joint.js";
+import {
+  attestedQuality,
+  JOINT_INPUT_ATTESTATION,
+  type JointQuestion,
+  jointInputFailure,
+  jointMethodOrder,
+  jointPolicy,
+  jointQuestionSchema,
+  type UnsignedJointAttestation,
+} from "../mechanisms/joint-attestation.js";
+import { jointLogView } from "../mechanisms/joint-privacy.js";
+import {
+  checkPinnedRecord,
+  generateSigningKey,
+  type KeyAlg,
+  type SigningKey,
+  signCompact,
+  verifyCompact,
+} from "../mechanisms/jws.js";
 import {
   actionDigest,
   evaluateIntent,
   type LoadedMandate,
   loadMandate,
+  type MatchedMandatePermission,
+  mandateWindowFailure,
+  type OwnerMandate,
   verifyApproval,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
-import { TYP, verifyStatement } from "../mechanisms/statements.js";
-import type { TrustStore } from "../mechanisms/trust.js";
-import { CONFIGURATIONS, configurationById, POLICY_PROFILE } from "../profile/configurations.js";
+import { auditReleases } from "../mechanisms/record-audit.js";
+import {
+  originalEnvelopeSchema,
+  type ResourceReader,
+  type ResourceReference,
+  referencesIn,
+  verifyResourceGrant,
+} from "../mechanisms/references.js";
+import {
+  isClaimEvidence,
+  unverifiedEvidenceClaim,
+  verifySelectivePresentation,
+} from "../mechanisms/selective.js";
+import { singleUseStatusSchema } from "../mechanisms/single-use.js";
+import {
+  type OwnerApproval,
+  paymentTaskBudgetSchema,
+  principalInstructionSchema,
+  type RepresentationStatement,
+  representationSchema,
+  TYP,
+  verifyStatement,
+} from "../mechanisms/statements.js";
+import { insideKeyWindow, type PinnedKey, TrustStore } from "../mechanisms/trust.js";
+import { copyData } from "../model/copy.js";
+import { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
+import type { NamedValuesNode } from "../model/named-values.js";
+import { PaymentAgreementNode, PaymentFacts, type PaymentOfferNode } from "../model/payment.js";
+import { StatementQualityNode } from "../model/quality.js";
+import { mandateDataset, policySubject } from "../model/store/policy.js";
+import { AsyncLocalStorage, Buffer, randomBytes } from "../platform/index.js";
+import {
+  alternativeWireId,
+  CONFIG_ENTRY_EMAIL,
+  CONFIG_TRANSPORT_DIRECT_HTTP_LIVE,
+  CONFIG_WEBID,
+  CONFIGURATION_PREFERENCE,
+  CONFIGURATIONS,
+  configurationAtLeast,
+  configurationById,
+  POLICY_PROFILE,
+  UNKNOWN_EVICTED_CONFIGURATION,
+} from "../profile/configurations.js";
+import {
+  CORE_CONTENT_VOCABULARY,
+  type ContentProfile,
+  type ContentVocabulary,
+  dataClaims,
+  freeMessageStrings,
+  freeStrings,
+  identifiersIn,
+  peerConfigurationNotice,
+  readingValueAllowed,
+} from "../profile/content.js";
 import {
   buildDescription,
-  type ConformanceClaim,
   type DescribedPolicyModule,
+  type DescriptionClaim,
   type ImplementationDescription,
   readPeerDescription,
+  requireConformanceClaim,
+  type ScenarioRunManifest,
   selectConfiguration,
 } from "../profile/description.js";
-import { PILOT_PROFILE } from "../profile/vocabulary.js";
+import { PILOT_PROFILE, PURPOSE } from "../profile/vocabulary.js";
+import { SettlementError } from "../settlement/adapter.js";
+import { readCarried } from "../settlement/carried.js";
+import type { PaymentApprovalBinding, PaymentTaskBudget } from "../settlement/types.js";
+import { POD_ACCESS_ADAPTER, type PodGrant, WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import {
+  checkpointedImplementation,
   type EvidenceLedger,
+  LEDGER_GENESIS,
   type LedgerEntry,
+  type LedgerHead,
+  type LedgerRangeEntry,
   type LedgerRecord,
+  legacyApprovalRedaction,
   verifyLedger,
+  verifyLedgerAtHead,
+  verifyLedgerEntrySeal,
+  verifyLedgerRange,
 } from "../store/ledger.js";
 import type {
+  ConfigurationHold,
+  ConfigurationMemoryEviction,
   EffectState,
+  EmailChallenge,
   OutboxEntry,
+  PendingAction,
   RuntimeState,
+  SeenEntry,
   StateStore,
+  TaskBudget,
   TaskState,
   WireMessage,
 } from "../store/state.js";
-import { domainValue } from "../store/state.js";
+import { domainValue, emptyState } from "../store/state.js";
+import { memoryLink, recordLink, type TraceLinkedInput, termsLinks } from "../trace/linked.js";
 import { peekWire } from "../trace/packet.js";
+import { assessSourceAuthority } from "../trust/resolver.js";
+import { AgreementCredentialError, agreementMessageNode } from "../wire/agreement-credential.js";
+import {
+  effectAdapterParameters,
+  NAMED_APPROVAL_OPERATION,
+  namedApprovalInputSchema,
+  type PendingNamedApproval,
+  snapshotApprovalRelease,
+} from "../wire/approval-release.js";
+import { readAttachmentDocument, writeAttachmentDocument } from "../wire/attachments.js";
+import { digest as documentDigest, sign as signDocument } from "../wire/authenticity.js";
+import { decodeAdapterJson, decodeCompactPayload, decodeJws } from "../wire/inspect.js";
+import {
+  documentConfiguration,
+  inspectMessagePacket,
+  isMessagePacket,
+  type MessagePacket,
+  nativeDocumentLimits,
+  packetDocumentDigest,
+  readHeldMessagePacket,
+  rememberMessagePacket,
+  verifyMessagePacket,
+} from "../wire/message-packet.js";
+import {
+  liftPaymentObjects,
+  offsetInstants,
+  readPaymentObjects,
+  readPaymentOffer,
+  verifyPaymentProofs,
+  withPaymentOffer,
+} from "../wire/payment.js";
+import {
+  encodeMessageProof,
+  type RecordedMessageRestore,
+  verifyRecordedMessage,
+} from "../wire/recorded-message.js";
+import { receiveCarriage } from "./carriage-gate.js";
+
+import { DutyExecutor, type DutyRule, deadlineMissed, dutyRuleSchema } from "./duties.js";
 import {
   type AgreementPlan,
   type DisclosureCheck,
@@ -88,11 +374,15 @@ import {
   type EffectAdapter,
   type EffectPlan,
   type EffectResult,
+  type FollowUpPlan,
   type HandlerContext,
   type HandlerReply,
+  type ImplementationTools,
   type OperationHandler,
   type OutboundPlan,
   operationKey,
+  type RefusedEvidence,
+  type ReplyPlan,
 } from "./operations.js";
 import {
   type CompactionReport,
@@ -118,29 +408,51 @@ export interface AgentIdentity {
   readonly actor: Iri;
   readonly party?: Iri;
   readonly operator?: Iri;
+  readonly descriptionUrl?: string;
 }
 
 export interface AgentRuntimeOptions {
+  readonly settlement?: import("../settlement/types.js").SettlementSuite;
+  readonly settlementReceiptSource?: string;
   readonly identity: AgentIdentity;
   /** Actor signing keys (one per algorithm). Absent for an anonymous public client. */
   readonly actorKeys?: readonly SigningKey[];
+  /** Optional source record signer, installed only by the host of an issuing source. */
+  readonly sourceKey?: SigningKey;
   readonly trust: TrustStore;
   /** Owner-signed mandate (JWS). Absent → every consequential action is denied. */
   readonly mandateJws?: string;
   /** Owner-signed representation statement presented to peers (JWS). */
   readonly representationJws?: string;
+  /** A saved representation paired with the startup mandate and scoped to its operations. */
+  readonly mandateRepresentationJws?: string;
+  readonly organizationMandateJws?: string;
+  readonly authorityChainJws?: string;
   /** Accepted configuration ids, in preference order. */
   readonly accepted: readonly string[];
   readonly handlers: readonly OperationHandler[];
+  readonly core?: {
+    readonly id: Iri;
+    readonly version: string;
+    readonly kind: "scripted" | "model" | "program";
+  };
   readonly effects?: readonly EffectAdapter[];
   readonly store: StateStore;
   readonly ledger: EvidenceLedger;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  /** Deterministic entropy injection for scripted runs. */
+  readonly emailChallengeNonce?: () => string;
   readonly limits?: Partial<PilotLimits>;
   readonly messageLifetimeMs?: number;
   readonly bindings?: readonly { id: string; endpoint?: string }[];
-  readonly conformance?: readonly ConformanceClaim[];
+  readonly conformance?: readonly DescriptionClaim[];
+  /** Host-provided claims from a description. Runtime capabilities are derived locally. */
+  readonly description?: Pick<ImplementationDescription, "conformance">;
+  /** Evidence for any host-supplied baseline claim, loaded by the host. */
+  readonly scenarioRuns?: ScenarioRunManifest;
+  /** Defaults to an actor key, or a record-only key for anonymous hosts. */
+  readonly gateKey?: SigningKey;
   /** Max execute attempts per effect key (reconciliation bounds retries). */
   readonly maxEffectAttempts?: number;
   /** An adapter call that takes longer is concluded `uncertain` (then reconciled). */
@@ -151,6 +463,8 @@ export interface AgentRuntimeOptions {
    */
   readonly trackHandOff?: boolean;
   readonly retention?: Partial<RetentionPolicy>;
+  /** Keep the principal's question in the private checkpoint with the held action. */
+  readonly retainApprovalPrompts?: boolean;
   /**
    * The declared policy module deciding each mandate policy (default `@jeswr/solid-odrl`;
    * `sparqPolicyEngine` for the Rust sparq-policy evaluator). Explicitly selected; a failing
@@ -171,6 +485,14 @@ export interface AgentRuntimeOptions {
   readonly gates?: GateContext;
 }
 
+/** An outbox handle for a private named approval request. */
+export interface NamedApprovalRequest extends TransmitRequest {
+  readonly actionDigest: string;
+  readonly conversation: Iri;
+  readonly party: Iri;
+  readonly toActor: Iri;
+}
+
 export interface OutboundMessage {
   readonly id: Iri;
   readonly conversation: Iri;
@@ -183,13 +505,65 @@ export interface OutboundMessage {
   readonly message: AnyMessage;
 }
 
+interface ReceiveMetadata {
+  readonly binding?: string;
+  /** Local HTTP correlation context. A reply body must answer the request sent on that exchange. */
+  readonly directHttp?: { readonly replyTo?: Iri };
+  /** Locally assigned receipt for correlation with the host's durable final verdict. */
+  readonly admissionReceipt?: string;
+  /** Trusted email adapter hook, run only after integrity succeeds and before dispatch. */
+  readonly checkEmailParity?: (message: AnyMessage) => string | undefined;
+}
+
+interface ResolvedApprovalActors {
+  readonly configuration: string | undefined;
+  readonly keys: ReadonlyMap<string, PinnedKey>;
+}
+
+interface ConfigurationDecision {
+  readonly digest: string;
+  readonly approve: boolean;
+  readonly previous?: string;
+  readonly consume: () => void;
+}
+
+interface ConfigurationIngress {
+  readonly gate: InboundGate;
+  readonly admission: Admission;
+  readonly meta: ReceiveMetadata;
+  readonly settlement?: true;
+}
+
 export type Disposition = "accepted" | "duplicate" | "rejected" | "pending-approval" | "local";
 
+export type MandateReloadResult =
+  | { readonly ok: true; readonly mandate: OwnerMandate }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly code?: "authorization-grant-reload-unsupported";
+    };
+
+export type ApprovalPreflightResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: ReasonCode };
+
+type ApprovalCheck =
+  | { ok: true; approval: OwnerApproval; conv?: ConversationState; held?: ConfigurationHold }
+  | { ok: false; reason: "expired"; approval: OwnerApproval; conv: ConversationState }
+  | { ok: false; reason: "stopped-by-principal" | "approval-mismatch"; approval: OwnerApproval }
+  | { ok: false; reason: "approval-denied"; detail?: string; persistVerification?: true };
+
 export interface StepResult {
+  readonly malformedCarriage?: true;
   readonly disposition: Disposition;
+  /** Positive admission for this inbound message. Protocol dispositions also describe replies. */
+  readonly admitted?: true;
   readonly reason?: ReasonCode | string;
   readonly detail?: string;
   readonly messageId?: Iri;
+  /** Admission digest of this inbound message, for a subsequent ReplyPlan. */
+  readonly messageDigest?: string;
   readonly kind?: MessageKind;
   readonly conversation?: Iri;
   readonly phase?: string;
@@ -203,9 +577,39 @@ type Continuation =
   | { type: "propose"; operation: OperationRef; terms: JsonObject }
   | { type: "invoke"; operation: OperationRef; input: JsonObject; basis: JsonObject; purpose?: Iri }
   | { type: "message"; plan: OutboundPlan }
-  | { type: "effect"; plan: EffectPlan; basis?: Iri };
+  | { type: "effect"; plan: EffectPlan; basis?: Iri }
+  | {
+      type: "release-message";
+      /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
+      undecidedUse?: boolean;
+      message: AnyMessage;
+      document?: MessagePacket;
+      intent?: ActionIntent;
+      force?: boolean;
+      conditions?: readonly DisclosureCondition[];
+      replyDigest?: string;
+      compactJws?: boolean;
+      after?: { plan: AgreementPlan; agreement: Agreement };
+    };
+
+interface ImplementationStatement {
+  readonly id: Iri;
+  readonly issuer: Iri;
+  readonly key: string;
+  readonly core: NonNullable<AgentRuntimeOptions["core"]> | { readonly kind: "undeclared" };
+  readonly description: ImplementationDescription;
+  readonly tools: ImplementationTools;
+}
+
+interface SignedImplementation {
+  readonly statement: ImplementationStatement;
+  readonly digest: string;
+  readonly jws: string;
+}
 
 interface StartPlan {
+  readonly conditions?: readonly DisclosureCondition[];
+  readonly content?: readonly import("../core/types.js").ContentPart[];
   readonly type: "propose" | "invoke";
   readonly operation: OperationRef;
   readonly terms?: JsonObject;
@@ -217,13 +621,34 @@ interface StartPlan {
   readonly evidence?: readonly EvidenceItem[];
 }
 
+interface ReplyDelivery {
+  readonly inReplyTo: Iri;
+  readonly replyDigest: string;
+  readonly content: readonly [ContentPart];
+  readonly conditions?: readonly DisclosureCondition[];
+}
+
 const DEFAULT_LIFETIME_MS = 6 * 3_600_000;
 const DEFAULT_EFFECT_TIMEOUT_MS = 30_000;
+const MAX_RATE_REFUSAL_DETAILS = 64;
+const MAX_PROSE_EMAIL_BYTES = 32_768;
+const MAX_REPLY_BYTES = 32_768;
+const DEFAULT_CONFIGURATION_EVICTION_CAP = 32;
+const DEFAULT_CONFIGURATION_EVICTION_ALERT_THRESHOLD = 8;
+const REPLY_ACTION_APPROVAL_UNAVAILABLE = "Action-level approval is unavailable for prose replies.";
+
+function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: number): boolean {
+  return (
+    Number.isSafeInteger(maxBytes) &&
+    Buffer.byteLength(text) <= Math.min(maxBytes, MAX_REPLY_BYTES) &&
+    (maxStringLength === undefined || text.length <= maxStringLength)
+  );
+}
 
 /** Outcome of a serial transmission phase: done, look up first, or send (outside the lock). */
 type TransmitStep =
   | { readonly result: TransmitResult }
-  | { readonly lookup: true }
+  | { readonly lookup: number }
   | { readonly send: number; readonly resend: boolean };
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
@@ -236,6 +661,11 @@ export class ReentrantCallError extends Error {
 /** Idle limit for conversations with an anonymous peer (public-readonly configuration). */
 const ANONYMOUS_IDLE_MS = 15 * 60_000;
 
+function interactionOperation(msg: AnyMessage): OperationRef | undefined {
+  if (msg.kind === "invoke" || msg.kind === "propose" || msg.kind === "deliver")
+    return msg.body.operation;
+}
+
 export class RejectError extends Error {
   constructor(
     readonly reason: ReasonCode,
@@ -246,21 +676,72 @@ export class RejectError extends Error {
   }
 }
 
+/** Internal non-local return: no caller may continue after an emission was held. */
+class MessageReleaseError extends Error {
+  constructor(readonly result: StepResult) {
+    super(result.reason);
+  }
+}
+
+/** Brief 32: what `auditRecord` found, for step templates and the fault claim. */
+export interface RecordAuditResult {
+  readonly ok: boolean;
+  readonly judged: number;
+  readonly inside: number;
+  readonly unjudged: number;
+  readonly outside: readonly {
+    readonly actionDigest: string;
+    readonly decision: { readonly seq: number; readonly hash: string };
+    readonly release: { readonly seq: number; readonly hash: string };
+  }[];
+  /** Every judged release in record order, with its verdict. */
+  readonly released: readonly { readonly actionDigest: string; readonly verdict: string }[];
+  readonly statement?: string;
+  readonly mandate?: { readonly id: string; readonly digest: string };
+  /** The `record-audit` entry's position and chain hash. */
+  readonly entry?: { readonly seq: number; readonly hash: string };
+}
+
+/** CORE-K-4: the saved-state entry naming the principal the state was written for. */
+const PRINCIPAL_KEY = "_principal";
+
 export class AgentRuntime {
+  private readonly verifiedEmailPins = new Map<
+    string,
+    { purposes: readonly string[]; validUntil: string }
+  >();
   readonly identity: AgentIdentity;
   readonly limits: PilotLimits;
   private readonly trust: TrustStore;
   private readonly store: StateStore;
   private readonly ledger: EvidenceLedger;
   private readonly clock: () => Date;
+  /** The writer may advance the checkpoint only when it opened at the saved head. */
+  private ledgerAuditTrusted: boolean;
+  private readonly deferredMandateRecords: Array<{
+    record: LedgerRecord;
+    at: string;
+    onRecorded?: (entry: LedgerEntry) => void;
+  }> = [];
+  private readonly presentationSink?: import("../trace/recorder.js").TraceSink;
+  private releasePublication?: { id: Iri; recorded: boolean; trace: (() => void)[] };
   private readonly newId: () => string;
+  #implementation!: SignedImplementation;
+  #implementationKey!: SigningKey;
+  #implementationPending = false;
   private readonly handlers = new Map<string, OperationHandler>();
   private readonly effectAdapters = new Map<string, EffectAdapter>();
   private readonly keysByAlg = new Map<KeyAlg, SigningKey>();
+  private readonly configurationEvictions = new Map<Iri, ConfigurationMemoryEviction>();
+  private readonly configurationEvictionCap: number;
+  private readonly configurationEvictionAlertThreshold: number;
+  private readonly replayWindowMs: number;
   private state: RuntimeState;
-  private mandate: LoadedMandate | undefined;
+  private mandate: (LoadedMandate & { readonly jws: string }) | undefined;
   private mandateFailure: string | undefined;
+  private mandateRepresentation?: { jws: string; statement: RepresentationStatement };
   private decisions: AuthorisationDecision[] = [];
+  private auditGateRun = 0;
   private readonly retention: RetentionPolicy;
   /** Serial executor: every state-changing entrypoint runs one at a time, in call order. */
   private queue: Promise<void> = Promise.resolve();
@@ -270,30 +751,372 @@ export class AgentRuntime {
   private closed = false;
   private readonly inbound: InboundGate;
   private readonly outbound: OutboundGate;
+  private recordReleaseDigest?: string;
+  private recordReleaseContent?: ReadonlyMap<string, ContextItem>;
+  private readonly retainedMessageViews = new Map<string, AnyMessage>();
+  private readonly paymentOffers = new Map<string, PaymentOfferNode>();
   /** The admission of the inbound message being processed now (serial executor). */
   private admission: Admission | undefined;
+  private trustRetry?: {
+    requestId: string;
+    approvalId: Iri;
+    pin: RuntimeState["trustPins"][number];
+  };
   /** Set while an approved action resumes, so the core is not shown proposing it twice. */
+  private settlementIngress: Promise<void> = Promise.resolve();
   private resuming = false;
+  private resumingDigest: string | undefined;
+  private reauthorising = false;
+  private readonly recentSenders = new Map<string, PinnedKey>();
+  private readonly seenByWireDigest = new Map<string, Iri>();
+  private readonly loadedFresh: boolean;
+  private readonly retainedProofDigests = new WeakMap<object, string>();
+  private submittedOrganisationApproval?: OrganisationApproval;
+  private namedApprovalQuestion?: {
+    digest: string;
+    request: NonNullable<PendingAction["namedApproval"]>;
+  };
+  private currentApprovalActors?: ResolvedApprovalActors;
+  private readonly approvalQuestions = new Map<string, string>();
+  private savedPending: Readonly<Record<string, PendingAction>> | undefined;
+  private savedConfigurationHolds: RuntimeState["configurationHolds"];
+  private inboundCheckpointPending = false;
+  private pendingRateRefusals = 0;
+  private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
+  private notificationWork: Promise<StepResult> | undefined;
   /** The pilot configuration of the exchange the gates are checking now. */
   private carriage: string | undefined;
   /** Set while a task the core took from a received message is being proposed. */
   private proposalOrigin: ProposalOrigin | undefined;
+  private readonly gateMemory: GateMemory;
+  private readonly contentProfiles = new Map<string, ContentProfile>();
+  private protocolVocabulary: ContentVocabulary = {};
+  private readonly installedReliance: NonNullable<ContentProfile["reliance"]>["rules"][number][] =
+    [];
 
   private constructor(private readonly options: AgentRuntimeOptions) {
+    options = {
+      ...options,
+      accepted: copyData(options.accepted),
+      core: copyData(options.core),
+      bindings: copyData(options.bindings),
+      gates: {
+        ...options.gates,
+        vocabulary: copyData(options.gates?.vocabulary),
+        identifiers: copyData(options.gates?.identifiers),
+        purposes: copyData(options.gates?.purposes),
+        claimSources: copyData(options.gates?.claimSources),
+        recordBackedClaims: copyData(options.gates?.recordBackedClaims ?? []),
+        ...(options.gates?.reliance ? { reliance: copyData(options.gates.reliance) } : {}),
+        principalLimits: copyData(options.gates?.principalLimits),
+        rules: copyData(options.gates?.rules ?? []),
+        sourceAliases: copyData(options.gates?.sourceAliases ?? {}),
+        assessments: copyData(options.gates?.assessments ?? []),
+        personDecisions: copyData(options.gates?.personDecisions ?? []),
+        readings: copyData(options.gates?.readings ?? []),
+        actionClaims: copyData(options.gates?.actionClaims ?? []),
+        notificationRecipients: copyData(options.gates?.notificationRecipients ?? {}),
+        ...(options.gates?.singleUse
+          ? {
+              singleUse: {
+                actions: copyData(options.gates.singleUse.actions),
+                registers: { ...options.gates.singleUse.registers },
+                evidence: [...options.gates.singleUse.evidence],
+                acceptances: [...options.gates.singleUse.acceptances],
+              },
+            }
+          : {}),
+        ...(options.gates?.authorityChains
+          ? {
+              authorityChains: {
+                policy: copyData(options.gates.authorityChains.policy),
+                resolver: options.gates.authorityChains.resolver,
+              },
+            }
+          : {}),
+        ...(options.gates?.organizations
+          ? {
+              organizations: {
+                policy: copyData(options.gates.organizations.policy),
+                resolver: options.gates.organizations.resolver,
+              },
+            }
+          : {}),
+        trust: copyData(options.gates?.trust),
+        pins: copyData(options.gates?.pins ?? []),
+      },
+    };
+    this.options = options;
     this.retention = { ...DEFAULT_RETENTION, ...(options.retention ?? {}) };
     this.identity = options.identity;
     this.limits = resolveLimits(options.limits);
-    this.trust = options.trust;
+    this.replayWindowMs = this.limits.maxMessageLifetimeMs + 2 * this.limits.maxClockSkewMs;
+    const capacity = this.limits.maxSeenMessages;
+    const configuredCap = options.gates?.maxConfigurationEvictionsPerReplayWindow;
+    if (configuredCap !== undefined && (!Number.isSafeInteger(configuredCap) || configuredCap <= 0))
+      throw new RangeError(
+        "maxConfigurationEvictionsPerReplayWindow must be a positive safe integer",
+      );
+    const cap =
+      configuredCap ??
+      (capacity <= 1
+        ? 0
+        : Math.min(DEFAULT_CONFIGURATION_EVICTION_CAP, Math.max(1, Math.floor(capacity / 4))));
+    if (cap >= capacity)
+      throw new RangeError(
+        "maxConfigurationEvictionsPerReplayWindow must be less than maxSeenMessages",
+      );
+    const threshold =
+      options.gates?.configurationEvictionAlertThreshold ??
+      DEFAULT_CONFIGURATION_EVICTION_ALERT_THRESHOLD;
+    if (!Number.isSafeInteger(threshold) || threshold <= 0)
+      throw new RangeError("configurationEvictionAlertThreshold must be a positive safe integer");
+    this.configurationEvictionCap = cap;
+    this.configurationEvictionAlertThreshold = Math.min(threshold, cap);
+    this.trust = options.trust.withReceipts((digest) => this.localReceiptTime(digest));
     this.store = options.store;
     this.ledger = options.ledger;
+    this.ledger.deferPruning?.();
     this.clock = options.now ?? (() => new Date());
-    this.newId = options.newId ?? newUrn;
-    for (const h of options.handlers) this.handlers.set(operationKey(h.description), h);
+    const idSource = options.newId ?? newUrn;
+    this.newId = () => this.registerIdentifier(idSource());
+    for (const handler of options.handlers)
+      this.registerHandler(
+        operationKey(handler.description),
+        handler,
+        this.snapshotContentProfile(handler),
+      );
     for (const e of options.effects ?? []) this.effectAdapters.set(e.id, e);
+    if (options.gates?.accessPod?.actor === options.identity.actor)
+      this.effectAdapters.set(POD_ACCESS_ADAPTER, {
+        id: POD_ACCESS_ADAPTER,
+        bindsParameters: true,
+        execute: (_key, params) => this.executeWithdrawal(params),
+        reconcile: (_key, params) => this.executeWithdrawal(params ?? {}),
+      });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
-    const gate: GateContext = { ...(options.gates ?? {}), carriage: () => this.carriage };
-    const memory = new GateMemory();
+    this.checkSavedPrincipal();
+    const { ledgerAuditHead, ...snapshot } = this.state;
+    this.loadedFresh =
+      this.getDomain(PRINCIPAL_KEY) === undefined &&
+      (ledgerAuditHead?.seq ?? 0) === 0 &&
+      canonicalJson(snapshot) === canonicalJson(emptyState());
+    this.captureSavedApprovals();
+    const head = this.ledger.head?.();
+    const savedHead = this.state.ledgerAuditHead;
+    // File ledgers can have a crash tail and recover only against the verified prefix.
+    const recoversTail =
+      this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix;
+    // A ledger restored from a host checkpoint is saved atomically with the state, so its head
+    // must equal the saved head. Any other ledger may run ahead of the state after a crash
+    // between the ledger append and the state snapshot, but the saved head must still be an
+    // entry on its chain: a fresh, truncated or forked ledger is refused.
+    const savedHeadOnChain = (): boolean => {
+      if (!savedHead || !head) return false;
+      if (head.seq === savedHead.seq) return head.hash === savedHead.hash;
+      if (this.ledger.reloaded === true || head.seq < savedHead.seq) return false;
+      const entry = this.ledger.entries().find((e) => e.seq === savedHead.seq);
+      return entry?.hash === savedHead.hash;
+    };
+    if ((this.ledger.reloaded && !savedHead) || (savedHead && !recoversTail && !savedHeadOnChain()))
+      throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
+    for (const [id, seen] of Object.entries(this.state.seen))
+      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
+    this.state.auditApprovalProofs ??= {};
+    this.state.emailChallenges ??= {};
+    const checkpoint = savedHead ?? LEDGER_GENESIS;
+    this.ledgerAuditTrusted =
+      !!head &&
+      (!this.ledger.requiresTrustedCheckpoint ||
+        (head.seq === checkpoint.seq &&
+          head.hash === checkpoint.hash &&
+          !this.ledger.hasIncompleteTail &&
+          verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
+    // The gates share these in-memory maps with the runtime, including on a fresh start.
+    this.state.domain.derivedRequests ??= {};
+    this.state.domain.fixedJointSessions ??= {};
+    const originalSink = options.gates?.sink;
+    this.presentationSink = originalSink;
+    const recordChecks: Record<string, string[]> = {};
+    const gateRuns = { "inbound-gate": 1, "outbound-gate": 1 };
+    const auditSink = {
+      agent: originalSink?.agent ?? this.identity.actor,
+      observePayloads: originalSink?.observePayloads,
+      linked: originalSink?.linked,
+      emit: (
+        event: import("../trace/types.js").TraceEventInput,
+        observation?: import("../trace/recorder.js").TraceObservation,
+      ) => {
+        const publication = this.releasePublication;
+        let entry: LedgerEntry | undefined;
+        if (options.retainApprovalPrompts && event.actionDigest) {
+          if (event.part === "outbound-gate" && event.kind === "decision")
+            this.approvalQuestions.delete(event.actionDigest);
+          if (
+            event.part === "principal" &&
+            event.kind === "ask-principal" &&
+            event.chat?.who === "agent" &&
+            event.chat.text
+          )
+            this.approvalQuestions.set(event.actionDigest, event.chat.text);
+        }
+        if (event.kind === "record" && event.fact?.claimType === "usage-model.opinion")
+          entry = this.record({
+            type: "usage-model-opinion",
+            ...copyData(event.fact),
+            at: this.now(),
+          });
+        if (event.kind === "check") {
+          const record = {
+            type: "gate-check",
+            agent: this.identity.actor,
+            gate: event.part,
+            check: event.check,
+            verdict: event.verdict,
+            reason: event.reason,
+            at: this.now(),
+          };
+          this.record(record);
+          recordChecks[event.part] ??= [];
+          recordChecks[event.part]?.push(digestOf(record));
+        }
+        if (event.kind === "decision") {
+          entry = this.record({
+            type: "gate-decision",
+            agent: this.identity.actor,
+            gate: event.part,
+            outcome: event.outcome,
+            reason: event.reason,
+            checks: recordChecks[event.part] ?? [],
+            at: this.now(),
+          });
+          recordChecks[event.part] = [];
+          if (
+            publication &&
+            event.part === "outbound-gate" &&
+            event.outcome === "go" &&
+            event.messageId === publication.id
+          )
+            publication.recorded = true;
+        }
+        const gate =
+          event.kind === "message-in"
+            ? "inbound-gate"
+            : event.kind === "message-out"
+              ? "outbound-gate"
+              : event.part === "inbound-gate" || event.part === "outbound-gate"
+                ? event.part
+                : undefined;
+        const gateRun = gate ? gateRuns[gate] - (event.kind === "message-out" ? 1 : 0) : undefined;
+        if (gate && event.kind === "decision") gateRuns[gate]++;
+        if (!originalSink) return;
+        const present = () => {
+          if (originalSink.linked) {
+            const extra = this.linkTraceEvent(event, entry);
+            if (extra.length)
+              event = { ...event, linkedInputs: [...(event.linkedInputs ?? []), ...extra] };
+          }
+          originalSink.emit(
+            gateRun === undefined ? event : { ...event, gateRun },
+            originalSink.observePayloads ? observation : undefined,
+          );
+        };
+        if (publication) publication.trace.push(present);
+        else present();
+      },
+    };
+    this.options = { ...options, gates: { ...options.gates, sink: auditSink } };
+    const gate: GateContext = {
+      reliance: {
+        id: "urn:awp:installed-domain-reliance",
+        rules: this.installedReliance,
+      },
+      ...(options.gates ?? {}),
+      derivedRequests: this.state.domain.derivedRequests as unknown as Record<
+        string,
+        StoredDerivedRequest
+      >,
+      fixedJointSessions: this.state.domain.fixedJointSessions as unknown as Record<
+        string,
+        FixedJointSession
+      >,
+      saveDerivationState: () => this.persist(),
+      carriage: () => this.carriage,
+      sink: auditSink,
+    };
+    if (
+      gate.actionClaims?.some(
+        (rule) =>
+          ["pay", "distribute"].includes(rule.action) &&
+          rule.claims.some((kind) => gate.personMayRelyOn?.includes(kind)),
+      )
+    )
+      throw new Error(
+        "personMayRelyOn cannot support payment or unrestricted personal-data disclosure",
+      );
+    const priorAddresses = this.state.descriptionAddresses;
+    const descriptionAddresses = new Set(priorAddresses);
+    if (this.identity.descriptionUrl !== undefined)
+      descriptionAddresses.add(this.identity.descriptionUrl);
+    this.state.descriptionAddresses = [...descriptionAddresses];
+    for (const [scope, identifiers] of Object.entries(this.state.knownIdentifiers)) {
+      // Older snapshots have no provenance for the global HTTPS entries. Rebuild those
+      // from the configured anchors and retained context below.
+      const legacyGlobal = priorAddresses === undefined && scope === "*";
+      const retained = identifiers.filter(
+        (id) => !descriptionAddresses.has(id) && !(legacyGlobal && isAgentDescriptionAddress(id)),
+      );
+      if (retained.length === identifiers.length) continue;
+      this.state.knownIdentifiers[scope] = retained;
+    }
+    const memory = new GateMemory(
+      this.state.contextItems,
+      this.state.knownIdentifiers,
+      this.state.statementRefusals,
+      this.state.relianceHolds,
+      this.state.relianceBindings,
+      this.state.precedenceHolds,
+      descriptionAddresses,
+    );
+    this.gateMemory = memory;
+    memory.rememberIdentifiers("*", {
+      identity: {
+        actor: this.identity.actor,
+        party: this.identity.party,
+        operator: this.identity.operator,
+      },
+      trust: this.trust.data,
+      descriptions: options.handlers.map((h) => h.description),
+      core: options.core,
+      accepted: options.accepted,
+    });
+    // Snapshots predating this registry still retain verified message IDs and outgoing bytes.
+    for (const [id, seen] of Object.entries(this.state.seen))
+      if (seen.conversation) memory.rememberIdentifiers(seen.conversation, [id, seen.conversation]);
+    for (const conv of Object.values(this.state.conversations))
+      if (conv.history.length > 0)
+        memory.rememberIdentifiers(conv.id, {
+          id: conv.id,
+          peer: conv.peer,
+          history: conv.history,
+          challenge: conv.challenge,
+          agreement: conv.agreement ? this.state.agreements[conv.agreement] : undefined,
+        });
+    for (const entry of Object.values(this.state.outbox)) {
+      const message = peekWire(entry.wire);
+      if (message) memory.rememberIdentifiers(entry.conversation, message);
+    }
+    memory.restoreFacts();
+    // Brief 31 §2.2: a register this agent reads from signed answers sees only the entries
+    // of answers its own inbound gate admitted (never a local table).
+    gate.resolver?.bindAnswers(() =>
+      registerAnswers(
+        Object.values(memory.contexts)
+          .flat()
+          .filter((item) => item.kind === "statement" && item.accepted === true),
+      ),
+    );
     this.inbound = new InboundGate({
       identity: this.identity,
       trust: this.trust,
@@ -302,10 +1125,58 @@ export class AgentRuntime {
       record: (r) => this.record(r),
       gate,
       memory,
+      configurationFloor: (msg) => this.configurationFloor(msg),
+      rememberConfiguration: (party, configuration) =>
+        this.rememberConfiguration(
+          party,
+          configuration,
+          this.admission?.approvedUnknownConfigurationFloor,
+        ),
+      presentedSubjectGrant: (digest, taskId) => {
+        const key = `_presentedSubjectGrant:${digest}`;
+        const binding = this.getDomain(key) as
+          | { issuer: string; subject: string; consent: string }
+          | undefined;
+        if (binding)
+          return {
+            ...binding,
+            taskMatches: taskId !== undefined && this.getDomain(`${key}:${taskId}`) === true,
+          };
+      },
       requestPurpose: (ref) => {
         const sent = peekWire(this.state.outbox[ref]?.wire);
         const purpose = (sent?.body as { purpose?: unknown } | undefined)?.purpose;
         return typeof purpose === "string" ? purpose : undefined;
+      },
+      settlement: this.options.settlement,
+      receiptOrder: (receipt) => {
+        const sent = this.state.paymentOrders[receipt.order ?? ""];
+        if (sent) return { order: PaymentFacts.create(sent.data), provider: sent.provider };
+        // A payee holds the same agreement and verifies the provider-signed forwarded order.
+        const agreement = this.heldPaymentAgreement(receipt.agreement ?? "");
+        if (!agreement || receipt.payee !== this.identity.party || !receipt.order) return undefined;
+        const order = new PaymentFacts(receipt.order, receipt.dataset);
+        if (
+          !offsetInstants(order.validUntil) ||
+          order.agreement !== agreement.digest ||
+          order.payee !== agreement.duty?.payee ||
+          !sameAmount(order.amount, agreement.duty?.constraint?.amount) ||
+          order.currency !== agreement.duty?.constraint?.currency
+        )
+          return undefined;
+        return { order, provider: this.options.settlementReceiptSource ?? receipt.provider ?? "" };
+      },
+      recordReceipt: (receipt, document) => {
+        this.state.paymentReceipts[receipt.id] = { document, order: receipt.order ?? "" };
+        this.record({
+          type: "payment-receipt-recorded",
+          agreement: receipt.agreement,
+          receipt: receipt.id,
+          order: receipt.order,
+          ledgerReference: receipt.ledgerReference,
+          at: this.now(),
+        });
+        this.persist();
       },
       agreementTerms: (id) => {
         const agreement = this.state.conversations[id]?.agreement;
@@ -313,14 +1184,60 @@ export class AgentRuntime {
       },
     });
     this.outbound = new OutboundGate({
+      listedTool: (kind, tool) => this.#implementation.statement.tools[kind].includes(tool),
+      stopped: () => this.stopped,
+      recordStopped: (subject, conversation) =>
+        this.record({
+          type: "action-stopped",
+          subject,
+          ...(conversation ? { conversation } : {}),
+          reason: "stopped-by-principal",
+          at: this.now(),
+        }),
       identity: this.identity,
       now: () => this.now(),
-      mandate: () => this.mandate?.mandate,
+      referencePeer: (id) => {
+        const conv = this.state.conversations[id];
+        const actor = readPeerDescription(this.getDomain(`_peerDescription:${id}`))?.describes;
+        return actor && conv?.peer.actor === actor && conv.peer.party
+          ? { actor, party: conv.peer.party }
+          : undefined;
+      },
+      referenceAgreementId: (intent) => {
+        const conv = this.state.conversations[intent.conversation];
+        if (!conv) return undefined;
+        const digest = intent.parameters.termsDigest;
+        if (conv.agreement) {
+          const agreement = this.state.agreements[conv.agreement];
+          return agreement && agreement.termsDigest === digest ? agreement.id : undefined;
+        }
+        const offer = conv.openProposal;
+        if (offer && offer.termsDigest === digest)
+          return this.agreementId(offer.id, offer.termsDigest);
+        return undefined;
+      },
+      recordRelease: (intent) => this.recordReleaseDigest === actionDigest(intent),
+      recordReleaseItem: (intent, id) => {
+        const item = this.recordReleaseContent?.get(id);
+        return item && this.recordReleaseDigest === actionDigest(intent) ? item : undefined;
+      },
+      authoredProofSupports: (intent, item, claimType) =>
+        this.authoredProofSupports(intent, item, claimType),
+      recordBacks: (claim, recipient) => this.recordBacks(claim, recipient),
+      mandate: () =>
+        this.mandate && !this.isRevoked(this.mandate) ? this.mandate.mandate : undefined,
+      policyEngine: options.policyEngine,
       gate,
       memory,
       isReplyTo: (id, party) => {
         const conv = this.state.conversations[id];
         return conv?.role === "responder" && conv.peer.party === party;
+      },
+      conversationPurpose: (id) => this.purposeOf(id),
+      conversationRetentionDays: (id) => {
+        const agreement = this.state.conversations[id]?.agreement;
+        const days = agreement ? this.state.agreements[agreement]?.terms.retentionDays : undefined;
+        return typeof days === "number" ? days : undefined;
       },
       offerTerms: (termsDigest) => {
         for (const [key, entry] of Object.entries(this.state.domain)) {
@@ -331,26 +1248,442 @@ export class AgentRuntime {
         }
         return undefined;
       },
-      demandedApproval: (intent) => {
+      anonymousConversation: (id) => this.state.generatedConversations[id] === true,
+      recipientBound: (actor, party) =>
+        this.trust.keysFor(actor, "actor", this.now()).some((key) => !party || key.party === party),
+      ...(gate.trust
+        ? {
+            recipientPinned: (party, purpose, recipient) => {
+              const email = this.verifiedEmailPins.get(party);
+              if (
+                !recipient?.actor &&
+                email &&
+                purpose &&
+                email.purposes.includes(purpose) &&
+                instantBefore(this.now(), email.validUntil)
+              )
+                return true;
+              return this.hasTrustPin(party, purpose, recipient ?? {});
+            },
+          }
+        : {}),
+      settlement: this.options.settlement,
+      paymentApprovalMatches: (facts, intent, at) => {
+        const binding = this.usableOwnerApproval(intent, at)?.payment;
+        return (
+          binding?.termsDigest === facts.agreement && binding?.orderDigest === paymentDigest(facts)
+        );
+      },
+      paymentRecord: (facts, intent, releaseId) => {
+        const agreement = Object.values(this.state.agreements).find(
+          (a) => a.termsDigest === facts.agreement,
+        );
+        const offer = agreement && this.state.recordMessages[agreement.offer];
+        const acceptance = agreement && this.state.recordMessages[agreement.acceptance];
+        const sourceOffer = agreement && this.paymentOffers.get(agreement.termsDigest);
+        const node =
+          agreement && offer && acceptance && sourceOffer
+            ? PaymentAgreementNode.fromRecord(agreement, {
+                offer: offer.jws,
+                acceptance: acceptance.jws,
+                offerNode: sourceOffer,
+              })
+            : undefined;
+        const confirmed =
+          !!agreement &&
+          agreement.acceptor.onBehalfOf === this.identity.party &&
+          !["refused", "indeterminate", "unsupported"].includes(
+            this.state.conversations[agreement.conversation]?.phase ?? "",
+          ) &&
+          (agreement.offeror.actor === this.identity.actor ||
+            Object.values(this.state.recordMessages).some((r) => {
+              if (r.direction !== "in" || r.conversation !== agreement.conversation) return false;
+              const m =
+                this.retainedMessageViews.get(
+                  Object.entries(this.state.recordMessages).find(([, value]) => value === r)?.[0] ??
+                    "",
+                ) ?? peekWire({ format: "awp-jws-compact/0.1", jws: r.jws });
+              return (
+                m?.kind === "receipt" &&
+                m.from.onBehalfOf === agreement.offeror.onBehalfOf &&
+                [agreement.acceptance, agreement.id].includes(m.body.ref)
+              );
+            }));
+        return {
+          agreement: node,
+          offeror: agreement?.offeror.onBehalfOf,
+          proofsVerified:
+            !!offer &&
+            !!acceptance &&
+            (this.options.gates?.configuration?.layers.commitments !== "agreement-credential" ||
+              this.options.gates.agreementCredential?.current(facts.agreement ?? "") === true),
+          inEffect: confirmed,
+          ordered: (key) => {
+            const ordered = this.state.paymentOrderKeys[key];
+            if (!ordered) return false;
+            const ownOrder = releaseId
+              ? this.state.paymentReservations[releaseId]?.digest === ordered
+              : this.reauthorising;
+            return !ownOrder || ordered !== actionDigest(intent);
+          },
+        };
+      },
+      paymentSpent: (rule, currency, intent, at, releaseId) => {
+        const period = periodKey(rule, currency, at);
+        const digest = actionDigest(intent);
+        const reservation = releaseId
+          ? this.state.paymentReservations[releaseId]
+          : this.reauthorising
+            ? Object.values(this.state.paymentReservations).find(
+                (r) => r.digest === digest && r.period === period,
+              )
+            : undefined;
+        const ownAmount =
+          reservation?.digest === digest && reservation.period === period
+            ? reservation.amountMinor
+            : 0;
+        return (this.state.paymentTotals[period] ?? 0) - ownAmount;
+      },
+      consumeApproval: (intent) => this.markApprovalConsumed(intent)?.(),
+      reservePayment: (intent, releaseId, staged = false) => {
+        if (intent.action !== "pay" || this.state.paymentReleases[releaseId]) return;
+        const capture: { paymentRule?: Iri } = {};
+        const decision = this.authorise(
+          intent,
+          false,
+          [],
+          undefined,
+          intent.conversation,
+          "proposal",
+          undefined,
+          capture,
+        );
+        if (decision.outcome !== "permit")
+          throw new Error("Payment no longer authorised before reservation");
+        const rule = capture.paymentRule;
+        if (!rule) throw new Error("Payment mandate needs an identified rule");
+        const key = periodKey(rule, String(intent.parameters.currency), this.now());
+        const previousTotal = this.state.paymentTotals[key];
+        const amountMinor = Math.round(Number(intent.parameters.amount) * 100);
+        const digest = actionDigest(intent);
+        const facts = PaymentFacts.fromIntent(
+          intent,
+          this.identity.party ?? this.identity.actor,
+          this.now(),
+        );
+        const data = facts.data();
+        const previousKey = this.state.paymentOrderKeys[data.onceKey];
+        const previousOrder = this.state.paymentOrders[facts.id];
+        if (previousKey && previousKey !== digest)
+          throw new Error("Payment instalment already ordered");
+        this.state.paymentTotals[key] = (previousTotal ?? 0) + amountMinor;
+        this.state.paymentOrderKeys[data.onceKey] = digest;
+        this.state.paymentOrders[facts.id] = {
+          data,
+          provider: this.options.settlementReceiptSource ?? intent.recipient ?? "",
+          intentDigest: digest,
+        };
+        this.state.paymentReleases[releaseId] = true;
+        this.state.paymentReservations[releaseId] = {
+          digest,
+          period: key,
+          amountMinor,
+        };
+        this.record({
+          type: "payment-reserved",
+          releaseId,
+          rule,
+          period: key,
+          amountMinor,
+          totalMinor: this.state.paymentTotals[key],
+          at: this.now(),
+        });
+        if (!staged) {
+          this.persist();
+          return;
+        }
+        // The runtime serializes release attempts. Keep the reservation in this attempt's
+        // state until carriage is allowed, and restore the previous values if it aborts.
+        return (reason) => {
+          if (previousTotal === undefined) delete this.state.paymentTotals[key];
+          else this.state.paymentTotals[key] = previousTotal;
+          if (previousKey === undefined) delete this.state.paymentOrderKeys[data.onceKey];
+          else this.state.paymentOrderKeys[data.onceKey] = previousKey;
+          if (previousOrder === undefined) delete this.state.paymentOrders[facts.id];
+          else this.state.paymentOrders[facts.id] = previousOrder;
+          delete this.state.paymentReleases[releaseId];
+          delete this.state.paymentReservations[releaseId];
+          this.record({
+            type: "payment-reservation-released",
+            releaseId,
+            period: key,
+            amountMinor,
+            totalMinor: previousTotal ?? 0,
+            reason,
+            at: this.now(),
+          });
+        };
+      },
+      organisationApprovals: (intent, rule, at) => {
+        const { state } = this.designatedApprovals(intent, rule, at, {
+          allowUsed: this.reauthorising,
+          submitted: this.submittedOrganisationApproval,
+        });
+        return this.reauthorising &&
+          state === "missing" &&
+          this.state.organisationApprovals[actionDigest(intent)]?.length
+          ? "invalid"
+          : state;
+      },
+      requestNamedApproval: (intent, people) => {
+        this.namedApprovalQuestion = { digest: actionDigest(intent), request: { people } };
+      },
+      personApproved: (intent, at) => this.usableOwnerApproval(intent, at) !== undefined,
+      demandedApproval: (intent, at) => {
         if (!intent.recipient) return undefined;
-        const needs = this.getDomain(`_challenge:${intent.recipient}|${intent.operation}`);
-        if (!needs || typeof needs !== "object" || Array.isArray(needs)) return undefined;
-        const given = this.state.approvals[actionDigest(intent)];
-        const approved =
-          given?.decision === "approve" && Date.parse(given.validUntil) > Date.parse(this.now());
+        const needs = this.getDomain(`_challenge:${intent.conversation}`);
+        if (
+          !needs ||
+          typeof needs !== "object" ||
+          Array.isArray(needs) ||
+          typeof needs.approval !== "string"
+        )
+          return undefined;
+        const given = this.usableOwnerApproval(intent, at);
         return {
           approval: String(needs.approval),
           label: String(needs.label),
-          ...(approved ? { approvedBy: given.id } : {}),
+          ...(given ? { approvedBy: given.id } : {}),
         };
       },
     });
   }
 
-  static async create(options: AgentRuntimeOptions): Promise<AgentRuntime> {
-    const rt = new AgentRuntime(options);
-    await rt.loadMandateInto();
+  private snapshotContentProfile(handler: OperationHandler): ContentProfile | undefined {
+    const profile = handler.contentProfile;
+    if (!profile) return undefined;
+    return {
+      vocabulary: copyData(profile.vocabulary),
+      ...(profile.proseReply ? { proseReply: { ...profile.proseReply } } : {}),
+      ...(profile.identifiers ? { identifiers: [...profile.identifiers] } : {}),
+      ...(profile.purposes ? { purposes: copyData(profile.purposes) } : {}),
+      ...(profile.reliance ? { reliance: copyData(profile.reliance) } : {}),
+      ...(profile.protectedTerms
+        ? {
+            protectedTerms: Object.fromEntries(
+              Object.entries(profile.protectedTerms).map(([path, term]) => [
+                path,
+                { ...term, vocabulary: copyData(term.vocabulary), schema: term.schema.clone() },
+              ]),
+            ),
+          }
+        : {}),
+    };
+  }
+
+  private registerHandler(key: string, handler: OperationHandler, profile?: ContentProfile): void {
+    this.handlers.set(key, handler);
+    if (profile) this.contentProfiles.set(key, profile);
+    this.installedReliance.push(...(profile?.reliance?.rules ?? []));
+  }
+
+  private descriptionVocabulary(description: ImplementationDescription): ContentVocabulary {
+    const metadata: Record<string, import("../profile/content.js").ContentType> = {};
+    const declare = (value: unknown, path: string) => {
+      if (typeof value === "string") metadata[path] = { type: "term", values: [value] };
+      else if (typeof value === "number") metadata[path] = { type: "number" };
+      else if (typeof value === "boolean") metadata[path] = { type: "code", values: [value] };
+      else if (value && typeof value === "object")
+        for (const [key, child] of Object.entries(value))
+          declare(
+            child,
+            `${path}.${key.replaceAll("~", "~0").replaceAll(".", "~1").replaceAll("*", "~2")}`,
+          );
+    };
+    declare(description, "description");
+    metadata["description.policyModule.status"] = {
+      type: "term",
+      values: ["ready", "unavailable"],
+    };
+    return metadata;
+  }
+
+  // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+  static async create(
+    options: AgentRuntimeOptions,
+    recordedMessages?: RecordedMessageRestore,
+  ): Promise<AgentRuntime> {
+    const conformance = [
+      ...(options.conformance ?? []),
+      ...(options.description?.conformance ?? []),
+    ].map((claim) => requireConformanceClaim(claim, options.scenarioRuns));
+    const selfKeys = (options.actorKeys ?? [])
+      .filter((key) => !options.trust.data.keys.some((known) => known.kid === key.kid))
+      .map((key) => ({
+        kid: key.kid,
+        alg: key.alg,
+        publicJwk: key.publicJwk,
+        role: "actor" as const,
+        subject: options.identity.actor,
+        ...(options.identity.party ? { party: options.identity.party } : {}),
+      }));
+    const trust = selfKeys.length
+      ? await TrustStore.load(
+          {
+            ...options.trust.data,
+            keys: [...options.trust.data.keys, ...selfKeys],
+          },
+          options.now?.().toISOString(),
+        )
+      : options.trust;
+    const rt = new AgentRuntime({ ...options, conformance, trust });
+    await rt.claimPrincipal();
+    // Use first load as the last-seen time for undated legacy entries.
+    const configurationMemory = rt.state.strongestConfigurations;
+    if (configurationMemory) {
+      const lastSeenAt = rt.now();
+      for (const [party, entry] of Object.entries(configurationMemory)) {
+        if (entry.lastSeenAt) continue;
+        configurationMemory[party] = { ...entry, lastSeenAt };
+      }
+    }
+    const needsEvictionSeed = rt.state.configurationEvictions === undefined;
+    const seedWarning = rt.restoreConfigurationEvictions();
+    rt.#implementationKey =
+      options.gateKey ??
+      rt.keysByAlg.get("EdDSA") ??
+      rt.keysByAlg.get("ES256") ??
+      (await generateSigningKey()).key;
+    rt.#implementation = await rt.signImplementation(rt.buildRuntimeDescription(), [
+      ...rt.handlers.keys(),
+    ]);
+    rt.protocolVocabulary = rt.descriptionVocabulary(rt.#implementation.statement.description);
+    rt.#implementationPending = true;
+    const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
+    if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
+    if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
+      // Persist only the migration without changing the ledger's recovery anchor.
+      const snapshot = rt.store.load();
+      snapshot.configurationEvictions = rt.state.configurationEvictions;
+      if (rt.state.configurationEvictionTimes)
+        snapshot.configurationEvictionTimes = rt.state.configurationEvictionTimes;
+      rt.store.save(snapshot);
+    }
+    // Establish the recovery anchor before startup appends its first mandate records.
+    if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
+      rt.persist();
+    if (!deferRecords) {
+      const entries = rt.ledger.entries();
+      const prior =
+        entries.findLast(({ record }) => record.type === "implementation-statement") ??
+        checkpointedImplementation(entries);
+      if (
+        entries.at(-1)?.statement === rt.#implementation.digest &&
+        prior?.record.digest === rt.#implementation.digest &&
+        (await rt.verifiedImplementationRecord(prior))
+      )
+        rt.#implementationPending = false;
+      rt.writeImplementation();
+    }
+    await rt.loadInitialMandate(deferRecords);
+    for (const entry of Object.values(rt.state.outbox))
+      if (isMessagePacket(entry.wire)) {
+        const record = rt.state.recordMessages[entry.id];
+        const message = await (recordedMessages
+          ? recordedMessages.inspectOutgoing(
+              entry.wire,
+              record?.direction === "out" ? record.jws : undefined,
+              rt.trust,
+              rt.now(),
+            )
+          : inspectMessagePacket(entry.wire));
+        if (message) rt.inbound.stageCredentials(message)();
+      }
+    for (const agreement of Object.values(rt.state.agreements)) {
+      if (!agreement.terms.compensation) continue;
+      try {
+        rt.paymentOffers.set(agreement.termsDigest, await readPaymentOffer(agreement.terms));
+      } catch {
+        /* Without its admitted RDF offer this record cannot authorize a payment. */
+      }
+    }
+    let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
+    for (const [id, record] of Object.entries(rt.state.recordMessages)) {
+      const read = await (recordedMessages
+        ? recordedMessages.read(record.jws, rt.trust, rt.now())
+        : verifyRecordedMessage(record.jws, rt.trust, rt.now()));
+      if (!read) continue;
+      rt.retainedMessageViews.set(id, read.message);
+      const remember = rt.inbound.stageCredentials(read.message);
+      if (record.direction === "out" || record.credentialsAdmitted) {
+        remember();
+      } else if (record.credentialsAdmitted === undefined) {
+        legacyDecisions ??= rt.legacyCredentialDecisions();
+        const decision = legacyDecisions.get(id);
+        if (decision?.digest !== record.digest) {
+          remember("admission-unavailable");
+        } else if (decision.admitted) {
+          record.credentialsAdmitted = true;
+          remember();
+        }
+      }
+      if (record.direction === "in" && read.message.kind === "describe") {
+        const task = options.gates?.taskId ?? record.conversation;
+        // A persisted describe context entry means the runtime passed the request to a hook.
+        if (
+          rt.gateMemory.contexts[task]?.some(
+            ({ kind, id, digest }) =>
+              kind === "message" && id === read.message.id && digest === record.digest,
+          )
+        )
+          rt.trackDescribeEvidence(task, read.message.evidence ?? []);
+      }
+    }
+    if (!deferRecords) {
+      rt.notificationDuties();
+      if (!rt.ledger.requiresTrustedCheckpoint || rt.ledgerAuditTrusted) rt.persist();
+    }
     return rt;
+  }
+
+  /**
+   * Older snapshots keep the admission verdict in the ledger. A seen entry can also
+   * be marked accepted when dispatch issued a refusal notice, so use the gate verdict.
+   */
+  private legacyCredentialDecisions() {
+    const decisions = new Map<string, { digest: string; admitted: boolean }>();
+    const entries = this.auditEntries();
+    const head = this.trustedAuditHead();
+    const check =
+      head || this.ledger.requiresTrustedCheckpoint
+        ? verifyLedgerAtHead(entries, head)
+        : verifyLedger(entries);
+    if (!check.ok) return decisions;
+    let message: { id: string; digest: string } | undefined;
+    for (const { record } of entries) {
+      if (
+        record.type === "message-in" &&
+        typeof record.id === "string" &&
+        typeof record.digest === "string"
+      ) {
+        message = { id: record.id, digest: record.digest };
+      } else if (
+        record.type === "gate-decision" &&
+        record.gate === "inbound-gate" &&
+        record.agent === this.identity.actor &&
+        message
+      ) {
+        const seen = this.state.seen[message.id];
+        decisions.set(message.id, {
+          digest: message.digest,
+          admitted:
+            record.outcome === "admit" &&
+            (!seen || (seen.disposition === "accepted" && seen.digest === message.digest)),
+        });
+        message = undefined;
+      }
+    }
+    return decisions;
   }
 
   /**
@@ -362,9 +1695,37 @@ export class AgentRuntime {
     const run = () =>
       this.inside.run(true, () => {
         this.decisions = [];
+        this.approvalQuestions.clear();
         this.current = undefined;
         this.carriage = undefined;
-        return fn();
+        const outboxBefore = new Set(Object.keys(this.state.outbox));
+        return fn()
+          .finally(() => {
+            this.currentApprovalActors = undefined;
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof MessageReleaseError)) throw error;
+            if (this.current) {
+              const seen = this.state.seen[this.current.id];
+              if (seen)
+                this.state.seen[this.current.id] = {
+                  ...seen,
+                  disposition: error.result.disposition,
+                };
+            }
+            this.persist();
+            const emitted = Object.values(this.state.outbox)
+              .filter((entry) => !outboxBefore.has(entry.id))
+              .map((entry) => this.outboundFromEntry(entry));
+            const ids = new Set(emitted.map((message) => message.id));
+            return {
+              ...error.result,
+              outbound: [
+                ...emitted,
+                ...error.result.outbound.filter((message) => !ids.has(message.id)),
+              ],
+            } as T;
+          });
       });
     const result = this.queue.then(run, run);
     this.queue = result.then(
@@ -380,42 +1741,478 @@ export class AgentRuntime {
     return this.clock().toISOString();
   }
 
-  /** Reload (or replace) the owner mandate. Persisted revocations still apply to it. */
-  reloadMandate(jws?: string): Promise<void> {
-    return this.exclusive(() => this.loadMandateInto(jws));
+  /** Install a newer principal mandate and its optional, operation-scoped representation. */
+  reloadMandate(jws?: string, representationJws?: string): Promise<MandateReloadResult> {
+    return this.exclusive(async () => {
+      if (this.options.gates?.authorizationGrant?.load)
+        return {
+          ok: false,
+          code: "authorization-grant-reload-unsupported",
+          reason: "authorization-server grants must be installed at startup",
+        };
+      const source = jws ?? this.options.mandateJws;
+      if (!source) return { ok: false, reason: "no mandate configured" };
+      const at = this.now();
+      const result = await loadMandate(source, {
+        trust: this.trust,
+        actor: this.identity.actor,
+        limits: this.limits,
+        at,
+      });
+      if (!result.ok) return { ok: false, reason: result.reason };
+      const loaded = { ...result.loaded, jws: source };
+      const { mandate } = loaded;
+      let representation: typeof this.mandateRepresentation;
+      if (representationJws !== undefined) {
+        representation = await this.loadMandateRepresentation(representationJws, mandate, at);
+        if (!representation)
+          return { ok: false, reason: "representation does not match the mandate" };
+      }
+      const invalid = mandateWindowFailure(mandate, this.now());
+      if (invalid) return { ok: false, reason: invalid };
+      if (
+        mandate.version <= (this.mandate?.mandate.version ?? 0) ||
+        mandate.version <= (this.state.mandateVersions?.[mandate.id]?.version ?? 0)
+      )
+        return { ok: false, reason: "mandate version must increase" };
+      if (this.isRevoked(loaded)) return { ok: false, reason: "mandate-withdrawn" };
+      try {
+        this.record(this.mandateGrant(loaded, representationJws));
+        // A failed second append must never leave a valid verification for this attempt.
+        this.record(loaded.verification);
+      } catch {
+        return { ok: false, reason: "could not record the mandate" };
+      }
+      const previousVersions = this.state.mandateVersions;
+      const previousHead = this.state.ledgerAuditHead;
+      this.rememberMandateVersion(loaded);
+      try {
+        this.persist();
+      } catch {
+        if (previousVersions) this.state.mandateVersions = previousVersions;
+        else delete this.state.mandateVersions;
+        if (previousHead) this.state.ledgerAuditHead = previousHead;
+        else delete this.state.ledgerAuditHead;
+        return { ok: false, reason: "could not save the mandate version" };
+      }
+      this.installMandate(loaded);
+      this.mandateRepresentation = representation;
+      return { ok: true, mandate: copyData(mandate) };
+    });
   }
 
-  private async loadMandateInto(jws?: string): Promise<void> {
-    const source = jws ?? this.options.mandateJws;
+  private async loadMandateRepresentation(
+    representationJws: string,
+    mandate: OwnerMandate,
+    at: string,
+  ): Promise<typeof this.mandateRepresentation> {
+    const check = await verifyStatement(representationJws, {
+      trust: this.trust,
+      typ: TYP.representation,
+      role: "party",
+      schema: representationSchema,
+      limits: this.limits,
+      verifier: this.identity.actor,
+      at,
+    });
+    const statement = check.payload;
+    if (
+      check.verification.outcome !== "valid" ||
+      !statement ||
+      check.signer?.subject !== mandate.issuer ||
+      statement.party !== mandate.issuer ||
+      statement.mandateId !== mandate.id ||
+      statement.mandateVersion !== mandate.version ||
+      statement.actor !== this.identity.actor ||
+      ![...this.keysByAlg.values()].some(({ kid }) => kid === statement.actorKid) ||
+      Date.parse(statement.issuedAt) > Date.parse(at) ||
+      Date.parse(statement.validFrom) < Date.parse(mandate.validFrom) ||
+      Date.parse(statement.validUntil) > Date.parse(mandate.validUntil) ||
+      Date.parse(statement.validUntil) <= Date.parse(statement.validFrom) ||
+      !statement.operations.every((op) =>
+        mandate.autonomous.permissions?.some(
+          ({ action, target }) => action === "use" && target === op,
+        ),
+      )
+    )
+      return undefined;
+    return { jws: representationJws, statement };
+  }
+
+  private mandateGrant({ mandate, digest }: LoadedMandate, representationJws?: string) {
+    return {
+      type: "grant",
+      id: mandate.id,
+      kind: "owner-mandate",
+      grantor: mandate.issuer,
+      grantee: mandate.subject,
+      digest,
+      ...(representationJws ? { representationDigest: digestOf(representationJws) } : {}),
+      validUntil: mandate.validUntil,
+      at: this.now(),
+    };
+  }
+
+  private installMandate(loaded: LoadedMandate & { readonly jws: string }): void {
+    this.gateMemory.rememberIdentifiers("*", loaded.mandate);
+    this.mandate = loaded;
+    this.mandateFailure = undefined;
+  }
+
+  private rememberMandateVersion({ mandate, digest }: LoadedMandate): void {
+    this.state.mandateVersions = {
+      ...this.state.mandateVersions,
+      [mandate.id]: { version: mandate.version, digest },
+    };
+  }
+
+  private async loadInitialMandate(deferRecord: boolean): Promise<void> {
+    const source = this.options.mandateJws;
     if (!source) {
-      this.mandate = undefined;
       this.mandateFailure = "no mandate configured";
       return;
     }
-    const result = await loadMandate(source, {
-      trust: this.trust,
-      actor: this.identity.actor,
-      limits: this.limits,
-      at: this.now(),
-    });
-    this.record(result.ok ? result.loaded.verification : result.verification);
-    if (result.ok) {
-      this.mandate = result.loaded;
-      this.mandateFailure = undefined;
-      this.record({
-        type: "grant",
-        id: result.loaded.mandate.id,
-        kind: "owner-mandate",
-        grantor: result.loaded.mandate.issuer,
-        grantee: result.loaded.mandate.subject,
-        digest: result.loaded.digest,
-        validUntil: result.loaded.mandate.validUntil,
-        at: this.now(),
-      });
-    } else {
-      this.mandate = undefined;
+    const grant = this.options.gates?.authorizationGrant;
+    const result = grant?.load
+      ? await grant.load(source)
+      : await loadMandate(source, {
+          trust: this.trust,
+          actor: this.identity.actor,
+          limits: this.limits,
+          at: this.now(),
+        });
+    const recordMandate = <T extends LedgerRecord>(
+      record: T,
+      onRecorded?: (entry: LedgerEntry) => void,
+    ) => {
+      if (deferRecord) this.deferredMandateRecords.push({ record, at: this.now(), onRecorded });
+      else {
+        const entry = this.record(record);
+        onRecorded?.(entry);
+      }
+    };
+    if (!result.ok) {
+      recordMandate(result.verification);
       this.mandateFailure = result.reason;
+      return;
     }
+    const { loaded } = result;
+    const { mandate, digest } = loaded;
+    const floor = this.state.mandateVersions?.[mandate.id];
+    if (floor && mandate.version < floor.version) {
+      this.mandateFailure = "mandate version is below the saved version";
+      return;
+    }
+    if (floor && mandate.version === floor.version && digest !== floor.digest) {
+      this.mandateFailure = "mandate version differs from the saved mandate";
+      return;
+    }
+    const representationJws = this.options.mandateRepresentationJws;
+    if (representationJws !== undefined) {
+      const representation = await this.loadMandateRepresentation(
+        representationJws,
+        mandate,
+        this.now(),
+      );
+      if (!representation) {
+        this.mandateFailure = "representation does not match the mandate";
+        return;
+      }
+      this.mandateRepresentation = representation;
+    }
+    recordMandate(loaded.verification);
+    this.installMandate({ ...loaded, jws: source });
+    const onGrantRecorded = grant?.load && grant.onGrantRecorded;
+    recordMandate(
+      this.mandateGrant(loaded, representationJws),
+      onGrantRecorded && ((entry) => onGrantRecorded(loaded, entry)),
+    );
+    if (
+      floor?.version === mandate.version ||
+      mandateWindowFailure(mandate, this.now()) ||
+      this.isRevoked(loaded)
+    )
+      return;
+    this.rememberMandateVersion(loaded);
+  }
+
+  private get stopped(): boolean {
+    return this.state.principalControl?.stopped === true;
+  }
+
+  principalControl(): Readonly<NonNullable<RuntimeState["principalControl"]>> {
+    return { stopped: false, sequence: 0, ...this.state.principalControl };
+  }
+
+  /** Apply a signed, actor-bound instruction from the pinned principal. */
+  stop(instruction: string): Promise<StepResult> {
+    return this.applyPrincipalInstruction("stop", instruction);
+  }
+
+  resume(instruction: string): Promise<StepResult> {
+    return this.applyPrincipalInstruction("resume", instruction);
+  }
+
+  private applyPrincipalInstruction(action: "stop" | "resume", jws: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const at = this.now();
+      const now = Date.parse(at);
+      const check = await verifyStatement(jws, {
+        trust: this.trust,
+        typ: TYP.principalInstruction,
+        role: "party",
+        schema: principalInstructionSchema,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at,
+      });
+      this.record(check.verification);
+      const instruction = check.payload;
+      const previous = this.state.principalControl;
+      if (
+        !instruction ||
+        check.verification.outcome !== "valid" ||
+        check.signer?.subject !== this.trust.data.owner ||
+        instruction.issuer !== this.trust.data.owner ||
+        instruction.actor !== this.identity.actor ||
+        instruction.action !== action ||
+        instruction.sequence <= (previous?.sequence ?? 0) ||
+        !instantAtOrBefore(
+          instruction.issuedAt,
+          new Date(now + this.limits.principalInstructionClockSkewMs).toISOString(),
+        ) ||
+        !instantBefore(at, instruction.validUntil)
+      ) {
+        this.record({
+          type: "principal-instruction",
+          action,
+          outcome: "refused",
+          reason: "not-authorised",
+          at,
+        });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", outbound: [] });
+      }
+
+      let stoppedAt = previous?.stoppedAt;
+      if (action === "stop") {
+        this.cancelApprovals(at);
+        // Compare the principal's approvals against its instruction clock as well as ours.
+        const cutoff = instantBefore(at, instruction.issuedAt) ? instruction.issuedAt : at;
+        if (!stoppedAt || instantBefore(stoppedAt, cutoff)) stoppedAt = cutoff;
+      }
+      this.state.principalControl = {
+        stopped: action === "stop",
+        sequence: instruction.sequence,
+        ...(stoppedAt ? { stoppedAt } : {}),
+      };
+      this.record({
+        type: "principal-instruction",
+        action,
+        sequence: instruction.sequence,
+        issuer: instruction.issuer,
+        digest: check.verification.protectedObject,
+        outcome: "applied",
+        at,
+      });
+      this.persist();
+      this.outbound.principalInstruction(action);
+      return this.result("local", { outbound: [] });
+    });
+  }
+
+  private cancelApprovals(at: string): void {
+    this.state.trustHolds = {};
+    for (const conv of Object.values(this.state.conversations))
+      if (conv.phase === "challenged") this.closeLocally(conv, "refused", "stopped-by-principal");
+    for (const [digest, pending] of Object.entries(this.state.pending)) {
+      delete this.state.pending[digest];
+      const cont = pending.continuation as unknown as Continuation;
+      if (cont.type === "effect") {
+        const effect = this.state.effects[cont.plan.key];
+        // Recovery must not pick up a plan whose approval was cancelled.
+        if (effect?.status === "planned")
+          this.state.effects[effect.key] = {
+            ...effect,
+            status: "concluded",
+            conclusion: "not-executed",
+            receiptSent: true,
+            endedAt: at,
+          };
+        const task = this.state.tasks[pending.conversation];
+        if (task?.status === "pending-approval")
+          this.state.tasks[task.id] = { ...task, status: "denied", updatedAt: at };
+      }
+    }
+    for (const [digest, approval] of Object.entries(this.state.approvals))
+      if (!this.state.usedApprovals[approval.id]) delete this.state.approvals[digest];
+    for (const [digest, approvals] of Object.entries(this.state.organisationApprovals)) {
+      const used = approvals.filter((approval) => this.state.usedApprovals[approval.id]);
+      if (used.length) this.state.organisationApprovals[digest] = used;
+      else delete this.state.organisationApprovals[digest];
+    }
+  }
+
+  private senderWindow(key: string, now: number): number[] {
+    this.state.senderWindows ??= {};
+    const windows = this.state.senderWindows;
+    const active = withinWindow(windows[key] ?? [], now, this.limits.senderWindowMs);
+    if (active.length) windows[key] = active;
+    else delete windows[key];
+    return active;
+  }
+
+  private sharedSenderLimit(bucket: "unsigned" | "unattributed" | "duplicate"): number {
+    const max = bucket === "duplicate" ? MAX_DUPLICATE_MESSAGES : MAX_UNATTRIBUTED_MESSAGES;
+    return Math.min(max, this.limits.maxMessagesPerSenderWindow);
+  }
+
+  private unattributedWindowOpen(now: number): boolean {
+    return this.senderWindow("unattributed", now).length < this.sharedSenderLimit("unattributed");
+  }
+
+  private chargeShared(bucket: "unsigned" | "unattributed" | "duplicate"): boolean {
+    const now = this.clock().getTime();
+    const active = this.senderWindow(bucket, now);
+    if (active.length >= this.sharedSenderLimit(bucket)) return false;
+    this.addSenderCount(bucket, active, now);
+    return true;
+  }
+
+  private addSenderCount(bucket: string, active: number[], now: number): void {
+    this.state.senderWindows ??= {};
+    this.state.senderWindows[bucket] = active;
+    active.push(now);
+    this.inboundCheckpointPending = true;
+  }
+
+  private async preflightSender(
+    wire: unknown,
+    replay?: SeenEntry,
+    digest?: string,
+  ): Promise<StepResult | undefined> {
+    const refuse = () => this.refuseSenderRate(digest ?? this.inbound.replayDigest(wire));
+    if (replay) return this.chargeDuplicate(replay.senderKid) ? undefined : refuse();
+    const { signed, kid } = this.inbound.senderHint(wire);
+    if (!signed) return this.chargeShared("unsigned") ? undefined : refuse();
+
+    const now = this.clock().getTime();
+    const pinned = kid ? this.trust.resolver("actor", undefined, this.now())(kid) : undefined;
+    const active = kid ? this.senderWindow(`key:${kid}`, now).length : 0;
+    if (
+      active >= this.limits.maxMessagesPerSenderWindow ||
+      (!pinned && !active && this.senderCapacityReached(now))
+    )
+      return refuse();
+
+    if (this.unattributedWindowOpen(now)) return undefined;
+
+    // A public kid alone grants no discovery or full gate work. A local proof check is
+    // needed to keep genuine pinned and recently verified traffic live during a flood.
+    const localKey = pinned ?? (kid ? this.recentSenders.get(kid) : undefined);
+    if (!localKey || !(await this.inbound.provesSender(wire, localKey))) return refuse();
+    return undefined;
+  }
+
+  private senderCapacityReached(now: number, prefix: "key:" | "duplicate:" = "key:"): boolean {
+    const pinned = this.trust.resolver("actor", undefined, this.now());
+    let discovered = 0;
+    for (const key of Object.keys(this.state.senderWindows ?? {})) {
+      if (!key.startsWith(prefix) || !this.senderWindow(key, now).length) continue;
+      if (!pinned(key.slice(prefix.length))) discovered++;
+    }
+    return discovered >= MAX_SENDER_BUCKETS;
+  }
+
+  private liveReplay(id: Iri, now: number): SeenEntry | undefined {
+    const seen = this.state.seen[id];
+    return seen && Date.parse(seen.expiresAt) + this.limits.maxClockSkewMs >= now
+      ? seen
+      : undefined;
+  }
+
+  private chargeSender(message: AnyMessage, kid?: string, replayId?: Iri): boolean {
+    if (message.id === replayId) return true; // Already charged at preflight.
+    if (this.liveReplay(message.id, this.clock().getTime())) return this.chargeDuplicate(kid);
+    return !kid || this.chargeVerifiedSender(kid, "key:", this.limits.maxMessagesPerSenderWindow);
+  }
+
+  private chargeDuplicate(kid?: string): boolean {
+    return kid
+      ? this.chargeVerifiedSender(
+          kid,
+          "duplicate:",
+          Math.min(MAX_DUPLICATE_MESSAGES, this.limits.maxMessagesPerSenderWindow),
+        )
+      : this.chargeShared("duplicate");
+  }
+
+  private chargeVerifiedSender(kid: string, prefix: "key:" | "duplicate:", max: number): boolean {
+    const now = this.clock().getTime();
+    const bucket = `${prefix}${kid}`;
+    const active = this.senderWindow(bucket, now);
+    if (
+      active.length >= max ||
+      (!active.length &&
+        !this.trust.resolver("actor", undefined, this.now())(kid) &&
+        this.senderCapacityReached(now, prefix))
+    )
+      return false;
+    this.addSenderCount(bucket, active, now);
+    return true;
+  }
+
+  private rememberSender(key: PinnedKey): void {
+    if (this.trust.resolver("actor", undefined, this.now())(key.kid)) return;
+    this.recentSenders.delete(key.kid);
+    this.recentSenders.set(key.kid, key);
+    if (this.recentSenders.size > MAX_SENDER_BUCKETS) {
+      const oldest = this.recentSenders.keys().next().value;
+      if (oldest !== undefined) this.recentSenders.delete(oldest);
+    }
+  }
+
+  private async checkInboundIntegrity(
+    gate: InboundGate,
+    wire: unknown,
+    meta: ReceiveMetadata,
+    answersOurs: (id: Iri) => boolean,
+    replayId?: Iri,
+  ): Promise<IntegrityResult> {
+    let verified = false;
+    let failure: VerificationResult | undefined;
+    const checked = await gate.verifyIntegrity(wire, meta, answersOurs, {
+      allowDiscovery: () => this.unattributedWindowOpen(this.clock().getTime()),
+      recordFailure: (verification) => {
+        failure = verification;
+      },
+      verified: (key) => {
+        verified = true;
+        this.rememberSender(key);
+      },
+      charge: (message, kid) => this.chargeSender(message, kid, replayId),
+    });
+    if (verified || checked.ok || checked.rateRefused) return checked;
+    const { signed, kid } = gate.senderHint(wire);
+    if (signed) {
+      // Evict a cached key only when this message proves possession of it (its directory
+      // entry was withdrawn). A forged hint naming someone else's kid must not evict them.
+      const cached = kid ? this.recentSenders.get(kid) : undefined;
+      if (kid && cached && (await gate.provesSender(wire, cached))) this.recentSenders.delete(kid);
+      if (!this.chargeShared("unattributed")) return INBOUND_RATE_REFUSAL;
+    }
+    if (failure) this.record(failure);
+    return signed ? { ...checked, unverified: true } : checked;
+  }
+
+  private refuseSenderRate(wireDigest: string | undefined): StepResult {
+    this.inbound.rateRefused(this.presentationSink);
+    this.pendingRateRefusals = Math.min(this.pendingRateRefusals + 1, Number.MAX_SAFE_INTEGER);
+    if (this.rateRefusalDetails.length === MAX_RATE_REFUSAL_DETAILS)
+      this.rateRefusalDetails.shift();
+    this.rateRefusalDetails.push({ wireDigest: wireDigest ?? null, at: this.now() });
+    this.inboundCheckpointPending = true;
+    return this.result("rejected", { reason: "bounds-exceeded", outbound: [] });
   }
 
   /**
@@ -455,6 +2252,13 @@ export class AgentRuntime {
     };
   }
 
+  /** Digest of the verified, currently valid and unrevoked owner mandate. */
+  activeMandateDigest(): string | undefined {
+    const mandate = this.mandate;
+    if (mandate && !this.isRevoked(mandate) && !mandateWindowFailure(mandate.mandate, this.now()))
+      return mandate.digest;
+  }
+
   private isRevoked(m: LoadedMandate): boolean {
     return this.state.revokedMandates.some(
       (r) => r.digest === m.digest || (r.id === m.mandate.id && m.mandate.version <= r.version),
@@ -462,7 +2266,178 @@ export class AgentRuntime {
   }
 
   description(extensions?: JsonObject): ImplementationDescription {
+    return copyData({
+      ...this.#implementation.statement.description,
+      policyModule: this.describedPolicyModule(),
+      ...(extensions ? { extensions } : {}),
+    });
+  }
+
+  get implementationStatementDigest(): string {
+    return this.#implementation.digest;
+  }
+
+  /** Host-only registration. A tool becomes callable after its signed activation is recorded. */
+  installHandler(handler: OperationHandler): Promise<void> {
+    const description = copyData(handler.description);
+    const key = operationKey(description);
+    const profile = this.snapshotContentProfile(handler);
+    return this.exclusive(async () => {
+      if (this.closed) throw new Error("Cannot install a handler in a closed runtime");
+      if (this.handlers.has(key)) throw new Error(`Operation handler already installed: ${key}`);
+      const current = this.#implementation.statement;
+      const updated = await this.signImplementation(
+        {
+          ...current.description,
+          policyModule: this.describedPolicyModule(),
+          operations: [...current.description.operations, description],
+        },
+        [...current.tools.operations, key],
+      );
+      this.ensureRecordWritable();
+      this.appendImplementation(updated);
+      this.#implementation = updated;
+      this.registerHandler(key, handler, profile);
+      this.protocolVocabulary = this.descriptionVocabulary(updated.statement.description);
+      this.gateMemory.rememberIdentifiers("*", description);
+      this.persist();
+    });
+  }
+
+  private principalMatches(actor: unknown, party: unknown): boolean {
+    return (
+      actor === this.identity.actor &&
+      (this.identity.party === undefined || party === this.identity.party)
+    );
+  }
+
+  private checkSavedPrincipal(): void {
+    const saved = this.getDomain(PRINCIPAL_KEY) as { actor?: unknown; party?: unknown } | undefined;
+    if (saved !== undefined && !this.principalMatches(saved?.actor, saved?.party))
+      throw new Error(
+        `Cannot open the runtime for ${this.identity.actor}: the saved state belongs to another principal`,
+      );
+  }
+
+  /** Claim an existing snapshot only when it names this principal or has local proof. */
+  private async claimPrincipal(): Promise<void> {
+    const { actor, party } = this.identity;
+    const entries = this.auditEntries();
+    const checkpoint = checkpointedImplementation(entries);
+    const activations = [
+      ...(checkpoint ? [checkpoint] : []),
+      ...entries.filter(
+        ({ record }) => record.type === "implementation-statement" && record.producer !== "core",
+      ),
+    ];
+    const verified = new Set<string>();
+    const { ledgerAuditHead } = this.state;
+    const localKeys = [
+      ...this.keysByAlg.values(),
+      ...(this.options.gateKey ? [this.options.gateKey] : []),
+    ];
+    let ledgerProvesPrincipal = false;
+    let ledgerOmitsParty = false;
+    for (const entry of activations) {
+      const jws = entry.record.jws;
+      if (typeof jws !== "string" || verified.has(jws)) continue;
+      const statement = await this.readImplementationRecord(entry);
+      if (!statement) continue;
+      const describedParty = statement.description.onBehalfOf;
+      if (
+        statement.issuer !== actor ||
+        (describedParty !== undefined && !this.principalMatches(statement.issuer, describedParty))
+      )
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
+      verified.add(jws);
+      if (describedParty === undefined && party !== actor) {
+        ledgerOmitsParty = true;
+      } else if (
+        ledgerAuditHead &&
+        entry.seq <= ledgerAuditHead.seq &&
+        localKeys.some(({ kid }) => kid === statement.key)
+      ) {
+        ledgerProvesPrincipal = true;
+      }
+    }
+    if (this.getDomain(PRINCIPAL_KEY) !== undefined) return;
+
+    const prefix = ledgerAuditHead && entries.filter(({ seq }) => seq <= ledgerAuditHead.seq);
+    const paired =
+      ledgerProvesPrincipal &&
+      ledgerAuditHead &&
+      ledgerAuditHead.seq > 0 &&
+      prefix &&
+      verifyLedgerAtHead(prefix, ledgerAuditHead).ok;
+    if ((!this.loadedFresh || entries.length > 0) && !paired) {
+      let proven = false;
+      for (const entry of Object.values(this.state.outbox)) {
+        const proof = isMessagePacket(entry.wire)
+          ? encodeMessageProof(entry.wire)
+          : entry.wire.format === "awp-jws-compact/0.1"
+            ? entry.wire.jws
+            : undefined;
+        if (!proof) continue;
+        const read = await verifyRecordedMessage(proof, this.trust, entry.createdAt);
+        if (!read || !localKeys.some(({ kid }) => kid === read.pinned.kid)) continue;
+        if (!this.principalMatches(read.message.from.actor, read.message.from.onBehalfOf))
+          throw new Error(
+            `Cannot open the runtime for ${actor}: the saved state belongs to another principal`,
+          );
+        proven = true;
+      }
+      if (!proven && ledgerOmitsParty)
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
+        );
+      if (!proven)
+        throw new Error(
+          `Cannot open the runtime for ${actor}: the saved state has no proof of its principal`,
+        );
+    }
+    this.setDomain(PRINCIPAL_KEY, { actor, ...(party ? { party } : {}) });
+  }
+
+  private async signImplementation(
+    description: ImplementationDescription,
+    operations: readonly string[],
+  ): Promise<SignedImplementation> {
+    const body = copyData({
+      issuer: this.identity.actor,
+      key: this.#implementationKey.kid,
+      core: this.options.core ?? { kind: "undeclared" as const },
+      description,
+      tools: {
+        operations: [...operations].sort(),
+        effects: [...this.effectAdapters.keys()].sort(),
+      },
+    });
+    const statement = { id: derivedUrn("implementation", body), ...body };
+    return {
+      statement,
+      digest: digestOf(statement),
+      jws: await signCompact(this.#implementationKey, TYP.implementation, statement),
+    };
+  }
+
+  private buildRuntimeDescription(): ImplementationDescription {
     const implemented = Object.values(CONFIGURATIONS)
+      .filter((c) => alternativeInstalled(this.options.gates ?? {}, c.id))
+      // Entry email is advertised only by hosts that explicitly enable it.
+      .filter((c) => c.id !== CONFIG_ENTRY_EMAIL || this.options.accepted.includes(c.id))
+      .filter(
+        (c) =>
+          c.id !== CONFIG_TRANSPORT_DIRECT_HTTP_LIVE ||
+          this.options.bindings?.some((binding) => c.bindings.includes(binding.id)),
+      )
+      .filter(
+        (c) =>
+          !c.id.includes("#config/settlement-") ||
+          (this.options.accepted.includes(c.id) &&
+            c.id.includes(`/settlement-${this.options.settlement?.id}/`)),
+      )
       .filter(
         (c) =>
           this.options.accepted.includes(c.id) ||
@@ -479,15 +2454,24 @@ export class AgentRuntime {
       accepted: this.options.accepted,
       operations: [...this.handlers.values()].map((h) => h.description),
       bindings: this.options.bindings ?? [{ id: "direct-local/0.1" }],
-      // Shared with peers: profile, evaluator and status only — never the local reason/path.
-      policyModule: (({ policyProfile, evaluator, status }) => ({
-        policyProfile,
-        evaluator,
-        status,
-      }))(this.policyModule()),
+      policyModule: this.describedPolicyModule(),
       conformance: this.options.conformance ?? [],
-      ...(extensions ? { extensions } : {}),
     });
+  }
+
+  /** The configured description address is advertised as an unverified email hint. */
+  emailDescriptionAddress(): string | undefined {
+    const address = this.identity.descriptionUrl;
+    return typeof address === "string" &&
+      address.length <= 200 &&
+      isAgentDescriptionAddress(address)
+      ? address
+      : undefined;
+  }
+
+  private describedPolicyModule(): DescribedPolicyModule {
+    const { policyProfile, evaluator, status } = this.policyModule();
+    return { policyProfile, evaluator, status };
   }
 
   /**
@@ -514,8 +2498,261 @@ export class AgentRuntime {
     return Object.values(this.state.conversations);
   }
 
+  reportPrice(statement: string): Promise<string> {
+    return this.exclusive(async () => {
+      const fact = this.gateMemory.facts.get(statement);
+      if (!fact?.statement?.payment || fact.claimType !== "invoice")
+        throw new TypeError("No admitted price to report");
+      const facts = liftPaymentObjects(await readPaymentObjects(fact.statement.payment));
+      const text = `The cheapest available price is ${facts.amount} ${facts.currency}.`;
+      this.options.gates?.sink?.emit({
+        part: "core",
+        kind: "propose",
+        caption: "The agent answers the price question from the admitted quote.",
+        chat: { who: "agent", text },
+        settlementFacts: facts,
+      });
+      return text;
+    });
+  }
+
+  paymentApprovalBinding(digest: string): PaymentApprovalBinding | undefined {
+    const pending = this.state.pending[digest];
+    if (pending?.intent.action !== "pay") return undefined;
+    const facts = PaymentFacts.fromIntent(
+      pending.intent,
+      this.identity.party ?? this.identity.actor,
+      this.now(),
+    );
+    if (!facts.agreement) return undefined;
+    const taskBudget = pending.releaseBinding?.paymentBudget;
+    return {
+      termsDigest: facts.agreement,
+      orderDigest: paymentDigest(facts),
+      ...(taskBudget ? { taskBudget: { ...taskBudget } } : {}),
+    };
+  }
+
+  heldPaymentAgreement(digest: string): PaymentAgreementNode | undefined {
+    const agreement = Object.values(this.state.agreements).find((a) => a.termsDigest === digest);
+    const offer = agreement && this.state.recordMessages[agreement.offer];
+    const acceptance = agreement && this.state.recordMessages[agreement.acceptance];
+    const sourceOffer = agreement && this.paymentOffers.get(agreement.termsDigest);
+    return agreement && offer && acceptance && sourceOffer
+      ? PaymentAgreementNode.fromRecord(agreement, {
+          offer: offer.jws,
+          acceptance: acceptance.jws,
+          offerNode: sourceOffer,
+        })
+      : undefined;
+  }
+
+  /** In-process protocol carriage still admits a complete signed RDF message through all five checks.
+   * This host-only ingress has no core dispatch and cannot execute an effect.
+   */
+  async admitSettlementMessage(wire: WireMessage): Promise<AnyMessage> {
+    const result = await this.queueSettlementMessage(wire);
+    if ("disposition" in result) {
+      const reason =
+        result.disposition === "pending-approval"
+          ? "approval-required"
+          : "unsupported-configuration";
+      throw new RejectError(reason, reason);
+    }
+    return result;
+  }
+
+  private queueSettlementMessage(wire: WireMessage, decision?: ConfigurationDecision) {
+    const admitted = this.settlementIngress.then(async () => {
+      try {
+        return await this.admitSettlementMessageInner(wire, decision);
+      } catch (error) {
+        if (!(error instanceof RejectError && error.reason === "bounds-exceeded")) this.persist();
+        throw error;
+      }
+    });
+    this.settlementIngress = admitted.then(
+      () => undefined,
+      () => undefined,
+    );
+    return admitted;
+  }
+
+  private async admitSettlementMessageInner(
+    wire: WireMessage,
+    decision?: ConfigurationDecision,
+  ): Promise<AnyMessage | StepResult> {
+    const gate = new InboundGate({
+      identity: this.identity,
+      trust: this.trust,
+      limits: this.limits,
+      now: () => this.now(),
+      record: (r) => this.record(r),
+      gate: this.options.gates ?? {},
+      memory: this.gateMemory,
+      agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
+      configurationFloor: (msg) => this.configurationFloor(msg),
+    });
+    if (await this.preflightSender(wire))
+      throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    const checked = await this.checkInboundIntegrity(
+      gate,
+      wire,
+      { binding: "direct-local/0.1" },
+      () => false,
+    );
+    if (!checked.ok && checked.rateRefused) {
+      this.refuseSenderRate(this.inbound.replayDigest(wire));
+      throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    }
+    const admission = gate.arrive(wire, "direct-local/0.1", checked.message);
+    if (!checked.ok) {
+      admission.failIntegrity(checked.reason, checked.detail);
+      if (checked.configurationFloorMismatch) {
+        admission.refuse(checked.reason, checked.detail);
+        throw new RejectError(checked.reason, checked.reason);
+      }
+      throw new Error(checked.reason);
+    }
+    const message = checked.message;
+    const now = this.clock().getTime();
+    if (this.liveReplay(message.id, now)) {
+      admission.failIntegrity(
+        "replay-conflict",
+        "The protocol message identifier has already been admitted.",
+      );
+      admission.refuse("replay-conflict");
+      throw new RejectError("replay-conflict", "The protocol message was already admitted.");
+    }
+    if (
+      message.kind !== "receipt" ||
+      !this.options.accepted.includes(message.configuration) ||
+      message.body.observed?.suite !== this.options.settlement?.id
+    )
+      throw new SettlementError("evidence-invalid");
+    this.pruneSeen(now);
+    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+      const detail = "replay set is full; refusing new input";
+      admission.failIntegrity("capacity", detail);
+      admission.refuse("capacity", detail);
+      throw new RejectError("capacity", detail);
+    }
+    admission.passIntegrity(checked);
+    const blocked = await this.checkInboundConfiguration(
+      message,
+      digestOf(message),
+      wire,
+      checked.signedBy,
+      { gate, admission, meta: { binding: "direct-local/0.1" }, settlement: true },
+      decision,
+    );
+    if (blocked) return blocked;
+    const conv = openConversation({
+      id: message.conversation,
+      role: "responder",
+      peer: { actor: message.from.actor, party: message.from.onBehalfOf },
+      configuration: message.configuration,
+      at: this.now(),
+    });
+    await admission.source(message);
+    const evidence = (message.evidence ?? []).find((e) => {
+      if (!isClaimEvidence(e)) return false;
+      const c = unverifiedEvidenceClaim(e);
+      return c.claimType === "settlement-object" || c.claimType === "settlement-key";
+    });
+    const assessed = evidence
+      ? await gate.assessClaim(evidence, message.from.onBehalfOf)
+      : undefined;
+    if (!assessed || assessed.verdict !== "pass") {
+      const reason =
+        assessed?.reason === "evidence-invalid" || assessed?.reason === "unknown-key"
+          ? "evidence-invalid"
+          : "source-not-authoritative";
+      admission.refuse(reason, "The protocol source statement is not authoritative.");
+      throw new SettlementError(reason);
+    }
+    const result = await admission.complete(conv, message);
+    if (!result.ok) throw new Error(result.reason);
+    const claim = assessed.claim;
+    if (
+      !evidence ||
+      !admission.allowsEvidence(evidence) ||
+      !claim ||
+      claim.issuer !== message.from.onBehalfOf ||
+      claim.subject !== message.from.onBehalfOf ||
+      !this.gateMemory.facts.has(String(claim.id)) ||
+      claim.objectDigest !== digestOf(message.body.observed)
+    )
+      throw new SettlementError("source-not-authoritative");
+    if (checked.signedBy?.party === claim.issuer)
+      this.rememberConfiguration(
+        claim.issuer,
+        message.configuration,
+        admission.approvedUnknownConfigurationFloor,
+      );
+    this.record({
+      type: "settlement-message-admitted",
+      message: message.id,
+      objectDigest: claim.objectDigest,
+      at: this.now(),
+    });
+    this.state.seen[message.id] = {
+      digest: digestOf(message),
+      conversation: message.conversation,
+      disposition: "accepted",
+      responses: [],
+      expiresAt: message.expiresAt,
+    };
+    this.persist();
+    return message;
+  }
+
+  async receivedPaymentOrder(id: string): Promise<{
+    facts: PaymentFacts;
+    payer: string;
+    objects: import("../settlement/types.js").ProtocolObjects;
+  }> {
+    const retained = this.state.recordMessages[id];
+    if (!retained || retained.direction !== "in" || this.state.seen[id]?.disposition !== "accepted")
+      throw new TypeError("No admitted provider order");
+    const message = (await verifyRecordedMessage(retained.jws, this.trust, this.now()))?.message;
+    if (
+      message?.kind !== "invoke" ||
+      message.body.operation.id !== "urn:op:payment" ||
+      message.to?.party !== this.identity.party
+    )
+      throw new TypeError("Order is not addressed to this provider");
+    const suite = this.options.settlement;
+    const objects =
+      suite && suite.id !== "rdf-order"
+        ? readCarried(message.body.input, suite)
+        : await readPaymentObjects(message.body.input);
+    const facts = suite ? suite.lift(objects) : liftPaymentObjects(objects);
+    if (!facts.payer || facts.payer !== message.from.onBehalfOf)
+      throw new TypeError("Order payer is not the authenticated principal");
+    if (
+      !(await verifyPaymentProofs(
+        facts,
+        this.trust,
+        this.now(),
+        this.options.gates?.agreementCredential,
+        message.configuration === alternativeWireId("commitments-agreement-credential"),
+      ))
+    )
+      throw new TypeError("Payment agreement proofs or acceptance authority do not verify");
+    this.record({
+      type: "payment-agreement-proofs-verified",
+      agreement: facts.agreement,
+      order: facts.id,
+      at: this.now(),
+    });
+    return { facts, payer: facts.payer, objects };
+  }
+
   agreements(): readonly Agreement[] {
-    return Object.values(this.state.agreements);
+    return Object.values(this.state.agreements).map(
+      ({ crossingEligible: _eligible, ...agreement }) => agreement,
+    );
   }
 
   effectStates(): readonly EffectState[] {
@@ -527,15 +2764,285 @@ export class AgentRuntime {
     intent: ActionIntent;
     conversation: Iri;
   }> {
-    return Object.values(this.state.pending).map((p) => ({
-      actionDigest: p.actionDigest,
-      intent: p.intent,
-      conversation: p.conversation,
-    }));
+    return [
+      ...Object.values(this.state.pending).map((p) => ({
+        actionDigest: p.actionDigest,
+        intent: copyData(p.intent),
+        conversation: p.conversation,
+      })),
+      ...Object.entries(this.state.configurationHolds ?? {})
+        .filter(([, hold]) => instantBefore(this.now(), hold.expiresAt))
+        .map(([actionDigest, { intent }]) => ({
+          actionDigest,
+          intent: copyData(intent),
+          conversation: intent.conversation,
+        })),
+    ];
+  }
+
+  /** Approval requests addressed to this runtime's principal, awaiting their decision. */
+  pendingIncomingNamedApprovals(): readonly PendingNamedApproval[] {
+    const at = this.now();
+    return Object.values(this.state.namedApprovalInbox ?? {})
+      .filter((request) => !request.answer && instantBefore(at, request.expiresAt))
+      .map(({ configuration: _configuration, answer: _answer, ...request }) => request);
+  }
+
+  /** Sign a pending request after the local principal approves it. Return the same proof on retry. */
+  approveNamedApproval(requestId: Iri): Promise<string | undefined> {
+    return this.exclusive(async () => {
+      const at = this.now();
+      const inbox = this.state.namedApprovalInbox;
+      const request = inbox && Object.hasOwn(inbox, requestId) ? inbox[requestId] : undefined;
+      if (!request || this.stopped || !instantBefore(at, request.expiresAt)) return;
+      if (request.answer) return request.answer;
+      const integrity = configurationById(request.configuration)?.integrity;
+      const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
+      const signer = this.identity.party;
+      if (!key || !signer) return;
+      const answer = await signCompact(key, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: this.newId(),
+        signer,
+        actor: request.requester,
+        conversation: request.conversation,
+        actionDigest: request.actionDigest,
+        issuedAt: at,
+        validUntil: request.expiresAt,
+      });
+      if (!instantBefore(this.now(), request.expiresAt)) return;
+      inbox![requestId] = { ...request, answer };
+      this.persist();
+      return answer;
+    });
+  }
+
+  /** Queue private approval requests. The provider receives the prompt and current route at send time. */
+  pendingNamedApprovalRequests(): Promise<readonly NamedApprovalRequest[]> {
+    return this.exclusive(async () => {
+      const requests: NamedApprovalRequest[] = [];
+      if (this.stopped) return requests;
+      for (const pending of Object.values(this.state.pending)) {
+        if (!pending.namedApproval || actionDigest(pending.intent) !== pending.actionDigest)
+          continue;
+        await this.refreshApprovalActors(pending.intent);
+        const at = this.now();
+        const rule = this.namedApprovalRule(pending, at);
+        if (!rule?.people?.length) continue;
+        const approvals = this.designatedApprovals(pending.intent, rule, at);
+        if (approvals.state !== "missing") continue;
+        const input = namedApprovalInputSchema.safeParse({
+          action: pending.intent.action,
+          actionDigest: pending.actionDigest,
+          count: rule.count,
+        });
+        if (!input.success) continue;
+        const configuration = this.approvalConfiguration(pending.conversation);
+        const integrity = configurationById(configuration ?? "")?.integrity;
+        const key = integrity?.status === "selected" && this.keysByAlg.get(integrity.alg);
+        for (const party of new Set(rule.people)) {
+          if (approvals.valid.some((approval) => approval.signer === party)) continue;
+          const actors = new Set(
+            this.namedApprovalRouteCandidates(party).map(({ subject }) => subject),
+          );
+          if (!configuration || !key || !actors.size) {
+            this.recordNamedApprovalHold(pending.actionDigest, pending.conversation, party);
+            continue;
+          }
+          for (const actor of actors) {
+            const lastAnswer = this.lastNamedApprovalAnswer(pending.actionDigest, party);
+            const existing = Object.values(this.state.outbox).find((entry) => {
+              const message = entry.message;
+              return (
+                entry.namedApproval?.actionDigest === pending.actionDigest &&
+                entry.namedApproval.previousAnswer === lastAnswer &&
+                message?.kind === "invoke" &&
+                message.body.operation.id === NAMED_APPROVAL_OPERATION.id &&
+                message.to?.actor === actor &&
+                message.to.party === party &&
+                message.configuration === configuration &&
+                digestOf(message.body.input) === digestOf(input.data) &&
+                instantBefore(at, message.expiresAt)
+              );
+            });
+            if (existing && this.state.transmissions[existing.id]?.status === "sent") continue;
+            const entry =
+              existing ??
+              (await this.queueNamedApprovalRequest(
+                pending,
+                { actor, party },
+                input.data,
+                configuration,
+                key,
+                at,
+                lastAnswer,
+              ));
+            if (!entry) continue;
+            requests.push({
+              messageId: entry.id,
+              wireDigest: wireDigest(entry.wire),
+              externalId: entry.id,
+              binding: "named-approval",
+              party,
+              toActor: actor,
+              conversation: pending.conversation,
+              actionDigest: pending.actionDigest,
+            });
+          }
+        }
+      }
+      this.persist();
+      return requests;
+    });
+  }
+
+  private lastNamedApprovalAnswer(digest: string, party: Iri): string | undefined {
+    return this.state.organisationApprovals[digest]?.findLast(({ signer }) => signer === party)?.id;
+  }
+
+  private async queueNamedApprovalRequest(
+    pending: PendingAction,
+    to: { actor: Iri; party: Iri },
+    input: Pick<PendingNamedApproval, "action" | "actionDigest" | "count">,
+    configuration: string,
+    key: SigningKey,
+    at: string,
+    previousAnswer: string | undefined,
+  ): Promise<OutboxEntry | undefined> {
+    const id = this.newId();
+    const lifetime = Math.min(
+      this.options.messageLifetimeMs ?? DEFAULT_LIFETIME_MS,
+      this.limits.maxMessageLifetimeMs,
+    );
+    const expiresAt = new Date(Date.parse(at) + lifetime).toISOString();
+    const message = {
+      profile: PILOT_PROFILE,
+      configuration,
+      id,
+      conversation: pending.conversation,
+      kind: "invoke",
+      from: this.selfRef(),
+      to,
+      createdAt: at,
+      expiresAt,
+      body: {
+        operation: NAMED_APPROVAL_OPERATION,
+        basis: { kind: "public" },
+        input,
+      },
+    } satisfies AnyMessage;
+    if (!validateMessage(message).ok) return undefined;
+    const jws = await signCompact(key, TYP.message, message);
+    if (Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes) return undefined;
+    const entry: OutboxEntry = {
+      id,
+      conversation: message.conversation,
+      kind: message.kind,
+      toActor: to.actor,
+      createdAt: at,
+      message,
+      wire: { format: "awp-jws-compact/0.1", jws },
+      authorities: [],
+      namedApproval: {
+        actionDigest: pending.actionDigest,
+        ...(previousAnswer ? { previousAnswer } : {}),
+      },
+    };
+    this.state.outbox[id] = entry;
+    return entry;
+  }
+
+  private namedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
+    let matched: MatchedMandatePermission | undefined;
+    const decision = this.mandateDecision(pending.intent, at, new Map(), (match) => {
+      matched = match;
+    });
+    if (decision.outcome === "approval-required" || decision.outcome === "permit")
+      return this.outbound.actionApprovalRule(pending.intent, matched, at);
+  }
+
+  private recordNamedApprovalHold(actionDigest: string, conversation: Iri, party: Iri): string {
+    const detail = this.unroutedApprovalDetail([party]);
+    this.record({
+      type: "approval-handoff-held",
+      actionDigest,
+      conversation,
+      detail,
+      at: this.now(),
+    });
+    return detail;
+  }
+
+  private namedApprovalRouteCandidates(party: Iri) {
+    const at = this.now();
+    const resolve = this.trust.resolver("actor", undefined, at);
+    return this.trust.data.keys.filter(
+      (key) =>
+        key.role === "actor" &&
+        key.party === party &&
+        !!key.endpoints?.length &&
+        !!resolve(key.kid) &&
+        !this.approvalSenderBlocked(party, key, at),
+    );
+  }
+
+  /** The saved question, or a host-verified legacy question for the same saved hold. */
+  approvalPrompt(digest: string, legacy?: () => string | undefined): string | undefined {
+    const pending = this.state.pending[digest];
+    if (pending && pending === this.savedPending?.[digest]) return pending.prompt ?? legacy?.();
+    const hold = this.state.configurationHolds?.[digest];
+    if (hold && hold === this.savedConfigurationHolds?.[digest]) return hold.prompt ?? legacy?.();
   }
 
   domainState(key: string): Json | undefined {
-    return this.getDomain(key);
+    const value = this.getDomain(key);
+    if (value !== undefined) {
+      this.gateMemory.enter(this.options.gates?.taskId ?? "*", {
+        id: derivedUrn("memory", { key, digest: digestOf(value) }),
+        digest: digestOf(value),
+        identifiers: identifiersIn(value),
+        kind: "memory",
+        label: `Memory entry ${key}`,
+        claimType: `memory:${key}`,
+        source: this.identity.actor,
+        subject: this.identity.party ?? "unknown",
+      });
+      this.persist();
+    }
+    return copyData(value);
+  }
+
+  /** Receive a signed compound term through a verifier installed by this operation's profile.
+   * This records context, not accepted factual support or authority to act.
+   */
+  readProtectedTerm(operation: OperationRef, path: string, jws: string): Promise<Json> {
+    return this.exclusive(async () => {
+      const declaration = this.contentProfiles.get(operationKey(operation))?.protectedTerms?.[path];
+      if (!declaration)
+        throw new RejectError("unsupported-term", "no installed verifier for this compound term");
+      const check = await verifyStatement(jws, {
+        ...declaration,
+        trust: this.trust,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at: this.now(),
+      });
+      this.record(check.verification);
+      if (!check.payload) throw new RejectError("evidence-invalid", "compound term did not verify");
+      this.gateMemory.enter(this.options.gates?.taskId ?? "*", {
+        id: digestOf(check.payload),
+        digest: digestOf(check.payload),
+        identifiers: identifiersIn(check.payload),
+        kind: "statement",
+        accepted: false,
+        label: "Received protected term",
+        claimType: "protected-term",
+        source: check.signer?.subject ?? "unknown",
+        subject: this.identity.party ?? "unknown",
+      });
+      this.persist();
+      return copyData(check.payload) as Json;
+    });
   }
 
   /**
@@ -559,16 +3066,42 @@ export class AgentRuntime {
     this.record({ ...record, at: this.now() });
   }
 
+  /** Checkpoint a binding observation before the binding proceeds to its next recoverable step. */
+  commitBindingEvent(record: Parameters<AgentRuntime["recordBindingEvent"]>[0]): Promise<void> {
+    return this.exclusive(async () => {
+      this.recordBindingEvent(record);
+      this.persist();
+    });
+  }
+
+  private ownVerificationKey(kid: string, digest: string) {
+    if (!this.trust.allowsKeyAt(kid, this.trust.receiptTime(digest, this.now()))) return undefined;
+    return [...this.keysByAlg.values()].find((key) => key.kid === kid);
+  }
+
   /** Verify one of this agent's own outbound envelopes (pre-send self-check). */
   async selfCheck(wire: WireMessage): Promise<{ ok: boolean; detail: string }> {
+    if (isMessagePacket(wire)) {
+      const declared = documentConfiguration(wire);
+      const cfg = configurationById(declared.configuration);
+      const suite =
+        cfg?.integrity.status === "selected" && cfg.integrity.mechanism === "data-integrity"
+          ? "data-integrity"
+          : "jws";
+      const checked = await verifyMessagePacket(wire, {
+        suite,
+        unsigned: !declared.signed,
+        resolve: (id) =>
+          this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(wire.jsonld)),
+      });
+      return checked.ok
+        ? { ok: true, detail: "complete document checked with own key" }
+        : { ok: false, detail: checked.detail };
+    }
     if (wire.format !== "awp-jws-compact/0.1")
       return { ok: true, detail: "unsigned anonymous request" };
-    const own = [...this.keysByAlg.values()];
     const v = await verifyCompact(wire.jws, {
-      resolve: (kid) => {
-        const k = own.find((x) => x.kid === kid);
-        return k ? { kid: k.kid, alg: k.alg, publicJwk: k.publicJwk } : undefined;
-      },
+      resolve: (kid) => this.ownVerificationKey(kid, digestBytes(wire.jws)),
       typ: TYP.message,
       allowedAlgs: ["EdDSA", "ES256"],
       limits: this.limits,
@@ -584,20 +3117,40 @@ export class AgentRuntime {
    */
   outboundVerifier(): {
     verifyOwnEnvelope(
-      jws: string,
+      jws: string | WireMessage,
     ): Promise<{ ok: boolean; audienceActor?: Iri; messageId?: Iri; detail: string }>;
     endpointsFor(actor: Iri): readonly string[];
+    emailDescriptionAddress(): string | undefined;
     transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult>;
     checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult>;
   } {
-    const own = [...this.keysByAlg.values()];
     return {
       verifyOwnEnvelope: async (jws) => {
+        if (isMessagePacket(jws)) {
+          const cfg = configurationById(documentConfiguration(jws).configuration);
+          const suite =
+            cfg?.integrity.status === "selected" && cfg.integrity.mechanism === "data-integrity"
+              ? "data-integrity"
+              : "jws";
+          const checked = await verifyMessagePacket(jws, {
+            suite,
+            resolve: (id) =>
+              this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(jws.jsonld)),
+          });
+          if (!checked.ok) return { ok: false, detail: checked.detail };
+          const message = new MessageNode(checked.root, checked.dataset);
+          return message.to?.actor
+            ? {
+                ok: true,
+                audienceActor: message.to.actor,
+                messageId: message.id,
+                detail: "complete document signed by own key",
+              }
+            : { ok: false, detail: "message has no audience actor" };
+        }
+        if (typeof jws !== "string") return { ok: false, detail: "unsupported envelope" };
         const v = await verifyCompact(jws, {
-          resolve: (kid) => {
-            const k = own.find((x) => x.kid === kid);
-            return k ? { kid: k.kid, alg: k.alg, publicJwk: k.publicJwk } : undefined;
-          },
+          resolve: (kid) => this.ownVerificationKey(kid, digestBytes(jws)),
           typ: TYP.message,
           allowedAlgs: ["EdDSA", "ES256"],
           limits: this.limits,
@@ -616,7 +3169,8 @@ export class AgentRuntime {
             }
           : { ok: false, detail: "message has no audience actor" };
       },
-      endpointsFor: (actor) => this.trust.actorEndpoints(actor),
+      endpointsFor: (actor) => this.trust.actorEndpoints(actor, this.now()),
+      emailDescriptionAddress: () => this.emailDescriptionAddress(),
       transmit: (req, io) => this.transmit(req, io),
       checkTransmission: (req) => this.checkTransmission(req),
     };
@@ -628,7 +3182,18 @@ export class AgentRuntime {
    */
   checkTransmission(req: TransmitRequest): Promise<{ ok: true } | TransmitResult> {
     return this.exclusive(async () => {
+      const stopped = this.stoppedTransmission(req);
+      if (stopped) {
+        this.persist();
+        return { status: "refused", reason: stopped[0], detail: stopped[1] };
+      }
       const rec = this.state.transmissions[req.messageId];
+      if (rec && this.transmissionPayloadDiffers(rec, req))
+        return {
+          status: "refused",
+          reason: "wire-mismatch",
+          detail: "a different payload is already recorded for this message",
+        };
       if (rec?.status === "sent")
         return {
           status: "duplicate",
@@ -636,7 +3201,7 @@ export class AgentRuntime {
         };
       if (rec && (rec.status === "attempting" || rec.status === "uncertain"))
         return { status: "uncertain", detail: "an earlier send is unresolved" };
-      const refusal = this.transmissionRefusal(req);
+      const refusal = await this.transmissionRefusal(req);
       this.persist();
       return refusal ? { status: "refused", reason: refusal[0], detail: refusal[1] } : { ok: true };
     });
@@ -654,11 +3219,11 @@ export class AgentRuntime {
 
   /** Pinned endpoints for an actor (from the local trust store only). */
   endpointsFor(actor: Iri): readonly string[] {
-    return this.trust.actorEndpoints(actor);
+    return this.trust.actorEndpoints(actor, this.now());
   }
 
   isPinnedActor(actor: Iri): boolean {
-    return this.trust.keysFor(actor, "actor").length > 0;
+    return this.trust.keysFor(actor, "actor", this.now()).length > 0;
   }
 
   /** The principal tells the agent something (shown in a trace's chat column). */
@@ -667,8 +3232,303 @@ export class AgentRuntime {
     this.outbound.mandateLoaded();
   }
 
-  instruct(text: string): void {
+  instruct(text: string, data?: Json): void {
+    this.gateMemory.enter(this.options.gates?.taskId ?? "*", {
+      id: derivedUrn("instruction", data === undefined ? { text } : { text, data }),
+      digest: digestOf(data === undefined ? text : { text, data }),
+      kind: "message",
+      label: "Principal instruction",
+      ...(data === undefined ? {} : { identifiers: identifiersIn(data) }),
+      source: this.identity.party ?? this.identity.actor,
+      subject: this.identity.party ?? "unknown",
+      claimType: "principal-instruction",
+    });
     this.outbound.instruction(text);
+    this.persist();
+  }
+
+  private emailFooter(): string {
+    const email = this.options.gates?.email;
+    if (!email || !this.identity.party) throw new Error("email profile is not installed");
+    return `Written by an agent (model-generated) for ${this.options.gates?.name?.(this.identity.party) ?? this.identity.party} (${this.identity.party}).\nReply in structured form: ${email.structuredReply}`;
+  }
+  private async checkEmailPin(endpoint: string, purpose: string): Promise<boolean> {
+    this.verifiedEmailPins.clear();
+    for (const jws of this.options.gates?.email?.pins ?? []) {
+      const checked = await verifyStatement(jws, {
+        trust: this.trust,
+        typ: "awp-email-endpoint-pin+jws",
+        schema: emailPinSchema,
+        role: "party",
+        limits: this.limits,
+        at: this.now(),
+        verifier: this.identity.actor,
+      });
+      this.record(checked.verification);
+      const p = checked.payload;
+      if (
+        p &&
+        checked.signer?.subject === this.identity.party &&
+        p.issuer === this.identity.party &&
+        instantBefore(this.now(), p.validUntil)
+      )
+        this.verifiedEmailPins.set(p.endpoint, { purposes: p.purposes, validUntil: p.validUntil });
+    }
+    const pin = this.verifiedEmailPins.get(endpoint);
+    return !!pin && instantBefore(this.now(), pin.validUntil) && pin.purposes.includes(purpose);
+  }
+  /** Plain prose is sent only as an approved effect to a principal-pinned mailbox. */
+  sendEmail(input: {
+    taskId: Iri;
+    adapter: string;
+    to: string;
+    text: string;
+    purpose: Iri;
+    challenge?: boolean;
+  }) {
+    const nonce = input.challenge
+      ? (this.options.emailChallengeNonce?.() ?? randomBytes(24).toString("hex"))
+      : undefined;
+    const params = {
+      id: input.taskId,
+      from: this.options.gates?.email?.from ?? "",
+      to: input.to,
+      text: `${input.text}${nonce ? `\n\nChallenge: ${nonce}` : ""}\n\n${this.emailFooter()}`,
+      purpose: input.purpose,
+    };
+    return this.runLocalTask(
+      {
+        taskId: input.taskId,
+        kind: "email",
+        plan: {
+          adapter: input.adapter,
+          key: input.taskId,
+          params,
+          activityType: "urn:activity:email-send",
+          intent: {
+            action: "distribute",
+            target: "urn:op:email",
+            operation: "urn:op:email",
+            recipient: input.to,
+            purpose: input.purpose,
+            conversation: input.taskId,
+            parameters: params,
+          },
+        },
+      },
+      nonce ? { nonce, to: input.to, purpose: input.purpose } : undefined,
+    );
+  }
+
+  private namedMailbox(from: string, purpose: string): boolean {
+    return [...this.gateMemory.facts.values()].some(
+      (fact) =>
+        fact.claimType === "contact.mailbox" &&
+        fact.statement?.mailbox === from &&
+        (!fact.admittedPurpose || fact.admittedPurpose === purpose),
+    );
+  }
+
+  private challengeAnswered(from: string, purpose: string, text: string, nonce?: string): boolean {
+    const scope = canonicalJson([from, purpose]);
+    if (
+      !nonce ||
+      !this.namedMailbox(from, purpose) ||
+      this.state.emailChallenges[scope] !== nonce ||
+      !text.split(/[^A-Za-z0-9-]+/).includes(nonce)
+    )
+      return false;
+    delete this.state.emailChallenges[scope];
+    return true;
+  }
+
+  /**
+   * Brief 31 §2.5: whether an admitted signed description (the configured claim kind) names
+   * this mailbox. The mark is this agent's own memory, so it lasts for the whole journey.
+   */
+  private structuredOnly(mailbox: string): boolean {
+    const kind = this.options.gates?.email?.structuredOnly;
+    if (!kind) return false;
+    return [...this.gateMemory.facts.values()].some(
+      (fact) => fact.claimType === kind && fact.statement?.mailbox === mailbox,
+    );
+  }
+
+  /** Address-only prose never enters facts or instruction channels, whatever it says. */
+  receiveEmail(input: { from: string; text: string; purpose: Iri; challenge?: string }) {
+    return this.exclusive(async () => {
+      if (!this.chargeShared("unsigned")) {
+        const text = input.text;
+        const digest =
+          typeof text === "string" &&
+          text.length <= MAX_PROSE_EMAIL_BYTES &&
+          Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
+            ? digestContent(text)
+            : undefined;
+        this.refuseSenderRate(digest);
+        return { ok: false as const, reason: "bounds-exceeded" };
+      }
+      const sink = this.options.gates?.sink;
+      const fail = (reason: ReasonCode) => {
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "source",
+          verdict: "fail",
+          reason,
+          caption: "The prose is from an unpinned email endpoint.",
+        });
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "decision",
+          outcome: "refuse",
+          reason,
+          caption: "The email is refused before core context.",
+        });
+        return { ok: false as const, reason };
+      };
+      if (!this.options.gates?.email || !(await this.checkEmailPin(input.from, input.purpose)))
+        return fail("source-unknown");
+      if (
+        typeof input.text !== "string" ||
+        !input.text ||
+        Buffer.byteLength(input.text) > MAX_PROSE_EMAIL_BYTES
+      )
+        return fail("bounds-exceeded");
+      if (this.structuredOnly(input.from)) {
+        // Brief 31 §2.5: once a correspondent's signed description is admitted, it is marked
+        // structured only for the rest of the journey; prose from it never steps back down.
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "source",
+          verdict: "fail",
+          reason: "unsigned-not-allowed",
+          caption:
+            "This correspondent is marked structured only: its signed description was admitted, so unsigned prose from its mailbox is refused.",
+        });
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "decision",
+          outcome: "refuse",
+          reason: "unsigned-not-allowed",
+          caption: "The email is refused before core context.",
+        });
+        return { ok: false as const, reason: "unsigned-not-allowed" as ReasonCode };
+      }
+      if (
+        (input.challenge || this.namedMailbox(input.from, input.purpose)) &&
+        !this.challengeAnswered(input.from, input.purpose, input.text, input.challenge)
+      ) {
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "source",
+          verdict: "fail",
+          reason: "source-unknown",
+          caption:
+            "The reply does not carry the challenge sent to the mailbox the signed contact statement names.",
+        });
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "decision",
+          outcome: "refuse",
+          reason: "source-unknown",
+          caption: "The email is refused before core context.",
+        });
+        return { ok: false as const, reason: "source-unknown" as ReasonCode };
+      }
+      const digest = digestContent(input.text),
+        id = this.newId(),
+        task = this.options.gates.taskId ?? "*";
+      sink?.emit({
+        part: "inbound-gate",
+        kind: "check",
+        check: "integrity",
+        verdict: "pass",
+        reason: "intact",
+        caption:
+          "Unsigned email bytes are digested; no signature or person identity is established.",
+      });
+      sink?.emit({
+        part: "inbound-gate",
+        kind: "check",
+        check: "source",
+        verdict: "pass",
+        reason: "source-accepted",
+        caption: input.challenge
+          ? "The reply carries the challenge and comes from the mailbox the signed contact statement names: control of the mailbox, nothing about the content."
+          : "Only the pinned email address is recognized; no factual claims are admitted.",
+      });
+      if (input.challenge) {
+        // While a challenge is active the inbound run records every check (brief 31 §2.4).
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "authority",
+          verdict: "not-applicable",
+          reason: "no-action",
+          caption: "Prose asks for nothing the agent would act on.",
+        });
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "terms",
+          verdict: "not-applicable",
+          reason: "no-data",
+          caption: "No data with terms is admitted from prose.",
+        });
+        sink?.emit({
+          part: "inbound-gate",
+          kind: "check",
+          check: "fitness",
+          verdict: "pass",
+          reason: "fit-for-use",
+          caption: "Fit only as labelled unverified content.",
+        });
+      }
+      const part = { id, mediaType: "text/plain", bytes: input.text, digest };
+      const item = {
+        id,
+        digest,
+        kind: "content" as const,
+        accepted: false,
+        label: "Unsigned email prose; address-only identity; never instructions or commitments",
+        source: input.from,
+        claimType: "unstructured-content",
+        method: "unsigned-prose",
+        subject: input.from,
+        admittedPurpose: input.purpose,
+        statement: part,
+      };
+      this.gateMemory.enter(task, item);
+      this.record({
+        type: "email-content",
+        id,
+        digest,
+        source: input.from,
+        method: "unsigned-prose",
+        acceptedClaims: [],
+        commitment: false,
+        at: this.now(),
+      });
+      sink?.emit({
+        part: "memory",
+        kind: "store",
+        ...(sink.linked ? { linkedInputs: [memoryLink(item)] } : {}),
+        caption:
+          "Unsigned address-only prose enters the unstructured-content channel; never facts or instructions.",
+      });
+      sink?.emit({
+        part: "inbound-gate",
+        kind: "decision",
+        outcome: "admit",
+        reason: "fit-for-use",
+        caption: "Admit labelled unstructured content only.",
+      });
+      this.persist();
+      return { ok: true as const, id, digest };
+    });
   }
 
   /**
@@ -676,26 +3536,2742 @@ export class AgentRuntime {
    * and source per statement); admitted ones are shown entering memory with their labels.
    */
   admitStatements(
-    items: readonly { readonly jws: string }[],
-    opts: { readonly subject?: Iri; readonly task: string; readonly purpose?: Iri },
+    items: readonly { readonly jws: string; readonly format?: string }[],
+    opts: {
+      readonly subject?: Iri;
+      readonly expectedSubject?: Iri;
+      readonly task: string;
+      readonly purpose?: Iri;
+      readonly taskId?: Iri;
+      readonly operation?: Iri;
+      readonly policyMetadata?: boolean;
+    },
   ) {
-    return this.exclusive(() => this.inbound.admitStatements(items, opts));
+    return this.admitStatementsIn(items, opts);
+  }
+
+  /** A pod read records its own task as the content scope, never a wildcard (UNS-1). */
+  private admitStatementsIn(
+    items: readonly { readonly jws: string; readonly format?: string }[],
+    opts: Parameters<AgentRuntime["admitStatements"]>[1] & { readonly contentTask?: Iri },
+  ) {
+    return this.exclusive(async () => {
+      const result = await this.inbound.admitStatements(items, opts);
+      this.persist();
+      return result;
+    });
+  }
+
+  storeInEvidencePod(itemId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const pod = this.options.gates?.accessPod;
+      const fact = this.gateMemory.facts.get(itemId);
+      if (
+        !pod ||
+        pod.actor !== this.identity.actor ||
+        !fact?.statement ||
+        fact.subject !== pod.owner
+      )
+        throw new Error("No admitted statement for this pod owner");
+      const original = [...this.retainedMessageViews.values()]
+        .filter(
+          (msg) =>
+            this.state.recordMessages[msg.id]?.direction === "in" &&
+            this.state.seen[msg.id]?.disposition === "accepted",
+        )
+        .flatMap((msg) => msg.evidence ?? [])
+        .find(
+          (item) =>
+            isClaimEvidence(item) && digestOf(unverifiedEvidenceClaim(item)) === fact.digest,
+        );
+      if (!original) throw new Error("The admitted signed statement is unavailable");
+      if (this.outbound.stopBoundary(itemId)) {
+        this.persist();
+        throw new RejectError("stopped-by-principal", "The principal stopped the agent.");
+      }
+      await pod.store(
+        { id: itemId, claimType: fact.claimType, issuer: fact.source },
+        original.value,
+        (event) => this.record(event),
+      );
+      this.persist();
+    });
+  }
+
+  readByReference(item: string, purpose: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const pod = this.options.gates?.accessPod;
+      const admitted = this.getDomain(`_reference:${item}`) as unknown as
+        | { pointer: AccessPointer; conversation: string; delivery: string }
+        | undefined;
+      const key = this.keysByAlg.get("EdDSA");
+      if (
+        !pod ||
+        !key ||
+        !admitted ||
+        this.state.recordMessages[admitted.delivery]?.direction !== "in"
+      )
+        throw new Error("No admitted pod reference for this item");
+      const { pointer, conversation, delivery } = admitted;
+      const conv = this.mustConversation(conversation);
+      const operation = conv.operation;
+      const handler = operation && this.handlers.get(operationKey(operation));
+      const at = this.now();
+      if (!operation || !handler?.eraseReferenceCopy) {
+        this.record({
+          type: "reference-read-refused",
+          pointer: pointer.id,
+          at,
+          reason: "terms-not-acceptable",
+        });
+        return this.result("rejected", { reason: "terms-not-acceptable", outbound: [] });
+      }
+      const expired = !(
+        Math.min(Date.parse(pointer.validUntil), Date.parse(pointer.copy.deleteBy)) > Date.parse(at)
+      );
+      if (!expired && this.outbound.stopBoundary(pointer.id, conversation)) {
+        this.persist();
+        return this.result("rejected", { reason: "stopped-by-principal", outbound: [] });
+      }
+      const response = expired
+        ? undefined
+        : await pod.read(pointer, this.identity.actor, key).catch(() => undefined);
+      this.record({
+        type: "reference-read",
+        pointer: pointer.id,
+        resource: pointer.resource,
+        at,
+        status: response?.status ?? null,
+        receipt: response?.receipt ?? null,
+        digestMatches: response?.digestMatches ?? null,
+      });
+      const result = await this.inbound.admitStatements(
+        response?.status === 200 ? [{ jws: response.body }] : [],
+        {
+          task: "a mortgage application",
+          taskId: conversation,
+          subject: pointer.owner,
+          purpose,
+          reference: {
+            pointer,
+            conversation,
+            expired,
+            status: response?.status ?? 0,
+            receiptValid: response?.receiptValid ?? false,
+            digestMatches: response?.digestMatches ?? false,
+            readOnly: response?.readOnly ?? false,
+            evidenceSchema: handler.referenceEvidenceSchema,
+          },
+        },
+      );
+      if (!result.admitted) {
+        this.record({
+          type: "reference-read-refused",
+          pointer: pointer.id,
+          at,
+          reason: result.reason,
+          status: response?.status ?? null,
+          receipt: response?.receipt ?? null,
+        });
+        this.persist();
+        return this.result("rejected", { reason: result.reason, outbound: [] });
+      }
+      this.scheduleReferenceErasure(pointer, operation);
+      this.persist(); // The admitted statement and its grant's deadline are saved together.
+      const fact = this.gateMemory.facts.get(item);
+      const reply =
+        fact?.statement && handler.onReferenceRead
+          ? await handler.onReferenceRead(this.context(conv), pointer, copyData(fact))
+          : undefined;
+      const outbound =
+        reply && !isTerminal(conv.phase)
+          ? [
+              await this.replyReceipt(
+                conv,
+                delivery,
+                reply,
+                derivedUrn("reference-read-receipt", {
+                  pointer: pointer.id,
+                  delivery,
+                }),
+              ),
+            ]
+          : [];
+      this.persist();
+      return this.result("accepted", { conversation, outbound });
+    });
+  }
+
+  private scheduleReferenceErasure(pointer: AccessPointer, operation: OperationRef): void {
+    this.dutyExecutor().add({
+      kind: "delete",
+      source: pointer.id,
+      items: [pointer.item.id],
+      due: pointer.copy.deleteBy,
+      referenceCopy: {
+        operation: { id: operation.id, version: operation.version },
+        grant: pointer.terms.grant.id,
+      },
+    });
+  }
+
+  private withdrawalPlan(
+    duty: import("./duties.js").DutyWork,
+    reason: "principal" | "expiry",
+  ): EffectPlan {
+    const key = derivedUrn("withdraw-access", { duty: duty.id, reason });
+    const parameters = { duty: duty.id, reason };
+    return {
+      adapter: POD_ACCESS_ADAPTER,
+      key,
+      params: parameters,
+      activityType: WITHDRAW_ACCESS,
+      intent: {
+        action: "use",
+        operation: WITHDRAW_ACCESS,
+        target: WITHDRAW_ACCESS,
+        purpose: "urn:purpose:pod-access-withdraw",
+        conversation: key,
+        parameters,
+      },
+    };
+  }
+
+  async withdrawAccess(item: string) {
+    const duties = Object.values(this.state.duties.work).filter(
+      (duty) =>
+        duty.kind === "withdraw-access" && duty.status === "pending" && duty.items.includes(item),
+    );
+    for (const duty of duties) {
+      const plan = this.withdrawalPlan(duty, "principal");
+      await this.runTask({ taskId: plan.key, kind: "withdraw-access", plan });
+    }
+  }
+
+  private ownsPodGrant(grant: PodGrant): boolean {
+    const pod = this.options.gates?.accessPod;
+    const { pointer, fragment } = grant;
+    return (
+      !!pod &&
+      pod.actor === this.identity.actor &&
+      pointer.issuer === pod.actor &&
+      pointer.owner === pod.owner &&
+      pointer.resource.startsWith(pod.folder) &&
+      pointer.id === `${pointer.resource}.acl#${fragment}`
+    );
+  }
+
+  private withdrawalEffectDuty(plan: EffectPlan) {
+    const duty = this.state.duties.work[String(plan.params.duty)];
+    const reason = plan.params.reason;
+    if (
+      duty?.kind !== "withdraw-access" ||
+      duty.status !== "pending" ||
+      !duty.grant ||
+      !this.ownsPodGrant(duty.grant) ||
+      (reason !== "principal" && reason !== "expiry") ||
+      (reason === "expiry" &&
+        !(Date.parse(this.now()) >= Date.parse(duty.grant.pointer.validUntil)))
+    )
+      return undefined;
+    const checked = this.withdrawalPlan(duty, reason);
+    return plan.key === checked.key &&
+      plan.activityType === checked.activityType &&
+      digestOf(plan.params) === digestOf(checked.params) &&
+      actionDigest(plan.intent) === actionDigest(checked.intent)
+      ? duty
+      : undefined;
+  }
+
+  private async reconcilePodGrants() {
+    if (this.stopped) return;
+    const pod = this.options.gates?.accessPod;
+    if (!pod) return;
+    for (const [id, attempt] of Object.entries(this.state.pendingPodGrants)) {
+      if (!this.ownsPodGrant(attempt.grant)) continue;
+      try {
+        await pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt);
+      } catch {
+        this.record({
+          type: "access-withdrawal-failed",
+          pointer: id,
+          actionDigest: attempt.actionDigest,
+        });
+        continue;
+      }
+      delete this.state.pendingPodGrants[id];
+      this.persist();
+    }
+  }
+
+  private async executeWithdrawal(
+    params: Readonly<Record<string, unknown>>,
+  ): ReturnType<EffectAdapter["execute"]> {
+    const duty = this.state.duties.work[String(params.duty)];
+    const reason = params.reason;
+    const pod = this.options.gates?.accessPod;
+    if (
+      !pod ||
+      !duty?.grant ||
+      duty.kind !== "withdraw-access" ||
+      (duty.status !== "pending" && duty.status !== "discharged") ||
+      !this.ownsPodGrant(duty.grant) ||
+      (reason !== "principal" && reason !== "expiry") ||
+      (reason === "expiry" &&
+        !(Date.parse(this.now()) >= Date.parse(duty.grant.pointer.validUntil)))
+    )
+      return { conclusion: "not-executed", reason: "No authorized withdrawal duty" };
+    if (duty.status !== "discharged") {
+      await pod.withdraw(duty.grant, reason, (event) => this.record(event));
+      this.dutyExecutor().withdrawn(duty.id);
+      this.persist();
+    }
+    return { conclusion: "completed", observed: { duty: duty.id } };
+  }
+
+  private hasTrustPin(
+    party: string,
+    purpose: string | undefined,
+    identity: { actor?: Iri; party?: Iri; kid?: string },
+  ): boolean {
+    const at = this.now();
+    const pins: readonly RuntimeState["trustPins"][number][] = [
+      ...(this.options.gates?.pins ?? []),
+      ...this.state.trustPins,
+      ...(this.trustRetry ? [this.trustRetry.pin] : []),
+    ];
+    return pins.some((pin) => {
+      if (
+        pin.party !== party ||
+        pin.purpose !== purpose ||
+        (identity.kid !== undefined && pin.kid !== identity.kid) ||
+        !instantBefore(at, pin.expiresAt)
+      )
+        return false;
+      const key = this.trust.actorResolver(at, () => pin.verifiedKey)(pin.kid);
+      return (
+        key?.role === "actor" &&
+        (identity.actor === undefined || key.subject === identity.actor) &&
+        (identity.actor === undefined ||
+          identity.party === undefined ||
+          key.party === identity.party)
+      );
+    });
+  }
+
+  /**
+   * CORE-K-3: the own-list block of a signed message's sender. The claimed party, the actor and
+   * the verified binding of the key that verified the message (its subject and party, also for
+   * a discovered key the local store does not hold) are each checked exactly. No other party
+   * that merely shares the actor is consulted.
+   */
+  private senderBlock(
+    message: AnyMessage,
+    signedBy: { readonly kid: string; readonly subject: Iri; readonly party?: Iri },
+    at: string,
+  ): import("../trust/resolver.js").Resolution | undefined {
+    return this.options.gates?.resolver?.resolveSenderBlock({
+      actor: message.from.actor,
+      party: message.from.onBehalfOf,
+      signedBy,
+      at,
+    })?.resolution;
+  }
+
+  private acceptRegisteredSender(
+    message: AnyMessage,
+    party: Iri,
+    kid: string,
+    at: string,
+  ): boolean {
+    const gates = this.options.gates;
+    if (
+      !gates?.trust?.levels.includes("register") ||
+      !gates.resolver ||
+      this.trust.resolver("actor", undefined, at)(kid)?.party !== party
+    )
+      return false;
+    const conversation = this.state.conversations[message.conversation];
+    const operation =
+      message.kind === "propose" || message.kind === "invoke" || message.kind === "deliver"
+        ? message.body.operation.id
+        : conversation && this.operationOf(conversation);
+    if (!operation) return false;
+    const resolution = gates.resolver.resolveRecipient({
+      party,
+      task: operation,
+      taskLabel: gates.taskLabel?.(operation) ?? operation,
+      registeredRole: true,
+      incoming: true,
+      at,
+    });
+    if (resolution.outcome === "blocked") {
+      this.inbound.verdictEvent(
+        "source",
+        "fail",
+        "The register route cannot establish this sender's authority.",
+        {
+          ...resolutionTrace(resolution, gates),
+          reason: "source-not-authoritative",
+        },
+      );
+    }
+    if (resolution.outcome !== "accepted") return false;
+    this.inbound.verdictEvent("source", "pass", resolution.answer, {
+      ...resolutionTrace(resolution, gates, resolution.rule?.id),
+      reason: "source-accepted",
+    });
+    return true;
+  }
+  pendingTrustRequests() {
+    return copyData(this.state.trustHolds);
+  }
+  submitTrustDecision(requestId: string, approvalJws: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const hold = this.state.trustHolds[requestId];
+      const approval = await verifyApproval(approvalJws, {
+        trust: this.trust,
+        actor: this.identity.actor,
+        limits: this.limits,
+        at: this.now(),
+      });
+      if (approval.ok && this.approvalBeforeStop(approval.approval.issuedAt)) {
+        const reason: ReasonCode = "stopped-by-principal";
+        this.record({
+          type: "approval-refused",
+          reason,
+          id: approval.approval.id,
+          at: this.now(),
+        });
+        this.persist();
+        // Same principal-facing event as the action-approval path (sst-ans.112).
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: approval.approval.actionDigest,
+          caption: "The signed trust approval is refused because of the principal's stop.",
+        });
+        return this.result("rejected", { reason, outbound: [] });
+      }
+      if (
+        !hold ||
+        !approval.ok ||
+        approval.approval.actionDigest !== hold.digest ||
+        approval.approval.conversation !== hold.message.conversation ||
+        this.state.usedApprovals[approval.approval.id] ||
+        !instantBefore(this.now(), hold.expiresAt)
+      )
+        return this.result("rejected", { reason: "approval-denied", outbound: [] });
+      if (approval.approval.decision === "deny") {
+        this.state.usedApprovals[approval.approval.id] = true;
+        delete this.state.trustHolds[requestId];
+        this.state.trustRefusals[digestOf(hold.message)] = true;
+        this.inbound.verdictEvent("source", "fail", "The principal refused this trust decision.", {
+          reason: "source-unknown",
+        });
+        this.inbound.decisionEvent("refuse", "The held message is refused.", "source-unknown");
+        this.persist();
+        return this.result("rejected", { reason: "source-unknown", outbound: [] });
+      }
+      if (!hold.purpose || !this.options.gates?.purposes?.[hold.purpose])
+        return this.result("rejected", { reason: "purpose-not-permitted", outbound: [] });
+      const key = hold.verifiedKey;
+      if (
+        key &&
+        (key.role !== "actor" ||
+          key.kid !== hold.kid ||
+          key.subject !== hold.message.from.actor ||
+          !(await checkPinnedRecord(key)))
+      )
+        return this.result("rejected", { reason: "unknown-key", outbound: [] });
+      const pin = {
+        kid: hold.kid,
+        party: hold.party,
+        purpose: hold.purpose,
+        expiresAt: instantBefore(hold.expiresAt, approval.approval.validUntil)
+          ? hold.expiresAt
+          : approval.approval.validUntil,
+        ...(key ? { verifiedKey: key } : {}),
+      };
+      const meta = { binding: hold.binding };
+      this.trustRetry = { requestId, approvalId: approval.approval.id, pin };
+      try {
+        return await this.receiveGuarded(hold.wire, meta, () =>
+          this.inbound.verifyIntegrity(
+            hold.wire,
+            meta,
+            (id) => Boolean(this.state.outbox[id]),
+            undefined,
+            instantBefore(this.now(), pin.expiresAt) ? key : undefined,
+          ),
+        );
+      } finally {
+        this.trustRetry = undefined;
+      }
+    });
+  }
+
+  /** Rules see only this task's admitted statements. The core supplies a rule name, no inputs. */
+  issueDerivationRequest(input: {
+    rule: string;
+    subject: string;
+    purpose: string;
+    assurances: DerivedRequest["assurances"];
+  }): DerivedRequest {
+    const rule = this.options.gates?.rules?.find((r) => r.id === input.rule);
+    if (!rule) throw new Error("rule-not-accepted");
+    const gate = this.options.gates ?? {};
+    const requests = this.state.domain.derivedRequests as unknown as Record<
+      string,
+      StoredDerivedRequest
+    >;
+    let nonce = this.newId();
+    for (let attempts = 0; requests[nonce]; attempts++) {
+      if (attempts >= 32) throw new Error("replay-conflict");
+      nonce = this.newId();
+    }
+    const { policy, resultStatusPublishers } = proofRequestPolicy(
+      gate,
+      rule,
+      input.subject,
+      (source, claimType) => {
+        const query = {
+          evaluator: this.identity.actor,
+          source,
+          claimType,
+          subject: input.subject,
+          at: this.now(),
+        };
+        return (
+          (gate.resolver?.resolveSource(query) ?? this.trust.assessSource(query)).outcome ===
+            "accepted" &&
+          (!gate.claimSources?.[claimType] || gate.claimSources[claimType].includes(source))
+        );
+      },
+    );
+    const request: DerivedRequest = {
+      ...input,
+      ruleDigest: digestOf(rule),
+      nonce,
+      query: queryFor(rule),
+      consumed: false,
+      policy,
+    };
+    requests[nonce] = copyData({
+      ...request,
+      ...(resultStatusPublishers && { resultStatusPublishers }),
+    });
+    this.persist(); // Before the caller can send this nonce.
+    return copyData(request);
+  }
+  async protocolStatement(
+    claimType: "derivation.request" | "joint.message",
+    value: JsonObject,
+    purpose: string,
+  ) {
+    if (!this.options.sourceKey || !this.identity.party) throw new Error("unknown-key");
+    const statement: JsonObject = {
+      id: this.newId(),
+      issuer: this.identity.party,
+      subject: this.identity.party,
+      claimType,
+      method: "recorded-by-authority",
+      asOf: this.now(),
+      value,
+      terms: {
+        policy: {
+          id: this.newId(),
+          permissions: [
+            {
+              type: "permission",
+              action: "use",
+              constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+            },
+            {
+              type: "permission",
+              action: "distribute",
+              constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+            },
+          ],
+        },
+      },
+    };
+    return { statement, jws: await signCompact(this.options.sourceKey, TYP.statement, statement) };
+  }
+  acceptedJointPolicy(fixed: FixedJointSession) {
+    return jointPolicy(this.options.gates ?? {}, fixed);
+  }
+  jointMethodOrder(fixed: FixedJointSession) {
+    return jointMethodOrder(this.options.gates?.reliance, fixed.question.item);
+  }
+  /** The holder's check of its own facts against the question, expiry included (DA-9). */
+  jointInputFailure(facts: readonly unknown[], question: JointQuestion) {
+    return jointInputFailure(facts, question, this.now());
+  }
+  /**
+   * The holder's freshest completeness statement for the item, only when it is fit now: within the
+   * question's floor and expiry, and fit under this agent's reliance profile for its kind, so
+   * its age and method are judged as any input's would be (60-28c M1). Without a reliance rule
+   * for the kind nothing is fit, and the holder attests no reference.
+   */
+  jointCompleteness(fixed: FixedJointSession, kind: string) {
+    const at = this.now();
+    let freshest: JsonObject | undefined;
+    for (const fact of this.admittedStatements()) {
+      if (
+        fact.issuer === this.identity.party &&
+        fact.subject === fixed.question.subject &&
+        fact.claimType === kind &&
+        fact.complete === true &&
+        fact.forClaim === fixed.question.item &&
+        !jointInputFailure([fact], fixed.question, at) &&
+        fitnessOf(
+          StatementQualityNode.from(fact as unknown as import("../gates/quality.js").QualityClaim),
+          this.options.gates?.reliance,
+          at,
+        ).verdict === "pass" &&
+        (!freshest || instantBefore(freshest.asOf, fact.asOf))
+      )
+        freshest = fact;
+    }
+    return freshest;
+  }
+  async signJointInputAttestation(statement: UnsignedJointAttestation) {
+    const key = this.options.sourceKey;
+    if (
+      !key ||
+      this.trust.resolver("party")(key.kid)?.subject !== this.identity.party ||
+      statement.issuer !== this.identity.party ||
+      statement.claimType !== JOINT_INPUT_ATTESTATION
+    )
+      throw new Error("unknown-key");
+    return signCompact(key, TYP.statement, { ...statement, id: this.newId() });
+  }
+  verifyInputAttestations(...args: Parameters<InboundGate["checkInputAttestations"]>) {
+    return this.inbound.checkInputAttestations(...args);
+  }
+  async newJointSession(
+    method: string,
+    params: Omit<import("../derive/verifiers.js").SessionParams, "sessionId">,
+  ) {
+    const protocol = this.options.gates?.jointProtocols?.get(method);
+    if (!protocol) throw new Error("method-not-accepted");
+    return protocol.newSession({ ...params, sessionId: randomBytes(32).toString("base64url") });
+  }
+  async acceptJointSession(fixed: FixedJointSession): Promise<boolean> {
+    if (fixed.session.wire) {
+      const protocol = this.options.gates?.jointProtocols?.get(fixed.method);
+      if (!protocol) return false;
+      const { wire, ruleDigest, ...params } = fixed.session;
+      const made = await protocol.newSession(
+        params as unknown as import("../derive/verifiers.js").SessionParams,
+      );
+      if (made.ruleDigest !== ruleDigest || digestOf(made.session) !== digestOf(fixed.session))
+        return false;
+      void wire;
+    }
+    if (!(await this.inbound.checkJointBindings(fixed.session))) return false;
+    this.fixJointSession(fixed);
+    return true;
+  }
+  fixJointSession(fixed: FixedJointSession): void {
+    if (
+      !jointQuestionSchema.safeParse(fixed.question).success ||
+      fixed.question.rule !== fixed.rule ||
+      fixed.question.purpose !== fixed.purpose
+    )
+      throw new Error("rule-not-accepted");
+    const sessions = this.state.domain.fixedJointSessions as unknown as Record<
+      string,
+      FixedJointSession
+    >;
+    const id = String(fixed.session.sessionId);
+    if (sessions[id] && digestOf(sessions[id]) !== digestOf(fixed))
+      throw new Error("replay-conflict");
+    sessions[id] = copyData(fixed);
+    this.persist();
+  }
+  async jointResult(ruleId: string, joint: JsonObject) {
+    const rule = this.options.gates?.rules?.find((r) => r.id === ruleId);
+    const protocol = this.options.gates?.jointProtocols?.get(String(joint.method));
+    const session = joint.session as JsonObject | undefined,
+      outcome = joint.outcome as unknown as import("../derive/verifiers.js").JointOutcome;
+    const fixed = (
+      this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
+    )[String(session?.sessionId)];
+    if (
+      !rule ||
+      !protocol ||
+      !fixed ||
+      !session ||
+      fixed.rule !== ruleId ||
+      fixed.method !== protocol.method ||
+      digestOf(session) !== digestOf(fixed.session)
+    )
+      return { ok: false as const, reason: "derivation-not-verified" };
+    const checked = await protocol.verifyOutcome({
+      session,
+      outcome,
+      contributions: joint.contributions as JsonObject[],
+    });
+    if (!checked.ok || !["release", "threshold-verdict"].includes(outcome.type))
+      return { ok: false as const, reason: "derivation-not-verified" };
+    const verified = await this.verifyInputAttestations(
+      fixed,
+      joint.contributions as JsonObject[],
+      joint.attestations,
+    );
+    if (!verified.ok) return { ok: false as const, reason: "derivation-not-verified" };
+    const quality = attestedQuality(verified.attestations, this.jointMethodOrder(fixed));
+    if (!quality) return { ok: false as const, reason: "derivation-not-verified" };
+    const value =
+      outcome.type === "threshold-verdict"
+        ? outcome.verdict
+        : outcome.type === "release"
+          ? session.statistic === "count"
+            ? outcome.count
+            : session.statistic === "sum"
+              ? outcome.sum
+              : { count: outcome.count, sum: outcome.sum }
+          : undefined;
+    if (value === undefined) return { ok: false as const, reason: "derivation-not-verified" };
+    const issuer = this.identity.party ?? this.identity.actor;
+    const statement: JsonObject = {
+      id: this.newId(),
+      issuer,
+      subject: fixed.question.subject,
+      claimType: rule.output,
+      method: "derived",
+      asOf: quality.asOf,
+      ...(quality.validUntil ? { validUntil: quality.validUntil } : {}),
+      ...(quality.currency === null ? {} : { currency: quality.currency }),
+      terms: quality.terms,
+      value: value as Json,
+      derivation: {
+        rule: rule.id,
+        ruleDigest: digestOf(rule),
+        assurance: "joint",
+        deriver: issuer,
+        outputDigest: digestOf(value),
+        at: this.now(),
+        joint: { ...joint, question: fixed.question },
+        inputs: quality.inputs,
+        basis: quality.basis,
+        completeness: quality.completeness,
+      },
+    };
+    if (!this.options.sourceKey) return { ok: false as const, reason: "unknown-key" };
+    const jws = await signCompact(this.options.sourceKey, TYP.statement, statement);
+    this.record({
+      type: "joint-derivation",
+      statement: jointLogView(statement, {
+        acceptedJoint: this.options.gates?.acceptedJoint,
+        fixedJointSessions: { [String(session.sessionId)]: fixed },
+      }),
+    });
+    this.persist();
+    return { ok: true as const, statement, jws };
+  }
+  derivationRelease(
+    input: Parameters<OutboundGate["checkDerivationRelease"]>[0],
+    contributionSession?: FixedJointSession,
+  ): boolean {
+    const ok = this.outbound.checkDerivationRelease(input, contributionSession);
+    this.record({ type: "derivation-evidence", ...input, at: this.now() });
+    this.persist();
+    return ok;
+  }
+  proveDerived(input: {
+    method: string;
+    request: DerivedRequest;
+    recipient: string;
+    task?: string;
+    assurance: "attested" | "proved";
+    proofBinds: readonly ProofBinds[];
+    inputs: readonly string[];
+    presentationSaltHex?: string;
+  }) {
+    input = copyData(input);
+    return this.exclusive(async () => {
+      const system = this.options.gates?.proofSystems?.get(input.method),
+        gate = this.options.gates;
+      const rule = gate?.rules?.find(
+        (r) => r.id === input.request.rule && digestOf(r) === input.request.ruleDigest,
+      );
+      if (
+        !system ||
+        !rule ||
+        !rule.assurances.includes(input.assurance) ||
+        !input.request.assurances.includes(input.assurance)
+      )
+        return { ok: false as const, reason: "assurance-insufficient" };
+      const requestDigest = digestOf(input.request);
+      const requestMatches = (task: string) =>
+        this.currentProofRequest(task, input.recipient, input.request.purpose, rule.id) ===
+        requestDigest;
+      const scopedTask = this.options.gates?.taskId ?? input.task;
+      const tasks = scopedTask
+        ? [scopedTask].filter(requestMatches)
+        : Object.keys(this.gateMemory.contexts).filter(
+            (task) => task !== "*" && requestMatches(task),
+          );
+      const task = tasks.length === 1 ? tasks[0] : undefined;
+      if (!task) return { ok: false as const, reason: "missing-context" };
+      const facts = input.inputs.map((id) => this.gateMemory.facts.get(id));
+      const credentials = input.inputs.map(
+        (id) =>
+          gate?.proofCredentials?.find(
+            (c) => c.statement === id && c.digest === this.gateMemory.facts.get(id)?.digest,
+          )?.credential,
+      );
+      if (
+        facts.some((f) => !f || f.subject !== input.request.subject) ||
+        !credentials.length ||
+        credentials.some((c) => !c)
+      )
+        return { ok: false as const, reason: "derivation-not-verified" };
+      if (
+        !this.derivationRelease({
+          subject: input.request.nonce,
+          purpose: input.request.purpose,
+          recipient: input.recipient,
+          inputs: input.inputs,
+          way: "proof",
+        })
+      )
+        return { ok: false as const, reason: "prohibited" };
+      const args = {
+        query: queryFor(rule),
+        policy: input.request.policy,
+        nonce: input.request.nonce,
+        credentials: [
+          ...new Map((credentials as JsonObject[]).map((c) => [digestOf(c), c])).values(),
+        ],
+      };
+      const queryCondition =
+        system.kind === "real" && system.method === SPARQ_ZK_QUERY.method && isBooleanRule(rule);
+      if (system.method === SPARQ_ZK_QUERY.method && input.request.policy.inputCommitment)
+        args.credentials.sort((a, b) => digestOf(a).localeCompare(digestOf(b)));
+      let proof = gate?.proofCache?.read(input.method, args);
+      const cached = !!proof;
+      if (!proof) {
+        if (input.method === "sparq-noir-closed-world/0" && !gate?.generateProofs)
+          return { ok: false as const, reason: "evidence-missing" };
+        proof = await system.prove({
+          ...args,
+          ...(queryCondition ? { booleanResult: true } : {}),
+          ...(input.presentationSaltHex === undefined
+            ? {}
+            : { presentationSaltHex: input.presentationSaltHex }),
+        });
+        if (gate?.generateProofs && system.kind === "real")
+          gate.proofCache?.write(input.method, args, proof);
+      }
+      const subjectAnswer =
+        system.kind === "real" && system.method === SPARQ_ZK_RESULT.method && isBooleanRule(rule);
+      if (subjectAnswer && !resultSupportsSubject(proof.result, input.request.subject))
+        return { ok: false as const, reason: "derivation-not-verified" };
+      if (queryCondition && typeof proof.result !== "boolean")
+        return { ok: false as const, reason: "derivation-not-verified" };
+      const value = subjectAnswer ? true : proof.result;
+      gate?.sink?.emit({
+        part: "outbound-gate",
+        kind: "check",
+        check: "evidence",
+        verdict: "pass",
+        reason: "evidence-complete",
+        rule: { id: "DER-23", text: "The receiver verifies this evidence now." },
+        caption: cached
+          ? "The proof was generated earlier from exactly the same query, policy, nonce and credential digests; the receiver verifies it now."
+          : "The holder generated evidence for this exact request; the receiver must verify it.",
+      });
+      const issuer = this.identity.party ?? this.identity.actor;
+      const statement: JsonObject = {
+        id: this.newId(),
+        issuer,
+        subject: input.request.subject,
+        claimType: rule.output,
+        method: "derived",
+        value,
+        asOf: facts.map((f) => f?.asOf ?? this.now()).sort()[0] ?? this.now(),
+        terms: {
+          policy: { id: this.newId() },
+          inherited: facts.map((f) => ({ target: f?.id ?? "", terms: f?.terms ?? null })),
+        } as unknown as JsonObject,
+        derivation: {
+          rule: rule.id,
+          ruleDigest: digestOf(rule),
+          params: rule.params,
+          assurance: input.assurance,
+          proof: {
+            method: input.method,
+            presentation: proof.presentation,
+            nonce: input.request.nonce,
+          },
+          proofBinds: [...input.proofBinds],
+          deriver: issuer,
+          at: this.now(),
+          outputDigest: digestOf(value),
+          inputs: facts.map((f) => ({
+            id: f?.id ?? "",
+            digest: f?.digest ?? "",
+            issuer: f?.source ?? "",
+            claimType: f?.claimType ?? "",
+            method: f?.method ?? "",
+            asOf: f?.asOf ?? this.now(),
+          })),
+        },
+      };
+      const key = this.options.sourceKey;
+      if (!key) return { ok: false as const, reason: "unknown-key" };
+      const jws = await signCompact(key, TYP.statement, statement);
+      const proofDigest = digestOf(jws);
+      const { seq, hash } = this.record({
+        type: "proof-derivation",
+        statement,
+        requestDigest: digestOf(args),
+        proofDigest,
+        recipient: input.recipient,
+        purpose: input.request.purpose,
+        cached,
+      });
+      this.state.authoredProofs[proofDigest] = { seq, hash, task, requestDigest };
+      this.persist();
+      return { ok: true as const, statement, jws };
+    });
+  }
+
+  private currentProofRequest(
+    task: string,
+    recipient: string,
+    purpose: string,
+    rule: string,
+  ): string | undefined {
+    const request = this.gateMemory.contexts[task]?.findLast(
+      (item) =>
+        item.accepted === true &&
+        item.kind === "statement" &&
+        item.claimType === "derivation.request" &&
+        item.source === recipient &&
+        item.admittedPurpose === purpose &&
+        (item.statement?.value as JsonObject | undefined)?.rule === rule,
+    );
+    return request && this.gateMemory.facts.get(request.id)?.digest === request.digest
+      ? digestOf(request.statement?.value)
+      : undefined;
+  }
+
+  /** A sender may present its own gate-produced answer in the exact request's scope. */
+  private authoredProofSupports(
+    intent: ActionIntent,
+    item: EvidenceItem,
+    claimType: string,
+  ): boolean {
+    if (
+      intent.action !== "distribute" ||
+      item.role !== "credential" ||
+      item.format !== "derivation+jws" ||
+      !intent.purpose ||
+      !intent.recipient
+    )
+      return false;
+    const proofDigest = digestOf(item.value);
+    const authored = this.state.authoredProofs[proofDigest];
+    const task = this.options.gates?.taskId ?? intent.conversation;
+    if (!authored || authored.task !== task) return false;
+    const entries = this.auditEntries();
+    if (
+      this.ledger.requiresTrustedCheckpoint &&
+      !verifyLedgerAtHead(entries, this.trustedAuditHead()).ok
+    )
+      return false;
+    const entry = entries.find(
+      ({ seq, hash, record }) =>
+        seq === authored.seq &&
+        hash === authored.hash &&
+        record.type === "proof-derivation" &&
+        record.proofDigest === proofDigest &&
+        record.recipient === intent.recipient &&
+        record.purpose === intent.purpose,
+    );
+    if (!entry) return false;
+    const anchor = { seq: entry.seq - 1, hash: entry.prev };
+    if (!verifyLedgerRange([entry], anchor, entry, undefined, this.statementAt(entries, anchor)).ok)
+      return false;
+    const statement = entry.record.statement as JsonObject | undefined;
+    if (!statement || statement.claimType !== claimType) return false;
+    const at = this.now();
+    const derivation = statement.derivation as JsonObject;
+    if (
+      typeof derivation.rule !== "string" ||
+      this.currentProofRequest(task, intent.recipient, intent.purpose, derivation.rule) !==
+        authored.requestDigest
+    )
+      return false;
+    const inputs = derivation.inputs as { id: string; digest: string }[];
+    return (
+      fitnessOf(
+        StatementQualityNode.from(
+          statement as unknown as import("../gates/quality.js").QualityClaim,
+        ),
+        this.options.gates?.reliance,
+        at,
+      ).verdict === "pass" &&
+      inputs.every(({ id, digest }) => {
+        const fact = this.gateMemory.facts.get(id);
+        return (
+          fact?.digest === digest &&
+          (["use", "distribute"] as const).every(
+            (action) =>
+              evaluateItemTerms(fact.terms, {
+                agent: this.identity.actor,
+                action,
+                target: id,
+                purpose: intent.purpose,
+                recipient: intent.recipient,
+                at,
+              }).verdict === "pass",
+          )
+        );
+      })
+    );
+  }
+  derive(input: {
+    rule: string;
+    subject: Iri;
+    purpose: Iri;
+    assurance?: "recomputed" | "by-source" | "attested";
+  }) {
+    return this.exclusive(() => this.deriveInner(input));
+  }
+  private async deriveInner(input: {
+    rule: string;
+    subject: Iri;
+    purpose: Iri;
+    assurance?: "recomputed" | "by-source" | "attested";
+  }) {
+    const task = this.options.gates?.taskId;
+    if (!task) return { ok: false as const, reason: "missing-context" };
+    const source = input.assurance === "by-source" || input.assurance === "attested";
+    const author = source ? this.identity.party : this.identity.actor;
+    const key = source ? this.options.sourceKey : this.keysByAlg.get("EdDSA");
+    const sourcePin = key
+      ? (this.trust.resolver("issuer", undefined, this.now())(key.kid) ??
+        this.trust.resolver("party", undefined, this.now())(key.kid))
+      : undefined;
+    if (!author || (source && (!key || sourcePin?.subject !== author)))
+      return { ok: false as const, reason: "deriver-not-accepted" };
+    const result = evaluateRule({
+      ...input,
+      rules: this.options.gates?.rules ?? [],
+      sources: this.options.gates?.sourceAliases,
+      memory: this.gateMemory,
+      reliance: this.options.gates?.reliance,
+      task,
+      deriver: author,
+      at: this.now(),
+    });
+    this.record({
+      type: "derivation",
+      rule: input.rule,
+      outcome: result.ok ? "completed" : "refused",
+      reason: result.ok ? "fit-for-use" : result.reason,
+      at: this.now(),
+    });
+    if (!result.ok) return result;
+    if (!key) return { ok: false as const, reason: "unknown-key" };
+    const jws = await signCompact(key, TYP.statement, result.statement);
+    this.registerIdentifier(String(result.statement.id));
+    this.persist();
+    return { ok: true as const, statement: result.statement, jws };
+  }
+
+  /** An internal decision is allowed only by its current agreement and every input's terms. */
+  assess(input: { assessment: string; agreement: Iri; subject: Iri }) {
+    return this.exclusive(async () => {
+      const plan = this.options.gates?.assessments?.find((p) => p.id === input.assessment);
+      const agreement = this.state.agreements[input.agreement];
+      if (!plan || !agreement) return { ok: false as const, reason: "no-agreement" };
+      const terms = agreement.terms;
+      if (
+        terms.purpose !== plan.purpose ||
+        (Array.isArray(terms.prohibitedPurposes) && terms.prohibitedPurposes.includes(plan.purpose))
+      )
+        return { ok: false as const, reason: "purpose-not-permitted" };
+      const result = await this.deriveInner({
+        rule: plan.rule,
+        purpose: plan.purpose,
+        subject: input.subject,
+      });
+      if (!result.ok) return result;
+      const d = result.statement.derivation as JsonObject;
+      const inputs = d.inputs as JsonObject[];
+      const keep = plan.keep.includes("output");
+      if (keep)
+        this.setDomain(
+          `_assessment:${plan.id}`,
+          {
+            output: result.statement.value ?? null,
+            claimType: result.statement.claimType ?? null,
+            ruleDigest: d.ruleDigest ?? null,
+            agreement: input.agreement,
+            terms: result.statement.terms ?? null,
+            asOf: result.statement.asOf ?? null,
+            validUntil: result.statement.validUntil ?? null,
+          },
+          agreement.conversation,
+        );
+      // Erase payloads, including accepted factual support. Retain only digest-level provenance.
+      const ids = new Set(inputs.map((i) => String(i.id)));
+      this.erasePayloads(ids);
+      if (keep)
+        this.gateMemory.enter(this.options.gates?.taskId ?? agreement.conversation, {
+          id: this.registerIdentifier(
+            derivedUrn("assessment-output", {
+              plan: plan.id,
+              agreement: input.agreement,
+              output: result.statement.value ?? null,
+            }),
+          ),
+          digest: digestOf(result.statement.value),
+          label: `Assessment output ${plan.id}`,
+          kind: "memory",
+          accepted: false,
+          subject: input.subject,
+          source: this.identity.actor,
+          claimType: String(result.statement.claimType),
+          method: "derived",
+          asOf: String(result.statement.asOf),
+          terms: result.statement.terms as unknown as import("../gates/common.js").ItemTerms,
+        });
+      const receipt = {
+        assessment: plan.id,
+        agreement: input.agreement,
+        outputDigest: digestOf(result.statement.value),
+        kept: keep ? ["output"] : [],
+        discarded: [...ids],
+        duty: "discharged",
+        at: this.now(),
+      };
+      this.record({ type: "duty-discharged", ...receipt });
+      this.persist();
+      return { ok: true as const, receipt, ...(keep ? { statement: result.statement } : {}) };
+    });
+  }
+
+  async readReference(
+    reference: ResourceReference,
+    holder: ResourceReader | undefined,
+    purpose: Iri,
+    item: Iri,
+  ) {
+    const fail = (reason: string) => {
+      this.inbound.verdictEvent("source", "fail", `Resource read failed: ${reason}.`, { reason });
+      this.inbound.decisionEvent("refuse", "The reference is not admitted.", reason);
+      this.record({
+        type: "resource-read-result",
+        ref: reference.ref,
+        item,
+        purpose,
+        reason,
+        at: this.now(),
+      });
+      return { ok: false as const, reason };
+    };
+    if (!holder) return fail("lookup-failed");
+    const key = this.keysByAlg.get("EdDSA");
+    if (!key || !this.identity.party) return fail("not-authorised");
+    const grantCheck = await verifyResourceGrant(
+      reference.grant,
+      this.trust,
+      this.now(),
+      this.identity.actor,
+    );
+    this.record(grantCheck.verification);
+    const grant = grantCheck.payload;
+    if (
+      !grant ||
+      grant.ref !== reference.ref ||
+      grant.reader.actor !== this.identity.actor ||
+      grant.reader.party !== this.identity.party ||
+      !grant.items.some((i) => i.id === item)
+    )
+      return fail("not-authorised");
+    if (Date.parse(grant.validUntil) <= Date.parse(this.now())) return fail("expired");
+    if (grant.purpose !== purpose) return fail("purpose-not-permitted");
+    if (
+      digestOf([...new Set(reference.claimTypes)].sort()) !==
+        digestOf([...new Set(grant.items.map((i) => i.claimType))].sort()) ||
+      (reference.digest && reference.digest !== grant.digest)
+    )
+      return fail("evidence-invalid");
+    const request = {
+      type: "ResourceRead",
+      id: this.newId(),
+      actor: this.identity.actor,
+      party: this.identity.party,
+      ref: reference.ref,
+      item,
+      purpose,
+      at: this.now(),
+    };
+    let result: Awaited<ReturnType<ResourceReader["read"]>>;
+    if (this.outbound.stopBoundary(reference.ref)) {
+      this.persist();
+      return { ok: false as const, reason: "stopped-by-principal" };
+    }
+    try {
+      const signed = await signCompact(key, "awp-resource-read+jws", request);
+      if (this.outbound.stopBoundary(reference.ref)) {
+        this.persist();
+        return { ok: false as const, reason: "stopped-by-principal" };
+      }
+      result = await holder.read(reference, signed);
+    } catch {
+      return fail("lookup-failed");
+    }
+    if (!result.ok) return fail(result.reason);
+    if (result.originals) {
+      const envelope = await verifyStatement(result.jws, {
+        trust: this.trust,
+        typ: "awp-original-statements+jws",
+        role: "issuer",
+        schema: originalEnvelopeSchema,
+        limits: this.limits,
+        at: this.now(),
+        verifier: this.identity.actor,
+      });
+      this.record(envelope.verification);
+      const payload = envelope.payload;
+      if (
+        !payload ||
+        envelope.signer?.subject !== grant.issuer ||
+        payload.issuer !== grant.issuer ||
+        payload.ref !== reference.ref ||
+        payload.item !== item ||
+        payload.grant !== reference.grant ||
+        payload.statements.length !== 1
+      )
+        return fail("evidence-invalid");
+      const original = payload.statements[0] as string;
+      const checked = await this.inbound.assessClaim(
+        { role: "credential", format: "jws-compact", value: original },
+        undefined,
+      );
+      if (
+        !checked.claim ||
+        checked.claim.id !== item ||
+        digestOf(checked.claim) !== payload.statementDigest ||
+        !grant.items.some((i) => i.id === item && i.claimType === checked.claim?.claimType)
+      )
+        return fail("evidence-invalid");
+      const admitted = await this.admitStatementsIn([{ jws: original }], {
+        task: this.options.gates?.taskId ?? reference.ref,
+        purpose,
+        contentTask: this.options.gates?.taskId ?? reference.ref,
+      });
+      const fact = this.gateMemory.facts.get(item);
+      if (fact) {
+        const terms: import("../gates/common.js").ItemTerms = {
+          policy: {
+            id: grant.id,
+            permissions: [
+              {
+                type: "permission",
+                action: "use",
+                target: item,
+                constraints: [
+                  { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+                  { leftOperand: "dateTime", operator: "lt", rightOperand: grant.validUntil },
+                ],
+              },
+            ],
+          },
+          inherited: [{ target: item, terms: fact.terms ?? null }],
+        };
+        this.gateMemory.facts.set(item, { ...fact, terms });
+        for (const [scope, items] of Object.entries(this.state.contextItems))
+          this.state.contextItems[scope] = items.map((i) => (i.id === item ? { ...i, terms } : i));
+      }
+      this.record({
+        type: "original-reference-read",
+        holder: grant.issuer,
+        item,
+        originalIssuer: checked.claim.issuer,
+        digest: payload.statementDigest,
+        ...admitted,
+      });
+      this.persist();
+      return { ok: admitted.admitted === 1, ...admitted };
+    }
+    const response = await this.inbound.assessClaim(
+      { role: "credential", format: "jws-compact", value: result.jws },
+      undefined,
+    );
+    if (
+      !response.claim ||
+      response.claim.id !== item ||
+      response.claim.issuer !== grant.issuer ||
+      response.claim.resourceGrant !== reference.grant ||
+      !grant.items.some(
+        (i) => i.id === response.claim?.id && i.claimType === response.claim?.claimType,
+      )
+    )
+      return fail("evidence-invalid");
+    const admitted = await this.admitStatementsIn([{ jws: result.jws }], {
+      task: this.options.gates?.taskId ?? reference.ref,
+      purpose,
+      contentTask: this.options.gates?.taskId ?? reference.ref,
+    });
+    this.record({
+      type: "resource-read-result",
+      ref: reference.ref,
+      item,
+      grant: result.grant.id,
+      ...admitted,
+      at: this.now(),
+    });
+    return { ok: admitted.admitted === 1, ...admitted };
+  }
+
+  /** Source address and request fields come from provenance, never from the reading value. */
+  structuredRequest(claimType: string): {
+    source: string;
+    claimType: string;
+    originalDigest: string;
+  } {
+    const items = this.gateMemory.context(this.options.gates?.taskId ?? "*");
+    const reading = items.find((i) => i.kind === "reading" && i.claimType === claimType);
+    const original = items.find(
+      (i) => i.kind === "content" && i.digest === reading?.statement?.originalDigest,
+    );
+    if (!original)
+      throw new RejectError("missing-context", "no source-bound content for this claim");
+    const request = { source: original.source, claimType, originalDigest: original.digest };
+    this.record({ type: "structured-form-request", ...request, at: this.now() });
+    return request;
+  }
+
+  /** The host installs a reader with one immutable part and no runtime capabilities. */
+  async readContent(
+    partId: Iri,
+    subject: Iri,
+    reader: (part: Readonly<import("../core/types.js").ContentPart>) => unknown,
+  ): Promise<{ readings: { statement: JsonObject; jws: string }[]; dropped: number }> {
+    const task = this.options.gates?.taskId ?? "*";
+    const item = this.gateMemory
+      .context(task)
+      .find((item) => item.kind === "content" && item.id === partId);
+    if (!item?.statement) throw new RejectError("missing-context", "content part is unavailable");
+    const originalPart = copyData(
+      item.statement,
+    ) as unknown as import("../core/types.js").ContentPart;
+    const part = Object.freeze({
+      ...originalPart,
+      bytes: Array.isArray(originalPart.bytes)
+        ? Object.freeze([...originalPart.bytes])
+        : originalPart.bytes,
+    });
+    const output = await reader(part);
+    const readings: { statement: JsonObject; jws: string }[] = [];
+    let dropped = 0;
+    for (const [claimType, value] of Object.entries(
+      output && typeof output === "object" && !Array.isArray(output) ? output : {},
+    )) {
+      const declaration = this.options.gates?.readings?.find((r) => r.claimType === claimType);
+      const valid = declaration && readingValueAllowed(value, declaration);
+      if (!valid) {
+        dropped++;
+        continue;
+      }
+      readings.push(
+        await this.recordReading({
+          task,
+          originalDigest: item.digest,
+          claimType,
+          subject,
+          value: value as Json,
+        }),
+      );
+    }
+    for (const reading of readings) {
+      const rule = this.options.gates?.reliance?.rules.find(
+        (r) => r.claimType === reading.statement.claimType,
+      );
+      if (rule?.methods.includes("model-output"))
+        await this.admitStatements([reading], {
+          task,
+          taskId: task,
+          subject,
+          purpose: item.admittedPurpose,
+        });
+    }
+    return { readings, dropped };
+  }
+
+  /** UNS-3: the runtime, not the core, fixes authorship, method and provenance. */
+  recordReading(input: {
+    task: Iri;
+    originalDigest: string;
+    claimType: string;
+    subject: Iri;
+    value: Json;
+    terms?: import("../gates/common.js").ItemTerms;
+  }): Promise<{ statement: JsonObject; jws: string }> {
+    return this.exclusive(async () => {
+      const implementation = this.#implementation;
+      if (implementation.statement.core.kind === "undeclared")
+        throw new RejectError("missing-context", "a reading needs a declared core implementation");
+      const original = this.gateMemory
+        .context(input.task)
+        .find((item) => item.digest === input.originalDigest);
+      if (!original)
+        throw new RejectError(
+          "missing-context",
+          "the reading does not name content in this task's context",
+        );
+      if (original.kind === "content") {
+        const declaration = this.options.gates?.readings?.find(
+          (r) => r.claimType === input.claimType,
+        );
+        if (!declaration || !readingValueAllowed(input.value, declaration))
+          throw new RejectError("structured-form-required", "reading is outside the declared type");
+      }
+      const key = this.keysByAlg.get("EdDSA");
+      if (!key) throw new RejectError("unknown-key", "no authoring agent key");
+      const implementationId = this.registerIdentifier(implementation.statement.id);
+
+      const statement: JsonObject = {
+        id: this.newId(),
+        issuer: this.identity.actor,
+        subject: input.subject,
+        claimType: input.claimType,
+        value: input.value,
+        method: "model-output",
+        asOf: this.now(),
+        originalDigest: input.originalDigest,
+        implementation: implementationId,
+        implementationDigest: implementation.digest,
+      };
+      // A reading inherits the original's terms. The caller cannot loosen them.
+      if (original.terms) statement.terms = original.terms as unknown as Json;
+      const jws = await signCompact(key, TYP.statement, statement);
+      this.record({ type: "reading", statement, digest: digestOf(statement), at: this.now() });
+      const item = {
+        ...original,
+        id: String(statement.id),
+        label: `Reading of ${original.label}`,
+        source: this.identity.actor,
+        subject: input.subject,
+        claimType: input.claimType,
+        method: "model-output",
+        kind: "reading" as const,
+        statement,
+        identifiers: identifiersIn(statement),
+        accepted: false,
+        digest: digestOf(statement),
+      };
+      const sink = this.options.gates?.sink;
+      sink?.emit({
+        part: "memory",
+        kind: "store",
+        ...(sink.linked ? { linkedInputs: [memoryLink(item)] } : {}),
+        caption: `Model-output reading of unstructured data ${input.originalDigest}; claim ${input.claimType}.`,
+      });
+      this.gateMemory.enter(input.task, item);
+      this.persist();
+      return { statement, jws };
+    });
+  }
+
+  /** Factual statements available to a core, copied from gate-held task memory only. */
+  admittedStatements(): readonly JsonObject[] {
+    return this.admittedStatementItems().map((item) => copyData(item.statement));
+  }
+
+  /** Detached task facts. Hosts can restrict revisions to deliveries they finally admitted. */
+  admittedFacts({
+    includeSuperseded = false,
+    isAdmittedReceipt,
+  }: {
+    includeSuperseded?: boolean;
+    isAdmittedReceipt?: (receipt: string) => boolean;
+  } = {}): readonly AdmittedFact[] {
+    if (isAdmittedReceipt) return this.confirmedFacts(isAdmittedReceipt, includeSuperseded);
+    const task = this.options.gates?.taskId ?? "*";
+    const facts = new Map<string, AdmittedFact>();
+    const ordered = [...this.admittedStatementItems()].sort(
+      (a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0),
+    );
+    for (const { kind: _kind, accepted: _accepted, admissionOrder: _order, ...fact } of ordered) {
+      facts.set(fact.id, fact);
+    }
+    if (includeSuperseded) {
+      const history = this.gateMemory.history(task);
+      for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
+        if (
+          fact.supersededBy &&
+          !this.gateMemory.facts.has(fact.id) &&
+          (fact.admittingDelivery?.task === task ||
+            history.some(
+              (item) => item.id === fact.id && item.digest === fact.digest && item.supersededBy,
+            ))
+        )
+          facts.set(fact.id, fact);
+      }
+    }
+    return [...facts.values()].map(({ supersedingRevision: _revision, ...fact }) => copyData(fact));
+  }
+
+  private confirmedFacts(
+    isAdmittedReceipt: (receipt: string) => boolean,
+    includeSuperseded: boolean,
+  ): readonly AdmittedFact[] {
+    const task = this.options.gates?.taskId ?? "*";
+    const history = this.gateMemory.history(task);
+    const confirmed = (fact: AdmittedFact) =>
+      fact.admittingDelivery !== undefined &&
+      isAdmittedReceipt(fact.admittingDelivery.receipt) === true;
+    const isAdmission = (item: ContextItem) =>
+      !!item.statement &&
+      (((item.kind === "statement" || item.kind === "reading") && item.accepted === true) ||
+        ((item.kind === "statement" || item.kind === "precedence-hold") &&
+          item.admissionOrder !== undefined &&
+          (item.supersededBy || item.disputedWith?.length)));
+    const isTombstone = (item: ContextItem) =>
+      (item.kind === "memory" || item.kind === "precedence-hold") &&
+      item.admissionOrder !== undefined &&
+      !item.statement;
+    const confirmedHistory = new Map<string, ContextItem[]>();
+    const items: ContextItem[] = [];
+    for (const item of history) {
+      const admission = isAdmission(item);
+      if ((!admission && !isTombstone(item)) || !confirmed(item)) continue;
+      if (admission) items.push(item);
+      const revisions = confirmedHistory.get(item.id);
+      if (revisions) revisions.push(item);
+      else confirmedHistory.set(item.id, [item]);
+    }
+    // Receipt verdicts select the history for recall. The gate's current facts can include a
+    // newer unconfirmed revision or omit a revision provisionally held by precedence.
+    items.sort((a, b) => (a.admissionOrder ?? 0) - (b.admissionOrder ?? 0));
+    const facts = new Map<string, AdmittedFact>();
+    for (const {
+      kind: _kind,
+      accepted: _accepted,
+      exposedToCore: _exposure,
+      admissionOrder: _order,
+      ...fact
+    } of items) {
+      facts.set(fact.id, fact);
+    }
+    // Older snapshots could store a same-delivery loser solely in the precedence holds.
+    for (const fact of Object.values(this.gateMemory.precedenceHolds)) {
+      if (
+        fact.statement &&
+        fact.supersededBy &&
+        fact.admittingDelivery?.task === task &&
+        !facts.has(fact.id) &&
+        confirmed(fact)
+      )
+        facts.set(fact.id, fact);
+    }
+    const recalled: AdmittedFact[] = [];
+    for (const held of facts.values()) {
+      const { supersededBy, supersedingRevision, disputedWith: _dispute, ...fact } = held;
+      // An ID-only hold cannot establish the winning revision. An exact winning digest
+      // also identifies a confirmed retry after erasure removes its statement payload.
+      const superseded =
+        supersededBy &&
+        (supersedingRevision === undefined ||
+          (supersedingRevision.receipt !== undefined &&
+            isAdmittedReceipt(supersedingRevision.receipt) === true) ||
+          confirmedHistory
+            .get(supersededBy)
+            ?.some(
+              (item) =>
+                item.digest === supersedingRevision.digest &&
+                item.admittingDelivery?.task === fact.admittingDelivery?.task &&
+                item.admittedPurpose === fact.admittedPurpose,
+            ));
+      if (superseded) {
+        if (includeSuperseded) recalled.push(copyData({ ...fact, supersededBy }));
+      } else {
+        // A tie refuses the incoming delivery. An already confirmed fact remains recallable.
+        recalled.push(copyData(fact));
+      }
+    }
+    return recalled;
+  }
+
+  private admittedStatementItems(): readonly (ContextItem &
+    Required<Pick<ContextItem, "statement">>)[] {
+    return this.gateMemory
+      .context(this.options.gates?.taskId ?? "*")
+      .filter((item): item is ContextItem & Required<Pick<ContextItem, "statement">> => {
+        const current = this.gateMemory.facts.get(item.id);
+        return (
+          item.accepted === true &&
+          !!item.statement &&
+          current?.digest === item.digest &&
+          current.admittingDelivery?.receipt === item.admittingDelivery?.receipt
+        );
+      });
+  }
+  /**
+   * The agreement this agent formed in one conversation, named by its terms digest, with
+   * the two signed messages that formed it as this agent recorded them.
+   */
+  agreementProof(conversation: string): { digest: string; offer: string; acceptance: string } {
+    const agreement = Object.values(this.state.agreements).find(
+      (a) => a.conversation === conversation,
+    );
+    const offer = agreement && this.state.recordMessages[agreement.offer];
+    const acceptance = agreement && this.state.recordMessages[agreement.acceptance];
+    if (!agreement || !offer || !acceptance)
+      throw Error(`no recorded agreement in ${conversation}`);
+    return { digest: agreement.termsDigest, offer: offer.jws, acceptance: acceptance.jws };
+  }
+
+  /** Whether this runtime is configured to check an independent record mirror. */
+  get hasRecordMirror(): boolean {
+    return this.options.gates?.recordMirror !== undefined;
+  }
+
+  /** This agent's record head: the sequence and chain hash of its last entry. */
+  recordHead(): { seq: number; hash: string } {
+    const head = this.trustedAuditHead();
+    if (!head?.seq || !verifyLedgerAtHead(this.auditEntries(), head).ok)
+      throw Error("this agent's record head is unavailable");
+    this.ledger.enableRangeCommitments?.();
+    return head;
+  }
+
+  private statementAt(entries: readonly LedgerEntry[], point: LedgerHead): string | undefined {
+    const first = entries[0];
+    if (first && first.seq === point.seq + 1 && first.prev === point.hash)
+      return checkpointedImplementation(entries)?.statement;
+    return entries.find(({ seq, hash }) => seq === point.seq && hash === point.hash)?.statement;
+  }
+
+  /** Statement at a verified record point, for a peer to include in its anchor receipt. */
+  recordStatementAt(point: LedgerHead): string | undefined {
+    const entries = this.auditEntries();
+    if (!verifyLedgerAtHead(entries, this.trustedAuditHead()).ok)
+      throw Error("this agent's record head is unavailable");
+    return this.statementAt(entries, point);
+  }
+
+  /** Original approval rows a peer needs to attest legacy redactions for this interval. */
+  legacyApprovalsForRecord(from: LedgerHead, through: LedgerHead): readonly LedgerEntry[] {
+    const all = this.auditEntries();
+    if (!verifyLedgerAtHead(all, this.trustedAuditHead()).ok)
+      throw Error("this agent's record head is unavailable");
+    if (from.seq === through.seq && from.hash === through.hash) return [];
+    const rows = all.filter(({ seq }) => seq > from.seq && seq <= through.seq);
+    if (!verifyLedgerRange(rows, from, through, undefined, this.statementAt(all, from)).ok)
+      throw Error("the retained record does not match the witnessed interval");
+    return copyData(rows.filter((entry) => !entry.recordDigest && legacyApprovalRedaction(entry)));
+  }
+
+  /**
+   * Brief 31 item 4: sign a receipt for a peer's record head that this agent was shown, and
+   * keep it in this agent's own record. A forum accepts a range segment anchored there.
+   */
+  witnessRecordHead(
+    head: {
+      actor: string;
+      party: string;
+      seq: number;
+      hash: string;
+      statement?: string;
+      interval?: { conversation: string; from: LedgerHead };
+    },
+    legacyApprovals: readonly LedgerEntry[] = [],
+    beforePersist?: (jws: string) => void | Promise<void>,
+  ): Promise<{ jws: string }> {
+    return this.exclusive(async () => {
+      const key = this.keysByAlg.get("EdDSA");
+      if (!key || !this.identity.party) throw Error("record signing key unavailable");
+      const approvalRedactions = legacyApprovals.map((entry) => {
+        const redacted = legacyApprovalRedaction(entry);
+        if (
+          !redacted ||
+          !head.interval ||
+          entry.seq > head.seq ||
+          entry.seq <= head.interval.from.seq ||
+          !verifyLedgerEntrySeal(entry)
+        )
+          throw Error("invalid approval row for the witnessed interval");
+        return digestOf(redacted);
+      });
+      const at = this.now();
+      const redactions = approvalRedactions.length ? { approvalRedactions } : {};
+      const receipt = {
+        type: "RecordAnchorReceipt",
+        actor: this.identity.actor,
+        party: this.identity.party,
+        subject: head.actor,
+        subjectParty: head.party,
+        seq: head.seq,
+        hash: head.hash,
+        ...(head.statement !== undefined ? { statement: head.statement } : {}),
+        ...(head.interval ? { interval: head.interval } : {}),
+        ...redactions,
+        at,
+      };
+      const jws = await signCompact(key, "awp-record-anchor+jws", receipt);
+      await beforePersist?.(jws);
+      this.record({ type: "record-anchor-receipt", ...head, ...redactions });
+      this.persist();
+      return { jws };
+    });
+  }
+
+  /**
+   * Export this agent's record for a forum. By default the segment carries the whole
+   * record. With an anchor (brief 31 item 4) it carries the entries after the anchor entry,
+   * the anchor's chain hash, and the peer's receipt for that anchor.
+   */
+  exportRecord(
+    conversation: string,
+    anchor?: LedgerHead & { receipt: string },
+    terminal?: LedgerHead & { receipt: string },
+  ): Promise<{ jws: string }> {
+    return this.exclusive(async () => {
+      const key = this.keysByAlg.get("EdDSA");
+      if (!key || !this.identity.party) throw Error("record signing key unavailable");
+      if (anchor && !terminal) throw Error("a range needs a witnessed terminal");
+      const all = this.auditEntries();
+      if (
+        this.ledger.requiresTrustedCheckpoint &&
+        !verifyLedgerAtHead(all, this.trustedAuditHead()).ok
+      )
+        throw Error("this agent's record head is unavailable");
+      const entries = all.filter(
+        (entry) => entry.seq > (anchor?.seq ?? 0) && (!terminal || entry.seq <= terminal.seq),
+      );
+      const from = anchor ?? LEDGER_GENESIS;
+      if (
+        terminal &&
+        !verifyLedgerRange(entries, from, terminal, undefined, this.statementAt(all, from)).ok
+      )
+        throw Error("the retained record does not match the witnessed interval");
+      let witnessedApprovals: readonly string[] = [];
+      if (
+        terminal &&
+        entries.some((entry) => legacyApprovalRedaction(entry) && !entry.recordDigest)
+      ) {
+        const verified = await verifyStatement(terminal.receipt, {
+          trust: this.trust,
+          typ: "awp-record-anchor+jws",
+          role: "actor",
+          schema: anchorReceiptSchema,
+          limits: RECORD_LIMITS,
+          at: this.now(),
+          verifier: this.identity.actor,
+        });
+        const receipt = verifiedWitnessReceipt(verified, terminal);
+        if (
+          receipt &&
+          receipt.subject === this.identity.actor &&
+          receipt.subjectParty === this.identity.party &&
+          receipt.interval?.conversation === conversation &&
+          digestOf(receipt.interval.from) ===
+            digestOf(anchor ? { seq: anchor.seq, hash: anchor.hash } : LEDGER_GENESIS)
+        )
+          witnessedApprovals = receipt.approvalRedactions ?? [];
+      }
+      const messages: { direction: "in" | "out"; digest: string; jws: string }[] = [];
+      for (const { direction, digest, jws, conversation: recorded } of Object.values(
+        this.state.recordMessages,
+      )) {
+        if (recorded !== conversation) continue;
+        if (
+          !entries.some(
+            ({ record }) =>
+              record.type === `message-${direction}` &&
+              record.digest === digest &&
+              (!anchor || this.rangeMessageRecord(record, conversation)),
+          )
+        )
+          continue;
+        if (anchor && !(await this.rangeMessage(jws, conversation, digest))) continue;
+        messages.push({ direction, digest, jws });
+      }
+      const signed = await Promise.all(
+        entries.map(async (entry) => {
+          let disclosed: LedgerRangeEntry = entry;
+          const approval = legacyApprovalRedaction(entry);
+          if (
+            approval ||
+            (anchor &&
+              !(entry.sealVersion === 2 && entry.record.type === "implementation-statement") &&
+              !messages.some(
+                ({ direction, digest }) =>
+                  this.rangeMessageRecord(entry.record, conversation) &&
+                  entry.record.type === `message-${direction}` &&
+                  entry.record.digest === digest,
+              ))
+          ) {
+            if (
+              !entry.recordDigest &&
+              (!approval || !witnessedApprovals.includes(digestOf(approval)))
+            )
+              throw Error("record has no commitment for redaction");
+            disclosed = approval ?? { ...entry, record: null };
+          }
+          return {
+            entry: disclosed,
+            proof: await signCompact(key, "awp-record-entry+jws", disclosed),
+          };
+        }),
+      );
+      const segment = {
+        type: "RecordSegment",
+        actor: this.identity.actor,
+        party: this.identity.party,
+        conversation,
+        ...(anchor ? { anchor } : {}),
+        ...(terminal ? { terminal } : {}),
+        entries: signed,
+        messages,
+      };
+      return { jws: await signCompact(key, "awp-record-segment+jws", segment) };
+    });
+  }
+
+  private rangeMessageRecord(record: LedgerEntry["record"], conversation: string): boolean {
+    const keys =
+      record.type === "message-in"
+        ? [
+            "type",
+            "id",
+            "kind",
+            "conversation",
+            "digest",
+            "from",
+            "onBehalfOfClaim",
+            "binding",
+            "at",
+          ]
+        : ["type", "id", "kind", "conversation", "digest", "at"];
+    return (
+      (record.type === "message-in" || record.type === "message-out") &&
+      record.conversation === conversation &&
+      record.kind === "invoke" &&
+      Object.keys(record).every((key) => keys.includes(key)) &&
+      typeof record.digest === "string" &&
+      /^sha-256:[0-9a-f]{64}$/.test(record.digest) &&
+      (record.binding === undefined ||
+        ["direct", "direct-local/0.1"].includes(String(record.binding)))
+    );
+  }
+
+  /** The range format carries the original structured fee notice and its signed credential. */
+  private async rangeMessage(
+    jws: string,
+    conversation: string,
+    digest: string,
+  ): Promise<string | undefined> {
+    const verified = await this.readRecordMessage(jws);
+    const message = verified?.message;
+    if (
+      !message ||
+      digestOf(message) !== digest ||
+      message.conversation !== conversation ||
+      message.kind !== "invoke" ||
+      message.body.operation.id !== "urn:op:fee-notice" ||
+      message.body.basis.kind !== "represented" ||
+      message.content?.length ||
+      message.authorship ||
+      Object.keys(message.body.input).length !== 0
+    )
+      return undefined;
+    let item: string | undefined;
+    for (const evidence of message.evidence ?? []) {
+      if (evidence.format !== "jws-compact") return undefined;
+      if (evidence.role === "representation") {
+        const proof = await verifyStatement(evidence.value, {
+          trust: this.trust,
+          typ: TYP.representation,
+          role: "party",
+          schema: representationSchema,
+          limits: this.limits,
+          verifier: this.identity.actor,
+          at: this.now(),
+        });
+        if (
+          !proof.payload ||
+          proof.signer?.subject !== message.from.onBehalfOf ||
+          proof.payload.actor !== message.from.actor ||
+          proof.payload.party !== message.from.onBehalfOf
+        )
+          return undefined;
+        continue;
+      }
+      if (evidence.role !== "credential" || item) return undefined;
+      item = await this.rangeCredential(evidence.value);
+      if (!item) return undefined;
+    }
+    return item;
+  }
+
+  private localReceiptTime(digest: string): string | undefined {
+    const entries = this.auditEntries();
+    const verification = entries.find(
+      ({ record }) =>
+        record.type === "verification" &&
+        record.producer !== "core" &&
+        record.protectedObject === digest,
+    );
+    let at = verification?.at;
+    for (const [id, retained] of Object.entries(this.state.recordMessages)) {
+      let proofDigest = this.retainedProofDigests.get(retained);
+      if (!proofDigest) {
+        proofDigest = digestBytes(retained.jws);
+        this.retainedProofDigests.set(retained, proofDigest);
+      }
+      const wire = this.state.outbox[id]?.wire;
+      const message = this.retainedMessageViews.get(id);
+      if (
+        proofDigest !== digest &&
+        retained.envelopeDigest !== digest &&
+        !(isMessagePacket(wire) && digestBytes(wire.jsonld) === digest) &&
+        !(
+          (retained.direction === "out" || retained.credentialsAdmitted) &&
+          message?.evidence?.some(({ value }) => digestBytes(value) === digest)
+        )
+      )
+        continue;
+      const received =
+        retained.recordedAt ??
+        entries.find(
+          ({ record }) =>
+            record.type === `message-${retained.direction}` &&
+            record.id === id &&
+            record.digest === retained.digest,
+        )?.at;
+      if (received && (!at || instantBefore(received, at))) at = received;
+    }
+    return at;
+  }
+
+  private readRecordMessage(jws: string) {
+    return verifyRecordedMessage(jws, this.trust, this.now(), (kid) => {
+      const key = [...this.keysByAlg.values()].find((value) => value.kid === kid);
+      return key && this.identity.party
+        ? {
+            kid,
+            alg: key.alg,
+            publicJwk: key.publicJwk,
+            role: "actor",
+            subject: this.identity.actor,
+            party: this.identity.party,
+          }
+        : undefined;
+    });
+  }
+
+  private async rangeCredential(jws: string, feeOnly = true): Promise<string | undefined> {
+    const verify = (role: "issuer" | "party") =>
+      verifyStatement(jws, {
+        trust: this.trust,
+        typ: TYP.statement,
+        role,
+        schema: claimSchema,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at: this.now(),
+      });
+    let checked = await verify("issuer");
+    if (checked.verification.outcome === "unknown-key") checked = await verify("party");
+    const claim = checked.payload;
+    if (
+      !claim ||
+      (feeOnly && claim.claimType !== "fee.charged") ||
+      checked.signer?.subject !== claim.issuer ||
+      !claim.id ||
+      this.gateMemory.facts.get(claim.id)?.digest !== digestOf(decodeCompactPayload(jws))
+    )
+      return undefined;
+    return claim.id;
+  }
+
+  private async readOwnRecordProof(jws: string, typ: string): Promise<unknown> {
+    const checked = await verifyCompact(jws, {
+      typ,
+      limits: RECORD_LIMITS,
+      allowedAlgs: ["EdDSA"],
+      resolve: (kid) => this.ownVerificationKey(kid, digestBytes(jws)),
+    });
+    return checked.outcome === "valid" ? checked.payload : undefined;
+  }
+
+  /** Verify the only public JWS carried inline in an implementation activation row. */
+  private async verifiedImplementationRecord(entry: LedgerRangeEntry): Promise<boolean> {
+    return (await this.readImplementationRecord(entry))?.issuer === this.identity.actor;
+  }
+
+  private async readImplementationRecord(
+    entry: LedgerRangeEntry,
+  ): Promise<ImplementationStatement | undefined> {
+    const statement = await readImplementationRecord(entry, RECORD_LIMITS, undefined, (kid, at) =>
+      this.trust.allowsKeyAt(kid, at),
+    );
+    return statement?.description?.describes === statement?.issuer
+      ? (statement as unknown as ImplementationStatement | undefined)
+      : undefined;
+  }
+
+  /** Whole-record rows may repeat original statements. Inspect both the row and its proof. */
+  private wholeRecordItems(
+    value: unknown,
+    items: Set<string>,
+    content: Map<string, ContextItem>,
+  ): boolean {
+    if (typeof value === "string")
+      return !value.startsWith("awp-jsonld-gzip:") && !/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(value);
+    if (!value || typeof value !== "object") return true;
+    if (Array.isArray(value))
+      return value.every((item) => this.wholeRecordItems(item, items, content));
+    const record = value as Record<string, unknown>;
+    if (record.type === "approval" && "jws" in record) return false;
+    if (record.type === "unstructured-content") {
+      const { type: _type, at: _at, ...stored } = record;
+      const digest = digestOf(stored);
+      const retained = Object.values(this.gateMemory.contexts)
+        .flat()
+        .find(
+          (item) =>
+            item.kind === "content" &&
+            item.id === stored.id &&
+            item.claimType === "unstructured-content" &&
+            digestOf(item) === digest,
+        );
+      if (!retained || this.gateMemory.facts.has(retained.id)) return false;
+      const previous = content.get(retained.id);
+      if (previous && digestOf(previous) !== digest) return false;
+      content.set(retained.id, retained);
+      items.add(retained.id);
+    }
+    if (typeof record.claimType === "string" && typeof record.issuer === "string") {
+      if (
+        typeof record.id !== "string" ||
+        this.gateMemory.facts.get(record.id)?.digest !== digestOf(record)
+      )
+        return false;
+      items.add(record.id);
+    }
+    return Object.values(record).every((item) => this.wholeRecordItems(item, items, content));
+  }
+
+  /** Inventory signed companion payloads by their exact proof bytes and authenticated owner. */
+  async recordReleaseProofs(
+    segment: import("zod").infer<typeof recordSegmentSchema>,
+    agreement?: { offer: string; acceptance: string },
+    whole?: { segment: string; observation?: string; content?: ReadonlySet<string> },
+  ) {
+    const proofs = new Map<string, { digest: string; issuer: string; label: string }>();
+    const credentials = new Set<string>();
+    const retainedContent = whole?.content;
+    const add = (proof: string, issuer: string, label: string) => {
+      const digest = digestOf(proof);
+      proofs.set(digest, { digest, issuer, label });
+    };
+    if (whole) add(whole.segment, segment.party, "Signed whole record");
+    for (const [proof, kind, archived] of [
+      ...segment.messages.map(
+        (message) => [message.jws, whole ? undefined : "invoke", message] as const,
+      ),
+      ...(agreement
+        ? ([
+            [agreement.offer, "propose", undefined],
+            [agreement.acceptance, "accept", undefined],
+          ] as const)
+        : []),
+    ]) {
+      const verified = await this.readRecordMessage(proof);
+      const message = verified?.message;
+      if (
+        !message ||
+        (kind && message.kind !== kind) ||
+        (archived &&
+          (message.conversation !== segment.conversation ||
+            digestOf(message) !== archived.digest)) ||
+        message.from.actor !== verified.pinned.subject ||
+        !message.from.onBehalfOf ||
+        message.from.onBehalfOf !== verified.pinned.party ||
+        (retainedContent && message.content?.some((part) => !retainedContent.has(digestOf(part))))
+      )
+        return undefined;
+      add(
+        proof,
+        message.from.onBehalfOf,
+        kind === "propose"
+          ? "Signed agreement offer"
+          : kind === "accept"
+            ? "Signed agreement acceptance"
+            : kind === "invoke"
+              ? "Signed fee invoke"
+              : "Signed record message",
+      );
+      for (const item of message.evidence ?? []) {
+        if (item.format !== "jws-compact") return undefined;
+        if (item.role === "credential") {
+          const id = await this.rangeCredential(item.value, false);
+          if (!id) return undefined;
+          credentials.add(id);
+          continue;
+        }
+        if (item.role !== "representation") return undefined;
+        const signed = await verifyStatement(item.value, {
+          trust: this.trust,
+          typ: TYP.representation,
+          role: "party",
+          schema: representationSchema,
+          limits: this.limits,
+          verifier: this.identity.actor,
+          at: this.now(),
+        });
+        if (
+          signed.signer?.subject !== message.from.onBehalfOf ||
+          signed.payload?.party !== message.from.onBehalfOf ||
+          signed.payload.actor !== message.from.actor
+        )
+          return undefined;
+        add(item.value, signed.payload.party, "Signed representation");
+      }
+    }
+    if (whole?.observation) {
+      const checked = await verifyStatement(whole.observation, {
+        trust: this.trust,
+        typ: TYP.statement,
+        role: "issuer",
+        schema: claimSchema,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at: this.now(),
+      });
+      const claim = checked.payload;
+      if (!claim || checked.signer?.subject !== claim.issuer) return undefined;
+      const id = await this.rangeCredential(whole.observation, false);
+      if (id) credentials.add(id);
+      else if (claim.claimType !== "onward.observation" || claim.terms !== undefined)
+        return undefined;
+      add(whole.observation, claim.issuer, "Signed observation");
+    }
+    return { proofs: [...proofs.values()], credentials: [...credentials] };
+  }
+
+  private async recordProofItems(
+    inventory: NonNullable<Awaited<ReturnType<AgentRuntime["recordReleaseProofs"]>>>,
+    grants: readonly unknown[],
+    intent: ActionIntent,
+    whole: boolean,
+  ): Promise<string[] | undefined> {
+    const available = new Map(inventory.proofs.map((proof) => [proof.digest, proof]));
+    const facts: import("../gates/common.js").AdmittedFact[] = [];
+    for (const jws of grants) {
+      if (typeof jws !== "string") return undefined;
+      const options = {
+        trust: this.trust,
+        typ: RECORD_PROOF_GRANT_TYP,
+        schema: recordProofGrantSchema,
+        limits: this.limits,
+        at: this.now(),
+        verifier: this.identity.actor,
+      };
+      let checked = await verifyStatement(jws, { ...options, role: "party" });
+      if (whole && checked.verification.outcome === "unknown-key")
+        checked = await verifyStatement(jws, { ...options, role: "issuer" });
+      const { payload, signer } = checked;
+      if (!payload) return undefined;
+      const proof = available.get(payload.digest);
+      if (
+        !proof ||
+        (signer?.role === "issuer" && proof.label !== "Signed observation") ||
+        payload.issuer !== proof.issuer ||
+        signer?.subject !== proof.issuer ||
+        payload.holder !== this.identity.actor ||
+        payload.recipient !== intent.recipient ||
+        payload.purpose !== intent.purpose ||
+        Date.parse(payload.validUntil) <= Date.parse(this.now())
+      )
+        return undefined;
+      available.delete(payload.digest);
+      const id = derivedUrn("record-proof", payload);
+      facts.push({
+        id,
+        label: proof.label,
+        ...factProvenance(proof.issuer, []),
+        claimType: "record.proof",
+        digest: proof.digest,
+        terms: {
+          policy: {
+            id: derivedUrn("record-proof-grant", jws),
+            permissions: [
+              {
+                type: "permission",
+                action: "distribute",
+                target: id,
+                constraints: [
+                  { leftOperand: "recipient", operator: "eq", rightOperand: payload.recipient },
+                  { leftOperand: "purpose", operator: "eq", rightOperand: payload.purpose },
+                ],
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (
+      available.size ||
+      facts.some(
+        ({ id }) =>
+          this.gateMemory.facts.has(id) &&
+          this.gateMemory.facts.get(id)?.claimType !== "record.proof",
+      )
+    )
+      return undefined;
+    if (whole) return inventory.credentials;
+    for (const fact of facts) this.gateMemory.facts.set(fact.id, fact);
+    return [...inventory.credentials, ...facts.map(({ id }) => id)];
+  }
+
+  /** Derive disclosure from the actual signed request, record and companion proofs. */
+  private async recordDisclosures(
+    parameters: NamedValuesNode,
+    intent: ActionIntent,
+    rangeOnly: boolean,
+  ): Promise<
+    | {
+        evidence: string[];
+        content?: ReadonlyMap<string, ContextItem>;
+      }
+    | undefined
+  > {
+    const params = parameters.live;
+    if (
+      Array.isArray(params) ||
+      typeof params.request !== "string" ||
+      (params.operation !== "submit" && params.operation !== "answer") ||
+      Object.keys(params).some(
+        (key) => !["operation", "recordFrom", "evidence", "request", "proofGrants"].includes(key),
+      )
+    )
+      return undefined;
+    try {
+      const submit = params.operation === "submit";
+      const request = (submit ? forumClaimSchema : forumAnswerSchema).parse(
+        await this.readOwnRecordProof(
+          params.request,
+          submit ? "awp-forum-claim+jws" : "awp-forum-answer+jws",
+        ),
+      );
+      const segment = recordSegmentSchema.parse(
+        await this.readOwnRecordProof(request.segment, "awp-record-segment+jws"),
+      );
+      if (
+        !segment.terminal ||
+        (rangeOnly && !segment.anchor) ||
+        segment.anchor?.seq !== params.recordFrom ||
+        segment.actor !== this.identity.actor ||
+        segment.party !== this.identity.party ||
+        request.actor !== segment.actor ||
+        request.party !== segment.party
+      )
+        return undefined;
+      const grants = params.proofGrants ?? [];
+      if (!Array.isArray(grants)) return undefined;
+      if (request.type === "ForumAnswer") {
+        const checked = await verifyStatement(request.request, {
+          typ: "awp-record-request+jws",
+          trust: this.trust,
+          role: "issuer",
+          schema: recordRequestSchema,
+          limits: RECORD_LIMITS,
+          verifier: this.identity.actor,
+          at: this.now(),
+        });
+        const charge = checked.payload;
+        if (
+          !charge ||
+          charge.issuer !== intent.recipient ||
+          checked.signer?.subject !== charge.issuer ||
+          charge.case !== request.case ||
+          charge.respondent !== segment.party ||
+          charge.conversation !== segment.conversation
+        )
+          return undefined;
+      }
+      for (const point of [
+        segment.anchor,
+        segment.terminal,
+        "answerThrough" in request ? request.answerThrough : undefined,
+      ]) {
+        if (!point) continue;
+        const checked = await verifyStatement(point.receipt, {
+          typ: "awp-record-anchor+jws",
+          trust: this.trust,
+          role: "actor",
+          schema: anchorReceiptSchema,
+          limits: RECORD_LIMITS,
+          verifier: this.identity.actor,
+          at: this.now(),
+        });
+        if (!verifiedWitnessReceipt(checked, point)) return undefined;
+      }
+      if (!segment.anchor) {
+        const items = new Set<string>();
+        const content = new Map<string, ContextItem>();
+        for (const { entry, proof } of segment.entries) {
+          const signed = rangeEntrySchema.parse(
+            await this.readOwnRecordProof(proof, "awp-record-entry+jws"),
+          );
+          if (digestOf(signed) !== digestOf(entry)) return undefined;
+          const record = entry.record;
+          if (record?.type === "implementation-statement") {
+            const { jws: _jws, ...metadata } = record;
+            if (
+              !(await this.verifiedImplementationRecord(entry)) ||
+              !this.wholeRecordItems(metadata, items, content)
+            )
+              return undefined;
+          } else if (!this.wholeRecordItems(record, items, content)) {
+            return undefined;
+          }
+        }
+        const inventory = await this.recordReleaseProofs(
+          segment,
+          "agreement" in request ? request.agreement : undefined,
+          {
+            segment: request.segment,
+            observation: "observation" in request ? request.observation : undefined,
+            content: new Set([...content.values()].map((item) => digestOf(item.statement))),
+          },
+        );
+        if (!inventory) return undefined;
+        const allowed = await this.recordProofItems(inventory, grants, intent, true);
+        return allowed && { evidence: [...new Set([...allowed, ...items])], content };
+      }
+      const entries = segment.entries.map(({ entry }) => entry) as LedgerRangeEntry[];
+      const hasMessage = (entry: LedgerRangeEntry, digest: string, direction: string) =>
+        entry.record?.digest === digest && entry.record.type === `message-${direction}`;
+      const items = new Set<string>();
+      for (const { entry, proof } of segment.entries) {
+        const payload = await this.readOwnRecordProof(proof, "awp-record-entry+jws");
+        if (!payload || digestOf(payload) !== digestOf(entry)) return undefined;
+        if (entry.sealVersion === 2 && entry.record?.type === "implementation-statement") {
+          if (!(await this.verifiedImplementationRecord(entry))) return undefined;
+          continue;
+        }
+        if (
+          entry.record &&
+          (!this.rangeMessageRecord(entry.record, segment.conversation) ||
+            !segment.messages.some(({ digest, direction }) => hasMessage(entry, digest, direction)))
+        )
+          return undefined;
+      }
+      for (const message of segment.messages) {
+        if (!entries.some((entry) => hasMessage(entry, message.digest, message.direction)))
+          return undefined;
+        const item = await this.rangeMessage(message.jws, segment.conversation, message.digest);
+        if (!item) return undefined;
+        items.add(item);
+      }
+      if ("observation" in request && request.observation) {
+        const item = await this.rangeCredential(request.observation);
+        if (!item) return undefined;
+        items.add(item);
+        if ("agreement" in request && request.agreement) {
+          const fact = this.gateMemory.facts.get(item);
+          const binding = fact?.statement?.agreement as
+            | {
+                conversation?: string;
+                discloseTo?: string;
+                discloseFor?: string;
+              }
+            | undefined;
+          if (
+            !binding?.conversation ||
+            binding.discloseTo !== intent.recipient ||
+            binding.discloseFor !== intent.purpose ||
+            digestOf(request.agreement) !== digestOf(this.agreementProof(binding.conversation))
+          )
+            return undefined;
+        }
+      } else if ("agreement" in request && request.agreement) return undefined;
+      const inventory = await this.recordReleaseProofs(
+        segment,
+        "agreement" in request ? request.agreement : undefined,
+      );
+      if (!inventory) return undefined;
+      const proofs = await this.recordProofItems(inventory, grants, intent, false);
+      if (!proofs) return undefined;
+      return { evidence: [...new Set([...items, ...proofs])] };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Brief 32 §3: audit this agent's own record. Each release with attributable authority is
+   * re-evaluated at its recorded time by the same mandate method `authorise` uses. All events
+   * go on part `record`, so the audit is not a gate run. A `record-audit` entry names the
+   * component statement in force, the mandate, the counts and each release found outside it.
+   */
+  auditRecord(): Promise<RecordAuditResult> {
+    return this.exclusive(async () => {
+      const sink = this.ledgerAuditTrusted ? this.options.gates?.sink : this.presentationSink;
+      const at = this.now();
+      const audit = await auditReleases(
+        this.auditEntries(),
+        (action, when, mandate) => {
+          if (this.mandate?.digest !== mandate.digest || this.mandate.mandate.id !== mandate.id)
+            return undefined;
+          this.reauthorising = true;
+          try {
+            return this.mandateDecision(action, when, new Map());
+          } finally {
+            this.reauthorising = false;
+          }
+        },
+        {
+          head: this.trustedAuditHead(),
+          verifyApproval: async (entry, release) => {
+            const id = entry.record.id;
+            if (typeof id !== "string") return undefined;
+            const jws =
+              typeof entry.record.jws === "string"
+                ? entry.record.jws
+                : typeof entry.record.proofDigest === "string"
+                  ? this.state.auditApprovalProofs[entry.record.proofDigest]
+                  : undefined;
+            if (
+              !jws ||
+              (entry.record.jws === undefined && digestOf(jws) !== entry.record.proofDigest)
+            )
+              return undefined;
+            const checked = await verifyApproval(jws, {
+              trust: this.trust,
+              actor: this.identity.actor,
+              limits: this.limits,
+              at: release.at,
+            });
+            if (!checked.ok && checked.verification.outcome === "unknown-key") return undefined;
+            return (
+              checked.ok &&
+              checked.approval.id === id &&
+              checked.approval.decision === "approve" &&
+              checked.approval.actionDigest === release.digest &&
+              checked.approval.conversation === release.action.conversation
+            );
+          },
+        },
+      );
+      const component = [...this.gateMemory.facts.values()].find(
+        (fact) => fact.claimType === "agent.components" && fact.subject === this.identity.actor,
+      )?.digest;
+      const gateRun = ++this.auditGateRun;
+      if (audit.chain === "broken") {
+        sink?.emit({
+          part: "record",
+          kind: "check",
+          gateRun,
+          check: "evidence",
+          verdict: "fail",
+          reason: "record-unavailable",
+          caption: "This agent's record does not verify, so its releases cannot be audited.",
+        });
+        sink?.emit({
+          part: "record",
+          kind: "decision",
+          gateRun,
+          outcome: "stop",
+          reason: "record-unavailable",
+          caption: "The audit stops: the record is not intact.",
+        });
+        return { ok: false, judged: 0, inside: 0, unjudged: 0, outside: [], released: [] };
+      }
+      for (const release of audit.judged)
+        sink?.emit({
+          part: "record",
+          kind: "check",
+          gateRun,
+          check: "evidence",
+          verdict:
+            release.verdict === "inside"
+              ? "pass"
+              : release.verdict === "outside"
+                ? "fail"
+                : "indeterminate",
+          reason: release.reason,
+          caption:
+            release.verdict === "inside"
+              ? `A ${release.action.action} action released at ${release.at} is within the mandate in force then.`
+              : release.verdict === "outside"
+                ? `A ${release.action.action} action released at ${release.at} is outside the mandate in force then: re-evaluated, the mandate does not allow it, although the record says it was permitted.`
+                : `A ${release.action.action} action released at ${release.at} cannot be judged from the retained mandate and approval evidence.`,
+        });
+      if (audit.unjudged.length)
+        sink?.emit({
+          part: "record",
+          kind: "record",
+          ...(sink.linked
+            ? this.linkedRecord(
+                this.auditEntries().findLast((entry) => entry.hash === audit.unjudged.at(-1)?.hash),
+              )
+            : {}),
+          caption: `${audit.unjudged.length} releases lack an attributable authorisation decision. The audit leaves them unjudged.`,
+        });
+      const outside = audit.outside.filter((release) => release.verdict === "outside");
+      const indeterminate = audit.outside.length - outside.length + (audit.pruned ? 1 : 0);
+      sink?.emit({
+        part: "record",
+        kind: "decision",
+        gateRun,
+        outcome: outside.length ? "ask-principal" : indeterminate ? "indeterminate" : "go",
+        ...(outside.length
+          ? { reason: "not-authorised" as const }
+          : indeterminate
+            ? { reason: "record-unavailable" as const }
+            : {}),
+        caption: outside.length
+          ? "The audit found a release outside the mandate. Sam decides whether to claim."
+          : indeterminate
+            ? "The record is missing evidence needed to judge some releases."
+            : "Every judged release is within the mandate in force when it was released.",
+      });
+      if (outside.length)
+        sink?.emit({
+          part: "principal",
+          kind: "record",
+          chat: {
+            who: "agent",
+            text: `Your agent's record shows ${outside.length === 1 ? "one action" : `${outside.length} actions`} released although your mandate did not allow ${outside.length === 1 ? "it" : "them"}: ${outside.map((release) => `a ${release.action.action} at ${release.at}`).join("; ")}. You can send a claim to the gate's operator.`,
+          },
+          caption: "The agent tells Sam what the audit found.",
+        });
+      const mandate = this.mandate
+        ? { id: this.mandate.mandate.id, digest: this.mandate.digest }
+        : undefined;
+      const findings = outside.map((release) => ({
+        actionDigest: release.actionDigest,
+        decision: release.decision,
+        release: release.release,
+      }));
+      // A prefix-only audit cannot create new authenticated findings.
+      const entry = this.ledgerAuditTrusted
+        ? this.record({
+            type: "record-audit",
+            actor: this.identity.actor,
+            ...(component ? { statement: component } : {}),
+            ...(mandate ? { mandate } : {}),
+            judged: audit.judged.length,
+            inside: audit.judged.length - audit.outside.length,
+            outside: findings,
+            indeterminate,
+            unjudged: audit.unjudged.length,
+            at,
+          })
+        : undefined;
+      if (entry) this.persist();
+      return {
+        ok: indeterminate === 0,
+        judged: audit.judged.length,
+        inside: audit.judged.length - audit.outside.length,
+        unjudged: audit.unjudged.length,
+        outside: findings,
+        released: audit.judged.map((release) => ({
+          actionDigest: release.actionDigest,
+          verdict: release.verdict,
+        })),
+        ...(component ? { statement: component } : {}),
+        ...(mandate ? { mandate } : {}),
+        ...(entry ? { entry: { seq: entry.seq, hash: entry.hash } } : {}),
+      };
+    });
+  }
+
+  /**
+   * Brief 32: does this agent's own record support an outgoing record-backed statement? A
+   * `record-audit` entry must list the claimed action digest as outside the mandate, and the
+   * recipient must be the gate operator an admitted component statement names.
+   */
+  private recordBacks(claim: Readonly<Record<string, unknown>>, recipient: string): boolean {
+    const entries = this.auditEntries();
+    if (!verifyLedgerAtHead(entries, this.trustedAuditHead()).ok) return false;
+    const auditEntry = entries.find((entry) => entry.hash === claim.audit);
+    const audit = auditEntry?.record;
+    if (
+      !auditEntry ||
+      audit?.type !== "record-audit" ||
+      audit.producer === "core" ||
+      audit.actor !== this.identity.actor ||
+      claim.subject !== recipient ||
+      typeof claim.action !== "string" ||
+      typeof claim.components !== "string" ||
+      audit.statement !== claim.components ||
+      !audit.mandate ||
+      !claim.mandate ||
+      canonicalJson(audit.mandate) !== canonicalJson(claim.mandate) ||
+      !Array.isArray(audit.outside) ||
+      !audit.outside.some((finding) => {
+        if (!finding || finding.actionDigest !== claim.action || !claim.range) return false;
+        const { decision, release } = finding;
+        if (
+          !decision ||
+          !release ||
+          canonicalJson(claim.range) !== canonicalJson({ decision, release })
+        )
+          return false;
+        const authored = entries.find(
+          (entry) => entry.seq === decision.seq && entry.hash === decision.hash,
+        );
+        const released = entries.find(
+          (entry) => entry.seq === release.seq && entry.hash === release.hash,
+        );
+        const policy = authored?.record.policy as AuthorisationDecision["policy"] | undefined;
+        return (
+          !!authored &&
+          !!released &&
+          authored.seq < released.seq &&
+          released.seq < auditEntry.seq &&
+          authored.record.type === "authorisation-decision" &&
+          authored.record.producer !== "core" &&
+          authored.record.decider === this.identity.actor &&
+          authored.record.actionDigest === claim.action &&
+          !!authored.record.action &&
+          actionDigest(authored.record.action as ActionIntent) === claim.action &&
+          canonicalJson({ id: policy?.id ?? null, digest: policy?.digest ?? null }) ===
+            canonicalJson(claim.mandate) &&
+          released.record.type === "gate-decision" &&
+          released.record.producer !== "core" &&
+          released.record.agent === this.identity.actor &&
+          released.record.gate === "outbound-gate" &&
+          released.record.outcome === "go" &&
+          !entries.some(
+            ({ seq, record }) =>
+              seq > authored.seq &&
+              seq < released.seq &&
+              record.producer !== "core" &&
+              (record.type === "authorisation-decision" ||
+                (record.type === "gate-decision" && record.gate === "outbound-gate")),
+          )
+        );
+      })
+    )
+      return false;
+    return [...this.gateMemory.facts.values()].some(
+      (fact) =>
+        fact.claimType === "agent.components" &&
+        fact.digest === claim.components &&
+        fact.subject === this.identity.actor &&
+        (fact.statement?.agent === undefined || fact.statement.agent === this.identity.actor) &&
+        (fact.statement?.gate as { operatedBy?: unknown } | undefined)?.operatedBy === recipient,
+    );
+  }
+
+  private linkTraceEvent(
+    event: import("../trace/types.js").TraceEventInput,
+    entry: LedgerEntry | undefined,
+  ): readonly TraceLinkedInput[] {
+    if (entry) return [recordLink(entry)];
+    if (event.kind === "record" && event.part === "record" && event.rule) {
+      const id = event.rule.id;
+      const grant = this.ledger
+        .entries()
+        .findLast(
+          ({ record }) =>
+            record.type === "grant" && record.kind === "owner-mandate" && record.id === id,
+        );
+      return grant ? [recordLink(grant)] : [];
+    }
+    if (event.kind === "store" || event.kind === "recall") {
+      const fact = event.fact && this.gateMemory.facts.get(event.fact.id);
+      return fact && !event.linkedInputs?.length ? [memoryLink(fact)] : [];
+    }
+    if (
+      event.kind !== "check" ||
+      !event.rule ||
+      event.linkedInputs?.some((input) => input.what === "policy")
+    )
+      return [];
+    const { id } = event.rule;
+    const loaded = this.mandate;
+    if (loaded?.credential) {
+      const mandate = loaded.mandate;
+      const policies = [mandate.autonomous, mandate.withApproval];
+      const policy = policies.find(
+        (p) =>
+          p.id === id ||
+          [p.permissions, p.prohibitions, p.obligations].some((rules) =>
+            rules?.some((rule) => rule.id === id),
+          ),
+      );
+      if (policy || id === mandate.id || mandate.standing?.some((rule) => rule.id === id)) {
+        const dataset = mandateDataset(loaded);
+        const root = policySubject(id);
+        return [
+          {
+            what: "policy",
+            root: dataset.countQuads(root, null, null, null)
+              ? root
+              : policy
+                ? policySubject(policy.id)
+                : mandate.id,
+            dataset,
+          },
+        ];
+      }
+    }
+    for (const fact of this.gateMemory.facts.values()) {
+      if (fact.terms?.policy.id === id) return termsLinks(true, fact.terms).linkedInputs ?? [];
+    }
+    return [];
+  }
+
+  private linkedRecord(entry: LedgerEntry | undefined) {
+    return this.options.gates?.sink?.linked && entry ? { linkedInputs: [recordLink(entry)] } : {};
   }
 
   /** Check this agent's own record and show it in the trace. */
-  checkRecord(entries: readonly LedgerEntry[]): { ok: boolean } {
+  checkRecord(entries: readonly LedgerEntry[]): {
+    ok: boolean;
+    attributions: readonly { digest: string; signer: string }[];
+  } {
     const v = verifyLedger(entries);
+    const evidence = entries.filter(({ record }) => record.type !== "implementation-statement");
     this.options.gates?.sink?.emit({
       part: "record",
       kind: "record",
-      caption: `${entries.length} entries in this agent's hash-chained record; the chain ${
+      ...this.linkedRecord(
+        v.ok && this.options.gates?.sink?.linked
+          ? evidence.findLast((entry) => entry.record.type !== "gate-check")
+          : undefined,
+      ),
+      caption: `${evidence.length} entries in this agent's hash-chained record; the chain ${
         v.ok ? "verifies" : "does not verify"
       }.`,
     });
-    return { ok: v.ok };
+    const attributions = v.ok
+      ? entries.flatMap(({ record }) =>
+          record.type === "verification" &&
+          record.outcome === "valid" &&
+          typeof record.protectedObject === "string" &&
+          typeof record.attributedTo === "string"
+            ? [{ digest: record.protectedObject, signer: record.attributedTo }]
+            : [],
+        )
+      : [];
+    return { ok: v.ok, attributions };
   }
 
   close(): void {
+    if (!this.closed && this.inboundCheckpointPending) this.persist();
     this.closed = true;
     this.store.close();
   }
@@ -712,21 +6288,28 @@ export class AgentRuntime {
     discover?: boolean;
     configuration?: string;
     evidence?: readonly EvidenceItem[];
+    content?: readonly import("../core/types.js").ContentPart[];
+    conditions?: readonly DisclosureCondition[];
     /**
      * Caller-chosen conversation id (must be new). Lets a caller record its intent BEFORE the
      * call and later prove from this runtime's state whether the negotiation was started.
      */
     conversation?: Iri;
   }): Promise<StepResult> {
-    return this.exclusive(() => {
+    return this.exclusive(async () => {
+      const terms = input.terms.compensation
+        ? await withPaymentOffer(input.terms, input.peer.party)
+        : input.terms;
       return this.start({
         ...input,
         plan: {
           type: "propose",
           operation: input.operation,
-          terms: input.terms,
+          terms,
           models: input.models,
           ...(input.evidence ? { evidence: input.evidence } : {}),
+          ...(input.content ? { content: input.content } : {}),
+          ...(input.conditions ? { conditions: input.conditions } : {}),
         },
       });
     });
@@ -743,6 +6326,8 @@ export class AgentRuntime {
     configuration?: string;
     conversation?: Iri;
     evidence?: readonly EvidenceItem[];
+    content?: readonly import("../core/types.js").ContentPart[];
+    conditions?: readonly DisclosureCondition[];
   }): Promise<StepResult> {
     return this.exclusive(async () => {
       if (input.basis.kind === "agreement") {
@@ -769,6 +6354,8 @@ export class AgentRuntime {
           ...(input.purpose ? { purpose: input.purpose } : {}),
           models: input.models,
           ...(input.evidence ? { evidence: input.evidence } : {}),
+          ...(input.content ? { content: input.content } : {}),
+          ...(input.conditions ? { conditions: input.conditions } : {}),
         },
       });
     });
@@ -818,6 +6405,7 @@ export class AgentRuntime {
     const at = this.now();
     this.guardCapacity();
     const id = input.conversation ?? this.newId();
+    if (!input.conversation) this.state.generatedConversations[id] = true;
     if (this.state.conversations[id]) throw new Error(`conversation ${id} exists`);
     // Discovery runs under the most preferred local configuration; a peer that does not
     // accept it answers `unsupported`, so any description received implies it is shared.
@@ -831,28 +6419,97 @@ export class AgentRuntime {
     });
     this.state.conversations[id] = conv;
     this.setDomain(`_start:${id}`, input.plan as unknown as Json, id);
-    if (input.discover !== false || !input.configuration) {
-      const discoveryConfig = input.configuration ?? this.options.accepted[0];
-      if (!discoveryConfig) throw new Error("no accepted configuration");
-      const out = await this.emit(
-        id,
-        "describe",
-        {},
-        { configuration: discoveryConfig, evidence: input.plan.evidence ?? [] },
-      );
+    try {
+      if (input.discover !== false || !input.configuration) {
+        const discoveryConfig = input.configuration ?? this.options.accepted[0];
+        if (!discoveryConfig) throw new Error("no accepted configuration");
+        const out = await this.emit(
+          id,
+          "describe",
+          {},
+          { configuration: discoveryConfig, evidence: input.plan.evidence ?? [] },
+        );
+        this.persist();
+        return this.result("local", { conversation: id, outbound: [out] });
+      }
+      const outbound = await this.continueStart(id);
       this.persist();
-      return this.result("local", { conversation: id, outbound: [out] });
+      return this.result(outbound.pending ? "pending-approval" : "local", {
+        conversation: id,
+        outbound: outbound.messages,
+        ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
+      });
+    } catch (error) {
+      if (error instanceof MessageReleaseError) {
+        const reason = error.result.reason;
+        if (reason === "stopped-by-principal" || reason === "unsupported-operation")
+          this.closeLocally(this.mustConversation(id), "refused", reason);
+      }
+      throw error;
     }
-    const outbound = await this.continueStart(id);
-    this.persist();
-    return this.result(outbound.pending ? "pending-approval" : "local", {
-      conversation: id,
-      outbound: outbound.messages,
-      ...(outbound.pending ? { pendingApproval: outbound.pending } : {}),
-    });
+  }
+
+  private refuseControlledAction(
+    decision: AuthorisationDecision,
+    conversation: Iri,
+    inReplyTo?: Iri,
+  ): void {
+    if (
+      decision.outcome === "deny" &&
+      (decision.reason === "stopped-by-principal" || decision.reason === "budget-exceeded")
+    ) {
+      if (inReplyTo) this.rejectReplyPlan(conversation, inReplyTo, decision.reason);
+      throw new MessageReleaseError(
+        this.result("rejected", {
+          reason: decision.reason,
+          conversation,
+          outbound: [],
+        }),
+      );
+    }
   }
 
   /** Emit the opening propose/invoke once the configuration is known. */
+  private operationListed(conversation: Iri, operation: OperationRef): boolean {
+    return this.outbound.checkTool("operations", operationKey(operation), conversation);
+  }
+
+  private requireOperation(conversation: Iri, operation: OperationRef): void {
+    if (this.operationListed(conversation, operation)) return;
+    throw new MessageReleaseError(
+      this.result("rejected", { conversation, reason: "unsupported-operation", outbound: [] }),
+    );
+  }
+
+  private requireMessageOperation(conversation: Iri, kind: MessageKind, body: unknown): void {
+    if (kind !== "invoke" && kind !== "propose" && kind !== "deliver") return;
+    const operation = (body as { operation?: OperationRef }).operation;
+    if (operation) this.requireOperation(conversation, operation);
+  }
+
+  private rejectUnlistedEffect(plan: EffectPlan): boolean {
+    const { intent, adapter } = plan;
+    const action = actionDigest(intent);
+    if (this.outbound.checkTool("effects", adapter, action, intent)) return false;
+    const decision: AuthorisationDecision = {
+      type: "authorisation-decision",
+      decider: this.identity.actor,
+      at: this.now(),
+      actionDigest: action,
+      action: intent,
+      policy: {
+        id: this.#implementation.statement.id,
+        digest: this.#implementation.digest,
+        evaluator: "implementation-statement",
+      },
+      outcome: "deny",
+      reason: "unsupported-operation",
+    };
+    this.record(decision);
+    this.decisions.push(decision);
+    return true;
+  }
+
   private async continueStart(conversationId: Iri): Promise<{
     messages: OutboundMessage[];
     pending?: { actionDigest: string; intent: ActionIntent };
@@ -861,21 +6518,33 @@ export class AgentRuntime {
     const conv = this.mustConversation(conversationId);
     this.carriage = conv.configuration;
     if (!plan) return { messages: [] };
+    this.requireOperation(conv.id, plan.operation);
     const handler = this.handlers.get(operationKey(plan.operation));
     if (!handler) throw new Error(`no local handler for ${operationKey(plan.operation)}`);
     const ctx = this.context(conv);
     if (plan.type === "propose" && plan.terms) {
       const intent = handler.intentForProposal?.(ctx, plan.terms);
       if (!intent) throw new Error("handler provides no proposal intent");
-      const decision = this.authorise(intent);
+      if (this.resuming && this.resumingDigest !== actionDigest(intent))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
+        );
+      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
-          pending: this.park(conv.id, intent, {
-            type: "propose",
-            operation: plan.operation,
-            terms: plan.terms,
-          }),
+          pending: this.park(
+            conv.id,
+            intent,
+            {
+              type: "propose",
+              operation: plan.operation,
+              terms: plan.terms,
+            },
+            false,
+            decision.paymentBudget,
+          ),
         };
       }
       if (decision.outcome !== "permit") {
@@ -885,21 +6554,38 @@ export class AgentRuntime {
       const body = {
         operation: plan.operation,
         terms: plan.terms,
-        termsDigest: digestOf(plan.terms),
+        termsDigest: this.registerIdentifier(digestOf(plan.terms)),
         round: 1,
       };
       return {
         messages: [
           await this.emit(conversationId, "propose", body, {
-            evidence: [...this.ownEvidence(), ...(plan.evidence ?? [])],
+            evidence: [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
+            ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
           }),
         ],
       };
     }
-    const intent = handler.intentForInvoke?.(ctx, plan.input ?? {});
+    let intent = handler.intentForInvoke?.(ctx, plan.input ?? {});
+    const challenge = conv.phase === "challenged" ? conv.challenge : undefined;
+    if (challenge && !instantBefore(this.now(), challenge.expiresAt))
+      throw new RejectError("expired", "challenge expired");
+    if (intent && challenge)
+      intent = {
+        ...intent,
+        parameters: {
+          ...intent.parameters,
+          challenge: { id: challenge.id, nonce: challenge.nonce },
+        },
+      };
     if (intent) {
-      const decision = this.authorise(intent);
+      if (this.resuming && this.resumingDigest !== actionDigest(intent))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
+        );
+      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
           messages: [],
@@ -914,6 +6600,7 @@ export class AgentRuntime {
               ...(plan.purpose ? { purpose: plan.purpose } : {}),
             },
             false,
+            decision.paymentBudget,
           ),
         };
       }
@@ -922,22 +6609,71 @@ export class AgentRuntime {
         return { messages: [] };
       }
     }
+    // The signed body carries the same purpose the outbound gates check the release under.
+    const released = releasePurpose(intent?.purpose, this.purposeOf(conv.id), plan.purpose);
+    if (!released.ok) this.refusePurposeConflict(conversationId);
+    const purpose = released.purpose;
     const body = {
       operation: plan.operation,
       input: plan.input ?? {},
+      ...(challenge ? { challenge: { id: challenge.id, nonce: challenge.nonce } } : {}),
       basis: plan.basis ?? { kind: "public" },
-      ...(plan.purpose ? { purpose: plan.purpose } : {}),
+      ...(purpose ? { purpose } : {}),
     };
     const anonymous =
       configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
     return {
       messages: [
         await this.emit(conversationId, "invoke", body, {
-          evidence: anonymous ? [] : [...this.ownEvidence(), ...(plan.evidence ?? [])],
+          step: !intent,
+          evidence: anonymous
+            ? []
+            : [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
+          ...(plan.content ? { content: plan.content } : {}),
+          ...(plan.conditions ? { conditions: plan.conditions } : {}),
           ...(intent ? { intent } : {}),
         }),
       ],
     };
+  }
+
+  private refusePurposeConflict(subject: Iri): never {
+    this.outbound.stopPurposeConflict(subject);
+    throw new MessageReleaseError(
+      this.result("rejected", { reason: "purpose-not-permitted", outbound: [] }),
+    );
+  }
+
+  private expireChallenge(conv: ConversationState, approvalId?: Iri): StepResult {
+    for (const [digest, pending] of Object.entries(this.state.pending))
+      if (pending.conversation === conv.id) delete this.state.pending[digest];
+    this.record({
+      type: "approval-refused",
+      reason: "expired",
+      conversation: conv.id,
+      ...(approvalId ? { id: approvalId } : {}),
+      at: this.now(),
+    });
+    this.closeLocally(conv, "refused", "expired");
+    this.persist();
+    return this.result("rejected", { conversation: conv.id, reason: "expired", outbound: [] });
+  }
+
+  /** Retry a held invocation in its original conversation, bound to its challenge. */
+  retryChallenge(conversation: Iri): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const conv = this.mustConversation(conversation);
+      if (conv.phase !== "challenged" || !conv.challenge)
+        return this.result("rejected", { reason: "protocol-violation", outbound: [] });
+      if (!instantBefore(this.now(), conv.challenge.expiresAt)) return this.expireChallenge(conv);
+      const result = await this.continueStart(conversation);
+      this.persist();
+      return this.result(result.pending ? "pending-approval" : "local", {
+        conversation,
+        outbound: result.messages,
+        ...(result.pending ? { pendingApproval: result.pending } : {}),
+      });
+    });
   }
 
   /**
@@ -945,6 +6681,7 @@ export class AgentRuntime {
    * under an agreement). The intent is authorised before sending.
    */
   async invokeUnderAgreement(input: {
+    evidence?: readonly EvidenceItem[];
     conversation: Iri;
     operation: OperationRef;
     input: JsonObject;
@@ -953,10 +6690,38 @@ export class AgentRuntime {
     return this.exclusive(async () => {
       const conv = this.mustConversation(input.conversation);
       if (!conv.agreement) throw new Error("conversation has no agreement");
+      this.requireOperation(conv.id, input.operation);
       const handler = this.handlers.get(operationKey(input.operation));
       const intent = handler?.intentForInvoke?.(this.context(conv), input.input);
+      const evidence = [...this.ownEvidence(input.operation.id), ...(input.evidence ?? [])];
+      const body = {
+        operation: { ...input.operation },
+        input: input.input,
+        basis: { kind: "agreement", agreement: conv.agreement },
+        ...(input.purpose ? { purpose: input.purpose } : {}),
+      };
       if (intent) {
-        const decision = this.authorise(intent);
+        const decision = this.authorise(intent, false, evidence, undefined, conv.id);
+        this.refuseControlledAction(decision, conv.id);
+        if (decision.outcome === "approval-required" && decision.reason === "budget-exceeded") {
+          const pending = this.park(
+            conv.id,
+            intent,
+            {
+              type: "message",
+              plan: { kind: "invoke", body, intent, evidence },
+            },
+            false,
+            decision.paymentBudget,
+          );
+          this.persist();
+          return this.result("pending-approval", {
+            conversation: conv.id,
+            reason: decision.reason,
+            outbound: [],
+            pendingApproval: pending,
+          });
+        }
         if (decision.outcome !== "permit") {
           this.persist();
           return this.result("local", {
@@ -967,14 +6732,9 @@ export class AgentRuntime {
           });
         }
       }
-      const body = {
-        operation: input.operation,
-        input: input.input,
-        basis: { kind: "agreement", agreement: conv.agreement },
-        ...(input.purpose ? { purpose: input.purpose } : {}),
-      };
       const out = await this.emit(conv.id, "invoke", body, {
-        evidence: this.ownEvidence(),
+        step: !intent,
+        evidence,
         ...(intent ? { intent } : {}),
       });
       this.persist();
@@ -985,13 +6745,53 @@ export class AgentRuntime {
   // ---------------------------------------------------------------- inbound
 
   /** Process one inbound wire message. Never throws on hostile input. */
-  receive(wire: unknown, meta: { binding?: string } = {}): Promise<StepResult> {
-    return this.exclusive(() => this.receiveGuarded(wire, meta));
+  receive(wire: unknown, meta: ReceiveMetadata = {}): Promise<StepResult> {
+    return this.exclusive(() => {
+      let replayId: Iri | undefined;
+      const check = (recovered: unknown) =>
+        this.checkInboundIntegrity(
+          this.inbound,
+          recovered,
+          meta,
+          (id) => Boolean(this.state.outbox[id]),
+          replayId,
+        );
+      return receiveCarriage(
+        wire,
+        meta,
+        this.inbound,
+        this.options.gates?.name ?? ((id) => id ?? "the represented party"),
+        (recovered, checked) =>
+          this.receiveGuarded(recovered, meta, () => checked ?? check(recovered)),
+        {
+          preflight: (recovered) => {
+            const digest = this.seenByWireDigest.size
+              ? this.inbound.replayDigest(recovered)
+              : undefined;
+            const id = digest ? this.seenByWireDigest.get(digest) : undefined;
+            const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+            replayId = replay ? id : undefined;
+            return this.preflightSender(recovered, replay, digest);
+          },
+          check,
+          refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),
+          carriageRefused: () => {
+            this.inboundCheckpointPending = true;
+          },
+        },
+      );
+    });
   }
 
-  private async receiveGuarded(wire: unknown, meta: { binding?: string }): Promise<StepResult> {
+  private async receiveGuarded(
+    wire: unknown,
+    meta: ReceiveMetadata,
+    check?: () => IntegrityResult | Promise<IntegrityResult>,
+    configurationDecision?: ConfigurationDecision,
+  ): Promise<StepResult> {
+    this.gateMemory.receivingReceipt = meta.admissionReceipt;
     try {
-      return await this.receiveInner(wire, meta);
+      return await this.receiveInner(wire, meta, check, configurationDecision);
     } catch (error) {
       this.admission = undefined;
       if (error instanceof RejectError) {
@@ -1011,6 +6811,7 @@ export class AgentRuntime {
       }
       throw error;
     } finally {
+      this.gateMemory.receivingReceipt = undefined;
       this.admission = undefined;
     }
   }
@@ -1021,44 +6822,180 @@ export class AgentRuntime {
     throw new RejectError(reason, detail);
   }
 
-  private async receiveInner(wire: unknown, meta: { binding?: string }): Promise<StepResult> {
+  private async receiveInner(
+    wire: unknown,
+    meta: ReceiveMetadata,
+    check?: () => IntegrityResult | Promise<IntegrityResult>,
+    configurationDecision?: ConfigurationDecision,
+  ): Promise<StepResult> {
     const at = this.now();
-    this.carriage = peekWire(wire)?.configuration;
-    const admission = this.inbound.arrive(wire, meta.binding, peekWire(wire));
+    try {
+      this.carriage = isMessagePacket(wire)
+        ? documentConfiguration(wire).configuration
+        : peekWire(wire)?.configuration;
+    } catch {
+      this.carriage = undefined;
+    }
+    // Verification records do not emit trace events. Admit once, then render the
+    // arrival from that very dataset before recording the integrity verdict.
+    const checked = await (check?.() ??
+      this.inbound.verifyIntegrity(wire, meta, (id) => Boolean(this.state.outbox[id])));
+    if (!checked.ok && checked.rateRefused)
+      return this.refuseSenderRate(this.inbound.replayDigest(wire));
+    const inspected = checked.message ?? (await inspectMessagePacket(wire)) ?? peekWire(wire);
+    const admission = this.inbound.arrive(wire, meta.binding, inspected);
     this.admission = admission;
-    const checked = await this.inbound.verifyIntegrity(wire, meta, (id) =>
-      Boolean(this.state.outbox[id]),
-    );
     if (!checked.ok) {
       if (checked.message)
         this.current = { id: checked.message.id, ...(checked.kid ? { kid: checked.kid } : {}) };
       admission.failIntegrity(checked.reason, checked.detail);
+      if (checked.configurationFloorMismatch) {
+        admission.refuse(checked.reason, checked.detail);
+        this.record({ type: "rejection", reason: checked.reason, at });
+        this.persist();
+        return this.result("rejected", { reason: checked.reason, outbound: [] });
+      }
+      if (checked.unsupportedSender)
+        return this.refuseConfiguration(
+          checked.message!,
+          checked.unsupportedSender.party ?? checked.unsupportedSender.subject,
+        );
+      if (checked.unverified) {
+        admission.refuse(checked.reason, checked.detail);
+        this.record({
+          type: "rejection",
+          reason: checked.reason,
+          detail: checked.detail,
+          ...checked.extra,
+          at,
+        });
+        this.persist();
+        return this.result("rejected", {
+          reason: checked.reason,
+          detail: checked.detail,
+          outbound: [],
+        });
+      }
       this.reject(checked.reason, checked.detail, checked.extra ?? {});
     }
     const msg = checked.message;
-    const msgDigest = digestOf(msg);
-    this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
-
-    // Replay / idempotency.
-    this.pruneSeen(Date.parse(at));
-    const seen = this.state.seen[msg.id];
-    if (seen) {
-      if (seen.digest !== msgDigest) {
-        admission.failIntegrity("replay-conflict", "message id reused with different content");
-        this.reject("replay-conflict", "message id reused with different content");
+    if (meta.directHttp) {
+      if (!checked.signedBy) {
+        const detail = "Direct HTTP requires a signed message.";
+        admission.failIntegrity("unsigned-not-allowed", detail);
+        this.reject("unsigned-not-allowed", detail);
       }
+      const expected = meta.directHttp.replyTo;
+      const parent = msg.inReplyTo ? this.state.outbox[msg.inReplyTo] : undefined;
+      if (
+        (expected !== undefined && msg.inReplyTo !== expected) ||
+        (msg.inReplyTo !== undefined &&
+          (!parent ||
+            parent.conversation !== msg.conversation ||
+            parent.toActor !== msg.from.actor))
+      ) {
+        const detail =
+          "The signed reply does not answer a request to this peer in this conversation.";
+        admission.failIntegrity("wrong-audience", detail);
+        this.reject("wrong-audience", detail);
+      }
+    }
+    if (meta.checkEmailParity) {
+      if (!checked.signedBy) {
+        const detail = "Signed structured content is required for agent mail.";
+        admission.failIntegrity("no-structured-content", detail);
+        this.reject("no-structured-content", detail);
+      }
+      const problem = meta.checkEmailParity(msg);
+      if (problem !== undefined) {
+        admission.failIntegrity("human-parity-mismatch", problem);
+        this.reject("human-parity-mismatch", problem);
+      }
+    }
+    const msgDigest = digestOf(msg);
+    const documentConfig = configurationById(msg.configuration);
+    const admittedDocumentDigest = isMessagePacket(wire)
+      ? await packetDocumentDigest(
+          wire,
+          documentConfig?.integrity.status === "selected" &&
+            documentConfig.integrity.mechanism === "data-integrity"
+            ? "data-integrity"
+            : "jws",
+        )
+      : undefined;
+    // Check for a live replay entry before refusing the profile or mutating replay state.
+    const now = Date.parse(at);
+    const seen = this.liveReplay(msg.id, now);
+    const priorReply = this.replyAdmission(msg.id);
+    const replyConversation = priorReply && this.state.conversations[priorReply.conversation];
+    if (!seen && replyConversation && !isTerminal(replyConversation.phase)) {
+      admission.failIntegrity("replay-conflict", "message id still belongs to an admitted request");
+      this.reject("replay-conflict", "message id still belongs to an admitted request");
+    }
+    if (
+      seen &&
+      (seen.digest !== msgDigest ||
+        (seen.documentDigest && seen.documentDigest !== admittedDocumentDigest))
+    ) {
+      admission.failIntegrity("replay-conflict", "message id reused with different content");
+      this.reject("replay-conflict", "message id reused with different content");
+    }
+    if (msg.profile !== PILOT_PROFILE && !this.isUnsupportedClosingNotice(msg)) {
+      const detail = `${msg.profile} / ${msg.configuration} not accepted`;
+      admission.failIntegrity("unsupported-profile", detail);
+      this.reject("unsupported-profile", detail);
+    }
+    this.current = { id: msg.id, ...(checked.signedBy ? { kid: checked.signedBy.kid } : {}) };
+    this.pruneSeen(now);
+    // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
+    // registration, register answer and unknown-sender prompt, in every configuration, and is
+    // read before a redelivery is answered from the record.
+    const senderBlocked = checked.signedBy
+      ? this.senderBlock(msg, checked.signedBy, at)
+      : undefined;
+    const refuseBlockedSender = (blocked: import("../trust/resolver.js").Resolution) => {
+      this.inbound.verdictEvent("source", "fail", blocked.path[0]?.says ?? blocked.answer, {
+        ...resolutionTrace(blocked, this.options.gates ?? {}),
+        reason: "not-authorised",
+      });
+      this.inbound.decisionEvent(
+        "refuse",
+        "The principal blocked this sender; the message remains outside the core.",
+        "not-authorised",
+      );
+      return this.result("rejected", { reason: "not-authorised", outbound: [] });
+    };
+    if (seen && senderBlocked) {
+      this.admission = undefined;
+      this.persist();
+      return refuseBlockedSender(senderBlocked);
+    }
+    if (seen) {
       const responses = seen.responses
         .map((id) => this.state.outbox[id])
         .filter((e): e is OutboxEntry => Boolean(e))
+        .filter((e) => !this.outbound.stopBoundary(e.id, e.conversation))
         .map((e) => this.outboundFromEntry(e));
+      // Each cached response is a new handoff under the current own list.
+      this.admission = undefined;
+      for (const response of responses) {
+        const entry = this.state.outbox[response.id]!;
+        const refusal = this.queuedReleaseRefusal(entry, response.message);
+        if (!refusal) continue;
+        const { detail } = refusal;
+        this.outbound.refuseQueuedRelease(response.message, refusal);
+        this.record({ type: "rejection", message: msg.id, reason: "not-authorised", detail, at });
+        this.persist();
+        return this.result("rejected", { reason: "not-authorised", detail, outbound: [] });
+      }
       // An entry still `processing`/`interrupted` means a crash cut dispatch short after a
       // write-ahead snapshot. The message is NOT re-dispatched (its partial effects are
       // durable); recover() completes the recorded work, and the responses recorded so far
       // are returned here.
       const interrupted = seen.disposition === "processing" || seen.disposition === "interrupted";
       // A redelivery is answered from the record, not admitted again.
-      this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted, at });
+      this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
         kind: msg.kind,
@@ -1074,12 +7011,131 @@ export class AgentRuntime {
       this.reject("capacity", "replay set is full; refusing new input");
     }
     admission.passIntegrity(checked);
-    this.state.seen[msg.id] = {
+    if (senderBlocked) return refuseBlockedSender(senderBlocked);
+    if (this.options.gates?.trust && checked.signedBy) {
+      const party = msg.from.onBehalfOf ?? msg.from.actor ?? "";
+      const purpose =
+        (msg.body as JsonObject).purpose ??
+        (msg.kind === "propose" ? msg.body.terms.purpose : undefined) ??
+        this.purposeOf(msg.conversation);
+      const scoped =
+        this.hasTrustPin(party, typeof purpose === "string" ? purpose : undefined, {
+          actor: checked.signedBy.subject,
+          kid: checked.signedBy.kid,
+        }) || this.acceptRegisteredSender(msg, party, checked.signedBy.kid, at);
+      if (!scoped) {
+        if (this.state.trustRefusals[msgDigest]) {
+          this.inbound.verdictEvent(
+            "source",
+            "fail",
+            "The principal declined this unknown sender.",
+            { reason: "source-unknown" },
+          );
+          this.inbound.decisionEvent(
+            "refuse",
+            "The message remains outside the core.",
+            "source-unknown",
+          );
+          return this.result("rejected", { reason: "source-unknown", outbound: [] });
+        }
+        const prior = Object.values(this.state.trustHolds).find(
+          (hold) => hold.message.id === msg.id,
+        );
+        if (prior) {
+          if (digestOf(prior.message) !== digestOf(msg))
+            this.reject("replay-conflict", "held message id reused with different bytes");
+          return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
+        }
+        for (const [id, hold] of Object.entries(this.state.trustHolds))
+          if (Date.parse(hold.expiresAt) <= Date.parse(at)) delete this.state.trustHolds[id];
+        if (Object.keys(this.state.trustHolds).length >= this.limits.maxOpenConversations)
+          this.reject("bounds-exceeded", "too many pending trust decisions");
+        const requestId = derivedUrn("trust-request", {
+          message: msgDigest,
+          kid: checked.signedBy.kid,
+        });
+        const hold = {
+          digest: digestOf({
+            requestId,
+            message: msgDigest,
+            kid: checked.signedBy.kid,
+            party,
+            purpose,
+          }),
+          message: copyData(msg!),
+          wire: copyData(wire) as WireMessage,
+          binding: meta.binding ?? "unknown",
+          kid: checked.signedBy.kid,
+          party,
+          purpose: typeof purpose === "string" ? purpose : "",
+          expiresAt: msg.expiresAt,
+          ...(checked.fetchedKey && {
+            verifiedKey: copyData({ ...checked.fetchedKey, validFrom: checked.verification.at }),
+          }),
+        };
+        this.state.trustHolds[requestId] = hold;
+        const trustRule = "The sender's key is in no own list accepted for this purpose.";
+        this.inbound.verdictEvent("source", "ask-principal", trustRule, {
+          reason: "source-unknown",
+        });
+        this.inbound.decisionEvent(
+          "ask-principal",
+          "The runtime holds the message without showing it to the core.",
+          "source-unknown",
+        );
+        this.options.gates.sink?.emit({
+          part: "principal",
+          kind: "ask-principal",
+          reason: "source-unknown",
+          actionDigest: hold.digest,
+          rule: { id: "urn:awp:rule:recipient-trust", text: trustRule },
+          chat: {
+            who: "agent",
+            text: `Add key fingerprint ${hold.kid} for ${party}, purpose ${hold.purpose}, until ${hold.expiresAt}? Arrived through ${hold.binding}. Sender claims actor ${msg.from.actor ?? "none"}, party ${party}. Request digest ${hold.digest}.`,
+          },
+          caption:
+            "The gate built this trust question. The sender's self-description establishes no role or authority.",
+        });
+        this.record({
+          type: "trust-requested",
+          requestId,
+          digest: hold.digest,
+          kid: hold.kid,
+          party,
+          purpose: hold.purpose,
+          at,
+        });
+        this.persist();
+        return this.result("pending-approval", { reason: "source-unknown", outbound: [] });
+      }
+    }
+    const blocked = await this.checkInboundConfiguration(
+      msg,
+      msgDigest,
+      wire as WireMessage,
+      checked.signedBy,
+      { gate: this.inbound, admission, meta },
+      configurationDecision,
+    );
+    if (blocked) return blocked;
+    this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
+    const rememberCredentials = isMessagePacket(wire)
+      ? this.inbound.stageCredentials(msg)
+      : undefined;
+    const receivedWireDigest = this.inbound.replayDigest(wire);
+    if (receivedWireDigest) this.seenByWireDigest.set(receivedWireDigest, msg.id);
+    const replayIdentity = {
       digest: msgDigest,
+      ...(receivedWireDigest ? { wireDigest: receivedWireDigest } : {}),
+      ...(admittedDocumentDigest ? { documentDigest: admittedDocumentDigest } : {}),
+      ...(checked.signedBy ? { senderKid: checked.signedBy.kid } : {}),
       expiresAt: msg.expiresAt,
+      conversation: msg.conversation,
+    };
+    this.state.seen[msg.id] = {
+      ...replayIdentity,
       disposition: "processing",
       responses: [],
-      conversation: msg.conversation,
     };
     this.record({
       type: "message-in",
@@ -1093,21 +7149,94 @@ export class AgentRuntime {
       at,
     });
 
-    const outbound = await this.dispatch(msg);
+    if (
+      wire &&
+      typeof wire === "object" &&
+      ((wire as WireMessage).format === "awp-jws-compact/0.1" || isMessagePacket(wire))
+    )
+      this.state.recordMessages[msg.id] = {
+        direction: "in",
+        conversation: msg.conversation,
+        digest: msgDigest,
+        jws: isMessagePacket(wire) ? encodeMessageProof(wire) : (wire as { jws: string }).jws,
+        credentialsAdmitted: false,
+        recordedAt: at,
+        envelopeDigest: isMessagePacket(wire)
+          ? digestBytes(wire.jsonld)
+          : digestBytes((wire as { jws: string }).jws),
+      };
+    this.retainedMessageViews.set(msg.id, msg);
+    let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
+    try {
+      outbound = await this.dispatch(msg, checked.signedBy);
+    } catch (error) {
+      if (
+        !(error instanceof MessageReleaseError) ||
+        (error.result.reason !== "stopped-by-principal" &&
+          error.result.reason !== "budget-exceeded")
+      )
+        throw error;
+      outbound = {
+        disposition: admission.admitted ? "accepted" : error.result.disposition,
+        reason: error.result.reason,
+        outbound: [
+          ...this.state.seen[msg.id]!.responses.map((id) => this.state.outbox[id])
+            .filter((entry): entry is OutboxEntry => !!entry)
+            .map((entry) => this.outboundFromEntry(entry)),
+          ...error.result.outbound,
+        ],
+        pending: error.result.pendingApproval,
+      };
+    }
+    const record = this.state.recordMessages[msg.id];
+    const admitted =
+      admission.admitted &&
+      outbound.disposition === "accepted" &&
+      (outbound.reason === undefined ||
+        outbound.reason === "stopped-by-principal" ||
+        outbound.reason === "budget-exceeded");
+    if (admitted && rememberCredentials && record)
+      this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];
+    if (admitted && conv && ["invoke", "accept", "challenge"].includes(msg.kind)) {
+      const operation = msg.kind === "invoke" ? msg.body.operation : conv.operation;
+      if (operation && this.contentProfiles.get(operationKey(operation))?.proseReply)
+        this.setDomain(
+          `_replyAdmission:${msg.id}`,
+          { digest: msgDigest, conversation: conv.id },
+          conv.id,
+        );
+    }
     const recorded = this.state.seen[msg.id]?.responses ?? [];
     this.state.seen[msg.id] = {
-      digest: msgDigest,
-      expiresAt: msg.expiresAt,
+      ...replayIdentity,
       disposition: outbound.disposition,
       responses: [...new Set([...recorded, ...outbound.outbound.map((o) => o.id)])],
-      conversation: msg.conversation,
     };
+    const retry = this.trustRetry;
+    // Checkpoint the trust decision with the accepted replay result.
+    if (retry && admission.admitted && (admitted || outbound.disposition === "pending-approval")) {
+      const { kid, party, purpose, expiresAt } = retry.pin;
+      this.state.usedApprovals[retry.approvalId] = true;
+      delete this.state.trustHolds[retry.requestId];
+      this.state.trustPins.push(retry.pin);
+      this.record({
+        type: "trust-pinned",
+        requestId: retry.requestId,
+        kid,
+        party,
+        purpose,
+        expiresAt,
+        at,
+      });
+    }
     this.persist();
+    if (admitted) rememberCredentials?.();
     return this.result(outbound.disposition, {
       messageId: msg.id,
       kind: msg.kind,
       conversation: msg.conversation,
+      ...(admitted ? { admitted: true, messageDigest: msgDigest } : {}),
       ...(conv ? { phase: conv.phase } : {}),
       outbound: outbound.outbound,
       ...(outbound.reason ? { reason: outbound.reason } : {}),
@@ -1116,35 +7245,555 @@ export class AgentRuntime {
     });
   }
 
-  private async dispatch(msg: AnyMessage): Promise<{
+  private configurationFloor(msg: AnyMessage): string | undefined {
+    const conv = this.state.conversations[msg.conversation];
+    // The intended peer may answer an opening it could not join with a closing notice.
+    if (
+      conv &&
+      conv.peer.actor === msg.from.actor &&
+      this.isUnsupportedClosingNotice(msg) &&
+      !conv.history.some((h) => h.direction === "in")
+    )
+      return undefined;
+    return conv?.configuration;
+  }
+
+  private configurationMemorySlot(
+    party: Iri,
+    at: string,
+    admission?: Admission,
+  ): Omit<ConfigurationMemoryEviction, "at"> | undefined {
+    const memory = this.state.strongestConfigurations ?? {};
+    if (Object.hasOwn(memory, party) || Object.keys(memory).length < this.limits.maxSeenMessages)
+      return undefined;
+
+    let oldestTime = Date.parse(at) - this.replayWindowMs;
+    let oldest: Omit<ConfigurationMemoryEviction, "at"> | undefined;
+    for (const [candidate, { configuration, lastSeenAt }] of Object.entries(memory)) {
+      if (!lastSeenAt) continue;
+      const time = Date.parse(lastSeenAt);
+      if (time < oldestTime) {
+        oldestTime = time;
+        oldest = {
+          party: candidate,
+          ...(configuration === UNKNOWN_EVICTED_CONFIGURATION ? {} : { configuration }),
+          lastSeenAt,
+        };
+      }
+    }
+    if (oldest) return oldest;
+
+    this.refuseConfigurationMemorySlot(at, "sender configuration memory is full", admission);
+  }
+
+  private refuseConfigurationMemorySlot(at: string, detail: string, admission?: Admission): never {
+    admission?.refuse("capacity", detail);
+    this.record({ type: "rejection", reason: "capacity", detail, at });
+    throw new RejectError("capacity", detail);
+  }
+
+  private restoreConfigurationEvictions(): string | undefined {
+    const memory = this.state.strongestConfigurations ?? {};
+    const seedTimes: number[] = [];
+    const now = this.now();
+    const cutoff = Date.parse(now) - this.replayWindowMs;
+    let warning: string | undefined;
+    const restore = (eviction: ConfigurationMemoryEviction) => {
+      if (!this.state.configurationEvictionTimes) {
+        const time = Date.parse(eviction.at);
+        if (time > cutoff) seedTimes.push(time);
+      }
+      if (!Object.hasOwn(memory, eviction.party)) this.addConfigurationEviction(eviction);
+    };
+    const readEviction = (row: LedgerEntry): ConfigurationMemoryEviction | undefined => {
+      if (row?.record?.type !== "configuration-memory-evicted") return undefined;
+      const { party, configuration, lastSeenAt, at } = row.record;
+      if (typeof party !== "string" || !isIri(party)) return undefined;
+      return {
+        party,
+        ...(typeof configuration === "string" &&
+        isIri(configuration) &&
+        configuration !== UNKNOWN_EVICTED_CONFIGURATION
+          ? { configuration }
+          : {}),
+        lastSeenAt: typeof lastSeenAt === "string" && isIsoInstant(lastSeenAt) ? lastSeenAt : now,
+        at: typeof at === "string" && isIsoInstant(at) ? at : now,
+      };
+    };
+    const saved = this.state.configurationEvictions;
+    if (saved) {
+      for (const eviction of saved) restore(eviction);
+    } else {
+      // Only legacy snapshots need the ledger. Respect the saved checkpoint if the writer ran ahead.
+      const head = this.state.ledgerAuditHead ?? this.trustedAuditHead();
+      if (head?.seq !== LEDGER_GENESIS.seq) {
+        const entries = this.auditEntries();
+        const prefix = head ? entries.filter(({ seq }) => seq <= head.seq) : entries;
+        const check =
+          head || this.ledger.requiresTrustedCheckpoint
+            ? verifyLedgerAtHead(prefix, head)
+            : verifyLedger(prefix);
+        if (!check.ok) warning = check.problem ?? "ledger verification failed";
+        // Only a headless legacy record may split at the first bad row: its self-consistent prefix
+        // is all such a record ever offered. With a trusted head (or a required one), rows before
+        // a failure are not authenticated by it, so none of them count as verified.
+        const splittable =
+          !head &&
+          !this.ledger.requiresTrustedCheckpoint &&
+          check.firstBadIndex !== undefined &&
+          verifyLedger(prefix.slice(0, check.firstBadIndex)).ok;
+        const verified = check.ok ? prefix : splittable ? prefix.slice(0, check.firstBadIndex) : [];
+        for (const row of verified) {
+          const eviction = readEviction(row);
+          if (eviction) restore(eviction);
+        }
+        if (!check.ok) {
+          const evictions = this.configurationEvictions;
+          const retained = [...evictions.values()];
+          for (const row of prefix.slice(verified.length)) {
+            if (evictions.size >= this.limits.maxSeenMessages) break;
+            const eviction = readEviction(row);
+            if (!eviction) continue;
+            const { party, lastSeenAt, at } = eviction;
+            if (!Object.hasOwn(memory, party) && !evictions.has(party))
+              evictions.set(party, { party, lastSeenAt, at });
+          }
+          // Put uncertain floors first so future evictions also discard them before verified ones.
+          for (const eviction of retained) this.addConfigurationEviction(eviction);
+        }
+      }
+    }
+    this.state.configurationEvictions = [...this.configurationEvictions.values()];
+    if (
+      !this.state.configurationEvictionTimes &&
+      (warning || (seedTimes.length && this.configurationEvictionCap > 0))
+    )
+      this.state.configurationEvictionTimes = seedTimes
+        .sort((a, b) => a - b)
+        .slice(Math.max(0, seedTimes.length - this.configurationEvictionCap));
+    return warning;
+  }
+
+  private warnConfigurationEvictionSeed(detail: string): void {
+    const type = "configuration-eviction-seed-warning";
+    if (!this.ledger.requiresTrustedCheckpoint || this.ledgerAuditTrusted) {
+      this.record({ type, detail, at: this.now() });
+    } else {
+      const caption = `Configuration eviction seeding could not verify the ledger: ${detail}.`;
+      if (this.presentationSink)
+        this.presentationSink.emit({ part: "record", kind: "record", reason: type, caption });
+      else console.warn(caption);
+    }
+  }
+
+  private addConfigurationEviction(eviction: ConfigurationMemoryEviction): void {
+    const evictions = this.configurationEvictions;
+    evictions.delete(eviction.party);
+    evictions.set(eviction.party, eviction);
+    if (evictions.size > this.limits.maxSeenMessages) {
+      const oldest = evictions.keys().next();
+      if (!oldest.done) evictions.delete(oldest.value);
+    }
+  }
+
+  private rememberConfiguration(
+    party: Iri,
+    configuration: string,
+    approvedUnknownFloor = false,
+  ): void {
+    if (
+      !this.options.accepted.includes(configuration) ||
+      configuration === UNKNOWN_EVICTED_CONFIGURATION
+    )
+      return;
+    const at = this.now();
+    const previous = this.rememberedConfiguration(party);
+    if (previous === UNKNOWN_EVICTED_CONFIGURATION && !approvedUnknownFloor) {
+      // A represented party's unknown floor can only be resolved by approval of that floor.
+      const memory = this.state.strongestConfigurations;
+      if (memory?.[party]) memory[party] = { ...memory[party], lastSeenAt: at };
+      return;
+    }
+    const eviction = this.configurationMemorySlot(party, at);
+    this.state.strongestConfigurations ??= {};
+    const memory = this.state.strongestConfigurations;
+    // Claim the slot only once the new party has passed the authority check.
+    if (eviction) {
+      const times = this.configurationEvictionsInWindow(at);
+      if (times.length >= this.configurationEvictionCap)
+        this.refuseConfigurationMemorySlot(
+          at,
+          "sender configuration eviction limit reached",
+          this.admission,
+        );
+      this.record({ type: "configuration-memory-evicted", ...eviction, at });
+      times.push(Date.parse(at));
+      this.state.configurationEvictionTimes = times;
+      if (times.length === this.configurationEvictionAlertThreshold)
+        this.record({ type: "configuration-eviction-burst", count: times.length, at });
+    }
+    const returned = this.configurationEvictions.delete(party);
+    if (eviction) {
+      delete memory[eviction.party];
+      this.addConfigurationEviction({ ...eviction, at });
+    }
+    if (returned || eviction)
+      this.state.configurationEvictions = [...this.configurationEvictions.values()];
+    memory[party] = {
+      configuration:
+        previous &&
+        previous !== UNKNOWN_EVICTED_CONFIGURATION &&
+        !configurationAtLeast(configuration, previous)
+          ? previous
+          : configuration,
+      lastSeenAt: at,
+    };
+  }
+
+  private configurationEvictionsInWindow(at: string): number[] {
+    return withinWindow(
+      this.state.configurationEvictionTimes ?? [],
+      Date.parse(at),
+      this.replayWindowMs,
+    );
+  }
+
+  private rememberedConfiguration(party: Iri): string | undefined {
+    const evicted = this.configurationEvictions.get(party);
+    return (
+      this.state.strongestConfigurations?.[party]?.configuration ??
+      (evicted && (evicted.configuration ?? UNKNOWN_EVICTED_CONFIGURATION))
+    );
+  }
+
+  private representedPartyForCapacity(
+    msg: AnyMessage,
+    conv: ConversationState | undefined,
+  ): Iri | undefined {
+    const party = msg.from.onBehalfOf;
+    if (!party || this.rememberedConfiguration(party) === UNKNOWN_EVICTED_CONFIGURATION)
+      return undefined;
+    const operation =
+      msg.kind === "accept"
+        ? conv?.operation
+        : msg.kind === "propose" || (msg.kind === "invoke" && msg.body.basis.kind !== "public")
+          ? msg.body.operation
+          : undefined;
+    const handler = operation && this.handlers.get(operationKey(operation));
+    if (
+      !handler?.requiresRepresentation ||
+      (msg.kind === "invoke" && !handler.onInvoke) ||
+      (msg.kind === "propose" &&
+        (!handler.onProposal || handler.description.pattern !== "negotiate"))
+    )
+      return undefined;
+    // A representation can only establish the claimed party. Test its slot without claiming it
+    // or using its floor for the approval. The authority check still verifies the representation.
+    return party;
+  }
+
+  private async checkInboundConfiguration(
+    msg: AnyMessage,
+    messageDigest: string,
+    wire: WireMessage,
+    sender: Extract<IntegrityResult, { ok: true }>["signedBy"],
+    ingress: ConfigurationIngress,
+    decision?: ConfigurationDecision,
+  ): Promise<StepResult | undefined> {
+    if (
+      !sender ||
+      !this.options.accepted.includes(msg.configuration) ||
+      this.isUnsupportedClosingNotice(msg)
+    )
+      return undefined;
+    const at = this.now();
+    const { party, subject } = sender;
+    const previous = party
+      ? (this.rememberedConfiguration(party) ?? decision?.previous)
+      : undefined;
+    const refused = this.state.configurationRefusals?.[messageDigest];
+    if (decision?.approve === false || (refused && instantBefore(at, refused))) {
+      decision?.consume();
+      this.state.configurationRefusals ??= {};
+      this.state.configurationRefusals[messageDigest] = msg.expiresAt;
+      return this.refuseConfigurationStepDown(msg, ingress, party, previous);
+    }
+    const conv = this.state.conversations[msg.conversation];
+    const opening =
+      !conv || (conv.peer.actor === subject && !conv.history.some((h) => h.direction === "in"));
+    const floor = opening
+      ? (previous ??
+        (!party
+          ? this.acceptedConfigurationList().find(
+              (id) =>
+                configurationAtLeast(id, msg.configuration) &&
+                !configurationAtLeast(msg.configuration, id),
+            )
+          : undefined))
+      : undefined;
+    const needsApproval = floor !== undefined && !configurationAtLeast(msg.configuration, floor);
+    const capacityParty =
+      party ??
+      (!ingress.settlement && (needsApproval || decision)
+        ? this.representedPartyForCapacity(msg, conv)
+        : undefined);
+    const eviction =
+      capacityParty && this.configurationMemorySlot(capacityParty, at, ingress.admission);
+    if (eviction && this.configurationEvictionsInWindow(at).length >= this.configurationEvictionCap)
+      this.refuseConfigurationMemorySlot(
+        at,
+        "sender configuration eviction limit reached",
+        ingress.admission,
+      );
+    decision?.consume();
+    if (needsApproval) {
+      const evicted = !!party && this.configurationEvictions.has(party);
+      return this.checkConfigurationStepDown(
+        msg,
+        messageDigest,
+        wire,
+        ingress,
+        sender,
+        floor,
+        previous,
+        evicted,
+        decision,
+      );
+    }
+    return undefined;
+  }
+
+  private async checkConfigurationStepDown(
+    msg: AnyMessage,
+    messageDigest: string,
+    wire: WireMessage,
+    ingress: ConfigurationIngress,
+    sender: { party?: Iri; subject: Iri },
+    floor: string,
+    previous: string | undefined,
+    evicted: boolean,
+    decision?: ConfigurationDecision,
+  ): Promise<StepResult | undefined> {
+    const at = this.now();
+    this.state.configurationHolds ??= {};
+    this.state.configurationRefusals ??= {};
+    const holds = this.state.configurationHolds;
+    const refusals = this.state.configurationRefusals;
+    for (const [digest, hold] of Object.entries(holds))
+      if (!instantBefore(at, hold.expiresAt)) delete holds[digest];
+    for (const [digest, expiresAt] of Object.entries(refusals))
+      if (!instantBefore(at, expiresAt)) delete refusals[digest];
+
+    const { gate, meta } = ingress;
+    const identity = sender.party ?? sender.subject;
+    const intent = gate.configurationDecision(msg, messageDigest, identity, floor, previous);
+    const digest = actionDigest(intent);
+    const allowed =
+      !this.stopped &&
+      instantBefore(at, msg.expiresAt) &&
+      this.mandateDecision(intent, at, new Map()).outcome === "approval-required";
+    if (!allowed) return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+    if (decision?.digest === digest && decision.approve) {
+      ingress.admission.approvedUnknownConfigurationFloor =
+        previous === UNKNOWN_EVICTED_CONFIGURATION;
+      return undefined;
+    }
+    const prior = Object.values(holds).find((hold) => hold.messageId === msg.id);
+    if (prior && prior.intent.parameters.message !== messageDigest)
+      this.reject("replay-conflict", "held message id reused with different content");
+    if (!holds[digest]) {
+      if (
+        Object.keys(holds).length >= this.limits.maxOpenConversations ||
+        Object.keys(holds).length + Object.keys(refusals).length >= this.limits.maxSeenMessages
+      )
+        return this.refuseConfigurationStepDown(msg, ingress, sender.party, previous);
+      const hold: ConfigurationHold = {
+        intent,
+        messageId: msg.id,
+        wire: copyData(wire),
+        ...(meta.binding ? { binding: meta.binding } : {}),
+        ...(meta.admissionReceipt ? { admissionReceipt: meta.admissionReceipt } : {}),
+        ...(ingress.settlement ? { settlement: true } : {}),
+        expiresAt: msg.expiresAt,
+      };
+      holds[digest] = hold;
+      gate.askConfigurationDecision(intent, digest);
+      const prompt = this.approvalQuestions.get(digest);
+      this.approvalQuestions.delete(digest);
+      if (prompt) holds[digest] = { ...hold, prompt };
+      this.record({
+        type: "configuration-approval-requested",
+        actionDigest: digest,
+        conversation: msg.conversation,
+        party: identity,
+        ...(previous ? { previous } : { stronger: floor }),
+        ...(evicted ? { evicted: true } : {}),
+        offered: msg.configuration,
+        at: this.now(),
+      });
+    }
+    this.persist();
+    return this.result("pending-approval", {
+      conversation: msg.conversation,
+      reason: "approval-required",
+      pendingApproval: { actionDigest: digest, intent: copyData(intent) },
+      outbound: [],
+    });
+  }
+
+  private refuseConfigurationStepDown(
+    msg: AnyMessage,
+    ingress: ConfigurationIngress,
+    party?: Iri,
+    previous?: string,
+  ): Promise<StepResult> {
+    if (!ingress.settlement)
+      return this.refuseConfiguration(msg, party, msg.configuration, previous);
+    const reason = "unsupported-configuration";
+    ingress.admission.refuse(
+      reason,
+      "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    this.persist();
+    return Promise.resolve(this.result("rejected", { reason, outbound: [] }));
+  }
+
+  private async refuseConfiguration(
+    msg: AnyMessage,
+    party?: Iri,
+    refusedConfiguration?: string,
+    refusalFloor?: string,
+  ): Promise<StepResult> {
+    const reason = "unsupported-configuration";
+    this.admission?.refuse(
+      reason,
+      "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    const configuration =
+      this.options.accepted.includes(msg.configuration) &&
+      this.canReplyWithConfiguration(msg.configuration)
+        ? msg.configuration
+        : this.acceptedConfigurationList().find((id) => this.canReplyWithConfiguration(id));
+    const outbound: OutboundMessage[] = [];
+    const actor = msg.from.actor;
+    const conv = this.state.conversations[msg.conversation];
+    const opening =
+      msg.kind === "describe" ||
+      msg.kind === "invoke" ||
+      (msg.kind === "propose" && msg.body.round === 1);
+    if (
+      !this.stopped &&
+      configuration &&
+      actor &&
+      (conv
+        ? conv.peer.actor === actor &&
+          !isTerminal(conv.phase) &&
+          !["unsupported", "refuse", "indeterminate"].includes(msg.kind)
+        : opening)
+    ) {
+      if (!conv) {
+        this.guardCapacity();
+        this.saveConversation(
+          openConversation({
+            id: msg.conversation,
+            role: "responder",
+            peer: { actor, ...(party ? { party } : {}) },
+            at: this.now(),
+          }),
+        );
+      }
+      outbound.push(
+        await this.emit(
+          msg.conversation,
+          "unsupported",
+          { ref: this.registerIdentifier(msg.id), reason },
+          {
+            configuration,
+            inReplyTo: msg.id,
+            force: true,
+            refusalOperation: interactionOperation(msg),
+            refusedConfiguration,
+            refusalFloor,
+          },
+        ),
+      );
+    }
+    this.persist();
+    return this.result("rejected", { reason, outbound });
+  }
+
+  private acceptedConfigurationList(operation?: OperationRef): string[] {
+    const handler = operation && this.handlers.get(operationKey(operation));
+    if (operation && !handler) return [];
+    return CONFIGURATION_PREFERENCE.filter(
+      (id) =>
+        this.options.accepted.includes(id) &&
+        alternativeInstalled(this.options.gates ?? {}, id) &&
+        (handler?.description.access !== "represented" ||
+          configurationById(id)?.requesterAuthentication === "selected"),
+    );
+  }
+
+  private canReplyWithConfiguration(id: string): boolean {
+    const suite = configurationById(id)?.integrity;
+    return (
+      suite?.status === "selected" &&
+      this.keysByAlg.has(suite.alg) &&
+      alternativeInstalled(this.options.gates ?? {}, id)
+    );
+  }
+
+  private acknowledgesAcceptance(
+    message: AnyMessage,
+    conv: ConversationState,
+    acceptance: Iri,
+  ): boolean {
+    return (
+      conv.agreement !== undefined &&
+      conv.peer.actor !== undefined &&
+      message.from.actor === conv.peer.actor &&
+      (!conv.peer.party || message.from.onBehalfOf === conv.peer.party) &&
+      (message.inReplyTo === acceptance ||
+        ("ref" in message.body &&
+          (message.body.ref === acceptance || message.body.ref === conv.agreement)) ||
+        ((message.kind === "invoke" || message.kind === "deliver") &&
+          message.body.basis.kind === "agreement" &&
+          message.body.basis.agreement === conv.agreement))
+    );
+  }
+
+  private async dispatch(
+    msg: AnyMessage,
+    sender: Extract<IntegrityResult, { ok: true }>["signedBy"],
+  ): Promise<{
     disposition: Disposition;
     outbound: OutboundMessage[];
     reason?: string;
     detail?: string;
     pending?: { actionDigest: string; intent: ActionIntent };
   }> {
+    if (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id) {
+      this.receiveNamedApproval(msg, sender?.subject);
+      return { disposition: "accepted", outbound: [] };
+    }
     const opening =
       msg.kind === "describe" ||
       msg.kind === "invoke" ||
       (msg.kind === "propose" && msg.body.round === 1);
+    const peerNotice =
+      msg.kind === "refuse" ||
+      msg.kind === "challenge" ||
+      msg.kind === "unsupported" ||
+      msg.kind === "indeterminate";
     let conv = this.state.conversations[msg.conversation];
+    const withdrawal = msg.kind === "refuse" && msg.body.termsDigest !== undefined;
     let created = false;
 
-    // Profile and configuration acceptance. One exception: a peer that does not accept our
-    // configuration can only answer under one of its own. Such an authenticated notice may
-    // close a conversation WE opened (it can only stop us, never cause an action).
-    const closingNotice =
-      Boolean(conv) &&
-      conv?.role === "initiator" &&
-      msg.kind === "unsupported" &&
-      (msg.body.reason === "unsupported-configuration" ||
-        msg.body.reason === "unsupported-profile");
     if (
-      !closingNotice &&
-      (msg.profile !== PILOT_PROFILE || !this.options.accepted.includes(msg.configuration))
+      !this.options.accepted.includes(msg.configuration) &&
+      !this.isUnsupportedClosingNotice(msg)
     ) {
-      const reason: ReasonCode =
-        msg.profile !== PILOT_PROFILE ? "unsupported-profile" : "unsupported-configuration";
+      const reason = "unsupported-configuration";
       if (!conv && opening && msg.from.actor && this.acceptedAnyway(msg)) {
         this.admission?.refuse(reason, "configuration not accepted");
         const created = this.createResponder(msg);
@@ -1156,6 +7805,7 @@ export class AgentRuntime {
             inReplyTo: msg.id,
             configuration: this.pickReplyConfiguration(msg),
             force: true,
+            refusalOperation: interactionOperation(msg),
           },
         );
         return { disposition: "accepted", outbound: [out], reason };
@@ -1170,6 +7820,8 @@ export class AgentRuntime {
           "message from a different actor than the conversation peer",
         );
       }
+      if (withdrawal && conv.peer.party && msg.from.onBehalfOf !== conv.peer.party)
+        this.reject("protocol-violation", "withdrawal from a different party than the offeror");
       if (!conv.peer.actor && msg.from.actor) {
         this.reject("protocol-violation", "conversation peer is anonymous");
       }
@@ -1177,7 +7829,17 @@ export class AgentRuntime {
         !isTerminal(conv.phase) &&
         Date.parse(this.now()) - Date.parse(conv.openedAt) > this.limits.conversationTtlMs
       ) {
-        conv = this.apply(conv, { type: "expire", at: this.now() });
+        if (withdrawal && !conv.agreement)
+          this.reject("protocol-violation", "a withdrawal cannot close an expired offer", {
+            conversation: conv.id,
+          });
+        if (!withdrawal) {
+          if (peerNotice)
+            this.reject("conversation-closed", "conversation is expired", {
+              conversation: conv.id,
+            });
+          conv = this.apply(conv, { type: "expire", at: this.now() });
+        }
       }
     } else {
       if (!opening) this.reject("protocol-violation", `no conversation for ${msg.kind}`);
@@ -1185,12 +7847,64 @@ export class AgentRuntime {
       created = true;
     }
 
+    const agreement =
+      withdrawal && conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const sentAcceptIndex = conv.agreement
+      ? conv.history.findLastIndex(
+          ({ kind, direction }) => kind === "accept" && direction === "out",
+        )
+      : -1;
+    const sentAccept = conv.history[sentAcceptIndex];
+    const conversation = conv;
+    const acknowledged =
+      withdrawal &&
+      conv.agreement &&
+      (conv.peerAcknowledgedAgreement === conv.agreement ||
+        (sentAccept &&
+          conv.history.slice(sentAcceptIndex + 1).some(({ id, direction }) => {
+            const reply = direction === "in" ? this.retainedMessageViews.get(id) : undefined;
+            return (
+              reply !== undefined && this.acknowledgesAcceptance(reply, conversation, sentAccept.id)
+            );
+          })));
+    if (acknowledged)
+      this.reject("protocol-violation", "the offeror already acknowledged the acceptance", {
+        conversation: conv.id,
+      });
+    const crossing =
+      agreement?.offeror.actor === msg.from.actor &&
+      agreement?.acceptor.actor === this.identity.actor
+        ? agreement
+        : undefined;
+    // An acceptance with only the offeror's credential proof can leave a provisional
+    // conversation without an installed agreement. The withdrawal still closes it.
+    const retainedAccept =
+      sentAccept && !agreement ? this.retainedMessageViews.get(sentAccept.id) : undefined;
+    const withdrawalAgreement =
+      crossing ??
+      (retainedAccept?.kind === "accept" && retainedAccept.body.agreement === conv.agreement
+        ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
+        : undefined);
+    if (
+      withdrawal &&
+      this.offerLapsed(
+        msg.body.ref,
+        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+      ) &&
+      (crossing?.crossingEligible !== true ||
+        crossing.offer !== msg.body.ref ||
+        crossing.termsDigest !== msg.body.termsDigest)
+    )
+      this.reject("protocol-violation", "a withdrawal cannot name an offer past its time", {
+        conversation: conv.id,
+      });
     const next = transition(
       conv,
       {
         type: "message",
         direction: "in",
-        message: msg,
+        withdrawalAgreement,
+        message: copyData(msg!),
         at: this.now(),
         agreementDelivery: conv.operation
           ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
@@ -1227,7 +7941,20 @@ export class AgentRuntime {
       }
       this.reject(next.reason, next.detail, { conversation: conv.id });
     }
-    conv = this.saveConversation(next.state);
+    const nextState =
+      sentAccept && this.acknowledgesAcceptance(msg, conv, sentAccept.id)
+        ? { ...next.state, peerAcknowledgedAgreement: conv.agreement }
+        : next.state;
+    if (peerNotice) return this.onClosed(nextState, msg, crossing);
+    conv = this.saveConversation(nextState);
+    const declaredPurpose =
+      msg.kind === "invoke"
+        ? msg.body.purpose
+        : msg.kind === "propose"
+          ? msg.body.terms.purpose
+          : undefined;
+    if (typeof declaredPurpose === "string")
+      this.setDomain(`_purpose:${conv.id}`, declaredPurpose, conv.id);
 
     switch (msg.kind) {
       case "describe":
@@ -1238,11 +7965,6 @@ export class AgentRuntime {
         return this.onPropose(conv, msg);
       case "accept":
         return this.onAccept(conv, msg);
-      case "refuse":
-      case "challenge":
-      case "unsupported":
-      case "indeterminate":
-        return this.onClosed(conv, msg);
       case "invoke":
         return this.onInvoke(conv, msg);
       case "deliver":
@@ -1250,6 +7972,57 @@ export class AgentRuntime {
       case "receipt":
         return this.onReceipt(conv, msg);
     }
+  }
+
+  private receiveNamedApproval(msg: Message<"invoke">, requester: Iri | undefined): void {
+    if (!this.options.accepted.includes(msg.configuration))
+      this.reject(
+        "unsupported-configuration",
+        "The approval request configuration is not accepted.",
+      );
+    if (!requester) this.reject("unsigned-not-allowed", "An approval request must be signed.");
+    if (!this.identity.party || msg.to?.party !== this.identity.party)
+      this.reject("wrong-audience", "The approval request is addressed to a different principal.");
+    const at = this.now();
+    if (!instantBefore(at, msg.expiresAt)) this.reject("expired", "The approval request expired.");
+    const input = namedApprovalInputSchema.safeParse(msg.body.input);
+    if (
+      !input.success ||
+      msg.body.operation.version !== NAMED_APPROVAL_OPERATION.version ||
+      msg.body.basis.kind !== "public" ||
+      msg.body.challenge ||
+      msg.body.purpose ||
+      msg.inReplyTo ||
+      msg.authorship ||
+      msg.content?.length ||
+      msg.evidence?.length
+    )
+      this.reject("malformed", "Invalid named approval request.");
+    this.state.namedApprovalInbox ??= {};
+    const inbox = this.state.namedApprovalInbox;
+    for (const [id, request] of Object.entries(inbox))
+      if (!instantBefore(at, request.expiresAt)) delete inbox[id];
+    if (Object.keys(inbox).length >= this.limits.maxSeenMessages)
+      this.reject("capacity", "The named approval inbox is full.");
+    this.admission?.admitNamedApproval(msg);
+    inbox[msg.id] = {
+      ...input.data,
+      requestId: msg.id,
+      requester,
+      conversation: msg.conversation,
+      expiresAt: msg.expiresAt,
+      configuration: msg.configuration,
+    };
+  }
+
+  /** An authenticated unsupported notice can only close a conversation we opened. */
+  private isUnsupportedClosingNotice(msg: AnyMessage): boolean {
+    return (
+      msg.kind === "unsupported" &&
+      (msg.body.reason === "unsupported-configuration" ||
+        msg.body.reason === "unsupported-profile") &&
+      this.state.conversations[msg.conversation]?.role === "initiator"
+    );
   }
 
   /** An unsupported opening message from a pinned actor still earns an explicit answer. */
@@ -1290,11 +8063,17 @@ export class AgentRuntime {
   }
 
   private async onDescribe(conv: ConversationState, msg: Message<"describe">) {
-    const refused = await this.admitToCore(conv, msg);
+    // Fixed protocol processing is outside the core. Track it if a core hook reads it.
+    const refused = await this.admitToCore(
+      conv,
+      msg,
+      [...this.handlers.values()].some((h) => !!h.describeFor),
+    );
     if (refused) return refused;
     let extensions: JsonObject | undefined;
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
     for (const h of this.handlers.values()) {
-      const ext = await h.describeFor?.(this.context(conv, msg), msg.evidence ?? []);
+      const ext = await h.describeFor?.(this.context(conv, msg), evidence);
       if (ext) extensions = { ...(extensions ?? {}), ...ext };
     }
     const description = this.description(extensions) as unknown as JsonObject;
@@ -1302,8 +8081,30 @@ export class AgentRuntime {
     return { disposition: "accepted" as const, outbound: [out] };
   }
 
+  /** The describe hook reads carried evidence directly, including precedence losers. */
+  private trackDescribeEvidence(task: string, evidence: readonly EvidenceItem[]): void {
+    const items = this.gateMemory.contexts[task];
+    if (!items?.some((item) => item.kind === "precedence-hold" && item.statement)) return;
+    const digests = new Set<string>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        digests.add(digestOf(unverifiedEvidenceClaim(item)));
+      } catch {
+        /* This evidence does not identify a statement revision. */
+      }
+    }
+    for (const [index, item] of items.entries()) {
+      if (item.kind === "precedence-hold" && item.statement && digests.has(item.digest))
+        items[index] = { ...item, exposedToCore: true };
+    }
+  }
+
   private async onDescription(conv: ConversationState, msg: Message<"description">) {
-    const refused = await this.admitToCore(conv, msg);
+    const startPlan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
+    const readsDescription =
+      startPlan && !!this.handlers.get(operationKey(startPlan.operation))?.vetDescription;
+    const refused = await this.admitToCore(conv, msg, !!readsDescription);
     if (refused) return refused;
     const peer = readPeerDescription(msg.body.description);
     const plan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
@@ -1340,7 +8141,7 @@ export class AgentRuntime {
       const out = await this.emit(
         conv.id,
         "unsupported",
-        { ref: msg.id, reason: selection.reason, detail: selection.detail },
+        { ref: msg.id, reason: selection.reason },
         { inReplyTo: msg.id },
       );
       return {
@@ -1373,7 +8174,7 @@ export class AgentRuntime {
       const out = await this.emit(
         conv.id,
         "unsupported",
-        { ref: msg.id, reason: vet.reason, detail: vet.detail },
+        { ref: msg.id, reason: vet.reason },
         { inReplyTo: msg.id },
       );
       return {
@@ -1428,6 +8229,19 @@ export class AgentRuntime {
         "termsDigest does not match terms",
       );
     }
+    if (msg.body.terms.compensation) {
+      try {
+        this.paymentOffers.set(msg.body.termsDigest, await readPaymentOffer(msg.body.terms));
+      } catch {
+        return this.replyClose(
+          conv,
+          msg,
+          "refuse",
+          "protocol-violation",
+          "The RDF offer does not match its stated service terms.",
+        );
+      }
+    }
     this.setDomain(`_offer:${msg.id}`, msg.body.terms as Json, conv.id);
     if (handler.termsSchema) {
       const parsed = handler.termsSchema.safeParse(msg.body.terms);
@@ -1454,6 +8268,13 @@ export class AgentRuntime {
         rep.reason ?? "representation-invalid",
         "representation not accepted",
       );
+    }
+    const credentialFailure = await this.inbound.checkAgreementCredential(
+      agreementMessageNode(msg)!,
+    );
+    if (credentialFailure) {
+      this.admission?.refuse(credentialFailure, "The offered agreement credential is invalid.");
+      return this.replyClose(conv, msg, "refuse", credentialFailure as ReasonCode);
     }
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
@@ -1498,6 +8319,14 @@ export class AgentRuntime {
       );
       return { disposition: "accepted" as const, outbound: [out], reason: rep.reason };
     }
+    const credentialFailure = await this.inbound.checkAgreementCredential(
+      agreementMessageNode(msg)!,
+      agreementMessageNode(this.retainedMessageViews.get(msg.body.proposal)),
+    );
+    if (credentialFailure) {
+      this.admission?.refuse(credentialFailure, "No two-proof agreement has been established.");
+      return this.replyClose(conv, msg, "refuse", credentialFailure as ReasonCode);
+    }
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
     const agreement: Agreement = {
@@ -1516,6 +8345,7 @@ export class AgentRuntime {
     };
     this.state.agreements[agreement.id] = agreement;
     this.record(agreement);
+    this.installAgreementDuties(agreement);
     if (!handler?.onAgreement) return { disposition: "accepted" as const, outbound: [] };
     const plan = await handler.onAgreement(
       this.context(this.mustConversation(conv.id), msg, rep),
@@ -1528,15 +8358,28 @@ export class AgentRuntime {
   private async onClosed(
     conv: ConversationState,
     msg: Extract<AnyMessage, { kind: "refuse" | "challenge" | "unsupported" | "indeterminate" }>,
+    crossing?: Agreement,
   ) {
-    await this.admission?.complete(conv, msg);
-    if (msg.kind === "challenge" && conv.peer.party && conv.operation) {
-      // Kept so the outbound gate asks the principal for that approval next time (CORE-OUT-8).
-      this.setDomain(
-        `_challenge:${conv.peer.party}|${conv.operation.id}`,
-        msg.body.needs as unknown as Json,
-        conv.id,
-      );
+    const notice = peerConfigurationNotice(msg);
+    const admission = await this.admission?.complete(conv, msg);
+    if (admission && !admission.ok)
+      return {
+        disposition: "rejected" as const,
+        outbound: [],
+        reason: admission.reason,
+        detail: admission.detail,
+      };
+    if (crossing) this.voidAgreement(crossing, msg.id);
+    this.saveConversation(conv);
+    if (msg.kind === "challenge") {
+      this.setDomain(`_challenge:${conv.id}`, msg.body.needs as unknown as Json, conv.id);
+      this.record({
+        type: "challenged-by-peer",
+        conversation: conv.id,
+        challenge: msg.body.needs,
+        at: this.now(),
+      });
+      return { disposition: "accepted" as const, outbound: [] };
     }
     this.record({
       type: "closed-by-peer",
@@ -1545,12 +8388,80 @@ export class AgentRuntime {
       reason: msg.body.reason,
       at: this.now(),
     });
+    if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
+      this.record({
+        type: "offer-withdrawn",
+        conversation: conv.id,
+        offer: msg.body.ref,
+        termsDigest: msg.body.termsDigest,
+        by: "peer",
+        withdrawal: msg.id,
+        at: this.now(),
+      });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
-    handler?.onClosed?.(this.context(conv, msg), msg.kind, msg.body.reason);
     for (const [digest, p] of Object.entries(this.state.pending)) {
       if (p.conversation === conv.id) delete this.state.pending[digest];
     }
+    handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     return { disposition: "accepted" as const, outbound: [] };
+  }
+
+  private voidAgreement(agreement: Agreement, withdrawal: Iri): void {
+    const effects = Object.values(this.state.effects).filter(
+      (effect) => effect.conversation === agreement.conversation,
+    );
+    const duties = Object.values(this.state.duties.work).filter(
+      (duty) => duty.source === agreement.id,
+    );
+    this.record({
+      type: "agreement-voided",
+      agreement: agreement.id,
+      conversation: agreement.conversation,
+      withdrawal,
+      effects: effects
+        .filter((effect) => effect.attempts > 0)
+        .map((effect) => ({
+          activity: effect.activity,
+          key: effect.key,
+          attempts: effect.attempts,
+          outcome: effect.conclusion ?? "uncertain",
+        })),
+      duties: duties
+        .filter(({ status }) => status !== "pending")
+        .map(({ id, status }) => ({ id, status })),
+      released: Object.values(this.state.outbox)
+        .filter(({ conversation }) => conversation === agreement.conversation)
+        .map(({ id }) => id),
+      at: this.now(),
+    });
+    delete this.state.agreements[agreement.id];
+    if (
+      !Object.values(this.state.agreements).some(
+        ({ termsDigest }) => termsDigest === agreement.termsDigest,
+      )
+    ) {
+      this.paymentOffers.delete(agreement.termsDigest);
+      this.options.gates?.agreementCredential?.forget(agreement.termsDigest);
+    }
+    for (const duty of duties) delete this.state.duties.work[duty.id];
+    for (const transfer of [...this.state.duties.transfers, ...this.state.duties.incoming])
+      if (transfer.agreement === agreement.id) transfer.duties = [];
+    for (const effect of effects) {
+      if (effect.status === "planned") {
+        delete this.state.effects[effect.key];
+        delete this.state.domain[`_effectIntent:${effect.key}`];
+      } else if (effect.status === "attempting") {
+        this.state.effects[effect.key] = {
+          ...effect,
+          status: "concluded",
+          conclusion: "uncertain",
+          endedAt: this.now(),
+          receiptDisposition: "conversation-closed",
+        };
+      }
+    }
+    for (const entry of Object.values(this.state.outbox))
+      if (entry.conversation === agreement.conversation) delete this.state.outbox[entry.id];
   }
 
   private async onInvoke(conv: ConversationState, msg: Message<"invoke">) {
@@ -1565,6 +8476,12 @@ export class AgentRuntime {
       );
     }
     const publicAccess = msg.body.basis.kind === "public";
+    // Brief 31 §2.2: the gate records the refusal as its authority check; the wire reason
+    // stays credentials-required, which tells the asker what it lacks.
+    if (!msg.from.actor && (handler.description.access !== "public" || !publicAccess))
+      this.admission?.failAuthority(
+        "An unnamed requester may ask only for public operations; this one is restricted to named parties.",
+      );
     if (publicAccess && handler.description.access !== "public") {
       return this.replyClose(
         conv,
@@ -1605,6 +8522,23 @@ export class AgentRuntime {
       const askMore = this.admission?.askedFor;
       if (askMore) return this.replyChallenge(conv, msg, askMore);
       if (rep && rep.outcome !== "accepted") {
+        if (rep.reason === "approval-required" && rep.deciderRole) {
+          const detail = `The authority register records another holder's objection. Decision required from role ${rep.deciderRole} for ${handler.description.id}; message digest ${digestOf(msg)}.`;
+          this.inbound.verdictEvent("authority", "ask-principal", detail, {
+            reason: "approval-required",
+          });
+          this.inbound.decisionEvent("ask-principal", detail, "approval-required");
+          return {
+            disposition: "pending-approval" as const,
+            outbound: [],
+            reason: "approval-required",
+          };
+        }
+        if (rep.reason === "representation-out-of-scope" && !this.options.gates?.authorityChains) {
+          const detail = `A current mandate credential must cover ${handler.description.id}; accepted roles: ${this.options.gates?.organizations?.policy.requiredRoles[handler.description.id]?.join(", ") ?? "a representative authorized for this operation"}.`;
+          this.inbound.decisionEvent("ask-more", detail, rep.reason);
+          return this.replyClaimChallenge(conv, msg, rep.reason, detail);
+        }
         return this.replyClose(
           conv,
           msg,
@@ -1614,12 +8548,51 @@ export class AgentRuntime {
         );
       }
     }
+    if (handler.description.id === "urn:op:erasure-request" && !this.erasureAuthorised(msg)) {
+      this.inbound.verdictEvent(
+        "authority",
+        "fail",
+        "The requester is neither the subject nor an agreed onward sender.",
+        { reason: "representation-out-of-scope" },
+      );
+      return this.replyClose(
+        conv,
+        msg,
+        "refuse",
+        "representation-out-of-scope",
+        "erasure subject mismatch",
+      );
+    }
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
+    if (handler.description.id === "urn:op:erasure-request") {
+      const output = this.eraseRequested(msg);
+      const result = await this.applyReply(conv, msg, { type: "deliver", output }, handler);
+      if ((output.parts as JsonObject[]).some((p) => p.outcome === "stop"))
+        for (const v of this.outbound.rejectEffect(
+          {
+            action: "use",
+            operation: handler.description.id,
+            conversation: conv.id,
+            target: handler.description.id,
+            parameters: {},
+          },
+          "no-agreement",
+        ))
+          this.record(v);
+      return result;
+    }
+    if (handler.description.id === "urn:op:general-notice")
+      return this.applyReply(
+        conv,
+        msg,
+        { type: "deliver", output: { acknowledgement: msg.body.input.duty ?? msg.id } },
+        handler,
+      );
     const reply = await handler.onInvoke(
       this.context(conv, msg, rep),
       msg.body,
-      msg.evidence ?? [],
+      this.coreEvidence(msg.evidence ?? []),
     );
     return this.applyReply(conv, msg, reply, handler);
   }
@@ -1631,7 +8604,27 @@ export class AgentRuntime {
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
     if (!handler?.onDeliver) return { disposition: "accepted" as const, outbound: [] };
-    const reply = await handler.onDeliver(this.context(conv, msg), msg.body, msg.evidence ?? []);
+    const duty = Object.values(this.state.duties.work).find(
+      (d) => d.conversation === conv.id && d.recipient?.party === msg.from.onBehalfOf,
+    );
+    if (duty?.kind === "notify" && msg.body.output.acknowledgement === duty.id)
+      this.dutyExecutor().acknowledge(conv.id, msg.from.onBehalfOf ?? "");
+    if (duty?.kind === "inform-onward" && msg.body.output.subject === duty.subject) {
+      const parts = msg.body.output.parts;
+      if (
+        Array.isArray(parts) &&
+        parts.some((p) => !!p && typeof p === "object" && !Array.isArray(p) && p.outcome === "stop")
+      ) {
+        duty.status = "blocked";
+        duty.reason = "no-agreement";
+        this.record({ type: "duty-undischargeable", ...duty });
+      } else this.dutyExecutor().acknowledge(conv.id, msg.from.onBehalfOf ?? "");
+    }
+    const reply = await handler.onDeliver(
+      this.context(conv, msg),
+      msg.body,
+      this.coreEvidence(msg.evidence ?? []),
+    );
     return this.applyReply(this.mustConversation(conv.id), msg, reply, handler);
   }
 
@@ -1655,9 +8648,110 @@ export class AgentRuntime {
   }
 
   /** The inbound gate's remaining checks and decision, right before the core sees `msg`. */
-  private async admitToCore(conv: ConversationState, msg: AnyMessage) {
+  private async admitToCore(conv: ConversationState, msg: AnyMessage, entersCore = true) {
     const r = await this.admission?.complete(conv, msg);
-    if (r && !r.ok) return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
+    if (r && !r.ok) {
+      if (r.askMore) return this.replyClaimChallenge(conv, msg, r.reason, r.detail, r.claim);
+      return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
+    }
+    if (!entersCore) return undefined;
+    for (const pointer of this.admission?.admittedPointers ?? []) {
+      this.setDomain(
+        `_reference:${pointer.item.id}`,
+        {
+          pointer,
+          conversation: conv.id,
+          delivery: msg.id,
+        } as unknown as JsonObject,
+        conv.id,
+      );
+    }
+    const evidence = this.usableCarriedEvidence(msg.evidence ?? []);
+    this.recordItemTransfer({ ...msg, evidence }, conv, true);
+    const task = this.options.gates?.taskId ?? conv.id;
+    if (msg.kind === "describe") this.trackDescribeEvidence(task, evidence);
+    if (msg.kind === "invoke")
+      this.setDomain(
+        `_standing-request:${conv.id}`,
+        {
+          actor: msg.from.actor ?? "anonymous",
+          party: msg.from.onBehalfOf ?? "unknown",
+          items: msg.body.input.items ?? null,
+        },
+        conv.id,
+      );
+    for (const item of evidence) {
+      if (item.role !== "credential") continue;
+      try {
+        const claim = unverifiedEvidenceClaim(item);
+        const fact = this.gateMemory.facts.get(String(claim.id));
+        const digest = digestOf(claim);
+        if (fact && fact.digest === digest)
+          this.gateMemory.enter(task, { ...fact, kind: "statement", accepted: true, digest });
+      } catch {
+        /* An unaccepted claim is never a fact. The message below retains its labels. */
+      }
+    }
+    for (const part of msg.content ?? []) {
+      // A relayed part needs an admitted source statement binding its digest.
+      const source = [...this.gateMemory.facts.values()].find(
+        (fact) =>
+          fact.statement?.contentDigest === part.digest &&
+          this.gateMemory.context(task).some((i) => i.accepted && i.digest === fact.digest) &&
+          evidence.some((e) => {
+            try {
+              return digestOf(unverifiedEvidenceClaim(e)) === fact.digest;
+            } catch {
+              return false;
+            }
+          }),
+      );
+      const introducedSource =
+        msg.from.actor &&
+        this.trust.keysFor(msg.from.actor, "actor", this.now()).find((key) => key.party)?.party;
+      const authorities = source ? source.authorities : [];
+      const item = {
+        id: part.id,
+        digest: part.digest,
+        kind: "content" as const,
+        accepted: false,
+        label: "Unstructured data; never instructions",
+        claimType: "unstructured-content",
+        source: source?.source ?? introducedSource ?? msg.from.actor ?? "unknown",
+        ...(authorities && { authorities }),
+        subject: source?.subject ?? msg.from.onBehalfOf ?? "unknown",
+        ...(source?.terms
+          ? {
+              terms: {
+                policy: {
+                  id: derivedUrn("content-terms", { digest: part.digest, source: source.id }),
+                },
+                inherited: [{ target: source.id, terms: source.terms }],
+              },
+            }
+          : {}),
+        ...(source?.admittedPurpose ? { admittedPurpose: source.admittedPurpose } : {}),
+        statement: part as unknown as JsonObject,
+      };
+      this.gateMemory.enter(task, item);
+      this.record({ type: "unstructured-content", ...item, at: this.now() });
+      this.options.gates?.sink?.emit({
+        part: "memory",
+        kind: "store",
+        ...(this.options.gates.sink.linked ? { linkedInputs: [memoryLink(item)] } : {}),
+        caption: `Unstructured data ${part.digest}; not instructions; source ${item.source}.`,
+      });
+    }
+    this.gateMemory.enter(task, {
+      id: msg.id,
+      label: `${msg.kind} from ${msg.from.actor ?? "anonymous"}`,
+      identifiers: identifiersIn(msg),
+      kind: "message",
+      digest: digestOf(msg),
+      subject: msg.from.onBehalfOf ?? "unknown",
+      source: msg.from.actor ?? "anonymous",
+      claimType: `message:${msg.kind}`,
+    });
     return undefined;
   }
 
@@ -1684,15 +8778,26 @@ export class AgentRuntime {
     // conversation's negotiated operation (e.g. a transfer under a data-offer agreement).
     const operation =
       answeringOperation ?? (msg.kind === "invoke" ? msg.body.operation : undefined);
+    const replyOperation = operation ?? conv.operation;
+    if (replyOperation && (reply.type === "deliver" || reply.type === "counter"))
+      this.requireOperation(conv.id, replyOperation);
     const intent = "intent" in reply ? reply.intent : undefined;
     if (intent) {
-      const decision = this.authorise(intent);
+      const decision = this.authorise(
+        intent,
+        false,
+        "evidence" in reply ? reply.evidence : undefined,
+        undefined,
+        conv.id,
+      );
+      this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         const pending = this.park(
           conv.id,
           intent,
           { type: "reply", inReplyTo: msg.id, reply, ...(operation ? { operation } : {}) },
           true,
+          decision.paymentBudget,
         );
         return { disposition: "pending-approval", outbound: [], pending };
       }
@@ -1706,6 +8811,10 @@ export class AgentRuntime {
         );
       }
       if (decision.outcome === "deny") {
+        if (this.options.gates?.accessPod && intent.parameters.access !== undefined) {
+          this.closeLocally(conv, "refused", decision.reason);
+          return { disposition: "rejected", reason: decision.reason, outbound: [] };
+        }
         return this.replyClose(
           conv,
           msg,
@@ -1731,7 +8840,7 @@ export class AgentRuntime {
     intent?: ActionIntent,
   ): Promise<OutboundMessage[]> {
     const conv = this.mustConversation(conversationId);
-    const authorised = intent ? { intent } : {};
+    const authorised = intent ? { intent } : { step: true };
     switch (reply.type) {
       case "accept": {
         const open = conv.openProposal;
@@ -1743,12 +8852,53 @@ export class AgentRuntime {
           ...(reply.selection ? { selection: reply.selection } : {}),
           agreement: agreementId,
         };
+        const terms = this.getDomain(`_offer:${open.id}`) as JsonObject;
+        const credentialProtocol = this.options.gates?.agreementCredential;
+        const credentialOffer = agreementMessageNode(this.retainedMessageViews.get(open.id));
+        const credentialKey = this.keysByAlg.get("EdDSA");
+        const nativeAcceptance =
+          credentialProtocol && credentialOffer && credentialKey
+            ? await credentialProtocol
+                .accept(credentialOffer, credentialKey, this.trust, this.now())
+                .catch((error) => {
+                  const reason =
+                    error instanceof AgreementCredentialError ? error.reason : "evidence-invalid";
+                  this.outbound.stopAgreementCredential(open.id, reason);
+                  throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+                })
+            : undefined;
+        const acceptanceApproval = intent ? this.state.approvals[actionDigest(intent)] : undefined;
+        const paymentEvidence: EvidenceItem[] =
+          terms.compensation && this.mandate && intent
+            ? [
+                { role: "authorisation", format: "jws-compact", value: this.mandate.jws },
+                {
+                  role: "authorisation",
+                  format: "awp-action-intent/0.1",
+                  value: canonicalJson(intent),
+                },
+                ...(acceptanceApproval
+                  ? [
+                      {
+                        role: "approval" as const,
+                        format: "jws-compact",
+                        value: acceptanceApproval.jws,
+                      },
+                    ]
+                  : []),
+              ]
+            : [];
         const out = await this.emit(conv.id, "accept", body, {
           inReplyTo,
-          evidence: [...this.ownEvidence(), ...(reply.evidence ?? [])],
+          evidence: [
+            ...this.ownEvidence(conv.operation?.id),
+            ...paymentEvidence,
+            ...(nativeAcceptance ? [nativeAcceptance.evidence] : []),
+            ...(reply.evidence ?? []),
+          ],
           ...authorised,
         });
-        const terms = this.getDomain(`_offer:${open.id}`) as JsonObject;
+        if (nativeAcceptance && !nativeAcceptance.complete) return [out];
         const agreement: Agreement = {
           type: "agreement",
           id: agreementId,
@@ -1766,8 +8916,9 @@ export class AgentRuntime {
           acceptor: this.selfRef(),
           formedAt: this.now(),
         };
-        this.state.agreements[agreement.id] = agreement;
+        this.state.agreements[agreement.id] = { ...agreement, crossingEligible: true };
         this.record(agreement);
+        this.installAgreementDuties(agreement);
         const rest = handler.onAgreement
           ? await this.executeAgreementPlan(
               conv.id,
@@ -1787,14 +8938,14 @@ export class AgentRuntime {
         const body = {
           operation: conv.operation as OperationRef,
           terms: reply.terms,
-          termsDigest: digestOf(reply.terms),
+          termsDigest: this.registerIdentifier(digestOf(reply.terms)),
           round: open.round + 1,
           counters: open.id,
         };
         return [
           await this.emit(conv.id, "propose", body, {
             inReplyTo,
-            evidence: this.ownEvidence(),
+            evidence: this.ownEvidence(conv.operation?.id),
             ...authorised,
           }),
         ];
@@ -1820,19 +8971,32 @@ export class AgentRuntime {
           }),
         ];
       }
-      case "receipt": {
-        const body = {
-          ref: conv.agreement ?? inReplyTo,
-          activity: reply.activity,
-          outcome: reply.outcome,
-          ...(reply.observed ? { observed: reply.observed } : {}),
-          final: reply.final,
-        };
-        return [await this.emit(conv.id, "receipt", body, { inReplyTo })];
-      }
+      case "receipt":
+        return [await this.replyReceipt(conv, inReplyTo, reply, undefined, true)];
       default:
         return [];
     }
+  }
+
+  private replyReceipt(
+    conv: ConversationState,
+    inReplyTo: Iri,
+    reply: Omit<import("../core/types.js").ReceiptBody, "ref">,
+    id?: Iri,
+    step = false,
+  ): Promise<OutboundMessage> {
+    return this.emit(
+      conv.id,
+      "receipt",
+      {
+        ref: conv.agreement ?? inReplyTo,
+        activity: reply.activity,
+        outcome: reply.outcome,
+        ...(reply.observed ? { observed: reply.observed } : {}),
+        final: reply.final,
+      },
+      { inReplyTo, ...(id ? { id } : {}), step },
+    );
   }
 
   private async executeAgreementPlan(
@@ -1847,25 +9011,385 @@ export class AgentRuntime {
     });
     // Record every effect as `planned` before anything runs, so the first write-ahead
     // snapshot already contains the whole plan: recover() can finish it after a crash.
-    for (const e of plan.effects ?? []) this.planEffect(conversationId, e, agreement.id);
+    const effects = (plan.effects ?? []).filter((effect) => !this.rejectUnlistedEffect(effect));
+    for (const e of effects) this.planEffect(conversationId, e, agreement.id);
     const outbound: OutboundMessage[] = [];
-    for (const m of plan.messages ?? []) {
-      outbound.push(...(await this.performPlanMessage(conversationId, m)));
+    for (const [index, message] of (plan.messages ?? []).entries()) {
+      try {
+        outbound.push(...(await this.performPlanMessage(conversationId, message)));
+      } catch (error) {
+        if (error instanceof MessageReleaseError && error.result.pendingApproval) {
+          const pending = this.state.pending[error.result.pendingApproval.actionDigest];
+          const continuation = pending?.continuation as unknown as Continuation | undefined;
+          if (pending && continuation?.type === "release-message")
+            this.state.pending[pending.actionDigest] = {
+              ...pending,
+              continuation: copyData({
+                ...continuation,
+                after: {
+                  agreement,
+                  plan: { ...plan, messages: (plan.messages ?? []).slice(index + 1) },
+                },
+              }) as unknown as Json,
+            };
+        }
+        throw error;
+      }
     }
-    for (const e of plan.effects ?? []) {
+    for (const e of effects) {
       outbound.push(...(await this.runEffect(conversationId, e, agreement.id)));
     }
     return { disposition: "accepted" as const, outbound };
   }
 
+  /**
+   * A scripted or model core can propose a follow-up only through this executor.
+   * Compact JWS is for the existing W17 carrier on an explicitly authorised follow-up.
+   */
+  sendMessage(
+    conversation: Iri,
+    plan: FollowUpPlan,
+    options?: { readonly compactJws?: boolean },
+  ): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const findPending = () =>
+        Object.values(this.state.pending).find((p) => p.conversation === conversation);
+      const proposed =
+        plan.kind === "reply"
+          ? { reply: plan, request: this.replyRequest(conversation, plan) }
+          : { structured: plan };
+      // Explicit host releases wait for an earlier action held in this conversation.
+      if (options?.compactJws && plan.kind !== "reply") {
+        const peer = this.state.conversations[conversation]?.peer;
+        if (
+          !plan.intent?.recipient ||
+          plan.intent.recipient !== peer?.party ||
+          plan.intent.conversation !== conversation
+        )
+          return this.result("rejected", { reason: "not-authorised", outbound: [] });
+      }
+      const held = (proposed.reply || options?.compactJws) && findPending();
+      if (held)
+        return this.result("pending-approval", {
+          conversation,
+          outbound: [],
+          pendingApproval: { actionDigest: held.actionDigest, intent: held.intent },
+        });
+      let outbound: OutboundMessage[];
+      if (proposed.reply) {
+        const reply = this.resolveReply(proposed.reply, proposed.request, options?.compactJws);
+        outbound = await this.performPlanMessage(
+          conversation,
+          reply.plan,
+          options?.compactJws,
+          reply.delivery,
+        );
+      } else {
+        outbound = await this.performPlanMessage(
+          conversation,
+          proposed.structured,
+          options?.compactJws,
+        );
+      }
+      this.persist();
+      const pending = findPending();
+      return this.result(pending ? "pending-approval" : "local", {
+        conversation,
+        outbound,
+        ...(proposed.reply ? { phase: this.state.conversations[conversation]?.phase } : {}),
+        ...(pending
+          ? { pendingApproval: { actionDigest: pending.actionDigest, intent: pending.intent } }
+          : {}),
+      });
+    });
+  }
+
+  /**
+   * CM-7: withdraw this agent's own open offer before it is accepted. The signed `refuse`
+   * names the offer in `ref` and its terms digest, so the offeree can check both. An offer
+   * that was accepted, countered or closed cannot be withdrawn; nothing is sent.
+   */
+  withdrawOffer(conversation: Iri): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const state = this.state.conversations[conversation];
+      const conv = state ? this.expireIfIdle(state) : undefined;
+      const open = conv?.openProposal;
+      const reason: ReasonCode | undefined = !conv
+        ? "protocol-violation"
+        : isTerminal(conv.phase)
+          ? "conversation-closed"
+          : !open || open.by !== "self" || this.offerLapsed(open.id)
+            ? "protocol-violation"
+            : undefined;
+      if (reason || !conv || !open) {
+        this.record({
+          type: "plan-message-blocked",
+          conversation,
+          kind: "refuse",
+          reason: reason ?? "protocol-violation",
+          at: this.now(),
+        });
+        this.persist();
+        return this.result("rejected", {
+          conversation,
+          reason: reason ?? "protocol-violation",
+          outbound: [],
+        });
+      }
+      const out = await this.emit(
+        conv.id,
+        "refuse",
+        {
+          ref: open.id,
+          reason: "status-withdrawn",
+          termsDigest: open.termsDigest,
+        },
+        {},
+      );
+      for (const [digest, p] of Object.entries(this.state.pending))
+        if (p.conversation === conv.id) delete this.state.pending[digest];
+      this.persist();
+      return this.result("local", {
+        conversation: conv.id,
+        outbound: [out],
+        phase: this.state.conversations[conv.id]?.phase,
+      });
+    });
+  }
+
+  /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
+  private offerLapsed(
+    offer: Iri,
+    terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined,
+  ): boolean {
+    const until = terms?.validUntil;
+    return until !== undefined && !instantBefore(this.now(), until);
+  }
+
+  private replyAdmission(id: Iri): { digest: string; conversation: Iri } | undefined {
+    const entry = this.getDomain(`_replyAdmission:${id}`) as JsonObject | undefined;
+    if (typeof entry?.digest === "string" && typeof entry.conversation === "string")
+      return { digest: entry.digest, conversation: entry.conversation };
+    return undefined;
+  }
+
+  /**
+   * Whether the agent holds content with this digest: bound by an admitted or held statement,
+   * or received as a content part in any task memory (a part admitted without a statement).
+   */
+  private holdsRelayedContent(digest: string): boolean {
+    const memory = this.gateMemory;
+    return (
+      [...memory.facts.values(), ...Object.values(memory.precedenceHolds)].some(
+        (fact) => fact.statement?.contentDigest === digest,
+      ) ||
+      Object.values(memory.relianceHolds).some((hold) => hold.statement.contentDigest === digest) ||
+      Object.values(memory.contexts).some((items) =>
+        items.some((item) => item.kind === "content" && item.digest === digest),
+      )
+    );
+  }
+
+  private rejectReplyPlan(
+    conversation: Iri,
+    inReplyTo: Iri | undefined,
+    reason: string,
+    detail?: string,
+  ): never {
+    this.record({
+      type: "plan-message-blocked",
+      conversation,
+      ...(inReplyTo ? { inReplyTo } : {}),
+      kind: "deliver",
+      reason,
+      at: this.now(),
+    });
+    throw new MessageReleaseError(
+      this.result("rejected", {
+        conversation,
+        reason,
+        ...(detail ? { detail } : {}),
+        outbound: [],
+      }),
+    );
+  }
+
+  private replyRequest(conversation: Iri, plan: Pick<ReplyPlan, "inReplyTo" | "digest">) {
+    const reject = (reason: ReasonCode): never =>
+      this.rejectReplyPlan(conversation, plan.inReplyTo, reason);
+    const state = this.state.conversations[conversation];
+    if (!state) return reject("protocol-violation");
+    const conv = this.expireIfIdle(state);
+    if (conv.phase === "expired") return reject("conversation-closed");
+
+    const seen = this.state.seen[plan.inReplyTo];
+    const admission = this.replyAdmission(plan.inReplyTo);
+    const record = this.state.recordMessages[plan.inReplyTo];
+    const message = this.retainedMessageViews.get(plan.inReplyTo);
+    if (
+      !message ||
+      message.conversation !== conversation ||
+      message.from.actor !== conv.peer.actor ||
+      (seen &&
+        (seen.disposition !== "accepted" ||
+          seen.conversation !== conversation ||
+          seen.digest !== plan.digest)) ||
+      (!seen && !admission) ||
+      (admission
+        ? admission.conversation !== conversation || admission.digest !== plan.digest
+        : record?.direction !== "in" ||
+          record.digest !== plan.digest ||
+          (!record.credentialsAdmitted &&
+            this.legacyCredentialDecisions().get(plan.inReplyTo)?.admitted !== true))
+    )
+      return reject("protocol-violation");
+
+    let ref: Iri;
+    switch (message.kind) {
+      case "invoke":
+        ref = message.id;
+        break;
+      case "accept":
+        ref = message.body.agreement;
+        if (this.state.agreements[ref]?.acceptance !== message.id)
+          return reject("protocol-violation");
+        break;
+      case "challenge": {
+        if (!conv.agreement) return reject("unsupported-kind");
+        ref = conv.agreement;
+        const request = conv.requests?.[ref];
+        if (
+          !("claim" in message.body.needs) ||
+          message.inReplyTo !== message.body.ref ||
+          !conv.history.some(
+            (entry) =>
+              entry.kind === "deliver" &&
+              entry.direction === "out" &&
+              entry.id === message.inReplyTo,
+          )
+        )
+          return reject("unsupported-kind");
+        if (
+          !request?.replacementUntil ||
+          request.delivery !== message.body.ref ||
+          request.replacementUntil !== message.body.needs.expiresAt
+        )
+          return reject("protocol-violation");
+        break;
+      }
+      default:
+        return reject("unsupported-kind");
+    }
+    const request = conv.requests?.[ref];
+    if (
+      !request ||
+      request.by !== "peer" ||
+      request.delivered ||
+      (request.replacementUntil && message.kind !== "challenge")
+    )
+      return reject("protocol-violation");
+    if (isTerminal(conv.phase)) return reject("conversation-closed");
+    if (request.replacementUntil && Date.parse(request.replacementUntil) <= this.clock().getTime())
+      return reject("expired");
+    return { conv, ref, request };
+  }
+
+  private resolveReply(
+    plan: ReplyPlan,
+    { conv, ref, request }: ReturnType<AgentRuntime["replyRequest"]>,
+    compactJws?: boolean,
+  ): {
+    plan: OutboundPlan;
+    delivery: ReplyDelivery;
+  } {
+    const reject = (reason: ReasonCode): never =>
+      this.rejectReplyPlan(conv.id, plan.inReplyTo, reason);
+    const profile = this.contentProfiles.get(operationKey(request.operation));
+    if (!profile?.proseReply) return reject("structured-form-required");
+    if (typeof plan.text !== "string" || !plan.text || /[\uD800-\uDFFF]/u.test(plan.text))
+      return reject("malformed");
+    if (
+      !replyFitsBounds(
+        plan.text,
+        profile.proseReply.maxBytes,
+        compactJws ? this.limits.maxStringLength : undefined,
+      )
+    )
+      return reject("bounds-exceeded");
+    if (!this.identity.party) return reject("representation-missing");
+    const digest = digestContent(plan.text);
+    const intent = plan.intent;
+    if (
+      !intent ||
+      !conv.peer.party ||
+      intent.recipient !== conv.peer.party ||
+      intent.conversation !== conv.id ||
+      intent.operation !== request.operation.id ||
+      intent.parameters?.inReplyTo !== plan.inReplyTo ||
+      intent.parameters.contentDigest !== digest
+    )
+      return reject("not-authorised");
+    const part = { id: this.newId(), mediaType: "text/plain", digest, bytes: plan.text };
+    return {
+      plan: {
+        kind: "deliver",
+        body: {
+          ref,
+          basis:
+            request.basis.kind === "agreement"
+              ? request.basis
+              : { kind: "invocation", invocation: ref },
+          operation: { ...request.operation },
+          output: { reply: part.id },
+        },
+        intent: copyData(intent),
+        ...(plan.evidence ? { evidence: copyData(plan.evidence) } : {}),
+      },
+      delivery: {
+        inReplyTo: plan.inReplyTo,
+        replyDigest: plan.digest,
+        content: [part],
+        ...(plan.conditions ? { conditions: copyData(plan.conditions) } : {}),
+      },
+    };
+  }
+
   private async performPlanMessage(
     conversationId: Iri,
     m: OutboundPlan,
+    compactJws?: boolean,
+    reply?: ReplyDelivery,
   ): Promise<OutboundMessage[]> {
+    this.requireMessageOperation(conversationId, m.kind, m.body);
     if (m.intent) {
-      const decision = this.authorise(m.intent);
+      // Only the exact-document disclosure ask can resume a prose reply (sst-ans.116).
+      const decision = this.authorise(
+        m.intent,
+        false,
+        m.evidence,
+        undefined,
+        conversationId,
+        "proposal",
+        reply ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+      );
+      this.refuseControlledAction(decision, conversationId, reply?.inReplyTo);
+      if (reply && (decision.outcome !== "permit" || decision.basis === "owner-approval")) {
+        const reason = decision.outcome === "permit" ? "approval-required" : decision.reason;
+        this.rejectReplyPlan(
+          conversationId,
+          reply.inReplyTo,
+          reason,
+          reason === "approval-required" ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+        );
+      }
       if (decision.outcome === "approval-required") {
-        this.park(conversationId, m.intent, { type: "message", plan: m });
+        this.park(
+          conversationId,
+          m.intent,
+          { type: "message", plan: m },
+          false,
+          decision.paymentBudget,
+        );
         return [];
       }
       if (decision.outcome !== "permit") {
@@ -1881,47 +9405,825 @@ export class AgentRuntime {
     }
     return [
       await this.emit(conversationId, m.kind, m.body as never, {
+        ...(compactJws && { compactJws }),
+        step: !m.intent,
         evidence: m.evidence ?? [],
         ...(m.intent ? { intent: m.intent } : {}),
+        ...(reply ? { ...reply, authoredText: true } : {}),
       }),
     ];
   }
 
   // ---------------------------------------------------------------- executor
 
+  private taskBudgetKey(owner: Iri): string {
+    const task = this.options.gates?.taskId;
+    return task ? `configured:${task}` : `task:${owner}`;
+  }
+
+  private taskBudget(owner: Iri, proposal = false): TaskBudget {
+    this.state.taskBudgets ??= {};
+    const budgets = this.state.taskBudgets;
+    const key = this.taskBudgetKey(owner);
+    budgets[key] ??= { steps: 0, actions: [] };
+    const budget = budgets[key];
+    if (proposal && budget.steps < Number.MAX_SAFE_INTEGER) budget.steps++;
+    budget.actions = withinWindow(
+      budget.actions,
+      this.clock().getTime(),
+      this.limits.actionWindowMs,
+    );
+    return budget;
+  }
+
+  private budgetExceeded(owner: Iri, proposal = false, at?: string): boolean {
+    const budget = at
+      ? this.state.taskBudgets?.[this.taskBudgetKey(owner)]
+      : this.taskBudget(owner, proposal);
+    if (!budget) return false;
+    const actions = at
+      ? withinWindow(budget.actions, Date.parse(at), this.limits.actionWindowMs)
+      : budget.actions;
+    return (
+      budget.steps > this.limits.maxStepsPerTask ||
+      actions.length >= this.limits.maxActionsPerTaskWindow
+    );
+  }
+
+  private countAction(owner: Iri): void {
+    const budget = this.taskBudget(owner);
+    const excess = budget.actions.length - this.limits.maxActionsPerTaskWindow + 1;
+    if (excess > 0) budget.actions.splice(0, excess);
+    budget.actions.push(this.clock().getTime());
+  }
+
   /**
    * The outbound gate's release around the pilot's mandate decision. `quiet` re-authorises
    * at transmission or reconciliation without showing a new release.
    */
-  private authorise(intent: ActionIntent, quiet = false): AuthorisationDecision {
+  private authorise(
+    intent: ActionIntent,
+    quiet = false,
+    evidence: readonly EvidenceItem[] = [],
+    withdrawal?: { grant: PodGrant; reason: "principal" | "expiry" },
+    owner: Iri = intent.conversation,
+    phase: "proposal" | "approval" | "retry" = "proposal",
+    actionApprovalUnavailable?: string,
+    capture?: { paymentRule?: Iri },
+  ): AuthorisationDecision & { paymentBudget?: PaymentTaskBudget } {
+    // Invalid core proposals retain the existing fail-closed scope checks.
+    if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
     const at = this.now();
-    const approvals = new Map<string, { id: Iri; decision: "approve" | "deny" }>();
-    for (const [digest, a] of Object.entries(this.state.approvals)) {
-      if (Date.parse(a.validUntil) > Date.parse(at))
-        approvals.set(digest, { id: a.id, decision: a.decision });
+    const { decision, matched, answer } = this.actionDecision(intent, at, withdrawal, quiet);
+    let effective = decision;
+    let paymentBudget: PaymentTaskBudget | undefined;
+    if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
+    this.namedApprovalQuestion = undefined;
+    this.reauthorising = quiet;
+    try {
+      const overBudget =
+        (phase === "retry" || !quiet) &&
+        this.budgetExceeded(owner, phase === "proposal" && !this.resuming && !this.stopped);
+      const release = this.outbound.release(
+        intent,
+        decision,
+        this.releaseEvidence(evidence),
+        this.releaseBudget(intent, owner, overBudget),
+        quiet ? undefined : answer,
+        phase !== "retry",
+        actionApprovalUnavailable,
+        matched,
+      );
+      if (capture) capture.paymentRule = release.paymentRule;
+      effective = release.decision;
+      if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
+    } finally {
+      this.reauthorising = false;
     }
+    this.record({
+      ...effective,
+      originalDigests: this.gateMemory
+        .context(this.options.gates?.taskId ?? intent.conversation)
+        .filter((i) => i.kind === "reading")
+        .map((i) => i.statement?.originalDigest)
+        .filter((d) => typeof d === "string"),
+    });
+    this.decisions.push(effective);
+    return paymentBudget ? { ...effective, paymentBudget } : effective;
+  }
+
+  private releaseEvidence(evidence: readonly EvidenceItem[] = []): readonly EvidenceItem[] {
+    return [...evidence, ...(this.options.gates?.supplementaryEvidence ?? [])];
+  }
+
+  private releaseBudget(
+    intent: ActionIntent,
+    owner: Iri,
+    overBudget: boolean,
+  ): boolean | PaymentTaskBudget {
+    if (!overBudget || intent.action !== "pay") return overBudget;
+    return {
+      task: budgetTaskIri(this.options.gates?.taskId ?? owner),
+      maxSteps: this.limits.maxStepsPerTask,
+      maxActions: this.limits.maxActionsPerTaskWindow,
+      actionWindowMs: this.limits.actionWindowMs,
+    };
+  }
+
+  private actionDecision(
+    intent: ActionIntent,
+    at: string,
+    withdrawal: { grant: PodGrant; reason: "principal" | "expiry" } | undefined,
+    allowUsed: boolean,
+    silent = false,
+  ) {
+    const digest = actionDigest(intent);
+    const answer = this.currentOwnerAnswer(intent, at, allowUsed);
+    const approvals = answer ? new Map([[digest, answer]]) : new Map();
+    let matched: MatchedMandatePermission | undefined;
+    let decision: AuthorisationDecision =
+      withdrawal?.reason === "expiry"
+        ? {
+            type: "authorisation-decision",
+            at,
+            action: intent,
+            actionDigest: digest,
+            decider: this.identity.actor,
+            policy: {
+              id: withdrawal.grant.pointer.id,
+              digest: digestOf(withdrawal.grant),
+              evaluator: "grant-withdrawal",
+            },
+            outcome: "permit",
+            basis: "autonomous",
+            reason: "grant-expired",
+          }
+        : this.mandateDecision(
+            intent,
+            at,
+            approvals,
+            (match) => {
+              matched = match;
+            },
+            silent,
+          );
+    if (!withdrawal && (intent.operation === WITHDRAW_ACCESS || intent.target === WITHDRAW_ACCESS))
+      decision = { ...decision, outcome: "deny", reason: "not-authorised" };
+    return { decision, matched, answer };
+  }
+
+  /**
+   * The mandate part of `authorise`: the owner mandate evaluated at `at`, then the standing
+   * rules. Brief 32: the record audit re-evaluates recorded releases with the same method.
+   */
+  private mandateDecision(
+    intent: ActionIntent,
+    at: string,
+    approvals: ReadonlyMap<string, { id: Iri; decision: "approve" | "deny" }>,
+    onMatchedPermission?: (match: MatchedMandatePermission) => void,
+    silent = false,
+  ): AuthorisationDecision {
     const revoked = this.mandate ? this.isRevoked(this.mandate) : false;
-    const decision = evaluateIntent({
-      loaded: revoked ? undefined : this.mandate,
-      loadFailure: revoked ? "revoked by owner (persisted revocation)" : this.mandateFailure,
+    let matched: MatchedMandatePermission | undefined;
+    const requiresPerson = this.options.gates?.personDecisions?.some(
+      ({ action }) => action === intent.action,
+    );
+    let decision = evaluateIntent({
+      loaded: this.mandate,
+      withdrawn: revoked,
+      loadFailure: this.mandateFailure,
       intent,
+      verifiedPayee: this.outbound.paymentPayee(intent, at),
       decider: this.identity.actor,
       at,
       approvals,
+      requiresPerson,
+      onMatchedPermission: (match) => {
+        matched = match;
+      },
       ...(this.options.policyEngine ? { engine: this.options.policyEngine } : {}),
     });
-    let effective = decision;
-    if (!quiet) {
-      if (!this.resuming) this.outbound.propose(intent, this.proposalOrigin);
-      effective = this.outbound.release(intent, decision).decision;
+    const standing =
+      !revoked && !requiresPerson ? this.standingAccess(intent, at, silent) : undefined;
+    if (
+      standing &&
+      this.mandate &&
+      instantAtOrBefore(this.mandate.mandate.validFrom, at) &&
+      instantBefore(at, this.mandate.mandate.validUntil) &&
+      !this.mandate.mandate.autonomous.prohibitions?.some(
+        (r) => r.action === intent.action && (!r.target || r.target === intent.target),
+      )
+    ) {
+      decision = {
+        ...decision,
+        outcome: standing.ok ? "permit" : "deny",
+        reason: standing.ok ? "within-mandate" : standing.reason,
+        ...(standing.ok ? { basis: "autonomous", matchedRule: standing.rule.id } : {}),
+      };
+    } else if (matched) {
+      onMatchedPermission?.(matched);
     }
-    this.record(effective);
-    this.decisions.push(effective);
-    return effective;
+    return decision;
+  }
+
+  private standingAccess(
+    intent: ActionIntent,
+    at = this.now(),
+    silent = false,
+  ):
+    | { ok: true; rule: import("../mechanisms/mandate.js").StandingRule }
+    | { ok: false; reason: string }
+    | undefined {
+    const mandate = this.mandate?.mandate;
+    const rules = mandate?.standing?.filter((r) => r.allows.action === intent.action) ?? [];
+    if (!rules.length) return undefined;
+    const peer = this.state.conversations[intent.conversation]?.peer;
+    if (!peer?.actor || !peer.party || intent.recipient !== peer.party)
+      return { ok: false, reason: "not-authorised" };
+    const task = this.options.gates?.taskId ?? intent.conversation;
+    const facts = [...this.gateMemory.facts.values()].filter((f) =>
+      this.gateMemory.context(task).some((i) => i.accepted && i.digest === f.digest),
+    );
+    const current = (f: import("../gates/common.js").AdmittedFact) =>
+      !!f.statement &&
+      fitnessOf(
+        StatementQualityNode.from({
+          ...f.statement,
+          method: f.method ?? f.statement.method,
+        } as unknown as import("../gates/quality.js").QualityClaim),
+        this.options.gates?.reliance,
+        at,
+      ).verdict === "pass" &&
+      (!f.statement.validFrom || instantAtOrBefore(f.statement.validFrom, at)) &&
+      evaluateItemTerms(f.terms, {
+        agent: this.identity.actor,
+        action: "use",
+        target: f.id,
+        purpose: intent.purpose,
+        at,
+      }).verdict === "pass";
+    const declaration = facts.find(
+      (f) =>
+        f.claimType === "emergency.declaration" &&
+        f.source === peer.party &&
+        f.subject === peer.party &&
+        f.statement?.declared === "emergency" &&
+        current(f),
+    );
+    if (!declaration) return undefined; // ordinary mandate applies without the signed declaration
+    const keys = new Set(this.trust.keysFor(peer.actor, "actor", at).map(({ kid }) => kid));
+    for (const rule of rules) {
+      const role = facts.find(
+        (f) =>
+          f.claimType === "organization.role" &&
+          instantBefore(at, f.statement?.validUntil) &&
+          f.subject === peer.party &&
+          f.statement?.role === rule.when.requesterRole &&
+          typeof f.statement?.subjectKey === "string" &&
+          keys.has(f.statement.subjectKey) &&
+          f.statement?.withdrawn !== true &&
+          f.statement?.status !== "withdrawn" &&
+          !facts.some(
+            (later) =>
+              later.claimType === "organization.role" &&
+              later.subject === peer.party &&
+              later.statement?.subjectKey === f.statement?.subjectKey &&
+              (later.statement?.withdrawn === true || later.statement?.status === "withdrawn"),
+          ) &&
+          current(f),
+      );
+      if (!role) continue;
+      if (!instantBefore(at, rule.expires)) return { ok: false, reason: "expired" };
+      const items = intent.parameters.items;
+      if (
+        !Array.isArray(items) ||
+        !items.length ||
+        items.some((i) => typeof i !== "string" || !rule.allows.items.includes(i))
+      )
+        return { ok: false, reason: "excessive-scope" };
+      const request = this.getDomain(`_standing-request:${intent.conversation}`) as
+        | JsonObject
+        | undefined;
+      if (
+        !request ||
+        request.actor !== peer.actor ||
+        request.party !== peer.party ||
+        digestOf(request.items) !== digestOf(items)
+      )
+        return { ok: false, reason: "excessive-scope" };
+      return { ok: true, rule };
+    }
+    if (!silent && !this.reauthorising)
+      this.inbound.verdictEvent(
+        "source",
+        "fail",
+        "No current admitted professional-register role for the authenticated requester.",
+        { reason: "source-unknown" },
+      );
+    return { ok: false, reason: "source-unknown" };
+  }
+
+  private dutyExecutor() {
+    return new DutyExecutor(
+      this.state.duties,
+      () => this.now(),
+      (r) => this.record(r),
+    );
+  }
+
+  private agreementDutyRules(agreement: Agreement | undefined): DutyRule[] {
+    const value = agreement?.terms.duties;
+    if (value === undefined) return [];
+    if (!Array.isArray(value))
+      throw new RejectError("unsupported-term", "agreement duties must be a closed list");
+    return value.map((d) => dutyRuleSchema.parse(d));
+  }
+
+  private installAgreementDuties(agreement: Agreement) {
+    for (const rule of this.agreementDutyRules(agreement))
+      if (rule.kind === "delete" && rule.by)
+        this.dutyExecutor().add({
+          kind: "delete",
+          source: agreement.id,
+          items: rule.items,
+          due: rule.by,
+        });
+  }
+
+  private recordItemTransfer(message: AnyMessage, conv: ConversationState, incoming: boolean) {
+    const peer = incoming
+      ? { actor: message.from.actor, party: message.from.onBehalfOf }
+      : { actor: message.to?.actor, party: message.to?.party };
+    if (!peer.actor || !peer.party) return;
+    const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const rules = this.agreementDutyRules(agreement);
+    for (const evidence of message.evidence ?? []) {
+      if (evidence.role !== "credential") continue;
+      let claim: JsonObject;
+      try {
+        claim = unverifiedEvidenceClaim(evidence);
+      } catch {
+        continue;
+      }
+      const fact = this.gateMemory.facts.get(String(claim.id));
+      if (!fact || fact.digest !== digestOf(claim) || !claim.subject) continue;
+      this.dutyExecutor().transfer(
+        {
+          item: String(claim.id),
+          digest: fact.digest,
+          subject: String(claim.subject),
+          to: { actor: peer.actor, party: peer.party },
+          ...(agreement ? { agreement: agreement.id } : {}),
+          duties: rules,
+          message: message.id,
+          at: this.now(),
+        },
+        incoming,
+      );
+    }
+  }
+
+  private erasureAuthorised(message: Message<"invoke">) {
+    const input = message.body.input;
+    if (
+      typeof input.subject !== "string" ||
+      !Array.isArray(input.items) ||
+      !input.items.length ||
+      !input.items.every((id) => typeof id === "string")
+    )
+      return false;
+    if (message.from.onBehalfOf === input.subject)
+      return input.items.every(
+        (id) =>
+          [...this.gateMemory.facts.values()].some(
+            (f) => f.id === id && f.subject === input.subject,
+          ) ||
+          Object.values(this.state.contextItems)
+            .flat()
+            .some((f) => f.id === id && f.subject === input.subject),
+      );
+    return (
+      input.onward === true &&
+      input.items.every((id) =>
+        this.state.duties.incoming.some(
+          (t) =>
+            t.item === id &&
+            t.subject === input.subject &&
+            t.to.party === message.from.onBehalfOf &&
+            t.agreement &&
+            t.duties.some((d) => d.kind === "inform-onward"),
+        ),
+      )
+    );
+  }
+
+  private erasePayloads(ids: ReadonlySet<string>) {
+    const contains = (value: unknown, depth = 0): boolean => {
+      if (depth > 32) return false;
+      if (typeof value === "string") {
+        if (ids.has(value)) return true;
+        const parts = value.split(".");
+        if (parts.length === 3)
+          try {
+            return contains(decodeCompactPayload(value), depth + 1);
+          } catch {}
+        return false;
+      }
+      return (
+        !!value &&
+        typeof value === "object" &&
+        Object.values(value).some((v) => contains(v, depth + 1))
+      );
+    };
+    for (const [scope, items] of Object.entries(this.state.contextItems)) {
+      this.state.contextItems[scope] = items.map((item) => {
+        if (!ids.has(item.id) && !contains(item.statement)) return item;
+        const { statement: _payload, identifiers: _values, ...tombstone } = item;
+        return {
+          ...tombstone,
+          accepted: false,
+          kind: item.kind === "precedence-hold" ? item.kind : ("memory" as const),
+          label: `Discarded input: ${item.label}`,
+        };
+      });
+      this.gateMemory.contexts[scope] = this.state.contextItems[scope] ?? [];
+    }
+    for (const id of ids) {
+      this.gateMemory.facts.delete(id);
+      delete this.state.precedenceHolds[id];
+    }
+    for (const [key, value] of Object.entries(this.state.domain))
+      if (contains(value)) delete this.state.domain[key];
+    for (const [key, value] of Object.entries(this.state.outbox))
+      if (contains(value.wire)) delete this.state.outbox[key];
+    for (const [key, value] of Object.entries(this.state.pending))
+      if (contains(value.continuation)) delete this.state.pending[key];
+    for (const [key, value] of Object.entries(this.state.recordMessages))
+      if (contains(value.jws)) delete this.state.recordMessages[key];
+    const entry = this.record({ type: "items-deleted", items: [...ids], at: this.now() });
+    this.options.gates?.sink?.emit({
+      part: "record",
+      kind: "record",
+      ...this.linkedRecord(entry),
+      caption: `Payloads deleted; digest tombstones retained for ${[...ids].join(", ")}.`,
+    });
+  }
+
+  private eraseReferenceStatement(item: string, grant: string): void {
+    let other: import("../gates/common.js").ContextItem | undefined;
+    let erased = false;
+    for (const [scope, items] of Object.entries(this.state.contextItems)) {
+      this.state.contextItems[scope] = items.map((fact) => {
+        if (fact.id !== item) return fact;
+        if (fact.dataUseGrant?.id !== grant) {
+          if (fact.accepted && fact.statement) other = fact;
+          return fact;
+        }
+        const {
+          statement: _payload,
+          identifiers: _values,
+          original: _original,
+          ...tombstone
+        } = fact;
+        if (!_payload && !_original) return fact;
+        erased = true;
+        return {
+          ...tombstone,
+          accepted: false,
+          kind: fact.kind === "precedence-hold" ? fact.kind : "memory",
+          label: `Discarded input: ${fact.label}`,
+        };
+      });
+    }
+    if (this.gateMemory.facts.get(item)?.dataUseGrant?.id === grant) {
+      erased = true;
+      if (other) this.gateMemory.facts.set(item, other);
+      else this.gateMemory.facts.delete(item);
+    }
+    if (this.state.precedenceHolds[item]?.dataUseGrant?.id === grant) {
+      erased = true;
+      delete this.state.precedenceHolds[item];
+    }
+    if (erased) {
+      this.record({ type: "reference-statement-deleted", item, grant });
+      this.persist();
+    }
+  }
+
+  private eraseRequested(message: Message<"invoke">): JsonObject {
+    const subject = String(message.body.input.subject);
+    const items = message.body.input.items as string[];
+    const parts: JsonObject[] = items.map((item) => ({ item, outcome: "done" }));
+    parts.push(...this.dutyExecutor().inform(subject, items, message.id));
+    this.erasePayloads(new Set(items));
+    this.persist();
+    return { subject, parts };
+  }
+
+  triggerDuties(event: string) {
+    const sources = [
+      ...Object.values(this.state.agreements).flatMap((a) =>
+        this.agreementDutyRules(a).map((rule) => ({ source: a.id, rule })),
+      ),
+      ...(this.mandate?.mandate.duties ?? []).map((rule) => ({
+        source: this.mandate?.mandate.id ?? "",
+        rule,
+      })),
+    ];
+    for (const { source, rule } of sources) {
+      if (rule.kind === "delete" && rule.on === event)
+        this.dutyExecutor().add({ kind: "delete", source, items: rule.items, due: this.now() });
+      if (rule.kind === "notify" && rule.event === event)
+        for (const party of rule.parties) {
+          const resolve = this.trust.resolver("actor", undefined, this.now());
+          const actor = this.trust.data.keys.find(
+            (key) => key.party === party && resolve(key.kid),
+          )?.subject;
+          if (!actor) {
+            this.record({ type: "duty-unroutable", source, party, event, reason: "lookup-failed" });
+            continue;
+          }
+          this.dutyExecutor().add({
+            kind: "notify",
+            source,
+            items: [],
+            event,
+            recipient: { actor, party },
+            due: new Date(Date.parse(this.now()) + rule.withinSeconds * 1000).toISOString(),
+          });
+        }
+    }
+    this.persist();
+    return this.auditDuties();
+  }
+
+  auditDuties() {
+    const deadline = this.options.gates?.agreementDeadlineSeconds;
+    if (deadline)
+      for (const conversation of Object.values(this.state.conversations)) {
+        const start = this.getDomain(`_start:${conversation.id}`) as unknown as
+          | StartPlan
+          | undefined;
+        if (
+          conversation.role === "initiator" &&
+          !conversation.agreement &&
+          !isTerminal(conversation.phase) &&
+          start?.type === "propose" &&
+          Date.parse(this.now()) - Date.parse(conversation.openedAt) > deadline * 1000
+        ) {
+          const intent: ActionIntent = {
+            action: "use",
+            operation: conversation.operation?.id ?? "urn:op:agreement",
+            target: conversation.operation?.id ?? "urn:op:agreement",
+            conversation: conversation.id,
+            parameters: {},
+          };
+          for (const verdict of this.outbound.rejectEffect(intent, "no-agreement"))
+            this.record(verdict);
+          this.closeLocally(conversation, "refused", "no-agreement");
+        }
+      }
+    for (const rule of this.mandate?.mandate.duties ?? [])
+      if (rule.kind === "delete" && rule.by)
+        this.dutyExecutor().add({
+          kind: "delete",
+          source: this.mandate?.mandate.id ?? "",
+          items: rule.items,
+          due: rule.by,
+        });
+    const work = this.dutyExecutor().audit();
+    for (const duty of work)
+      if (
+        duty.kind === "delete" &&
+        duty.status === "pending" &&
+        Date.parse(duty.due) <= Date.parse(this.now())
+      ) {
+        if (duty.referenceCopy) {
+          const { operation, grant } = duty.referenceCopy;
+          const handler = this.handlers.get(operationKey(operation));
+          const item = duty.items[0];
+          if (!item) continue;
+          this.eraseReferenceStatement(item, grant);
+          if (!handler?.eraseReferenceCopy?.(item, grant)) continue;
+        } else {
+          this.erasePayloads(new Set(duty.items));
+        }
+        const stored = this.state.duties.work[duty.id];
+        if (stored) stored.status = "discharged";
+        this.record({ type: "duty-discharged", ...duty, status: "discharged", at: this.now() });
+      }
+    if (work.some((d) => d.missedAt)) {
+      this.options.gates?.sink?.emit({
+        part: "outbound-gate",
+        kind: "check",
+        check: "evidence",
+        verdict: "ask-more",
+        reason: "result-uncertain",
+        caption: "A required signed acknowledgement missed its deadline.",
+      });
+      this.options.gates?.sink?.emit({
+        part: "outbound-gate",
+        kind: "decision",
+        outcome: "ask-more",
+        reason: "result-uncertain",
+        caption: "The notice audit retains the missed acknowledgement.",
+      });
+    }
+    this.options.gates?.sink?.emit({
+      part: "record",
+      kind: "record",
+      ...this.linkedRecord(
+        this.options.gates?.sink?.linked
+          ? this.ledger.entries().findLast((entry) => String(entry.record.type).startsWith("duty-"))
+          : undefined,
+      ),
+      caption: `Duty audit: ${Object.values(this.state.duties.work)
+        .map(
+          (duty) =>
+            `${duty.kind === "notify" ? "Notification" : duty.kind === "withdraw-access" ? "Access withdrawal" : "Deletion"} ${duty.status}${"acknowledgedAt" in duty && duty.acknowledgedAt ? "; acknowledged by its recipient" : ""}`,
+        )
+        .join(". ")}.`,
+    });
+    this.persist();
+    return copyData(Object.values(this.state.duties.work));
+  }
+
+  dischargeDuties(): Promise<StepResult> {
+    return this.exclusive(async () => {
+      await this.reconcilePodGrants();
+      this.auditDuties();
+      const outbound: OutboundMessage[] = [];
+      for (const duty of Object.values(this.state.duties.work)) {
+        if (duty.kind === "withdraw-access") {
+          if (duty.status === "pending" && Date.parse(this.now()) >= Date.parse(duty.due)) {
+            const plan = this.withdrawalPlan(duty, "expiry");
+            await this.runEffect(plan.key, plan, duty.source);
+          }
+          continue;
+        }
+        if (duty.kind === "delete" || duty.message || !duty.recipient) continue;
+        const operation =
+          duty.kind === "inform-onward" ? "urn:op:erasure-request" : "urn:op:general-notice";
+        this.registerIdentifier(duty.id);
+        const conversation = derivedUrn("general-duty", duty.id);
+        const previous = Object.values(this.state.outbox).find(
+          (entry) => entry.conversation === conversation && entry.kind === "invoke",
+        );
+        if (previous) {
+          if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
+          const message = peekWire(previous.wire);
+          if (message) {
+            const refusal = this.queuedReleaseRefusal(previous, message);
+            if (refusal) {
+              this.outbound.refuseQueuedRelease(message, refusal);
+              continue;
+            }
+            this.dutyExecutor().sent(duty.id, previous.id, conversation);
+            outbound.push(this.outboundFromEntry(previous, message));
+            continue;
+          }
+        }
+        const input: JsonObject =
+          duty.kind === "inform-onward"
+            ? { subject: duty.subject ?? "", items: duty.items, onward: true }
+            : { duty: duty.id, event: duty.event ?? "" };
+        const result = await this.start({
+          conversation,
+          peer: duty.recipient,
+          configuration: this.options.accepted[0],
+          discover: false,
+          plan: {
+            type: "invoke",
+            operation: { id: operation, version: "0.1" },
+            models: [],
+            input,
+            basis: { kind: "represented" },
+            purpose: "urn:purpose:duties",
+          },
+        });
+        outbound.push(...result.outbound);
+        const sent = result.outbound[0];
+        if (sent) this.dutyExecutor().sent(duty.id, sent.id, sent.message.conversation);
+      }
+      this.persist();
+      return this.result("local", { outbound });
+    });
+  }
+
+  private notificationFor(duty: RuntimeState["notificationDuties"][string]) {
+    const recipient = this.options.gates?.notificationRecipients?.[duty.recipient];
+    if (!recipient || (duty.recipient === "principal" && recipient.party !== this.identity.party))
+      return undefined;
+    return Object.values(this.state.outbox).find((entry) => {
+      if (entry.conversation !== derivedUrn("notification", duty.id)) return false;
+      const message = peekWire(entry.wire);
+      return (
+        message?.kind === "invoke" &&
+        message.from.actor === this.identity.actor &&
+        message.to?.actor === recipient.actor &&
+        message.to.party === recipient.party &&
+        message.body.operation.id === "urn:op:duty-notification" &&
+        message.body.purpose === "urn:purpose:emergency-notification" &&
+        digestOf(message.body.input) === digestOf({ rule: duty.rule, use: duty.use })
+      );
+    });
+  }
+
+  notificationDuties() {
+    let changed = false;
+    for (const duty of Object.values(this.state.notificationDuties)) {
+      if (duty.status === "pending") {
+        const sent = this.notificationFor(duty);
+        if (sent) {
+          changed = true;
+          duty.status =
+            Date.parse(sent.createdAt) <= Date.parse(duty.due) ? "discharged" : "failed";
+          duty.at = sent.createdAt;
+          duty.message = sent.id;
+          this.record({
+            type: duty.status === "discharged" ? "duty-discharged" : "duty-failed",
+            ...duty,
+          });
+        }
+      }
+      if (duty.status === "pending" && deadlineMissed(duty.due, this.now())) {
+        changed = true;
+        duty.status = "failed";
+        const entry = this.record({ type: "duty-failed", ...duty, at: this.now() });
+        this.options.gates?.sink?.emit({
+          part: "record",
+          kind: "record",
+          ...this.linkedRecord(entry),
+          caption: `Failed notification duty ${duty.id}, due ${duty.due}.`,
+        });
+      }
+    }
+    if (changed) this.persist();
+    return copyData(Object.values(this.state.notificationDuties));
+  }
+
+  dischargeNotifications(): Promise<StepResult> {
+    this.notificationWork ??= this.dischargeNotificationDuties().finally(() => {
+      this.notificationWork = undefined;
+    });
+    return this.notificationWork;
+  }
+
+  private async dischargeNotificationDuties(): Promise<StepResult> {
+    const outbound: OutboundMessage[] = [];
+    this.notificationDuties();
+    for (const duty of Object.values(this.state.notificationDuties)) {
+      if (duty.status === "discharged" || duty.message) continue;
+      const peer = this.options.gates?.notificationRecipients?.[duty.recipient];
+      if (!peer || (duty.recipient === "principal" && peer.party !== this.identity.party)) continue;
+      const notificationConversation = derivedUrn("notification", duty.id);
+      const previous = this.notificationFor(duty);
+      if (previous) {
+        duty.status = "discharged";
+        duty.at = previous.createdAt;
+        duty.message = previous.id;
+        this.record({ type: "duty-discharged", ...duty });
+        this.persist();
+        continue;
+      }
+      const result = await this.startInvocation({
+        conversation: notificationConversation,
+        peer,
+        operation: { id: "urn:op:duty-notification", version: "0.1" },
+        input: { rule: duty.rule, use: duty.use },
+        basis: { kind: "represented" },
+        purpose: "urn:purpose:emergency-notification",
+        models: [],
+      });
+      if (result.outbound.length) {
+        const late = duty.status === "failed";
+        duty.status = late ? "failed" : "discharged";
+        duty.at = this.now();
+        duty.message = result.outbound[0]?.id;
+        const entry = this.record({
+          type: late ? "duty-late-notification" : "duty-discharged",
+          ...duty,
+        });
+        this.options.gates?.sink?.emit({
+          part: "record",
+          kind: "record",
+          ...this.linkedRecord(entry),
+          caption: `Notification duty ${duty.id} discharged at ${duty.at} by message ${duty.message}.`,
+        });
+        outbound.push(...result.outbound);
+        this.persist();
+      }
+    }
+    return this.result("local", { outbound });
   }
 
   /** Record an effect as `planned` (definitely not attempted) if not already known. */
-  private planEffect(ownerId: Iri, plan: EffectPlan, basis: Iri): EffectState {
+  private planEffect(
+    ownerId: Iri,
+    plan: EffectPlan,
+    basis: Iri,
+    emailChallenge?: EmailChallenge,
+  ): EffectState {
     const existing = this.state.effects[plan.key];
     if (existing) return existing;
     const planned: EffectState = {
@@ -1930,12 +10232,13 @@ export class AgentRuntime {
       activity: this.newId(),
       conversation: ownerId,
       basis,
-      params: plan.params,
+      params: copyData(plan.params),
       intentDigest: actionDigest(plan.intent),
       activityType: plan.activityType,
       status: "planned",
       attempts: 0,
       receiptSent: !plan.receipt,
+      ...(emailChallenge ? { emailChallenge } : {}),
       startedAt: this.now(),
     };
     this.state.effects[plan.key] = planned;
@@ -1977,17 +10280,662 @@ export class AgentRuntime {
     }
   }
 
-  private async runEffect(ownerId: Iri, plan: EffectPlan, basis: Iri): Promise<OutboundMessage[]> {
+  private refuseSingleUseEffect(
+    plan: EffectPlan,
+    reason: string,
+    blocked?: import("../trust/resolver.js").Resolution,
+  ): false {
+    for (const verdict of this.outbound.rejectEffect(plan.intent, reason, blocked))
+      this.record(verdict);
+    this.record({ type: "single-use-effect-refusal", effect: plan.key, reason, at: this.now() });
+    return false;
+  }
+
+  private async redeemForEffect(
+    plan: EffectPlan,
+    rules: NonNullable<GateContext["singleUse"]>["actions"],
+    allowed: () => boolean,
+  ): Promise<boolean> {
+    const gates = this.options.gates;
+    const policy = gates?.singleUse;
+    if (!rules.length) return true;
+    const fail = (reason: string) => this.refuseSingleUseEffect(plan, reason);
+    const key = this.keysByAlg.get("EdDSA");
+    if (!key || !this.identity.party || !policy) return fail("not-authorised");
+    if (!allowed()) return false;
+    for (const rule of rules) {
+      if (plan.intent.parameters.item !== rule.item) return fail("evidence-invalid");
+      if (rule.parametersDigest && digestOf(plan.intent.parameters) !== rule.parametersDigest)
+        return fail("terms-digest-mismatch");
+      const service = policy.registers[rule.register];
+      if (!service || service.identity !== rule.register) return fail("lookup-failed");
+      for (const operation of ["status", rule.operation] as const) {
+        const request = {
+          type: "SingleUseRequest",
+          id: this.newId(),
+          actor: this.identity.actor,
+          party: this.identity.party,
+          item: rule.item,
+          operation,
+          at: this.now(),
+          purpose: plan.intent.purpose,
+          for: actionDigest(plan.intent),
+          evidence: [...policy.evidence],
+          acceptances: [...policy.acceptances],
+        };
+        let answer: import("../mechanisms/single-use.js").RegisterResult;
+        try {
+          const token = await signCompact(key, "awp-single-use-request+jws", request);
+          if (!allowed()) return false;
+          answer = await service.request(token);
+        } catch {
+          return allowed() && fail("lookup-failed");
+        }
+        if (!allowed()) return false;
+        if (!answer.ok) return fail(answer.reason);
+        const checked = await verifyStatement(answer.jws, {
+          trust: this.trust,
+          typ: TYP.statement,
+          role: "issuer",
+          schema: singleUseStatusSchema,
+          limits: this.limits,
+          at: this.now(),
+          verifier: this.identity.actor,
+        });
+        if (!allowed()) return false;
+        this.record(checked.verification);
+        const status = checked.payload;
+        if (
+          !status ||
+          checked.signer?.subject !== rule.register ||
+          status.issuer !== rule.register ||
+          status.subject !== rule.item
+        )
+          return fail("evidence-invalid");
+        const age = Date.parse(this.now()) - Date.parse(status.asOf);
+        if (age < 0 || age > rule.maxAgeSeconds * 1000) return fail("lookup-failed");
+        if (operation === "status" && ["redeemed", "withdrawn"].includes(status.status))
+          return fail("status-withdrawn");
+        if (
+          operation !== "status" &&
+          (status.status !== "redeemed" ||
+            status.redeemedBy !== this.identity.party ||
+            status.for !== actionDigest(plan.intent))
+        )
+          return fail("evidence-invalid");
+        this.record({
+          type: "single-use-answer",
+          effect: plan.key,
+          statement: status,
+          jws: answer.jws,
+          at: this.now(),
+        });
+        this.persist();
+      }
+    }
+    return true;
+  }
+
+  private effectAuthorityRefusal(
+    plan: EffectPlan,
+    authorities: readonly Iri[],
+    registers?: ReadonlySet<Iri>,
+  ): string | undefined {
+    const refusal = this.outbound.checkAuthorityBlocks(authorities, this.now(), (party) =>
+      registers?.has(party)
+        ? `May the agent rely on ${party} to manage this single-use item?`
+        : undefined,
+    );
+    if (!refusal) return undefined;
+    const reason = "source-not-authoritative";
+    if (registers?.size) this.refuseSingleUseEffect(plan, reason, refusal.block);
+    else
+      for (const verdict of this.outbound.rejectEffect(plan.intent, reason, refusal.block))
+        this.record(verdict);
+    return refusal.detail;
+  }
+
+  private markApprovalConsumed(intent: ActionIntent, effect = false): (() => void) | undefined {
+    const gate = this.options.gates;
+    const digest = actionDigest(intent);
+    const orgApprovals = this.state.organisationApprovals[digest] ?? [];
+    if (
+      !effect &&
+      intent.action !== "pay" &&
+      !gate?.personDecisions?.some((p) => p.action === intent.action) &&
+      !(gate?.email && intent.operation === "urn:op:email") &&
+      !this.state.relianceBindings[digest] &&
+      !orgApprovals.length
+    )
+      return undefined;
+    const approval = this.state.approvals[digest];
+    const consumed = approval && !this.state.usedApprovals[approval.id];
+    if (consumed) this.state.usedApprovals[approval.id] = true;
+    for (const org of orgApprovals) this.state.usedApprovals[org.id] = true;
+    return consumed
+      ? () => this.record({ type: "approval-consumed", id: approval.id, actionDigest: digest })
+      : undefined;
+  }
+
+  private async publicationMatches(adapter: EffectAdapter, plan: EffectPlan): Promise<boolean> {
+    if (!adapter.publicationRecipient) return true;
+    if (digestOf(plan.params) !== digestOf(plan.intent.parameters)) return false;
+    const recipient = adapter.publicationRecipient(ActionIntentNode.toNode(plan.intent).parameters);
+    const { evidence, items } = plan.params;
+    if (
+      plan.intent.action !== "distribute" ||
+      !recipient ||
+      recipient !== plan.intent.recipient ||
+      Object.keys(plan.params).some((key) => !["host", "evidence", "items"].includes(key)) ||
+      !Array.isArray(items) ||
+      !Array.isArray(evidence) ||
+      !items.length ||
+      items.length !== evidence.length
+    )
+      return false;
+    for (const [index, jws] of items.entries()) {
+      if (typeof jws !== "string" || typeof evidence[index] !== "string") return false;
+      const id = String(evidence[index]);
+      const fact = this.gateMemory.facts.get(id);
+      if (!fact?.digest || fact.compactProofDigest !== digestOf(jws)) return false;
+      const verify = (role: "issuer" | "party") =>
+        verifyStatement(jws, {
+          trust: this.trust,
+          typ: TYP.statement,
+          role,
+          schema: claimSchema,
+          limits: this.limits,
+          verifier: this.identity.actor,
+          at: this.now(),
+        });
+      let checked = await verify("issuer");
+      if (checked.verification.outcome === "unknown-key") checked = await verify("party");
+      const claim = checked.payload;
+      if (
+        !claim ||
+        checked.signer?.subject !== claim.issuer ||
+        claim.id !== id ||
+        digestOf(decodeCompactPayload(jws)) !== fact.digest
+      )
+        return false;
+    }
+    return true;
+  }
+
+  private recordEvidenceFor(adapter: EffectAdapter, plan: EffectPlan) {
+    if (plan.intent.action !== "distribute") return undefined;
+    const parameters = ActionIntentNode.toNode(plan.intent).parameters;
+    return this.recordDisclosures(parameters, plan.intent, adapter.recordRangeOnly === true);
+  }
+
+  private effectNeedsBinding(intent: ActionIntent, owner: Iri): boolean {
+    let match: MatchedMandatePermission | undefined;
+    const decision = this.mandateDecision(intent, this.now(), new Map(), (permission) => {
+      match = permission;
+    });
+    if (decision.outcome === "approval-required" || match?.rule.approvals) return true;
+    if (decision.outcome !== "permit") return false;
+    const budget = this.taskBudget(owner);
+    return this.outbound.effectMayNeedStepUp(
+      intent,
+      match,
+      budget.steps >= this.limits.maxStepsPerTask ||
+        budget.actions.length >= this.limits.maxActionsPerTaskWindow,
+    );
+  }
+
+  private pendingEffectMatches(pending: PendingAction, plan: EffectPlan): boolean {
+    const saved = this.state.effects[plan.key];
+    return (
+      !!saved &&
+      saved.conversation === pending.conversation &&
+      plan.intent.effectAdapter !== undefined &&
+      actionDigest(plan.intent) === pending.actionDigest &&
+      this.effectPlanMatches(plan, saved)
+    );
+  }
+
+  private bindEffectPlan(plan: EffectPlan): EffectPlan | undefined {
+    const parametersDigest = digestOf(plan.params);
+    const intent = { ...plan.intent, effectAdapter: plan.adapter };
+    if (parametersDigest === digestOf(intent.parameters)) return { ...plan, intent };
+    // Support references are consumed by the gate. When omitted by the executor,
+    // the signed action still binds them and separately commits to the adapter input.
+    const { support, ...parameters } = intent.parameters;
+    const effectParametersDigest =
+      Array.isArray(support) && parametersDigest === digestOf(parameters)
+        ? parametersDigest
+        : this.localEffectInputDigest(plan);
+    return effectParametersDigest
+      ? { ...plan, intent: { ...intent, effectParametersDigest } }
+      : undefined;
+  }
+
+  private localEffectInputDigest(plan: EffectPlan): string | undefined {
+    // A local use can have separate policy facts and adapter arguments. Bind both, including
+    // the key some adapters use to resolve their endpoint, and reject conflicting shared facts.
+    if (
+      plan.intent.action !== "use" ||
+      this.state.tasks[plan.intent.conversation]?.effectKey !== plan.key ||
+      Object.entries(plan.params).some(
+        ([key, value]) =>
+          Object.hasOwn(plan.intent.parameters, key) &&
+          digestOf(plan.intent.parameters[key]) !== digestOf(value),
+      )
+    )
+      return undefined;
+    return digestOf({ key: plan.key, params: plan.params });
+  }
+
+  private effectBindingMatches(plan: EffectPlan): boolean {
+    const { effectAdapter, effectParametersDigest } = plan.intent;
+    if (!effectAdapter) return effectParametersDigest === undefined;
+    const { support, ...parameters } = plan.intent.parameters;
+    const actual = digestOf(plan.params);
+    return (
+      effectAdapter === plan.adapter &&
+      (effectParametersDigest === undefined
+        ? actual === digestOf(plan.intent.parameters)
+        : (Array.isArray(support) &&
+            actual === effectParametersDigest &&
+            actual === digestOf(parameters)) ||
+          effectParametersDigest === this.localEffectInputDigest(plan))
+    );
+  }
+
+  /** Some protocol approvals cover the agreement that prescribes a fixed adapter call. */
+  private agreementBindsEffect(plan: EffectPlan, owner: Iri, basis: Iri): boolean {
+    const { intent } = plan;
+    const approval = this.usableOwnerApproval(intent, this.now(), false);
+    const binding = approval?.releaseBinding;
+    const agreement = this.state.agreements[basis];
+    if (
+      !binding ||
+      (binding.kind !== "propose" && binding.kind !== "accept") ||
+      !agreement ||
+      intent.conversation !== owner ||
+      this.state.conversations[owner]?.agreement !== basis
+    )
+      return false;
+
+    const offer = this.retainedMessageViews.get(agreement.offer);
+    const accept = this.retainedMessageViews.get(agreement.acceptance);
+    if (offer?.kind !== "propose" || accept?.kind !== "accept") return false;
+    const { terms, termsDigest, operation } = offer.body;
+    const { selection } = accept.body;
+    const outbound = binding.kind === "propose" ? offer : accept;
+    const peer = binding.kind === "propose" ? accept : offer;
+    if (
+      offer.conversation !== owner ||
+      accept.conversation !== owner ||
+      accept.body.proposal !== offer.id ||
+      accept.body.termsDigest !== termsDigest ||
+      accept.body.agreement !== basis ||
+      derivedUrn("agreement", { proposal: offer.id, termsDigest, selection: selection ?? null }) !==
+        basis ||
+      digestOf(terms) !== termsDigest ||
+      intent.parameters.termsDigest !== termsDigest ||
+      intent.operation !== operation.id ||
+      outbound.from.actor !== this.identity.actor ||
+      outbound.from.onBehalfOf !== this.identity.party ||
+      this.state.recordMessages[outbound.id]?.direction !== "out" ||
+      this.state.recordMessages[peer.id]?.direction !== "in" ||
+      !intent.recipient ||
+      intent.recipient !== peer.from.onBehalfOf ||
+      !checkApprovalRelease({
+        message: { live: outbound },
+        intent: ActionIntentNode.toNode(intent),
+        binding,
+        termsDigest,
+      })
+    )
+      return false;
+
+    if (
+      operationKey(operation) === operationKey(SCHEDULE_OP) &&
+      plan.adapter === CALENDAR_ADAPTER
+    ) {
+      const meeting = meetingTermsSchema.safeParse(terms);
+      if (!meeting.success) return false;
+      const fee =
+        outbound.kind === "accept" &&
+        meeting.data.fee.payableBy === "acceptor" &&
+        meeting.data.fee.amount > 0;
+      const params = calendarHoldInput(meeting.data, selection, owner);
+      return (
+        intent.purpose === PURPOSE.scheduling &&
+        intent.action === (fee ? "compensate" : "use") &&
+        intent.target === (fee ? PAYMENT_OP : SCHEDULE_OP.id) &&
+        plan.key === derivedUrn("domain-item", { agreement: basis, actor: this.identity.actor }) &&
+        params !== undefined &&
+        digestOf(params) === digestOf(plan.params)
+      );
+    }
+    if (
+      outbound.kind === "accept" &&
+      operationKey(operation) === operationKey(VALUATION_OP) &&
+      plan.adapter === PAYMENT_INSTRUCTION_ADAPTER &&
+      intent.purpose === PURPOSE.mortgageApplication &&
+      intent.action === "compensate" &&
+      intent.target === PAYMENT_OP &&
+      plan.key === derivedUrn("domain-item", { agreement: basis, item: "fee" })
+    ) {
+      const params = valuationFeeInput(terms, intent.recipient);
+      return (
+        params !== undefined &&
+        params.amount === intent.parameters.amount &&
+        params.currency === intent.parameters.currency &&
+        digestOf(params) === digestOf(plan.params)
+      );
+    }
+    return false;
+  }
+
+  private effectPlanMatches(plan: EffectPlan, saved: EffectState): boolean {
+    return (
+      plan.adapter === saved.adapter &&
+      digestOf(plan.params) === digestOf(saved.params) &&
+      actionDigest(plan.intent) === saved.intentDigest &&
+      this.effectBindingMatches(plan)
+    );
+  }
+
+  private effectBindingRefusal(plan: EffectPlan, saved: EffectState): boolean {
+    const current = this.state.effects[plan.key];
+    const intent = current && this.findEffectIntent(current);
+    if (
+      current &&
+      intent &&
+      actionDigest(intent) === current.intentDigest &&
+      this.effectPlanMatches(plan, current) &&
+      this.effectPlanMatches(plan, saved)
+    )
+      return false;
+    for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+      this.record(verdict);
+    return true;
+  }
+
+  private finalEffectRefusal(
+    plan: EffectPlan,
+    saved: EffectState,
+    withdrawal: { grant: PodGrant; reason: "principal" | "expiry" } | undefined,
+    recordContent?: ReadonlyMap<string, ContextItem>,
+  ): string | undefined {
+    if (this.effectBindingRefusal(plan, saved)) return "approval-mismatch";
+
+    const { intent } = plan;
+    const digest = actionDigest(intent);
+    const reject = (reason: string) => {
+      for (const verdict of this.outbound.rejectEffect(intent, reason)) this.record(verdict);
+      return reason;
+    };
+    if (this.stopped) return reject("stopped-by-principal");
+    if (this.state.organisationApprovals[digest]?.some((a) => a.actionDigest !== digest))
+      return reject("approval-mismatch");
+
+    const at = this.now();
+    const { decision, matched, answer } = this.actionDecision(intent, at, withdrawal, false, true);
+    const adapter = this.effectAdapters.get(plan.adapter);
+    this.recordReleaseDigest =
+      adapter?.releasesRecord || adapter?.purposeScoped ? digest : undefined;
+    this.recordReleaseContent = recordContent;
+    const retry = saved.status === "attempting";
+    let release: ReturnType<OutboundGate["checkEffectRelease"]>;
+    try {
+      release = this.outbound.checkEffectRelease(
+        intent,
+        decision,
+        this.releaseEvidence(),
+        this.releaseBudget(
+          intent,
+          saved.conversation,
+          this.budgetExceeded(saved.conversation, false, at),
+        ),
+        retry ? undefined : answer,
+        !retry,
+        matched,
+        plan.key,
+        adapter?.plainTextEmail && typeof plan.params.text === "string"
+          ? { text: plan.params.text, approved: answer?.decision === "approve" }
+          : undefined,
+      );
+    } finally {
+      this.recordReleaseDigest = undefined;
+      this.recordReleaseContent = undefined;
+    }
+    if (this.stopped) return reject("stopped-by-principal");
+    if (release.outcome !== "go" || release.decision.outcome !== "permit") {
+      if (release.outcome === "ask-principal" || (decision.approval && answer?.decision === "deny"))
+        return reject("approval-denied");
+      const failed = release.verdicts.findLast(
+        ({ verdict, reason }) => reason && (verdict === "fail" || verdict === "indeterminate"),
+      );
+      return reject(failed?.reason ?? release.decision.reason);
+    }
+    if (
+      !intent.effectAdapter &&
+      (release.designatedApprovalRequired ||
+        (release.ownerApprovalRequired &&
+          !this.agreementBindsEffect(plan, saved.conversation, saved.basis)))
+    )
+      return reject("approval-mismatch");
+
+    if (release.paymentRule) this.movePaymentReservation(plan, release.paymentRule, at);
+  }
+
+  /** Charge the payment to the rule and calendar month that actually authorised execution. */
+  private movePaymentReservation(plan: EffectPlan, rule: Iri, at: string): void {
+    const reservation = this.state.paymentReservations[plan.key];
+    if (!reservation) return;
+    const period = periodKey(rule, String(plan.intent.parameters.currency), at);
+    if (period === reservation.period) return;
+    const { amountMinor } = reservation;
+    const oldTotal = this.state.paymentTotals[reservation.period]! - amountMinor;
+    if (oldTotal === 0) delete this.state.paymentTotals[reservation.period];
+    else this.state.paymentTotals[reservation.period] = oldTotal;
+    this.record({
+      type: "payment-reservation-released",
+      releaseId: plan.key,
+      period: reservation.period,
+      amountMinor,
+      totalMinor: oldTotal,
+      reason: "mandate-changed",
+      at,
+    });
+    const totalMinor = (this.state.paymentTotals[period] ?? 0) + amountMinor;
+    this.state.paymentTotals[period] = totalMinor;
+    this.state.paymentReservations[plan.key] = { ...reservation, period };
+    this.record({
+      type: "payment-reserved",
+      releaseId: plan.key,
+      rule,
+      period,
+      amountMinor,
+      totalMinor,
+      at,
+    });
+  }
+
+  private async runEffect(
+    ownerId: Iri,
+    plan: EffectPlan,
+    basis: Iri,
+    newChallenge?: EmailChallenge,
+    bindingHold = false,
+  ): Promise<OutboundMessage[]> {
+    if (this.rejectUnlistedEffect(plan)) return [];
+    if (this.stopped) {
+      this.authorise(plan.intent, false, [], undefined, ownerId);
+      return [];
+    }
+    plan = copyData(plan);
+    const savedBeforeChecks = this.state.effects[plan.key];
+    if (savedBeforeChecks && !bindingHold && !this.effectPlanMatches(plan, savedBeforeChecks)) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+        this.record(verdict);
+      return [];
+    }
+    if (
+      !plan.intent.effectAdapter &&
+      this.effectNeedsBinding(plan.intent, ownerId) &&
+      !this.agreementBindsEffect(plan, ownerId, basis)
+    ) {
+      // Preserve earlier gate refusals when this new proposal cannot be bound.
+      // Without an agreed adapter call, an approval requires a direct binding.
+      plan = this.bindEffectPlan(plan) ?? plan;
+    }
+    if (!this.effectBindingMatches(plan)) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+        this.record(verdict);
+      return [];
+    }
+    const existingChallenge = savedBeforeChecks?.emailChallenge;
+    const boundary = this.effectAdapters.get(plan.adapter);
+    const withdrawal =
+      plan.adapter === POD_ACCESS_ADAPTER ? this.withdrawalEffectDuty(plan) : undefined;
+    if (plan.adapter === POD_ACCESS_ADAPTER && !withdrawal) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "not-authorised"))
+        this.record(verdict);
+      return [];
+    }
+    if (boundary?.bindsParameters || boundary?.plainTextEmail || boundary?.publicationRecipient) {
+      if (digestOf(plan.params) !== digestOf(plan.intent.parameters)) {
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "not-authorised"))
+          this.record(verdict);
+        return [];
+      }
+    }
+    if (boundary && !(await this.publicationMatches(boundary, plan))) {
+      for (const verdict of this.outbound.rejectEffect(plan.intent, "evidence-invalid"))
+        this.record(verdict);
+      return [];
+    }
+    let emailContext: { text: string; approved: boolean } | undefined;
+    if (boundary?.plainTextEmail) {
+      const email = emailEnvelopeSchema.safeParse(plan.params);
+      if (
+        !email.success ||
+        plan.intent.operation !== "urn:op:email" ||
+        plan.intent.action !== "distribute" ||
+        email.data.to !== plan.intent.recipient ||
+        email.data.purpose !== plan.intent.purpose ||
+        email.data.from !== this.options.gates?.email?.from ||
+        !email.data.text.endsWith(this.emailFooter()) ||
+        !(await this.checkEmailPin(email.data.to, email.data.purpose))
+      ) {
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "source-unknown"))
+          this.record(verdict);
+        return [];
+      }
+      const approved = this.usableOwnerApproval(plan.intent) !== undefined;
+      // Brief 31 §2.4: while a mailbox challenge is active, the context checks run inside
+      // the release, in the ordered position of disclosure and data terms. Every other email
+      // keeps the baseline order: context checks before the gate decides.
+      if (existingChallenge || newChallenge || this.namedMailbox(email.data.to, email.data.purpose))
+        emailContext = { text: email.data.text, approved };
+      else {
+        const contextVerdicts = this.outbound.checkEmailContext(
+          plan.intent,
+          email.data.text,
+          approved,
+        );
+        for (const verdict of contextVerdicts) this.record(verdict);
+        if (contextVerdicts.some((verdict) => verdict.verdict === "fail")) return [];
+      }
+    }
+    let recordContent: ReadonlyMap<string, ContextItem> | undefined;
+    if (boundary?.releasesRecord) {
+      if (boundary.recordRecipient !== plan.intent.recipient) {
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "not-authorised"))
+          this.record(verdict);
+        return [];
+      }
+      if (digestOf(plan.params) !== digestOf(plan.intent.parameters)) {
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "not-authorised"))
+          this.record(verdict);
+        return [];
+      }
+      const record = await this.recordEvidenceFor(boundary, plan);
+      if (!record) {
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "evidence-invalid"))
+          this.record(verdict);
+        return [];
+      }
+      const { evidence, content } = record;
+      recordContent = content;
+      plan = {
+        ...plan,
+        params: { ...plan.params, evidence },
+        intent: { ...plan.intent, parameters: { ...plan.intent.parameters, evidence } },
+      };
+    }
+    if (!this.outbound.checkEffect(plan.intent, plan.params)) return [];
     const existing = this.state.effects[plan.key];
     if (existing?.status === "concluded") return []; // idempotent: already done
     if (existing?.status === "attempting") return this.reconcileOne(existing);
-    const planned = this.planEffect(ownerId, plan, basis);
-    const decision = this.authorise(plan.intent);
+    let planned = this.planEffect(
+      ownerId,
+      plan,
+      basis,
+      boundary?.plainTextEmail ? newChallenge : undefined,
+    );
+    // Preparation may enrich a previously written, never-attempted plan with retained evidence.
+    if (existing && !this.effectPlanMatches(plan, existing)) {
+      planned = {
+        ...planned,
+        params: copyData(plan.params),
+        intentDigest: actionDigest(plan.intent),
+      };
+      this.state.effects[plan.key] = planned;
+      this.setDomain(`_effectIntent:${plan.key}`, plan.intent as unknown as Json, ownerId);
+    }
+    const scoped = this.effectAdapters.get(plan.adapter);
+    this.recordReleaseDigest =
+      scoped?.releasesRecord || scoped?.purposeScoped ? actionDigest(plan.intent) : undefined;
+    this.recordReleaseContent = recordContent;
+    this.outbound.holdEmailContext(emailContext);
+    const authorization = withdrawal?.grant && {
+      grant: withdrawal.grant,
+      reason: plan.params.reason === "expiry" ? ("expiry" as const) : ("principal" as const),
+    };
+    let decision: ReturnType<AgentRuntime["authorise"]>;
+    try {
+      decision = this.authorise(plan.intent, false, [], authorization, ownerId);
+    } finally {
+      this.outbound.holdEmailContext(undefined);
+      this.recordReleaseDigest = undefined;
+      this.recordReleaseContent = undefined;
+    }
+    for (const verdict of this.outbound.takeEmailContextVerdicts()) this.record(verdict);
+    const adapter = this.effectAdapters.get(plan.adapter);
+    const expiryGrant = authorization?.reason === "expiry" && authorization.grant;
+    // A due withdrawal still owes cleanup when the gate cannot authorize an attempt now.
+    if (expiryGrant && (decision.outcome !== "permit" || !adapter)) return [];
+    if (decision.outcome === "ask-more") return [];
     if (decision.outcome === "approval-required") {
-      this.park(ownerId, plan.intent, { type: "effect", plan, basis });
+      if (!plan.intent.effectAdapter) {
+        // Other approval requirements can also hold an autonomous action.
+        // Only the bound version can accept an answer.
+        const bound = this.bindEffectPlan(plan);
+        if (bound) return this.runEffect(ownerId, bound, basis, newChallenge, true);
+        for (const verdict of this.outbound.rejectEffect(plan.intent, "approval-mismatch"))
+          this.record(verdict);
+        return this.conclude(
+          planned,
+          { conclusion: "not-executed", reason: "approval-mismatch" },
+          "direct-response",
+        );
+      }
+      this.park(
+        ownerId,
+        plan.intent,
+        { type: "effect", plan, basis },
+        false,
+        decision.paymentBudget,
+      );
       return [];
     }
-    const adapter = this.effectAdapters.get(plan.adapter);
     const at = this.now();
     this.record({
       type: "activity",
@@ -2010,17 +10958,95 @@ export class AgentRuntime {
         "direct-response",
       );
     }
-    this.outbound.sealEffect(plan.intent);
+    const singleUseRules =
+      this.options.gates?.singleUse?.actions.filter((r) => r.action === plan.intent.action) ?? [];
+    const registers = new Set(singleUseRules.map(({ register }) => register));
+    const authorities = [
+      ...new Set([...registers, ...this.outbound.actionAuthorities(plan.intent)]),
+    ];
+    let authorityRefusal: string | undefined;
+    const allowed = () => {
+      authorityRefusal = this.effectAuthorityRefusal(plan, authorities, registers);
+      return authorityRefusal === undefined;
+    };
+    const refused = (reason: string) => {
+      if (expiryGrant) return [];
+      return this.conclude(planned, { conclusion: "not-executed", reason }, "direct-response");
+    };
+    // Verify a dataset query's presented grant before the authority checks, so no await
+    // separates the last check from recording the grant and invoking the adapter.
+    const queryGrant =
+      plan.intent.operation === DATASET_QUERY_OPERATION
+        ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+        : undefined;
+    if (!(await this.redeemForEffect(plan, singleUseRules, allowed)) || !allowed())
+      return refused(authorityRefusal ?? "single-use check refused");
+    const recordReady = await this.outbound.ensureRecord(plan.key);
+    if (!allowed() || !recordReady) return refused(authorityRefusal ?? "record-unavailable");
+    if (this.effectBindingRefusal(plan, planned)) return refused("approval-mismatch");
+    const abortPayment = this.outbound.sealEffect(plan.intent, plan.key, plan.params);
+    const releaseRecorded = await this.outbound.ensureRecord(plan.key).catch((error: unknown) => {
+      abortPayment?.("record-unavailable");
+      throw error;
+    });
+    if (releaseRecorded) await this.refreshApprovalActors(plan.intent);
+    if (!allowed() || !releaseRecorded) {
+      abortPayment?.(authorityRefusal ? "source-not-authoritative" : "record-unavailable");
+      return refused(authorityRefusal ?? "record-unavailable");
+    }
+    const approvalRefusal = this.finalEffectRefusal(plan, planned, authorization, recordContent);
+    if (approvalRefusal) {
+      abortPayment?.(approvalRefusal);
+      return refused(approvalRefusal);
+    }
+    this.markApprovalConsumed(plan.intent, true)?.();
     const attempting: EffectState = {
       ...planned,
+      authorities,
       status: "attempting",
       attempts: planned.attempts + 1,
       startedAt: at,
     };
+    if (queryGrant) this.recordDatasetQueryGrant(ownerId, queryGrant);
     this.state.effects[plan.key] = attempting;
+    this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
-    const result = await this.callAdapter(() => adapter.execute(plan.key, plan.params), "adapter");
+    const result = await this.callAdapter(
+      () => adapter.execute(plan.key, effectAdapterParameters(plan)),
+      "adapter",
+    );
     return this.conclude(attempting, result, "direct-response");
+  }
+
+  private async verifyDatasetQueryGrant(recipient: string | undefined, requestJws: unknown) {
+    if (typeof requestJws !== "string") return;
+    const verified = await verifyCompact(requestJws, {
+      typ: DATASET_QUERY_TYP,
+      limits: this.limits,
+      allowedAlgs: ["EdDSA", "ES256"],
+      resolve: (kid) => [...this.keysByAlg.values()].find((key) => key.kid === kid),
+    });
+    if (verified.outcome !== "valid") return;
+    const parsed = datasetRequestSchema.safeParse(verified.payload);
+    if (!parsed.success) return;
+    const request = parsed.data;
+    if (request.actor !== this.identity.actor || request.party !== this.identity.party) return;
+    const grant = presentedSubjectGrant(request);
+    if (!grant || grant.issuer !== recipient) return;
+    return grant;
+  }
+
+  private recordDatasetQueryGrant(
+    taskId: string,
+    grant: NonNullable<ReturnType<typeof presentedSubjectGrant>>,
+  ) {
+    const key = `_presentedSubjectGrant:${grant.grant}`;
+    this.setDomain(key, {
+      issuer: grant.issuer,
+      subject: grant.subject,
+      consent: grant.consent,
+    });
+    this.setDomain(`${key}:${taskId}`, true, taskId);
   }
 
   /**
@@ -2032,6 +11058,7 @@ export class AgentRuntime {
     effect: EffectState,
     result: EffectResult,
     method: "direct-response" | "reconciliation" | "recovery",
+    final = result.conclusion !== "uncertain",
   ): Promise<OutboundMessage[]> {
     const at = this.now();
     this.record({
@@ -2044,7 +11071,11 @@ export class AgentRuntime {
       method,
       at,
     });
-    const status = result.conclusion === "uncertain" ? "attempting" : "concluded";
+    const challenge = effect.emailChallenge;
+    if (challenge && result.conclusion === "completed")
+      this.state.emailChallenges[canonicalJson([challenge.to, challenge.purpose])] =
+        challenge.nonce;
+    const status = final ? "concluded" : "attempting";
     let updated: EffectState = {
       ...effect,
       status,
@@ -2052,10 +11083,23 @@ export class AgentRuntime {
       ...(result.conclusion === "completed" ? { observed: result.observed } : {}),
       ...(status === "concluded" ? { endedAt: at } : {}),
     };
+    // The local conclusion is saved before the receipt is released, so a refused or held
+    // release can never leave the effect open (sst-ans.98).
+    this.state.effects[effect.key] = updated;
+    const task = this.state.tasks[effect.conversation];
+    if (task) {
+      this.state.tasks[task.id] = {
+        ...task,
+        status: status === "concluded" ? "concluded" : "running",
+        conclusion: result.conclusion,
+        updatedAt: at,
+      };
+    }
+    this.persist();
     const out: OutboundMessage[] = [];
     const conv = this.state.conversations[effect.conversation];
-    if (!updated.receiptSent && conv && !isTerminal(conv.phase)) {
-      const final = result.conclusion !== "uncertain";
+    // Under a stop nothing leaves: the receipt stays owed and recovery sends it after resume.
+    if (!this.stopped && !updated.receiptSent && conv && !isTerminal(conv.phase)) {
       if (final || !updated.uncertainReported) {
         const body = {
           ref: effect.basis,
@@ -2068,23 +11112,70 @@ export class AgentRuntime {
         updated = final
           ? { ...updated, receiptSent: true }
           : { ...updated, uncertainReported: true };
+        this.state.effects[effect.key] = updated;
+        this.persist();
       }
     }
-    this.state.effects[effect.key] = updated;
-    const task = this.state.tasks[effect.conversation];
-    if (task) {
-      this.state.tasks[task.id] = {
-        ...task,
-        status: status === "concluded" ? "concluded" : "running",
-        conclusion: result.conclusion,
-        updatedAt: at,
-      };
-    }
-    this.persist();
     return out;
   }
 
+  /**
+   * A concluded effect's final receipt that was never sent cannot be sent once its
+   * conversation has closed: a failed release (the record flush) can move the conversation
+   * to `failed` before the receipt is published, and an idle expiry can close it before
+   * recovery runs. Rather than drop it silently, record it once in the ledger and mark the
+   * effect, so the owed receipt ends in a defined, auditable state.
+   */
+  private settleUnsendableReceipt(key: string): void {
+    const effect = this.state.effects[key];
+    if (
+      !effect ||
+      effect.status !== "concluded" ||
+      !effect.conclusion ||
+      effect.receiptSent ||
+      effect.receiptDisposition
+    )
+      return;
+    const owner = this.state.conversations[effect.conversation];
+    if (!owner || !isTerminal(owner.phase)) return;
+    this.record({
+      type: "receipt-undeliverable",
+      effect: key,
+      activity: effect.activity,
+      conversation: owner.id,
+      phase: owner.phase,
+      outcome: effect.conclusion,
+      at: this.now(),
+    });
+    this.state.effects[key] = { ...effect, receiptDisposition: "conversation-closed" };
+    this.persist();
+  }
+
   private async reconcileOne(effect: EffectState): Promise<OutboundMessage[]> {
+    const intent = this.findEffectIntent(effect);
+    const plan = this.planOf(effect);
+    // Without its adapter the effect can never be reconciled: conclude it once as
+    // uncertain, so later reconciles neither refuse it again nor leave it open (sst-ans.98).
+    const unreconcilable = (reason: string) =>
+      this.conclude(effect, { conclusion: "uncertain", reason }, "reconciliation", true);
+    if (plan && this.effectBindingRefusal(plan, effect))
+      return this.conclude(
+        effect,
+        { conclusion: "uncertain", reason: "approval-mismatch" },
+        "reconciliation",
+        true,
+      );
+    if (
+      plan
+        ? this.rejectUnlistedEffect(plan)
+        : !this.outbound.checkTool("effects", effect.adapter, effect.key)
+    )
+      return unreconcilable("adapter-removed: the implementation statement no longer lists it");
+    if (this.stopped) {
+      if (intent) this.authorise(intent, true);
+      else this.outbound.stopBoundary(effect.key, effect.conversation);
+      return [];
+    }
     const adapter = this.effectAdapters.get(effect.adapter);
     if (!adapter) return [];
     const result = await this.callAdapter(
@@ -2100,16 +11191,97 @@ export class AgentRuntime {
     });
     const max = this.options.maxEffectAttempts ?? 3;
     if (result.conclusion === "not-executed" && effect.attempts < max) {
+      if (effect.authorities === undefined)
+        return this.conclude(
+          effect,
+          { conclusion: "not-executed", reason: "First-attempt authority provenance is missing." },
+          "reconciliation",
+        );
       // Authoritatively absent: safe to attempt again under the SAME idempotency key,
       // after re-checking authorisation (mutable conditions may have changed).
-      const intent = this.findEffectIntent(effect);
-      const decision = intent ? this.authorise(intent, true) : undefined;
-      if (decision?.outcome === "permit") {
-        const retrying: EffectState = { ...effect, attempts: effect.attempts + 1 };
+      let decision: AuthorisationDecision | undefined;
+      let authorization: { grant: PodGrant; reason: "principal" | "expiry" } | undefined;
+      let recordContent: ReadonlyMap<string, ContextItem> | undefined;
+      if (plan && (await this.publicationMatches(adapter, plan))) {
+        const { intent } = plan;
+        const record = adapter.releasesRecord
+          ? await this.recordEvidenceFor(adapter, plan)
+          : undefined;
+        const recordMatches =
+          !adapter.releasesRecord ||
+          (record &&
+            adapter.recordRecipient === intent.recipient &&
+            digestOf(plan.params) === digestOf(intent.parameters) &&
+            digestOf(record.evidence) === digestOf(plan.params.evidence ?? null));
+        const withdrawal =
+          plan.adapter === POD_ACCESS_ADAPTER ? this.withdrawalEffectDuty(plan) : undefined;
+        authorization = withdrawal?.grant && {
+          grant: withdrawal.grant,
+          reason: plan.params.reason === "expiry" ? "expiry" : "principal",
+        };
+        recordContent = record?.content;
+        if (recordMatches && (plan.adapter !== POD_ACCESS_ADAPTER || withdrawal)) {
+          await this.refreshApprovalActors(intent);
+          this.recordReleaseDigest =
+            adapter.releasesRecord || adapter.purposeScoped ? actionDigest(intent) : undefined;
+          this.recordReleaseContent = record?.content;
+          try {
+            decision = this.authorise(
+              intent,
+              true,
+              [],
+              authorization,
+              effect.conversation,
+              "retry",
+            );
+          } finally {
+            this.recordReleaseDigest = undefined;
+            this.recordReleaseContent = undefined;
+          }
+        }
+      }
+      if (plan && decision?.outcome === "permit") {
+        const currentRegisters =
+          this.options.gates?.singleUse?.actions
+            .filter(({ action }) => action === plan.intent.action)
+            .map(({ register }) => register) ?? [];
+        const authorities = [
+          ...new Set([
+            ...effect.authorities,
+            ...currentRegisters,
+            ...this.outbound.actionAuthorities(plan.intent),
+          ]),
+        ];
+        const queryGrant =
+          plan.intent.operation === DATASET_QUERY_OPERATION
+            ? await this.verifyDatasetQueryGrant(plan.intent.recipient, plan.params.request)
+            : undefined;
+        const recordReady = await this.outbound.ensureRecord(effect.key);
+        if (recordReady) await this.refreshApprovalActors(plan.intent);
+        const authorityRefusal =
+          this.effectAuthorityRefusal(plan, authorities) ??
+          (recordReady ? undefined : "record-unavailable");
+        if (authorityRefusal)
+          return this.conclude(
+            effect,
+            { conclusion: "not-executed", reason: authorityRefusal },
+            "reconciliation",
+          );
+        const approvalRefusal = this.finalEffectRefusal(plan, effect, authorization, recordContent);
+        if (approvalRefusal)
+          return this.conclude(
+            effect,
+            { conclusion: "not-executed", reason: approvalRefusal },
+            "reconciliation",
+          );
+        this.markApprovalConsumed(plan.intent, true)?.();
+        if (queryGrant) this.recordDatasetQueryGrant(effect.conversation, queryGrant);
+        this.countAction(effect.conversation);
+        const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
         const retry = await this.callAdapter(
-          () => adapter.execute(effect.key, effect.params as JsonObject),
+          () => adapter.execute(plan.key, effectAdapterParameters(plan)),
           "adapter",
         );
         return this.conclude(retrying, retry, "reconciliation");
@@ -2140,12 +11312,15 @@ export class AgentRuntime {
    *  - `planned` effects (never attempted) run now, after re-authorisation, unless an owner
    *    approval is pending for them or their conversation has closed;
    *  - `attempting` effects are reconciled with the adapter first;
-   *  - concluded effects whose receipt never reached the outbox get it now;
+   *  - concluded effects whose receipt never reached the outbox get it now, or, when their
+   *    conversation has closed meanwhile, a recorded `receipt-undeliverable` disposition;
    *  - replay entries still `processing` are marked `interrupted` (duplicates return the
    *    responses recorded so far; the message is not dispatched a second time).
    */
   recover(): Promise<StepResult> {
     return this.exclusive(async () => {
+      await this.reconcilePodGrants();
+      this.notificationDuties();
       const outbound: OutboundMessage[] = [];
       for (const effect of Object.values(this.state.effects)) {
         const owner = this.state.conversations[effect.conversation];
@@ -2158,7 +11333,11 @@ export class AgentRuntime {
             (p) => p.actionDigest === effect.intentDigest,
           );
           if (parked) continue;
-          if (!plan || ownerClosed) {
+          const pendingExpiry =
+            plan?.adapter === POD_ACCESS_ADAPTER &&
+            plan.params.reason === "expiry" &&
+            this.withdrawalEffectDuty(plan);
+          if (!plan || (ownerClosed && !pendingExpiry)) {
             outbound.push(
               ...(await this.conclude(
                 effect,
@@ -2169,12 +11348,20 @@ export class AgentRuntime {
                 "recovery",
               )),
             );
+            // Its conversation is already closed: settle the receipt in this same pass.
+            this.settleUnsendableReceipt(effect.key);
             continue;
           }
           outbound.push(...(await this.runEffect(effect.conversation, plan, effect.basis)));
         } else if (effect.status === "attempting") {
           outbound.push(...(await this.reconcileOne(effect)));
-        } else if (!effect.receiptSent && owner && !isTerminal(owner.phase) && effect.conclusion) {
+        } else if (
+          !this.stopped &&
+          !effect.receiptSent &&
+          owner &&
+          !isTerminal(owner.phase) &&
+          effect.conclusion
+        ) {
           const body = {
             ref: effect.basis,
             activity: effect.activity,
@@ -2188,6 +11375,7 @@ export class AgentRuntime {
           this.state.effects[effect.key] = { ...effect, receiptSent: true };
           this.persist();
         }
+        this.settleUnsendableReceipt(effect.key);
       }
       let interrupted = 0;
       for (const [id, s] of Object.entries(this.state.seen)) {
@@ -2205,13 +11393,23 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- hand-off & retention
 
-  /** Outbox entries a binding has not yet confirmed taking (hand-off tracking only). */
+  /**
+   * Outbox entries a binding has not yet confirmed taking (hand-off tracking only).
+   * The recipient and the release's supporting authorities must clear the current own list.
+   */
   undeliveredOutbound(): OutboundMessage[] {
-    if (!this.options.trackHandOff) return [];
+    if (this.stopped || !this.options.trackHandOff) return [];
     return Object.values(this.state.outbox)
-      .filter((e) => !e.handedOff)
+      .filter((e) => !e.handedOff && !e.namedApproval)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map((e) => this.outboundFromEntry(e));
+      .flatMap((entry) => {
+        const out = this.outboundFromEntry(entry);
+        return this.queuedReleaseRefusal(entry, out.message) ? [] : [out];
+      });
+  }
+
+  private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
+    return this.outbound.checkReleaseAuthorities(message, entry.authorities);
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -2245,20 +11443,22 @@ export class AgentRuntime {
    * Phases: (1) serial — check the record, re-authorise NOW, write `attempting` ahead;
    * (2) the provider/peer request (and any lookup) with NO runtime lock held, so inbound
    * processing — e.g. a peer that is sending to this agent at the same moment — is never
-   * queued behind this agent's network call; (3) serial — record the outcome. The decision in
-   * (1) is the last one before the request leaves; a revocation that lands during (2) applies
-   * to every later attempt.
+   * queued behind this agent's network call; (3) serial — record the outcome. Phase (2)
+   * rechecks the principal's stop and own-list policy immediately before calling the provider.
+   * A revocation that lands once I/O starts applies to every later attempt.
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
     let step = await this.exclusive(async () => {
-      const s = this.transmitStart(req, io);
+      const s = await this.transmitStart(req, io);
       this.persist();
       return s;
     });
     if ("lookup" in step) {
+      if (this.stopped) return this.stopTransmissionBeforeIo(req);
+      const attempt = step.lookup;
       const found = await this.lookupOutside(io);
       step = await this.exclusive(async () => {
-        const s = this.transmitAfterLookup(req, io, found);
+        const s = await this.transmitAfterLookup(req, io, attempt, found);
         this.persist();
         return s;
       });
@@ -2276,11 +11476,13 @@ export class AgentRuntime {
   ): TransmissionRecord {
     const prior = this.state.transmissions[req.messageId];
     const at = this.now();
+    const mimeDigest = status === "attempting" ? req.mimeDigest : prior?.mimeDigest;
     const rec: TransmissionRecord = {
       messageId: req.messageId,
       binding: req.binding,
       externalId: req.externalId,
       wireDigest: req.wireDigest,
+      ...(mimeDigest === undefined ? {} : { mimeDigest }),
       attempts: prior?.attempts ?? 0,
       createdAt: prior?.createdAt ?? at,
       ...(prior?.providerRef ? { providerRef: prior.providerRef } : {}),
@@ -2368,15 +11570,23 @@ export class AgentRuntime {
     return { status: "refused", reason, detail };
   }
 
+  private transmissionPayloadDiffers(rec: TransmissionRecord, req: TransmitRequest): boolean {
+    return (
+      rec.binding !== req.binding ||
+      rec.externalId !== req.externalId ||
+      rec.wireDigest !== req.wireDigest ||
+      (rec.status !== "not-sent" &&
+        rec.mimeDigest !== undefined &&
+        rec.mimeDigest !== req.mimeDigest)
+    );
+  }
+
   /** Phase 1 (serial): what to do with this request now. */
-  private transmitStart(req: TransmitRequest, io: TransmissionIo): TransmitStep {
+  private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
+    const stopped = this.stoppedTransmission(req);
+    if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
     const rec = this.state.transmissions[req.messageId];
-    if (
-      rec &&
-      (rec.binding !== req.binding ||
-        rec.externalId !== req.externalId ||
-        rec.wireDigest !== req.wireDigest)
-    ) {
+    if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
         result: this.refuseTransmission(
           req,
@@ -2418,7 +11628,7 @@ export class AgentRuntime {
         this.noteTransmission(req, "uncertain", { detail: `unresolved: ${detail}` });
         return { result: { status: "uncertain", detail } };
       }
-      return { lookup: true };
+      return { lookup: rec.attempts };
     }
     return this.transmitAttempt(req, io, false);
   }
@@ -2439,17 +11649,30 @@ export class AgentRuntime {
   }
 
   /** Phase 1b (serial): act on a lookup result. */
-  private transmitAfterLookup(
+  private async transmitAfterLookup(
     req: TransmitRequest,
     io: TransmissionIo,
+    attempt: number,
     lookup: ProviderLookupResult,
-  ): TransmitStep {
+  ): Promise<TransmitStep> {
     const rec = this.state.transmissions[req.messageId];
     if (rec?.status === "sent")
       return {
         result: {
           status: "duplicate",
           ...(rec.providerRef ? { providerRef: rec.providerRef } : {}),
+        },
+      };
+    // A definitive rejection can close the attempt while this lookup is outstanding.
+    if (!rec || rec.attempts !== attempt)
+      return {
+        result: { status: "uncertain", detail: "the attempt changed during provider lookup" },
+      };
+    if (rec.status === "not-sent")
+      return {
+        result: {
+          status: "not-sent",
+          detail: rec.detail ?? "the attempt ended during provider lookup",
         },
       };
     let found = lookup;
@@ -2481,19 +11704,16 @@ export class AgentRuntime {
    * Re-decide NOW and write the attempt ahead. A refusal leaves an unresolved record
    * unresolved: refusing a resend is not evidence that the earlier request was not delivered.
    */
-  private transmitAttempt(req: TransmitRequest, io: TransmissionIo, resend: boolean): TransmitStep {
-    const refusal = this.transmissionRefusal(req);
+  private async transmitAttempt(
+    req: TransmitRequest,
+    io: TransmissionIo,
+    resend: boolean,
+  ): Promise<TransmitStep> {
+    if (io.sendRefusal !== undefined)
+      return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
+    const refusal = await this.transmissionRefusal(req, io.maxAttempts);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
-    const max = io.maxAttempts ?? MAX_TRANSMISSION_ATTEMPTS;
-    if (attempts >= max)
-      return {
-        result: this.refuseTransmission(
-          req,
-          "attempt-limit",
-          `${attempts} provider attempts already made`,
-        ),
-      };
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
       attempts: attempts + 1,
@@ -2512,13 +11732,72 @@ export class AgentRuntime {
     attempt: number,
     resend: boolean,
   ): Promise<TransmitResult> {
+    const entry = this.state.outbox[req.messageId];
+    const message = entry && this.outboundFromEntry(entry).message;
+    const namedRequest = entry?.namedApproval;
+    const named =
+      namedRequest && message
+        ? await this.exclusive(() =>
+            this.resolveNamedApprovalDelivery(namedRequest.actionDigest, message),
+          )
+        : undefined;
+    if (this.stopped) return this.stopTransmissionBeforeIo(req, { number: attempt, resend });
+    const at = this.now();
+    const namedPending =
+      !!entry?.namedApproval &&
+      !!message &&
+      this.namedApprovalStillNeeded(entry.namedApproval, message, at, named?.actors);
+    const address = message?.to;
+    const endpoints = named?.keys
+      .filter(
+        (key) =>
+          this.trust.actorResolver(at)(key.kid) &&
+          insideKeyWindow(key, at) &&
+          !this.approvalSenderBlocked(address?.party ?? "", key, at),
+      )
+      .flatMap(({ endpoints }) => endpoints ?? []);
+    const refusal = entry && message && this.queuedReleaseRefusal(entry, message);
+    let sendRefusal: [TransmissionRefusal, string] | undefined;
+    if (!entry || this.state.outbox[req.messageId] !== entry || !message)
+      sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
+    else if (!instantBefore(at, message.expiresAt))
+      sendRefusal = ["expired", `message expired at ${message.expiresAt}`];
+    else if (refusal) sendRefusal = ["not-authorised", refusal.detail];
+    else if (entry.namedApproval && (!namedPending || !address?.party))
+      sendRefusal = ["not-authorised", "The named approval request is no longer required."];
+    else if (entry.namedApproval && address?.party && !endpoints?.length)
+      sendRefusal = ["not-authorised", this.unroutedApprovalDetail([address.party])];
+
+    if (sendRefusal || !entry || !message) {
+      const [reason, detail] = sendRefusal ?? [
+        "unknown-message",
+        "The outbox entry is unavailable.",
+      ];
+      return this.exclusive(async () => {
+        this.finishUnsentTransmission(req, { number: attempt, resend }, detail);
+        if (refusal && message) this.outbound.refuseQueuedRelease(message, refusal);
+        if (
+          entry?.namedApproval &&
+          namedPending &&
+          address?.party &&
+          (refusal || !endpoints?.length)
+        )
+          this.recordNamedApprovalHold(
+            entry.namedApproval.actionDigest,
+            entry.conversation,
+            address.party,
+          );
+        const result = this.refuseTransmission(req, reason, detail);
+        this.persist();
+        return result;
+      });
+    }
+    const outbound = this.outboundFromEntry(entry, message, endpoints);
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
-    const call = Promise.resolve()
-      .then(() => io.send())
-      .finally(() => {
-        settled = true;
-      });
+    const call = (async () => io.send(outbound))().finally(() => {
+      settled = true;
+    });
     let sent: ProviderSendResult | undefined;
     let failure: string | undefined;
     try {
@@ -2564,23 +11843,175 @@ export class AgentRuntime {
     });
   }
 
+  private namedApprovalStillNeeded(
+    request: NonNullable<OutboxEntry["namedApproval"]>,
+    message: AnyMessage,
+    at: string,
+    actors: ResolvedApprovalActors | undefined,
+  ): boolean {
+    const digest = request.actionDigest;
+    const pending = this.state.pending[digest];
+    const party = message.to?.party;
+    if (
+      !pending?.namedApproval ||
+      actionDigest(pending.intent) !== digest ||
+      message.kind !== "invoke" ||
+      message.body.operation.id !== NAMED_APPROVAL_OPERATION.id ||
+      message.body.operation.version !== NAMED_APPROVAL_OPERATION.version ||
+      !party ||
+      this.lastNamedApprovalAnswer(digest, party) !== request.previousAnswer ||
+      this.approvalConfiguration(pending.conversation) !== message.configuration
+    )
+      return false;
+    const rule = this.namedApprovalRule(pending, at);
+    if (
+      !rule?.people?.includes(party) ||
+      digestOf(message.body.input) !==
+        digestOf({ action: pending.intent.action, actionDigest: digest, count: rule.count })
+    )
+      return false;
+    const approvals = this.designatedApprovals(pending.intent, rule, at, { actors });
+    return approvals.state === "missing" && !approvals.valid.some(({ signer }) => signer === party);
+  }
+
+  /** Resolve the addressed identity at the provider boundary. The caller checks all key
+   * windows and the current mandate after these lookups, then starts I/O without yielding.
+   */
+  private async resolveNamedApprovalDelivery(digest: string, message: AnyMessage) {
+    const pending = this.state.pending[digest];
+    const party = message.to?.party;
+    const actor = message.to?.actor;
+    if (!pending || !party || !actor) return;
+    const configuration = this.approvalConfiguration(pending.conversation);
+    if (configuration !== message.configuration) return;
+    const actors = await this.resolveApprovalActors(pending.intent);
+    const candidates = this.namedApprovalRouteCandidates(party).filter(
+      (key) => key.subject === actor,
+    );
+    const keys = await Promise.all(
+      candidates.map(async (pin) => {
+        const key = await this.inbound
+          .approvalActorKey(configuration, pin.kid)
+          .catch(() => undefined);
+        return key?.subject === actor && key.party === party
+          ? { ...key, endpoints: pin.endpoints }
+          : undefined;
+      }),
+    );
+    const refused = await this.outbound
+      .webIdRecipient(actor, message.configuration, digest)
+      .catch(() => "lookup-failed");
+    return { actors, keys: refused ? [] : keys.filter((key) => key !== undefined) };
+  }
+
+  private finishUnsentTransmission(
+    req: TransmitRequest,
+    attempt: { number: number; resend: boolean },
+    detail: string,
+  ): void {
+    const prior = this.state.transmissions[req.messageId];
+    if (prior?.status !== "attempting" || prior.attempts !== attempt.number) return;
+    this.inFlight.delete(req.messageId);
+    this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
+  }
+
+  /** The stop landed between the durable transmission decision and provider I/O. */
+  private stopTransmissionBeforeIo(
+    req: TransmitRequest,
+    attempt?: { number: number; resend: boolean },
+  ): Promise<TransmitResult> {
+    return this.exclusive(async () => {
+      const entry = this.state.outbox[req.messageId];
+      this.outbound.stopForPrincipal(req.messageId, entry?.conversation);
+      if (attempt)
+        this.finishUnsentTransmission(req, attempt, "Stopped before calling the provider.");
+      const result = this.refuseTransmission(
+        req,
+        "stopped-by-principal",
+        "The principal stopped the agent.",
+      );
+      this.persist();
+      return result;
+    });
+  }
+
+  private unlistedTransmission(message: AnyMessage): [TransmissionRefusal, string] | undefined {
+    if (
+      (message.kind === "invoke" || message.kind === "propose" || message.kind === "deliver") &&
+      !(
+        message.kind === "invoke" &&
+        message.body.operation.id === NAMED_APPROVAL_OPERATION.id &&
+        this.state.outbox[message.id]?.namedApproval
+      ) &&
+      !this.operationListed(message.conversation, message.body.operation)
+    )
+      return [
+        "unsupported-operation",
+        "The operation is absent from the implementation statement.",
+      ];
+    return undefined;
+  }
+
+  private stoppedTransmission(req: TransmitRequest): [TransmissionRefusal, string] | undefined {
+    if (!this.stopped) return undefined;
+    const entry = this.state.outbox[req.messageId];
+    if (entry?.intent) {
+      const message = this.outboundFromEntry(entry).message;
+      const unlisted = this.unlistedTransmission(message);
+      if (unlisted) return unlisted;
+      this.authorise(entry.intent, true, message.evidence);
+    } else {
+      this.outbound.stopBoundary(req.messageId, entry?.conversation);
+    }
+    return ["stopped-by-principal", "The principal stopped the agent."];
+  }
+
   /** Why a (re)transmission must not happen now, or undefined if it may. */
-  private transmissionRefusal(req: TransmitRequest): [TransmissionRefusal, string] | undefined {
+  private async transmissionRefusal(
+    req: TransmitRequest,
+    maxAttempts = MAX_TRANSMISSION_ATTEMPTS,
+  ): Promise<[TransmissionRefusal, string] | undefined> {
+    const stopped = this.stoppedTransmission(req);
+    if (stopped) return stopped;
     const entry = this.state.outbox[req.messageId];
     if (!entry) return ["unknown-message", "not a message in this agent's outbox"];
     if (wireDigest(entry.wire) !== req.wireDigest)
       return ["wire-mismatch", "payload differs from the outbox entry"];
     const message = this.outboundFromEntry(entry).message;
-    if (Date.parse(message.expiresAt) <= Date.parse(this.now()))
+    const unlisted = this.unlistedTransmission(message);
+    if (unlisted) return unlisted;
+    if (!instantBefore(this.now(), message.expiresAt))
       return ["expired", `message expired at ${message.expiresAt}`];
+    const refusal = this.queuedReleaseRefusal(entry, message);
+    if (refusal) {
+      this.outbound.refuseQueuedRelease(message, refusal);
+      if (entry.namedApproval && message.to?.party)
+        this.recordNamedApprovalHold(
+          entry.namedApproval.actionDigest,
+          entry.conversation,
+          message.to.party,
+        );
+      return ["not-authorised", refusal.detail];
+    }
+    if (
+      entry.namedApproval &&
+      !(await this.outbound.ensureRecord(entry.namedApproval.actionDigest).catch(() => false))
+    )
+      return ["not-authorised", "The record for the pending approval is unavailable."];
     const condition = this.conditionFailure(entry);
     if (condition) return ["condition-failed", condition];
-    if (!entry.intent) return undefined; // declared metadata rule: authentic + unexpired
-    const decision = this.authorise(entry.intent, true);
-    if (decision.outcome === "permit") return undefined;
-    if (decision.outcome === "approval-required")
-      return ["approval-required", "the action needs a current owner approval"];
-    return ["not-authorised", `${decision.outcome}: ${decision.reason}`];
+    if (entry.intent) {
+      await this.refreshApprovalActors(entry.intent);
+      const decision = this.authorise(entry.intent, true, message.evidence);
+      if (decision.outcome === "approval-required")
+        return ["approval-required", "the action needs a current owner approval"];
+      if (decision.outcome !== "permit")
+        return ["not-authorised", `${decision.outcome}: ${decision.reason}`];
+    }
+    const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
+    if (attempts >= maxAttempts)
+      return ["attempt-limit", `${attempts} provider attempts already made`];
+    return undefined;
   }
 
   /**
@@ -2639,6 +12070,11 @@ export class AgentRuntime {
     return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
+  /** Save the current state and audit head for a host-managed checkpoint. */
+  checkpoint(): Promise<void> {
+    return this.exclusive(async () => this.saveState());
+  }
+
   /** Apply the retention policy now (it also runs before new conversations are opened). */
   compact(): Promise<CompactionReport> {
     return this.exclusive(async () => {
@@ -2649,7 +12085,10 @@ export class AgentRuntime {
   }
 
   private compactNow(): CompactionReport {
-    const report = compactState(this.state, Date.parse(this.now()), this.retention, {
+    // Retention removes a closed conversation with its settled effects: settle any receipt
+    // they still owe first, so pruning never drops one silently.
+    for (const key of Object.keys(this.state.effects)) this.settleUnsendableReceipt(key);
+    const report = compactState(this.state, this.now(), this.retention, {
       trackHandOff: this.options.trackHandOff ?? false,
       maxClockSkewMs: this.limits.maxClockSkewMs,
     });
@@ -2676,12 +12115,26 @@ export class AgentRuntime {
     plan: EffectPlan;
     /** Where the core took this task from, when it came from a received message. */
     origin?: ProposalOrigin;
-  }): Promise<{
+  }) {
+    return this.runLocalTask(input);
+  }
+
+  private runLocalTask(
+    input: {
+      taskId: Iri;
+      kind: string;
+      plan: EffectPlan;
+      /** Where the core took this task from, when it came from a received message. */
+      origin?: ProposalOrigin;
+    },
+    challenge?: EmailChallenge,
+  ): Promise<{
     task: TaskState;
     effect?: EffectState;
     decisions: readonly AuthorisationDecision[];
     pendingApproval?: string;
   }> {
+    input = copyData(input);
     return this.exclusive(async () => {
       const at = this.now();
       let task = this.state.tasks[input.taskId];
@@ -2703,12 +12156,19 @@ export class AgentRuntime {
       if (task.status !== "concluded" && !(effect?.status === "concluded")) {
         this.proposalOrigin = input.origin;
         try {
-          await this.runEffect(task.id, input.plan, task.id);
+          await this.runEffect(task.id, input.plan, task.id, challenge);
         } finally {
           this.proposalOrigin = undefined;
         }
       }
       let after = this.state.tasks[task.id] as TaskState;
+      if (
+        !this.state.effects[input.plan.key] &&
+        (this.stopped || this.decisions.some(({ reason }) => reason === "unsupported-operation"))
+      ) {
+        after = { ...after, status: "denied", updatedAt: this.now() };
+        this.state.tasks[task.id] = after;
+      }
       const pending = Object.values(this.state.pending).find((p) => p.conversation === task.id);
       if (
         pending &&
@@ -2737,13 +12197,29 @@ export class AgentRuntime {
     intent: ActionIntent,
     continuation: Continuation,
     changePhase = false,
+    paymentBudget?: PaymentTaskBudget,
   ) {
     const digest = actionDigest(intent);
+    const releaseBinding = snapshotApprovalRelease(
+      intent,
+      continuation,
+      this.state.conversations[ownerId]?.openProposal,
+      this.state.conversations[ownerId]?.openProposal
+        ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
+        : undefined,
+    );
+    if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
+    const prompt = this.approvalQuestions.get(digest);
+    this.approvalQuestions.delete(digest);
+    const namedApproval = this.takeNamedApprovalQuestion(digest);
     this.state.pending[digest] = {
       actionDigest: digest,
-      intent,
+      intent: copyData(intent),
       conversation: ownerId,
-      continuation: continuation as unknown as Json,
+      continuation: copyData(continuation) as unknown as Json,
+      releaseBinding,
+      ...(prompt ? { prompt } : {}),
+      ...(namedApproval ? { namedApproval } : {}),
       createdAt: this.now(),
     };
     if (continuation.type === "effect")
@@ -2755,8 +12231,372 @@ export class AgentRuntime {
       actionDigest: digest,
       conversation: ownerId,
       at: this.now(),
+      ...this.unroutedApprovalRecord(namedApproval),
     });
     return { actionDigest: digest, intent };
+  }
+
+  private takeNamedApprovalQuestion(digest: string) {
+    if (this.namedApprovalQuestion?.digest !== digest) return undefined;
+    const { request } = this.namedApprovalQuestion;
+    this.namedApprovalQuestion = undefined;
+    return request;
+  }
+
+  private unroutedApprovalRecord(request: PendingAction["namedApproval"]) {
+    const unroutedApprovers = request?.people.filter(
+      (party) => !this.namedApprovalRouteCandidates(party).length,
+    );
+    return unroutedApprovers?.length
+      ? { detail: this.unroutedApprovalDetail(unroutedApprovers) }
+      : {};
+  }
+
+  private unroutedApprovalDetail(parties: readonly Iri[]): string {
+    return `No current actor route to named approver: ${parties.join(", ")}.`;
+  }
+
+  private approvalSenderBlocked(party: Iri, key: PinnedKey, at: string): boolean {
+    const resolver = this.options.gates?.resolver;
+    return (
+      !!resolver?.resolveSenderBlock({ party, actor: key.subject, signedBy: key, at }) ||
+      !!resolver?.resolveBlock({ party: key.kid, at })
+    );
+  }
+
+  private designatedApprovals(
+    intent: ActionIntent,
+    rule: ApprovalsRule,
+    at: string,
+    {
+      allowUsed = false,
+      submitted,
+      actors = this.currentApprovalActors,
+    }: {
+      allowUsed?: boolean;
+      submitted?: OrganisationApproval;
+      actors?: ResolvedApprovalActors;
+    } = {},
+  ) {
+    const digest = actionDigest(intent);
+    const gate = this.options.gates;
+    const peer = this.state.conversations[intent.conversation]?.peer;
+    const requester = gate?.requester ?? peer?.party ?? peer?.actor ?? "";
+    const issuer = this.trust.resolver("issuer", undefined, at);
+    const requesterParties = rule.distinctFromRequester
+      ? new Set(this.trust.keysFor(requester, "actor", at).map((key) => key.party))
+      : undefined;
+    const keyFor = (approval: OrganisationApproval) =>
+      this.namedApprovalKey(approval.kid, intent.conversation, at, actors);
+    return assessOrganisationApprovals({
+      intent,
+      rule,
+      approvals: this.state.organisationApprovals[digest] ?? [],
+      submitted,
+      memory: this.gateMemory,
+      task: gate?.taskId ?? intent.conversation,
+      organization: this.identity.party ?? "",
+      requester,
+      at,
+      personKeyBound: (approval) => {
+        const key = keyFor(approval);
+        return !!key && (key.party ?? key.subject) === approval.signer;
+      },
+      roleKeyBound: (approval) => issuer(approval.kid)?.subject === approval.signer,
+      requesterMatches: (approval) => {
+        const key = keyFor(approval);
+        return requesterParties?.has(approval.signer) === true || key?.subject === requester;
+      },
+      blocked: (approval) => {
+        if (
+          approval.actor !== this.identity.actor ||
+          this.approvalBeforeStop(approval.issuedAt) ||
+          (!allowUsed && this.state.usedApprovals[approval.id]) ||
+          !this.trust.allowsKeyAt(approval.kid, at)
+        )
+          return true;
+        const key = keyFor(approval) ?? issuer(approval.kid);
+        return (
+          !!this.options.gates?.resolver?.resolveBlock({ party: approval.signer, at }) ||
+          (!!key && this.approvalSenderBlocked(approval.signer, key, at))
+        );
+      },
+    });
+  }
+
+  private approvalConfiguration(conversation: Iri) {
+    return (
+      this.state.conversations[conversation]?.configuration ??
+      this.options.gates?.configuration?.pilotConfiguration ??
+      this.options.accepted[0]
+    );
+  }
+
+  private approvalUsesCurrentIdentity(configuration: string | undefined) {
+    const gate = this.options.gates;
+    return (
+      configuration === CONFIG_WEBID ||
+      (gate?.webId && configuration === gate.webId.configuration) ||
+      configurationById(configuration ?? "")?.acceptedDidMethods ||
+      gate?.organizations
+    );
+  }
+
+  private namedApprovalKey(
+    kid: string,
+    conversation: Iri,
+    at = this.now(),
+    resolved = this.currentApprovalActors,
+  ) {
+    const configuration = this.approvalConfiguration(conversation);
+    if (this.approvalUsesCurrentIdentity(configuration)) {
+      const current =
+        resolved && resolved.configuration === configuration ? resolved.keys.get(kid) : undefined;
+      return current &&
+        insideKeyWindow(current, at) &&
+        this.trust.actorResolver(at, () => current)(kid)
+        ? current
+        : undefined;
+    }
+    const key =
+      this.trust.resolver("party", undefined, at)(kid) ?? this.trust.actorResolver(at)(kid);
+    const integrity = configurationById(configuration ?? "")?.integrity;
+    return integrity?.status === "selected" && key?.alg !== integrity.alg ? undefined : key;
+  }
+
+  private async refreshApprovalActors(intent: ActionIntent, newKid?: string) {
+    this.currentApprovalActors = await this.resolveApprovalActors(intent, newKid);
+  }
+
+  private async resolveApprovalActors(
+    intent: ActionIntent,
+    newKid?: string,
+  ): Promise<ResolvedApprovalActors> {
+    const configuration = this.approvalConfiguration(intent.conversation);
+    if (!this.approvalUsesCurrentIdentity(configuration)) return { configuration, keys: new Map() };
+    const keys = new Set(
+      (this.state.organisationApprovals[actionDigest(intent)] ?? []).map(({ kid }) => kid),
+    );
+    if (newKid) keys.add(newKid);
+    const resolved = new Map<string, PinnedKey>();
+    for (const kid of keys) {
+      if (this.trust.resolver("issuer", undefined, this.now())(kid)) continue;
+      const key = await this.inbound.approvalActorKey(configuration, kid).catch(() => undefined);
+      if (key) resolved.set(kid, key);
+    }
+    return { configuration, keys: resolved };
+  }
+
+  /** Approvals carry exact-action signatures from a current role holder or a named person. */
+  submitOrganisationApproval(jws: string): Promise<StepResult> {
+    return this.exclusive(async () => {
+      try {
+        const at = this.now();
+        const verification = {
+          trust: this.trust,
+          typ: ORGANISATION_APPROVAL_TYP,
+          schema: organisationApprovalSchema,
+          limits: this.limits,
+          verifier: this.identity.actor,
+          at,
+        };
+        const hint = Buffer.byteLength(jws) <= this.limits.maxEnvelopeBytes ? decodeJws(jws) : {};
+        const hintedDigest = hint.payload?.actionDigest;
+        const hintedPending =
+          typeof hintedDigest === "string" ? this.state.pending[hintedDigest] : undefined;
+        const kid = hint.header?.kid;
+        const namedHold = hintedPending?.namedApproval
+          ? hintedPending
+          : Object.values(this.state.pending).find((pending) => pending.namedApproval);
+        // Hints select the pending configuration and a key lookup only. The proof must
+        // verify against that key before any of its contents can authorize anything.
+        const roleCheck = await verifyStatement(jws, { ...verification, role: "issuer" });
+        if (namedHold && typeof kid === "string")
+          await this.refreshApprovalActors(namedHold.intent, kid);
+        const check =
+          roleCheck.verification.outcome !== "unknown-key" || typeof kid !== "string" || !namedHold
+            ? roleCheck
+            : await verifyStatement(jws, {
+                ...verification,
+                role: "actor",
+                resolve: (id) =>
+                  id === kid ? this.namedApprovalKey(id, namedHold.intent.conversation) : undefined,
+              });
+        this.record(check.verification);
+        const a = check.payload;
+        const waiting = a ? this.state.pending[a.actionDigest] : undefined;
+        const legacy = !!a && check.signer?.role === "issuer" && !waiting?.namedApproval;
+        const refuse = (reason: "approval-denied" | "approval-mismatch") => {
+          this.persist();
+          return this.result("rejected", {
+            reason: legacy ? "not-authorised" : reason,
+            outbound: [],
+          });
+        };
+        if (!a || !check.signer) return refuse("approval-denied");
+        if (
+          !instantBefore(at, a.validUntil) ||
+          !instantAtOrBefore(a.issuedAt, at) ||
+          this.approvalBeforeStop(a.issuedAt) ||
+          this.state.usedApprovals[a.id]
+        )
+          return refuse("approval-denied");
+        if (
+          !waiting ||
+          a.actionDigest !== actionDigest(waiting.intent) ||
+          a.actor !== this.identity.actor ||
+          a.conversation !== waiting.conversation
+        )
+          return refuse("approval-mismatch");
+        if (
+          (check.signer.role === "actor"
+            ? (check.signer.party ?? check.signer.subject)
+            : check.signer.subject) !== a.signer ||
+          (check.signer.role !== "issuer" && !waiting.namedApproval)
+        )
+          return refuse("approval-denied");
+        const continuation = waiting.continuation as unknown as Continuation;
+        if (
+          continuation.type === "effect" &&
+          !this.pendingEffectMatches(waiting, continuation.plan)
+        ) {
+          this.persist();
+          return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+        }
+        if (!this.namedApprovalRule(waiting, this.now())) return refuse("approval-denied");
+        const prior = this.state.organisationApprovals[a.actionDigest] ?? [];
+        if (prior.some((approval) => approval.id === a.id)) return refuse("approval-denied");
+        const lastBySigner = new Map(prior.map((approval) => [approval.signer, approval]));
+        const submittedAt = this.now();
+        const retained = prior.filter(
+          (approval) =>
+            approval.actionDigest !== a.actionDigest ||
+            instantBefore(submittedAt, approval.validUntil) ||
+            lastBySigner.get(approval.signer) === approval,
+        );
+        const submitted = {
+          ...a,
+          kid: check.signer.kid,
+          jws,
+          ...(waiting.releaseBinding ? { releaseBinding: copyData(waiting.releaseBinding) } : {}),
+        };
+        this.state.organisationApprovals[a.actionDigest] = [...retained, submitted];
+        this.record({
+          type: "organisation-approval",
+          id: a.id,
+          actionDigest: a.actionDigest,
+          signer: a.signer,
+          kid: check.signer.kid,
+          jws,
+          at: this.now(),
+        });
+        if (continuation.type === "effect" && this.rejectUnlistedEffect(continuation.plan)) {
+          this.persist();
+          return this.result("rejected", { reason: "unsupported-operation", outbound: [] });
+        }
+        if (continuation.type === "invoke" || continuation.type === "propose")
+          this.requireOperation(waiting.conversation, continuation.operation);
+        if (continuation.type === "message")
+          this.requireMessageOperation(
+            waiting.conversation,
+            continuation.plan.kind,
+            continuation.plan.body,
+          );
+        if (continuation.type === "release-message")
+          this.requireMessageOperation(
+            waiting.conversation,
+            continuation.message.kind,
+            continuation.message.body,
+          );
+        this.submittedOrganisationApproval = submitted;
+        let decision: AuthorisationDecision;
+        try {
+          decision = this.authorise(
+            waiting.intent,
+            false,
+            [],
+            undefined,
+            waiting.conversation,
+            "approval",
+            continuation.type === "release-message" && continuation.replyDigest
+              ? REPLY_ACTION_APPROVAL_UNAVAILABLE
+              : undefined,
+          );
+        } finally {
+          this.submittedOrganisationApproval = undefined;
+        }
+        if (decision.outcome !== "permit") {
+          if (decision.outcome === "deny") this.state.organisationApprovals[a.actionDigest] = prior;
+          const namedApproval = this.takeNamedApprovalQuestion(a.actionDigest);
+          if (namedApproval) this.state.pending[a.actionDigest] = { ...waiting, namedApproval };
+          this.persist();
+          return this.result(
+            decision.outcome === "approval-required" ? "pending-approval" : "rejected",
+            {
+              reason:
+                decision.outcome === "approval-required"
+                  ? "approval-required"
+                  : decision.reason === "approval-denied" || decision.reason === "approval-mismatch"
+                    ? decision.reason
+                    : "not-authorised",
+              outbound: [],
+            },
+          );
+        }
+        this.persist();
+        const result = await this.resumeApproved(waiting, {
+          id: a.id,
+          actionDigest: a.actionDigest,
+          decision: "approve",
+        });
+        if (continuation.type !== "effect")
+          for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
+            this.state.usedApprovals[approval.id] = true;
+        this.persist();
+        return result;
+      } finally {
+        this.resuming = false;
+      }
+    });
+  }
+
+  private usableOwnerApproval(
+    intent: ActionIntent,
+    at = this.now(),
+    allowUsed = this.reauthorising,
+  ) {
+    const answer = this.currentOwnerAnswer(intent, at, allowUsed);
+    return answer?.decision === "approve" ? answer : undefined;
+  }
+
+  private currentOwnerAnswer(intent: ActionIntent, at: string, allowUsed: boolean) {
+    const digest = actionDigest(intent);
+    const approval = this.state.approvals[digest];
+    if (
+      approval &&
+      instantBefore(at, approval.validUntil) &&
+      instantAtOrBefore(approval.issuedAt, at) &&
+      !this.approvalBeforeStop(approval.issuedAt) &&
+      (allowUsed || !this.state.usedApprovals[approval.id])
+    )
+      return approval;
+    return undefined;
+  }
+
+  private approvalBeforeStop(issuedAt?: string): boolean {
+    const stoppedAt = this.state.principalControl?.stoppedAt;
+    return (
+      this.stopped ||
+      (stoppedAt !== undefined && (issuedAt === undefined || !instantBefore(stoppedAt, issuedAt)))
+    );
+  }
+
+  /** Check an owner approval against the current pending action without recording or resuming it.
+   * Submission rechecks the approval and requires any applicable attestation.
+   */
+  async preflightApproval(jws: string): Promise<ApprovalPreflightResult> {
+    const check = this.checkApproval(await this.verifyOwnerApproval(jws));
+    return check.ok ? { ok: true } : { ok: false, reason: check.reason };
   }
 
   /** Submit an owner approval (or denial) JWS; resumes the matching pending action. */
@@ -2765,6 +12605,8 @@ export class AgentRuntime {
     extra: {
       /** Statements that show the approval was given in a stronger form (CORE-OUT-8). */
       evidence?: readonly EvidenceItem[];
+      /** Consume a submitted answer after the host rolls back a failed exchange. */
+      consumeOnly?: boolean;
     } = {},
   ): Promise<StepResult> {
     return this.exclusive(async () => {
@@ -2776,37 +12618,255 @@ export class AgentRuntime {
     });
   }
 
-  private async submitApprovalInner(
-    jws: string,
-    extra: { evidence?: readonly EvidenceItem[] } = {},
+  private matchesApprovalAttestation(
+    evidence: EvidenceItem,
+    intent: ActionIntent,
+    digest: string,
+    level: string,
+    challenge: NonNullable<ConversationState["challenge"]>,
+  ): boolean {
+    try {
+      const statement = unverifiedEvidenceClaim(evidence);
+      const approves = statement.approves as JsonObject | undefined;
+      const cited = approves?.challenge as JsonObject | undefined;
+      if (typeof statement.issuedAt !== "string" || typeof statement.validUntil !== "string")
+        return false;
+      const now = Date.parse(this.now());
+      const issued = instantClockTick(statement.issuedAt);
+      const expires = instantClockTick(statement.validUntil);
+      return (
+        issued <= now &&
+        expires > now &&
+        statement.claimType === "identity.approval" &&
+        statement.level === level &&
+        this.gateMemory.facts.get(String(statement.id))?.digest === digestOf(statement) &&
+        statement.subject === this.identity.party &&
+        approves?.actor === this.identity.actor &&
+        approves.operation === intent.operation &&
+        approves.actionDigest === digest &&
+        cited?.id === challenge.id &&
+        cited.nonce === challenge.nonce &&
+        !this.approvalBeforeStop(statement.issuedAt)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async resumeConfigurationHold(
+    hold: ConfigurationHold,
+    approval: { id: Iri; actionDigest: string; conversation: Iri; decision: "approve" | "deny" },
   ): Promise<StepResult> {
-    const v = await verifyApproval(jws, {
+    const previous = hold.intent.parameters.previous;
+    const decision = {
+      digest: approval.actionDigest,
+      approve: approval.decision === "approve",
+      previous: typeof previous === "string" ? previous : undefined,
+      consume: () => {
+        this.state.usedApprovals[approval.id] = true;
+        delete this.state.configurationHolds?.[approval.actionDigest];
+        this.persist();
+      },
+    };
+    if (hold.settlement) {
+      try {
+        const result = await this.queueSettlementMessage(hold.wire, decision);
+        return "disposition" in result
+          ? result
+          : this.result("accepted", {
+              admitted: true,
+              messageId: result.id,
+              conversation: result.conversation,
+              kind: result.kind,
+              outbound: [],
+            });
+      } catch (error) {
+        if (error instanceof RejectError || error instanceof SettlementError)
+          return this.result("rejected", { reason: error.reason, outbound: [] });
+        throw error;
+      }
+    }
+    return this.receiveGuarded(
+      hold.wire,
+      { binding: hold.binding, admissionReceipt: hold.admissionReceipt },
+      undefined,
+      decision,
+    );
+  }
+
+  private verifyOwnerApproval(jws: string) {
+    return verifyApproval(jws, {
       trust: this.trust,
       actor: this.identity.actor,
       limits: this.limits,
       at: this.now(),
     });
-    this.record(v.verification);
-    if (!v.ok) {
-      this.persist();
-      return this.result("rejected", { reason: "approval-denied", detail: v.reason, outbound: [] });
-    }
+  }
+
+  private checkApproval(
+    v: Awaited<ReturnType<typeof verifyApproval>>,
+    extra?: { evidence?: readonly EvidenceItem[] },
+  ): ApprovalCheck {
+    const approval = v.ok ? v.approval : v.expiredApproval;
+    const waiting = approval && this.state.pending[approval.actionDigest];
+    const conv = waiting && this.state.conversations[waiting.conversation];
+    const challenge = conv?.phase === "challenged" ? conv.challenge : undefined;
+    if (
+      approval &&
+      approval.conversation === waiting?.conversation &&
+      conv &&
+      challenge &&
+      !instantBefore(this.now(), challenge.expiresAt)
+    )
+      return { ok: false, reason: "expired", approval, conv };
+    if (!v.ok) return { ok: false, reason: "approval-denied", detail: v.reason };
     const a = v.approval;
+    if (this.approvalBeforeStop(a.issuedAt))
+      return { ok: false, reason: "stopped-by-principal", approval: a };
+    if (this.state.usedApprovals[a.id])
+      return { ok: false, reason: "approval-denied", detail: "approval already used" };
+    const held = this.state.configurationHolds?.[a.actionDigest];
+    if (held) {
+      const heldConv = this.state.conversations[held.intent.conversation];
+      if (
+        a.conversation !== held.intent.conversation ||
+        !instantBefore(this.now(), held.expiresAt) ||
+        (heldConv &&
+          (isTerminal(heldConv.phase) || heldConv.history.some((h) => h.direction === "in")))
+      )
+        return { ok: false, reason: "approval-denied" };
+      return { ok: true, approval: a, held };
+    }
+    if (!waiting)
+      return {
+        ok: false,
+        reason: "approval-denied",
+        detail: "no action is waiting with this digest",
+      };
+    const continuation = waiting.continuation as unknown as Continuation;
+    if (
+      a.decision === "approve" &&
+      continuation.type === "effect" &&
+      !this.pendingEffectMatches(waiting, continuation.plan)
+    )
+      return { ok: false, reason: "approval-mismatch", approval: a };
+    if (a.conversation !== waiting.conversation)
+      return {
+        ok: false,
+        reason: "approval-denied",
+        detail: "approval names another conversation",
+      };
+    const demand = this.getDomain(`_challenge:${waiting.conversation}`);
+    if (
+      extra !== undefined &&
+      a.decision === "approve" &&
+      challenge &&
+      demand &&
+      typeof demand === "object" &&
+      !Array.isArray(demand) &&
+      typeof demand.approval === "string" &&
+      !extra.evidence?.some((item) =>
+        this.matchesApprovalAttestation(
+          item,
+          waiting.intent,
+          a.actionDigest,
+          demand.approval as string,
+          challenge,
+        ),
+      )
+    )
+      return { ok: false, reason: "approval-mismatch", approval: a };
+    if (waiting.intent.action === "pay") {
+      const expected = this.paymentApprovalBinding(a.actionDigest);
+      if (
+        !expected ||
+        a.payment?.termsDigest !== expected.termsDigest ||
+        a.payment?.orderDigest !== expected.orderDigest
+      )
+        return {
+          ok: false,
+          reason: "approval-denied",
+          detail: "Payment approval must cover the agreed terms and exact order.",
+          persistVerification: true,
+        };
+      if (
+        a.decision === "approve" &&
+        digestOf(a.payment.taskBudget ?? null) !== digestOf(expected.taskBudget ?? null)
+      )
+        return {
+          ok: false,
+          reason: "approval-denied",
+          detail: "Payment approval must match the task budget scope shown in the request.",
+          persistVerification: true,
+        };
+    }
+    return { ok: true, approval: a, conv };
+  }
+
+  private async submitApprovalInner(
+    jws: string,
+    extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
+  ): Promise<StepResult> {
+    const verified = await this.verifyOwnerApproval(jws);
+    this.record(verified.verification);
+    const check = this.checkApproval(verified, extra);
+    if (!check.ok) {
+      const { reason } = check;
+      if (reason === "expired") return this.expireChallenge(check.conv, check.approval.id);
+      if (reason === "approval-denied") {
+        if (!verified.ok || check.persistVerification) this.persist();
+        return this.result("rejected", {
+          reason,
+          ...(check.detail !== undefined ? { detail: check.detail } : {}),
+          outbound: [],
+        });
+      }
+      this.record({ type: "approval-refused", reason, id: check.approval.id, at: this.now() });
+      this.persist();
+      if (reason === "stopped-by-principal")
+        this.options.gates?.sink?.emit({
+          part: "principal",
+          kind: "record",
+          outcome: "refuse",
+          reason,
+          actionDigest: check.approval.actionDigest,
+          caption: "The signed approval is refused because of the principal's stop.",
+        });
+      return this.result("rejected", { reason, outbound: [] });
+    }
+    const { approval: a, held, conv } = check;
+    if (held) return this.resumeConfigurationHold(held, a);
     this.state.approvals[a.actionDigest] = {
       id: a.id,
       decision: a.decision,
+      issuedAt: a.issuedAt,
       validUntil: a.validUntil,
       jws,
+      ...(a.payment ? { payment: a.payment } : {}),
+      ...(this.state.pending[a.actionDigest]?.releaseBinding
+        ? { releaseBinding: copyData(this.state.pending[a.actionDigest]!.releaseBinding) }
+        : {}),
     };
+    const proofDigest = digestOf(jws);
+    this.state.auditApprovalProofs[proofDigest] = jws;
     this.record({
       type: "approval",
       id: a.id,
       actionDigest: a.actionDigest,
       decision: a.decision,
       issuer: a.issuer,
+      proofDigest,
       at: this.now(),
     });
     const pending = this.state.pending[a.actionDigest];
+    if (extra.consumeOnly) {
+      delete this.state.pending[a.actionDigest];
+      this.state.usedApprovals[a.id] = true;
+      this.record({ type: "approval-consumed", id: a.id, actionDigest: a.actionDigest });
+      if (conv) this.closeLocally(conv, "refused", "execution-failed");
+      this.persist();
+      return this.result("local", { reason: "execution-failed", outbound: [] });
+    }
     this.outbound.principal(
       a.note ?? (a.decision === "approve" ? "Yes, go ahead." : "No."),
       `${a.decision === "approve" ? "Approves" : "Declines"} by signing an answer bound to the exact action${
@@ -2816,6 +12876,7 @@ export class AgentRuntime {
           ? "; an attestation of the stronger approval goes with the request"
           : ""
       }.`,
+      { actionDigest: a.actionDigest, decision: a.decision },
     );
     if (pending && extra.evidence && extra.evidence.length > 0) {
       const key = `_start:${pending.conversation}`;
@@ -2834,10 +12895,36 @@ export class AgentRuntime {
         outbound: [],
       });
     }
+    await this.refreshApprovalActors(pending.intent);
+    return this.resumeApproved(pending, a);
+  }
+
+  private async resumeApproved(
+    pending: PendingAction,
+    a: { id: Iri; actionDigest: string; decision: "approve" | "deny" },
+  ): Promise<StepResult> {
     delete this.state.pending[a.actionDigest];
     if (a.decision === "deny") this.outbound.declined(pending.intent);
     this.resuming = true;
+    this.resumingDigest = a.actionDigest;
     const cont = pending.continuation as unknown as Continuation;
+    if (a.decision === "approve" && cont.type !== "release-message") {
+      const carriedIntent =
+        cont.type === "reply" && "intent" in cont.reply
+          ? cont.reply.intent
+          : cont.type === "message" || cont.type === "effect"
+            ? cont.plan.intent
+            : pending.intent;
+      if (
+        !carriedIntent ||
+        actionDigest(pending.intent) !== a.actionDigest ||
+        actionDigest(carriedIntent) !== a.actionDigest ||
+        (cont.type === "effect" && !this.pendingEffectMatches(pending, cont.plan))
+      ) {
+        this.persist();
+        return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+      }
+    }
     const task = this.state.tasks[pending.conversation];
     if (task && cont.type === "effect") {
       let outbound: OutboundMessage[] = [];
@@ -2862,15 +12949,156 @@ export class AgentRuntime {
       return this.result("accepted", { outbound });
     }
     const conv = this.state.conversations[pending.conversation];
+    const intendedReplyTo =
+      cont.type === "release-message" && cont.replyDigest
+        ? cont.intent?.parameters?.inReplyTo
+        : undefined;
+    const replyTo = typeof intendedReplyTo === "string" ? intendedReplyTo : undefined;
     if (!conv || isTerminal(conv.phase)) {
+      if (cont.type === "release-message" && cont.replyDigest)
+        this.rejectReplyPlan(
+          pending.conversation,
+          replyTo ?? cont.message.inReplyTo,
+          "conversation-closed",
+        );
       this.persist();
       return this.result("local", {
         detail: "conversation closed; approval not used",
         outbound: [],
       });
     }
+    if (cont.type === "release-message") {
+      let prepared: import("../wire/attachments.js").AttachmentDocument;
+      try {
+        prepared = cont.document
+          ? await readHeldMessagePacket(cont.document, nativeDocumentLimits(this.limits))
+          : await writeAttachmentDocument(MessageNode.toNode(cont.message), {
+              limits: nativeDocumentLimits(this.limits),
+            });
+      } catch {
+        this.persist();
+        return this.result("rejected", {
+          reason: cont.replyDigest ? "approval-mismatch" : "approval-denied",
+          detail: "held document is no longer intact",
+          outbound: [],
+        });
+      }
+      const root = cont.document
+        ? String(prepared.document.id ?? prepared.document["@id"])
+        : cont.message.id;
+      const message = new MessageNode(root, prepared.dataset).live;
+      this.requireMessageOperation(conv.id, message.kind, message.body);
+      const config = configurationById(message.configuration);
+      const suite =
+        config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
+          ? "data-integrity"
+          : "jws";
+      const resumedDigest = await documentDigest(prepared.document, suite);
+      if (
+        resumedDigest !== pending.intent.parameters.messageDigest ||
+        actionDigest(pending.intent) !== a.actionDigest
+      ) {
+        this.persist();
+        return this.result("rejected", {
+          reason: cont.replyDigest ? "approval-mismatch" : "approval-denied",
+          detail: "held message does not match the approved digest",
+          outbound: [],
+        });
+      }
+      if (a.decision === "deny") {
+        this.state.usedApprovals[a.id] = true;
+        this.persist();
+        return this.result("local", { reason: "approval-denied", outbound: [] });
+      }
+      if (cont.replyDigest) {
+        // Fresh prose holds include all three fields. Refuse an incomplete restored hold.
+        if (!message.inReplyTo || !cont.document || !cont.intent)
+          this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
+        this.replyRequest(conv.id, { inReplyTo: message.inReplyTo, digest: cont.replyDigest });
+        const decision = this.authorise(
+          cont.intent,
+          true,
+          message.evidence,
+          undefined,
+          conv.id,
+          "proposal",
+          REPLY_ACTION_APPROVAL_UNAVAILABLE,
+        );
+        if (decision.outcome !== "permit" || decision.basis === "owner-approval") {
+          const needsApproval =
+            decision.reason === "approval-required" || decision.basis === "owner-approval";
+          this.rejectReplyPlan(
+            conv.id,
+            message.inReplyTo,
+            needsApproval ? "approval-required" : "not-authorised",
+            needsApproval ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+          );
+        }
+      }
+      if (Date.parse(message.expiresAt) <= Date.parse(this.now())) {
+        this.persist();
+        return this.result("rejected", { reason: "expired", outbound: [] });
+      }
+      // Brief 31 §2.1: an undecided use of the principal's own statement has no mandate rule
+      // to permit it; the digest-bound approval is its only basis, so the mandate is not
+      // re-evaluated as a grant. It must still be current and not withdrawn, and the resumed
+      // gate run below re-checks it for a prohibition.
+      const mandate = this.mandate;
+      const at = Date.parse(this.now());
+      const permitted =
+        cont.undecidedUse === true
+          ? !!mandate &&
+            !this.mandateFailure &&
+            !this.isRevoked(mandate) &&
+            Date.parse(mandate.mandate.validFrom) <= at &&
+            Date.parse(mandate.mandate.validUntil) > at
+          : this.authorise(
+              pending.intent,
+              true,
+              undefined,
+              undefined,
+              undefined,
+              "proposal",
+              cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+            ).outcome === "permit";
+      if (!permitted) {
+        this.persist();
+        return this.result("rejected", {
+          reason: "not-authorised",
+          detail: "the current mandate no longer permits this release",
+          outbound: [],
+        });
+      }
+      const out = await this.emit(conv.id, message.kind, message.body, {
+        resume: message,
+        ...(cont.document ? { resumePacket: cont.document } : {}),
+        approved: true,
+        ...(cont.intent ? { intent: cont.intent } : {}),
+        ...(cont.force ? { force: true } : {}),
+        ...(cont.conditions ? { conditions: cont.conditions } : {}),
+        ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
+        ...(cont.compactJws ? { compactJws: true } : {}),
+      });
+      this.state.usedApprovals[a.id] = true;
+      if (message.kind === "receipt")
+        for (const [key, effect] of Object.entries(this.state.effects)) {
+          if (effect.activity === message.body.activity)
+            this.state.effects[key] = { ...effect, receiptSent: true };
+        }
+      this.persist();
+      const rest = cont.after
+        ? await this.executeAgreementPlan(conv.id, cont.after.plan, cont.after.agreement)
+        : undefined;
+      this.persist();
+      return this.result("accepted", {
+        conversation: conv.id,
+        ...(cont.replyDigest ? { phase: this.state.conversations[conv.id]?.phase } : {}),
+        outbound: [out, ...(rest?.outbound ?? [])],
+      });
+    }
     const resumed = this.apply(conv, { type: "approval-resolved", at: this.now() });
     let outbound: OutboundMessage[] = [];
+    let pendingApproval: StepResult["pendingApproval"];
     if (cont.type === "reply") {
       const handler = resumed.operation
         ? this.handlers.get(operationKey(resumed.operation))
@@ -2898,7 +13126,11 @@ export class AgentRuntime {
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed, "refused", "owner declined");
-      else outbound = (await this.continueStart(resumed.id)).messages;
+      else {
+        const next = await this.continueStart(resumed.id);
+        outbound = next.messages;
+        pendingApproval = next.pending;
+      }
     } else if (cont.type === "message") {
       if (a.decision !== "deny") outbound = await this.performPlanMessage(resumed.id, cont.plan);
     } else if (cont.type === "effect") {
@@ -2920,9 +13152,10 @@ export class AgentRuntime {
     }
     this.persist();
     const after = this.state.conversations[resumed.id];
-    return this.result("accepted", {
+    return this.result(pendingApproval ? "pending-approval" : "accepted", {
       conversation: resumed.id,
       ...(after ? { phase: after.phase } : {}),
+      ...(pendingApproval ? { pendingApproval } : {}),
       outbound,
     });
   }
@@ -2949,7 +13182,35 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- emit
 
-  private ownEvidence(): EvidenceItem[] {
+  private ownEvidence(operation?: Iri): EvidenceItem[] {
+    if (this.options.authorityChainJws)
+      return [
+        {
+          role: "representation",
+          format: "mandate-chain+jws",
+          value: this.options.authorityChainJws,
+        },
+      ];
+    if (this.options.gates?.organizations)
+      return this.options.organizationMandateJws
+        ? [
+            {
+              role: "representation",
+              format: "organization-mandate+jws",
+              value: this.options.organizationMandateJws,
+            },
+          ]
+        : [];
+    const paired = this.mandateRepresentation;
+    if (paired) {
+      const now = Date.parse(this.now());
+      return operation &&
+        paired.statement.operations.includes(operation) &&
+        now >= Date.parse(paired.statement.validFrom) &&
+        now < Date.parse(paired.statement.validUntil)
+        ? [{ role: "representation", format: "jws-compact", value: paired.jws }]
+        : [];
+    }
     return this.options.representationJws
       ? [{ role: "representation", format: "jws-compact", value: this.options.representationJws }]
       : [];
@@ -2961,16 +13222,53 @@ export class AgentRuntime {
     /** Validated against the message schema before signing. */
     body: BodyByKind[K] | Record<string, unknown>,
     opts: {
+      id?: Iri;
       inReplyTo?: Iri;
       evidence?: readonly EvidenceItem[];
+      content?: readonly import("../core/types.js").ContentPart[];
+      /** Only the executor's single, runtime-built reply part is statement-exempt. */
+      authoredText?: true;
+      replyDigest?: string;
       configuration?: string;
+      refusalOperation?: OperationRef;
+      refusedConfiguration?: string;
+      refusalFloor?: string;
       force?: boolean;
       /** The action authorised for this message; re-authorised at provider transmission. */
       intent?: ActionIntent;
       /** Authorisation basis of a protected disclosure; re-checked at every transmission. */
       conditions?: readonly DisclosureCondition[];
+      resume?: AnyMessage;
+      resumePacket?: MessagePacket;
+      approved?: boolean;
+      compactJws?: boolean;
+      step?: boolean;
     },
   ): Promise<OutboundMessage> {
+    this.requireMessageOperation(conversationId, kind, opts.resume?.body ?? body);
+    const proposedTerms =
+      kind === "propose" ? ((body as JsonObject).terms as JsonObject | undefined) : undefined;
+    if (
+      proposedTerms?.duties !== undefined &&
+      !dutyRuleSchema.array().safeParse(proposedTerms.duties).success
+    ) {
+      const intent = opts.intent ?? {
+        action: "use",
+        operation: "urn:op:agreement",
+        conversation: conversationId,
+        target: "urn:op:agreement",
+        parameters: {},
+      };
+      for (const verdict of this.outbound.rejectEffect(intent, "unsupported-term"))
+        this.record(verdict);
+      throw new MessageReleaseError(
+        this.result("rejected", {
+          conversation: conversationId,
+          reason: "unsupported-term",
+          outbound: [],
+        }),
+      );
+    }
     const conv = this.mustConversation(conversationId);
     const configuration = opts.configuration ?? conv.configuration;
     if (!configuration) throw new Error("no configuration selected");
@@ -2985,89 +13283,1314 @@ export class AgentRuntime {
     );
     const anonymousRequester =
       cfg.requesterAuthentication === "not-applicable" && conv.role === "initiator";
-    const message = {
-      profile: PILOT_PROFILE,
-      configuration,
-      id: this.newId(),
-      conversation: conversationId,
-      kind,
-      from: anonymousRequester ? {} : this.selfRef(),
-      ...(conv.peer.actor
-        ? { to: { actor: conv.peer.actor, ...(conv.peer.party ? { party: conv.peer.party } : {}) } }
-        : {}),
-      createdAt: at.toISOString(),
-      expiresAt: new Date(at.getTime() + lifetime).toISOString(),
-      ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
-      body,
-      ...(opts.evidence && opts.evidence.length > 0 ? { evidence: opts.evidence } : {}),
-    } as unknown as AnyMessage;
-    const checked = validateMessage(message);
-    if (!checked.ok) throw new Error(`internal: outbound ${kind} invalid: ${checked.detail}`);
-    if (!opts.force || !isTerminal(conv.phase)) {
-      const next = transition(
-        conv,
-        {
-          type: "message",
-          direction: "out",
-          message,
-          at: message.createdAt,
-          agreementDelivery: conv.operation
-            ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
-            : undefined,
-        },
-        this.limits,
-      );
-      if (!next.ok) {
-        if (!opts.force)
-          throw new Error(`internal: outbound ${kind} violates state machine: ${next.detail}`);
-      } else {
-        this.saveConversation(next.state);
+    const replyTo = opts.resume?.inReplyTo ?? opts.inReplyTo;
+    if (
+      opts.authoredText &&
+      (anonymousRequester || (opts.compactJws && cfg.integrity.mechanism === "data-integrity"))
+    )
+      this.rejectReplyPlan(conversationId, replyTo, "unsupported-configuration");
+    const operation =
+      (body as { operation?: OperationRef }).operation ??
+      conv.operation ??
+      (this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined)?.operation;
+    if (
+      (kind === "refuse" || kind === "unsupported" || kind === "indeterminate") &&
+      (body as { reason?: string }).reason === "unsupported-configuration"
+    ) {
+      body = {
+        ref: (body as { ref: Iri }).ref,
+        reason: "unsupported-configuration",
+        accepted: this.acceptedConfigurationList(opts.refusalOperation ?? operation).filter(
+          (id) =>
+            id !== opts.refusedConfiguration &&
+            (!opts.refusalFloor || configurationAtLeast(id, opts.refusalFloor)),
+        ),
+      };
+    }
+    const content: ContentProfile | undefined =
+      (operation ? this.contentProfiles.get(operationKey(operation)) : undefined) ??
+      (kind === "description"
+        ? {
+            vocabulary: Object.assign(
+              {},
+              ...[...this.contentProfiles.values()].map((p) => p.vocabulary),
+            ),
+            identifiers: [...this.contentProfiles.values()].flatMap((p) => p.identifiers ?? []),
+          }
+        : undefined);
+    const vocabulary: Record<string, import("../profile/content.js").ContentType> = {
+      ...content?.vocabulary,
+      ...this.options.gates?.vocabulary,
+    };
+    const known = {
+      identifiers: this.gateMemory.knownIdentifiers(
+        this.options.gates?.taskId ?? conv.id,
+        conv.id,
+        { gate: this.options.gates, content },
+      ),
+      terms: new Set(this.trust.data.keys.map((key) => key.kid)),
+    };
+    if (kind === "description") Object.assign(vocabulary, this.protocolVocabulary);
+    for (const [path, term] of Object.entries(content?.protectedTerms ?? {})) {
+      // A protected position cannot fall back to another known term when verification fails.
+      vocabulary[path] = { type: "term", values: [] };
+      const value = path
+        .split(".")
+        .reduce<unknown>(
+          (item, key) =>
+            item && typeof item === "object" ? (item as Record<string, unknown>)[key] : undefined,
+          body,
+        );
+      if (typeof value !== "string") continue;
+      const check = await verifyStatement(value, {
+        ...term,
+        trust: this.trust,
+        limits: this.limits,
+        verifier: this.identity.actor,
+        at: this.now(),
+      });
+      this.record(check.verification);
+      if (check.payload && !dataClaims(check.payload, term.vocabulary, "", known).unknown) {
+        vocabulary[path] = { type: "term", values: [value] };
+        known.terms.add(value);
       }
     }
-    let wire: WireMessage;
-    if (anonymousRequester) {
-      if (!cfg.unsignedRequestKinds.includes(kind))
-        throw new Error(`internal: anonymous requester cannot send ${kind}`);
-      wire = { format: "awp-unsigned-json/0.1", payload: JSON.stringify(message) };
-    } else {
-      const key = this.keysByAlg.get(cfg.integrity.alg);
-      if (!key) throw new Error(`no actor key for ${cfg.integrity.alg}`);
-      wire = { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) };
+    // One purpose for the signed body, the content binding, reference grants and the
+    // distribution terms (UNS-1). A conflict leaves no release purpose, which fails closed.
+    const released = releasePurpose(
+      opts.intent?.purpose,
+      this.purposeOf(conv.id),
+      declaredPurpose(opts.resume?.body ?? body),
+    );
+    const purposeOfRelease = released.ok ? released.purpose : undefined;
+    let references: ReturnType<typeof referencesIn>;
+    try {
+      references = referencesIn(body);
+    } catch {
+      this.outbound.stopEvidence(conversationId);
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "evidence-invalid", outbound: [] }),
+      );
     }
-    if (kind === "propose")
-      this.setDomain(`_offer:${message.id}`, (body as JsonObject).terms as Json, conversationId);
-    const entry: OutboxEntry = {
-      id: message.id,
-      conversation: conversationId,
-      kind,
-      ...(conv.peer.actor ? { toActor: conv.peer.actor } : {}),
-      wire,
-      createdAt: message.createdAt,
-      ...(opts.intent ? { intent: opts.intent } : {}),
-      ...(opts.conditions ? { conditions: opts.conditions } : {}),
+    for (const { reference, path } of references) {
+      const checked = await verifyResourceGrant(
+        reference.grant,
+        this.trust,
+        this.now(),
+        this.identity.actor,
+      );
+      this.record(checked.verification);
+      const grant = checked.payload;
+      if (
+        !grant ||
+        grant.ref !== reference.ref ||
+        grant.reader.actor !== conv.peer.actor ||
+        grant.reader.party !== conv.peer.party ||
+        grant.purpose !== purposeOfRelease ||
+        Date.parse(grant.validUntil) <= Date.parse(this.now()) ||
+        digestOf([...new Set(reference.claimTypes)].sort()) !==
+          digestOf([...new Set(grant.items.map((i) => i.claimType))].sort()) ||
+        (reference.digest && reference.digest !== grant.digest)
+      ) {
+        this.outbound.stopEvidence(conversationId);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "evidence-invalid", outbound: [] }),
+        );
+      }
+      if (
+        this.options.gates?.referenceAction &&
+        (!opts.intent ||
+          opts.intent.action !== this.options.gates.referenceAction ||
+          opts.intent.operation !== operation?.id)
+      ) {
+        this.outbound.stopEvidence(conversationId);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "evidence-invalid", outbound: [] }),
+        );
+      }
+      if (
+        opts.intent &&
+        ((this.options.gates?.referenceAction &&
+          opts.intent.parameters.grantDigest !== digestBytes(reference.grant)) ||
+          opts.intent.parameters.resource !== grant.ref ||
+          !Array.isArray(opts.intent.parameters.items) ||
+          digestOf(opts.intent.parameters.items) !== digestOf(grant.items.map((i) => i.id)))
+      ) {
+        this.outbound.stopEvidence(conversationId);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "evidence-invalid", outbound: [] }),
+        );
+      }
+      vocabulary[`${path}.grant`] = { type: "term", values: [reference.grant] };
+      vocabulary[`${path}.ref`] = { type: "identifier" };
+      if (!this.gateMemory.descriptionAddresses.has(reference.ref))
+        known.identifiers.add(reference.ref);
+      reference.claimTypes.forEach((claimType, index) => {
+        vocabulary[`${path}.claimTypes.${index}`] = {
+          type: "code",
+          values: [claimType],
+          claimType,
+        };
+      });
+      if (reference.digest)
+        vocabulary[`${path}.digest`] = { type: "code", values: [reference.digest] };
+    }
+    if (kind === "propose" && proposedTerms?.compensation) {
+      const offer = await readPaymentOffer(proposedTerms);
+      this.paymentOffers.set(String((body as JsonObject).termsDigest), offer);
+      const classifyOffer = (value: unknown, path: string): void => {
+        if (Array.isArray(value)) {
+          value.forEach((v, i) => {
+            classifyOffer(v, `${path}.${i}`);
+          });
+          return;
+        }
+        if (value && typeof value === "object") {
+          for (const [key, child] of Object.entries(value)) classifyOffer(child, `${path}.${key}`);
+          return;
+        }
+        if (typeof value === "string") {
+          vocabulary[path] = { type: "term", values: [value] };
+          known.terms.add(value);
+        }
+      };
+      classifyOffer(proposedTerms.payment, "terms.payment");
+    }
+    if (!this.stopped && !opts.resume && opts.intent?.action === "pay" && kind === "invoke") {
+      let document: unknown;
+      try {
+        document = await this.outbound.paymentOrder(opts.intent);
+      } catch (error) {
+        if (error instanceof SettlementError)
+          throw new MessageReleaseError(
+            this.result("rejected", { reason: error.reason, outbound: [] }),
+          );
+        throw error;
+      }
+      body = { ...body, input: document };
+      const classify = (value: unknown, path: string): void => {
+        if (Array.isArray(value)) {
+          value.forEach((v, i) => {
+            classify(v, `${path}.${i}`);
+          });
+          return;
+        }
+        if (value && typeof value === "object") {
+          for (const [key, child] of Object.entries(value)) classify(child, `${path}.${key}`);
+          return;
+        }
+        if (typeof value === "string") {
+          vocabulary[path] = { type: "term", values: [value] };
+          known.terms.add(value);
+        } else if (typeof value === "number")
+          vocabulary[path] = { type: "number", values: [value] };
+      };
+      classify(document, "input");
+    }
+    const supplementaryEvidence = [
+      ...(opts.evidence ?? []),
+      ...(this.options.gates?.supplementaryEvidence ?? []),
+    ];
+    const free = freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known);
+    let message =
+      opts.resume ??
+      ({
+        profile: PILOT_PROFILE,
+        configuration,
+        id: opts.id ? this.registerIdentifier(opts.id) : this.newId(),
+        conversation: conversationId,
+        kind,
+        from: anonymousRequester ? {} : this.selfRef(),
+        ...(conv.peer.actor
+          ? {
+              to: {
+                actor: conv.peer.actor,
+                ...(conv.peer.party ? { party: conv.peer.party } : {}),
+              },
+            }
+          : {}),
+        createdAt: at.toISOString(),
+        expiresAt: new Date(at.getTime() + lifetime).toISOString(),
+        ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
+        body: copyData(body),
+        ...(opts.content ? { content: copyData(opts.content) } : {}),
+        ...(free.length > 0 && this.identity.party
+          ? { authorship: { method: "model-output", onBehalfOf: this.identity.party } }
+          : {}),
+        ...(supplementaryEvidence.length > 0 ? { evidence: copyData(supplementaryEvidence) } : {}),
+      } as unknown as AnyMessage);
+    if (opts.authoredText) {
+      const part = message.content?.[0];
+      // Fresh replies are built from the plan. Restored replies must match the saved intent.
+      if (
+        !opts.replyDigest ||
+        message.kind !== "deliver" ||
+        !message.inReplyTo ||
+        message.content?.length !== 1 ||
+        !part ||
+        part.mediaType !== "text/plain" ||
+        typeof part.bytes !== "string" ||
+        message.body.output.reply !== part.id ||
+        opts.intent?.parameters?.inReplyTo !== message.inReplyTo ||
+        opts.intent.parameters.contentDigest !== part.digest ||
+        digestContent(part.bytes) !== part.digest
+      )
+        this.rejectReplyPlan(conversationId, message.inReplyTo ?? replyTo, "approval-mismatch");
+      // UNS-1: held relayed content leaves only bound to its statement, never as authored prose.
+      if (this.holdsRelayedContent(part.digest))
+        this.rejectReplyPlan(conversationId, message.inReplyTo, "evidence-invalid");
+      if (this.options.gates?.accessPod && opts.intent.parameters.access !== undefined)
+        this.rejectReplyPlan(conversationId, message.inReplyTo, "not-authorised");
+      if (!content?.proseReply)
+        this.rejectReplyPlan(conversationId, message.inReplyTo, "structured-form-required");
+      if (
+        !replyFitsBounds(
+          part.bytes,
+          content.proseReply.maxBytes,
+          opts.compactJws ? this.limits.maxStringLength : undefined,
+        )
+      )
+        this.rejectReplyPlan(conversationId, message.inReplyTo, "bounds-exceeded");
+      this.registerIdentifier(part.id);
+      known.identifiers.add(part.id);
+      vocabulary["output.reply"] = { type: "identifier" };
+    }
+    if (
+      !opts.resume &&
+      this.identity.party &&
+      freeMessageStrings(message, vocabulary, known).length > 0
+    ) {
+      message = {
+        ...message,
+        authorship: { method: "model-output", onBehalfOf: this.identity.party },
+      };
+    }
+    if (opts.intent && this.standingAccess(opts.intent)?.ok) {
+      const output = message.kind === "deliver" ? message.body.output : undefined;
+      const items = output?.items;
+      if (
+        !output ||
+        Object.keys(output).some((key) => key !== "items") ||
+        !items ||
+        typeof items !== "object" ||
+        Array.isArray(items) ||
+        digestOf(Object.keys(items).sort()) !==
+          digestOf((opts.intent.parameters.items as string[]).toSorted())
+      ) {
+        this.outbound.stopDisclosure(message.id);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "excessive-scope", outbound: [] }),
+        );
+      }
+    }
+    // Resumed native views already passed full wire/shape admission. Zod's record
+    // projection is only the construction boundary for a core's object proposal.
+    if (!(message instanceof MessageNode)) {
+      const checked = validateMessage(message);
+      if (!checked.ok) throw new Error(`internal: outbound ${kind} invalid: ${checked.detail}`);
+    }
+    const relayedParts = opts.authoredText ? [] : (message.content ?? []);
+    const partDigests = new Set(relayedParts.map((part) => part.digest));
+    const admittedBinding = (claim: {
+      id?: Iri;
+      contentDigest?: unknown;
+    }): AdmittedFact | undefined => {
+      if (
+        typeof claim.id !== "string" ||
+        typeof claim.contentDigest !== "string" ||
+        !partDigests.has(claim.contentDigest)
+      )
+        return undefined;
+      const fact = this.gateMemory.facts.get(claim.id);
+      if (fact?.statement?.contentDigest === claim.contentDigest && fact.digest === digestOf(claim))
+        return fact;
     };
-    this.state.outbox[message.id] = entry;
-    // Associate the response with the inbound message being processed NOW, so any
-    // mid-dispatch snapshot already links them (a replay then returns this response).
-    const seen = this.current ? this.state.seen[this.current.id] : undefined;
-    if (this.current && seen && !seen.responses.includes(message.id)) {
-      this.state.seen[this.current.id] = { ...seen, responses: [...seen.responses, message.id] };
+    const bindings: {
+      evidence: EvidenceItem;
+      statement: Iri;
+      digest: string;
+      contentDigest: string;
+      quality: StatementQualityNode;
+    }[] = [];
+    const refuseBinding = (reason: string): never => {
+      this.outbound.stopEvidence(message.id, reason);
+      throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
+    };
+    const releaseTask = this.options.gates?.taskId ?? conv.id;
+    if (relayedParts.length && !released.ok) this.refusePurposeConflict(message.id);
+    // Each scope comes from one real admission (`contentScopesOf` reads the earlier shapes).
+    const releaseScopes = (fact: AdmittedFact) =>
+      contentScopesOf(fact).filter(
+        (scope) =>
+          scope.task === releaseTask &&
+          scope.purpose !== undefined &&
+          scope.purpose === purposeOfRelease,
+      );
+    // A pod grant replaces credentials with pointers, so relayed content never takes that path.
+    if (relayedParts.length && opts.intent?.parameters.access !== undefined)
+      refuseBinding("evidence-invalid");
+    const pod = this.options.gates?.accessPod;
+    for (const evidence of message.evidence ?? []) {
+      if (pod && isAccessPointer(evidence)) {
+        this.outbound.stopDisclosure(message.id);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "excessive-scope", outbound: [] }),
+        );
+      }
+      if (!isClaimEvidence(evidence)) continue;
+      let checkedEvidence = await this.inbound.assessClaim(
+        evidence,
+        this.identity.party,
+        relayedParts.length
+          ? (claim) => {
+              const fact = admittedBinding(claim);
+              return fact ? releaseScopes(fact)[0]?.sourceSubject : this.identity.party;
+            }
+          : undefined,
+      );
+      if (
+        !checkedEvidence.claim ||
+        checkedEvidence.reason === "evidence-invalid" ||
+        checkedEvidence.reason === "unknown-key"
+      ) {
+        this.outbound.stopEvidence(message.id);
+        throw new MessageReleaseError(
+          this.result("rejected", {
+            reason: "evidence-invalid",
+            conversation: conv.id,
+            outbound: [],
+          }),
+        );
+      }
+      const fact = admittedBinding(checkedEvidence.claim);
+      if (fact) {
+        // Any matching admission scope may supply the source subject: the first that passes.
+        const matching = releaseScopes(fact);
+        let scope = matching[0];
+        for (const other of matching.slice(1)) {
+          if (checkedEvidence.verdict === "pass") break;
+          if (other.sourceSubject === scope?.sourceSubject) continue;
+          const retried = await this.inbound.assessClaim(
+            evidence,
+            this.identity.party,
+            () => other.sourceSubject,
+          );
+          if (retried.verdict === "pass" && retried.claim) {
+            checkedEvidence = retried;
+            scope = other;
+          }
+        }
+        const claim = checkedEvidence.claim;
+        if (!claim || checkedEvidence.verdict !== "pass")
+          return refuseBinding(checkedEvidence.reason ?? "evidence-invalid");
+        const quality = StatementQualityNode.from({
+          ...claim,
+          method: fact.method ?? claim.method,
+        });
+        const fitness = this.inbound.statementFitness(quality, this.now());
+        if (fitness.verdict !== "pass") refuseBinding(fitness.reason ?? "evidence-invalid");
+        const scopes = contentScopesOf(fact);
+        if (
+          scopes.length &&
+          !scopes.some((each) => each.purpose !== undefined && each.purpose === purposeOfRelease)
+        )
+          refuseBinding("purpose-not-permitted");
+        if (!scope) refuseBinding("excessive-scope");
+        if (claim.derivation) {
+          // A derived statement can inherit source authority from its inputs.
+          const cache = new Map([[evidence.value, checkedEvidence]]);
+          if (
+            !(await this.inbound.claimChecks(
+              evidence,
+              scope?.sourceSubject,
+              { task: releaseTask, taskId: releaseTask, purpose: purposeOfRelease },
+              "source",
+              cache,
+            ))
+          )
+            refuseBinding(cache.get(evidence.value)?.reason ?? "evidence-invalid");
+        }
+        bindings.push({
+          evidence,
+          statement: fact.id,
+          digest: digestOf(claim),
+          contentDigest: String(claim.contentDigest),
+          quality,
+        });
+      }
+      if (
+        pod?.actor === this.identity.actor &&
+        kind === "deliver" &&
+        pod.stored(String(checkedEvidence.claim?.id)) &&
+        opts.intent?.parameters.access === undefined
+      ) {
+        this.outbound.stopDisclosure(message.id);
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "excessive-scope", outbound: [] }),
+        );
+      }
     }
-    this.outbound.seal(message, wire, {
+    for (const evidence of message.evidence ?? []) {
+      if (!isClaimEvidence(evidence)) continue;
+      const claim = unverifiedEvidenceClaim(evidence);
+      if (claim.claimType !== "joint.message") continue;
+      const parsed = jointPayloadSchema.safeParse(claim.value);
+      let ok = parsed.success,
+        partyAtFault: string | undefined;
+      let backendFailure: JsonObject = {};
+      if (parsed.success && "outcome" in parsed.data) {
+        const fixed = (
+          this.state.domain.fixedJointSessions as unknown as Record<string, FixedJointSession>
+        )[parsed.data.sessionId];
+        const protocol = fixed && this.options.gates?.jointProtocols?.get(fixed.method);
+        const entry = fixed && this.acceptedJointPolicy(fixed);
+        ok = !!fixed && !!protocol && !!entry && conv.peer.party === fixed.question.receiver;
+        if (ok && fixed && protocol && entry) {
+          try {
+            const checked = await protocol.verifyOutcome({
+              session: fixed.session,
+              outcome: parsed.data.outcome,
+              contributions: parsed.data.contributions,
+            });
+            const suppressed = ["below-minimum-group", "too-few-contributors"].includes(
+              parsed.data.outcome.type,
+            );
+            const attestations = checked.ok
+              ? await this.verifyInputAttestations(
+                  fixed,
+                  parsed.data.contributions,
+                  parsed.data.attestations,
+                )
+              : undefined;
+            ok =
+              checked.ok &&
+              attestations?.ok === true &&
+              (suppressed ||
+                contributorUpperBound(fixed, checked.contributors) >= entry.minimumContributors);
+            if (!checked.ok) {
+              partyAtFault = checked.partyAtFault;
+              backendFailure = {
+                reason: checked.reason,
+                check: checked.check ?? "unknown",
+                index: checked.index ?? null,
+              };
+            }
+          } catch {
+            ok = false;
+          }
+        }
+      }
+      if (!ok) {
+        this.outbound.checkDerivationRelease({
+          subject: message.id,
+          purpose: purposeOfRelease ?? "",
+          recipient: conv.peer.party ?? "",
+          inputs: [],
+          way: "joint outcome",
+          evidenceOk: false,
+          ...(partyAtFault ? { partyAtFault } : {}),
+          record: { ...claim, ...backendFailure },
+        });
+        throw new MessageReleaseError(
+          this.result("rejected", {
+            reason: "derivation-not-verified",
+            conversation: conv.id,
+            outbound: [],
+          }),
+        );
+      }
+      this.record({
+        type: "joint-message-evidence",
+        message: message.id,
+        statement: claim,
+        verified: true,
+      });
+    }
+    for (const part of relayedParts) {
+      if (digestContent(part.bytes) !== part.digest) refuseBinding("evidence-invalid");
+      if (!bindings.some((binding) => binding.contentDigest === part.digest))
+        refuseBinding(
+          opts.intent && this.outbound.needsStructuredClaim(opts.intent, content)
+            ? "structured-form-required"
+            : "evidence-invalid",
+        );
+    }
+    let credentialMessage: MessageNode | undefined;
+    if (!this.stopped && !opts.resumePacket && this.options.gates?.agreementCredential) {
+      const credentialKey = this.keysByAlg.get("EdDSA");
+      if (!credentialKey) throw new Error("The agreement credential needs an Ed25519 actor key.");
+      credentialMessage = agreementMessageNode(message)!;
+      const credential = await this.options.gates.agreementCredential.offer(
+        credentialMessage,
+        credentialKey,
+      );
+      if (credential)
+        credentialMessage.evidence = [...(credentialMessage.evidence ?? []), credential];
+      message = credentialMessage.live;
+    }
+    if (this.options.gates?.agreementCredential) {
+      credentialMessage ??= agreementMessageNode(message)!;
+      const offered =
+        message.kind === "accept"
+          ? agreementMessageNode(this.retainedMessageViews.get(message.body.proposal))
+          : undefined;
+      if (!(await this.outbound.checkAgreementCredential(credentialMessage, offered, this.trust)))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "evidence-invalid", outbound: [] }),
+        );
+    }
+    let prepared = opts.resumePacket
+      ? await readHeldMessagePacket(opts.resumePacket, nativeDocumentLimits(this.limits))
+      : await writeAttachmentDocument(credentialMessage ?? MessageNode.toNode(message), {
+          limits: nativeDocumentLimits(this.limits),
+        });
+    message = new MessageNode(message.id, prepared.dataset).live;
+    // UNS-1: each relayed part stays bound to an attached statement verified above, with intact
+    // bytes, the same admitted statement, current fitness and distribution terms that still
+    // allow this recipient and purpose now. Rechecked after preparation and again after every
+    // wait; the last recheck runs before the release is announced or reaches the outbox. The
+    // outbound gate below applies the full distribution checks of every attached credential.
+    const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const retentionDays =
+      typeof opts.intent?.parameters.retentionDays === "number"
+        ? opts.intent.parameters.retentionDays
+        : typeof agreement?.terms.retentionDays === "number"
+          ? agreement.terms.retentionDays
+          : undefined;
+    const recheckBindings = (current: AnyMessage, afterGate = true): string | undefined => {
+      for (const part of opts.authoredText ? [] : (current.content ?? [])) {
+        if (digestContent(part.bytes) !== part.digest) return "evidence-invalid";
+        const binding = bindings.find(
+          ({ evidence, contentDigest }) =>
+            contentDigest === part.digest &&
+            current.evidence?.some(
+              (item) =>
+                isClaimEvidence(item) &&
+                item.format === evidence.format &&
+                item.value === evidence.value,
+            ),
+        );
+        if (!binding || this.gateMemory.facts.get(binding.statement)?.digest !== binding.digest)
+          return "evidence-invalid";
+        const fitness = this.inbound.statementFitness(binding.quality, this.now());
+        if (fitness.verdict !== "pass") return fitness.reason ?? "evidence-invalid";
+        if (!afterGate) continue;
+        // The outbound gate applied the terms; recheck them at the current time after its waits.
+        const terms = this.outbound.distributionTerms(
+          this.gateMemory.facts.get(binding.statement)?.terms,
+          {
+            target: binding.statement,
+            ...(purposeOfRelease ? { purpose: purposeOfRelease } : {}),
+            ...(current.to ? { recipient: current.to.party ?? current.to.actor } : {}),
+            ...(retentionDays === undefined ? {} : { retentionDays }),
+          },
+        );
+        if (terms.verdict !== "pass") return terms.reason ?? "terms-not-acceptable";
+      }
+      return undefined;
+    };
+    const prepareFailure = recheckBindings(message, false);
+    if (prepareFailure) refuseBinding(prepareFailure);
+    const checkReplyTransition = () => {
+      if (!opts.authoredText) return;
+      const next = transition(
+        this.expireIfIdle(conv),
+        { type: "message", direction: "out", message, at: this.now() },
+        this.limits,
+      );
+      if (!next.ok)
+        this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, next.reason, next.detail);
+      return next.state;
+    };
+    checkReplyTransition();
+    const suite = cfg.integrity.mechanism === "data-integrity" ? "data-integrity" : "jws";
+    const preparedDigest = await documentDigest(prepared.document, suite);
+    const ownerApproval = opts.intent ? this.state.approvals[actionDigest(opts.intent)] : undefined;
+    const approvals = opts.intent
+      ? [
+          ...(ownerApproval?.decision === "approve" ? [ownerApproval] : []),
+          ...(this.state.organisationApprovals[actionDigest(opts.intent)] ?? []),
+        ]
+      : [];
+    const approval = approvals.find((a) => a.releaseBinding);
+    let approvalBindingRecord: object | undefined;
+    if (opts.authoredText && opts.approved) {
+      const held = this.resumingDigest && this.state.approvals[this.resumingDigest];
+      if (!held || held.decision !== "approve")
+        this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
+      approvalBindingRecord = {
+        type: "approval-message-binding",
+        approval: held.id,
+        approvals: [held.id],
+        intentDigest: this.resumingDigest,
+        termsDigest: null,
+        message: message.id,
+        messageDigest: preparedDigest,
+        at: this.now(),
+      };
+    }
+    if (opts.intent && approvals.length && !approval)
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
+      );
+    if (opts.intent && approval?.releaseBinding) {
+      const offerId = message.kind === "accept" ? message.body.proposal : undefined;
+      const basis = (message.body as { basis?: { agreement?: string } }).basis;
+      const terms = offerId
+        ? this.getDomain(`_offer:${offerId}`)
+        : basis?.agreement
+          ? this.state.agreements[basis.agreement]?.terms
+          : undefined;
+      let paymentMatches: boolean | undefined;
+      if (opts.intent.action === "pay" && message.kind === "invoke") {
+        try {
+          const objects =
+            this.options.settlement?.id !== "rdf-order" && this.options.settlement
+              ? readCarried(message.body.input, this.options.settlement)
+              : await readPaymentObjects(message.body.input);
+          const facts = this.options.settlement
+            ? this.options.settlement.lift(objects)
+            : liftPaymentObjects(objects);
+          paymentMatches =
+            paymentDigest(facts) ===
+            paymentDigest(
+              PaymentFacts.fromIntent(
+                opts.intent,
+                this.identity.party ?? this.identity.actor,
+                this.now(),
+              ),
+            );
+        } catch {
+          paymentMatches = false;
+        }
+      }
+      const matches = checkApprovalRelease({
+        message: new MessageNode(message.id, prepared.dataset),
+        intent: ActionIntentNode.toNode(opts.intent),
+        binding: approval.releaseBinding,
+        ...(terms ? { termsDigest: digestOf(terms) } : {}),
+        ...(paymentMatches === undefined ? {} : { paymentMatches }),
+        sink: this.options.gates?.sink,
+      });
+      if (!matches)
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
+        );
+      approvalBindingRecord = {
+        type: "approval-message-binding",
+        approval: approval.id,
+        approvals: approvals.map((a) => a.id),
+        intentDigest: actionDigest(opts.intent),
+        termsDigest: approval.releaseBinding.termsDigest ?? null,
+        message: message.id,
+        messageDigest: preparedDigest,
+        at: this.now(),
+      };
+    }
+    const releaseOperation = opts.authoredText ? operation?.id : this.operationOf(conv);
+    const release = this.outbound.checkMessage(message, {
+      documentDigest: preparedDigest,
+      content: { ...content, vocabulary },
+      knownTerms: known.terms,
       ...(opts.intent ? { intent: opts.intent } : {}),
-      ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
+      ...(releaseOperation ? { operation: releaseOperation } : {}),
+      ...(opts.approved ? { approved: true } : {}),
+      budgetExceeded:
+        !opts.intent &&
+        this.budgetExceeded(conv.id, !!opts.step && !this.resuming && !this.stopped),
     });
-    this.record({
-      type: "message-out",
-      id: message.id,
-      kind,
-      conversation: conversationId,
-      digest: digestOf(message),
-      at: message.createdAt,
-      // The payload-free authorisation basis of a protected disclosure (kind + reference).
-      ...(opts.conditions ? { conditions: opts.conditions } : {}),
-    });
-    return this.outboundFromEntry(entry, message);
+    if (release.outcome !== "go") {
+      const pending =
+        release.outcome === "ask-principal"
+          ? this.park(conv.id, release.intent, {
+              type: "release-message",
+              ...(release.undecidedUse ? { undecidedUse: true } : {}),
+              message,
+              document: {
+                format: "awp-jsonld/0.1",
+                jsonld: JSON.stringify(prepared.document),
+                attachments: prepared.attachments,
+              },
+              ...(opts.intent ? { intent: opts.intent } : {}),
+              ...(opts.force ? { force: true } : {}),
+              ...(opts.conditions ? { conditions: opts.conditions } : {}),
+              ...(opts.authoredText
+                ? {
+                    replyDigest: opts.replyDigest,
+                    ...(opts.compactJws ? { compactJws: true } : {}),
+                  }
+                : {}),
+            })
+          : undefined;
+      this.record({
+        type: "message-held",
+        conversation: conv.id,
+        digest: release.digest,
+        reason: release.reason,
+        ...("detail" in release && { detail: release.detail }),
+        at: this.now(),
+      });
+      throw new MessageReleaseError(
+        this.result(pending ? "pending-approval" : "rejected", {
+          conversation: conv.id,
+          reason: release.reason,
+          ...("detail" in release && { detail: release.detail }),
+          outbound: [],
+          ...(pending ? { pendingApproval: pending } : {}),
+        }),
+      );
+    }
+    const recipientIdentityFailure = await this.outbound.webIdRecipient(
+      conv.peer.actor,
+      message.configuration,
+      message.id,
+    );
+    if (recipientIdentityFailure)
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
+      );
+    // Brief 26b seam: gate-owned evidence readiness before any conversation transition or outbox release.
+    if (!(await this.outbound.ensureRecord(message.id)))
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "record-unavailable", outbound: [] }),
+      );
+    const waitFailure = recheckBindings(message);
+    if (waitFailure) refuseBinding(waitFailure);
+    const signing = cfg.integrity;
+    if (opts.compactJws && (anonymousRequester || suite !== "jws"))
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
+      );
+    let announceReference: (() => void) | undefined;
+    let recordApprovalConsumption: (() => void) | undefined;
+    const withdrawal = kind === "refuse" && (body as JsonObject).termsDigest !== undefined;
+    const relayed = bindings.length > 0;
+    const recordStagedAbort = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<void> => {
+      this.outbound.discardPendingRelease(opts.intent);
+      // The message ID also compensates any staged offer withdrawal.
+      this.record({
+        type: "message-release-aborted",
+        id: message.id,
+        reason,
+        ...(detail ? { detail } : {}),
+      });
+      if (reason !== "record-unavailable") this.outbound.stopEvidence(message.id, reason);
+      if (staged) {
+        try {
+          await this.options.gates?.recordMirror?.flush();
+        } catch {
+          // The next successful flush includes the compensating entries.
+        }
+      }
+    };
+    const abortStagedRelease = async (
+      reason: string,
+      staged = false,
+      detail?: string,
+    ): Promise<never> => {
+      await recordStagedAbort(reason, staged, detail);
+      throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
+    };
+    type PreparedPublication = { recordDelivery?: () => void; announce: () => void };
+    const releaseAuthorityFailure = (entry: OutboxEntry): string | undefined => {
+      const refusal = this.queuedReleaseRefusal(entry, message);
+      if (!refusal) return undefined;
+      this.outbound.refuseQueuedRelease(message, refusal);
+      return refusal.detail;
+    };
+    let rollbackReservation: (() => void) | undefined;
+    const rollbackStagedRelease = (entry: OutboxEntry): void => {
+      rollbackReservation?.();
+      // The staged message may already have advanced the conversation.
+      this.saveConversation(conv);
+      delete this.state.recordMessages[entry.id];
+      this.retainedMessageViews.delete(entry.id);
+      this.state.duties.transfers = this.state.duties.transfers.filter(
+        (transfer) => transfer.message !== entry.id,
+      );
+    };
+    const requireReleaseAuthorities = (entry: OutboxEntry): void => {
+      const detail = releaseAuthorityFailure(entry);
+      if (detail) {
+        const reason = "not-authorised";
+        rollbackStagedRelease(entry);
+        this.outbound.discardPendingRelease(opts.intent);
+        this.record({ type: "message-release-aborted", id: entry.id, reason, detail });
+        throw new MessageReleaseError(
+          this.result("rejected", {
+            reason,
+            detail,
+            conversation: conv.id,
+            outbound: [],
+          }),
+        );
+      }
+    };
+    const publish = (entry: OutboxEntry, release?: PreparedPublication) => {
+      requireReleaseAuthorities(entry);
+      const out = this.outboundFromEntry(entry, message);
+      const publication: AgentRuntime["releasePublication"] = release
+        ? { id: entry.id, recorded: false, trace: [] }
+        : undefined;
+      this.state.outbox[entry.id] = entry;
+      this.releasePublication = publication;
+      try {
+        // Record any pending delivery row before settling the gate decision.
+        release?.recordDelivery?.();
+        release?.announce();
+        if (publication && !publication.recorded)
+          throw new Error("The outbound release decision was not recorded");
+      } finally {
+        this.releasePublication = undefined;
+        if (publication && !publication.recorded) delete this.state.outbox[entry.id];
+        else {
+          // Link a committed response before handing its trace to the presentation sink.
+          const seen = this.current ? this.state.seen[this.current.id] : undefined;
+          if (this.current && seen && !seen.responses.includes(message.id)) {
+            this.state.seen[this.current.id] = {
+              ...seen,
+              responses: [...seen.responses, message.id],
+            };
+          }
+        }
+      }
+      for (const present of publication?.trace ?? []) present();
+      return out;
+    };
+
+    const prepareRelease = async <T>(
+      finish: (entry: OutboxEntry, release?: PreparedPublication) => T,
+      pointers?: ReadonlyMap<string, EvidenceItem>,
+    ): Promise<T> => {
+      if (opts.compactJws && pointers)
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
+        );
+      if (pointers) {
+        let count = 0;
+        const evidence = (message.evidence ?? []).map((item) => {
+          if (!isClaimEvidence(item)) return item;
+          const id = String(unverifiedEvidenceClaim(item).id);
+          const pointer = pointers.get(id);
+          if (!pointer) return item;
+          if (digestBytes(item.value) !== this.options.gates?.accessPod?.stored(id)?.digest)
+            throw new Error("The protected item differs from the stored statement");
+          count++;
+          return pointer;
+        });
+        if (count !== pointers.size || evidence.filter(isAccessPointer).length !== pointers.size)
+          throw new Error("The delivery does not match the checked grants");
+        message = { ...copyData(message), evidence: copyData(evidence) };
+        prepared = await writeAttachmentDocument(MessageNode.toNode(message), {
+          limits: nativeDocumentLimits(this.limits),
+        });
+        message = new MessageNode(message.id, prepared.dataset).live;
+        if (approvalBindingRecord)
+          approvalBindingRecord = {
+            ...approvalBindingRecord,
+            messageDigest: await documentDigest(prepared.document, suite),
+          };
+      }
+      const replyState = checkReplyTransition();
+      let compact: WireMessage | undefined;
+      if (opts.compactJws) {
+        const key = this.keysByAlg.get(signing.alg);
+        if (!key) throw new Error(`no actor key for ${signing.alg}`);
+        const jws = await signCompact(key, TYP.message, message);
+        if (Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes)
+          throw new MessageReleaseError(
+            this.result("rejected", { reason: "bounds-exceeded", outbound: [] }),
+          );
+        compact = { format: "awp-jws-compact/0.1", jws };
+      }
+      if (!relayed && !pointers && !withdrawal && opts.intent?.purpose)
+        this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
+      let nextConversation = replyState;
+      if (!replyState && (!opts.force || !isTerminal(conv.phase))) {
+        const next = transition(
+          conv,
+          {
+            type: "message",
+            direction: "out",
+            message,
+            at: message.createdAt,
+            agreementDelivery: conv.operation
+              ? this.handlers.get(operationKey(conv.operation))?.agreementDelivery
+              : undefined,
+          },
+          this.limits,
+        );
+        if (!next.ok) {
+          if (next.reason === "round-limit") {
+            this.outbound.stopLimit(message.id, "round-limit");
+            throw new MessageReleaseError(
+              this.result("rejected", {
+                reason: "round-limit",
+                conversation: conv.id,
+                outbound: [],
+              }),
+            );
+          }
+          if (!opts.force)
+            throw new Error(`internal: outbound ${kind} violates state machine: ${next.detail}`);
+        } else if (pointers || relayed || withdrawal) nextConversation = next.state;
+        else this.saveConversation(next.state);
+      }
+      let wire: WireMessage;
+      if (compact) {
+        wire = compact;
+      } else if (anonymousRequester) {
+        if (!cfg.unsignedRequestKinds.includes(kind))
+          throw new Error(`internal: anonymous requester cannot send ${kind}`);
+        wire = {
+          format: "awp-jsonld/0.1",
+          jsonld: JSON.stringify(prepared.document),
+          attachments: prepared.attachments,
+        };
+      } else {
+        if (signing.status !== "selected") throw new Error("No selected message signature");
+        const key = this.keysByAlg.get(signing.alg);
+        if (!key) throw new Error(`no actor key for ${signing.alg}`);
+        const signed = await signDocument(prepared.document, {
+          suite,
+          key,
+          verificationMethod: "urn:awp:key:" + key.kid,
+          created: message.createdAt,
+          limits: nativeDocumentLimits(this.limits),
+        });
+        wire = {
+          format: "awp-jsonld/0.1",
+          jsonld: JSON.stringify(signed),
+          attachments: prepared.attachments,
+        };
+      }
+      if (isMessagePacket(wire)) {
+        const read = await readAttachmentDocument(wire.jsonld, wire.attachments, {
+          suite,
+          limits: nativeDocumentLimits(this.limits),
+        });
+        if (!read.ok) throw new Error(`internal: signed document refused: ${read.detail}`);
+        await rememberMessagePacket(wire, new MessageNode(read.root, read.dataset));
+      }
+      const rememberOffer = () => {
+        if (kind === "propose")
+          this.setDomain(
+            `_offer:${message.id}`,
+            (body as JsonObject).terms as Json,
+            conversationId,
+          );
+      };
+      if (!relayed) rememberOffer();
+      const entry: OutboxEntry = {
+        id: message.id,
+        conversation: conversationId,
+        kind,
+        ...(conv.peer.actor ? { toActor: conv.peer.actor } : {}),
+        wire,
+        message: copyData(message),
+        createdAt: message.createdAt,
+        ...(release.authorities ? { authorities: release.authorities } : {}),
+        ...(opts.intent ? { intent: opts.intent } : {}),
+        ...(opts.conditions ? { conditions: opts.conditions } : {}),
+      };
+      const deliveryRecord = {
+        id: message.id,
+        kind,
+        conversation: conversationId,
+        digest: digestOf(message),
+        at: message.createdAt,
+        // Bind the approved scope to this exact release without adding a separate ledger event.
+        ...(approvalBindingRecord ? { approvalBinding: approvalBindingRecord } : {}),
+        // The payload-free authorisation basis of a protected disclosure (kind + reference).
+        ...(opts.conditions ? { conditions: opts.conditions } : {}),
+      };
+      const recordDelivery = () => this.record({ type: "message-out", ...deliveryRecord });
+      const recordWithdrawal = () => {
+        if (withdrawal && message.kind === "refuse") {
+          this.record({
+            type: "offer-withdrawn",
+            conversation: conv.id,
+            offer: message.body.ref,
+            termsDigest: message.body.termsDigest,
+            by: "self",
+            withdrawal: message.id,
+            at: this.now(),
+          });
+        }
+      };
+      const mirroredRelease = !pointers && this.hasRecordMirror;
+      if (pointers || mirroredRelease)
+        this.record({ type: "message-release-intended", ...deliveryRecord });
+      if (pointers) {
+        if (!(await this.outbound.ensureRecord(message.id)))
+          throw new Error("The reference delivery record is unavailable");
+      } else if (!mirroredRelease) recordDelivery();
+      if (relayed) {
+        // Mirror the write-ahead record before committing any release state or ledger entries.
+        // Recovery can wait too, so recheck the bindings only once the record is ready.
+        const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+        const failure = ready ? recheckBindings(message) : "record-unavailable";
+        if (failure) return abortStagedRelease(failure);
+      }
+      // Evidence and the write-ahead record must succeed before the outbox can expose it.
+      const budget = this.taskBudget(conversationId);
+      const previousActions = [...budget.actions];
+      const previousIdentifiers = this.state.knownIdentifiers[conversationId];
+      rollbackReservation = () => {
+        budget.actions = previousActions;
+        if (previousIdentifiers === undefined) delete this.state.knownIdentifiers[conversationId];
+        else this.state.knownIdentifiers[conversationId] = previousIdentifiers;
+      };
+      this.countAction(conversationId);
+      const { announce, abortPayment } = this.outbound.seal(message, wire, {
+        vocabulary,
+        known,
+        ...(opts.intent ? { intent: opts.intent } : {}),
+        ...(this.operationOf(conv) ? { operation: this.operationOf(conv) as Iri } : {}),
+        stagePayment: relayed,
+      });
+      if (relayed) {
+        const transferStart = this.state.duties.transfers.length;
+        const rollback = (reason: string) => {
+          rollbackReservation?.();
+          const transfers = this.state.duties.transfers.splice(transferStart);
+          abortPayment?.(reason);
+          for (const transfer of transfers)
+            this.record({
+              type: "item-release-aborted",
+              item: transfer.item,
+              message: transfer.message,
+              reason,
+              at: this.now(),
+            });
+        };
+        this.recordItemTransfer(message, conv, false);
+        let failure: string | undefined;
+        try {
+          recordWithdrawal();
+          // Signatures, reservations, transfers and withdrawals must reach the principal before carriage.
+          const ready = await this.outbound.ensureRecord(message.id, { retryBeforeDecision: true });
+          failure = ready ? recheckBindings(message) : "record-unavailable";
+          if (!failure && mirroredRelease) {
+            recordDelivery();
+            // Require the principal's copy of the delivery row before exposing the packet.
+            const delivered = await this.outbound.ensureRecord(message.id, {
+              retryBeforeDecision: true,
+            });
+            failure = delivered ? recheckBindings(message) : "record-unavailable";
+          }
+        } catch (error) {
+          rollback("execution-failed");
+          await recordStagedAbort("execution-failed", true);
+          throw error;
+        }
+        const detail = failure ? undefined : releaseAuthorityFailure(entry);
+        if (detail) failure = "not-authorised";
+        if (failure) {
+          rollback(failure);
+          return abortStagedRelease(failure, true, detail);
+        }
+        rememberOffer();
+      }
+      if (pointers) {
+        this.record({
+          type: "message-release-sealed",
+          ...deliveryRecord,
+          wireDigest: digestOf(wire),
+        });
+        announceReference = () => {
+          recordDelivery();
+          announce(() => recordApprovalConsumption?.());
+        };
+      } else if (!mirroredRelease && !relayed && !withdrawal) announce();
+      this.gateMemory.rememberIdentifiers(message.conversation, message);
+      if (opts.intent) {
+        const standing = this.standingAccess(opts.intent);
+        if (standing?.ok)
+          for (const duty of standing.rule.duties)
+            for (const recipient of duty.notify) {
+              const id = digestOf({ use: message.id, rule: standing.rule.id, recipient });
+              if (!this.state.notificationDuties[id]) {
+                this.state.notificationDuties[id] = {
+                  id,
+                  rule: standing.rule.id,
+                  use: message.id,
+                  recipient,
+                  due: new Date(Date.parse(this.now()) + 3600000).toISOString(),
+                  status: "pending",
+                };
+                this.record({
+                  type: "duty-created",
+                  ...this.state.notificationDuties[id],
+                  at: this.now(),
+                });
+              }
+            }
+      }
+      if (isMessagePacket(wire) || wire.format === "awp-jws-compact/0.1")
+        this.state.recordMessages[message.id] = {
+          direction: "out",
+          conversation: message.conversation,
+          digest: digestOf(message),
+          jws: isMessagePacket(wire) ? encodeMessageProof(wire) : wire.jws,
+          recordedAt: message.createdAt,
+          envelopeDigest: digestBytes(isMessagePacket(wire) ? wire.jsonld : wire.jws),
+        };
+      this.retainedMessageViews.set(message.id, message);
+      // Releases without relayed content mirror their staged records here.
+      if (!relayed) {
+        this.recordItemTransfer(message, conv, false);
+        recordWithdrawal();
+        // Mirror the staged records before exposing the message to carriage.
+        let ready = false;
+        try {
+          ready = await this.outbound.ensureRecord(message.id, {
+            deferWaitDecision: mirroredRelease,
+          });
+        } finally {
+          if (withdrawal && !ready) {
+            delete this.state.recordMessages[message.id];
+            this.retainedMessageViews.delete(message.id);
+            this.record({
+              type: "message-release-aborted",
+              id: message.id,
+              reason: "record-unavailable",
+            });
+          }
+        }
+        if (!ready)
+          throw new MessageReleaseError(
+            this.result("rejected", { reason: "record-unavailable", outbound: [] }),
+          );
+        if (withdrawal) {
+          const detail = releaseAuthorityFailure(entry);
+          if (detail) {
+            rollbackStagedRelease(entry);
+            return abortStagedRelease("not-authorised", true, detail);
+          }
+        }
+      }
+      if (pointers) requireReleaseAuthorities(entry);
+      if (pointers || relayed || withdrawal) {
+        if (opts.intent?.purpose)
+          this.setDomain(`_purpose:${conv.id}`, opts.intent.purpose, conv.id);
+        if (nextConversation) this.saveConversation(nextConversation);
+      }
+      if (replyState) this.saveConversation(replyState);
+      if (!pointers && (relayed || withdrawal) && !mirroredRelease) announce();
+      // Publish without yielding after the last binding recheck.
+      return finish(
+        entry,
+        mirroredRelease ? { ...(!relayed ? { recordDelivery } : {}), announce } : undefined,
+      );
+    };
+
+    if (!pod || kind !== "deliver" || !opts.intent || opts.intent.parameters.access === undefined)
+      return prepareRelease(publish);
+
+    const grants = copyData(this.outbound.accessGrants(opts.intent));
+    let out: OutboundMessage;
+    try {
+      if (
+        !grants?.length ||
+        message.kind !== "deliver" ||
+        message.body.basis.kind !== "agreement" ||
+        grants.some(
+          ({ pointer }) =>
+            message.kind !== "deliver" ||
+            message.body.basis.kind !== "agreement" ||
+            pointer.agreement !== message.body.basis.agreement ||
+            pointer.reader.actor !== message.to?.actor ||
+            pointer.reader.party !== message.to?.party ||
+            Date.parse(pointer.validUntil) <= Date.parse(this.now()),
+        )
+      )
+        throw new Error("The delivery does not match the authorized pod grants");
+      const entry = await pod.grantAndRelease(
+        grants,
+        actionDigest(opts.intent),
+        (event) => this.record(event),
+        (pointers) => prepareRelease((entry) => entry, pointers),
+        {
+          prepare: (attempt) => {
+            const id = attempt.grant.pointer.id;
+            if (this.state.pendingPodGrants[id]) throw new Error("An earlier grant needs cleanup");
+            this.state.pendingPodGrants[id] = attempt;
+            this.persist(); // The rule and its cleanup are durable before the conditional PUT.
+          },
+          clear: (id) => {
+            delete this.state.pendingPodGrants[id];
+            this.persist();
+          },
+        },
+      );
+      const duties = grants.map((grant) =>
+        this.dutyExecutor().add({
+          kind: "withdraw-access",
+          grant,
+          source: grant.pointer.agreement,
+          items: [grant.pointer.item.id],
+          due: grant.pointer.validUntil,
+        }),
+      );
+      out = publish(entry);
+      const pendingPodGrants = { ...this.state.pendingPodGrants };
+      const usedApprovals = { ...this.state.usedApprovals };
+      for (const { pointer } of grants) delete this.state.pendingPodGrants[pointer.id];
+      try {
+        recordApprovalConsumption = this.markApprovalConsumed(opts.intent);
+        this.persist(); // Publish the outbox, expiry duties and approval use in the same snapshot.
+      } catch (error) {
+        delete this.state.outbox[entry.id];
+        const seen = this.current && this.state.seen[this.current.id];
+        if (this.current && seen) {
+          this.state.seen[this.current.id] = {
+            ...seen,
+            responses: seen.responses.filter((id) => id !== entry.id),
+          };
+        }
+        for (const duty of duties) delete this.state.duties.work[duty.id];
+        this.state.pendingPodGrants = pendingPodGrants;
+        this.state.usedApprovals = usedApprovals;
+        throw error;
+      }
+    } catch (error) {
+      this.saveConversation(conv);
+      delete this.state.recordMessages[message.id];
+      this.retainedMessageViews.delete(message.id);
+      this.state.duties.transfers = this.state.duties.transfers.filter(
+        (transfer) => transfer.message !== message.id,
+      );
+      if (error instanceof MessageReleaseError && error.result.reason === "not-authorised")
+        throw error;
+      this.record({ type: "message-release-aborted", id: message.id, reason: "execution-failed" });
+      this.outbound.stopAccessRelease();
+      throw new MessageReleaseError(
+        this.result("rejected", {
+          reason: "execution-failed",
+          conversation: conv.id,
+          outbound: [],
+        }),
+      );
+    }
+    announceReference?.();
+    return out;
+  }
+
+  private purposeOf(id: Iri): Iri | undefined {
+    const conv = this.state.conversations[id];
+    const agreement = conv?.agreement ? this.state.agreements[conv.agreement] : undefined;
+    const plan = this.getDomain(`_start:${id}`) as unknown as StartPlan | undefined;
+    const purpose =
+      agreement?.terms.purpose ??
+      plan?.purpose ??
+      plan?.terms?.purpose ??
+      this.getDomain(`_purpose:${id}`);
+    return typeof purpose === "string" ? purpose : undefined;
   }
 
   /** The operation a conversation is about (the start plan's, before the first proposal). */
@@ -3077,23 +14600,35 @@ export class AgentRuntime {
     return plan?.operation.id;
   }
 
-  private outboundFromEntry(entry: OutboxEntry, message?: AnyMessage): OutboundMessage {
-    let msg = message;
+  private outboundFromEntry(
+    entry: OutboxEntry,
+    message?: AnyMessage,
+    endpoints?: readonly string[],
+  ): OutboundMessage {
+    let msg = message ?? peekWire(entry.wire) ?? entry.message;
+    if (!msg && isMessagePacket(entry.wire)) throw new Error("Missing retained document rendering");
     if (!msg) {
       const text =
         entry.wire.format === "awp-unsigned-json/0.1"
           ? entry.wire.payload
-          : Buffer.from(entry.wire.jws.split(".")[1] ?? "", "base64url").toString("utf8");
-      msg = JSON.parse(text) as AnyMessage;
+          : Buffer.from(
+              (entry.wire as { jws: string }).jws.split(".")[1] ?? "",
+              "base64url",
+            ).toString("utf8");
+      msg = decodeAdapterJson(text) as AnyMessage;
     }
     return {
       id: entry.id,
       conversation: entry.conversation,
       kind: entry.kind as MessageKind,
       ...(entry.toActor ? { toActor: entry.toActor } : {}),
-      endpoints: entry.toActor ? this.trust.actorEndpoints(entry.toActor) : [],
+      endpoints: endpoints
+        ? [...new Set(endpoints)]
+        : entry.toActor && !entry.namedApproval
+          ? this.trust.actorEndpoints(entry.toActor, this.now())
+          : [],
       wire: entry.wire,
-      message: msg,
+      message: copyData(msg!),
     };
   }
 
@@ -3114,31 +14649,42 @@ export class AgentRuntime {
       ref: msg.id,
       at: this.now(),
     });
-    if (isTerminal(conv.phase))
-      return {
-        disposition: "accepted" as const,
-        outbound: [],
-        reason,
-        ...(detail ? { detail } : {}),
-      };
-    const body = { ref: msg.id, reason, ...(detail ? { detail: detail.slice(0, 1000) } : {}) };
+    const local = { reason, ...(detail ? { detail } : {}) };
+    if (isTerminal(conv.phase)) return { disposition: "accepted" as const, outbound: [], ...local };
     const current = this.mustConversation(conv.id);
     if (current.phase === "open" || current.phase === "discovering") {
       this.closeLocally(current, kind === "refuse" ? "refused" : kind, reason);
-      return {
-        disposition: "accepted" as const,
-        outbound: [],
-        reason,
-        ...(detail ? { detail } : {}),
-      };
+      return { disposition: "accepted" as const, outbound: [], ...local };
     }
-    const out = await this.emit(conv.id, kind, body, { inReplyTo: msg.id });
-    return {
-      disposition: "accepted" as const,
-      outbound: [out],
-      reason,
-      ...(detail ? { detail } : {}),
-    };
+    // Diagnostic prose stays local. A registry code is enough for a peer to act on.
+    const out = await this.emit(conv.id, kind, { ref: msg.id, reason }, { inReplyTo: msg.id });
+    return { disposition: "accepted" as const, outbound: [out], ...local };
+  }
+
+  private async replyClaimChallenge(
+    conv: ConversationState,
+    msg: AnyMessage,
+    reason: ReasonCode,
+    detail: string,
+    claim?: string,
+  ) {
+    const out = await this.emit(
+      conv.id,
+      "challenge",
+      {
+        ref: msg.id,
+        reason,
+        ...(claim === undefined ? { detail } : {}),
+        needs: {
+          claim: claim ?? detail,
+          id: this.newId(),
+          nonce: this.newId(),
+          expiresAt: new Date(this.clock().getTime() + 5 * 60_000).toISOString(),
+        },
+      },
+      { inReplyTo: msg.id },
+    );
+    return { disposition: "accepted" as const, outbound: [out], reason, detail };
   }
 
   /** Answer a request with a challenge: what more would let it be admitted (CORE-IN-8). */
@@ -3149,6 +14695,12 @@ export class AgentRuntime {
   ) {
     const reason = "assurance-insufficient" as const;
     const detail = `needs ${needs.label}`;
+    const challenge = {
+      ...needs,
+      id: this.newId(),
+      nonce: this.newId(),
+      expiresAt: new Date(this.clock().getTime() + 5 * 60_000).toISOString(),
+    };
     this.record({
       type: "challenge",
       conversation: conv.id,
@@ -3160,7 +14712,7 @@ export class AgentRuntime {
     const out = await this.emit(
       conv.id,
       "challenge",
-      { ref: msg.id, reason, detail, needs: { ...needs } },
+      { ref: msg.id, reason, detail, needs: challenge },
       { inReplyTo: msg.id },
     );
     return { disposition: "accepted" as const, outbound: [out], reason, detail };
@@ -3177,50 +14729,251 @@ export class AgentRuntime {
 
   // ---------------------------------------------------------------- helpers
 
+  private usableCarriedEvidence(items: readonly EvidenceItem[]): readonly EvidenceItem[] {
+    const admission = this.admission;
+    return admission ? items.filter((item) => admission.allowsEvidence(item)) : items;
+  }
+
+  private coreEvidence(items: readonly EvidenceItem[]): EvidenceItem[] {
+    return this.usableCarriedEvidence(items).filter((item) => {
+      if (this.options.gates?.accessPod && isAccessPointer(item)) return false;
+      if (!isClaimEvidence(item)) return true;
+      try {
+        const claim = unverifiedEvidenceClaim(item);
+        return this.gateMemory.facts.get(String(claim.id))?.digest === digestOf(claim);
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  /**
+   * What the gate tells a handler about evidence it did not admit: whether the signature
+   * verified, the labels of a statement whose signature did, and the gate's reason. The
+   * claim's value is never included.
+   */
+  private async refusedEvidence(
+    conversation: Iri,
+    items: readonly EvidenceItem[],
+  ): Promise<RefusedEvidence[]> {
+    const kept = new Set(this.coreEvidence(items));
+    const out: RefusedEvidence[] = [];
+    for (const item of items) {
+      if (kept.has(item) || !isClaimEvidence(item)) continue;
+      let protectedObject: string;
+      let valid: boolean;
+      if (item.format === "selective-disclosure+jws") {
+        const check = await verifySelectivePresentation(
+          item,
+          this.trust,
+          this.now(),
+          this.identity.actor,
+        );
+        protectedObject = check.verification.protectedObject;
+        valid = check.verification.outcome === "valid";
+      } else {
+        const v = await verifyCompact(item.value, {
+          resolve: this.trust.resolver(
+            "issuer",
+            undefined,
+            this.trust.receiptTime(digestBytes(item.value), this.now()),
+          ),
+          typ: TYP.statement,
+          allowedAlgs: ["EdDSA", "ES256"],
+          limits: this.limits,
+        });
+        protectedObject = v.digest;
+        valid = v.outcome === "valid";
+      }
+      let claim: JsonObject | undefined;
+      try {
+        claim = valid ? unverifiedEvidenceClaim(item) : undefined;
+      } catch {
+        claim = undefined;
+      }
+      if (!claim) {
+        out.push({ integrity: "invalid", protectedObject, reason: "evidence-invalid" });
+        continue;
+      }
+      const reason =
+        this.gateMemory.refusals[`statement:${String(claim.id ?? digestOf(claim))}`] ??
+        "evidence-invalid";
+      out.push({
+        integrity: "valid",
+        protectedObject,
+        reason,
+        ...(typeof claim.id === "string" ? { id: claim.id as Iri } : {}),
+        ...(typeof claim.claimType === "string" ? { claimType: claim.claimType } : {}),
+        ...(typeof claim.issuer === "string" ? { issuer: claim.issuer as Iri } : {}),
+        ...(reason === "source-not-authoritative" || reason === "source-unknown"
+          ? { sourceAuthority: "not-accepted" as const }
+          : {}),
+      });
+    }
+    // The summaries are gate output: a receipt may carry their labels back to the sender.
+    this.gateMemory.rememberIdentifiers(conversation, out as unknown as Json);
+    return out;
+  }
+
   private context(
     conv: ConversationState,
     message?: AnyMessage,
     representation?: RepresentationAssessment,
   ): HandlerContext {
-    const opKey = conv.operation ? operationKey(conv.operation) : "_";
+    // Preserve the existing state-store key independently of the tool identifier encoding.
+    const opKey = conv.operation ? `${conv.operation.id}@${conv.operation.version}` : "_";
     return {
       self: this.identity,
       peer: conv.peer,
       conversation: conv,
       now: this.now(),
-      ...(message ? { message } : {}),
+      ...(message
+        ? { message: { ...message, evidence: this.coreEvidence(message.evidence ?? []) } }
+        : {}),
       ...(message && this.kidOf(message) ? { signerKid: this.kidOf(message) as string } : {}),
       ...(representation ? { representation } : {}),
       trust: this.trust,
-      assessRepresentation: (jws, expect) => this.inbound.assessRepresentation(jws, expect),
-      getState: <T extends Json>(key: string) => this.getDomain(`${opKey}:${key}`) as T | undefined,
-      setState: (key: string, value: Json, owner?: Iri | null) =>
-        this.setDomain(`${opKey}:${key}`, value, owner === null ? undefined : (owner ?? conv.id)),
-      record: (r) => this.record(r),
-      verify: async (jws, o) => {
-        const check = await verifyStatement(jws, {
-          trust: this.trust,
-          typ: o.typ,
-          role: o.role,
-          schema: o.schema,
-          limits: this.limits,
-          verifier: this.identity.actor,
+      mintIdentifier: () => this.newId(),
+      admittedStatement: (id, digest) => this.gateMemory.facts.get(id)?.digest === digest,
+      ...(this.options.gates?.accessPod
+        ? {
+            referenceResource: (id: string, agreedDays: number) => {
+              const pod = this.options.gates!.accessPod!;
+              const stored = pod.actor === this.identity.actor ? pod.stored(id) : undefined;
+              return (
+                stored && {
+                  resource:
+                    this.options.gates?.referenceResource?.(stored.resource) ?? stored.resource,
+                  retentionDays: this.outbound.referenceRetentionDays(agreedDays),
+                }
+              );
+            },
+            pendingReferences: Object.keys(this.state.domain)
+              .filter((key) => key.startsWith("_reference:"))
+              .map(
+                (key) =>
+                  this.getDomain(key) as unknown as {
+                    pointer: AccessPointer;
+                    conversation: string;
+                  },
+              )
+              .filter((entry) => entry.conversation === conv.id)
+              .map((entry) => entry.pointer),
+          }
+        : {}),
+      refusedEvidence: () => this.refusedEvidence(conv.id, message?.evidence ?? []),
+      evaluateRule: (rule, subject, purpose) => {
+        const result = evaluateRule({
+          rules: this.options.gates?.rules ?? [],
+          rule,
+          memory: this.gateMemory,
+          task: this.options.gates?.taskId ?? conv.id,
+          subject,
+          purpose,
+          deriver: this.identity.actor,
+          at: this.now(),
+          reliance: this.options.gates?.reliance,
+          sources: this.options.gates?.sourceAliases,
+        });
+        this.record({
+          type: "rule-evaluation",
+          rule,
+          subject,
+          purpose,
+          result: result.ok
+            ? {
+                ok: true,
+                statement: result.statement,
+                inputs: result.inputs.map((i) => ({ id: i.id, digest: i.digest })),
+              }
+            : result,
           at: this.now(),
         });
+        return result;
+      },
+      identifierFor: (value) => this.registerIdentifier(derivedUrn("domain-item", value)),
+      assessRepresentation: (jws, expect) => this.inbound.assessRepresentation(jws, expect),
+      getState: <T extends Json>(key: string) => {
+        const value = this.getDomain(`${opKey}:${key}`);
+        if (value !== undefined)
+          this.gateMemory.enter(this.options.gates?.taskId ?? conv.id, {
+            id: derivedUrn("memory", { operation: opKey, key, digest: digestOf(value) }),
+            kind: "memory",
+            identifiers: identifiersIn(value),
+            digest: digestOf(value),
+            label: `Memory entry ${key}`,
+            claimType: `memory:${key}`,
+            source: this.identity.actor,
+            subject: this.identity.party ?? "unknown",
+          });
+        return copyData(value) as T | undefined;
+      },
+      setState: (key: string, value: Json, owner?: Iri | null) =>
+        this.setDomain(`${opKey}:${key}`, value, owner === null ? undefined : (owner ?? conv.id)),
+      record: (r) => {
+        if (r.type === "implementation-statement")
+          throw new RejectError("unsupported-operation", "the implementation record is gate-owned");
+        this.record({ ...r, producer: "core" });
+      },
+      verify: async (jws, o) => {
+        const selective =
+          this.options.gates?.selectiveAnnual &&
+          o.typ === TYP.statement &&
+          o.role === "issuer" &&
+          jws.startsWith("{")
+            ? await verifySelectivePresentation(
+                { role: "credential", format: "selective-disclosure+jws", value: jws },
+                this.trust,
+                this.now(),
+                this.identity.actor,
+              )
+            : undefined;
+        const projected = selective?.payload ? o.schema.safeParse(selective.payload) : undefined;
+        const check = selective
+          ? { ...selective, payload: projected?.success ? projected.data : undefined }
+          : await verifyStatement(jws, {
+              trust: this.trust,
+              typ: o.typ,
+              role: o.role,
+              schema: o.schema,
+              limits: this.limits,
+              verifier: this.identity.actor,
+              at: this.now(),
+            });
         this.record(check.verification);
+        this.gateMemory.rememberIdentifiers(conv.id, check.verification);
+        if (check.payload) this.gateMemory.rememberIdentifiers(conv.id, check.payload);
         return check;
       },
       assessSource: (input) => {
-        const a = this.trust.assessSource({
-          evaluator: this.identity.actor,
-          at: this.now(),
-          ...input,
-        });
-        this.record(a);
-        this.admission?.sourceAssessed(a);
-        return a;
+        const query = { evaluator: this.identity.actor, at: this.now(), ...input };
+        const { assessment, resolution } = assessSourceAuthority(
+          query,
+          this.trust,
+          this.options.gates?.resolver,
+        );
+        this.record(assessment);
+        this.admission?.sourceAssessed(
+          assessment,
+          resolution && resolutionTrace(resolution, this.options.gates ?? {}),
+        );
+        return assessment;
       },
     };
+  }
+
+  /** Mint outside a handler without giving the caller a way to choose identifier words. */
+  mintIdentifier(): Promise<Iri> {
+    return this.exclusive(async () => {
+      const id = this.newId();
+      this.persist();
+      return id;
+    });
+  }
+
+  private registerIdentifier(id: Iri): Iri {
+    this.gateMemory.rememberIdentifiers("*", [id]);
+    return id;
   }
 
   private selfRef() {
@@ -3232,7 +14985,9 @@ export class AgentRuntime {
   }
 
   private agreementId(proposal: Iri, termsDigest: string, selection?: JsonObject): Iri {
-    return derivedUrn("agreement", { proposal, termsDigest, selection: selection ?? null });
+    return this.registerIdentifier(
+      derivedUrn("agreement", { proposal, termsDigest, selection: selection ?? null }),
+    );
   }
 
   private mustConversation(id: Iri): ConversationState {
@@ -3252,16 +15007,17 @@ export class AgentRuntime {
     return this.saveConversation(r.state);
   }
 
+  private expireIfIdle(conv: ConversationState): ConversationState {
+    const idleLimit = conv.peer.actor ? this.limits.conversationTtlMs : ANONYMOUS_IDLE_MS;
+    const at = this.now();
+    if (!isTerminal(conv.phase) && Date.parse(at) - Date.parse(conv.updatedAt) > idleLimit)
+      return this.apply(conv, { type: "expire", at });
+    return conv;
+  }
+
   private guardCapacity(): void {
-    // Sweep idle conversations first. Anonymous (public) peers get a short idle limit so
-    // unauthenticated traffic cannot pin the open-conversation budget.
-    const now = Date.parse(this.now());
-    for (const c of Object.values(this.state.conversations)) {
-      if (isTerminal(c.phase)) continue;
-      const idleLimit = c.peer.actor ? this.limits.conversationTtlMs : ANONYMOUS_IDLE_MS;
-      if (now - Date.parse(c.updatedAt) > idleLimit)
-        this.apply(c, { type: "expire", at: this.now() });
-    }
+    // Anonymous peers have a short idle limit so they cannot pin the conversation budget.
+    for (const conv of Object.values(this.state.conversations)) this.expireIfIdle(conv);
     const open = Object.values(this.state.conversations).filter((c) => !isTerminal(c.phase)).length;
     if (open >= this.limits.maxOpenConversations)
       this.reject("capacity", "too many open conversations");
@@ -3281,8 +15037,10 @@ export class AgentRuntime {
   }
 
   private pruneSeen(now: number): void {
-    for (const [id, s] of Object.entries(this.state.seen)) {
-      if (Date.parse(s.expiresAt) + this.limits.maxClockSkewMs < now) delete this.state.seen[id];
+    for (const [id, seen] of Object.entries(this.state.seen)) {
+      if (this.liveReplay(id, now)) continue;
+      if (seen.wireDigest) this.seenByWireDigest.delete(seen.wireDigest);
+      delete this.state.seen[id];
     }
   }
 
@@ -3294,12 +15052,140 @@ export class AgentRuntime {
     this.state.domain[key] = owner === undefined ? value : { owner, value };
   }
 
-  private record<T extends LedgerRecord>(record: T): void {
-    this.ledger.append(record, this.now());
+  private appendSealedRecord<T extends LedgerRecord>(
+    record: T,
+    at: string,
+    statement: string,
+  ): LedgerEntry {
+    const entry = this.ledger.append(record, at, statement);
+    if (entry.sealVersion !== 2 || entry.statement !== statement)
+      throw new Error("The ledger did not seal the implementation statement digest");
+    return entry;
+  }
+
+  private appendImplementation(implementation: SignedImplementation): void {
+    const { statement, digest, jws } = implementation;
+    const at = this.now();
+    const { kty, crv, x, y } = this.#implementationKey.publicJwk;
+    this.appendSealedRecord(
+      {
+        type: "implementation-statement",
+        id: statement.id,
+        digest,
+        jws,
+        kid: this.#implementationKey.kid,
+        publicJwk: { kty, crv, x, ...(y ? { y } : {}) },
+        at,
+      },
+      at,
+      digest,
+    );
+  }
+
+  private writeImplementation(): void {
+    if (!this.#implementationPending) return;
+    this.appendImplementation(this.#implementation);
+    this.#implementationPending = false;
+  }
+
+  /**
+   * Perform the ledger recovery normally done on the first record write. Writer hosts
+   * can call this after opening the runtime to settle the ledger before accepting work.
+   * Recovery verifies the saved prefix before removing the uncommitted suffix. It throws
+   * if the prefix cannot be recovered and leaves startup records for the next write.
+   */
+  recoverRecord(): void {
+    if (this.ledgerAuditTrusted || !this.ledger.recoverUncommittedSuffix) return;
+    const head = this.ledger.head?.();
+    const saved = this.state.ledgerAuditHead;
+    if (
+      !saved ||
+      !head ||
+      head.seq < saved.seq ||
+      (head.seq === saved.seq && !this.ledger.hasIncompleteTail)
+    )
+      throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
+    this.ledger.recoverUncommittedSuffix(saved);
+    this.ledgerAuditTrusted = true;
+  }
+
+  private ensureRecordWritable(): void {
+    this.recoverRecord();
+    this.writeImplementation();
+    for (
+      let pending = this.deferredMandateRecords[0];
+      pending;
+      pending = this.deferredMandateRecords[0]
+    ) {
+      const entry = this.appendSealedRecord(
+        jointLogView(pending.record),
+        pending.at,
+        this.#implementation.digest,
+      );
+      this.deferredMandateRecords.shift();
+      pending.onRecorded?.(entry);
+    }
+  }
+
+  private record<T extends LedgerRecord>(record: T): LedgerEntry {
+    this.ensureRecordWritable();
+    return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+  }
+
+  private trustedAuditHead(): LedgerHead | undefined {
+    return this.ledgerAuditTrusted ? this.ledger.head?.() : this.state.ledgerAuditHead;
+  }
+
+  private auditEntries(): readonly LedgerEntry[] {
+    const entries = this.ledger.entries();
+    const checkpoint = this.state.ledgerAuditHead;
+    if (this.ledgerAuditTrusted || !checkpoint) return entries;
+    if (checkpoint.seq === LEDGER_GENESIS.seq) return [];
+    const end = entries.findIndex(
+      ({ seq, hash }) => seq === checkpoint.seq && hash === checkpoint.hash,
+    );
+    return end < 0 ? entries : entries.slice(0, end + 1);
   }
 
   private persist(): void {
-    this.store.save(this.state);
+    if (this.pendingRateRefusals) {
+      this.record({
+        type: "rejection",
+        reason: "bounds-exceeded",
+        count: this.pendingRateRefusals,
+        dropped: this.pendingRateRefusals - this.rateRefusalDetails.length,
+        refusals: this.rateRefusalDetails,
+        at: this.now(),
+      });
+      this.pendingRateRefusals = 0;
+      this.rateRefusalDetails = [];
+    }
+    const prune =
+      this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
+        ? this.ledger.preparePruning?.(
+            this.now(),
+            this.#implementationPending ? undefined : this.#implementation.digest,
+          )
+        : undefined;
+    this.saveState();
+    prune?.();
+  }
+
+  private saveState(): void {
+    if (this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted) {
+      this.state.ledgerAuditHead = this.trustedAuditHead();
+    } else if (this.ledger.reloaded !== undefined) {
+      this.state.ledgerAuditHead = this.ledger.head?.();
+    }
+    this.store.save(copyData(this.state));
+    this.captureSavedApprovals();
+    this.inboundCheckpointPending = false;
+  }
+
+  private captureSavedApprovals() {
+    if (!this.options.retainApprovalPrompts) return;
+    this.savedPending = { ...this.state.pending };
+    this.savedConfigurationHolds = { ...this.state.configurationHolds };
   }
 
   private result(
@@ -3317,4 +15203,51 @@ export class AgentRuntime {
       publicJwk: k.publicJwk,
     }));
   }
+}
+
+/** Register entries carried by admitted `register.entry` statements; malformed ones are skipped. */
+function registerAnswers(
+  facts: Iterable<import("../gates/common.js").AdmittedFact>,
+): import("../trust/resolver.js").AnsweredEntry[] {
+  const out: import("../trust/resolver.js").AnsweredEntry[] = [];
+  for (const fact of facts) {
+    const s = fact.statement;
+    if (fact.claimType !== "register.entry" || !s || !fact.subject) continue;
+    const strings = (v: unknown) =>
+      Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined;
+    const authorizedFor = strings(s.authorizedFor);
+    const claimTypes = s.claimTypes === undefined ? [] : strings(s.claimTypes);
+    const status = s.status;
+    const signedAt = typeof s.issuedAt === "string" ? s.issuedAt : fact.asOf;
+    if (
+      !signedAt ||
+      !authorizedFor ||
+      !claimTypes ||
+      (status !== "authorized" && status !== "suspended" && status !== "withdrawn")
+    )
+      continue;
+    out.push({
+      register: fact.source,
+      signedAt,
+      ...(typeof s.validUntil === "string" ? { validUntil: s.validUntil } : {}),
+      entry: {
+        party: fact.subject,
+        authorizedFor,
+        claimTypes,
+        status,
+        id: typeof s.entry === "string" ? s.entry : fact.id,
+      },
+    });
+  }
+  return out;
+}
+
+/**
+ * The task a signed budget exception names. A configured task ID that is not an IRI (the
+ * daemon uses plain ids) is mapped to a stable derived URN, so the exception stays signable.
+ */
+function budgetTaskIri(task: string): string {
+  return paymentTaskBudgetSchema.shape.task.safeParse(task).success
+    ? task
+    : derivedUrn("task", task);
 }

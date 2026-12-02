@@ -1,11 +1,14 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
  * Helpers shared by the extension scenarios: provision parties/agents with bounded
  * mandates, perform the reviewed introductions, pin issuers and source rules, start
  * runtimes, and produce owner approvals. Every scenario still runs the same runtime.
  */
-import type { OdrlRule } from "@jeswr/solid-odrl";
-import { newUrn, scopedUrn } from "../core/canonical.js";
+import { newUrn } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
+import type { Ids } from "../fixtures/credentials.js";
 import { generateSigningKey, type SigningKey } from "../mechanisms/jws.js";
 import { type OwnerMandate, signApproval } from "../mechanisms/mandate.js";
 import { signStatement, TYP } from "../mechanisms/statements.js";
@@ -24,92 +27,10 @@ import {
 } from "../setup.js";
 import { MemoryLedger } from "../store/ledger.js";
 import { MemoryStateStore } from "../store/state.js";
+import { TrustResolver } from "../trust/resolver.js";
 import { scenarioPolicyEngine } from "./policy.js";
 
-export type Ids = { owner: Iri; actor: Iri; validFrom: string; validUntil: string };
-
-/**
- * Build a mandate factory from explicit autonomous / with-approval rules. A rule id given as
- * a local label (`"#compare"`) is minted here, where the actor is known, as
- * `scopedUrn("rule", actor, label)` — a relative reference is not a valid rule identifier.
- */
-export function mandateOf(
-  label: string,
-  autonomousRules: OdrlRule[],
-  withApprovalRules: OdrlRule[] = [],
-  prohibitionRules: OdrlRule[] = [],
-) {
-  return (ids: Ids): OwnerMandate => {
-    const mint = (rules: OdrlRule[]): OdrlRule[] =>
-      rules.map((r) =>
-        r.id?.startsWith("#") ? { ...r, id: scopedUrn("rule", ids.actor, r.id.slice(1)) } : r,
-      );
-    return build(ids, mint(autonomousRules), mint(withApprovalRules), mint(prohibitionRules));
-  };
-  function build(
-    ids: Ids,
-    autonomous: OdrlRule[],
-    withApproval: OdrlRule[],
-    prohibitions: OdrlRule[],
-  ): OwnerMandate {
-    return {
-      type: "OwnerMandate",
-      id: scopedUrn("mandate", ids.actor, label),
-      version: 1,
-      issuer: ids.owner,
-      subject: ids.actor,
-      validFrom: ids.validFrom,
-      validUntil: ids.validUntil,
-      autonomous: {
-        id: scopedUrn("policy", ids.actor, `${label}/autonomous`),
-        type: "Set",
-        assigner: ids.owner,
-        assignee: ids.actor,
-        conflict: "prohibit",
-        permissions: autonomous,
-        prohibitions,
-      },
-      withApproval: {
-        id: scopedUrn("policy", ids.actor, `${label}/with-approval`),
-        type: "Set",
-        assigner: ids.owner,
-        assignee: ids.actor,
-        conflict: "prohibit",
-        permissions: withApproval,
-        prohibitions,
-      },
-      note: `Synthetic ${label} mandate (pilot subset).`,
-    };
-  }
-}
-
-/** A permission rule in the pilot subset. */
-export function permit(
-  action: OdrlRule["action"],
-  target: Iri,
-  purposes: readonly Iri[],
-  recipients?: readonly Iri[],
-  id?: string,
-): OdrlRule {
-  return {
-    ...(id ? { id } : {}),
-    type: "permission",
-    action,
-    target,
-    constraints: [
-      { leftOperand: "purpose", operator: "isAnyOf", rightOperand: [...purposes] },
-      ...(recipients
-        ? [
-            {
-              leftOperand: "recipient" as const,
-              operator: "isAnyOf" as const,
-              rightOperand: [...recipients],
-            },
-          ]
-        : []),
-    ],
-  };
-}
+export { type Ids, mandateOf, permit, signClaim } from "../fixtures/credentials.js";
 
 /** Options for reproducible runs: fixed keys and deterministic identifiers. */
 export interface CastOptions {
@@ -122,6 +43,7 @@ export interface CastOptions {
 export class Cast {
   readonly agents = new Map<string, ProvisionedAgent>();
   readonly trust = new Map<string, TrustStoreData>();
+  private readonly operations = new Set<Iri>();
 
   constructor(
     private readonly now: () => Date,
@@ -177,6 +99,7 @@ export class Cast {
     }
     this.agents.set(identity.name, agent);
     this.trust.set(identity.name, agent.trust);
+    for (const operation of representationOps) this.operations.add(operation);
     return agent;
   }
 
@@ -205,15 +128,44 @@ export class Cast {
     this.trust.set(who, addSourceRule(this.trust.get(who) as TrustStoreData, rule));
   }
 
+  /** Install the synthetic cast's reviewed introductions as its available own-list policy. */
+  ownListResolver(name: string, trust: TrustStore): TrustResolver {
+    const introduced = new Set(
+      trust.data.keys.flatMap((key) =>
+        key.role === "actor" ? [key.subject, ...(key.party ? [key.party] : [])] : [],
+      ),
+    );
+    return new TrustResolver({
+      principal: name,
+      trust,
+      name: (id) => id ?? "unknown",
+      ownList: [...introduced].map((party) => ({ party, tasks: [...this.operations] })),
+    });
+  }
+
   async runtime(
     name: string,
     handlers: OperationHandler[],
     effects: EffectAdapter[] = [],
     accepted: string[] = [CONFIG_ED25519],
-    extra: Pick<AgentRuntimeOptions, "gates"> = {},
+    extra: Pick<
+      AgentRuntimeOptions,
+      | "gates"
+      | "core"
+      | "conformance"
+      | "scenarioRuns"
+      | "disclosureChecks"
+      | "sourceKey"
+      | "organizationMandateJws"
+      | "bindings"
+      | "settlement"
+      | "settlementReceiptSource"
+      | "emailChallengeNonce"
+    > = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
     const ledger = new MemoryLedger();
+    const trust = await TrustStore.load(this.trust.get(name));
     const runtime = await AgentRuntime.create({
       identity: {
         actor: p.identity.actor,
@@ -221,7 +173,7 @@ export class Cast {
         ...(p.identity.operator ? { operator: p.identity.operator } : {}),
       },
       actorKeys: [p.actorKey],
-      trust: await TrustStore.load(this.trust.get(name)),
+      trust,
       mandateJws: p.mandateJws,
       representationJws: p.representationJws,
       accepted,
@@ -233,6 +185,7 @@ export class Cast {
       ...(scenarioPolicyEngine() ? { policyEngine: scenarioPolicyEngine() } : {}),
       ...(this.options.ids ? { newId: this.options.ids(name) } : {}),
       ...extra,
+      gates: { resolver: this.ownListResolver(name, trust), ...extra.gates },
     });
     return { runtime, ledger };
   }
@@ -244,6 +197,7 @@ export class Cast {
     conversation: Iri,
     decision: "approve" | "deny" = "approve",
     note = "synthetic owner decision (scripted in the scenario driver)",
+    payment?: import("../settlement/types.js").PaymentApprovalBinding,
   ): Promise<string> {
     const p = this.get(name);
     return signApproval(p.ownerKey, {
@@ -252,6 +206,7 @@ export class Cast {
       issuer: p.identity.party,
       actor: p.identity.actor,
       actionDigest,
+      ...(payment ? { payment } : {}),
       conversation,
       decision,
       issuedAt: this.now().toISOString(),
@@ -277,8 +232,4 @@ export async function craftSigned(
 
 export async function newIssuer(): Promise<SigningKey> {
   return (await generateSigningKey("EdDSA")).key;
-}
-
-export function signClaim(key: SigningKey, statement: object): Promise<string> {
-  return signStatement(key, TYP.statement, statement);
 }

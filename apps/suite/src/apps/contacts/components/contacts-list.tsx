@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Avatar,
@@ -8,11 +9,10 @@ import {
   type DataColumn,
   DataTable,
   EmptyState,
-  ErrorState,
   LoadingSkeleton,
   renderAsync,
 } from "@jeswr/suite-ui";
-import { Star, Users } from "lucide-react";
+import { Search, Star, Users } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
@@ -26,6 +26,7 @@ import {
 } from "../lib/list";
 import { useContacts, useStarred } from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef, filterContacts } from "../state/data";
+import { ContactLoadError } from "./contact-load-error";
 
 export function ContactAvatar({
   contact,
@@ -91,6 +92,11 @@ export function ContactsList({
   const { stars, toggle } = useStarred();
   const params = useSearchParams();
   const query = params.get("q") ?? "";
+  const clearedParams = new URLSearchParams(params.toString());
+  clearedParams.delete("q");
+  // Not `URLSearchParams.size`: older browsers lack it, and every other filter would be lost.
+  const remainingParams = clearedParams.toString();
+  const clearSearchHref = path + (remainingParams ? `?${remainingParams}` : "");
   const [stickyLetter, setStickyLetter] = useState("");
   let groupUrl: string | undefined;
   try {
@@ -255,7 +261,9 @@ export function ContactsList({
       <div className="con-list-heading">
         <h1 id="con-list-title">{title}</h1>
         <span role="status" aria-live="polite">
-          {items.length} contacts{query ? ` matching “${query}”` : ""}
+          {/* Only a loaded book has a count: "0 contacts" beside a load error would be false. */}
+          {state.status === "ready" &&
+            `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
       </div>
       {state.data.incomplete && (
@@ -268,9 +276,7 @@ export function ContactsList({
         loading: state.status === "loading" && (
           <LoadingSkeleton preset="table" label="Loading contacts" />
         ),
-        error: state.status === "error" && (
-          <ErrorState error="unreachable" actions={{ retry: state.retry }} />
-        ),
+        error: state.status === "error" && <ContactLoadError onRetry={state.retry} />,
         empty: !state.book ? (
           <EmptyState
             title="Create your address book"
@@ -289,7 +295,7 @@ export function ContactsList({
         ) : !items.length ? (
           <EmptyState
             title={
-              query || group || missingLabel || path === "/contacts/starred"
+              query || group || missingLabel || imported || path === "/contacts/starred"
                 ? "No matches"
                 : "No contacts yet"
             }
@@ -300,12 +306,26 @@ export function ContactsList({
                   ? "Try another search or label."
                   : path === "/contacts/starred"
                     ? "Star a contact to find them here."
-                    : "Add someone to your address book."
+                    : imported
+                      ? "These imported contacts aren't here any more."
+                      : "Keep contact details together in your pod. Add a contact or import a vCard file."
             }
+            icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={
               <Button asChild>
-                <Link href="/contacts/new">New contact</Link>
+                {query ? (
+                  <Link href={clearSearchHref}>Clear search</Link>
+                ) : (
+                  <Link href="/contacts/new">New contact</Link>
+                )}
               </Button>
+            }
+            secondaryAction={
+              !query && !group && path !== "/contacts/starred" && !imported ? (
+                <Button variant="outline" asChild>
+                  <Link href="/contacts/import">Import</Link>
+                </Button>
+              ) : undefined
             }
           />
         ) : null,

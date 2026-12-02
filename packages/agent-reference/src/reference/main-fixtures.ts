@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * The extra parties and fixtures of `mortgage-main`: the mortgage product index, Harbour Bank
  * running as an agent, a stand-in identity provider, the identity framework register, and the
@@ -7,12 +9,12 @@
  */
 import type { ActionIntent, DeliverBody, Iri, JsonObject } from "../core/types.js";
 import { PREQUAL_OP, VALUATION_OP } from "../domains/mortgage.js";
+import type { Ids } from "../fixtures/credentials.js";
+import { mandateOf, permit } from "../fixtures/credentials.js";
 import { NORTH, SAM, samMortgageMandate } from "../fixtures/mortgage.js";
 import type { OperationDescription } from "../profile/description.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../runtime/operations.js";
-import type { Ids } from "../scenarios/common.js";
-import { mandateOf, permit } from "../scenarios/common.js";
 import type { Register, RegisterEntry, TrustRoot } from "../trust/resolver.js";
 import { DECISION_CLAIM, HARBOUR } from "./fixtures.js";
 
@@ -93,6 +95,19 @@ export function productRecord(input: {
     id: `urn:awp:product:${input.slug}`,
     issuer: input.lender,
     claimType: PRODUCT_CLAIM,
+    terms: {
+      policy: {
+        id: `urn:awp:product-terms:${input.slug}`,
+        permissions: ["use", "distribute"].map((action) => ({
+          type: "permission",
+          action,
+          target: `urn:awp:product:${input.slug}`,
+          constraints: [
+            { leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE.productSearch },
+          ],
+        })),
+      },
+    },
     method: "published-by-lender",
     issuedAt: "2026-11-01T09:00:00Z",
     product: {
@@ -112,16 +127,39 @@ export function faceCheckAttestation(input: {
   at: string;
   actionDigest: string;
   operation: Iri;
+  challenge?: JsonObject;
 }): JsonObject {
+  const id = `urn:awp:attestation:face-check:${input.actionDigest.slice(0, 16)}`;
   return {
     type: "ApprovalAttestation",
-    id: `urn:awp:attestation:face-check:${input.actionDigest.slice(0, 16)}`,
+    id,
+    terms: {
+      policy: {
+        id: `${id}:terms`,
+        permissions: ["use", "distribute"].map((action) => ({
+          type: "permission",
+          action,
+          target: id,
+          constraints: [
+            { leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE.mortgageApplication },
+            ...(action === "distribute"
+              ? [{ leftOperand: "recipient", operator: "eq", rightOperand: HARBOUR }]
+              : []),
+          ],
+        })),
+      },
+    },
     issuer: IDP,
     claimType: APPROVAL_CLAIM,
     subject: SAM.party,
     method: "certified-face-check",
     level: FACE_CHECK,
-    approves: { actor: SAM.actor, operation: input.operation, actionDigest: input.actionDigest },
+    approves: {
+      actor: SAM.actor,
+      operation: input.operation,
+      actionDigest: input.actionDigest,
+      ...(input.challenge ? { challenge: input.challenge } : {}),
+    },
     issuedAt: input.at,
     validUntil: new Date(Date.parse(input.at) + 3_600_000).toISOString(),
     synthetic: true,
@@ -137,7 +175,7 @@ export function mainTrustRoot(at: string): TrustRoot {
   const lender = (party: Iri, slug: string, authorizedFor: Iri[], claimTypes: string[]) =>
     ({
       party,
-      authorizedFor,
+      authorizedFor: [...authorizedFor, "urn:role:mortgage-lending"],
       claimTypes,
       status: "authorized",
       id: `${AWP}fixture/sector-register/${slug}#${day}`,
@@ -204,7 +242,9 @@ export class ProductIndexHandler implements OperationHandler {
   readonly description = searchDescription(["responder"]);
   readonly requiresRepresentation = false;
 
-  constructor(private readonly records: readonly { jws: string; record: JsonObject }[]) {}
+  constructor(
+    private readonly records: readonly { jws: string; format?: string; record: JsonObject }[],
+  ) {}
 
   onInvoke(ctx: HandlerContext, body: { input: JsonObject }): HandlerReply {
     const q = body.input;
@@ -232,7 +272,11 @@ export class ProductIndexHandler implements OperationHandler {
           retrievedFrom: String(r.record.issuer),
         })),
       },
-      evidence: hits.map((r) => ({ role: "credential", format: "jws-compact", value: r.jws })),
+      evidence: hits.map((r) => ({
+        role: "credential",
+        format: r.format ?? "jws-compact",
+        value: r.jws,
+      })),
     };
   }
 }
@@ -250,7 +294,7 @@ export class ProductSearchHandler implements OperationHandler {
       action: "use",
       target: PRODUCT_SEARCH_OP.id,
       purpose: PURPOSE.productSearch,
-      recipient: INDEX.party,
+      recipient: ctx.peer.party ?? INDEX.party,
       parameters: { query: input },
       conversation: ctx.conversation.id,
     };
@@ -286,6 +330,9 @@ function statementDescription(roles: ("initiator" | "responder")[]): OperationDe
  * account holder, and only on an approval at the face-check level (CORE-IN-8).
  */
 export class BalanceStatementHandler implements OperationHandler {
+  get contentProfile() {
+    return { vocabulary: {}, identifiers: [this.statement.id] };
+  }
   readonly description = statementDescription(["responder"]);
   readonly requiresRepresentation = true;
   readonly requiredApproval = {
@@ -297,11 +344,12 @@ export class BalanceStatementHandler implements OperationHandler {
   constructor(
     private readonly statement: { id: string; jws: string; label: string },
     private readonly terms: { id: string; text: string },
+    private readonly accountHolder: string = SAM.party,
   ) {}
 
   onInvoke(ctx: HandlerContext): HandlerReply {
     const holder = ctx.representation?.party;
-    if (holder !== SAM.party)
+    if (holder !== this.accountHolder)
       return { type: "refuse", reason: "not-authorised", detail: "not the account holder" };
     return {
       type: "deliver",
@@ -335,7 +383,7 @@ export class BalanceRequestHandler implements OperationHandler {
       action: "use",
       target: BALANCE_OP.id,
       purpose: PURPOSE.mortgageApplication,
-      recipient: HARBOUR,
+      recipient: ctx.peer.party ?? HARBOUR,
       parameters: {},
       conversation: ctx.conversation.id,
     };

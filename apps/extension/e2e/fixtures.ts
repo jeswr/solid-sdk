@@ -6,6 +6,15 @@ import { type BrowserContext, test as base, chromium } from '@playwright/test';
 // is not defined. Derive it from `import.meta.url`.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * `PW_CHROMIUM` points the suite at a preinstalled Chromium when the pinned Playwright
+ * version's own download is not available (the monorepo's convention; see apps/agent-chat).
+ * It must be a full Chromium build: the headless shell cannot load extensions.
+ */
+export const chromiumChannel = process.env.PW_CHROMIUM
+  ? { executablePath: process.env.PW_CHROMIUM }
+  : { channel: 'chromium' };
+
 export const test = base.extend<{
   context: BrowserContext;
   extensionId: string;
@@ -14,7 +23,7 @@ export const test = base.extend<{
   context: async ({}, use) => {
     const pathToExtension = path.resolve(__dirname, '../dist');
     const context = await chromium.launchPersistentContext('', {
-      channel: 'chromium',
+      ...chromiumChannel,
       headless: true,
       args: [
         '--disable-crash-reporter',

@@ -1,0 +1,101 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { createContext, runInContext } from 'node:vm';
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const markdown = read('../../../docs/specs/agent/40-conformance.md');
+const model = JSON.parse(read('../data/model.json'));
+const doc = '40-conformance';
+const trace = (scenario, config, layers, core = 'scripted') => ({
+  scenario: { id: scenario },
+  configuration: { id: config, layers },
+  generated: { core },
+});
+
+function site(conformance) {
+  const context = createContext({
+    location: { hash: '' },
+    window: {
+      AGENT_EXPLORER_DATA: {
+        model,
+        specs: [{ id: doc, title: 'Conformance', markdown }],
+        traces: [
+          trace('mortgage-core', 'baseline', {}),
+          { ...trace('mortgage-over-ask', 'baseline', {}), path: { index: 1 } },
+          trace('mortgage-main', 'transport-mcp', { transport: 'mcp' }),
+          trace('mortgage-main', 'different-layers', { transport: 'a2a', authenticity: 'data-integrity' }),
+          trace('mortgage-stale-evidence', 'baseline', {}, 'fixture'),
+          trace('mortgage-deposit', 'wrong-suite', {}),
+        ],
+        conformance,
+      },
+    },
+  });
+  for (const script of ['util', 'highlight', 'markdown', 'specs', 'conformance']) {
+    runInContext(read(`../js/${script}.js`), context, { filename: `${script}.js` });
+  }
+  return context.window.AX;
+}
+
+test('Conformance lists the baseline scenarios from the spec with or without real traces', () => {
+  const AX = site();
+  const root = {};
+  AX.render.conformance(root);
+  const html = root.innerHTML;
+  const required = markdown.split('### Required scenarios')[1].split('### Scenarios for other profiles')[0];
+  const ids = Array.from(required.matchAll(/^\| `([a-z-]+)` \|/gm), (match) => match[1]);
+  assert.equal(ids.length, 9);
+  for (const id of ids) assert.ok(html.includes(`<code>${id}</code>`), id);
+  assert.match(html, /has a trace · <a href="#\/explore\?scenario=mortgage-core&amp;config=baseline">Explore mortgage-core/);
+  assert.match(html, /href="#\/explore\?scenario=mortgage-over-ask&amp;config=baseline"/);
+  assert.match(html, /mortgage-stale-evidence<\/code>[^]*?no trace yet/i);
+  assert.doesNotMatch(html, /scenario=mortgage-stale-evidence/);
+  assert.doesNotMatch(html, /scenario=mortgage-main&amp;config=baseline/);
+  assert.match(html, /level 1[^<]*both sides of every exchange are run by the same code base/i);
+});
+
+test('Conformance reports each profile scenario under the configuration the spec calls for', () => {
+  const root = {};
+  site().render.conformance(root);
+  const html = root.innerHTML.split('Scenarios for other profiles')[1];
+  for (const suite of ['email', 'mcp', 'a2a', 'by-reference-solid', 'aggregate-mpc', 'regulator-claim', 'by-query', 'zk-query-proof']) {
+    assert.ok(html.includes(`<code>${suite}</code>`), suite);
+  }
+  for (const scenario of ['mortgage-deposit', 'mortgage-deposit-missing-attestation', 'mortgage-claim', 'mortgage-income-answer', 'mortgage-deposit-proved', 'mortgage-deposit-omitted']) {
+    assert.ok(html.includes(`<code>${scenario}</code>`), scenario);
+  }
+  assert.match(html, /href="#\/explore\?scenario=mortgage-main&amp;config=transport-mcp"/);
+  assert.doesNotMatch(html, /config=different-layers|config=wrong-suite/);
+});
+
+test('Conformance counts matrix statuses and links outstanding rows to actual Specs anchors', () => {
+  const AX = site([{
+    schema: 'agent-conformance/0.1',
+    document: '40-conformance.md',
+    requirements: [
+      { id: 'CF-1', status: 'met', note: 'Satisfied example.' },
+      { id: 'CF-8', status: 'partly', note: 'A fictional stop still needs a check.' },
+      { id: 'CF-10', status: 'not-met', note: 'A sample <claim> is missing.' },
+      { id: 'CF-11', status: 'not-met', note: 'A sample signature is missing.' },
+    ],
+  }]);
+  const root = {};
+  AX.render.conformance(root);
+  assert.match(root.innerHTML, /40-conformance/);
+  assert.match(root.innerHTML, /\b1 met\b/);
+  assert.match(root.innerHTML, /\b1 partly\b/);
+  assert.match(root.innerHTML, /\b2 not-met\b/);
+  assert.match(root.innerHTML, /href="#\/specs\?doc=40-conformance&amp;at=cf-8"[^>]*>CF-8<\/a>[^<]*A fictional stop still needs a check/);
+  assert.match(root.innerHTML, /A sample &lt;claim&gt; is missing\./);
+  assert.doesNotMatch(root.innerHTML, /CF-1<\/a>|Satisfied example/);
+  AX.render.specs(root, { doc });
+  assert.match(root.innerHTML, /id="cf-8"[^]*?CF-8\./);
+});
+
+test('the Conformance script, navigation and Home guide point to the view', () => {
+  assert.match(read('../index.html'), /js\/conformance\.js[^]*js\/app\.js/);
+  assert.match(read('../js/app.js'), /id: 'specs', label: 'Specs'[^]*?id: 'conformance', label: 'Conformance'/);
+  assert.match(read('../js/home.js'), /view: 'conformance', title: 'Conformance'/);
+});

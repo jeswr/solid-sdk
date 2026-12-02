@@ -1,0 +1,22 @@
+{
+  "x-authored-by": "Claude Opus 5.5",
+  "recorded": "2 December 2026",
+  "chapters": [
+    { "at": 0, "title": "Agents that act for us" },
+    { "at": 15, "title": "The goals" },
+    { "at": 44, "title": "Two gates around a black box" },
+    { "at": 74, "title": "The message and its layers" },
+    { "at": 105, "title": "The explorer" },
+    { "at": 139, "title": "Who is on the other end" },
+    { "at": 154, "title": "A bank asks for more" },
+    { "at": 185, "title": "Asking Sam" },
+    { "at": 219, "title": "RDF at every gate" },
+    { "at": 237, "title": "Payment is a contract" },
+    { "at": 284, "title": "Swap a layer" },
+    { "at": 297, "title": "When things go wrong" },
+    { "at": 323, "title": "Seventy use cases" },
+    { "at": 352, "title": "Requirements and specifications" },
+    { "at": 371, "title": "Starting from email" },
+    { "at": 385, "title": "Try it" }
+  ]
+}

@@ -1,5 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
 
 # @jeswr/pod-auth
 
@@ -36,9 +38,34 @@ abort, and the call rejects once the attempt has wound down, with stored session
 grant had already arrived when the abort was seen, pod-auth discards it with a full `logout()` first. Protocol validation, PKCE,
 DPoP proofs, refresh machinery and discovery stay in the protocol engine. A missing issuer chooser
 throws `AmbiguousIssuerError` when a profile lists several issuers; a chooser must return a listed URL.
-Explicit WebID and issuer hints must agree with the profile and the authenticated identity.
+Explicit WebID and issuer hints must agree with the profile and the authenticated identity. An
+authenticated identity that disagrees is rejected, and only that attempt's new grant is discarded,
+restoring any grant it displaced for the same context; other contexts' grants, the owner record and
+the pointer stay as they were, and nothing is revoked or superseded.
 Concurrent logins with the same hint share one promise; different hints reject while login is pending.
 Call `logout()` before switching accounts on the same instance.
+
+Pass `expectRemembered` with the `remembered()` result a decision to sign in was based on. Login then
+rejects with `OwnershipChangedError` before authorization if the pointer differs. Under the namespace
+mutation lock, immediately before the attempt publishes a new grant owner and again before it writes
+the pointer, pod-auth checks that the pointer and the stored grant owner are unchanged since the
+attempt began. If another tab signed in meanwhile, the attempt discards only its own new grant and
+rejects with `OwnershipChangedError`. A pointer another tab already wrote for this attempt's own
+renewed grant (same WebID, issuer and context) is not a conflict, and nor is a pointer write by
+another upgrade in the same instance. `reauthorize: true` (WebID hints only) authorizes
+interactively without redeeming the stored refresh credential of its own login context; other
+contexts still refresh, and logout or retirement during the attempt still revokes it. Use it when a grant
+persistently fails refresh with an error other than `invalid_grant`, such as `invalid_client`, which
+restore and a plain login retry without reaching authorization. It rejects with
+`OwnershipChangedError` if the pointer or stored owner names another account. The new grant replaces
+the old one for that context; the old one stays catalogued so logout revokes it, also when the new
+grant has no refresh token. A rejected attempt restores the owner its own write replaced, and only
+while the stored owner is still that attempt's grant. A discarded grant is
+removed locally but not revoked, because per-grant revocation would supersede the shared fence.
+Outside a login attempt, an identity mismatch (a later upgrade authenticates someone else, or a
+restore's engine identity contradicts the pointer) signs out as `logout()` does: every catalogued grant
+is revoked before all grants, the owner and the pointer are cleared.
+Ownership-guarded attempts are never shared with concurrent logins.
 
 For an issuer-only Solid login, the returned WebID must list that issuer as `solid:oidcIssuer`.
 The protocol engine enforces this binding with `verifyWebId: true` before storing a session or reporting
@@ -58,10 +85,67 @@ storage's grant and are not reported in `Identity.storages`. A path ending in `/
 descendants; any other path matches exactly. A path that is itself a verified storage or a static
 root stays a storage with its own grant.
 
-`auth.fetch` buffers request bodies so it can replay them after a 401. Bodies larger than
-`maxReplayBodyBytes` (default 16 MiB) reject; the size is checked after the body is read, so it
-limits requests, not peak memory. A `Blob` or `File` passed as the body is replayed as it is,
-without buffering, so pass uploads as a `File` rather than raising the limit.
+`auth.fetchFor({ webId, issuer }, { extraResourceOrigins: ['https://relay.example'] })`
+returns an account-bound fetch for explicitly trusted resource servers such as the mobile push
+relay. Configure these origins in the application build; never take them from a pod document or
+challenge. Each must be a canonical HTTPS origin, without a trailing slash, credentials, path,
+query, fragment or wildcard host. The account must already be signed in. Token and registration
+endpoints advertised by its OIDC issuer are excluded, including endpoints on other origins and
+requests with query parameters. Extra resources reuse its existing
+Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
+never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
+Ordinary pod URLs retain their usual provider routing. The extra origins do not change
+`auth.fetch`, storage discovery or `Identity.storages`. A scoped handle becomes unusable after
+logout, including another tab's logout, even if the same account signs in again. Obtain a new
+handle after restore/login. Omitting the options retains the normal boundary with the same
+account pinning. Only a current human Solid-OIDC session can add extra origins. LWS sessions
+(including those with an underlying Solid grant), CID and client-credentials agents reject them.
+An existing extra-origin handle also fails if the session changes to LWS; LWS-only relay
+authentication waits for MOB-P2g (P2-PUSH-RELAY §3 P2).
+
+`auth.fetch` and account-bound `auth.fetchFor` buffer request bodies so they can replay them after
+a 401. `maxReplayBodyBytes`
+(default 16 MiB, `16 * 1024 * 1024`) caps that buffer: a larger body rejects with the re-exported
+`ReplayBodyTooLargeError` (a `ReactiveAuthenticationError` with a `maxBytes` field) before the
+request is sent. A streamed body, including one of unknown length, is cancelled as soon as more than
+the limit has been read, so it is never held in memory whole; only bodies that are already in memory
+(strings, `ArrayBuffer`s, `FormData`) are copied up to the limit. A `Blob` or `File` passed as the
+body is replayed as it is, without buffering or limit, so pass uploads as a `File` rather than
+raising the limit. Node agents keep the default.
+
+### Background reads that must never sign in
+
+`auth.nonInteractiveFetch` is `auth.fetch` for code the user did not just ask to run, such as a
+gallery thumbnail loader or a prefetch. It never opens `ui.getWebId`, `ui.chooseIssuer` or
+`ui.getCode` (not even a `prompt=none` request): where `auth.fetch` would start a sign-in, it
+resolves with the server's 401 response instead, the same answer an unauthenticated read gets.
+Cached access tokens, refresh grants and UMA/LWS exchanges from the existing session still run. A
+transient refresh failure rejects as it does for `auth.fetch`. A host `fetch` refusal of
+its UMA/LWS discovery rejects with `InjectedFetchError`, as for `auth.fetch`; it does not resolve with a
+401. It needs an account selected by
+`login()` or `restore()`; before that, every challenged read is a 401. A storage the account has not
+authorized yet (a new credential context) also answers 401, where `auth.fetch` would authorize it.
+The `challenge` event still fires. A concurrent `login()` does not change the account a running
+non-interactive upgrade uses, so the upgrade never joins that login's picker.
+
+It fails safe, so some reads answer 401 where `auth.fetch` would have succeeded without asking the
+user. After `login({ webId })` (not `restore()`, which remembers the issuer) the issuer is known only
+from this core's per-context issuer cache. When that cache has no entry for the request's credential
+context, it answers 401 even if the WebID lists a single issuer. This happens for another storage
+root, without `storage.caches` (a fresh in-memory cache), or when the cached authorization server
+metadata meant the issuer was never looked up. Treat a 401 as "not available without the user", not
+as "not authorized".
+
+```ts
+const { storage } = await createPodClient({ fetch: auth.nonInteractiveFetch, storage: root });
+const response = await auth.nonInteractiveFetch(thumbnailUrl);
+if (response.status === 401) showPlaceholder(); // signing in stays a user action
+```
+
+The choice is per call site: pass `auth.fetch` or `auth.nonInteractiveFetch`, both unbound and
+`typeof fetch`, so either composes with the SDK packages. Agent cores (`./node`) never interact;
+their `nonInteractiveFetch` is their `fetch`. Breaking change for implementers: `PodAuth` now
+requires `nonInteractiveFetch`; test fakes must add it.
 
 Credential roots come exclusively from `boundary.roots` (including explicit application/user grants)
 or the authenticated WebID profile's `pim:storage` statements about that exact WebID. Automatic roots
@@ -69,13 +153,91 @@ load during `login()` and `restore()`; call one before fetching when no static r
 Without a WebID, configure roots explicitly. Neither the WebID document's origin nor the OIDC issuer's
 origin is implicitly a resource grant. Profile-linked non-container storage identifiers may resolve to
 LWS descriptions (`id`, `Storage`, `StorageRoot.serviceEndpoint`) or Solid descriptions (`pim:Storage`).
+An advertised root must be a container on the storage identifier's origin and confirm itself through
+an unauthenticated, non-redirected HEAD: exactly one LWS storage Link back to that identifier, or a
+Solid `pim:Storage` type Link on a root that contains the identifier or names it as its only
+`solid:storageDescription`. This includes roots above the identifier; an unconfirmed broader or sibling
+same-origin root grants nothing. At most eight same-origin roots are probed per identifier. Invalid,
+foreign-origin and non-container roots are silently dropped.
 Description requests omit credentials and reject redirects. Profile redirects locate the public
 document; assertions must still name the original WebID. Invalid assertions grant nothing.
 
-A target's `Link` headers, `pim:Storage` type, ancestor responses, storage description, or
-`WWW-Authenticate` challenge never adds a credential root. UMA/LWS authorization servers and exchange
-endpoints must use an already granted storage origin or an explicitly configured AS origin; configure
-such an AS using `boundary.roots`. LWS realms must fit a grant, or identify a description whose root
+When the profile has no `pim:storage` statement about the WebID at all (Community Solid Server 7
+default profiles have none), the server that served the WebID document may declare the storage that
+holds it. Only one container can be learned this way, and only one that holds the WebID document on
+the WebID's own origin. Every request omits credentials and redirects are not followed. Learning
+nothing is always the fallback: server evidence can narrow a root, never widen one.
+
+Nothing is learned (`profile-redirected`) if the profile fetch was redirected at all, same-origin
+included (every hop is counted, and a redirect the browser hid counts as one). Nothing is learned
+(`storage-unconfirmed`) if the profile response does not describe the WebID document itself, or
+carries more than one `solid:storageDescription` link, or a cross-origin one. If the document's
+response carries exactly one same-origin
+`Link: <…>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`, that description is read
+first. Its `pim:Storage` subjects that hold the document are the server's claims. A description that
+cannot be read (network error, 5xx or 429: reason `discovery-failed`; 404, redirect or unparseable:
+`storage-unconfirmed`) or that claims no container holding the document learns nothing; discovery
+never falls back from a failed description to the walk below. A description `GET` or ancestor `HEAD`
+refused by a host-supplied `fetch` is neither: it fails discovery with `InjectedFetchError` and the WebID
+is not marked learned (see "Gating pod-auth's own requests" below).
+
+Then the document's ancestor containers (at most ten) are probed by HEAD, nearest first, and the
+first decisive answer ends the walk. While no container has been passed:
+
+- A container whose HEAD (2xx, 401 or 403) carries `Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`
+  is the storage (`storage-description` if the description claimed it, else `storage-type`). A
+  self-identified container naming a different storage description contradicts the description.
+- A claimed container answering 401/403 without a type Link (a private pod root holding the
+  document directly) is the storage. A claimed container that is readable but does not
+  self-identify contradicts the description, and nothing is learned even if a broader container is
+  also claimed.
+- A readable, unclaimed container that does not self-identify is passed.
+- A 401/403 unclaimed container might itself be the storage (CSS sends no type Link on 401). Only the
+  document's own container (CSS profile containers are private) is passed, never the origin root.
+  Any other such container ends the walk with nothing learned.
+- Anything else (404, redirect, 5xx, 429, network failure) ends the walk with nothing learned.
+- The origin root is never learned, even when the WebID document sits directly in it: an
+  origin-root storage is a shared server storage, not one user's.
+
+Once any container has been passed, the walk may already be above the user's own storage: a private
+pod root and a broader server storage look the same from outside. Past that point only a nested pod
+under a server storage is accepted (`storage-type`): a container that self-identifies on a 2xx
+response, is not itself claimed, is not the origin root, and lies strictly inside a container the
+description does claim. CSS's own `default.json` claims the origin root `/` in `/.well-known/solid`
+while each public pod root self-identifies, so Alice (`/alice/profile/card`, private `/alice/profile/`)
+learns `/alice/`, never `/`; the same holds behind a path prefix (`-b https://host/solid/` gives
+`/solid/alice/`). Everything else past a passed container learns nothing (`no-storage-declared`):
+any claimed container (typed or 401; e.g. `/solid/` when the WebID document sits in a private pod
+root `/solid/alice/card`), any typed origin root, any typed container answering 401/403, and any
+typed container when the profile advertises no description. The trade-off: on a CSS configuration
+that claims each pod root itself (pod-location storage descriptions, such as `file.json`), a profile
+in a `/profile/` sub-container learns nothing, because its claimed pod root is indistinguishable from
+a claimed server storage above a private pod root. Those users add `pim:storage` to their profile,
+or the app configures `boundary.roots`.
+
+Nothing is learned if the profile lists any `pim:storage` (even only ineligible ones), or if
+`boundary.automatic` is `false`. It never reaches another origin, a sibling or a descendant of the
+document's container, and every candidate holds the WebID document. The server that serves the
+WebID document could already add `pim:storage` to it, but the claimed root comes from server
+configuration, which can nest storages (CSS `default.json` does): hence the nearest-storage,
+stop-at-unreadable and no-claim-past-a-passed-container rules. `Identity.storageDiscovery` reports where the automatic roots came from:
+`{ source: "profile" }`, `{ source: "storage-description" | "storage-type", root }`, or
+`{ source: "none", reason }` with `reason` one of `"no-storage-declared"`, `"profile-redirected"`,
+`"storage-unconfirmed"`, `"discovery-failed"` (transient; the next login or restore tries again) or
+`"storage-ineligible"` (declared storages failed the scheme or `boundary.eligible` policy; such a
+value also has `declaredBy: "profile" | "server"`). It is absent without a WebID or with
+`automatic: false`. `source: "none"` means no automatic root: requests outside configured
+`boundary.roots` go out anonymous, so a private pod looks unreadable. Tell the user to add
+`pim:storage` to their profile, or configure `boundary.roots`.
+
+Apart from that login-time WebID-document fallback, a target's `Link` headers, `pim:Storage` type,
+ancestor responses, storage description, or `WWW-Authenticate` challenge never adds a credential root. UMA authorization servers must be on the
+requested storage's origin or an explicitly configured root's origin (`boundary.roots`); a storage
+learned from the WebID never authorizes its AS for another storage. UMA RPTs
+are cached per storage and account selection, including after `restore()` reuses one OIDC session
+across storages. LWS authorization servers and exchange endpoints must use an already granted storage
+origin or an explicitly configured AS origin; configure such an AS using `boundary.roots`.
+LWS realms must fit a grant, or identify a description whose root
 contains the resource within that grant. A challenge cannot expand the token audience beyond it.
 These checks apply to both OIDC ID-token and CID subject-token exchanges. An untrusted target receives
 no SDK Authorization header, token-bound DPoP proof, UMA claim token, or LWS subject token.
@@ -101,6 +263,103 @@ policies still apply. The scheme URI is preserved in authorization and token req
 known storage roots uses an unfetched synthetic HTTPS URL on the client document's origin as its
 session context; neither that URL nor the callback grants resource access. `ui.getCode` still returns
 the complete callback URL with `code`, `state` and `iss` and honors cancellation.
+
+## Gating pod-auth's own requests (`fetch`) for desktop webviews
+
+A host that allow-lists origins (a Tauri/Electron webview with a strict Content-Security-Policy whose
+`connect-src` grows only through a native approval dialog) can pass `fetch`. Pod-auth then sends its own
+**unauthenticated reads** through it. Always call it with a single `Request`; `(request) => gate(request)`
+is the whole contract, and it MUST forward that request unchanged (method, `redirect`, `credentials`,
+`signal`). Pod-auth hands over `credentials: "omit"` itself, so no ambient cookies or HTTP auth are part of
+these reads.
+
+**Exactly which requests reach it.** Body-less `GET`/`HEAD` requests with no `Authorization`, `DPoP`,
+`Proxy-Authorization` or `Cookie` header (a `GET`/`HEAD` cannot carry a body, so classification never reads
+`Request.body`; anything that is not `GET`/`HEAD` takes the default transport, which is the safe direction):
+
+- issuer discovery: the WebID profile read to list `solid:oidcIssuer`, OIDC/OAuth authorization-server
+  metadata, and UMA/LWS/RFC 9728 metadata discovered from a challenge;
+- the Client Identifier Document;
+- the WebID profile read by the engine's `verifyWebId` issuer check, and by the credential boundary's storage
+  discovery (storage descriptions and their confirming `HEAD`s).
+
+No JWKS is read on this path. **It never receives** the code exchange (`POST`: authorization code, PKCE
+verifier, DPoP proof), refresh grants, dynamic registration or revocation (`POST`s), anything made through
+`auth.fetch` or `auth.fetchFor` (access tokens, DPoP proofs, 401 retries, resource reads), or the authorization request, which
+goes through `ui.getCode`. Those keep the global non-reactive transport as before, so a supplied fetch
+observes nothing it could not observe before. Without the option nothing changes. The option is rejected
+with a CID agent subject; Node agents (`forCid`, `forClientCredentials`) keep their own `fetch` policy.
+
+**The gate is not an enforcement point for everything pod-auth contacts.** Token, registration and
+revocation endpoints named by issuer metadata, pod origins used by `auth.fetch` or `auth.fetchFor` (a container storage is
+never offered to the gate), and the browser's own redirect hops are not routed through it. Under a strict
+CSP those fail with an untyped `TypeError` and the host is never asked. In a browser a manual redirect is
+re-issued by pod-auth with `redirect: "follow"` through the gate, which sees only the first URL.
+
+**What pod-auth still guards around the function.** The HTTPS/loopback check runs before the function is
+chosen and on every hop. Whatever the function returns must be a `Response`
+(`InvalidInjectedResponseError` otherwise), must not be the product of a redirect when the request did not
+ask to follow (`redirected: true`, or a `url` other than the request's, is rejected with
+`InvalidInjectedResponseError`), and is read under a 1 MiB cap (`MAX_SUPPLIED_BYTES`; larger documents are
+rejected the same way). For a request that did not ask to follow, the `Response` must carry its final `url`:
+an empty `url` is rejected as unverifiable, because nothing then rules out a redirect. Return the platform
+`fetch` `Response` (which sets `url`); a host that rebuilds the response from IPC or a native HTTP client
+(`new Response(body, init)`) must restore `url` and `redirected` itself, or every non-follow read fails.
+The cap counts body bytes actually read: a `HEAD`'s `Content-Length`, which describes the `GET`
+representation, is never held against it. The cap applies only on this path. The 256 KiB cap and 8 s deadline on the WebID
+profile read are the engine's own and apply to both transports; no other read has a deadline. The
+engine's 8 s deadline includes time spent inside your function, so refuse promptly and prompt the user out
+of band: a late approval is cut off by the engine's `TimeoutError`, and a late refusal is still reported as
+`InjectedFetchError` (only the attempt's own abort reason passes through unwrapped).
+
+**Errors.** When the function rejects, the call rejects with `InjectedFetchError`: a fixed, URL-free
+message whose `cause` is your function's own error, unchanged (`error.cause instanceof OriginNotApproved`).
+A refused storage description, confirming `HEAD` or server-declared discovery request (the profile's
+`solid:storageDescription` or an ancestor `HEAD`) during login fails the login the same way and the WebID
+is not marked learned, so the next `login()`/`restore()` on the same instance retries discovery. The typed
+refusal can surface from `login()`, `restore()` and `auth.fetch`/`auth.fetchFor`. A refused LWS/UMA/RFC 9728
+discovery during a challenge rejects the resource request with `InjectedFetchError` itself. A refresh whose
+response carries an ID token re-reads the WebID through the gate too; on that path, or anywhere else the
+engine may wrap the error, find the refusal in the cause chain with `injectedFetchFailure(error)`. `createAccountManager().restoreAll()`
+emits `on("refused", ({ webId, error }) => ...)` and leaves the account remembered; `PodAuthProvider`
+reports it through `usePodAuth().error` and stays unauthenticated.
+
+**`restore()`.** A refusal is never the reason a session is dropped: the call rejects, the pointer and
+refresh grant stay, and approving the origin then calling `restore()` again completes with no second trip to
+the identity provider. If the session is dropped for another reason (a dead grant, `invalid_grant`), that
+outcome is reported as before: `null`, even if a later step was also refused. A genuine verification failure
+(the profile was fetched and does not list the issuer) behaves exactly as without the option. The engine
+re-verifies the WebID on refresh only when the refresh response contains an ID token; otherwise the one
+WebID read on restore is the boundary's storage discovery (none with `boundary.automatic: false`).
+
+```ts
+const auth = createPodAuth({
+  /* ... */
+  fetch: (request) => originGate.fetch(request as Request), // throws OriginNotApproved when unapproved
+});
+```
+
+**Desktop pattern.** A window rebuild after approving an origin loses in-memory state, so approve before the
+user authenticates when you can:
+
+- **WebID-hinted login.** `login({ webId })` reads the WebID profile before the authorization request, so a
+  refusal arrives before the user visits the identity provider. Approve the WebID origin, rebuild, and call
+  `login({ webId })` again: no authorization has been spent.
+- **Issuer-only login.** The WebID is known only from the ID token, and the engine verifies it before the
+  session is stored. A refusal there fails the login after the user authenticated, with nothing persisted;
+  approve the origin and retry, which costs a second trip to the identity provider. A refusal during storage
+  discovery comes after the engine stored the grant but before a pointer exists; pod-auth discards that
+  attempt's new grant (restoring anything it displaced), so nothing is left behind: approve and log in again.
+
+**Remote servers can drive your prompt.** Redirects, WebID profiles (storage descriptions) and resource
+challenges name origins of their server's choosing, and each one can become an `InjectedFetchError` and so
+an "approve this origin?" dialog. No credential is involved, but it is a prompt-fatigue and social-
+engineering vector: show the origin and why it was requested, rate-limit prompts per attempt, and never
+auto-approve on retry.
+
+Possible follow-up (not implemented; needs maintainer sign-off): deferring the engine's WebID verification
+so the session could be stored first and verified on `restore()` would remove the issuer-only second trip. It
+would change a security-critical check in `@jeswr/reactive-authentication`.
 
 ## Provider directory and sign-in addresses
 
@@ -278,6 +537,8 @@ await manager.add({ webId: bobWebId });
 await manager.switchTo(aliceWebId); // local storage only; no navigation or network
 await manager.fetch(resource); // selects the active account when called
 await manager.fetchFor(bobWebId)(bobResource); // stays bound to Bob
+await manager.nonInteractiveFetch(thumbnail); // active account, never signs in
+await manager.fetchFor(bobWebId, { interactive: false })(bobThumbnail); // Bob, never signs in
 const stop = manager.on('expired', webId => showExpired(webId));
 await manager.remove(bobWebId);
 stop();
@@ -290,6 +551,8 @@ handler)` reports completed add, remove, switch and restore operations. Unknown 
 preserves the account list and active pointer. Repeating a WebID replaces only that account,
 preserving its position. Additions can authorize concurrently, each with a fresh DPoP key and
 credential boundary. Removal selects the first remaining account when the active account is removed.
+`add()` and the anonymous adapter's `login()` reject `expectRemembered` and `reauthorize: true`
+before authorization. Use a direct core for ownership-guarded login.
 
 The sessions store holds a public list of WebIDs and opaque session scopes beside the active
 WebID. These pointers never establish identity: `restoreAll()` asks each core to validate its own
@@ -320,6 +583,74 @@ cancelling an OIDC restore, and manager disposal aborts its restores before any 
 For React, use `AccountsProvider` and `useAccounts` from `@jeswr/suite-sdk`; existing `usePodAuth`
 consumers follow the active core. A single account is a manager with one account, so a separate
 single-session fallback is unnecessary. Existing `PodAuthProvider` usage keeps working.
+
+## Open a resource shared from another pod (resource grants)
+
+The credential boundary only covers the account's own storages. To read or write a private
+resource someone shared from their pod, the user consents once and the app records a grant:
+
+```ts
+import { ResourceGrantError } from '@jeswr/pod-auth';
+
+// Only in the click handler of a consent screen that names the origin and resource.
+try {
+  await auth.grantResource('https://alice.example/sheets/budget/');
+  const response = await auth.fetch('https://alice.example/sheets/budget/workbook.json');
+} catch (error) {
+  if (error instanceof ResourceGrantError) showRefusal(error.reason);
+}
+```
+
+There is one grant mechanism with one set of rules, all enforced in the core:
+
+- A grant is a container (trailing `/`, covering its descendants) or one exact resource, in its
+  canonical HTTPS spelling (loopback HTTP only with `allowInsecureLoopback`). Queries, fragments,
+  credentials, trailing-dot hostnames, dot or encoded segments, `//` and non-canonical spellings are refused
+  (`invalid-url`), as are whole origins (`origin-wide`), anything inside or containing the
+  account's own storages or storage endpoints (`own-storage`), and anything inside a path-based
+  issuer or containing the issuer, its discovery documents, a metadata endpoint or a dot-prefixed
+  path segment on the issuer's origin (`protocol-endpoint`).
+- It needs a signed-in account (`signed-out`) and, where the browser reports user activation, a
+  user gesture (`no-user-activation`). That check is transient (any recent click passes) and absent
+  outside browsers, so it is defence in depth only: the app's consent screen, naming the origin and
+  resource, is the control.
+- Reads and writes inside a grant get the account's Solid-OIDC credentials, reusing its session
+  (no second authorization). A request that starts inside a grant never follows a redirect,
+  natively or after a 401: with the default `redirect: "follow"` it rejects with a `TypeError`, and
+  an explicit `manual` mode returns the redirect as it is. Outside browsers that response exposes
+  its `Location`: never pass it to `auth.fetch` unless `isWithinGrantedScope(location)` is true.
+  Request containers with their trailing slash, since even a same-grant redirect rejects. A grant never becomes a storage
+  (`Identity.storages`), an authorization-server trust anchor, a UMA/LWS resource or a login
+  context, so UMA and LWS exchanges for a granted URL are refused, and a grant server's 401s
+  cannot force the shared session to renew.
+- Grants live in memory on the account's core: each account in an account manager has its own,
+  and logout, expiry, session supersession and `dispose()` end them. Switching accounts neither
+  ends them nor emits a `grants` event. Queued work must record its WebID and grant root, then
+  re-check `manager.authFor(webId).isWithinGrantedScope(url)` and send with
+  `manager.fetchFor(webId)`. A reload asks again.
+- Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
+  to everything beneath it.
+- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
+  `revokeResource` ends it for all of them: their next credentialed send fails closed and their
+  reads go out without credentials. Revoke only when the user stops sharing that resource
+  everywhere in the app. An app that lets several views hold one grant and release it separately
+  must count its holders itself and revoke when the last one releases it; a released view must
+  not call `revokeResource` on a grant another view still uses.
+- `grants()` lists them. `revokeResource(grant | root)` ends a grant immediately. Each credentialed
+  send checks the current boundary, including retries of requests already in progress, synchronously
+  before transport starts: no credentialed send for a grant begins after `revokeResource` returns.
+  A send that had already started before the revoke completes as it is.
+- Redirect confinement is decided by the URL a request starts at. A request that starts in your own
+  storage keeps normal redirect handling: if your own server redirects a safe-method request into
+  a grant, its 401 there is answered with credentials, and that grant's server can redirect it back
+  into your own storage, where a 401 is answered with credentials again (every credentialed hop is
+  inside the account's boundary). A grant's server cannot
+  start this on its own; it needs your own storage to redirect into the grant first.
+  `isWithinGrantedScope(url)` checks scope synchronously, and `on('grants', …)` reports every change
+  with the new list in `event.grants`. `withinResourceGrants(grants, url)` is the pure matcher.
+
+These members are optional on `PodAuth`; agents and test doubles may omit them.
 
 ## Session lifecycle
 
@@ -355,6 +686,48 @@ and emits `logout`. It also works on a fresh instance without redeeming the stor
 and storage failures reject after cleanup has been attempted and the event emitted. Caller-owned data
 outside the auth namespace is preserved. Local logout does not sign out the OP browser session.
 Listen for `logout` to clear application capability caches. A subsequent login can select another account.
+
+Use `retireIfOwnedBy(identity)` when rejecting an earlier login/restore result. Pass the original
+credential-free identity snapshot (or its `{ webId, issuer, grantId }` fields): an account comparison
+alone cannot distinguish a newer sign-in for the same WebID. OIDC identities now include an opaque
+`grantId`, derived from the grant's public DPoP key, account, client and fence generation. Refresh
+rotation retains it; a new authorization gets a new value. Installing any new grant in this namespace,
+including another storage context, advances the stored owner. Refreshing an older grant never reclaims
+ownership. The owner is public metadata only; access tokens and issuer-only credentials remain in memory.
+`grantId` is an ownership tag, not a secret or a capability; knowing it does not authorize access.
+
+**Breaking interface change for external implementers:** `PodAuth.retireIfOwnedBy(expected)` is
+required. Update custom implementations and test fakes to return `GrantRetirementResult`, comparing
+the exact `{ webId, issuer, grantId }` under the same lock as credential commits and cleanup.
+Implementations without a stored OIDC grant return `{ retired: false, reason: 'no-grant' }`.
+Do not emulate conditional retirement with ownership reads followed by unconditional `logout()`.
+
+```ts
+const identity = await auth.login(hint);
+if (!applicationAccepts(identity)) {
+  const result = await auth.retireIfOwnedBy(identity);
+  // result: { retired: true } or { retired: false, reason }
+}
+```
+
+The ownership check and the complete logout cleanup/revocation hold one exclusive namespace mutation
+lock. Every credential commit takes this lock before the engine's fence lock, including commits from
+login, refresh, restore, UMA and LWS. New commits wait through cleanup; work from a superseded generation
+cannot subsequently publish credentials. Success has the same namespace-wide purge and `logout` event
+as `logout()`, including cleanup attempts and notification before rejecting a revocation/storage failure.
+Skipped results leave credentials, fence generation, identity and events untouched. Reasons are
+`missing-grant` (no identifier supplied), `no-grant` (no usable owner record, including legacy sessions
+until their next commit), `owner-changed` (different WebID/issuer), and `grant-changed` (newer grant for
+the same account). Agents have no stored OIDC namespace and return `no-grant`; use their `logout()`.
+If retirement wins the lock before another tab's in-flight sign-in commits, retirement supersedes
+that sign-in: its stale commit fails with `SessionSupersededError`. A sign-in that commits first
+changes ownership, so retirement of the earlier snapshot skips.
+
+Web Locks coordinate cooperating pod-auth instances in all tabs/workers sharing the origin's storage
+partition and the same client/callback namespace and stores. Node's keyed FIFO fallback coordinates
+only the current realm, not separate processes/workers. Browsers without Web Locks fail closed.
+Custom stores must preserve the same namespace and fence across participating instances. Direct store
+edits and older pod-auth versions that do not take the mutation lock cannot participate in this guarantee.
 
 `on` returns an idempotent unsubscribe function. `login` fires once when an identity is established,
 including reactive authentication; `challenge` fires when a provider accepts an authorized 401.
@@ -421,7 +794,7 @@ React consumers mount one provider and read `usePodAuth()` from `@jeswr/pod-auth
 ```tsx
 <PodAuthProvider auth={auth}><App /></PodAuthProvider>
 // Or provide config={options} to construct the core once.
-const { status, identity, webId, fetch, login, logout, error } = usePodAuth();
+const { status, identity, webId, fetch, nonInteractiveFetch, login, logout, error } = usePodAuth();
 ```
 
 The provider silently restores once on mount, including StrictMode effect replay, and reports

@@ -23,7 +23,7 @@ export {
 } from "./auth.js";
 // Shared by session capture; keep config, DPoP and WAC behavior identical to stdio.
 export { createChatPodPort } from "./chat-tools.js";
-export { type CliConfig, loadCliConfig } from "./cli-config.js";
+export { type CliConfig, cliClientIri, loadCliConfig } from "./cli-config.js";
 export { createCliFetch } from "./client-credentials.js";
 export {
   createContextToolRegistry,
@@ -58,4 +58,5 @@ export {
 } from "./pod-port.js";
 export { createSolidMcpServer, type SolidMcpServerConfig } from "./server.js";
 export { createStoragePodPort } from "./storage-pod-port.js";
+export { AUDITED_READ_HINTS, READ_HINTS, type ToolHints } from "./tool.js";
 export { createPodToolRegistry, type PodTool, registerPodTools } from "./tools.js";

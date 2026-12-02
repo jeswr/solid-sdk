@@ -1,0 +1,203 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const site = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, site), "utf8");
+const index = read("index.html");
+const scripts = [...index.matchAll(/<script src="(js\/[^"\n]+)"><\/script>/g)].map(([, path]) => [
+  path,
+  read(path),
+]);
+
+// Like the other view tests, capture the actual HTML emitted by the classic scripts.
+// Only rendering sinks are stubbed: event selection and all anchor markup run unchanged.
+function browser(bundle, dataDir) {
+  const nodes = new Map();
+  function node(selector) {
+    if (!nodes.has(selector)) {
+      nodes.set(selector, {
+        innerHTML: "",
+        style: { setProperty() {} },
+        classList: { add() {}, remove() {}, toggle() {} },
+        setAttribute() {},
+        removeAttribute() {},
+        addEventListener() {},
+        closest: node,
+        querySelector: (key) => (/^(?:\.(?:tick|scrub)|#ax-)/.test(key) ? null : node(key)),
+        querySelectorAll: () => [],
+      });
+    }
+    return nodes.get(selector);
+  }
+  const window = {
+    innerWidth: 1280,
+    addEventListener() {},
+    matchMedia: () => ({ matches: true }),
+  };
+  window.self = window.top = window;
+  const context = vm.createContext({
+    window,
+    location: { hash: "#/home" },
+    history: { replaceState() {}, pushState() {} },
+    document: {
+      body: node("body"),
+      documentElement: node("html"),
+      getElementById: (id) => node(`#${id}`),
+      addEventListener() {},
+      dispatchEvent() {},
+    },
+    CustomEvent: class {},
+    cancelAnimationFrame() {},
+    fetch: async (url) => ({
+      ok: true,
+      json: async () => JSON.parse(readFileSync(join(dataDir, url.replace(/^data\//, "")), "utf8")),
+    }),
+  });
+  vm.runInContext(bundle, context);
+  for (const [filename, code] of scripts) vm.runInContext(code, context, { filename });
+  return {
+    ax: window.AX,
+    html: () => [index, ...[...nodes.values()].map((n) => n.innerHTML)].join("\n"),
+  };
+}
+
+test("navigation anchors exist in the bundled production views", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "explorer-navigation-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const out = join(dataDir, "bundle.js");
+  execFileSync(process.execPath, [fileURLToPath(new URL("scripts/bundle-data.mjs", site))], {
+    env: { ...process.env, AX_BUNDLE_OUT: out },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const bundle = readFileSync(out, "utf8");
+  const { ax } = browser(bundle, dataDir);
+
+  await t.test("property documents and configuration layers follow the paper's identifiers-first order", async () => {
+    const properties = [
+      ["identifiers", "12-identity", "identity", "Identity"],
+      ["semantic interoperability", "13-shared-meaning", "meaning", "Shared meaning"],
+      ["mandate", "14-delegated-authority", "authority", "Delegated authority"],
+      ["provenance", "03-derived-data", null, "Provenance"],
+      ["integrity", "15-authenticity", "authenticity", "Authenticity"],
+      ["trust framework", "16-trust-framework", "trust", "Trust framework"],
+      ["reliance", "16b-reliance", "reliance", "Reliance"],
+      ["conditions of use", "17-usage-control", "usage-control", "Usage control"],
+      ["commitment", "18-commitments", "commitments", "Commitments"],
+      ["accountability", "19-accountability", "accountability", "Accountability"],
+    ];
+    const docs = properties.map(([, doc]) => doc);
+    const bindings = ["10-transport", "11-data-access"];
+    const layers = properties.flatMap(([, , layer]) => layer ? [layer] : []);
+    const configuration = [...layers, "transport", "data-access"];
+    const readMatches = (html, pattern) => Array.from(html.matchAll(pattern), ([, match]) => match);
+    const root = { querySelectorAll: () => [] };
+
+    ax.render.specs(root, { doc: "00-overview" });
+    const [nav, overview] = root.innerHTML.split("</nav>");
+    const documentLinks = /href="#\/specs\?doc=([\w-]+)"/g;
+    for (const [section, html] of [["Specs navigation", nav], ["overview document map", overview]]) {
+      const relevant = readMatches(html, documentLinks).filter((id) => docs.includes(id) || bindings.includes(id));
+      assert.deepEqual(relevant, [...docs, ...bindings], section);
+    }
+    const names = /paper’s order for ([^.]+)\./.exec(overview)?.[1].replace(/\s+/g, " ");
+    assert.equal(names, properties.slice(0, -1).map(([name]) => name).join(", ") + ", and accountability");
+
+    ax.render.specs(root, { doc: "50-requirements" });
+    const standards = root.innerHTML.split("What each layer reuses")[1].split("</table>")[0];
+    assert.deepEqual(readMatches(standards, /<tr><td>([^<]+)<\/td>/g), [
+      ...properties.map(([, , , label]) => label), "Transport", "Data access",
+    ]);
+
+    ax.render.conformance(root);
+    const groups = readMatches(root.innerHTML, /<h3>[^<]*\(([\w-]+)\)<\/h3>/g);
+    assert.deepEqual(groups.filter((id) => docs.includes(id) || bindings.includes(id)), [
+      ...docs.filter((id) => id !== "03-derived-data"), ...bindings,
+    ]);
+
+    ax.render.layers(root, {});
+    assert.deepEqual(readMatches(root.innerHTML, /<tr id="layer-([\w-]+)"/g), [
+      ...layers.slice(0, -1), "settlement", "accountability", "transport", "data-access",
+    ]);
+    assert.deepEqual(readMatches(root.innerHTML, /<span class="layer-n">([^<]+)<\/span>/g), [
+      "1", "2", "3", "5", "6", "7", "8", "9", "10", "·", "·",
+    ]);
+
+    const explorer = browser(bundle, dataDir);
+    await explorer.ax.go("#/explore?scenario=mortgage-main&config=baseline");
+    assert.deepEqual(readMatches(explorer.html(), /data-anchor="config\.([\w-]+)"/g), configuration);
+
+    ax.render.requirements(root, {});
+    const terms = ["Mandate", "Provenance", "Trust framework, register", "Reliance", "Terms of use"];
+    assert.deepEqual(readMatches(root.innerHTML, /<tr><td><strong>([^<]+)<\/strong>/g)
+      .filter((name) => terms.includes(name)), terms);
+
+    ax.render.usecases(root, {});
+    const useCase = root.innerHTML.split('id="uc-no-agent-on-the-other-side"')[1].split("</details>")[0];
+    const chips = useCase.split("Beyond the baseline")[1].split("</dd>")[0];
+    assert.deepEqual(readMatches(chips, /href="#\/layers\?select=([\w-]+)"/g), [
+      "identity", "meaning", "trust", "usage-control", "transport",
+    ]);
+  });
+
+  await t.test("every tour stop renders its anchor for its selected event", async () => {
+    assert.ok(ax.data.tours.length);
+    let anchored = 0;
+    for (const tour of ax.data.tours) {
+      for (const stop of tour.stops) {
+        const rendered = browser(bundle, dataDir);
+        await rendered.ax.go(`#/${stop.view || "explore"}?${stop.state || ""}`);
+        const { trace, idx } = rendered.ax.explore.state;
+        assert.ok(trace, `${tour.id}: ${stop.title} must load its trace`);
+        if (!stop.target) continue; // Deliberately unanchored introductory cards.
+        anchored++;
+        const anchors = [...rendered.html().matchAll(/\bdata-anchor="([^"]+)"/g)].map(
+          ([, anchor]) => anchor,
+        );
+        assert.ok(
+          anchors.includes(stop.target),
+          `${tour.id}: ${stop.title} lacks ${stop.target} at ${trace.key} seq ${trace.events[idx].seq}`,
+        );
+        if (stop.target === "inspector.resolution") {
+          assert.deepEqual(
+            Array.from(trace.events[idx].resolution.path, (hop) => hop.kind),
+            ["own-list", "root", "register"],
+            "the trust narrative describes a lookup through a root to a register",
+          );
+        }
+      }
+    }
+    assert.ok(anchored > 0);
+  });
+
+  await t.test("letter-suffixed clause IDs render lowercase anchors", () => {
+    const { html } = ax.markdown(
+      "- **UNS-13a. A prose answer.** An agent MAY answer.\n\n- **UNS-13. Say what it is.**\n",
+    );
+    assert.match(html, /<li id="uns-13a"><strong>UNS-13a\. A prose answer\.<\/strong>/);
+    assert.match(html, /<li id="uns-13">/);
+  });
+
+  await t.test("every conformance at= target exists in its rendered specification", () => {
+    assert.ok(ax.data.conformance.length, "expected the committed conformance matrices");
+    const root = {};
+    ax.render.conformance(root);
+    const links = [...root.innerHTML.matchAll(/href="(#\/specs\?[^"]+)"/g)];
+    assert.ok(links.length > 0);
+    let suffixed = false;
+    for (const [, href] of links) {
+      const { params } = ax.parseHash(href.replaceAll("&amp;", "&"));
+      ax.render.specs(root, params);
+      assert.ok(root.innerHTML.includes(` id="${params.at}"`), href);
+      if (params.at === "uns-13a") suffixed = true;
+    }
+    assert.ok(suffixed, "the production UNS-13a link must be checked");
+  });
+});

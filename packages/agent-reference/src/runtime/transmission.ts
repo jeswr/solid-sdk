@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Provider transmission: the effect boundary for sending an already-signed outbound message
  * through an external provider (e.g. Gmail `users.messages.send`).
@@ -30,8 +33,8 @@
  *    (a timeout does not cancel it); its late settlement is recorded when it arrives;
  *  - otherwise the record stays `uncertain` until positive evidence or an operator decision.
  *
- * This bounds what THIS runtime sends: at most one provider request per message unless the
- * provider declares final absence, and then at most `MAX_TRANSMISSION_ATTEMPTS`. It is not an
+ * A definitive provider rejection ends that attempt. A subsequent, authorised attempt
+ * binds its own reviewed MIME. All attempts count toward the configured limit. It is not an
  * exactly-once delivery guarantee: a request whose outcome stays unknown may or may not have
  * been delivered, and delivery beyond the provider is outside this boundary. Peer-side replay
  * protection of the protocol is separate.
@@ -39,13 +42,14 @@
 import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { WireMessage } from "../store/state.js";
+import type { OutboundMessage } from "./agent.js";
 
 /** Digest identifying one wire unit (compared between the outbox and the send request). */
 export function wireDigest(wire: WireMessage): string {
   return digestOf(wire as unknown as Parameters<typeof digestOf>[0]);
 }
 
-/** Maximum provider attempts per message (each after a declared-final "absent"). */
+/** Default maximum provider attempts per message. */
 export const MAX_TRANSMISSION_ATTEMPTS = 3;
 
 export type TransmissionStatus = "attempting" | "sent" | "not-sent" | "uncertain";
@@ -56,6 +60,8 @@ export interface TransmissionRecord {
   /** Stable provider-visible identifier (the RFC 5322 Message-ID). */
   readonly externalId: string;
   readonly wireDigest: string;
+  /** Digest of the exact MIME submitted to Gmail. Absent on pre-digest attempts. */
+  readonly mimeDigest?: string;
   readonly status: TransmissionStatus;
   readonly attempts: number;
   readonly providerRef?: string;
@@ -83,7 +89,9 @@ export interface TransmissionIo {
    * Perform the provider request. A throw, a timeout (which does not cancel the request) or
    * a result that is not a well-formed `ProviderSendResult` is treated as `uncertain`.
    */
-  send(): Promise<ProviderSendResult>;
+  send(outbound: OutboundMessage): Promise<ProviderSendResult>;
+  /** Current binding validation can refuse a new send while permitting recovery by lookup. */
+  readonly sendRefusal?: string;
   /** Look up an earlier request. Without it, an uncertain send stays uncertain. */
   lookup?(): Promise<ProviderLookupResult>;
   /**
@@ -136,6 +144,8 @@ export function providerLookupResultOf(value: unknown): ProviderLookupResult | u
 }
 
 export type TransmissionRefusal =
+  | "unsupported-operation"
+  | "stopped-by-principal"
   | "unknown-message"
   | "wire-mismatch"
   | "expired"
@@ -158,6 +168,8 @@ export interface TransmitRequest {
   readonly externalId: string;
   /** Digest of the wire unit the binding is about to send (must equal the outbox entry's). */
   readonly wireDigest: string;
+  /** Gmail sets this to the digest of the exact reviewed MIME used for send and lookup. */
+  readonly mimeDigest?: string;
 }
 
 /** Transmission records that still need an authoritative resolution. */

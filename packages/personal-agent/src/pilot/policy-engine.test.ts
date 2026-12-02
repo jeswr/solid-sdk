@@ -1,3 +1,5 @@
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 /**
  * The declared policy-module seam and the SPARQ engine's protocol handling.
  *
@@ -10,10 +12,10 @@
  *    `scripts/sparq-policy-cases.mjs` when a locally built binary exists.
  */
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Parser } from "n3";
 import { afterAll, describe, expect, it } from "vitest";
+import { needs } from "../test-support/requires.js";
 import { DEFAULT_LIMITS } from "./core/limits.js";
 import { buildMeetingTerms, MEETING_MODEL, SCHEDULE_OP } from "./domains/scheduling.js";
 import { schedulingMandate } from "./mandates.js";
@@ -32,19 +34,28 @@ import { PURPOSE } from "./profile/vocabulary.js";
 import { BOB, fixedClock, personalPair, provisionPair } from "./scenarios/personal.js";
 
 const ODRL = "http://www.w3.org/ns/odrl/2/";
-const work = mkdtempSync(join(tmpdir(), "awp-engine-"));
-afterAll(() => rmSync(work, { recursive: true, force: true }));
+// Node puts the binary path before the error code, and the engine truncates that message.
+// Keep the path passed to spawnSync short even when the cwd or TMPDIR is long.
+// Created on first use, so the pure policy tests still collect in a read-only checkout.
+let workDir: string | undefined;
+const workPath = (): string => {
+  workDir ??= mkdtempSync(".awp-engine-");
+  return workDir;
+};
+afterAll(() => {
+  if (workDir) rmSync(workDir, { recursive: true, force: true });
+});
 
 /** A stand-in executable (NOT sparq-policy): records stdin, prints a canned response. */
 function standIn(name: string, body: string): string {
-  const path = join(work, name);
+  const path = join(workPath(), `${name}.cjs`);
   writeFileSync(path, `#!${process.execPath}\n${body}\n`);
   chmodSync(path, 0o755);
   return path;
 }
 
 function canned(response: unknown, exit = 0): string {
-  const record = join(work, `stdin-${Math.random().toString(36).slice(2)}.json`);
+  const record = join(workPath(), `stdin-${Math.random().toString(36).slice(2)}.json`);
   return standIn(
     `canned-${Math.random().toString(36).slice(2)}`,
     `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{require("fs").writeFileSync(${JSON.stringify(record)},s);process.stdout.write(${JSON.stringify(JSON.stringify(response))});process.exit(${exit});});`,
@@ -181,17 +192,31 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     validUntil: "2026-11-19T00:00:00Z",
   });
 
-  it("passes the exact typed request on stdin and maps the reply", () => {
+  it("passes the exact typed request on stdin and maps the reply", async (ctx) => {
+    await needs("spawn")(ctx);
+    // The stand-in names a rule the evaluated policy holds; a rule it does not hold is refused.
+    const ruleId = (m.autonomous.permissions ?? [])[0]?.id as string;
     const [path, record] = canned({
+      api: SPARQ_DECIDE_API,
+      evaluator: identity,
+      effect: "permit",
+      matchedRules: [ruleId],
+      reasons: [],
+      unresolved: [],
+    }).split("\u0000") as [string, string];
+    const v = sparqPolicyEngine({ binary: path }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({ effect: "permit", matchedRule: ruleId });
+    const unknown = canned({
       api: SPARQ_DECIDE_API,
       evaluator: identity,
       effect: "permit",
       matchedRules: ["urn:x"],
       reasons: [],
       unresolved: [],
-    }).split("\u0000") as [string, string];
-    const v = sparqPolicyEngine({ binary: path }).evaluate(m.autonomous, request);
-    expect(v).toMatchObject({ effect: "permit", matchedRule: "urn:x" });
+    }).split("\u0000")[0] as string;
+    expect(sparqPolicyEngine({ binary: unknown }).evaluate(m.autonomous, request).effect).toBe(
+      "indeterminate",
+    );
     const sent = JSON.parse(readFileSync(record, "utf8"));
     expect(sent.policy.format).toBe("turtle");
     expect(sent.request.context.map((c: { leftOperand: string }) => c.leftOperand)).toEqual([
@@ -201,21 +226,34 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     ]);
   });
 
-  it("a missing binary, a hang or an oversized reply is indeterminate", () => {
+  it("a missing binary is indeterminate", () => {
     expect(
-      sparqPolicyEngine({ binary: join(work, "does-not-exist") }).evaluate(m.autonomous, request)
-        .effect,
+      sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") }).evaluate(
+        m.autonomous,
+        request,
+      ).effect,
     ).toBe("indeterminate");
+  });
+
+  // A refused spawn is indeterminate too, so each case also checks it reached its own limit.
+  it("a hang is indeterminate once the deadline kills it", async (ctx) => {
+    await needs("spawn")(ctx);
     const hang = standIn("hang", "setInterval(()=>{},1000);");
     const t0 = Date.now();
-    expect(
-      sparqPolicyEngine({ binary: hang, timeoutMs: 300 }).evaluate(m.autonomous, request).effect,
-    ).toBe("indeterminate");
+    const v = sparqPolicyEngine({ binary: hang, timeoutMs: 300 }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({
+      effect: "indeterminate",
+      reason: expect.stringMatching(/ETIMEDOUT/),
+    });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
     expect(Date.now() - t0).toBeLessThan(3_000);
-    const flood = standIn("flood", `process.stdout.write("x".repeat(200000));`);
-    expect(sparqPolicyEngine({ binary: flood }).evaluate(m.autonomous, request).effect).toBe(
-      "indeterminate",
-    );
+  });
+
+  it("an oversized reply is indeterminate once the output limit stops it", async (ctx) => {
+    await needs("spawn")(ctx);
+    const flood = standIn("flood", `require("node:fs").writeSync(1, "x".repeat(200000));`);
+    const v = sparqPolicyEngine({ binary: flood }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({ effect: "indeterminate", reason: expect.stringMatching(/ENOBUFS/) });
   });
 
   it("never falls back: an unavailable SPARQ engine yields an indeterminate decision the default would permit", async () => {
@@ -239,7 +277,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     };
     const base = { loaded: loaded.loaded, intent, decider: alice.identity.actor, at: request.at };
     expect(evaluateIntent(base).outcome).toBe("permit");
-    const engine = sparqPolicyEngine({ binary: join(work, "does-not-exist") });
+    const engine = sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") });
     const d = evaluateIntent({ ...base, engine });
     expect(d.outcome).toBe("indeterminate");
     expect(d.policy.evaluator).toBe(engine.id);
@@ -251,7 +289,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
     const pair = await personalPair({ now: clock.now });
     const { startAgent, londonCalendar } = await import("./scenarios/personal.js");
     const { CONFIG_ED25519 } = await import("./profile/configurations.js");
-    const engine = sparqPolicyEngine({ binary: join(work, "does-not-exist") });
+    const engine = sparqPolicyEngine({ binary: join(".awp-engine-missing", "does-not-exist") });
     const alice = await startAgent(pair.alice.provisioned, londonCalendar(), {
       now: clock.now,
       accepted: [CONFIG_ED25519],
@@ -262,7 +300,7 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
       operation: SCHEDULE_OP,
       terms: buildMeetingTerms({
         calendar: alice.calendar,
-        title: "x",
+        title: "meeting",
         durationMinutes: 30,
         window: { start: "2026-10-20T13:00:00Z", end: "2026-10-20T17:00:00Z" },
         now: clock.now().toISOString(),

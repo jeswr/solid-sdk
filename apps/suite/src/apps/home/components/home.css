@@ -1,3 +1,4 @@
+/* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Claude Opus 5.5 */
 /* Home, Permissions and Connect services (03-home-permissions). Tokens only; no raw colours. */
 
@@ -319,6 +320,20 @@
 .hm-card-footer .suite-provenance {
   min-width: 0;
   font-size: var(--text-xs);
+}
+/* Carries the full label as a tooltip; shrinks like the badge it wraps. */
+.hm-provenance-wrap {
+  display: flex;
+  min-width: 0;
+}
+.hm-provenance {
+  min-width: 0;
+}
+.hm-provenance > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hm-you {
   font-size: var(--text-xs);

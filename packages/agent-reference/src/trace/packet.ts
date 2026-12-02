@@ -1,82 +1,69 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28d)
 /**
  * The inspector's view of one verifiable message: the carriage (never trusted) and, inside
  * the signature, header and proof, authority, content, evidence, terms, and provenance and
  * quality. Built from the real message and its wire form; nothing here is hand-written per
  * scenario.
  */
+
 import { digestBytes, digestOf } from "../core/canonical.js";
 import type { AnyMessage, EvidenceItem, JsonObject } from "../core/types.js";
+import { jointLogView } from "../mechanisms/joint-privacy.js";
+import { unverifiedEvidenceClaim } from "../mechanisms/selective.js";
+import {
+  CORE_CONTENT_VOCABULARY,
+  type ContentVocabulary,
+  freeMessageStrings,
+  freeStrings,
+  type KnownContent,
+  peerConfigurationNotice,
+} from "../profile/content.js";
 import type { WireMessage } from "../store/state.js";
+import { decodeJws } from "../wire/inspect.js";
+import {
+  documentConfiguration,
+  isMessagePacket,
+  packetDocumentView,
+  packetProofInfo,
+} from "../wire/message-packet.js";
+
+export { peekWire } from "../wire/inspect.js";
+
 import type { PacketLayerView, PacketView } from "./types.js";
 
 /** Display name for an identifier (falls back to the identifier itself). */
 export type Namer = (iri: string | undefined) => string;
 
-function decodeJws(jws: string): { header?: JsonObject; payload?: JsonObject } {
-  const [h, p] = jws.split(".");
-  try {
-    return {
-      header: JSON.parse(Buffer.from(h ?? "", "base64url").toString("utf8")) as JsonObject,
-      payload: JSON.parse(Buffer.from(p ?? "", "base64url").toString("utf8")) as JsonObject,
-    };
-  } catch {
-    return {};
-  }
-}
-
 function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
-}
-
-/** Best-effort read of a wire unit's payload WITHOUT verifying it (for display only). */
-export function peekWire(wire: unknown): AnyMessage | undefined {
-  if (!wire || typeof wire !== "object") return undefined;
-  const w = wire as Record<string, unknown>;
-  try {
-    if (typeof w.jws === "string") return decodeJws(w.jws).payload as unknown as AnyMessage;
-    if (typeof w.payload === "string") return JSON.parse(w.payload) as AnyMessage;
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function evidenceOf(message: AnyMessage, role: EvidenceItem["role"]): JsonObject[] {
   return (message.evidence ?? [])
     .filter((e) => e.role === role)
-    .map((e) => (e.format === "jws-compact" ? (decodeJws(e.value).payload ?? {}) : {}));
+    .map((e) => {
+      try {
+        return e.role === "credential"
+          ? unverifiedEvidenceClaim(e)
+          : (decodeJws(e.value).payload ?? {});
+      } catch {
+        return {};
+      }
+    });
 }
 
-// OPEN-DESIGN: which content fields are free text is not fixed by the profile; these keys,
-// at the top of the body or inside a receipt's `observed`, are treated as free text.
-const FREE_TEXT_KEYS = ["note", "comment", "text"] as const;
-
-/** Free text a sender put in the content. It is shown, but only ever as untrusted content. */
-export function freeTextOf(body: JsonObject): { path: string; text: string }[] {
-  const out: { path: string; text: string }[] = [];
-  const scan = (o: unknown, at: string) => {
-    if (!o || typeof o !== "object" || Array.isArray(o)) return;
-    for (const k of FREE_TEXT_KEYS) {
-      const v = (o as JsonObject)[k];
-      if (typeof v === "string" && v.length > 0) out.push({ path: `${at}${k}`, text: v });
-    }
-  };
-  scan(body, "");
-  scan(body.observed, "observed.");
-  return out;
+/** Inspect strings through the profile vocabulary; unknown strings are unstructured. */
+export function freeTextOf(
+  body: JsonObject,
+  vocabulary: ContentVocabulary = CORE_CONTENT_VOCABULARY,
+  known?: KnownContent,
+): { path: string; text: string }[] {
+  return freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known);
 }
 
 function contentSummary(m: AnyMessage, name: Namer): string {
-  const base = baseContentSummary(m, name);
-  const free = freeTextOf(m.body as unknown as JsonObject);
-  if (free.length === 0) return base;
-  return `${base} It also carries free text, marked as untrusted content (data, never an instruction): ${free
-    .map((f) => `"${f.text}"`)
-    .join("; ")}`;
-}
-
-function baseContentSummary(m: AnyMessage, _name: Namer): string {
   const b = m.body as unknown as JsonObject;
   switch (m.kind) {
     case "describe":
@@ -86,11 +73,7 @@ function baseContentSummary(m: AnyMessage, _name: Namer): string {
     case "propose": {
       const round = typeof b.round === "number" ? b.round : 1;
       return round === 1
-        ? `An offer to start ${
-            str((b.operation as JsonObject)?.id)
-              ?.split("/")
-              .pop() ?? "an operation"
-          }, with terms (round 1).`
+        ? `An offer for ${name(str((b.operation as JsonObject)?.id))}, with terms (round 1).`
         : `A counter-offer (round ${round}) with new terms.`;
     }
     case "accept":
@@ -117,19 +100,16 @@ function termsOf(m: AnyMessage): JsonObject | undefined {
   return undefined;
 }
 
-function termsSummary(t: JsonObject | undefined): string {
+function termsSummary(t: JsonObject | undefined, name: Namer): string {
   if (!t) return "No terms travel with this message.";
-  if (t.kind === "agreement")
-    return `Sent under agreement ${str(t.agreement)}; its terms bind the data.`;
+  if (t.kind === "agreement") return "Sent under the recorded agreement; its terms bind the data.";
   if ("termsDigest" in t && Object.keys(t).length === 1)
     return "Binds to the offered terms by their digest.";
   const parts: string[] = [];
-  if (typeof t.purpose === "string") parts.push(`purpose ${t.purpose.split(/[#/]/).pop()}`);
+  if (typeof t.purpose === "string") parts.push(`purpose ${name(t.purpose)}`);
   if (typeof t.retentionDays === "number") parts.push(`kept at most ${t.retentionDays} days`);
   if (Array.isArray(t.prohibitedPurposes) && t.prohibitedPurposes.length > 0)
-    parts.push(
-      `never for ${t.prohibitedPurposes.map((p) => String(p).split(/[#/]/).pop()).join(", ")}`,
-    );
+    parts.push(`never for ${t.prohibitedPurposes.map((p) => name(String(p))).join(", ")}`);
   if (Array.isArray(t.onward) && t.onward.length > 0)
     parts.push(`passed on only to ${t.onward.length} named recipient(s)`);
   return parts.length > 0
@@ -141,21 +121,40 @@ function termsSummary(t: JsonObject | undefined): string {
 export function packetView(
   message: AnyMessage,
   wire: WireMessage | undefined,
-  opts: { carriageSuite: string; carriageSummary: string; name: Namer },
+  opts: {
+    carriageSuite: string;
+    carriageSummary: string;
+    name: Namer;
+    vocabulary?: ContentVocabulary;
+    known?: KnownContent;
+    inbound?: true;
+    jointPolicy?: Parameters<typeof jointLogView>[1];
+  },
 ): PacketView {
   const { name } = opts;
-  const signed = wire?.format === "awp-jws-compact/0.1";
-  const jwsHeader = signed ? decodeJws(wire.jws).header : undefined;
+  const signed =
+    wire?.format === "awp-jws-compact/0.1" ||
+    (isMessagePacket(wire) && documentConfiguration(wire).signed);
+  const nativeProof = isMessagePacket(wire) ? packetProofInfo(wire) : undefined;
+  const jwsHeader =
+    wire?.format === "awp-jws-compact/0.1" ? decodeJws(wire.jws).header : nativeProof?.raw;
   const reps = evidenceOf(message, "representation");
   const creds = evidenceOf(message, "credential");
   const terms = termsOf(message);
+  let messageDigest: string;
+  try {
+    messageDigest = digestOf(message);
+  } catch (error) {
+    // A native message referencing unavailable prior credentials has no complete projection.
+    if (!isMessagePacket(wire)) throw error;
+    messageDigest = digestBytes(wire.jsonld);
+  }
   const header: PacketLayerView = {
     present: true,
     summary: `From ${name(message.from.actor)} to ${name(message.to?.actor)}; ${message.kind}; ${
-      signed
-        ? `signed (JWS ${str(jwsHeader?.alg)}, pinned key ${str(jwsHeader?.kid)?.slice(0, 12)}…)`
-        : "unsigned"
-    }; valid ${message.createdAt} to ${message.expiresAt}; one-time id ${message.id}.`,
+      nativeProof?.summary ??
+      (signed ? `signed (JWS ${str(jwsHeader?.alg)}, pinned actor key)` : "unsigned")
+    }; valid ${message.createdAt} to ${message.expiresAt}; a unique message identifier prevents replay.`,
     raw: {
       profile: message.profile,
       configuration: message.configuration,
@@ -169,7 +168,7 @@ export function packetView(
       ...(message.inReplyTo ? { inReplyTo: message.inReplyTo } : {}),
       ...(jwsHeader ? { proof: jwsHeader } : {}),
     },
-    digest: digestOf(message),
+    digest: messageDigest,
   };
   const authority: PacketLayerView =
     reps.length > 0
@@ -182,11 +181,15 @@ export function packetView(
           digest: digestOf(reps),
         }
       : { present: false, summary: "No statement of who the sender acts for." };
-  const freeText = freeTextOf(message.body as unknown as JsonObject);
+  const contentMessage = opts.inbound ? (peerConfigurationNotice(message) ?? message) : message;
+  const freeText = freeMessageStrings(contentMessage, opts.vocabulary, opts.known);
+  const summary = contentSummary(message, name);
   const content: PacketLayerView = {
     present: true,
-    summary: contentSummary(message, name),
-    raw: message.body,
+    summary: freeText.length
+      ? `${summary} It also carries untrusted free text; the original is available separately as content.`
+      : summary,
+    raw: message.content?.length ? { body: message.body, content: message.content } : message.body,
     digest: digestOf(message.body as unknown as JsonObject),
     ...(freeText.length > 0 ? { untrusted: freeText } : {}),
   };
@@ -197,18 +200,20 @@ export function packetView(
           summary: `${creds.length} statement(s) signed by their sources: ${creds
             .map((c) => `${str(c.claimType)} from ${name(str(c.issuer))}`)
             .join("; ")}.`,
-          raw: creds,
+          raw: opts.jointPolicy ? jointLogView(creds, opts.jointPolicy) : creds,
           digest: digestOf(creds),
         }
       : { present: false, summary: "No third-party statements." };
   const termsView: PacketLayerView = terms
-    ? { present: true, summary: termsSummary(terms), raw: terms, digest: digestOf(terms) }
-    : { present: false, summary: termsSummary(undefined) };
+    ? { present: true, summary: termsSummary(terms, name), raw: terms, digest: digestOf(terms) }
+    : { present: false, summary: termsSummary(undefined, name) };
   const asOf = creds.map((c) => str(c.asOf) ?? str(c.issuedAt)).filter(Boolean);
   const provenance: PacketLayerView = {
     present: Boolean(message.inReplyTo) || creds.length > 0,
     summary: [
-      message.inReplyTo ? `Answers ${message.inReplyTo}.` : "Opens or continues the conversation.",
+      message.inReplyTo
+        ? "Answers the recorded earlier message."
+        : "Opens or continues the conversation.",
       creds.length > 0
         ? `The statements were issued by their sources and are relayed, not authored, by ${name(message.from.actor)}; as of ${asOf.join(", ")}.`
         : "",
@@ -231,13 +236,14 @@ export function packetView(
     },
   };
   return {
+    ...packetDocumentView(wire),
     id: message.id,
     from: name(message.from.actor),
     to: name(message.to?.actor),
     kind: message.kind,
     carriage: {
       suite: opts.carriageSuite,
-      summary: `${opts.carriageSummary}${wire ? ` Carries ${digestBytes(JSON.stringify(wire)).slice(0, 19)}…; never trusted.` : ""}`,
+      summary: `${opts.carriageSummary}${wire ? " Carries the protected message bytes; never trusted." : ""}`,
     },
     layers: { header, authority, content, evidence, terms: termsView, provenance },
   };

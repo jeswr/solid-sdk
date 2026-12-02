@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 "use client";
-import { type ComponentProps, lazy, Suspense } from "react";
+import { useT } from "@jeswr/suite-i18n/react";
+import type { AppSlug } from "@jeswr/suite-ui";
+import { type ComponentProps, lazy, type ReactNode, Suspense } from "react";
 import {
   SearchBox,
   SuiteFrame,
   type SuiteFrameProps,
 } from "@/components/interim-shell/suite-frame";
+import { type PodSession, usePodSessionState } from "@/lib/session/pod-session";
 import { loadGuard, loadShell } from "./app-frame-loaders";
 import { useOptionalAccounts } from "./session/accounts-context";
 
@@ -17,6 +20,20 @@ function useShellAccounts() {
   const accounts = useOptionalAccounts();
   return nativeTarget ? null : accounts;
 }
+
+/** Whether this app uses the authenticated web shell rather than the preview frame. */
+export function useAppShell() {
+  return !!useShellAccounts();
+}
+
+type AppFrameProps = Omit<SuiteFrameProps, "app"> & {
+  app: AppSlug;
+  pageTitle?: string | undefined;
+  /** Advertise a controlled pane even while its content is unmounted. */
+  detailsOpen?: boolean;
+  detailsTitle?: string;
+  onDetailsOpenChange?: (open: boolean) => void;
+};
 
 const Shell = lazy(async () => ({ default: (await loadShell()).SuiteShell }));
 const Guard = lazy(async () => ({
@@ -35,27 +52,68 @@ export function AppSessionGuard({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Render session states consistently while each app supplies its own content. */
+export function PodSessionGate({
+  loading,
+  signedOut,
+  error,
+  children,
+}: {
+  loading: ReactNode;
+  signedOut: ReactNode;
+  error: (cause: unknown) => ReactNode;
+  children: (session: PodSession) => ReactNode;
+}) {
+  const state = usePodSessionState();
+  switch (state.status) {
+    case "loading":
+      return loading;
+    case "signed-out":
+      return signedOut;
+    case "error":
+      return error(state.error);
+    case "ready":
+      return children(state.session);
+  }
+}
+
 /** Apps retain their sidebar and details; the shell owns global navigation and account UI. */
-export function AppFrame(props: Omit<SuiteFrameProps, "app"> & { app: "home" | "drive" }) {
+export function AppFrame({
+  pageTitle,
+  detailsOpen,
+  detailsTitle,
+  onDetailsOpenChange,
+  ...props
+}: AppFrameProps) {
+  const t = useT();
   const accounts = useShellAccounts();
   if (!accounts) return <SuiteFrame {...props} />;
-  const title = props.app === "home" ? "Home" : "Drive";
+  const title = pageTitle ?? t(`apps.${props.app}`);
   return (
     <Suspense>
       <Shell
         app={props.app}
         pageTitle={title}
-        sidebar={{ label: `${title} navigation`, sections: [], header: props.sidebar }}
+        sidebar={
+          props.sidebar === null
+            ? null
+            : {
+                label: t("shell.appNavigation", { name: title }),
+                sections: [],
+                header: props.sidebar,
+              }
+        }
         context={props.context}
         actions={props.actions}
         search={props.search ? <SearchBox search={props.search} /> : undefined}
-        {...(props.details
+        {...(props.details || detailsOpen !== undefined
           ? {
               details: {
-                title: "Details",
-                children: props.details,
-                open: true,
-                onOpenChange: (open: boolean) => !open && props.onDetailsClose?.(),
+                title: detailsTitle ?? t("shell.details"),
+                children: detailsOpen === false ? null : props.details,
+                open: detailsOpen ?? true,
+                onOpenChange:
+                  onDetailsOpenChange ?? ((open: boolean) => !open && props.onDetailsClose?.()),
               },
             }
           : {})}
@@ -67,7 +125,8 @@ export function AppFrame(props: Omit<SuiteFrameProps, "app"> & { app: "home" | "
 }
 
 /** ShellFrame supplies the page h1; app content keeps its heading in standalone previews. */
-export function AppHeading(props: ComponentProps<"h1">) {
+export function AppHeading({ level = 1, ...props }: ComponentProps<"h1"> & { level?: 1 | 2 }) {
   const accounts = useShellAccounts();
-  return accounts ? <h2 {...props} /> : <h1 {...props} />;
+  const Heading = level === 2 ? (accounts ? "h3" : "h2") : accounts ? "h2" : "h1";
+  return <Heading {...props} />;
 }

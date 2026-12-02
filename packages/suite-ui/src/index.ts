@@ -1,12 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 export type {
   CollectionErrorKind,
   CollectionState,
   CollectionSurfaceProps,
 } from "./collections/collection-state.js";
-export type { DataColumn, DataTableProps } from "./collections/data-table.js";
+export type {
+  DataColumn,
+  DataTableProps,
+  DataTableRowContext,
+  DataTableRowProps,
+  DataTableSorting,
+} from "./collections/data-table.js";
 export { DataTable } from "./collections/data-table.js";
 export type { FileGridProps } from "./collections/file-grid.js";
 export { FileGrid } from "./collections/file-grid.js";
@@ -26,6 +33,7 @@ export type {
 export { Breadcrumbs } from "./components/breadcrumbs.js";
 export type { SurfaceState as ContentSurfaceState } from "./components/content.js";
 export { formatBytes, plainText, surfaceErrors } from "./components/content.js";
+export { DirectionProvider, useDirection } from "./components/direction.js";
 export { DropZoneOverlay, type DropZoneOverlayProps } from "./components/drop-zone-overlay.js";
 export type { EditableTextProps } from "./components/editable-text.js";
 export { EditableText } from "./components/editable-text.js";
@@ -44,6 +52,7 @@ export {
   previewKind,
 } from "./components/preview-pane.js";
 export * from "./components/render-async.js";
+export { SafeMarkdown, type SafeMarkdownProps } from "./components/safe-markdown.js";
 export {
   type SurfaceError,
   type SurfaceState,
@@ -69,6 +78,7 @@ export * from "./components/ui/badge.js";
 export * from "./components/ui/breadcrumb.js";
 export * from "./components/ui/button.js";
 export * from "./components/ui/calendar.js";
+export * from "./components/ui/card.js";
 export * from "./components/ui/checkbox.js";
 export * from "./components/ui/collapsible.js";
 export * from "./components/ui/command.js";
@@ -156,6 +166,11 @@ export {
 } from "./sharing/role-select.js";
 export type { SharingError, SharingState } from "./sharing/state.js";
 export * from "./sync/index.js";
+export {
+  TemplateGallery,
+  type TemplateGalleryItem,
+  type TemplateGalleryProps,
+} from "./templates/template-gallery.js";
 export type { ProjectColour, SuiteToken, TokenName } from "./tokens.js";
 export { PROJECT_COLOURS, tokens } from "./tokens.js";
 export {

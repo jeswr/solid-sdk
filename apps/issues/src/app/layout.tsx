@@ -5,8 +5,11 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { AppShell } from "@/components/app-shell";
 import { RoutedErrorBoundary } from "@/components/routed-error-boundary";
+import { SuiteRedirect } from "@/components/suite-redirect";
 import { ThemeProvider } from "@/components/theme-provider";
-import { Toaster } from "@/components/ui/sonner";
+import {
+  Toaster,
+} from "@jeswr/suite-ui";
 import { SolidSessionProvider } from "@/lib/session-context";
 
 const geistSans = localFont({
@@ -50,6 +53,15 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        {/* GitHub Pages cannot send frame-ancestors / X-Frame-Options, so refuse framing here. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'if(window.top!==window.self){document.documentElement.style.display="none";try{window.top.location.replace(window.self.location.href)}catch(e){}}',
+          }}
+        />
+      </head>
       <body className="min-h-full bg-background text-foreground">
         {/* Skip-to-content: targets #main inside AppShell. */}
         <a
@@ -58,19 +70,21 @@ export default function RootLayout({
         >
           Skip to content
         </a>
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="system"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <SolidSessionProvider>
-            <AppShell>
-              <RoutedErrorBoundary>{children}</RoutedErrorBoundary>
-            </AppShell>
-          </SolidSessionProvider>
-          <Toaster richColors closeButton />
-        </ThemeProvider>
+        <SuiteRedirect>
+          <ThemeProvider
+            attribute="class"
+            defaultTheme="system"
+            enableSystem
+            disableTransitionOnChange
+          >
+            <SolidSessionProvider>
+              <AppShell>
+                <RoutedErrorBoundary>{children}</RoutedErrorBoundary>
+              </AppShell>
+            </SolidSessionProvider>
+            <Toaster richColors closeButton />
+          </ThemeProvider>
+        </SuiteRedirect>
       </body>
     </html>
   );

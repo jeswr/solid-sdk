@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
  * Domain adapters plug into the runtime as OPERATION HANDLERS.
  *
@@ -34,6 +35,7 @@ import type {
 } from "../core/types.js";
 import type { StatementCheck } from "../mechanisms/statements.js";
 import type { KeyRole, TrustStore } from "../mechanisms/trust.js";
+import type { ContentProfile } from "../profile/content.js";
 import type { OperationDescription } from "../profile/description.js";
 
 /**
@@ -107,6 +109,20 @@ export interface OutboundPlan {
   readonly evidence?: readonly EvidenceItem[];
 }
 
+/** A prose answer to one admitted peer request in its own conversation. */
+export interface ReplyPlan {
+  readonly kind: "reply";
+  readonly inReplyTo: Iri;
+  /** The digest recorded when the engine admitted the request. */
+  readonly digest: string;
+  readonly text: string;
+  readonly intent: ActionIntent;
+  readonly evidence?: readonly EvidenceItem[];
+  readonly conditions?: readonly DisclosureCondition[];
+}
+
+export type FollowUpPlan = OutboundPlan | ReplyPlan;
+
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
   readonly effects?: readonly EffectPlan[];
@@ -116,6 +132,17 @@ export interface AgreementPlan {
 export interface VerifiedEvidence {
   readonly item: EvidenceItem;
   readonly verification?: VerificationResult;
+}
+
+/** What a handler may know about evidence the inbound gate refused (CORE-IN-20). */
+export interface RefusedEvidence {
+  readonly integrity: "valid" | "invalid";
+  readonly protectedObject: string;
+  readonly reason: string;
+  readonly id?: Iri;
+  readonly claimType?: string;
+  readonly issuer?: Iri;
+  readonly sourceAuthority?: "not-accepted";
 }
 
 export interface HandlerContext {
@@ -128,6 +155,23 @@ export interface HandlerContext {
   readonly signerKid?: string;
   readonly representation?: RepresentationAssessment;
   readonly trust: TrustStore;
+  /** Runtime-minted identifiers are registered before any outgoing classification. */
+  mintIdentifier(): Iri;
+  admittedStatement(id: Iri, digest: string): boolean;
+  referenceResource?(
+    id: Iri,
+    retentionDays: number,
+  ): { resource: string; retentionDays: number } | undefined;
+  readonly pendingReferences?: readonly import("../mechanisms/access-pointer.js").AccessPointer[];
+  /**
+   * Gate-written summaries of evidence in this message that the inbound gate did not admit.
+   * Labels and the reason only: the refused claim's value never reaches a handler
+   * (CORE-IN-20). Labels are given only where the signature verified.
+   */
+  refusedEvidence?(): Promise<readonly RefusedEvidence[]>;
+  evaluateRule?(rule: Iri, subject: Iri, purpose: Iri): import("../derive/rules.js").DerivedResult;
+  /** A fixed-namespace, digest-derived identifier; the input cannot supply IRI words. */
+  identifierFor(value: Json): Iri;
   /** Handler-owned persistent state for this operation (JSON only). */
   getState<T extends Json>(key: string): T | undefined;
   /** Defaults to this conversation's ownership; null explicitly retains shared operation state. */
@@ -151,11 +195,27 @@ export interface HandlerContext {
   ): Promise<RepresentationAssessment>;
 }
 
+export interface ReferenceReadReceipt {
+  readonly type: "receipt";
+  readonly activity: Iri;
+  readonly outcome: "completed";
+  readonly final: false;
+  readonly observed: {
+    readonly stage: "received-and-checked";
+    readonly missing: string[];
+    readonly completeness: "incomplete" | "all-requested-types-accepted";
+  };
+}
+
 export interface OperationHandler {
   readonly description: OperationDescription;
+  /** Vocabulary and purpose boundaries of this operation's installed domain profile. */
+  readonly contentProfile?: ContentProfile;
   /** Validates proposal terms (negotiate) or invocation input (invoke). */
   readonly termsSchema?: z.ZodType<JsonObject>;
   readonly inputSchema?: z.ZodType<JsonObject>;
+  readonly referenceEvidenceSchema?: z.ZodType;
+  eraseReferenceCopy?(item: Iri, grant: Iri): boolean;
   /** Peer must present a representation statement covering this operation. */
   readonly requiresRepresentation: boolean;
   /**
@@ -191,6 +251,11 @@ export interface OperationHandler {
     body: InvokeBody,
     evidence: readonly EvidenceItem[],
   ): Promise<HandlerReply> | HandlerReply;
+  onReferenceRead?(
+    ctx: HandlerContext,
+    pointer: import("../mechanisms/access-pointer.js").AccessPointer,
+    fact: import("../gates/common.js").AdmittedFact,
+  ): ReferenceReadReceipt | undefined | Promise<ReferenceReadReceipt | undefined>;
   onDeliver?(
     ctx: HandlerContext,
     body: DeliverBody,
@@ -229,6 +294,22 @@ export type EffectResult =
  * state authoritatively that nothing was done.
  */
 export interface EffectAdapter {
+  /** Host-installed plain-text email boundary: exact parameters, endpoint pins, context and approval. */
+  readonly plainTextEmail?: boolean;
+  readonly bindsParameters?: boolean;
+  /** A record release binds all actual parameters and includes runtime-owned disclosure labels. */
+  readonly releasesRecord?: boolean;
+  readonly recordRecipient?: Iri;
+  readonly recordRangeOnly?: boolean;
+  /**
+   * Brief 31 §2.9: a release no counterpart asked for (a publication to a host with no gate).
+   * As for a record release, what it may disclose is the claims its declared purpose names.
+   */
+  readonly purposeScoped?: boolean;
+  /** Resolve the actual publication destination from the parameters the adapter will execute. */
+  readonly publicationRecipient?: (
+    params: import("../model/named-values.js").NamedValuesNode,
+  ) => Iri | undefined;
   readonly id: string;
   execute(key: string, params: JsonObject): Promise<EffectResult>;
   /**
@@ -239,6 +320,13 @@ export interface EffectAdapter {
   reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
 }
 
+/** The gate's signed inventory uses exact operation versions and effect adapter IDs. */
+export interface ImplementationTools {
+  readonly operations: readonly string[];
+  readonly effects: readonly string[];
+}
+
 export function operationKey(ref: OperationRef): string {
-  return `${ref.id}@${ref.version}`;
+  // Only the final unescaped @ separates the operation ID and version.
+  return `${ref.id}@${ref.version.replaceAll("%", "%25").replaceAll("@", "%40")}`;
 }

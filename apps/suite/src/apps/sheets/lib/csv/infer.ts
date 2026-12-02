@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { type CsvColumnType, validateTable } from "./model";
+// AUTHORED-BY Claude Opus 5.5
+import { type CsvColumnType, type CsvLimits, validateTable } from "./model";
 
 function cellType(value: string): CsvColumnType {
   if (value !== value.trim()) return "text";
@@ -27,8 +28,11 @@ function cellType(value: string): CsvColumnType {
 }
 
 /** No header guessing: pass only data rows. Empty cells do not vote; empty columns are text. */
-export function inferColumnTypes(rows: readonly (readonly string[])[]): CsvColumnType[] {
-  validateTable(rows);
+export function inferColumnTypes(
+  rows: readonly (readonly string[])[],
+  limits?: CsvLimits,
+): CsvColumnType[] {
+  validateTable(rows, limits);
   const types: (CsvColumnType | undefined)[] = Array.from({ length: rows[0]?.length ?? 0 });
   for (const row of rows) {
     for (let c = 0; c < row.length; c++) {

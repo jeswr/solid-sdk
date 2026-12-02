@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import {
@@ -19,12 +21,17 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ComponentProps, useMemo } from "react";
+import { type ComponentProps, createContext, useContext, useMemo } from "react";
 import { createPreviewImageResolver } from "../../drive/lib/preview/image-resolver";
+import { DEMO_CONNECTOR } from "../lib/connect/catalogue";
+import type { Connections } from "../lib/connect/connection-state";
+import { isDemoImport } from "../lib/connect/demo";
 import type { DomainItem } from "../lib/model/discovery";
-import { identitiesIn, provenanceOf } from "../lib/model/provenance";
 import { inStorage } from "../lib/model/rdf";
+import { useConnectors } from "../state/connectors";
 import { type ItemAction, itemActions, itemTitle } from "../state/presentation";
+import { useProvenance } from "../state/use-provenance";
+import { DemoDataBadge } from "./connect/shared";
 import { useHomeSession } from "./home-app";
 import { openShare } from "./item/open-share";
 import { itemShortcut } from "./item/shortcuts";
@@ -45,17 +52,37 @@ function ActionLink({
   );
 }
 
-export function HomeCard({
-  item,
-  view,
-  storage,
-  webId,
-}: {
+interface HomeCardProps {
   item: DomainItem;
   view: TypedViewData;
   storage: string;
   webId: string;
-}) {
+}
+
+/**
+ * The account's connector records, read once by whoever lists the cards. Without it each card
+ * subscribes on its own, which re-reads and re-parses every record once per card.
+ */
+export const HomeConnectionsContext = createContext<Connections | undefined>(undefined);
+
+export function HomeCard(props: HomeCardProps) {
+  const shared = useContext(HomeConnectionsContext);
+  return shared ? <Card {...props} connections={shared} /> : <SubscribedCard {...props} />;
+}
+
+/** A card shown on its own, outside a list that already holds the connector records. */
+function SubscribedCard(props: HomeCardProps) {
+  const [connections] = useConnectors(props.webId);
+  return <Card {...props} connections={connections} />;
+}
+
+function Card({
+  item,
+  view,
+  storage,
+  webId,
+  connections,
+}: HomeCardProps & { connections: Connections }) {
   const session = useHomeSession();
   const router = useRouter();
   const { deleteItem } = useItemActions(session);
@@ -79,11 +106,10 @@ export function HomeCard({
   const actions = itemActions(item, storage, undefined, webId);
   const open = actions[0]?.href as string;
   const title = itemTitle(item);
-  const provenance = provenanceOf(item.dataset, item.subject, item.containerUrl, {
-    storage,
-    userWebId: webId,
-    identities: identitiesIn(item.dataset, item.subject),
-  });
+  const provenance = useProvenance(item, session);
+  const demo = provenance.demo || isDemoImport(item.url, connections);
+  const onlyDemo =
+    provenance.demo && provenance.kind === "source" && provenance.label === DEMO_CONNECTOR.label;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(new URL(open, location.origin).href);
@@ -105,11 +131,19 @@ export function HomeCard({
               <span className="hm-sr-only">{title}</span>
             </Link>
             <footer className="hm-card-footer">
-              {provenance.kind === "you" ? (
-                <span className="hm-you">Added by you</span>
-              ) : (
-                <ProvenanceBadge source={provenance.label} />
-              )}
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {demo ? <DemoDataBadge /> : null}
+                {!onlyDemo &&
+                  (provenance.kind === "you" ? (
+                    <span className="hm-you">Added by you</span>
+                  ) : (
+                    // The label is cut off with an ellipsis when the card is narrow: the tooltip
+                    // keeps the whole of it reachable.
+                    <span className="hm-provenance-wrap" title={`Provided by ${provenance.label}`}>
+                      <ProvenanceBadge className="hm-provenance" source={provenance.label} />
+                    </span>
+                  ))}
+              </div>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <IconButton

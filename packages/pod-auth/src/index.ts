@@ -1,33 +1,90 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
 import { type Identity as Claims, sameIssuer } from "@jeswr/reactive-authentication";
 import { createAgentAuth } from "./agent.js";
+import { storageDiscoveryOf } from "./boundary.js";
+import { ResourceGrantError } from "./grants.js";
+import {
+  InjectedFetchError,
+  InvalidInjectedResponseError,
+  injectedFetchFailure,
+} from "./injected-fetch.js";
 import { StorageFailure } from "./kv.js";
-import { secureUrl, validateOptions } from "./options.js";
+import { accountMatches, extraResourceOrigins, secureUrl, validateOptions } from "./options.js";
 import { AmbiguousIssuerError, createProviders } from "./providers.js";
 import { decideSilentRestore } from "./session-restore.js";
+import { type LoginOwnership, OwnershipChangedError } from "./sessions.js";
 import type {
   AuthEvent,
   AuthEventType,
+  GrantOwner,
+  GrantRetirementResult,
   Identity,
   LoginHint,
+  LoginOptions,
   PodAuth,
   PodAuthOptions,
 } from "./types.js";
 
-export { IssuerNotAuthorizedError } from "@jeswr/reactive-authentication";
+export {
+  InteractionRequiredError,
+  IssuerNotAuthorizedError,
+  ReplayBodyTooLargeError,
+} from "@jeswr/reactive-authentication";
+export type { ResourceGrant, ResourceGrantRefusal } from "./grants.js";
+export { ResourceGrantError, withinResourceGrants } from "./grants.js";
 export type {
   AuthEvent,
   AuthEventType,
   CidSubject,
+  FetchAccount,
+  FetchForOptions,
+  GrantOwner,
+  GrantResourceOptions,
+  GrantRetirementResult,
   Identity,
   KvStore,
   LoginHint,
   LoginOptions,
   PodAuth,
   PodAuthOptions,
+  StorageDiscovery,
 } from "./types.js";
-export { AmbiguousIssuerError };
+export {
+  AmbiguousIssuerError,
+  InjectedFetchError,
+  InvalidInjectedResponseError,
+  OwnershipChangedError,
+};
+
+/** Snapshots and validates a login's observed ownership before any await. */
+function loginOwnership(options: LoginOptions | undefined, selected: LoginHint): LoginOwnership {
+  const expected = options?.expectRemembered;
+  if (
+    expected !== undefined &&
+    (!Array.isArray(expected) ||
+      expected.length > 1 ||
+      expected.some(
+        (account) => typeof account?.webId !== "string" || typeof account.issuer !== "string",
+      ))
+  )
+    throw new TypeError("expectRemembered must be a remembered() result");
+  if (options?.reauthorize === true && selected.webId === undefined)
+    throw new TypeError("Reauthorization requires a WebID hint");
+  return {
+    ...(expected === undefined
+      ? {}
+      : {
+          expectRemembered: expected.map((account) => ({
+            webId: account.webId,
+            issuer: account.issuer,
+          })),
+        }),
+    ...(options?.reauthorize === true ? { reauthorize: selected.webId! } : {}),
+  };
+}
 
 export function createPodAuth(options: PodAuthOptions): PodAuth {
   validateOptions(options);
@@ -47,6 +104,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
   }
   let restoring: SharedRestore | undefined;
   let loggingOut: Promise<void> | undefined;
+  let retiring = false;
   let epoch = 0;
   let mode: "login" | "restore" = "login";
   let pending: { key: string; promise: Promise<Identity>; cancellable: boolean } | undefined;
@@ -61,6 +119,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           identity: snapshot(),
           timestamp: (options.clock ?? Date.now)(),
           ...(url === undefined ? {} : { url }),
+          ...(type === "grants" ? { grants: providers.boundary.grants() } : {}),
         });
       } catch {
         /* Observers cannot interrupt credential policy or other observers. */
@@ -74,7 +133,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     expected: LoginHint,
   ) => {
     lifetime.signal.throwIfAborted();
-    if (loggingOut !== undefined) throw new Error("Logout is in progress");
+    if (loggingOut !== undefined || retiring) throw new Error("Logout is in progress");
     const started = epoch;
     if (await checkExpiry(started)) throw new Error("Session expired");
     if (started !== epoch) throw new Error("Session changed during authentication");
@@ -87,7 +146,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           (claims.webId ?? null) !== current.webId))
     ) {
       current = null;
-      await providers.solidProvider.forget();
+      await providers.reject();
       throw new Error("Authenticated identity does not match the selected account");
     }
     const generation = await providers.fence.generation();
@@ -105,7 +164,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       };
       await providers.fence.commit(
         generation,
-        async () => await providers.persistence.remember(account),
+        async () => await providers.persistence.remember(account, providers.publishing(request)),
         request.signal,
       );
       if (current === null) durableSession = await providers.persistence.present(account);
@@ -116,12 +175,14 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     const first = current === null;
     observedFence = providers.fence.signal;
     current = {
+      grantId: providers.persistence.grantFor(claims),
       webId: claims.webId ?? null,
       issuer: claims.issuer,
       subject: claims.subject,
       clientId: claims.clientId ?? null,
       protocol,
       storages: providers.boundary.storages(),
+      ...storageDiscoveryOf(providers.boundary),
     };
     expired = false;
     if (first) emit(mode);
@@ -135,6 +196,7 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     lifetime.signal,
   );
   let observedFence = providers.fence.signal;
+  providers.boundary.onGrants(() => emit("grants"));
   /**
    * Ends a session an abandoned login may hold. A logout since the attempt began already superseded the
    * fence, so the attempt cannot commit, and a second purge could remove another tab's newer session.
@@ -171,7 +233,12 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     if (expired && !pending) return true;
     const identity = current;
     const unchanged = () =>
-      started === epoch && current === identity && !pending && !restoring && !loggingOut;
+      started === epoch &&
+      current === identity &&
+      !pending &&
+      !restoring &&
+      !loggingOut &&
+      !retiring;
     if (identity === null || !durableSession || !unchanged()) return false;
     const account = await providers.persistence.active();
     const present =
@@ -188,8 +255,22 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
     }
     return false;
   };
-  const api: PodAuth = {
-    fetch: async (input, init) => {
+  /** Whether a request starts inside a grant and outside own storage, following redirects. */
+  const confined = (input: RequestInfo | URL, init?: RequestInit) => {
+    const mode = init?.redirect ?? (input instanceof Request ? input.redirect : "follow");
+    if (mode !== "follow") return false;
+    try {
+      // A body-free Request resolves the URL exactly as the engine will, without reading a body.
+      return providers.boundary.confined(
+        new Request(input instanceof Request ? input.url : input).url,
+      );
+    } catch {
+      return false;
+    }
+  };
+  const fetchWithExpiry =
+    (fetch: typeof globalThis.fetch): typeof globalThis.fetch =>
+    async (input, init) => {
       lifetime.signal.throwIfAborted();
       if (expired) throw new Error("Session expired");
       const started = epoch;
@@ -197,8 +278,11 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       if (started !== epoch) throw new Error("Session changed during authentication");
       const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
       try {
-        const response = await providers.manager.fetch(input, {
+        const response = await fetch(input, {
           ...init,
+          // A request into a grant never follows a redirect, natively or after a 401, so a grant's
+          // server cannot steer it (with the account's credentials) into the user's own storage.
+          ...(confined(input, init) ? { redirect: "error" as const } : {}),
           signal: AbortSignal.any([lifetime.signal, ...(signal == null ? [] : [signal])]),
         });
         if (response.status === 401) await checkExpiry(started);
@@ -207,6 +291,46 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
         await checkExpiry(started);
         throw error;
       }
+    };
+  const api: PodAuth = {
+    fetch: fetchWithExpiry(providers.manager.fetch),
+    // Same expiry checks as fetch; providers use cached and refreshed credentials only.
+    nonInteractiveFetch: fetchWithExpiry((input, init) =>
+      providers.manager.client.fetch(input, init, { interactive: false }),
+    ),
+    fetchFor: (account, fetchOptions) => {
+      const origins = extraResourceOrigins(fetchOptions);
+      if (!accountMatches(account, current)) throw new Error("Account session is unavailable");
+      const selected = snapshot()!;
+      const started = epoch;
+      const sessionSignal = providers.fence.signal;
+      const assertSession = () => {
+        if (
+          started !== epoch ||
+          !accountMatches(selected, current) ||
+          (origins.length > 0 && current?.protocol !== "solid-oidc")
+        )
+          throw new Error("Account session is unavailable");
+        sessionSignal.throwIfAborted();
+      };
+      const scoped = origins.length
+        ? providers.fetchFor(origins, selected, assertSession)
+        : providers.manager.fetch;
+      const fetchScoped = fetchWithExpiry((input, init) => {
+        assertSession();
+        return scoped(input, init);
+      });
+      return async (input, init) => {
+        const body = init?.body;
+        const request = new Request(input, init);
+        // Durable generation reads detect another realm's logout even before its broadcast arrives.
+        await readIdentity();
+        assertSession();
+        return await fetchScoped(
+          new Request(request, { signal: AbortSignal.any([request.signal, sessionSignal]) }),
+          body instanceof Blob ? { body } : undefined,
+        );
+      };
     },
     identity: readIdentity,
     remembered: async () => {
@@ -217,7 +341,8 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       const abort = restoreOptions?.signal;
       if (abort?.aborted) return Promise.reject(abort.reason);
-      if (loggingOut || pending) return Promise.reject(new Error("Authentication is in progress"));
+      if (loggingOut || retiring || pending)
+        return Promise.reject(new Error("Authentication is in progress"));
       // Each caller's signal cancels only its own wait; the shared work stops once nobody waits.
       const join = (shared: SharedRestore): Promise<Identity | null> => {
         if (abort === undefined) {
@@ -278,8 +403,9 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
         if (decision.outcome === "restored") return snapshot();
         current = null;
         // A missing credential (invalid_grant or unusable key) drops its pointer. Transient failures keep it.
+        let present = true;
         if (account !== null) {
-          const present = await providers.persistence.present(account);
+          present = await providers.persistence.present(account);
           signal.throwIfAborted();
           if (!present) {
             await providers.persistence.forgetPointer();
@@ -288,6 +414,11 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           }
         }
         if (failure instanceof StorageFailure) throw failure.cause;
+        // A refusal by the supplied transport is not a verdict on the session, which stays stored so
+        // the host can allow the origin and restore again. When the session was dropped for another
+        // reason (a dead grant), that outcome is reported as it always was: null, never a refusal.
+        const refusal = injectedFetchFailure(failure);
+        if (refusal !== undefined && present) throw refusal;
         return null;
       })().finally(() => {
         if (restoring === shared) {
@@ -319,13 +450,38 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
       loggingOut = promise;
       return promise;
     },
+    retireIfOwnedBy: (expected: GrantOwner): Promise<GrantRetirementResult> => {
+      if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
+      // Snapshot before waiting for any lock: callers may mutate their own metadata objects.
+      const owner = { ...expected };
+      let accepted = false;
+      return providers
+        .retireIfOwnedBy(owner, () => {
+          lifetime.signal.throwIfAborted();
+          accepted = true;
+          retiring = true;
+          ++epoch;
+          current = null;
+          durableSession = false;
+          providers.boundary.clear();
+        })
+        .finally(() => {
+          if (accepted) {
+            observedFence = providers.fence.signal;
+            current = null;
+            retiring = false;
+            emit("logout");
+          }
+        });
+    },
     login: (hint, loginOptions) => {
       if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason);
       const abort = loginOptions?.signal;
       if (abort?.aborted) return Promise.reject(abort.reason);
-      if (loggingOut || restoring)
+      if (loggingOut || retiring || restoring)
         return Promise.reject(new Error("Authentication is in progress"));
       let selected: LoginHint;
+      let ownership: LoginOwnership;
       try {
         const normalize = (value: string, name: string) =>
           secureUrl(value, options.allowInsecureLoopback === true, name).href;
@@ -333,13 +489,19 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
           ...(hint?.webId === undefined ? {} : { webId: normalize(hint.webId, "WebID") }),
           ...(hint?.issuer === undefined ? {} : { issuer: normalize(hint.issuer, "issuer") }),
         };
+        ownership = loginOwnership(loginOptions, selected);
       } catch (error) {
         return Promise.reject(error);
       }
       const key = JSON.stringify(selected);
-      // A cancellable attempt is never shared: one caller's abort must not cancel another's login.
+      // A cancellable or ownership-guarded attempt is never shared: one caller's abort or observed
+      // ownership must not decide another caller's login.
+      const exclusive =
+        abort !== undefined ||
+        ownership.expectRemembered !== undefined ||
+        ownership.reauthorize !== undefined;
       if (pending)
-        return pending.key === key && abort === undefined && !pending.cancellable
+        return pending.key === key && !exclusive && !pending.cancellable
           ? pending.promise
           : Promise.reject(new Error("Another login is in progress"));
       const wasExpired = expired;
@@ -364,13 +526,18 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
         ]);
         let granted = false;
         try {
-          await providers.login(selected, signal, () => {
-            granted = true;
-          });
+          await providers.login(
+            selected,
+            signal,
+            () => {
+              granted = true;
+            },
+            ownership,
+          );
         } catch (error) {
           // A grant obtained before the abort was observed must not outlive the abandoned attempt.
           if (abort?.aborted && granted) await discard(started);
-          throw error;
+          throw injectedFetchFailure(error) ?? error;
         }
         if (abort?.aborted) {
           await discard(started);
@@ -381,9 +548,48 @@ export function createPodAuth(options: PodAuthOptions): PodAuth {
         if (wasExpired && current === null) expired = true;
         pending = undefined;
       });
-      pending = { key, promise, cancellable: abort !== undefined };
+      pending = { key, promise, cancellable: exclusive };
       return promise;
     },
+    grantResource: async (url, grantOptions) => {
+      // Transient activation is read before any await; it is what a consent click provides.
+      const activation = (globalThis.navigator as { userActivation?: { isActive: boolean } })
+        ?.userActivation;
+      if (activation !== undefined && !activation.isActive)
+        throw new ResourceGrantError("no-user-activation");
+      lifetime.signal.throwIfAborted();
+      const signal = AbortSignal.any([
+        lifetime.signal,
+        ...(grantOptions?.signal === undefined ? [] : [grantOptions.signal]),
+      ]);
+      signal.throwIfAborted();
+      const started = epoch;
+      // Retirement is a sign-out in progress: no new grant may be recorded under it.
+      if (current === null || expired || loggingOut !== undefined || retiring)
+        throw new ResourceGrantError("signed-out");
+      // Upgrades refresh the snapshot object; the account is what must stay the same.
+      const account = (identity: Identity | null) =>
+        identity === null
+          ? null
+          : JSON.stringify([identity.issuer, identity.subject, identity.webId]);
+      const selected = account(current);
+      return await providers.grant(
+        url,
+        current.issuer,
+        signal,
+        options.clock ?? Date.now,
+        () =>
+          account(current) === selected &&
+          epoch === started &&
+          !expired &&
+          loggingOut === undefined &&
+          !retiring,
+      );
+    },
+    revokeResource: (grant) =>
+      providers.boundary.revoke(typeof grant === "string" ? grant : grant.root),
+    grants: () => providers.boundary.grants(),
+    isWithinGrantedScope: (url) => providers.boundary.withinGrants(url),
     on: (event, handler) => {
       let handlers = listeners.get(event);
       if (!handlers) {

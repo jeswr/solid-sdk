@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { MemoryLedger } from "@jeswr/agent-audit";
 import {
+  composeApprovalPreview,
   createExecutor,
   type OutboxEntry,
   proposalTermsDigest,
@@ -11,8 +13,14 @@ import { AGENT, solidOdrlEngine } from "@jeswr/agent-mandate";
 import { canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { afterEach, expect, it, vi } from "vitest";
 import { createDaemon } from "../src/daemon.js";
-import { createMemoryPod, createMemoryState } from "../src/testing.js";
+import { createMemoryPod, createMemoryState, createTestMemory } from "../src/testing.js";
 import { PodWorkspace } from "../src/workspace.js";
+import { testRecordPort } from "./record-port.js";
+
+// The executor decodes the signed payload (free text needs an owner approval), so the
+// synthetic carrier is a decodable JWS of the message; nothing here checks its signature.
+const syntheticJws = (payload: unknown) =>
+  `${Buffer.from('{"alg":"EdDSA"}').toString("base64url")}.${Buffer.from(canonicalJson(payload)).toString("base64url")}.c3ludGhldGlj`;
 
 afterEach(() => vi.useRealTimers());
 it("fences the real executor's suspended send grant on a halt discovered by the 30-second fallback", async () => {
@@ -20,6 +28,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const until = "2026-12-31T12:00:00.000Z";
   vi.useFakeTimers({ now: Date.parse(at) });
   const root = "https://pod.example/";
+  const summarize = () => "Fixture decision";
   const owner = `${root}profile#me`;
   const agent = `${root}agent#me`;
   const stores = createMemoryStores(at);
@@ -32,24 +41,22 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
     ownerWebId: owner,
     privateTypeIndex: `${root}privateTypeIndex.ttl`,
   });
-  const renderable: OutboxEntry["renderable"] = {
-    compactJws: "fixture.signed.message",
-    message: {
-      id: "urn:message:fixture",
-      profile: "urn:profile:fixture",
-      configuration: "urn:config:fixture",
-      conversation: "urn:conversation:fixture",
-      kind: "invoke",
-      from: { actor: agent },
-      createdAt: at,
-      expiresAt: until,
-      body: {
-        operation: { id: "urn:operation:send", version: "1" },
-        input: {},
-        basis: { kind: "public" },
-      },
+  const message: OutboxEntry["renderable"]["message"] = {
+    id: "urn:message:fixture",
+    profile: "urn:profile:fixture",
+    configuration: "urn:config:fixture",
+    conversation: "urn:conversation:fixture",
+    kind: "invoke",
+    from: { actor: agent },
+    createdAt: at,
+    expiresAt: until,
+    body: {
+      operation: { id: "urn:operation:send", version: "1" },
+      input: {},
+      basis: { kind: "public" },
     },
   };
+  const renderable: OutboxEntry["renderable"] = { compactJws: syntheticJws(message), message };
   const bytes = canonicalJson(renderable);
   const entry: OutboxEntry = {
     renderable,
@@ -59,7 +66,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
     proposal: {
       type: "action-proposal",
       id: `${root}agent/proposals/fixture.ttl`,
-      renderedPreview: "Fixture",
+      renderedPreview: composeApprovalPreview(summarize(), bytes),
       wasGeneratedBy: "urn:activity:fixture",
       createdAt: at,
       validUntil: until,
@@ -94,9 +101,10 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   };
   const binding: SendBinding = {
     id: "direct",
-    carriage: { id: "fixture", structured: "native", footer: "none", maxBytes: 65536 },
+    carriage: { id: "fixture", structured: "footer-url-only", footer: "none", maxBytes: 65536 },
     send: {
       render: async () => entry.wire,
+      preview: async (wire) => wire.bytes,
       validate: async () => ({ ok: true }),
       transmit: async (_wire, io) => {
         await io.tokens.send(io.account);
@@ -108,6 +116,7 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const executor = createExecutor({
     ownerWebId: owner,
     agentWebId: agent,
+    summarize,
     proposals: stores.proposals,
     approvals: stores.approvalStore,
     controls: stores.controls,
@@ -140,7 +149,9 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
   const ledger = new MemoryLedger();
   const controller = new AbortController();
   const run = createDaemon({
+    gate: { ...testRecordPort(agent, owner), check: vi.fn(), release: vi.fn() },
     workspace,
+    bindings: { direct: binding },
     accounts: [],
     lease: state.lease,
     checkpoints: state.checkpoints,
@@ -159,11 +170,11 @@ it("fences the real executor's suspended send grant on a halt discovered by the 
       entries: () => ledger.entries(),
       sync: async () => undefined,
     },
-    proposalWritten: vi.fn(),
+    project: vi.fn(),
     gateway: { reader: { extract: vi.fn() }, proposer: { propose: vi.fn() } },
+    memory: createTestMemory(),
     proposerContext: {
       instructions: "fixture",
-      memoryRecall: async () => [],
       pod: { root, webId: owner, read: vi.fn(), list: vi.fn(), write: vi.fn(), delete: vi.fn() },
     },
     isFlagged: async () => false,

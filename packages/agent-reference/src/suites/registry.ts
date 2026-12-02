@@ -25,9 +25,11 @@ export const LAYER_IDS = [
   "usage-control",
   "commitments",
   "accountability",
+  "settlement",
 ] as const;
 export type LayerId = (typeof LAYER_IDS)[number];
 export type SuiteId = string;
+export const SETTLEMENT_LAYER = { id: "settlement", partOf: "commitments" } as const;
 
 interface SuiteBase<L extends LayerId> {
   readonly layer: L;
@@ -45,6 +47,7 @@ export interface TransportSuite extends SuiteBase<"transport"> {
 /** How the content gets there. */
 export interface DataAccessSuite extends SuiteBase<"data-access"> {
   readonly mode: "by-value" | "by-reference" | "by-query";
+  readonly accessControl?: "wac";
 }
 /** How a party or agent is named and its keys found. */
 export interface IdentitySuite extends SuiteBase<"identity"> {
@@ -89,7 +92,13 @@ export interface AccountabilitySuite extends SuiteBase<"accountability"> {
   readonly record: "hash-chained-local" | "pod-mirror";
 }
 
+export interface SettlementChoice extends SuiteBase<"settlement"> {
+  readonly partOf: "commitments";
+  readonly status: "run" | "not-run";
+}
+
 export interface SuiteByLayer {
+  settlement: SettlementChoice;
   transport: TransportSuite;
   "data-access": DataAccessSuite;
   identity: IdentitySuite;
@@ -123,7 +132,10 @@ export type ConfigurationProblem =
 export interface SuiteConstraint {
   readonly id: string;
   readonly text: string;
-  readonly violated: (layers: Readonly<Record<LayerId, SuiteId>>) => LayerId | undefined;
+  readonly violated: (
+    layers: Readonly<Record<LayerId, SuiteId>>,
+    suite: <L extends LayerId>(layer: L) => SuiteByLayer[L] | undefined,
+  ) => LayerId | undefined;
 }
 
 export class SuiteRegistry {
@@ -167,7 +179,7 @@ export class SuiteRegistry {
     if (problems.length === 0) {
       const layers = config.layers as Readonly<Record<LayerId, SuiteId>>;
       for (const c of this.constraints) {
-        const layer = c.violated(layers);
+        const layer = c.violated(layers, (layer) => this.suite(layer, layers[layer]));
         if (layer) problems.push({ layer, problem: "constraint", detail: `${c.id}: ${c.text}` });
       }
     }

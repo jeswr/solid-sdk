@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6
 /**
  * Declared policy module seam: which ODRL evaluator decides ONE policy for ONE request.
  *
@@ -11,8 +13,15 @@
  *                       unsupported term, or the engine itself could not answer.
  * Engines are explicitly selected and never fall back to one another.
  */
-import { evaluate, type OdrlPolicy, type OdrlRule } from "@jeswr/solid-odrl";
+import {
+  evaluate,
+  matchingPermissions,
+  type OdrlPolicy,
+  type OdrlRule,
+  type RequestContext,
+} from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
+import { OUTSIDE_EFFECT_ACTIONS } from "./mandate.js";
 
 /** One concrete request against one policy. */
 export interface EngineRequest {
@@ -27,10 +36,58 @@ export interface EngineRequest {
   readonly at: string;
 }
 
+/** A policy can change at a date comparison boundary or at the next millisecond. */
+export function policyInstants(policy: OdrlPolicy, at: string, until: string): string[] {
+  const start = Date.parse(at);
+  const end = Date.parse(until);
+  if (!(end > start)) return [];
+  const instants = new Set([start]);
+  for (const rule of [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])])
+    for (const { leftOperand, rightOperand } of rule.constraints ?? []) {
+      if (leftOperand !== "dateTime") continue;
+      for (const value of Array.isArray(rightOperand) ? rightOperand : [rightOperand]) {
+        const bound = Date.parse(String(value));
+        for (const time of [bound, bound + 1]) if (time > start && time < end) instants.add(time);
+      }
+    }
+  return [...instants].map((time) => new Date(time).toISOString());
+}
+
+/** The sender's authority to share does not override restrictions on the named reader. */
+export function referenceReadUnrestricted(
+  policy: OdrlPolicy,
+  reader: { actor: Iri; party: Iri },
+  scope: { target: Iri; purpose?: Iri; at: string; until: string },
+): boolean {
+  const restrictions = {
+    id: policy.id,
+    assignee: policy.assignee,
+    prohibitions: policy.prohibitions,
+  };
+  const instants = policyInstants(restrictions, scope.at, scope.until);
+  return (
+    instants.length > 0 &&
+    instants.every((at) =>
+      [reader.actor, reader.party].every(
+        (agent) =>
+          solidOdrlEngine.evaluate(restrictions, {
+            agent,
+            action: "read",
+            target: scope.target,
+            purpose: scope.purpose,
+            recipient: reader.party,
+            at,
+          }).effect === "not-applicable",
+      ),
+    )
+  );
+}
+
 export interface EngineVerdict {
   readonly effect: "permit" | "prohibited" | "not-applicable" | "indeterminate";
   readonly reason: string;
   readonly matchedRule?: string;
+  readonly matchedPermission?: OdrlRule;
   /** Evaluator identity as reported by the engine for this decision (overrides `id`). */
   readonly evaluator?: string;
 }
@@ -101,16 +158,55 @@ export const solidOdrlEngine: PolicyEngine = {
   module: SOLID_ODRL_MODULE,
   availability: () => ({ status: "ready" }),
   evaluate(policy, request) {
+    // Apply this before missing-context detection: an irrelevant general permission
+    // neither grants an outside effect nor makes its evaluation indeterminate.
+    if (OUTSIDE_EFFECT_ACTIONS.includes(request.action))
+      policy = {
+        ...policy,
+        permissions: (policy.permissions ?? []).filter((r) => String(r.action) === request.action),
+        // solid-odrl treats ownership transfer as top-level. The pilot's broad `use`
+        // prohibition must still prohibit every outside effect (CORE-OUT-2a).
+        prohibitions: (policy.prohibitions ?? []).map((r) =>
+          r.action === "use" ? { ...r, action: request.action as OdrlRule["action"] } : r,
+        ),
+      };
+    // The payment extension is an exact mandate action. The ODRL library has compensate,
+    // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
+    const payment = request.action === "pay";
+    if (payment) {
+      policy = {
+        ...policy,
+        permissions: (policy.permissions ?? [])
+          .filter((r) => String(r.action) === "pay")
+          .map((r) => ({ ...r, action: "compensate" })),
+        prohibitions: (policy.prohibitions ?? [])
+          .filter((r) => String(r.action) === "pay" || r.action === "use")
+          .map((r) => (String(r.action) === "pay" ? { ...r, action: "compensate" } : r)),
+      };
+      request = { ...request, action: "compensate" };
+    } else {
+      policy = {
+        ...policy,
+        permissions: (policy.permissions ?? []).filter((r) => String(r.action) !== "pay"),
+        prohibitions: (policy.prohibitions ?? []).filter((r) => String(r.action) !== "pay"),
+      };
+    }
     const missing = missingContext(policy, request);
     if (missing.length > 0)
       return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };
-    const r = evaluate(policy, requestContext(request), {
-      now: new Date(request.at),
+    const context = requestContext(request);
+    const now = new Date(request.at);
+    const r = evaluate(policy, context, {
+      now,
       requireDuties: true,
     });
     const matchedRule = r.matchedPermissions[0]?.id;
-    if (r.decision === "permit")
-      return { effect: "permit", reason: r.reason, ...(matchedRule ? { matchedRule } : {}) };
+    if (r.decision === "permit") {
+      const permission = matchingPermissions(policy, context as RequestContext, { now })[0];
+      const matchedPermission =
+        payment && permission ? { ...permission, action: "pay" as OdrlRule["action"] } : permission;
+      return { effect: "permit", reason: r.reason, matchedRule, matchedPermission };
+    }
     if (r.decision === "deny") return { effect: "prohibited", reason: r.reason };
     return { effect: "not-applicable", reason: r.reason };
   },

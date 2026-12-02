@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import type { FieldCategory } from '../content/formfill/detect';
 import {
   type FormFillField,
@@ -36,6 +37,8 @@ interface Choice {
 }
 interface LoadedProfile {
   values: FormFillValue[];
+  /** Why the address is empty, when the knowledge store could not be checked. No values. */
+  addressNotice?: FormFillData['addressWithheld'];
   current(): Promise<void>;
 }
 interface Pending {
@@ -100,9 +103,14 @@ export class FormFillWorker {
   private load(p: Pending, profileId: string): Promise<LoadedProfile> {
     let loaded = p.loaded.get(profileId);
     if (!loaded) {
-      loaded = this.deps
-        .load(profileId)
-        .then(({ data, current }) => ({ values: formFillValues(data, p.fields), current }));
+      loaded = this.deps.load(profileId).then(({ data, current }) => ({
+        values: formFillValues(data, p.fields),
+        // Only relevant when this form asked for address fields.
+        ...(data.addressWithheld && p.fields.some((field) => field.category === 'address')
+          ? { addressNotice: data.addressWithheld }
+          : {}),
+        current,
+      }));
       p.loaded.set(profileId, loaded);
     }
     return loaded;
@@ -143,6 +151,7 @@ export class FormFillWorker {
       profileId,
       profiles: p.profiles,
       values: loaded.values,
+      ...(loaded.addressNotice ? { addressNotice: loaded.addressNotice } : {}),
       selected: p.grant?.profileId === profileId ? p.grant.categories : [],
     };
   }

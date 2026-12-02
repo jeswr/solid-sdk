@@ -24,10 +24,31 @@ import { join } from "node:path";
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadProviderConfig } from "../actions/providers/credentials.js";
+import { needs } from "../test-support/requires.js";
 import { main } from "./cli.js";
 import { accessToken, helperExchange, login } from "./operations.js";
 import { GOOGLE, MICROSOFT, type Transport, verifyIdentity } from "./providers.js";
 import { CredentialStore, type Grant, HelperError, writeFully } from "./store.js";
+
+/**
+ * Fault injection for the store's file writes. With `failTempWrites` set, every write to a file
+ * opened under a `.tmp` name fails with EIO; everything else passes through to node:fs.
+ */
+const fsFaults = vi.hoisted(() => ({ failTempWrites: false, tempFds: new Set<number>() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const openSync = ((path: import("node:fs").PathLike, ...rest: unknown[]) => {
+    const fd = (fs.openSync as (...a: unknown[]) => number)(path, ...rest);
+    if (fsFaults.failTempWrites && String(path).endsWith(".tmp")) fsFaults.tempFds.add(fd);
+    return fd;
+  }) as typeof fs.openSync;
+  const writeSync = ((fd: number, ...rest: unknown[]) => {
+    if (fsFaults.failTempWrites && fsFaults.tempFds.has(fd))
+      throw Object.assign(new Error("EIO: injected temporary-file write failure"), { code: "EIO" });
+    return (fs.writeSync as (...a: unknown[]) => number)(fd, ...rest);
+  }) as typeof fs.writeSync;
+  return { ...fs, default: { ...fs, openSync, writeSync }, openSync, writeSync };
+});
 
 const NOW0 = Date.parse("2026-10-19T08:00:00Z");
 const GOOGLE_CLIENT = "000000000000-synthetic.apps.googleusercontent.com";
@@ -189,6 +210,8 @@ let dir: string;
 let clock: number;
 const now = () => new Date(clock);
 beforeEach(() => {
+  fsFaults.failTempWrites = false;
+  fsFaults.tempFds.clear();
   dir = join(mkdtempSync(join(tmpdir(), "awp-cred-test-")), "store");
   clock = NOW0;
 });
@@ -305,6 +328,7 @@ const rawGet = (url: string, host: string) =>
 // ------------------------------------------------------------------ Google login
 
 describe("Google login (installed-app loopback + PKCE + OIDC)", () => {
+  beforeEach(needs("listen"));
   it("stores a verified grant privately; the URL carries PKCE/state/nonce but no secret; nothing secret is printed", async () => {
     const fake = await setupGoogle();
     const x = io(fake, {
@@ -463,7 +487,8 @@ describe("helper token mode (the action contract)", () => {
     now,
   });
 
-  it("answers from the cached token, refreshes after expiry, and checks the request against the profile", async () => {
+  it("answers from the cached token, refreshes after expiry, and checks the request against the profile", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const first = await helperExchange(deps(fake), "personal", request());
@@ -497,7 +522,8 @@ describe("helper token mode (the action contract)", () => {
     expect((await helperExchange(deps(fake), "nobody", request())).exit).toBe(3);
   });
 
-  it("concurrent callers refresh ONCE (profile lock), and all get the same fresh token", async () => {
+  it("concurrent callers refresh ONCE (profile lock), and all get the same fresh token", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     clock += 3600_000;
@@ -511,7 +537,8 @@ describe("helper token mode (the action contract)", () => {
     expect(() => lstatSync(join(dir, "locks", "personal.lock"))).toThrow();
   });
 
-  it("defers SIGTERM through persistence of a rotated token and restores signal listeners", async () => {
+  it("defers SIGTERM through persistence of a rotated token and restores signal listeners", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const previous = readGrant().refreshToken;
@@ -557,7 +584,8 @@ describe("helper token mode (the action contract)", () => {
     expect(process.listeners("SIGTERM")).toEqual(listeners);
   });
 
-  it("revoked (invalid_grant): exit 3, grant marked for re-consent with its tokens removed; outage/malformed: grant kept", async () => {
+  it("revoked (invalid_grant): exit 3, grant marked for re-consent with its tokens removed; outage/malformed: grant kept", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     clock += 3600_000;
@@ -581,7 +609,8 @@ describe("helper token mode (the action contract)", () => {
     expect((await run(fake, "status")).out.join("")).toMatch(/needs-reconsent/);
   });
 
-  it("the token command refuses a terminal and prints the token only on its private stdout", async () => {
+  it("the token command refuses a terminal and prints the token only on its private stdout", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const tty = io(fake, { stdoutIsTTY: true, readStdin: async () => request() });
@@ -598,6 +627,7 @@ describe("helper token mode (the action contract)", () => {
 // ------------------------------------------------------------------ Microsoft
 
 describe("Microsoft (public client, PKCE, tenant/account constraints)", () => {
+  beforeEach(needs("listen"));
   async function setupMicrosoft(type: "personal" | "work-or-school", tenant?: string) {
     const fake = new FakeProvider(MS_CLIENT);
     fake.grantScope =
@@ -680,7 +710,8 @@ describe("Microsoft (public client, PKCE, tenant/account constraints)", () => {
 // ------------------------------------------------------------------ store, inventory, CLI safety
 
 describe("private store and human-facing commands", () => {
-  it("refuses a widened directory, a symlinked or widened grant, and reports a corrupt one without replacing it", async () => {
+  it("refuses a widened directory, a symlinked or widened grant, and reports a corrupt one without replacing it", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     chmodSync(dir, 0o755);
@@ -743,7 +774,8 @@ describe("private store and human-facing commands", () => {
     expect(again.err.join("")).toMatch(/not overwritten/);
   });
 
-  it("calendar inventory needs the explicit inventory scope; the listing shows ids and roles, never tokens", async () => {
+  it("calendar inventory needs the explicit inventory scope; the listing shows ids and roles, never tokens", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     expect((await run(fake, "calendars", "--profile", "personal")).err.join("")).toMatch(
@@ -774,7 +806,8 @@ describe("private store and human-facing commands", () => {
     for (const s of secretsIn(fake, readGrant())) expect(list.all()).not.toContain(s);
   });
 
-  it("logout (no --revoke) forgets the local grant without any provider call; provider-config is a valid, secret-free action config", async () => {
+  it("logout (no --revoke) forgets the local grant without any provider call; provider-config is a valid, secret-free action config", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const out = join(dir, "..", "providers.json");
@@ -811,7 +844,8 @@ describe("private store and human-facing commands", () => {
     ).rejects.toBeInstanceOf(HelperError);
   });
 
-  it("only allow-listed provider origins are ever called", async () => {
+  it("only allow-listed provider origins are ever called", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     for (const r of fake.requests)
@@ -948,7 +982,8 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     access: { ...(g.access as object), expiresAt: new Date(NOW0 - 1000).toISOString() },
   });
 
-  it("an unreadable stored time is never a valid token: refused by the helper protocol and the inventory path; never written", async () => {
+  it("an unreadable stored time is never a valid token: refused by the helper protocol and the inventory path; never written", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle(true);
     fake.grantScope = `openid ${GOOGLE.FREEBUSY} ${GOOGLE.CALENDARLIST}`;
     await (await browserLogin(fake)).result;
@@ -976,7 +1011,8 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     ).toThrow(/invalid record/);
   });
 
-  it("a grant for another account, profile, provider or client is not used (cached or refreshed)", async () => {
+  it("a grant for another account, profile, provider or client is not used (cached or refreshed)", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const good = readGrant() as unknown as Record<string, unknown>;
@@ -1036,7 +1072,8 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     expect(fake.refreshCalls).toBe(0);
   });
 
-  it("replacing the OAuth client needs --force; its grants then stop working until the profile logs in again", async () => {
+  it("replacing the OAuth client needs --force; its grants then stop working until the profile logs in again", async (ctx) => {
+    await needs("listen")(ctx);
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const other = {
@@ -1071,7 +1108,8 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     expect((await token(fake)).exit).toBe(3);
   });
 
-  it("writes are complete before the rename: short writes are finished, a failed write keeps the previous record", async () => {
+  it("writes are complete before the rename: short writes are finished, a failed write keeps the previous record", async (ctx) => {
+    await needs("listen")(ctx);
     let out = Buffer.alloc(0);
     let calls = 0;
     writeFully(42, "héllo, wörld", (_f, b, off, len) => {
@@ -1086,17 +1124,16 @@ describe("review corrections: ID-token claims, stored times, grant binding, comp
     const fake = await setupGoogle();
     await (await browserLogin(fake)).result;
     const before = readFileSync(grantFile(), "utf8");
-    chmodSync(join(dir, "grants"), 0o500); // the temporary file cannot be created
+    const next = { ...readGrant(), updatedAt: new Date(NOW0 + 1).toISOString() };
+    // Writing the temporary file fails (an injected EIO, which holds for every account, root
+    // included); the live record stays at its path and must not be touched.
+    fsFaults.failTempWrites = true;
     try {
-      expect(() =>
-        new CredentialStore(dir).putGrant({
-          ...readGrant(),
-          updatedAt: new Date(NOW0 + 1).toISOString(),
-        }),
-      ).toThrow();
+      expect(() => new CredentialStore(dir).putGrant(next)).toThrow(/injected temporary-file/);
     } finally {
-      chmodSync(join(dir, "grants"), 0o700);
+      fsFaults.failTempWrites = false;
     }
+    expect(fsFaults.tempFds.size).toBe(1); // the failure hit the temporary file, not the record
     expect(readFileSync(grantFile(), "utf8")).toBe(before);
     expect(readdirSync(join(dir, "grants"))).toEqual(["personal.json"]);
   });

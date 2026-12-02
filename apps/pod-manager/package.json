@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "next build",
-    "build:prod": "NEXT_PUBLIC_APP_ORIGIN=https://app.solid-test.jeswr.org next build",
+    "build:prod": "NEXT_PUBLIC_APP_ORIGIN=https://jeswr.github.io NEXT_PUBLIC_BASE_PATH=/solid-sdk/pod-manager next build",
     "start": "node scripts/serve-static.mjs out 3200",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
     "@jeswr/pod-auth": "workspace:*",
     "@jeswr/pod-connectors": "workspace:*",
     "@jeswr/pod-notifications": "workspace:*",
@@ -27,7 +28,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.17.0",
     "n3": "^2.0.3",
-    "next": "15.5.19",
+    "next": "15.5.29",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.5.0",
     "react": "^19.0.0",
@@ -39,6 +40,7 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
+    "@jeswr/app-session": "workspace:*",
     "@jeswr/solid-task-model": "workspace:*",
     "@playwright/test": "^1.60.0",
     "@rdfjs/types": "^2.0.1",
@@ -49,7 +51,7 @@
     "@types/react-dom": "19.2.3",
     "dpop": "^2.1.1",
     "eslint": "^9",
-    "eslint-config-next": "15.5.19",
+    "eslint-config-next": "15.5.29",
     "jose": "^6.2.3",
     "jsdom": "^26.1.0",
     "oauth4webapi": "^3.8.6",

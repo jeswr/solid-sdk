@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 Sheets uses `WorkbookService` for pod storage and a lazy Univer 1.2.0 adapter for the editor.
 The service in `lib/workbook/index.ts` stores guarded snapshots and derived CSV/RDF
@@ -22,22 +23,45 @@ and discarded when Write is restored. That transition also clears local undo his
 The initial comments-loading lock blocks sort and replacement; find and filter remain
 available.
 
+Edit → Insert or edit link and Ctrl/Cmd+K in the grid open the cell link editor.
+The ribbon and a linked cell's popup also offer link editing and removal. Links display
+their label inside the cell and remain clickable in view-only workbooks. Editing and
+removal are blocked while comments load or Write access is unavailable, including native
+commands issued from an already-open popup.
+
+Sheets reuses Docs' `validLink` policy: only absolute HTTP, HTTPS and mailto URLs without
+credentials or embedded controls are allowed. Links open in a new tab with
+`noopener,noreferrer`, including links to other suite documents. Unsafe link targets on
+insert/update are refused; pasted rich text and stored snapshots with unsafe links become
+plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
+as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
+save, reload and copy. CSV exports use link URL text instead of its label; CSV imports never
+evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps visible
+labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
+
 The editor and list menu open the shell's sharing dialog for the workbook container.
 WAC grants update both `acl:accessTo` and `acl:default`, covering metadata, the engine
 snapshot, sheet projections and versions that inherit this policy. Existing member ACLs
-remain authoritative. Sharing supports viewers, editors and public links; it adds no
-realtime collaboration. Unsupported ACL shapes and ACP fail closed. A missing own ACL
+remain authoritative. Sharing supports viewers, editors and public links.
+Unsupported ACL shapes and ACP fail closed. A missing own ACL
 is created conditionally only after verifying owner-only inherited access, or for the
 isolated demo pod. Inherited policies with other collaborators must be managed at their source.
 Verification includes both `acl:default` and legacy `acl:defaultForNew` grants. ACP discovery
 or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL already exists.
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
-Shared links use a separate view-only read path for another pod on the signed-in storage's
-origin, matching Docs' link origin boundary. Public-readable workbooks open anonymously.
-Private workbooks shared from another pod are not supported yet: pod-auth and the session
-layer cannot authorize a single foreign workbook on an existing session. A 401 or 403 explains
-that access is needed from the owner's pod instead of opening the editor.
+Shared links open a direct child of another pod's `sheets/` folder on the signed-in
+storage's origin. The owner pod must sit at the same path depth as the reader's pod, and no
+segment of it may be named `sheets`. This assumes every pod on the server sits at the same
+depth; on a server that mixes depths the check can both admit a non-workbook path and refuse a
+real workbook, and the server's access control still decides what the grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
+a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
+`index.ttl` and `workbook.json`. The click grants the session those two addresses and
+reopens the workbook view-only. Switching accounts requires fresh consent. If the
+account is denied, Sheets revokes both grants and asks the reader to contact the owner.
+Any other failed account read (missing workbook, network error) also revokes both grants.
+Grants are not reference-counted: if another feature already holds a grant covering the
+workbook, Sheets reuses it, and this revoke ends it for that feature as well.
 Cross-origin links, credentials in URLs, ambiguous paths and redirects are refused with an
 explanation. Reads stay within the validated workbook;
 mutations remain restricted to the user's own Sheets container. Shared views never acquire a
@@ -57,14 +81,22 @@ truncates long titles and save messages to leave room for Share.
 
 The list and editor chrome use native links, labelled controls and suite dialogs. The grid
 is engine-rendered: canvas cell contents and cell navigation are not fully exposed to screen
-readers. Its labelled region includes a hidden explanation. The browser accessibility tests
-cover the list and editor chrome, excluding the Univer container; they do not certify grid
-accessibility. CSV export provides a text representation of the active sheet's values.
+readers. Its labelled region includes a hidden explanation. The browser accessibility specs
+audit the rendered list, editor and dialog DOM at 375, 768 and 1280 px in light and dark
+themes, failing on serious or critical axe violations. Automated DOM audits do not certify
+canvas cell navigation. CSV export provides a text representation of the active sheet's values.
+
+The list searches spreadsheet names without changing stored data. First-run, empty search,
+load-error and missing-workbook views use the suite's shared state components. Retry repeats
+the failed read; clearing search restores the list. Offline and view-only notices explain
+when a connection or Write access is needed. The Playwright flows live in `e2e/sheets/`,
+use the remembered demo session and persistent demo pod, and import `e2e/fixtures/sheets-import.csv`.
 
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
-on reconnection, and stops on conflicts until a version is chosen. Visibility/pagehide and
-unmount flushes are best effort under the current service contract; browser termination is
-not a durable offline queue, and the contract has no keepalive option.
+on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
+have a durable IndexedDB mirror scoped to the signed-in WebID and workbook URL. Reopening
+merges that mirror with the pod log and re-sends unconfirmed edits. Snapshot metadata and
+other snapshot-only features retain best-effort teardown saves; the contract has no keepalive option.
 
 `window.__sheetsEngine` exists only in builds with `NEXT_PUBLIC_DEV_FIXTURES=1` for browser
 round-trip tests. The list route never imports the Univer preset or its facade at runtime.
@@ -146,8 +178,65 @@ Anyone with inherited Write can modify or delete resources directly, including
 another creator's comments. Servers enforce resource permissions, not this client
 policy. This implementation does not add signatures.
 
-Comments refresh when the window gains focus or via Refresh comments. Unsupported
-structural operations such as cut/move are outside the row/column mutation bridge.
+Comments refresh when the window gains focus or via Refresh comments. Cutting
+rectangular cell ranges remains outside the row/column mutation bridge.
+
+## Collaboration
+
+Cell values, formulas and styles, and whole-row/column insertions, removals and moves
+merge through a Yjs document. Each sheet has ordered `Y.Array<string>` row and column
+IDs and a cell `Y.Map` keyed by `${rowId}|${colId}`. IDs are random and remain attached
+to their cells through structural edits. Concurrent inserts use Yjs order; concurrent
+writes to one cell converge to Yjs' deterministic winner. Formula references, including
+range endpoints, absolute/mixed references and references to other workbook sheets, store
+stable sheet/row/column IDs. They resolve to A1 against the merged structure; deleted targets
+resolve to `#REF!`. String literals and function names remain unchanged. Style definitions
+travel with their IDs so another editor can render them.
+
+`@jeswr/y-solid` persists binary updates in an append-only `<workbook>/collab/` container
+beside `workbook.json`, within the workbook's existing scope and inherited access policy.
+The log hydrates before the grid mounts. An empty log is initialized from `workbook.json`
+in one transaction; a create-only canonical seed lets racing first-openers share the same
+IDs. Later loads use Yjs for cells and row/column structure. A viewer with an empty log
+renders the legacy snapshot and never seeds or appends updates.
+
+Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
+`workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
+allowing chart sources and comment anchors to follow the missing structural edits.
+CSV and JSON-LD projections continue to come from the merged engine snapshot.
+The snapshot and other metadata retain their existing If-Match/412 conflict flow.
+
+Remote changes run as `fromCollab` Univer mutations, through the same chart/comment
+structural pipeline, without adding undo entries or echoing updates. Local collaborative
+history uses `Y.UndoManager` tracking only the local command origin. Univer retains its
+history controls, command order and structural metadata checkpoints; its coordinate-based
+cell/row patches are replaced by references to each command's Yjs undo item. This keeps
+undo attached to the original rows after remote insertions and prevents undo of a remotely
+replaced edit from consuming an earlier command. Sheet-list and other snapshot operations
+retain their native history. Chart and comment undo checkpoints also retain stable row/column
+IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
+
+Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
+call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
+The existing shared-link credential and origin boundaries still apply.
+The current authenticated session feed forwards focus events; the demo feed also forwards
+resource changes. Dedicated Solid push is not exposed by that session feed, and
+`@jeswr/pod-notifications` is not an installed Suite dependency. Under this slice's no-new-
+dependencies constraint, those pods use focus/reconnection and visible polling.
+
+Sheet add, rename, delete and reorder are outside collaboration in this slice, as are
+merges, chart creation/editing, data validation, conditional formatting and comment-anchor
+metadata edits. They retain the existing snapshot behavior and 412 conflict choices.
+Chart sources and comment anchors still follow collaborative row/column changes; their
+coordinates are saved with the guarded snapshot. Presence and cursors are out of scope:
+pods provide no ephemeral channel.
+
+Sorts share the reordered cells at their existing row/column IDs in one collaborative
+undo step; undo and redo also reach other editors. Find and replace shares ordinary
+cell mutations. Filter definitions and criteria remain in `workbook.json`, outside Yjs,
+so each editor can choose hidden rows independently. A remote row/column insertion,
+removal or move clears the affected sheet's local filter to avoid stale ranges and
+criteria; editors can reapply it against the updated structure.
 
 Charts (SHT-05) are app-owned SVGs in a scrollable strip below the grid. This avoids
 coupling their position and keyboard controls to Univer's canvas coordinates or its Pro
@@ -179,3 +268,79 @@ independent of the rendering budget: ranges above 10,000 cells remain saved and 
 Chart controls and the adapter also block chart changes while comments load.
 Charts follow the existing guarded autosave and conflict flow. XLSX import/export behavior
 is unchanged: charts are **not exported to XLSX**, and imported Excel charts are not read.
+
+
+Version history (SHT-13) stores immutable copies of `workbook.json` under the workbook's
+`versions/` container, with JSON sidecars for creation time, claimed author WebID and an
+optional name. It inherits workbook sharing without adding RDF fields or child ACLs.
+The first accepted save after opening preserves the previous stored snapshot; later saves
+capture at most once per 30 minutes. Failed saves retain their safety snapshot for retry.
+Automatic capture failures allow the save to continue and retry capture on the next save;
+baseline conflicts still stop the save. After a captured version is acknowledged, cleanup
+conditionally deletes older automatic versions, keeping the newest 50. Naming a
+version protects it from cleanup. Interrupted uploads or cleanup may leave unlisted JSON
+files; cleanup is best effort and never fails a published workbook save.
+
+File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
+Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier
+versions and restore after confirmation. Restore flushes pending edits, captures the current
+stored workbook even inside the automatic interval, and uses the normal ETag-guarded save
+queue and conflict reload path, including comment anchors and charts. A failed restore safety
+snapshot aborts the workbook write. Public shared history uses the same anonymous, redirect-refusing
+transport as the shared workbook. Author metadata is a claim, not verified provenance.
+
+Drive’s **Open with Sheets** creates a new workbook from a pod CSV through
+`WorkbookService.createFromCsv`, the same reader used by Sheets’ CSV import.
+The source file stays untouched; its filename without `.csv` supplies the title.
+Drive bounds downloads to 50 MB and refuses redirects and URLs outside the active pod.
+In Drive, a workbook container appears as one Spreadsheet using its metadata title
+and opens in Sheets. Drive keeps recursive trash/delete, but hides folder rename/move
+because those operations cannot safely preserve the workbook’s title and editor scope.
+
+## Import, export and offline copies
+
+CSV import (the editor's File → Import CSV, the sidebar's Import file and
+`WorkbookService.createFromCsv`) reads comma, semicolon and tab separated text through
+`lib/csv` (`readDelimited` in `lib/csv/import.ts`). The delimiter is sniffed from the whole
+file; `.tsv`/`.tab` names and the TSV media type select tab. Files the strict reader refuses
+(ragged rows, an ambiguous delimiter, bare CR line endings) fall back to the tolerant reader
+with the delimiter used most in the first record, and are padded to a rectangle. When that
+record has semicolons and every comma sits between two digits (`1,5;2,5`, a headerless export
+with decimal commas), semicolon is the delimiter. A column
+whose values are all canonically written numbers (`String(Number(v)) === v`) or lowercase
+`true`/`false` becomes number or boolean cells; a text header above such a column stays text.
+Everything else stays text, including dates, formula-looking fields, leading-zero identifiers
+and decimals with trailing zeroes. Imports accept what Excel import accepts: 2,000,000 cells, 100,000 rows, 16,384 columns and
+20 million characters (`DELIMITED_IMPORT_LIMITS`, from the xlsx `LIMITS` through
+`CSV_IMPORT_LIMITS`), and report "This file is too large to import…" beyond that. The csv
+library's own `CSV_LIMITS` (100,000 cells) still bound its other uses.
+The canonical per-sheet CSV projections are unchanged. Downloaded CSV files (File → Download
+as CSV and the all-sheets .zip) prefix text cells that start with `=`, `+`, `-`, `@`, tab or
+CR with `'`, so a spreadsheet application opening the file shows them as text instead of
+running them; number and boolean cells are unchanged. Drive's Open with
+Sheets passes no delimiter, so it sniffs.
+
+File → Import Excel sheets (.xlsx) appends every worksheet of a file to the open workbook
+as new sheets (`SheetEngine.importSheets`), with names made unique without regard to case
+and shared-formula groups re-identified. Like CSV import it replaces canvas state and has
+no undo step. Formulas in the imported sheets that name a sheet which had to be renamed are
+rewritten to the new, quoted name (outside string literals), so they keep reading the
+imported sheet rather than the open workbook's sheet of the old name. The merged workbook must
+stay within the Excel import limits (200 sheets, 2,000,000 filled cells); otherwise nothing
+is imported and the editor says which limit was reached, so "Download as Excel" always
+writes a file that can be imported again.
+
+File → Download all sheets as CSV (.zip) writes one CSV per sheet (`lib/csv/archive.ts`),
+named after the sheet with characters and device names that file systems refuse replaced,
+and de-duplicated without regard to case.
+
+The workbook last opened or saved in this browser is kept in IndexedDB
+(`lib/collaboration/offline-copy.ts`), one database per WebID and workbook URL, removed when
+the workbook is deleted. Database names start with `suite-sheets-offline:`, so Settings →
+Offline → "Clear saved copies" removes them; loading or clearing a copy also deletes any
+database left under the earlier `suite.sheets.offline:` name. When an own workbook can't be read while the browser is offline, the
+editor opens that copy view only, labelled "Offline copy" with the time it was stored, without
+opening the collaboration log or comments, and shows edits still queued from an earlier visit.
+It reloads from the pod when the connection returns, including when the connection returned
+while the copy was being read. Shared workbooks are not stored. As with the collaborative
+mirror, copies are not cleared on sign-out.

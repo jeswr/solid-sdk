@@ -10,7 +10,7 @@ import type {
 import type { DatasetCore } from "@rdfjs/types";
 import type { Classification } from "../model/domains";
 
-export type AgentKind = "person" | "app" | "public" | "authenticated";
+export type AgentKind = "person" | "group" | "app" | "public" | "authenticated";
 export type RoleId = "viewer" | "commenter" | "editor" | "manager";
 export type ModeId = Mode;
 export interface PermissionResource {
@@ -46,9 +46,12 @@ export interface PermissionLine {
   /** Conjunctive policy metadata; unknown condition enforcement never hides exposure. */
   conditions?: Subject[];
   conditionEnforcement?: "ignored" | "unknown";
+  /** Labels separate grants on a folder's own resource and member scopes. */
+  folderScope?: "resource" | "members";
   inherited: boolean;
 }
 export interface AgentRow {
+  members?: string[];
   key: string;
   kind: AgentKind;
   id: string;

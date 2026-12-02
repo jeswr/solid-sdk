@@ -100,8 +100,41 @@ await writeOwnerOnlyAcl(
 );
 ```
 
-`parseScrobble` returns `undefined` for anything that is not a usable scrobble (no
-played work, an untitled track, or no valid played-at instant), and its
+A document that holds many scrobbles (a monthly history shard, say) cannot use the
+one-per-resource `#it`/`#track`/… fragments. `addScrobble(dataset, iris, data)` describes
+one scrobble at caller-chosen node subjects in an existing dataset: the generated composite
+builds it in a scratch store and it is moved onto `iris` term for term, so
+`addScrobble(store, scrobbleNodeIris(url), data)` adds exactly the quads of
+`buildScrobble(url, data)` and each call costs the same however large the dataset is. The
+five subjects must be distinct safe absolute IRIs. A track, artist or album subject (or
+any other) may already be in the dataset only with exactly the description this scrobble
+gives it, so plays can share recording nodes; anything else throws before writing.
+Build into a fresh store and merge it into stored data afterwards: a document read back
+from a pod carries extra quads (such as provenance) on its subjects, so re-adding to it
+throws:
+
+```ts
+import { addScrobble } from "@jeswr/solid-listening";
+import { Store } from "n3";
+
+const shard = new Store();
+const base = "https://alice.pod/listening/2026-07.ttl#play-1";
+addScrobble(
+  shard,
+  {
+    event: base,
+    track: `${base}-track`,
+    artist: `${base}-artist`,
+    album: `${base}-album`,
+    instant: `${base}-instant`,
+  },
+  { trackTitle: "Teardrop", artistName: "Massive Attack", playedAt: new Date() },
+);
+```
+
+`parseScrobble` reads the conventional fragments only. It returns `undefined` for
+anything that is not a usable scrobble (no played work, an untitled track, or no valid
+played-at instant), and its
 untrusted-input hardening drops a hostile / malformed field (a non-http(s)
 listener IRI, a malformed date/number literal) rather than aborting the parse.
 
@@ -129,9 +162,11 @@ never edited here.
 
 ## Public API
 
-`./` (main — **browser-safe, no `node:*`**): `Scrobble`, `Track`, `Artist`,
-`Album`, `PlayedAtInstant`, `ScrobbleData`, `scrobbleSubject`,
-`scrobbleNodeIris`, `buildScrobble`, `serializeScrobble`, `storeToTurtle`,
+`./` (main — **browser-safe, no `node:*`**): the Suite Music library facade
+`libraryTypeQuads`, `libraryFieldQuads`, `LIBRARY_CO_TYPES`, `LIBRARY_MEDIA` (and its
+`LibraryView` / `LibraryField` / `LibraryValue` types); `Scrobble`, `Track`, `Artist`,
+`Album`, `PlayedAtInstant`, `ScrobbleData`, `ScrobbleNodeIris`, `scrobbleSubject`,
+`scrobbleNodeIris`, `buildScrobble`, `addScrobble`, `serializeScrobble`, `storeToTurtle`,
 `parseScrobble`, `parseScrobbleTtl`, `isHttpIri`; the owner-only ACL helpers
 `buildOwnerOnlyAcl`, `writeOwnerOnlyAcl`, `aclUrlFor`; and the reused vocab
 constants/builders (`MEDIA`, `PLAYBACK_EVENT_CLASS`, `MEDIA_PLAYED_WORK`,
@@ -186,6 +221,72 @@ git-pinned runtime `8c7f78e`), `parseScrobble` differs as follows, pinned in
 - A track typed with a class that the same document declares `rdfs:subClassOf
   media:Track` is accepted (SHACL `sh:class` semantics). Field values are still read only
   from the scrobble's own `#track` node.
+
+## Suite Music library
+
+The Suite Music app (`apps/suite`, `src/apps/music/lib/model`) writes its library and
+listening history through this package's generated **flat** entities `LibraryTrack`,
+`LibraryArtist`, `LibraryAlbum`, `LibraryPlaylist` and `Listen` (one subject per
+track/artist/album/playlist/play, many per document), plus the scrobble composite's
+`playedAt` node for play instants. The profile is the "Suite Music library profile"
+section of `codegen/media.shapes.ttl`; its header lists every mapping and narrowing.
+
+- **IRIs.** The app's on-pod IRIs are kept exactly: the jeswr.org sector namespace
+  (`https://jeswr.org/ns/sectors/media#`, `https://jeswr.org/ns/core#`) it has always
+  written, plus schema.org (`https://schema.org/`). The scrobble composite keeps the
+  w3id.org identifiers described above.
+- **Dual writes.** The app writes each sector term together with a schema.org mirror
+  (`dct:title` + `schema:name`, `media:performedByArtist` + `schema:byArtist`,
+  `media:playedWork` + `schema:object`, `core:atTime` + `schema:startTime`, …). Each is
+  its own canonical field; read aliases would be migrated away on write.
+- **Facade** (`src/library.ts`): `libraryTypeQuads(view, subject)` stamps the sector
+  class and its schema.org co-type (`LIBRARY_CO_TYPES`); `libraryFieldQuads(view,
+  subject, field, value)` returns the quads one generated field writes, throwing
+  `RangeError` when the model rejects a defined value. Writes run on a scratch store
+  and return quads, so the app validates a value before it touches the live dataset and
+  clears the field's legacy predicates itself. This is no longer needed for size: the
+  runtime skips its alias-migration audit (and its 10,000-read budget) for a model
+  without aliases, so a generated wrapper also writes directly to a large live dataset
+  (pinned in `test/library.test.ts`).
+
+What stays in the app, because the generator cannot express it:
+
+- **Tolerant reads** of foreign and legacy data: Music Ontology (`mo:`), Pod Music's
+  `http://schema.org/` connector data, w3id.org media terms, untyped or language-tagged
+  literals, literal or blank-node artist/album references, ISO `schema:duration`,
+  `"1"` as a loved flag, and first-valid-value-wins over repeated values. The runtime
+  reads one exact datatype per field and drops ambiguous values; aliases are capped at
+  four and are migrated away on write.
+- **Playlist entries**: blank `schema:ListItem` nodes with `schema:position` and
+  `schema:item`. Generated wrappers address named subjects only, and composite links hold
+  one child, not an ordered collection.
+- **Instant allocation**: reusing a play's private instant and detaching shared ones.
+- **`media:msPlayed` writes**: the generated `xsd:integer` writer drops integers above
+  `Number.MAX_SAFE_INTEGER`, which the app has always written exactly.
+- **Alias clearing**: before a write the app clears the edited field's legacy predicates.
+
+### Exact divergences in the app's writes
+
+Pinned in `apps/suite/test/music/compatibility.test.ts`:
+
+- `media:durationSeconds` uses the shortest round-trip decimal spelling (`0.1`), not 21
+  significant digits (`0.100000000000000005551`). The value read back is unchanged.
+- A date after year 9999 (or before year 0) is written as a valid `xsd:dateTime`
+  (`20000-01-01T00:00:00.000Z`) instead of JavaScript's expanded-year form
+  (`+020000-…`). The app's reader parses dates with `Date`, so it skips such a play.
+- Negative zero durations are written as `"0"` (previously `"-0"`); the value read back
+  is the same.
+- An IRI containing DEL or any C1 control character (U+007F to U+009F, which includes
+  U+0085 NEXT LINE), as a value or a subject, is rejected where the old writer accepted
+  it: `RangeError` for a value, `TypeError` for a subject.
+- A blank-node subject is rejected by the generated wrapper with `TypeError`, for a
+  write and also for a clearing write (`undefined`), because the wrapper is built before
+  the value is examined. The old code wrote to a blank node. No app path produces one.
+- A value of the wrong JavaScript type (`isrc = 5`, `loved = "yes"`) is rejected with
+  `RangeError`; the old writer emitted `"5"^^xsd:integer` and `"yes"^^xsd:boolean`.
+
+The package pins the last three, and the year rule for both `startTime` and `endTime`,
+in `test/library.test.ts`.
 
 ## License
 

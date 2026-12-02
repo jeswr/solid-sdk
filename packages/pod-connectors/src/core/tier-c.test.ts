@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { readFileSync } from "node:fs";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { DataFactory, Parser, Store, Writer } from "n3";
@@ -9,8 +10,12 @@ import { appleHealthFileAdapter } from "../apple-health/file-adapter.js";
 import { bankStatementsFileAdapter } from "../bank-statements/file-adapter.js";
 import { chatgptFileAdapter } from "../chatgpt/file-adapter.js";
 import { goodreadsFileAdapter } from "../goodreads/file-adapter.js";
+import { letterboxdFileAdapter } from "../letterboxd/file-adapter.js";
 import { netflixFileAdapter } from "../netflix/file-adapter.js";
+import { pocketFileAdapter } from "../pocket/file-adapter.js";
 import { steamFileAdapter } from "../steam/file-adapter.js";
+import { storygraphFileAdapter } from "../storygraph/file-adapter.js";
+import { telegramFileAdapter } from "../telegram/file-adapter.js";
 import { uberFileAdapter } from "../uber/file-adapter.js";
 import { whatsappFileAdapter } from "../whatsapp/file-adapter.js";
 import { FEDERATION, FEDERATION_PROPERTIES } from "./federation-vocab.js";
@@ -21,6 +26,7 @@ import { PROV, Provenance } from "./provenance.js";
 import {
   createMemoryPod,
   fileImport,
+  ownerOnlyFixtureChecks,
   TEST_POD_ROOT,
   TEST_PROFILE_DOC,
   TEST_WEBID,
@@ -300,6 +306,64 @@ const fixtures: {
     types: [CLASSES.Invoice, FEDERATION.TransactionRecord, FEDERATION.Activity, FEDERATION.Agent],
     value: "GBP",
   },
+  // AUTHORED-BY Claude Opus 5.5 (the four export adapters below)
+  {
+    adapter: letterboxdFileAdapter,
+    items: 2,
+    name: "diary.csv",
+    text: 'Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\r\n2026-01-21,"Synthetic ""Orbit"", 🌍",2026,https://boxd.it/syn01,4.5,Yes,cosy,2026-01-20\r\n',
+    types: [
+      CLASSES.WatchAction,
+      FEDERATION.ListeningActivity,
+      CLASSES.Movie,
+      FEDERATION.CreativeWork,
+    ],
+    value: 'Synthetic "Orbit", 🌍',
+  },
+  {
+    adapter: pocketFileAdapter,
+    name: "ril_export.html",
+    text: '<!DOCTYPE html><h1>Unread</h1><!-- <a href="https://example.org/no">x</a> --><ul><li><a href="https://example.org/synthetic?q=1" time_added="1768900000" tags="a,b">Synthetic &amp; link 🌍</a></li></ul>',
+    types: [CLASSES.Bookmark],
+    value: "Synthetic & link 🌍",
+  },
+  {
+    adapter: storygraphFileAdapter,
+    name: "storygraph.csv",
+    text: 'Title,Authors,ISBN/UID,Read Status,Star Rating,Review\nSynthetic Stars,Synthetic Author,0441013597,read,3.5,"Good, 🌍"',
+    types: [CLASSES.Book, FEDERATION.CreativeWork],
+    value: "9780441013593",
+  },
+  {
+    adapter: telegramFileAdapter,
+    items: 2,
+    name: "result.json",
+    text: JSON.stringify({
+      name: "Synthetic Chat",
+      id: 42,
+      messages: [
+        { id: 1, type: "service", action: "create_group", text: "" },
+        {
+          id: 2,
+          type: "message",
+          date_unixtime: "1768900000",
+          from: "Synthetic Sender",
+          text: "Hello 🌍",
+        },
+        {
+          id: 3,
+          type: "message",
+          date_unixtime: "1768900060",
+          from: "Synthetic Peer",
+          reply_to_message_id: 2,
+          text: ["Hi ", { type: "bold", text: "there" }],
+          photo: "photos/photo_1.jpg",
+        },
+      ],
+    }),
+    types: [CLASSES.Message, FEDERATION.Note],
+    value: "Hello 🌍",
+  },
 ];
 
 const financialFixtures = fixtures.filter((fixture) =>
@@ -561,6 +625,8 @@ it.each(
     profileDocumentUrl: TEST_PROFILE_DOC,
     podRoot: TEST_POD_ROOT,
     fetch: pod.fetch,
+    verifyPrivateDestination: async () => true,
+    confirmPrivateWrite: async () => true,
   });
   expect(writer.webId).toBe(TEST_WEBID);
   const report = await runFileImport({
@@ -604,6 +670,7 @@ it.each([
     profileDocumentUrl: TEST_PROFILE_DOC,
     podRoot: TEST_POD_ROOT,
     fetch: pod.fetch,
+    ...ownerOnlyFixtureChecks,
   });
   const file = streamedFile("bank.csv", "Date,Description,Amount\n2026-01-01,Synthetic entry,1");
   await expect(
@@ -625,6 +692,7 @@ it.each([
     profileDocumentUrl: TEST_PROFILE_DOC,
     podRoot: TEST_POD_ROOT,
     fetch: pod.fetch,
+    ...ownerOnlyFixtureChecks,
   });
   const podWriter = { ...writer, webId };
   await expect(

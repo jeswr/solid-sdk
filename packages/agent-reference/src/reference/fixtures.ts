@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2 Sol
 /**
  * Synthetic fixtures for the reference runs: the issuers named in the explorer model
  * (Harbour Bank for balances, Paywell for pay), their signed statements with method, date
@@ -8,12 +10,12 @@
 import type { OdrlPolicy } from "@jeswr/solid-odrl";
 import type { Iri, JsonObject } from "../core/types.js";
 import { CLAIM, type EvidenceStatement, PREQUAL_OP, type WalletItem } from "../domains/mortgage.js";
+import { signClaim } from "../fixtures/credentials.js";
 import { NORTH, SAM } from "../fixtures/mortgage.js";
 import type { ItemTerms, RelianceProfile } from "../gates/common.js";
 import type { SigningKey } from "../mechanisms/jws.js";
 import type { SourceAuthorityRule } from "../mechanisms/trust.js";
 import { AWP, PURPOSE } from "../profile/vocabulary.js";
-import { signClaim } from "../scenarios/common.js";
 
 export const HARBOUR = "https://harbourbank.example/#org";
 export const PAYWELL = "https://paywell.example/#org";
@@ -68,7 +70,7 @@ export function issuerTerms(issuer: Iri, statement: Iri, label: string): ItemTer
   };
   return {
     policy,
-    recipientMustBe: { task: "mortgage lending", label: "a regulated lender" },
+    recipientMustBe: { task: "urn:role:mortgage-lending", label: "a regulated lender" },
   };
 }
 
@@ -131,11 +133,12 @@ export function decisionInPrinciple(input: {
   amount: number;
   at: string;
   conversation: Iri;
+  id?: Iri;
 }): JsonObject {
   const validUntil = new Date(Date.parse(input.at) + 92 * 86_400_000).toISOString();
   return {
     type: "DecisionInPrinciple",
-    id: `${input.conversation}#decision-in-principle`,
+    id: input.id ?? `${input.conversation}#decision-in-principle`,
     issuer: NORTH.party,
     subject: SAM.party,
     claimType: DECISION_CLAIM,
@@ -301,3 +304,5 @@ export function tellSam(s: Readonly<Record<string, unknown>>): string | undefine
   const d = s.decision as { amount: number; currency: string };
   return `North Bank has given you a decision in principle: they would lend up to $${d.amount.toLocaleString("en-US")}. It is valid until ${dateWords(String(s.validUntil))}, and it is not a binding offer.`;
 }
+
+export { MORTGAGE_CONTENT, MORTGAGE_PROFILE } from "../profile/mortgage.js";

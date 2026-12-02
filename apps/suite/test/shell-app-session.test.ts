@@ -99,6 +99,18 @@ it("uses the authenticated account and bounded fetch, with credential-free publi
   expect(listener).toHaveBeenCalledOnce();
 });
 
+it("passes the backend's revocable grant to the active Solid session", async () => {
+  const value = accounts();
+  const handle = { revoke: vi.fn() };
+  value.grantResource = vi.fn(async () => handle);
+  await mount(tree(value));
+  const pod = session();
+  if (pod.mode !== "solid") throw new Error("Expected Solid");
+  const url = "https://pod.example/bob/notes/note.ttl";
+  await expect(pod.grantResource?.(url)).resolves.toBe(handle);
+  expect(pod.accountId).toBe(alice.id);
+});
+
 it("keeps the same session for inert expired content while blocking its fetch handles", async () => {
   const value = accounts();
   const mounted = await mount(tree(value));
@@ -159,4 +171,32 @@ it("blocks old handles when a session provider unmounts during sign-out", async 
   await mounted.unmount();
   await expect(pod.fetch(alice.storageUrl)).rejects.toThrow("Sign in to continue");
   expect(value.fetch).not.toHaveBeenCalled();
+});
+
+it("offers the extension only where the shell registers its backend, and signs in through it", async () => {
+  const stub = { requestAccess: vi.fn(), disconnect: vi.fn() };
+  Object.defineProperty(window, "solid", { value: stub, configurable: true });
+  document.documentElement.setAttribute("data-solid-extension", "1");
+  try {
+    await mount(tree(accounts()));
+    expect(state.extension.present).toBe(false);
+    const value = { ...accounts(), backendKinds: ["solid", "extension"] as const };
+    const mounted = await mount(tree(value));
+    expect(state.extension).toEqual({ present: true, granted: false, webId: null });
+    expect(state.extensionError).toBeUndefined();
+    await act(() => state.connectExtension());
+    expect(value.signInWith).toHaveBeenCalledExactlyOnceWith("extension", { webId: "" });
+    expect(state.extensionError).toBeUndefined();
+    const failure = new Error("declined");
+    vi.mocked(value.signInWith).mockRejectedValue(failure);
+    await act(() => state.connectExtension());
+    expect(state.extensionError).toBe(failure);
+    vi.mocked(value.signInWith).mockResolvedValue(alice);
+    await act(() => state.connectExtension());
+    expect(state.extensionError).toBeUndefined();
+    await mounted.unmount();
+  } finally {
+    document.documentElement.removeAttribute("data-solid-extension");
+    Reflect.deleteProperty(window, "solid");
+  }
 });

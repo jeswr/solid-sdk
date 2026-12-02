@@ -1,3 +1,5 @@
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 /**
@@ -13,12 +15,18 @@ import { resolveContentType } from "../files/resolve-content-type";
 import { createListComparator, filterEntries, type ListEntry, type TypeFilter } from "../list";
 
 export type SortKey = "name" | "modified" | "size";
-export type ModifiedFilter = "today" | "7d" | "30d" | "year";
+export type ModifiedFilter = "today" | "7d" | "30d" | "year" | "custom";
+/** The Custom chip's bounds: inclusive local calendar days as `YYYY-MM-DD`. */
+export interface ModifiedRange {
+  readonly from?: string | undefined;
+  readonly to?: string | undefined;
+}
 export const MODIFIED_FILTERS: readonly { id: ModifiedFilter; label: string }[] = [
   { id: "today", label: "Today" },
   { id: "7d", label: "Last 7 days" },
   { id: "30d", label: "Last 30 days" },
   { id: "year", label: "This year" },
+  { id: "custom", label: "Custom" },
 ];
 export const TYPE_FILTER_LABELS: Record<TypeFilter, string> = {
   folders: "Folders",
@@ -36,12 +44,15 @@ const DAY = 86_400_000;
 export function toListEntry(item: DriveItem): ListEntry & { item: DriveItem } {
   return {
     url: item.url,
-    kind: item.kind === "folder" ? "container" : "resource",
+    kind: item.kind === "folder" && !item.workbook ? "container" : "resource",
     displayName: item.name,
     size: item.size ?? null,
     modified: item.modified ?? null,
-    contentType:
-      item.kind === "folder" ? null : (resolveContentType(item.name, item.contentType) ?? null),
+    contentType: item.workbook
+      ? "text/csv"
+      : item.kind === "folder"
+        ? null
+        : (resolveContentType(item.name, item.contentType) ?? null),
     item,
   };
 }
@@ -50,11 +61,56 @@ function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
-/** Within the modified range relative to `now` (local calendar days). */
+/** A real calendar day written `YYYY-MM-DD` (the `?from=` / `?to=` URL state), else `undefined`. */
+export function parseDay(value: string | null | undefined): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? "");
+  if (!match) return undefined;
+  const [year, month, day] = match.slice(1).map(Number) as [number, number, number];
+  const date = new Date(year, month - 1, day);
+  // Reject rolled-over days such as 31 February.
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? (value as string)
+    : undefined;
+}
+
+/** Local midnight `offset` days after a parsed day. */
+function dayStart(day: string, offset = 0): number {
+  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
+  return new Date(year, month - 1, date + offset).getTime();
+}
+
+/**
+ * The readable bounds of a custom range, earlier day first: a reversed range (typed, or left
+ * in the URL) means the same days, rather than silently matching nothing.
+ */
+export function orderedRange(range: ModifiedRange): { from?: string; to?: string } {
+  const from = parseDay(range.from);
+  const to = parseDay(range.to);
+  if (from && to && from > to) return { from: to, to: from };
+  return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+}
+
+/** Chip text for a custom range, e.g. "1 Nov 2026 – 5 Nov 2026", "From 1 Nov 2026". */
+export function modifiedRangeLabel(range: ModifiedRange, locale = "en-GB"): string {
+  const format = (day: string) =>
+    new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(dayStart(day));
+  const from = parseDay(range.from);
+  const to = parseDay(range.to);
+  if (from && to) return `${format(from)} – ${format(to)}`;
+  if (from) return `From ${format(from)}`;
+  if (to) return `Until ${format(to)}`;
+  return "Custom";
+}
+
+/**
+ * Within the modified range relative to `now` (local calendar days). `custom` bounds are
+ * inclusive days; a missing or unreadable bound leaves that side open.
+ */
 export function inModifiedRange(
   modified: Date | undefined,
   range: ModifiedFilter,
   now: Date,
+  custom: ModifiedRange = {},
 ): boolean {
   if (!modified) return false;
   const time = modified.getTime();
@@ -67,12 +123,18 @@ export function inModifiedRange(
       return time >= now.getTime() - 30 * DAY;
     case "year":
       return modified.getFullYear() === now.getFullYear();
+    case "custom": {
+      const { from, to } = orderedRange(custom);
+      return (!from || time >= dayStart(from)) && (!to || time < dayStart(to, 1));
+    }
   }
 }
 
 export interface ViewOptions {
   readonly types?: readonly TypeFilter[];
   readonly modified?: ModifiedFilter | undefined;
+  /** Bounds for `modified: "custom"`. */
+  readonly modifiedRange?: ModifiedRange | undefined;
   readonly sort?: { key: SortKey; dir: "asc" | "desc" };
   readonly now?: Date;
   readonly foldersFirst?: boolean;
@@ -92,7 +154,9 @@ export function viewItems<T extends DriveItem>(
   if (options.modified) {
     const range = options.modified;
     const now = options.now ?? new Date();
-    entries = entries.filter((entry) => inModifiedRange(entry.item.modified, range, now));
+    entries = entries.filter((entry) =>
+      inModifiedRange(entry.item.modified, range, now, options.modifiedRange),
+    );
   }
   const comparator = createListComparator({
     key: options.sort?.key ?? "name",
@@ -124,7 +188,10 @@ export function formatSize(item: Pick<DriveItem, "kind" | "size">, locale = "en"
 }
 
 /** Friendly type label for the details pane. */
-export function friendlyType(item: Pick<DriveItem, "kind" | "contentType" | "name">): string {
+export function friendlyType(
+  item: Pick<DriveItem, "kind" | "contentType" | "name" | "workbook">,
+): string {
+  if (item.workbook) return "Spreadsheet";
   if (item.kind === "folder") return "Folder";
   const type = resolveContentType(item.name, item.contentType) ?? "";
   if (type === "application/pdf") return "PDF document";

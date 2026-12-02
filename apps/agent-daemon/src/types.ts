@@ -1,12 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-c)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80b)
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80f)
 import type { AuditRecord, LedgerEntry } from "@jeswr/agent-audit";
 import type { Bounds, ChannelBinding, Cursor } from "@jeswr/agent-channels";
-import type { createExecutor, OutboxEntry } from "@jeswr/agent-executor";
+import type {
+  createExecutor,
+  OutboxEntry,
+  ProposalRelease,
+  SendBinding,
+} from "@jeswr/agent-executor";
 import type { ActionProposal } from "@jeswr/agent-model";
 import type { Gateway, ModelCall, ProposerContext } from "@jeswr/agent-model-gateway";
+import type { AgentRuntimeOptions } from "@jeswr/agent-reference";
 import type { Interpreter } from "@jeswr/agentic-legacy-bridge";
 import type { PodAuth } from "@jeswr/pod-auth";
 import type { NotificationsClient, Timers } from "@jeswr/pod-notifications";
+import type { ConnectorsJob } from "./connectors.js";
+import type { DaemonGatePort } from "./gate.js";
 import type { PodWorkspace } from "./workspace.js";
 
 export interface DaemonAccount {
@@ -24,6 +36,7 @@ export interface Checkpoints {
 export interface ProposalResult {
   readonly proposals: readonly ActionProposal[];
   readonly calls: readonly ModelCall[];
+  readonly refused?: readonly { id: string; reason: string }[];
 }
 /** Private, durable results keyed by account, source URL and inbound content digest. */
 export interface ProposalResults {
@@ -35,7 +48,14 @@ export interface ProposalResults {
 export interface ProcessLease {
   acquire(): Promise<() => Promise<void>>;
 }
+export type ProposerImplementation = NonNullable<AgentRuntimeOptions["core"]> & {
+  readonly kind: "model" | "program";
+};
+
 export interface DaemonOptions {
+  readonly gate: DaemonGatePort;
+  /** Trusted connector composition; runs independently of channel ingest. */
+  readonly connectors?: ConnectorsJob;
   readonly accounts: readonly DaemonAccount[];
   readonly workspace: PodWorkspace;
   readonly notifications: NotificationsClient;
@@ -44,15 +64,40 @@ export interface DaemonOptions {
   readonly checkpoints: Checkpoints;
   readonly proposalResults: ProposalResults;
   readonly gateway: Gateway;
-  readonly proposerContext: ProposerContext;
+  /** Trusted identity of the model or program that supplies proposals. */
+  readonly proposerImplementation?: ProposerImplementation;
+  readonly proposerContext: Omit<ProposerContext, "memoryRecall">;
+  readonly memory: { recall(query: string): Promise<unknown> };
+  /**
+   * Pairs staged `remember` proposals with verified owner approvals (createRememberApprovals).
+   * Settled on every maintenance pass under the lease, skipped while the agent is stopped;
+   * `proceed` re-checks the stop fence right before each memory write. A failed or quarantined
+   * record is logged as a count and never fences outbound effects.
+   */
+  readonly remember?: {
+    settle(options: {
+      proceed(): Promise<boolean>;
+    }): Promise<readonly { readonly status: string }[]>;
+  };
   /** Read trusted owner selections, never flags supplied by channel content. */
   readonly isFlagged: (account: string, thread: string) => Promise<boolean>;
   /**
-   * Finalize and idempotently project into the trusted outbox before pod publication.
-   * Return the exact executor entry with intent.termsDigest set to proposalTermsDigest(entry).
+   * Render and idempotently project the audited release before pod publication.
+   * Use the supplied signer or the configured inbound gate factory's release.
+   * Use createDaemonOutboxProjector to bind the gate summary and wire preview to the terms digest.
+   * Persist and return the exact executor entry.
    * The daemon durably caches that finalized proposal before publishing it or its audit evidence.
    */
-  readonly proposalWritten: (proposal: ActionProposal) => Promise<OutboxEntry>;
+  readonly project: (
+    proposal: ActionProposal,
+    sign: () => Promise<ProposalRelease>,
+  ) => Promise<OutboxEntry>;
+  /**
+   * The executor's send bindings, keyed by binding ID. Before publishing a projection, the
+   * daemon re-renders the released envelope and rebuilds the complete approval preview with
+   * the selected binding, exactly as the executor checks it before a send (CORE-OUT-7).
+   */
+  readonly bindings: Readonly<Record<string, SendBinding>>;
   readonly audit: {
     append(record: AuditRecord, at: string): Promise<unknown>;
     /** Read the same durable ledger used by append, including failed mirror writes. */
@@ -77,5 +122,6 @@ export interface Daemon {
 export interface AuthenticatedComposition {
   readonly auth: PodAuth;
   readonly daemon: Daemon;
+  readonly connectors?: ConnectorsJob;
   close(): Promise<void>;
 }

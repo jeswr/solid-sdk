@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -15,8 +16,10 @@ import { serialize } from "@jeswr/rdf-serialize";
 import { parseWacAllow } from "@jeswr/storage-capabilities";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { mapConcurrent } from "../../../../lib/parallel";
 import { resolveContentType } from "../files/resolve-content-type";
 import { DriveResource } from "../model/model";
+import { canWriteFromWacAllow } from "../open-with/docs";
 import {
   type AccessBinding,
   type AccessState,
@@ -26,6 +29,7 @@ import {
   type ConfirmAccess,
   DriveAccessChangedError,
   DriveAccessError,
+  type EndpointCapture,
   type OwnAccess,
   ownAccessGuards,
   policyOwner,
@@ -58,6 +62,7 @@ import { DriveDeletePendingError, deletionControl, isDeletionFailure } from "./d
 import { protectionLedger } from "./protection-ledger";
 import { containerData, containsGraph, isomorphicGraph, relocate, sameGraph } from "./rdf";
 import { sourceOperation } from "./source-operations";
+import { withWorkbook } from "./workbook";
 
 export type { ContainerPolicy } from "./ancestors";
 export { policyArchiveOf } from "./ancestors";
@@ -78,6 +83,13 @@ export interface DriveItem {
   readonly url: string;
   readonly name: string;
   readonly kind: "folder" | "file";
+  /** A validated Sheets workbook; still a folder for whole-container operations. */
+  readonly workbook?: true;
+  /**
+   * A direct child of Sheets whose workbook metadata couldn't be read. It stays a browsable
+   * folder, but rename and move stay off, as for a workbook, until a later read settles it.
+   */
+  readonly workbookUnknown?: true;
   readonly contentType?: string;
   readonly size?: number;
   readonly modified?: Date;
@@ -90,7 +102,10 @@ export interface DriveItem {
 export interface WriteOptions {
   readonly contentType: string;
   /** Rewritten restore: install the archived source ACL before any payload. */
-  readonly restoreFrom?: ResourceIdentity;
+  readonly restoreFrom?: ResourceIdentity & {
+    /** Keep-both already has the bytes to recover. Only read the source identity and ACL. */
+    readonly recoveryBody?: Blob;
+  };
   /** `"*"`: fail with {@link DriveConflictError} when the target exists. */
   readonly ifNoneMatch?: "*";
   /** Overwrite only this version. */
@@ -140,14 +155,21 @@ export interface DriveClient {
     url: string,
     options?: { ifMatch: string; readonly verifyHeaders?: ResourceAssertion["verifyHeaders"] },
   ): Promise<DriveItem>;
-  read(url: string): Promise<Blob>;
+  read(url: string, options?: ReadOptions): Promise<Blob>;
   /**
    * The body when it is at most `limit` bytes, else `undefined`. Checks Content-Length first and
    * stops reading at the cap, so an oversized or lying response never fills memory.
    */
-  readLimited(url: string, limit: number): Promise<Blob | undefined>;
+  readLimited(
+    url: string,
+    limit: number,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<Blob | undefined>;
   /** Bytes and validator from the same GET, for subsequent conditional deletion. */
-  readVersion(url: string): Promise<{
+  readVersion(
+    url: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<{
     body: Blob;
     etag?: string;
     /** The GET's Content-Type, including its declared charset. */
@@ -155,7 +177,11 @@ export interface DriveClient {
     /** The GET's effective user write permission, when advertised. */
     writable?: boolean;
     readonly verifyHeaders?: ResourceAssertion["verifyHeaders"];
+    /** The same discovery as JSON, for a save queued offline (sst-8xm.74.1). */
+    readonly discovery?: EndpointCapture;
   }>;
+  /** Rebuild the check for a discovery captured by readVersion, when a queued save replays. */
+  discoveryVerifier(url: string, capture: EndpointCapture): ResourceAssertion["verifyHeaders"];
   /** Parsed RDF and its validator; `undefined` when the resource does not exist. */
   readRdf(
     url: string,
@@ -248,6 +274,29 @@ export type DriveErrorKind =
   | "upload-not-certified"
   | "partial-failure"
   | "invalid-trash-record";
+
+export interface ReadOptions {
+  /** Cancels the request and the body read. */
+  readonly signal?: AbortSignal;
+  /**
+   * Most bytes to read: a larger Content-Length is refused before the body is read, and the
+   * body read stops at the cap. Either way the read rejects with {@link ReadLimitError}.
+   */
+  readonly limit?: number;
+  /**
+   * Read as `readLimited` does: the URL and the final response must be in the signed-in
+   * storage and redirects are refused. For bytes handed to the OS (native saves).
+   */
+  readonly ownStorage?: boolean;
+}
+
+/** A bounded read found a body over its `limit`. */
+export class ReadLimitError extends Error {
+  constructor(readonly url: string) {
+    super(`Larger than the read limit at ${url}`);
+    this.name = "ReadLimitError";
+  }
+}
 
 export class DriveError extends Error {
   constructor(
@@ -677,12 +726,11 @@ export function createSolidDriveClient(options: {
 
   const list: DriveClient["list"] = async (url, opts) => {
     await provision.check(url, false, options.provision !== false);
-    return Promise.all(
-      (await listing(url, opts)).items.map(async (item) => ({
-        ...item,
-        ...(await protection(item.url)),
-      })),
-    );
+    // Each Sheets child costs two requests; a large Sheets folder mustn't start them all at once.
+    return mapConcurrent((await listing(url, opts)).items, async (item) => ({
+      ...(await withWorkbook(item, storageUrl, http)),
+      ...(await protection(item.url)),
+    }));
   };
 
   const prepareContentTargets = async (targets: readonly string[]): Promise<void> => {
@@ -732,9 +780,12 @@ export function createSolidDriveClient(options: {
     };
   };
 
-  const readVersion: DriveClient["readVersion"] = async (url) => {
+  const readVersion: DriveClient["readVersion"] = async (url, opts) => {
     await provision.check(url);
-    const response = await ensureOk(await http(url), url);
+    const response = await ensureOk(
+      await (opts?.signal ? http(url, { signal: opts.signal }) : http(url)),
+      url,
+    );
     rememberType(url, response.headers);
     const body = await response.blob();
     const etag = response.headers.get("etag");
@@ -744,13 +795,16 @@ export function createSolidDriveClient(options: {
       ...(response.headers.has("content-type")
         ? { contentType: response.headers.get("content-type") as string }
         : {}),
+      // A public file is answered without credentials, so its WAC-Allow may be the anonymous
+      // view: only an identified requester's missing Write means read-only. The save still
+      // goes through the server's (authenticated) access check.
       writable:
-        parseWacAllow(response.headers.get("wac-allow") ?? "")?.user.includes("write") ?? false,
+        canWriteFromWacAllow(response.headers.get("wac-allow")) ??
+        parseWacAllow(response.headers.get("wac-allow") ?? "") !== undefined,
       verifyHeaders: access.captureEndpoint(url, response.headers),
+      discovery: access.endpointCapture(url, response.headers),
     };
   };
-
-  const read: DriveClient["read"] = async (url) => (await readVersion(url)).body;
 
   // Native preview and save reads hand bytes to the OS, so they stay inside the
   // signed-in pod: the request and the final response must both be in storage,
@@ -773,15 +827,39 @@ export function createSolidDriveClient(options: {
     }
   };
 
-  const readLimited: DriveClient["readLimited"] = async (url, limit) => {
+  const readLimited: DriveClient["readLimited"] = async (url, limit, opts) => {
     if (!inStorage(url)) throw new DriveError("forbidden", 403, url);
     await provision.check(url);
-    const response = await ensureOk(await http(url, { redirect: "error" }), url);
+    const response = await ensureOk(
+      await http(url, { redirect: "error", ...(opts?.signal ? { signal: opts.signal } : {}) }),
+      url,
+    );
     if (response.redirected || (response.url !== "" && !inStorage(response.url))) {
       await response.body?.cancel().catch(() => undefined);
       throw new DriveError("forbidden", 403, url);
     }
     rememberType(url, response.headers);
+    return boundedBody(response, limit);
+  };
+
+  const read: DriveClient["read"] = async (url, opts = {}) => {
+    const signal = opts.signal ? { signal: opts.signal } : {};
+    if (opts.ownStorage) {
+      const body = await readLimited(url, opts.limit ?? Number.POSITIVE_INFINITY, signal);
+      if (!body) throw new ReadLimitError(url);
+      return body;
+    }
+    if (opts.limit === undefined) return (await readVersion(url, signal)).body;
+    await provision.check(url);
+    const response = await ensureOk(await http(url, signal), url);
+    rememberType(url, response.headers);
+    const body = await boundedBody(response, opts.limit);
+    if (!body) throw new ReadLimitError(url);
+    return body;
+  };
+
+  /** The body when it is at most `limit` bytes; stops reading once it is over. */
+  async function boundedBody(response: Response, limit: number): Promise<Blob | undefined> {
     const type = response.headers.get("content-type") ?? "";
     const declared = response.headers.get("content-length");
     if (declared !== null && Number(declared) > limit) {
@@ -806,7 +884,7 @@ export function createSolidDriveClient(options: {
       parts.push(value);
     }
     return new Blob(parts as BlobPart[], { type });
-  };
+  }
 
   const readRdf: DriveClient["readRdf"] = async (url) => {
     await provision.check(url);
@@ -1399,7 +1477,12 @@ export function createSolidDriveClient(options: {
     requirePolicy(policy, ["protect-ancestors", "owner-only"]);
     access.assertContentDestination(url);
     if (opts.restoreFrom) {
-      const source = await snapshot(opts.restoreFrom.url, true, opts.restoreFrom.verifyHeaders);
+      const source = await snapshot(
+        opts.restoreFrom.url,
+        true,
+        opts.restoreFrom.verifyHeaders,
+        opts.restoreFrom.recoveryBody,
+      );
       if (source.etag !== opts.restoreFrom.etag) throw new DriveError("conflict", 412, source.url);
       const recoveryOwner = recoveryOwnerFor((source.binding as AccessBinding).source, source.demo);
       await provision.guard(url, true);
@@ -1625,6 +1708,7 @@ export function createSolidDriveClient(options: {
     url: string,
     bodies: boolean,
     approvedDiscovery?: ResourceAssertion["verifyHeaders"],
+    recoveryBody?: Blob,
   ): Promise<SourceSnapshot> => {
     if (bodies) await provision.check(url);
     const policy = (headers: Headers): Promise<AccessState> =>
@@ -1660,13 +1744,16 @@ export function createSolidDriveClient(options: {
         ...(binding ? { binding } : {}),
       };
     }
-    const response = await ensureOk(await http(url, bodies ? undefined : { method: "HEAD" }), url);
+    const response = await ensureOk(
+      await http(url, bodies && !recoveryBody ? undefined : { method: "HEAD" }),
+      url,
+    );
     approvedDiscovery?.(response.headers);
     const etag = response.headers.get("etag") ?? undefined;
     validator(url, etag);
     const own = await policy(response.headers);
     const binding = bodies ? await bindAccess(access, url, url, false, own) : undefined;
-    const body = bodies ? await response.blob() : undefined;
+    const body = recoveryBody ?? (bodies ? await response.blob() : undefined);
     const capturedDiscovery = access.captureEndpoint(url, response.headers);
     const verifyHeaders: ResourceAssertion["verifyHeaders"] = (headers) => {
       approvedDiscovery?.(headers);
@@ -1681,10 +1768,13 @@ export function createSolidDriveClient(options: {
       access: own,
       verifyHeaders,
       ...(binding ? { binding } : {}),
-      ...(bodies
+      ...(body
         ? {
-            body: body as Blob,
-            contentType: response.headers.get("content-type") ?? "application/octet-stream",
+            body,
+            contentType:
+              recoveryBody?.type ??
+              response.headers.get("content-type") ??
+              "application/octet-stream",
           }
         : {}),
     };
@@ -3088,10 +3178,15 @@ export function createSolidDriveClient(options: {
       bindRecoveryPolicy(url, captured, scopeFor(this));
     },
     list,
-    stat,
+    async stat(url, opts) {
+      const item = await stat(url, opts);
+      // Conditional operation checks retain the raw HEAD boundary.
+      return opts ? item : withWorkbook(item, storageUrl, http);
+    },
     read,
     readLimited,
     readVersion,
+    discoveryVerifier: (url, capture) => access.verifyCapture(url, capture),
     readRdf,
     exclusive(urls, work) {
       return sourceOperation(

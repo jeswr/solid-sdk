@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The per-domain CODEGEN CONFIG — the committed, hashed input that supplies the
  * guard flags a SHACL profile cannot express (design §7.2): the subject
@@ -16,6 +17,8 @@ import { isSafeAbsoluteIri, type ManifestScalar } from "@jeswr/model-runtime";
 
 /** Per-field guard configuration (only the flags SHACL cannot express live here). */
 export interface FieldConfig {
+  /** Explicit item-node ordering; these are full, distinct predicate IRIs. */
+  ordered?: { position: string; value: string };
   /** Explicit whitespace-only string policy (never inferred from minimum length). */
   nonBlank?: boolean;
   /** `build` drops an empty-string value. */
@@ -38,6 +41,13 @@ export interface FieldConfig {
   requiredFailClosed?: boolean;
   /** Force the http(s) scheme filter (usually derived from an `^https?://` pattern). */
   iriScheme?: "http-https" | "https";
+  /**
+   * Opt-in exact mapping for an `xsd:decimal` field: the TS type becomes `string`
+   * holding the exact decimal lexical (scale preserved), never a JS number. Absent ⇒
+   * the default number mapping. Rejected on any other datatype (including the integer
+   * subtypes) and alongside `sh:in` or a numeric bound that is not a safe integer.
+   */
+  decimal?: "exact";
 }
 
 export interface EntityConfig {
@@ -110,23 +120,6 @@ export interface CodegenConfig {
   entities: AnyEntityConfig[];
 }
 
-/** Validate before any config namespace is used to parse, mint or emit RDF. */
-export function validateConfig(config: CodegenConfig): void {
-  if (!isSafeAbsoluteIri(config.shapesBase)) {
-    throw new TypeError("shapesBase must be a safe absolute IRI");
-  }
-}
-
-/** Look up the FLAT entity config for a target class (composite configs are excluded). */
-export function entityConfigFor(
-  config: CodegenConfig,
-  targetClass: string,
-): EntityConfig | undefined {
-  return config.entities.find(
-    (e): e is EntityConfig => !isCompositeConfig(e) && e.targetClass === targetClass,
-  );
-}
-
 /** The guard keys a FieldConfig may set (used by the fidelity traceability check). */
 export const FIELD_CONFIG_GUARD_KEYS = [
   "nonBlank",
@@ -140,4 +133,112 @@ export const FIELD_CONFIG_GUARD_KEYS = [
   "sanitizeText",
   "requiredFailClosed",
   "iriScheme",
+  "decimal",
 ] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A present config value that must be an object. An array or a primitive has no keys to
+ * check, so it would pass the closed-key check and be read as "nothing configured".
+ */
+function assertObject(value: unknown, what: string): value is Record<string, unknown> {
+  if (value === undefined) return false;
+  if (!isRecord(value)) throw new TypeError(`${what} must be an object`);
+  return true;
+}
+
+/** A present object whose every value must be a string (a prefix or link-target map). */
+function assertStringMap(value: unknown, what: string): void {
+  if (!assertObject(value, what)) return;
+  for (const [key, entry] of Object.entries(value))
+    if (typeof entry !== "string") throw new TypeError(`${what} "${key}" must be a string`);
+}
+
+function assertClosedKeys(value: unknown, allowed: readonly string[], what: string): void {
+  if (!assertObject(value, what)) return;
+  for (const key of Object.keys(value))
+    if (!allowed.includes(key)) throw new TypeError(`${what} has unknown key "${key}"`);
+}
+
+const FIELD_CONFIG_KEYS = ["ordered", ...FIELD_CONFIG_GUARD_KEYS] as const;
+
+/**
+ * The config is a closed vocabulary: a misspelt key (`"decimals": "exact"`) would
+ * otherwise be ignored and silently generate the default behaviour (for a decimal, the
+ * lossy number mapping). `$comment` is the one free-text key, at the top level only.
+ * A value of the wrong shape where an object belongs (an array-valued field config, say)
+ * is rejected for the same reason.
+ */
+function assertKnownConfigKeys(config: CodegenConfig): void {
+  assertClosedKeys(config, ["shapesBase", "prefixes", "entities", "$comment"], "codegen config");
+  assertStringMap(config.prefixes, "codegen config prefixes");
+  if (!Array.isArray(config.entities))
+    throw new TypeError("codegen config entities must be an array");
+  config.entities.forEach((entity: unknown, index) => {
+    if (!isRecord(entity)) throw new TypeError(`codegen config entity ${index} must be an object`);
+    const where = `codegen config entity ${String(entity.name)}`;
+    const fieldsOf = (fields: unknown, keys: readonly string[], owner: string) => {
+      if (!assertObject(fields, `${owner} fields`)) return;
+      for (const [field, fieldConfig] of Object.entries(fields))
+        assertClosedKeys(fieldConfig, keys, `${owner} field ${field}`);
+    };
+    if (isCompositeConfig(entity as unknown as AnyEntityConfig)) {
+      assertClosedKeys(entity, ["name", "kind", "root", "nodes"], where);
+      if (!isRecord(entity.nodes)) throw new TypeError(`${where} nodes must be an object`);
+      for (const [nodeName, node] of Object.entries(entity.nodes)) {
+        const owner = `${where} node ${nodeName}`;
+        if (!isRecord(node)) throw new TypeError(`${owner} must be an object`);
+        assertClosedKeys(node, ["targetClass", "fragment", "fields", "links"], owner);
+        fieldsOf(node.fields, [...FIELD_CONFIG_KEYS, "rename"], owner);
+        assertStringMap(node.links, `${owner} links`);
+      }
+    } else {
+      assertClosedKeys(entity, ["targetClass", "name", "subject", "fields"], where);
+      if (!isRecord(entity.subject)) throw new TypeError(`${where} subject must be an object`);
+      assertClosedKeys(entity.subject, ["convention"], `${where} subject`);
+      fieldsOf(entity.fields, FIELD_CONFIG_KEYS, where);
+    }
+  });
+}
+
+/** Validate before any config namespace is used to parse, mint or emit RDF. */
+export function validateConfig(config: CodegenConfig): void {
+  if (!isSafeAbsoluteIri(config.shapesBase)) {
+    throw new TypeError("shapesBase must be a safe absolute IRI");
+  }
+  assertKnownConfigKeys(config);
+  assertClassOwnership(config);
+}
+
+/** A class cannot silently select the first of competing flat/composite configs. */
+export function assertClassOwnership(config: CodegenConfig): void {
+  const owners = new Map<string, { index: number; name: string; composite: boolean }>();
+  config.entities.forEach((entity, index) => {
+    const composite = isCompositeConfig(entity);
+    const targets = isCompositeConfig(entity)
+      ? Object.values(entity.nodes).map((node) => node.targetClass)
+      : [entity.targetClass];
+    for (const target of targets) {
+      const prior = owners.get(target);
+      // The compiler already checks re-use within/across composites. Keep those
+      // diagnostics, while rejecting flat claims that previously shadowed configs.
+      if (prior && prior.index !== index && (!prior.composite || !composite))
+        throw new TypeError(
+          `target class ${target} has more than one entity config: ${prior.name} and ${entity.name}`,
+        );
+      owners.set(target, { index, name: entity.name, composite });
+    }
+  });
+}
+
+/** Look up the FLAT entity config for a target class (composite configs are excluded). */
+export function entityConfigFor(
+  config: CodegenConfig,
+  targetClass: string,
+): EntityConfig | undefined {
+  return config.entities.find(
+    (e): e is EntityConfig => !isCompositeConfig(e) && e.targetClass === targetClass,
+  );
+}

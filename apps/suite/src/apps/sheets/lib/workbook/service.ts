@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
+import type { WorkbookCollaboration } from "../collaboration/persistence";
 import { validateCommentSnapshot } from "../comments/anchors";
 import type {
   CreateWorkbookInput,
@@ -13,25 +14,59 @@ import type {
   WorkbookVersion,
 } from "../contract";
 import {
+  PrivateWorkbookError,
   WorkbookConflictError,
   WorkbookLinkError,
   WorkbookNotFoundError,
   WorkbookPartialSaveError,
 } from "../contract";
 import { createSheetStorage, type Snapshot, type WorkbookMetadata, workbookLayout } from "../model";
-import { assertSharedWorkbook, assertWorkbook, directChild, slug } from "./layout";
+import { createVersionHistory } from "../versions";
+import {
+  assertSharedWorkbook,
+  assertWorkbook,
+  directChild,
+  sharedWorkbookFiles,
+  slug,
+} from "./layout";
 import type { ProjectedSheet } from "./projection";
 import { registration } from "./registration";
 import { hasStatus, resources, strongEtag } from "./resources";
 
+function isInstanceId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value !== "." && value !== "..";
+}
+
 export function createWorkbookService(options: WorkbookServiceOptions): WorkbookService {
   const root = new URL("sheets/", options.podRoot).href;
   const storage = createSheetStorage(options.fetch, options.podRoot);
+  const { grantResource } = options;
   const publicFetch = options.publicFetch ?? globalThis.fetch;
   const io = resources(storage);
   const now = options.now ?? (() => new Date());
   const register = registration(options, root);
   const checked = (container: string) => assertWorkbook(root, container);
+  const collaborations = new Map<string, WorkbookCollaboration>();
+
+  const histories = new Map<string, ReturnType<typeof createVersionHistory>>();
+  function versions(container: string) {
+    const own = container.startsWith(root) && directChild(root, container);
+    container = own ? checked(container) : assertSharedWorkbook(root, container);
+    let history = histories.get(container);
+    if (!history) {
+      history = createVersionHistory({
+        container,
+        fetch: own
+          ? options.fetch
+          : (input, init) => publicFetch(input, { ...init, credentials: "omit" }),
+        author: options.webId,
+        now,
+        readOnly: !own,
+      });
+      histories.set(container, history);
+    }
+    return history;
+  }
 
   async function writeSheets(
     container: string,
@@ -148,6 +183,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     container: string,
     source = storage,
     readOnly = false,
+    attempt = 0,
   ): Promise<OpenedWorkbook> {
     const layout = workbookLayout(container);
     try {
@@ -155,15 +191,29 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         source.loadIndex(container),
         source.loadSnapshot(container),
       ]);
+      const viewOnly = readOnly || index.readOnly === true || snapshot.readOnly === true;
+      // Creation already assigns a UUID. Give snapshots without an ID one before the first
+      // collaborative mount, with the exact snapshot validator we just read.
+      let snapshotEtag = strongEtag(snapshot.etag, layout.snapshot);
+      if (!viewOnly && !isInstanceId(snapshot.value.id)) {
+        const value = { ...snapshot.value, id: crypto.randomUUID() };
+        try {
+          const published = await storage.saveSnapshot(container, value, { ifMatch: snapshotEtag });
+          snapshotEtag = await io.snapshotEtag(container, value, published);
+          snapshot.value = value;
+        } catch (error) {
+          if (hasStatus(error, 412) && attempt < 3)
+            return read(container, source, readOnly, attempt + 1);
+          throw error;
+        }
+      }
       return {
         container,
         metadata: index.value,
         snapshot: snapshot.value,
-        ...(readOnly || index.readOnly === true || snapshot.readOnly === true
-          ? { readOnly: true }
-          : {}),
+        ...(viewOnly ? { readOnly: true } : {}),
         version: {
-          snapshotEtag: strongEtag(snapshot.etag, layout.snapshot),
+          snapshotEtag,
           indexEtag: strongEtag(index.etag, layout.index),
           derived: {},
         },
@@ -178,22 +228,28 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
   }
 
   async function open(container: string): Promise<OpenedWorkbook> {
-    return read(checked(container));
+    container = checked(container);
+    histories.delete(container);
+    return read(container);
   }
 
-  async function openShared(container: string): Promise<OpenedWorkbook> {
+  async function openShared(
+    container: string,
+    shared: { account?: boolean } = {},
+  ): Promise<OpenedWorkbook> {
     const url = assertSharedWorkbook(root, container);
-    // Sessions cannot authorize a foreign workbook. Public reads never use session
-    // credentials, and the storage transport bounds them to this URL with no redirects.
-    const anonymous: typeof fetch = (input, init) =>
-      publicFetch(input, { ...init, credentials: "omit" });
+    // Public reads never use session credentials. An account read relies on the session's
+    // grants for the index and snapshot. Either way the storage transport bounds reads to this URL
+    // with no redirects, and the workbook stays view-only.
+    const transport: typeof fetch = shared.account
+      ? options.fetch
+      : (input, init) => publicFetch(input, { ...init, credentials: "omit" });
     try {
-      return await read(url, createSheetStorage(anonymous, url), true);
+      const opened = await read(url, createSheetStorage(transport, url), true);
+      return shared.account ? { ...opened, account: true } : opened;
     } catch (error) {
       if (error instanceof WorkbookNotFoundError && error.reason === "forbidden")
-        throw new WorkbookLinkError(
-          "You need access from the owner's pod; opening private workbooks shared from another pod is not supported yet",
-        );
+        throw new PrivateWorkbookError(shared.account ? "denied" : "private");
       if (error instanceof RedirectRefusedError)
         throw new WorkbookLinkError(
           "This shared spreadsheet redirects to another address. Open a direct workbook link.",
@@ -206,9 +262,17 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     container: string,
     snapshot: Snapshot,
     base: WorkbookVersion,
-    saveOptions: { force?: boolean; title?: string } = {},
+    saveOptions: { force?: boolean; title?: string; snapshotCurrent?: boolean } = {},
   ): Promise<SaveResult> {
     container = checked(container);
+    const collaboration = collaborations.get(container);
+    try {
+      await collaboration?.flush();
+    } catch (error) {
+      // A log retired by a restore elsewhere is a conflict the user resolves, not a retryable failure.
+      if (collaboration?.isRetired) throw new WorkbookConflictError(container);
+      throw error;
+    }
     snapshot = validateCommentSnapshot(snapshot);
     if (snapshot.charts !== undefined)
       snapshot = (await import("../charts/spec")).validateChartSnapshot(snapshot);
@@ -223,9 +287,12 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     const snapshotMatch = saveOptions.force
       ? await io.etag(layout.snapshot, null)
       : base.snapshotEtag;
+    const history = versions(container);
+    const acknowledgeVersion = await history.beforeSave(snapshotMatch, saveOptions.snapshotCurrent);
     const publishedSnapshot = await io.authoritative(container, () =>
       storage.saveSnapshot(container, snapshot, { ifMatch: snapshotMatch }),
     );
+    if (acknowledgeVersion()) await history.prune().catch(() => {});
     let snapshotEtag = base.snapshotEtag;
     let pendingVerification: WorkbookVersion["pendingVerification"] = { snapshot };
     const derived: Record<string, string> = {};
@@ -349,7 +416,16 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       }
       await io.remove(url);
     }
+    // Close this browser's publisher before deleting its log or durable mirror.
+    await collaborations
+      .get(container)
+      ?.destroy()
+      .catch(() => {});
     await descend(container);
+    const { clearWorkbookMirrors } = await import("../collaboration/persistence");
+    await clearWorkbookMirrors(options.webId, container);
+    const { clearOfflineCopy } = await import("../collaboration/offline-copy");
+    await clearOfflineCopy(options.webId, container);
   }
 
   async function list(): Promise<WorkbookSummary[]> {
@@ -389,16 +465,62 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
 
   return {
     root,
+    webId: options.webId,
+    versions,
+    async collaborate(container, snapshot, readOnly) {
+      const own = container.startsWith(root) && directChild(root, container);
+      container = own ? checked(container) : assertSharedWorkbook(root, container);
+      if (own && !readOnly && !isInstanceId(snapshot.id)) {
+        const opened = await open(container);
+        snapshot = { ...snapshot, id: opened.snapshot.id as string };
+      }
+      const { WorkbookCollaboration } = await import("../collaboration/persistence");
+      const transport: typeof fetch = own
+        ? options.fetch
+        : (input, init) => publicFetch(input, { ...init, credentials: "omit" });
+      const instanceId = isInstanceId(snapshot.id) ? snapshot.id : undefined;
+      const collaboration = new WorkbookCollaboration(
+        new URL(instanceId ? `collab/${encodeURIComponent(instanceId)}/` : "collab/", container)
+          .href,
+        transport,
+        readOnly || !own,
+        undefined,
+        own ? options.webId : undefined,
+        {
+          workbook: container,
+          async isCurrent() {
+            try {
+              return (await storage.loadSnapshot(container)).value.id === instanceId;
+            } catch (error) {
+              if (hasStatus(error, 404) || hasStatus(error, 410)) return false;
+              throw error;
+            }
+          },
+        },
+      );
+      await collaboration.open(snapshot);
+      collaborations.set(container, collaboration);
+      const destroy = collaboration.destroy.bind(collaboration);
+      collaboration.destroy = async () => {
+        if (collaborations.get(container) === collaboration) collaborations.delete(container);
+        await destroy();
+      };
+      if (typeof window !== "undefined") collaboration.watch(options.subscribe ?? (() => () => {}));
+      return collaboration;
+    },
     list,
     create,
-    async createFromCsv({ title, csv, sheetName = "Sheet1" }) {
+    async createFromCsv({ title, csv, sheetName = "Sheet1", delimiter }) {
       const { csvToWorkbook } = await import("../univer-spike");
-      return create({
-        title,
-        snapshot: csvToWorkbook("new", title, [
-          { id: "sheet1", name: sheetName, csv },
-        ]) as unknown as Snapshot,
+      const { readDelimited, tableCells } = await import("../csv/import");
+      const table = readDelimited(csv, { delimiter });
+      const workbook = csvToWorkbook("new", title, [{ id: "sheet1", name: sheetName, csv: "" }]);
+      Object.assign(workbook.sheets.sheet1 as object, {
+        rowCount: Math.max(1, table.rows.length),
+        columnCount: Math.max(1, table.rows[0]?.length ?? 0),
+        cellData: tableCells(table),
       });
+      return create({ title, snapshot: workbook as unknown as Snapshot });
     },
     async createFromXlsx({ title, data }) {
       const { readXlsx } = await import("../xlsx");
@@ -406,6 +528,22 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     },
     open,
     openShared,
+    ...(grantResource && {
+      grantShared: async (container: string) => {
+        const files = sharedWorkbookFiles(assertSharedWorkbook(root, container));
+        // Start both grants during the click, then clean up even if only one succeeded.
+        const results = await Promise.allSettled(files.map(async (url) => grantResource(url)));
+        const revoke = () => {
+          for (const result of results) if (result.status === "fulfilled") result.value.revoke();
+        };
+        const failure = results.find((result) => result.status === "rejected");
+        if (failure) {
+          revoke();
+          throw failure.reason;
+        }
+        return { revoke };
+      },
+    }),
     save,
     rename,
     async copy(container, title) {

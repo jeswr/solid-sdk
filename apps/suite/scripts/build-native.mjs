@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
@@ -9,7 +10,12 @@ import { checkNative } from "./check-native.mjs";
 import { writeCsp } from "./csp-hashes.mjs";
 import { nativeSettings } from "./native-settings.mjs";
 import { checkServerFeatures, filesUnder, writeManifest } from "./route-manifest.mjs";
-import { includeNativeSource, stageCalendarRoutes } from "./stage-native.mjs";
+import {
+  clearStage,
+  includeNativeSource,
+  pruneFullPayloads,
+  stageCalendarRoutes,
+} from "./stage-native.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 // Browser instrumentation and its in-memory session never enter the distributable export.
@@ -26,8 +32,11 @@ const adaptations = [
   "app sessions follow the native shell account, with signed-out fallback outside the shell",
   "shell demo account disabled; demo-pod modules replaced by inert stand-ins",
   "Drive preview interception uses the plain /drive/p/[ref] route on native",
+  "Univer hyphenation patterns for languages other than en-us are excluded (auto-hyphenation is never enabled)",
+  "__next._full.txt RSC payloads excluded; static-export navigation reads the identical index.txt",
 ];
-await rm(stage, { recursive: true, force: true });
+// Keeps Next's upgrade-reminder retry receipt, so a build it stopped once continues on retry.
+await clearStage(stage);
 await rm(www, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
 await cp(join(root, "src"), join(stage, "src"), {
@@ -187,6 +196,7 @@ await new Promise((resolve, reject) => {
         NEXT_PUBLIC_APP_BASE_URL: info.appBaseUrl,
         NEXT_PUBLIC_PUBLIC_SUITE_URL: info.publicSuiteUrl,
         NEXT_PUBLIC_CLIENT_ID_URL: info.clientIdUrl,
+        NEXT_PUBLIC_PUSH_RELAY_URL: info.pushRelayUrl ?? "",
         // The demo pod is web-only; staging replaces it with inert stand-ins.
         NEXT_PUBLIC_SUITE_DEMO: "0",
         NEXT_TELEMETRY_DISABLED: "1",
@@ -199,6 +209,8 @@ await new Promise((resolve, reject) => {
   );
 });
 await cp(join(stage, "out"), www, { recursive: true });
+const pruned = await pruneFullPayloads(www);
+console.log(`Native export: ${pruned} bytes of duplicate __next._full.txt payloads removed`);
 await writeFile(join(www, "build-info.json"), `${JSON.stringify(info, null, 2)}\n`);
 await writeManifest({
   appDir: join(stage, "src/app"),

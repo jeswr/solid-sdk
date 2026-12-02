@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   Button,
   EmptyState,
@@ -16,7 +18,12 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { StartSomethingNew } from "@/components/templates/start-something-new";
+import { SharedCard } from "@/lib/shared/shared-card";
+import { domainItemKey } from "../lib/model/discovery";
+import "@/lib/shared/shared.css";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
+import { useConnectors } from "../state/connectors";
 import {
   connectedSources,
   connectorsForDomain,
@@ -30,15 +37,21 @@ import { useHomeAccess } from "../state/use-home-access";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
 import { useHomeSession } from "./home-app";
-import { HomeCard } from "./home-card";
+import { HomeCard, HomeConnectionsContext } from "./home-card";
 import { HomeHeader } from "./home-header";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
+import { HomeAgentPermissions } from "./permissions/home-agent-permissions";
+import { useHomeLabels } from "./use-home-labels";
 
 export function HomePage({ domain }: { domain: string }) {
+  const t = useT();
+  const labels = useHomeLabels();
   const session = useHomeSession();
   const loaded = useDomainItems(session);
+  // One read of the connector records for the whole list, not one per card.
+  const [connections] = useConnectors(session.webId);
   const access = useHomeAccess(session, loaded.updated);
   const { hidden } = useItemActions(session);
   const visibleItems = loaded.items.filter((item) => !hidden.has(item.url));
@@ -59,7 +72,10 @@ export function HomePage({ domain }: { domain: string }) {
   const [page, setPage] = useState({ domain, filter: search.get("types"), limit: 24 });
   const limit = page.domain === domain && page.filter === search.get("types") ? page.limit : 24;
   const items = data.items.filter((item) => item.domain.id === entry.id);
-  const sections = sectionsFor(entry, items, selected, limit);
+  const sections = sectionsFor(entry, items, selected, limit).map((section) => ({
+    ...section,
+    label: labels.type(section),
+  }));
   const sources = connectedSources(items, session.storageUrl);
   const [online, setOnline] = useState(true);
   const [now, setNow] = useState(Date.now);
@@ -124,6 +140,9 @@ export function HomePage({ domain }: { domain: string }) {
         asOf={data.loadedAt}
         onRetry={retry}
       />
+      <HomeAgentPermissions />
+      <StartSomethingNew session={session} />
+      {domain === "personal" ? <SharedCard /> : null}
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
@@ -133,7 +152,7 @@ export function HomePage({ domain }: { domain: string }) {
         <div className="hm-domain-heading">
           <h2 id="hm-domain-heading">
             <DomainIcon name={entry.icon} size={24} />
-            {entry.label}
+            {labels.domain(entry)}
           </h2>
           {canAdd ? (
             <Button ref={addButton} variant="outline" onClick={openAdd} disabled={!online}>
@@ -147,7 +166,7 @@ export function HomePage({ domain }: { domain: string }) {
           </p>
         ) : null}
         <FilterChips
-          label={`${entry.label} data types`}
+          label={t("home.dataTypes", { domain: labels.domain(entry) })}
           options={entry.dataTypes}
           value={selected}
           onChange={filter}
@@ -208,9 +227,14 @@ export function HomePage({ domain }: { domain: string }) {
                 </Button>
               </p>
             ) : null}
+            {data.limited.size ? (
+              <p className="hm-notice" role="status">
+                {limitNote(data.limited)}
+              </p>
+            ) : null}
             {!items.length ? (
               <EmptyState
-                title="Nothing here yet"
+                title={t("home.empty")}
                 body="Connect a service or add something yourself."
                 icon={<DomainIcon name={entry.icon} size={32} />}
                 primaryAction={
@@ -229,7 +253,7 @@ export function HomePage({ domain }: { domain: string }) {
             ) : !sections.length ? (
               <EmptyState
                 variant="filtered-empty"
-                title="No items match these filters"
+                title={t("home.noMatches")}
                 onClearFilters={() => filter(entry.dataTypes.map((type) => type.id))}
               />
             ) : (
@@ -249,17 +273,19 @@ export function HomePage({ domain }: { domain: string }) {
                     </div>
                     {/* biome-ignore lint/a11y/noRedundantRoles: preserve list semantics in Safari with list-style none */}
                     <ul className="hm-grid" role="list" aria-label={`${section.label} items`}>
-                      {section.items.map((item) => (
-                        <HomeCard
-                          key={`${item.url}|${item.dataType?.id}`}
-                          item={item}
-                          view={
-                            data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
-                          }
-                          storage={session.storageUrl}
-                          webId={session.webId}
-                        />
-                      ))}
+                      <HomeConnectionsContext.Provider value={connections}>
+                        {section.items.map((item) => (
+                          <HomeCard
+                            key={domainItemKey(item)}
+                            item={item}
+                            view={
+                              data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
+                            }
+                            storage={session.storageUrl}
+                            webId={session.webId}
+                          />
+                        ))}
+                      </HomeConnectionsContext.Provider>
                     </ul>
                   </section>
                 ))
@@ -290,4 +316,16 @@ export function HomePage({ domain }: { domain: string }) {
       ) : null}
     </div>
   );
+}
+
+/** Plain-language note for documents that hold more records than Home lists at once. */
+function limitNote(limited: ReadonlyMap<string, { shown: number; total: number }>): string {
+  let shown = 0;
+  let total = 0;
+  for (const entry of limited.values()) {
+    shown += entry.shown;
+    total += entry.total;
+  }
+  const where = limited.size === 1 ? "one large import" : `${limited.size} large imports`;
+  return `Showing ${shown.toLocaleString("en")} of ${total.toLocaleString("en")} records from ${where}.`;
 }

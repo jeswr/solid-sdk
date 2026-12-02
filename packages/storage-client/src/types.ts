@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // ADR-003 §1, verbatim except where marked "Extension".
 
 import type { DatasetCore, Quad } from "@jeswr/fetch-rdf";
@@ -61,6 +62,12 @@ export interface ReadResult {
   etag: string | null;
   contentType: string | null;
   lastModified: Date | null;
+  /**
+   * The response's declared `Content-Length` (a non-negative safe integer), or null when it is
+   * absent or malformed. Advisory only: the stream may deliver more or fewer bytes (compression,
+   * a lying server), so never use it as a bound. Optional so existing ReadResult fakes stay valid.
+   */
+  contentLength?: number | null;
   /** Memento-Datetime on an immutable version, when supplied by the server. */
   mementoDatetime?: Date | null;
   /** null on 304 / HEAD. */
@@ -75,7 +82,15 @@ export interface ReadResult {
   /** LWS linkset; Solid describedby. */
   metadataUrl: string | null;
   kind: ResourceKind;
-  /** WAC-Allow / linkset-derived permissions of the caller, when the server tells us. */
+  /**
+   * WAC-Allow / linkset-derived permissions of the caller, when the server tells us. Solid: null
+   * when WAC-Allow `user` grants nothing beyond `public` (and not every mode), because reactive
+   * authentication answers public resources anonymously and that view is not the signed-in
+   * agent's. A `false` mode is a denial for the identified requester; null means unknown.
+   * Null withholds granted modes too: `user="read write",public="read write"` is null, not
+   * `write: true`, and an ACP `user` narrower than `public` (an actual denial) is also null. Treat
+   * null as "ask the server": attempt the request and let it authorize.
+   */
   allow: { read: boolean; write: boolean; append: boolean; control: boolean } | null;
 }
 export interface RdfReadResult {
@@ -195,15 +210,17 @@ export interface StorageClient {
       accept?: string;
       ifNoneMatch?: string;
       range?: { start: number; end?: number };
+      /** Maximum bytes consumed from the body or buffered accessors. Unbounded when omitted. */
+      maxBytes?: number;
       signal?: AbortSignal;
       /** Additional HTTP headers; Accept, Range and If-None-Match remain option-controlled. */
       headers?: RequestInit["headers"];
     },
   ): Promise<ReadResult>;
-  /** read + parseRdf (fetch-rdf). Accept: text/turtle, application/ld+json. Throws 'not-rdf' when the body is not RDF. */
+  /** Read and parse RDF with a 16 MiB default body cap. Throws 'not-rdf' for non-RDF. */
   readRdf(
     url: string,
-    opts?: { ifNoneMatch?: string; signal?: AbortSignal },
+    opts?: { ifNoneMatch?: string; signal?: AbortSignal; maxBytes?: number },
   ): Promise<RdfReadResult>;
   write(url: string, body: Body, opts: WriteOptions): Promise<WriteResult>;
   /** Serialise with rdf-serialize (Turtle) and write. `ifMatch` mandatory. */
@@ -238,6 +255,6 @@ export interface StorageClient {
   ): Promise<{ etag: string | null }>;
 
   /** Path helpers that respect the backend's containment model. LWS: `up` link (HEAD if unknown); Solid: path arithmetic. */
-  parentOf(url: string): Promise<string | null>;
+  parentOf(url: string, opts?: { signal?: AbortSignal }): Promise<string | null>;
   isWithinStorage(url: string): boolean;
 }

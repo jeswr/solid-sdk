@@ -6,11 +6,17 @@ import { DataFactory as df } from "n3";
 import { z } from "zod";
 import { auditSpecialRead } from "./audit.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
-import { assertion, type MemoryClientInfo, MemoryNode, memoryContext } from "./memory-context.js";
+import {
+  assertion,
+  existingPolicy,
+  type MemoryClientInfo,
+  MemoryNode,
+  memoryContext,
+} from "./memory-context.js";
 import { PD, purposeDenied } from "./personal-policy.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
-import { defineTool, type PodTool, toolText } from "./tool.js";
+import { AUDITED_READ_HINTS, defineTool, type PodTool, READ_HINTS, toolText } from "./tool.js";
 
 const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const SCHEMA = "https://schema.org/";
@@ -95,11 +101,7 @@ export function createPersonalTools(
   async function context(purpose: z.infer<typeof purposeSchema>) {
     // The read-only port makes a missing policy an error, never an implicit grant.
     const ctx = memoryContext(pod, true, client);
-    const permits = purposeFilter(
-      await ctx.store.writeDefaultPolicy(),
-      purpose,
-      ctx.client.clientId,
-    );
+    const permits = purposeFilter(await existingPolicy(ctx.store), purpose, ctx.client.clientId);
     return { ...ctx, permits };
   }
   return [
@@ -109,6 +111,7 @@ export function createPersonalTools(
         aliases: [],
         title: "Get profile contacts",
         readOnly: true,
+        annotations: READ_HINTS,
         description:
           "Read the owner's in-pod WebID name, emails and phones under pd:Contact policy. Requires purpose and configured clientInfo.",
         inputSchema: z.object({ purpose: purposeSchema }),
@@ -165,6 +168,7 @@ export function createPersonalTools(
         aliases: [],
         title: "Get addresses",
         readOnly: true,
+        annotations: AUDITED_READ_HINTS,
         description:
           "Read definitely-true Current owner addresses, at now or an ISO date/instant. Calendar validity bounds are inclusive. Requires purpose and configured clientInfo.",
         inputSchema: z.object({ purpose: purposeSchema, at: instantSchema.optional() }),
@@ -227,6 +231,7 @@ export function createPersonalTools(
         aliases: [],
         title: "Query health facts",
         readOnly: true,
+        annotations: AUDITED_READ_HINTS,
         description:
           "Read definitely-true Current owner health facts only with an explicit purpose permit. Requires a successful private audit write and readOnly:false.",
         inputSchema: z.object({

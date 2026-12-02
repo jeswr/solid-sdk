@@ -22,19 +22,30 @@ export interface Profile {
   oidcIssuers: string[];
 }
 
+/** The avatar becomes an `<img src>`: accept only an absolute HTTPS URL without credentials. */
+function httpsUrl(value: string | null | undefined): string | undefined {
+  if (!value || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+}
+
 /**
  * Read a Solid WebID profile into a plain {@link Profile}.
  *
  * @throws {import("@jeswr/fetch-rdf").RdfFetchError} on transport / non-2xx / parse failure.
  * Authentication has already been verified by pod-auth; this reads display metadata only.
  */
-export async function readProfile(webId: string, fetchImpl: typeof fetch): Promise<Profile> {
-  const { dataset } = await fetchRdf(webId, { fetch: fetchImpl });
+export async function readProfile(
+  webId: string,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Profile> {
+  const { dataset } = await fetchRdf(webId, { fetch: fetchImpl, ...(signal && { signal }) });
   const agent = new Agent(webId, dataset, DataFactory);
   return {
     webId,
     name: agent.name ?? webId,
-    avatarUrl: agent.photoUrl ?? undefined,
+    avatarUrl: httpsUrl(agent.photoUrl),
     storages: [...agent.pimStorage],
     oidcIssuers: [...agent.oidcIssuer],
   };

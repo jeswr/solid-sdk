@@ -1,16 +1,83 @@
 ---
 name: suite-sdk
-description: Use when working on @jeswr/suite-sdk accounts, registration, notifications, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, or pod-backed preferences and offline preference replay.
+description: Use when working on @jeswr/suite-sdk's ./react entry, encodeRef/decodeRef route refs, classifyError, deriveSuiteCaps, accounts, resource grants (useResourceGrants), registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, PWA installation, or scoped undo/redo history and useUndoStack.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/suite-sdk
 
-The root exposes SDK-APP-02's `AccountsProvider` / `useAccounts()`, SDK-APP-05's `useRegistration()` and SDK-APP-07's `useNotify()`, `useInbox()` and
+The root exposes SDK-APP-02's `AccountsProvider` / `useAccounts()` and `useResourceGrants()`, SDK-APP-05's `useRegistration()` and SDK-APP-07's `useNotify()`, `useInbox()` and
 notification builders. SDK-APP-09's search facade lives at `@jeswr/suite-sdk/search`; SDK-APP-11's
 pod-backed preferences live at `@jeswr/suite-sdk/preferences`. Application shell wiring is separate.
 Do not infer that the other planned SDK facade APIs are implemented.
+
+## One entry point and pure helpers (`./react`, SDK-APP-01)
+
+Apps import `@jeswr/suite-sdk/react` (A-1). It re-exports the root, `./offline`, `./search` and
+`./preferences`, plus the pure helpers below. It has no `"use client"` directive, so server routes
+can call `decodeRef` and `classifyError`. The hook modules it re-exports keep their own directive.
+Keep new hooks in modules that carry `"use client"`, and keep pure helpers free of React.
+The pure helpers also have their own subpaths, `@jeswr/suite-sdk/refs` (the ref codecs and
+`RefError`) and `@jeswr/suite-sdk/errors` (`classifyError`, `ErrorCategory`). Server components
+and framework-free models import those, so they do not load the whole façade (offline, accounts,
+search); `./react` keeps re-exporting the same bindings.
+
+- `encodeRef(url)` / `decodeRef(ref)` (A-18): base64url without padding of `new URL(url).href`.
+  Only http(s) URLs encode (`TypeError` otherwise). `decodeRef` accepts only canonical refs and
+  throws `RefError` for anything else; routes render 404. Canonical means both the base64url
+  (non-zero trailing bits are rejected, so each URL has exactly one ref) and the URL
+  (`new URL(href).href === href`). `encodeIdentifierRef` / `decodeIdentifierRef` keep an RDF
+  identifier verbatim (no URL normalisation) for subject IRIs; decoding rejects aliases and any
+  identifier containing control characters, ASCII space or `\`. Unicode spaces are preserved.
+  A decoded ref may name any http(s) origin: routes must still scope it to the user's storage
+  before fetching or linking. `decodeRef(ref, { within: storageRoot })` does that scoping and
+  throws `RefError` (render 404) for a URL outside the root: another origin (scheme, host or
+  port, so `http:` fails for an `https:` root), a path that is not at or below the root's path on
+  a segment boundary (`/alice-evil/` and `/alice` both fail for `/alice/`; a root without a
+  trailing slash gets one), userinfo, or a segment holding `%2F`/`%5C` or an encoded dot segment.
+  Dot segments are already resolved by the canonical-URL check, so `/alice/../bob` is `/bob`. An
+  invalid root (not http(s), or with userinfo, query or fragment) throws `TypeError`. Prefer
+  `within` whenever the route knows the storage root; `DecodeRefOptions` is exported.
+- `classifyError(error, online = navigator.onLine)` maps errors to the 01-§9 UI categories that
+  suite-ui's `errorStateCopy` renders (A-7). The mapping table:
+  - every `StorageErrorCode` by code: `network` becomes `offline` when offline, else `unreachable`;
+    428 (`precondition-required`), `not-rdf`, `scope`, `bad-request` and `invalid-response` become
+    `unknown`; 405 and 415 become `unsupported`;
+  - `CapabilitiesError`: `network` as above; `description-unreachable` becomes `reauth` (401),
+    `forbidden` (403) or `unreachable`; other codes become `unknown`;
+  - pod-auth `IssuerNotAuthorizedError` and `UnknownAccountError` become `reauth`;
+  - objects with a storage `code`, then an HTTP `status` (0 = network); everything else is
+    `unknown`.
+  Never inspect raw errors in UI code.
+- `deriveSuiteCaps(features, { hasInbox?, selfRegistration? })` is the pure boolean view of the
+  ADR-002 `Features`. Every feature-backed boolean is `state === "available"` (unknown and
+  unavailable are false):
+  - `accessControl` is the model when available, else `none`;
+  - `publicLinks` and `authenticatedAgentGrants` require WAC or ACP; `grantExpiry` and
+    `grantPurpose` require ODRL grants;
+  - `move` requires native move;
+  - `notifyAgents` means Solid;
+  - `accessRequests` is the one composite: the LWS service feature, or Solid with `hasInbox`.
+    `features.accessRequests` describes only the LWS service, so its `unavailable` (normal for an
+    authoritative Solid description) does not disable inbox (LDN) requests;
+  - `quota` is always false;
+  - `patchMediaTypes` is the de-duplicated union of the patch formats.
+
+## PWA installation (`./pwa`)
+
+`installPrompt` is a shared browser install-prompt store. Call `installPrompt.start(window)`
+in a root provider effect and return its cleanup. It captures `beforeinstallprompt` before
+Settings mounts and shares one listener set across roots. `useInstallPrompt()` exposes
+`status`: `unavailable`, `available`, `prompting`, `ios` (Safari Share instructions), or
+`installed` (standalone/iOS standalone/window controls overlay, or installation accepted).
+Call `installPrompt.install()` directly from a user gesture; it returns `accepted`,
+`dismissed`, or null when no prompt is available, and propagates browser errors. Prompts
+are consumed once, including dismissal or failure. `appinstalled` and display-mode changes
+clear deferred prompts. Render install controls only in Settings; installed apps hide them.
+`createInstallPromptStore()` provides isolated stores for tests or independent roots;
+`useInstallPrompt(store)` accepts one. No listeners or browser globals are used during SSR.
 
 ## Accounts (`SDK-APP-02`)
 
@@ -23,6 +90,11 @@ or session state here. Existing usePodAuth/useNotify/useInbox/registration consu
 core and its fetch. Empty managers use the anonymous lifecycle adapter; login delegates to add.
 Subscribe only after React commit, refresh immediately after subscribing to cover render races,
 and unsubscribe on replacement/unmount. Keep snapshots cached between change events.
+
+`useResourceGrants()` returns `{ supported, grants, grant, revoke, isWithinGrantedScope }` for the
+active core's pod-auth resource grants (the one consented foreign-grant mechanism). It subscribes to
+the core's `grants` event through `useSyncExternalStore`; the signed-out adapter reports
+`supported: false`. Call `grant` only from a consent click naming the origin.
 
 A single account is a manager with one account; no single-session fallback is needed. Existing
 PodAuthProvider usage remains supported. Read pod-auth's skill for per-account boundaries, scoped
@@ -52,6 +124,8 @@ conflict-copy and merge behavior. Keep this hook's tests at 100% coverage.
 Read `packages/pod-access/SKILL.md` for notification API details. Use `PodAuthProvider` from
 `@jeswr/pod-auth/react`; never create another auth session or modify credentials in this facade.
 The notifier cache belongs to the current identity and must reset on lifecycle/account changes.
+Bind notifications to the session WebID; an explicit activity actor cannot replace it.
+Missing session WebIDs return `reason: "unauthenticated"` without sending.
 Recipient protocol hints describe the recipient, independently of the current identity's protocol.
 Preserve the explicit DNS-pinning requirement for Node transports and all redirect refusals.
 
@@ -181,3 +255,183 @@ tab updates. Test preferences source with real memory Solid/LWS operations and f
 keep the explicit `src/preferences/**` 100% statement/branch/function/line threshold.
 
 Public API changes must update this skill and README together.
+
+## Notification summaries (`./digest`)
+
+Pure, transport-independent and without React or I/O. Adapt source records to
+`DigestNotification`: epoch-millisecond `time`, stable id, kind/category, app, title, read,
+optional actor, target, urgent and blocking. `classifyUrgency` recognises access requests,
+security/sign-in, direct mentions, blocking agent approvals and explicit urgent flags.
+`buildDigest(records, { since, now })` includes `(since, now]`, deduplicates ids and emits
+app/thread/category groups ordered urgent, unread, newest, id, with agent activity/approval
+counts and an English headline. Output is capped at 50 groups / 100 ids per group; counts
+include all eligible records. `summarise(digest): Promise<string>` is explicit opt-in and
+makes the call async; failures propagate. Never invoke a remote summariser implicitly.
+
+Delivery adapters pass `digestedIds: []` initially, then the prior digest's `digestedIds`.
+When present, receipts replace the lower timestamp boundary so older, late-loaded items are
+included back to `since - lateWindow` (default 7 days). Invalid/future times remain excluded.
+Output `digestedIds` is an LRU of at most 500 receipts: every listed record is refreshed, and
+within one listing the least urgent/read/oldest are dropped first, so absent receipts never
+displace listed ones. Persist it per account. Items carry `key` (`digestGroupKey`) for matching
+live records to a group; never match a whole group through the capped `notificationIds`.
+`unread` counts all unread eligible records, including omitted groups, for desktop delivery.
+
+`nextDigestTime(schedule, now, tz = 'UTC')` returns a Date strictly after now, null for off.
+Modes: off, hourly, daily (`time`), twice-daily (`times: [first, second]`). Times use HH:MM.
+Quiet-hour slots defer until the period ends, including midnight wrap; equal endpoints
+mean no quiet interval. IANA zones use Intl: daily folds choose the first occurrence and
+spring gaps shift forward by their duration. Hourly schedules include both occurrences of a repeated hour. `isDue(lastDelivered, schedule, now, tz?)`
+uses the same slots, catches up missed delivery and treats null or future delivery times as immediately due outside
+quiet hours. Applications own account lifecycle, durable watermarks, wake-up and delivery.
+Keep all branches covered at 100%; update this skill and README with public API changes.
+
+`inQuietHours(quiet, now, tz = "UTC")` exposes the same quiet-hours predicate for delivery
+adapters; reuse it rather than duplicating midnight-wrap rules in applications.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+## Smart chips (`./chips`, `./chips/tiptap`)
+
+`./chips/core` is a dependency-free leaf for chip types, validation, text helpers and routes.
+Tiptap is an optional peer used only by `./chips/tiptap`.
+
+`ChipRef` carries `{ iri, kind, label, app? }`. `chipCandidates(query, { search, contacts,
+limit?, signal? })` consumes the existing `Search` callable, merges contacts/known WebIDs,
+ranks label prefixes first and deduplicates exact IRIs. Search errors propagate.
+`resolveChip(iri, { fetch, label?, kind? })` reads display metadata through fetch-rdf and
+wrapper accessors. Its bounded 30-second cache belongs to the supplied session transport.
+Unreadable resources keep the stored label and a lock icon; non-RDF files retain their
+stored metadata. Use `podScopedFetch(fetch, roots)` from `./pod-scoped-fetch`: only
+`isOwnPodIri(iri, roots)` descendants of a root use the session transport, with redirects
+refused. Chips pass only the user's storage; extra roots are for containers an opened resource
+owns. Foreign reads bypass it with credentials omitted, no referrer, no native cache, and follow
+redirects. Mount resolution is for own-pod resources only;
+foreign resources resolve on explicit hover/focus. Server callers still need DNS pinning.
+
+`createChipExtension()` on the separate `./chips/tiptap` entry is a framework-neutral inline
+atom with `{iri, kind, label}` attributes and ordinary anchor HTML. Pasted person chips, and
+those dropped from outside the editor, become plain links (`downgradePastedPeople`), so a paste
+never sends mentions. Consumers provide picker
+and node-view integration. No new domain model or search index is created. `chipQuery`,
+`chipText` and `textChips` support plain-text composers, preserving kind and resource IRI.
+
+`mentionNotification(resource, mentionedWebId, title)` sends a title bounded to 120 characters;
+never pass body text or raw chip markup. `addedChipRefs(before, after)` diffs exact person IRIs.
+`htmlChipRefs` reads raw absolute HTTP(S) href attributes, never browser-resolved URLs.
+`notifySavedHtml/Text(session, resource, before, after, title)` diff loaded/last-saved content
+before invoking a transport/actor-scoped notifier. Call only after acknowledged local writes,
+never on imports or remote merges. Rich collaborative editors track local transaction deltas
+and pass those to `notifySavedChips(session, resource, beforeRefs, afterRefs, title)`.
+`createChipPeople` caches contact/profile candidates per loader; supply the app's contact-model
+adapter. `createChipSearch` adapts shell results and known people without a new index.
+`chipHref(ref, encodeRef)` builds suite routes using the caller's resource encoder.
+
+`createMentionNotifier({ actor, notify, receipts })` validates/builds each draft before claiming,
+skips self/nonpeople, isolates per-ref failures and never retries an ambiguous send. Receipts
+must be durable and account scoped. Browser receipts provide at-most-once attempts on that
+browser, without cross-device guarantees; distributed deduplication needs a shared receipt store.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+
+## Shared items (`./shared`, sst-iool)
+
+`sharedItemsFromInbox(notifications, { storageUrl?, now? })` projects only share Announce
+notifications into `SharedItem` records. Pass the user's `storageUrl`: resources inside it
+(pod-scope containment, not origin) are never "shared with me". Announced resources outside it
+must be public HTTPS (`isPublicHttpsUrl`: no `http:`, credentials, loopback, private or
+link-local addresses, `.local`/single-label/cloud-internal names; judged by name and IP literal,
+no DNS); anything else is dropped. Every projected item carries `announced: true`, which
+`mergeSharedItems` keeps even when a local "opened" record merges in, so callers keep such items
+preview-only (`previewOnly: item.announced`) however the record was later merged. A `published` claim later than
+`now + SHARED_CLOCK_SKEW_MS` (5 minutes) is dropped, so a future date can neither pin an item to
+the top nor outrank a hide. Sender, title and role are unverified assertions. `fromAnotherPod`
+flags an actor that cannot be placed in the resource's pod: different origins always, and on
+the user's own host pod roots at the user's storage depth (path-based multi-pod hosts). Callers
+display the resource origin first and label announcement senders and roles as unverified. No
+grants or resource reads occur here.
+
+`isShareNotification(n)` is the share Announce test `sharedItemsFromInbox` applies (summary
+`Shared with you as …` and an http(s) object without credentials), regardless of storage.
+`shareNotificationUrls(candidates, { fetch, webId, storageUrl, publicFetch?, inbox?, pinningFetch?, signal?, maxItems? })`
+returns the candidate inbox members that are share Announces, read through the pod-access inbox
+reader. It requests only the profile (skipped when `inbox` is given), the inbox container and
+the candidates; every other URL is answered locally with 404, which the reader skips. Home's
+Requests page uses it so share notifications, which `listRequests` reports as unreadable, are
+not counted as unreadable requests. An abort rejects, even one during discovery. Credentials stay
+inside `storageUrl` (`podScopedFetch`: session fetch, redirects refused); a profile outside it is
+read through `publicFetch` (or a credential-free global fetch), and an inbox outside it is never
+read.
+
+`readSharedInbox({ webId, storageUrl, fetch, publicFetch?, pinningFetch?, signal?, maxItems? })`
+is the Shared with me read, confined the same way. It returns `{ status: "ok", notifications,
+truncated, limit }`, `{ status: "none" }` (a profile naming no inbox, or a missing inbox) or
+`{ status: "failed", reason }` with `reason` one of `network`, `forbidden`, `lws-no-ldn` (an LWS
+profile has no LDN inbox) or `outside-storage`, so callers can show an error with Retry instead of
+an empty state. The bound is `SHARED_INBOX_LIMIT` (100, Requests' bound); one extra member is read
+to set `truncated`, and the newest `limit` notifications read are returned (the container listing
+order decides which members are read at all). Aborts reject.
+
+`resolveSuiteResource(hints, { encodeRef, encodeContactRef?, shared?, storageUrl?, previewOnly?, hints? })`
+is the single resource-to-app/route resolver for search and Shared. RDF types match canonical
+`@jeswr/suite-vocab` IRIs (including known legacy aliases), never arbitrary local names.
+MIME, filename and path hints supply display classifications; search passes `hints: false` so
+only RDF types choose an app and generic rows stay in Drive (and in Drive-scoped search). A hint
+never turns a container into a file: untyped containers are Drive folders, except Sheets'
+native `sheets/<name>/` workbook layout. Shared routes require native formats and routers that
+can open shared resources: Tasks trackers (`wf:Tracker`, or untyped `.ttl` directly in
+`tasks/projects/`), and native Docs documents / Sheets containers inside the user's storage
+(pod-scope containment, never origin). Other resources fall back to Drive: containers open the
+folder view, files the preview. Callers set `previewOnly` for unverified inbox resources outside
+the user's storage or with an actor from another pod. Document references omit fragments; Tasks search keeps
+the task subject. `classifySharedItem` delegates to this resolver. `sharedApps` exports the
+runtime list underlying `SharedApp`.
+
+`isDirectChild` is the common fail-closed document layout check; `isSuiteDocsDocument` applies
+it to Drive's native Docs scope. `mergeSharedItems(...sources)` deduplicates exact URLs newest
+first (undated last), fills missing fields, and prefers names from local app/open sources over
+inbox titles regardless of date. Inputs are never mutated. `latestSharedEntries` preserves
+Drive's stable insertion order for equal dates and its existing NaN comparison behavior.
+
+Storage belongs to callers: `sharedAccountKey` keeps Tasks' encoded WebID key convention,
+`parseSharedEntries` validates stored lists, and `sharedItemsForAccount` prevents fallback
+memory from crossing accounts. `hideSharedItem` stores `{ url, hiddenAt }`; `visibleSharedItems`
+suppresses only records with no `sharedAt`/`openedAt` later than `hiddenAt`. Hide with
+`sharedHiddenAt(record)` (the later of now and the record's own dates) so a skewed sender date
+cannot outrank the hide. Persist hidden
+entries per WebID, validate with `isHiddenSharedItem`, and clear them when the user reopens a
+resource. Tasks removal must forget its cache entry and remove its preference entry. Reject
+stale callbacks on session replacement. `removeSharedItem` and `isSharedUrlEntry` remain generic
+URL-list helpers. Only `shareNotificationUrls` performs I/O.
+
+## Undo (`./undo`, UX-6)
+
+`createUndoStack({ limit?: number, now?: () => number, isRetryable?: (error) => boolean })`
+is framework-independent. Push `UndoEntry` (`label`, `scope`, async `undo(signal)`, optional
+`redo(signal)` and epoch-ms `expiresAt`) and retain its ID for the toast. `undo(scope)` and
+`redo(scope)` select latest live history; `undoById(id)` addresses one pending undo.
+Results: `done` (with the entry's `id` and `label`), `nothing`, `busy`, `expired`, or `failed` with `error`.
+`canUndo(scope)`/`canRedo(scope)` report live entries; subscribers are notified on expiry. One operation runs
+at a time across scopes. Failed entries are dropped unless explicitly retryable; retries
+keep their original position. Expired entries never run. Push clears only its scope's
+redo history, including a running undo's future redo. History defaults to 50 entries per
+scope (undo plus redo); the positive integer limit drops oldest entries.
+
+`entries(scope?)` lists pending undo entries oldest first; `canRedo` means a redo callback
+exists. Unfiltered snapshots are stable between changes. `subscribe` returns cleanup.
+`useUndoStack(stack)` is exported from the existing React root and uses
+`useSyncExternalStore`, with an empty server snapshot. Keep this hook and stack at 100%
+coverage. `UndoItem`, `UndoStackOptions`, `UndoEntry`, `UndoStack` and `UndoResult` are
+exported from `./undo`. There is no API report in this package.
+
+Own the stack per authenticated session; clear on replacement/sign-out. `clear()` aborts
+in-flight work and fences late settlements. Callbacks must pass/check the signal before
+I/O and local mutations. No auth, React, toast or app policy belongs in the stack module.
+The shell's `useUndo()` injects the current app scope and supplies the toast and shortcuts.
+Shell-level actions (notification tray) use `pushShell`, filed under the `shell` scope that
+Ctrl/Cmd+Z consults after the route's scope, with a short `expiresAt`. The shortcut only
+consumes the key when a live entry exists and the event is not already `defaultPrevented`;
+an app that owns undo marks the event handled (capture-phase listener) or declares
+`data-undo-scope="native"` on its surface (whiteboard, spreadsheet grid).
+Capture completion state before a Tasks change, push only after success, and undo/redo
+through the existing persistence adapter (see README). Do not duplicate app undo logic
+in this package. Update README and this skill together for public API changes.

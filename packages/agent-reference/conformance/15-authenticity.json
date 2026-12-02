@@ -1,0 +1,84 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "schema": "agent-conformance/0.1",
+  "document": "15-authenticity.md",
+  "requirements": [
+    {
+      "id": "AY-1",
+      "status": "document-only",
+      "code": ["src/wire/jws-compact.ts", "src/wire/data-integrity-proof.ts"],
+      "tests": ["test/wire.test.ts", "test/wire-proof-graphs.test.ts"],
+      "traces": ["mortgage-main--authenticity-data-integrity.json"],
+      "reasons": [],
+      "note": "The profiles identify the protected canonical bytes or RDF graph."
+    },
+    {
+      "id": "AY-2",
+      "status": "partly",
+      "code": [
+        "src/wire/authenticity.ts",
+        "src/wire/jws-compact.ts",
+        "src/wire/data-integrity-proof.ts"
+      ],
+      "tests": ["test/wire.test.ts", "test/wire-proof-graphs.test.ts"],
+      "traces": ["mortgage-main--authenticity-data-integrity.json"],
+      "reasons": [],
+      "note": "JWS verification refuses an alg outside the configuration or different from the pinned key, and Data Integrity refuses another cryptosuite in wire-proof-graphs.test.ts, but no test exercises the JWS alg refusal and no committed trace shows an algorithm refusal."
+    },
+    {
+      "id": "AY-3",
+      "status": "document-only",
+      "code": ["src/wire/document.ts", "src/model/evidence-item.ts", "src/gates/inbound.ts"],
+      "tests": ["test/wire.test.ts", "test/content-parts.test.ts"],
+      "traces": ["mortgage-main--graph-reordered--authenticity-data-integrity.json"],
+      "reasons": [],
+      "note": "The profile specifies which signed parts are covered and how a statement is bound to its content item."
+    },
+    {
+      "id": "AY-4",
+      "status": "document-only",
+      "code": ["src/core/types.ts", "src/gates/common.ts", "src/wire/authenticity.ts"],
+      "tests": ["test/wire.test.ts", "test/authenticity-trust-di.test.ts"],
+      "traces": ["mortgage-main--authenticity-data-integrity.json"],
+      "reasons": [],
+      "note": "The profile describes the digest, property and key it checked and the scope of the result."
+    },
+    {
+      "id": "AY-5",
+      "status": "document-only",
+      "code": ["src/mechanisms/selective.ts", "src/model/selective-annual.ts"],
+      "tests": ["test/selective.test.ts", "test/authenticity-selective-mortgage.test.ts"],
+      "traces": ["mortgage-main--authenticity-selective-disclosure.json"],
+      "reasons": [],
+      "note": "The selective profile defines which signed items can be revealed and what their proof establishes."
+    },
+    {
+      "id": "AY-6",
+      "status": "partly",
+      "code": [
+        "src/derive/verification.ts",
+        "src/derive/adapters/sparq-zk-query.ts",
+        "src/derive/adapters/sparq-zk-result.ts"
+      ],
+      "tests": [
+        "test/proofs.test.ts",
+        "test/sparq-zk-query.test.ts",
+        "test/sparq-zk-result.test.ts"
+      ],
+      "traces": [],
+      "reasons": ["rule-not-accepted"],
+      "note": "Proof verification can reject a rule the receiver did not accept, but zk-query-proof has no published trace and awaits sparq evidence that binds issuer and subject."
+    },
+    {
+      "id": "AY-7",
+      "status": "partly",
+      "code": ["src/wire/authenticity.ts", "src/gates/inbound.ts"],
+      "tests": ["test/wire.test.ts", "test/authenticity-selective-mortgage.test.ts"],
+      "traces": [
+        "mortgage-main--disclosure-not-in-signed-set--authenticity-selective-disclosure.json"
+      ],
+      "reasons": ["bad-signature"],
+      "note": "digest() rejects an unregistered profile with configuration-mismatch in test/wire.test.ts and a changed selective disclosure fails integrity with bad-signature in a published run, but no verifier test or outline shows the unknown-suite refusal, and carried-statement failures surface at the source check rather than integrity."
+    }
+  ]
+}

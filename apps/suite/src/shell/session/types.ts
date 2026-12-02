@@ -1,4 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
+import type { FetchForOptions } from "@jeswr/pod-auth";
+import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
   id: string;
   webId: string;
@@ -14,28 +18,36 @@ export type SignInHint = { issuer: string } | { webId: string };
 export interface SignInOptions {
   signal?: AbortSignal;
 }
+/** Local sign-out completed, but a shared session may remain in another tab. */
+export interface SignOutNotice {
+  notice: string;
+}
+// biome-ignore lint/suspicious/noConfusingVoidType: Existing backends return Promise<void> when no notice is needed.
+export type SignOutResult = void | SignOutNotice;
+/** Ends this resource grant on the account that issued it. */
+export interface SessionResourceGrant {
+  revoke(): void;
+}
 export interface SessionBackend {
   kind: SuiteAccount["kind"];
+  /**
+   * "remove": this backend's sessions cannot be renewed from the suite, so an account whose
+   * session is lost or not restored is signed out and removed instead of shown as expired.
+   */
+  readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
-  signOut(account: SuiteAccount): Promise<void>;
-  fetchFor(account: SuiteAccount): typeof fetch;
+  signOut(account: SuiteAccount): Promise<SignOutResult>;
+  fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
+  /**
+   * Let this account open one resource or container on another person's storage, for this
+   * session only. Call only from the click on a consent screen that names the address.
+   */
+  grantResource?(account: SuiteAccount, url: string): Promise<SessionResourceGrant>;
   onExpired(cb: () => void): () => void;
 }
-const signInMessages = {
-  "invalid-url": "We couldn't find a sign-in service at that address",
-  unavailable: "Sign-in isn't available here. Please try again.",
-  "issuer-not-authorized":
-    "That account doesn't trust this provider. Try your own provider or your WebID.",
-  "ambiguous-issuer":
-    "Your WebID lists several providers. Enter your provider's address to continue.",
-  cancelled: "Sign-in was cancelled.",
-  "popup-blocked": "Allow popups for Solid Suite, then try signing in again.",
-  "account-active": "Sign out of your current Solid account before signing in to another account.",
-  "in-progress": "A sign-in is already in progress.",
-  "invalid-identity": "This account needs a WebID and one pod storage to use Solid Suite.",
-  failed: "We couldn't sign you in. Please try again.",
-} as const;
+/** English text for logs and errors; the sign-in page translates by code (`signin.errors`). */
+const signInMessages = en.signin.errors;
 export class SignInError extends Error {
   readonly code: keyof typeof signInMessages;
   constructor(code: keyof typeof signInMessages) {

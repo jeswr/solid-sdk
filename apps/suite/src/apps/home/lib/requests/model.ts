@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * The Requests inbox view model (03-home-permissions §2.5): requester names, the ConsentSheet
@@ -8,14 +9,17 @@
 
 import {
   type AccessRequestEntry,
+  DecisionPreviewConflictError,
+  type DecisionResult,
+  type DecisionTarget,
   RequestConflictError,
   type RequestMode,
   UnsupportedAccessModelError,
 } from "@jeswr/pod-access/requests-solid";
 import { isRoleError } from "@jeswr/pod-access/roles";
+import { dpvPurposeLabel } from "@/shell/lib/dpv-labels";
 import { classificationForClass } from "../model/domains";
 import { httpUrl } from "../model/rdf";
-import { dpvPurposeLabel } from "../permissions/dpvLabels";
 
 export type ReadableRequest = Exclude<AccessRequestEntry, { status: "unreadable" }>;
 export type UnreadableRequest = Extract<AccessRequestEntry, { status: "unreadable" }>;
@@ -251,6 +255,48 @@ export function finishedMessage(name: string, notified: boolean): string {
   return `You finished approving ${name}'s request.${notified ? "" : NOT_TOLD(name)}`;
 }
 
+/** The choices an approval's result reports it applied. */
+export type AppliedChoices = NonNullable<DecisionResult["choices"]>;
+
+/**
+ * What an approval actually applied, from the choices the SDK reports (`DecisionResult.choices`).
+ * Another tab may have approved first. Name a whole card only when all its shareable classes
+ * were granted, and call it editable only when every target for each class received Editor.
+ */
+export function recordedMessage(
+  name: string,
+  cards: readonly RequestCard[],
+  applied: AppliedChoices,
+  notified: boolean,
+): string {
+  const granted = new Set(applied.dataTypes);
+  const editableByType = new Map<string, boolean>();
+  for (const [target, types] of Object.entries(applied.targetDataTypes ?? {})) {
+    for (const type of types)
+      editableByType.set(
+        type,
+        editableByType.get(type) !== false && applied.targetRoles[target] === "editor",
+      );
+  }
+  // Without class provenance, only a uniform grant can establish edit access for a whole card.
+  const roles = Object.values(applied.targetRoles);
+  const allEditable = roles.length > 0 && roles.every((role) => role === "editor");
+  const see: string[] = [];
+  const edit: string[] = [];
+  for (const card of cards) {
+    if (!isShareable(card) || !card.shareableTypes.every((type) => granted.has(type))) continue;
+    const labels = card.shareableTypes.every((type) => editableByType.get(type) ?? allEditable)
+      ? edit
+      : see;
+    labels.push(card.label);
+  }
+  const actions: string[] = [];
+  if (see.length) actions.push(`see your ${listText(see)}`);
+  if (edit.length) actions.push(`${see.length ? "edit" : "see and change"} your ${listText(edit)}`);
+  if (!actions.length) return finishedMessage(name, notified);
+  return `${name} can now ${listText(actions)}.${notified ? "" : NOT_TOLD(name)}`;
+}
+
 /** Added to a confirmation when an expiry was sent but the storage won't enforce it. */
 export const EXPIRY_NOT_ENFORCED =
   "Access won't end automatically on this storage; remove it from Permissions when you're done.";
@@ -266,20 +312,23 @@ export interface RequestLists {
   /** Approved and denied within the last 30 days, most recently decided first. */
   decided: ReadableRequest[];
   /**
-   * Inbox notifications that aren't access requests or couldn't be read. Nothing can answer
-   * them, so they are never counted as waiting.
+   * Inbox notifications that aren't access requests or couldn't be read, other than recognised
+   * notifications such as shares. Nothing can answer them, so they are never counted as waiting.
    */
   unreadable: UnreadableRequest[];
 }
 
 /**
  * Split the inbox. `answered` holds requests decided in this session: they leave the waiting lists
- * at once, before (or even without) a fresh listing showing their new status.
+ * at once, before (or even without) a fresh listing showing their new status. `notifications`
+ * holds unreadable entries recognised as other notifications (share Announces): they were read
+ * fine, so they are left out of the unreadable note.
  */
 export function splitRequests(
   entries: readonly AccessRequestEntry[],
   now: Date,
   answered: ReadonlySet<string> = new Set(),
+  notifications: ReadonlySet<string> = new Set(),
 ): RequestLists {
   const readable = entries.filter(isReadable);
   const since = now.getTime() - DECIDED_WINDOW_DAYS * DAY;
@@ -298,7 +347,8 @@ export function splitRequests(
       )
       .sort((a, b) => time(b.decidedAt) - time(a.decidedAt) || a.id.localeCompare(b.id)),
     unreadable: entries.filter(
-      (entry): entry is UnreadableRequest => !isReadable(entry) && !answered.has(entry.id),
+      (entry): entry is UnreadableRequest =>
+        !isReadable(entry) && !answered.has(entry.id) && !notifications.has(entry.id),
     ),
   };
 }
@@ -310,13 +360,15 @@ export function decidedText(entry: ReadableRequest, formatDate: (value: string) 
 
 export type ReviewError =
   | { kind: "conflict" }
+  /** What the approval would grant changed after the owner saw it: nothing was written. */
+  | { kind: "preview-changed" }
   | {
       kind: "error";
       category: "unsupported" | "unreachable" | "unknown";
       message: string;
       /** Whether running the same decision again can succeed. */
       retry: boolean;
-      /** An approval is pinned with other choices: only finishing it (no choices) can work. */
+      /** An approval is pinned with other choices. Finish must match that pin. */
       finish?: true;
       /** Approving can't work, but denying can: offer Deny first. */
       deny?: true;
@@ -360,6 +412,13 @@ const KNOWN_ERRORS: readonly {
     finish: true,
   },
   {
+    match: /^This approval was revoked after it was recorded/,
+    message:
+      "You removed this access after approving, so it won't be finished. Deny the request to clear it, then ask for a new one if you want to share again.",
+    retry: false,
+    deny: true,
+  },
+  {
     match: /^Cannot approve a denial/,
     message: "You already denied this request, so it can't be approved.",
     retry: false,
@@ -385,6 +444,7 @@ const KNOWN_ERRORS: readonly {
  */
 export function reviewError(error: unknown, approve: boolean, online = true): ReviewError {
   if (error instanceof RequestConflictError) return { kind: "conflict" };
+  if (error instanceof DecisionPreviewConflictError) return { kind: "preview-changed" };
   if (error instanceof UnsupportedAccessModelError)
     return {
       kind: "error",
@@ -439,3 +499,12 @@ export function reviewError(error: unknown, approve: boolean, online = true): Re
   console.error("Access request decision failed", error);
   return { kind: "error", category: "unknown", message: NOT_SAVED, retry: true };
 }
+
+/** The role a previewed target gets, in the cards' words. */
+export function targetRoleText(role: DecisionTarget["role"]): string {
+  return role === "editor" ? "Can change" : "Can see";
+}
+
+/** Shown above the old and new target lists after `decide` refused a stale preview. */
+export const PREVIEW_CHANGED =
+  "What this would share changed after you reviewed it, so nothing was shared. Compare the lists, then share again if it still looks right.";

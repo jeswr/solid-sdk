@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { KeyValueStore } from "@key-value-kit/core";
 import { createMemoryStore } from "@key-value-kit/storage/memory";
 import * as oauth from "oauth4webapi";
@@ -145,6 +146,30 @@ const expirySkewMs = 30_000;
 const revocationTimeoutMs = 5_000;
 
 /**
+ * The key under which an {@link OidcSession} constructed with `callbackUri` and `options` stores (in its
+ * cache and session store) and locks the session for `issuer` and the caller-supplied `context`. It lets a
+ * composing layer address one stored session without re-deriving this formula.
+ *
+ * The dynamically registered client_id is not part of the key: it changes after reload while a persisted
+ * refresh token must still be found. Records store the client they were issued to.
+ */
+export async function oidcSessionKey(
+  callbackUri: string,
+  options: Pick<OidcSessionOptions, "namespace" | "account" | "scopes">,
+  issuer: string,
+  context: string,
+): Promise<string> {
+  return await contextKey("oidc", [
+    options.namespace ?? "default",
+    options.account ?? "default",
+    issuer,
+    callbackUri,
+    (options.scopes ?? ["openid", "webid"]).join(" "),
+    context,
+  ]);
+}
+
+/**
  * OpenID Connect session management shared by {@link DPoPTokenProvider} (Solid-OIDC) and
  * {@link OidcIdTokenSource} (LWS OpenID suite): sessions obtained by authorization code grant and renewed
  * by (rotating) refresh grants, one per credential context (namespace, account, issuer, redirect URI,
@@ -217,7 +242,8 @@ export class OidcSession {
   /**
    * Returns a usable session for the authorization server and credential context: cached, refreshed,
    * or (when `interactive`) newly authorized. Returns `undefined` only when not interactive and no
-   * session could be restored.
+   * session could be restored. `false` still allows the single `prompt=none` grant of
+   * `silentAfterRefreshFailure`; `"never"` allows no authorization request at all, only cache and refresh.
    * Pass `expectedGeneration` when the operation began before discovery or context resolution.
    */
   async get(
@@ -225,7 +251,7 @@ export class OidcSession {
     context: string,
     signal: AbortSignal,
     usable: (entry: DPoPTokenCacheEntry, justIssued: boolean) => boolean,
-    interactive = true,
+    interactive: boolean | "never" = true,
     expectedGeneration?: number,
   ): Promise<DPoPTokenCacheEntry | undefined> {
     const fence = this.#fence;
@@ -283,8 +309,13 @@ export class OidcSession {
           }
         }
 
-        if (!interactive) {
-          if (!invalidGrant || this.#options.silentAfterRefreshFailure !== true) return undefined;
+        if (interactive !== true) {
+          if (
+            interactive === "never" ||
+            !invalidGrant ||
+            this.#options.silentAfterRefreshFailure !== true
+          )
+            return undefined;
           return await this.#commit(
             key,
             await this.#authorize(as, combined, true),
@@ -647,17 +678,7 @@ export class OidcSession {
   }
 
   async #key(issuer: string, context: string): Promise<string> {
-    // The dynamically registered client_id is not part of the key: it changes after reload while a
-    // persisted refresh token must still be found. Records store the client they were issued to.
-    const o = this.#options;
-    return await contextKey("oidc", [
-      o.namespace ?? "default",
-      o.account ?? "default",
-      issuer,
-      this.#callbackUri,
-      (o.scopes ?? ["openid", "webid"]).join(" "),
-      context,
-    ]);
+    return await oidcSessionKey(this.#callbackUri, this.#options, issuer, context);
   }
 
   async #lockName(key: string): Promise<string> {

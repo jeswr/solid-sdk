@@ -19,6 +19,7 @@
  * @packageDocumentation
  */
 
+import type { EventEmitter } from "node:events";
 import type { DatasetCore, Quad } from "@rdfjs/types";
 import contentType from "content-type";
 import { JsonLdParser } from "jsonld-streaming-parser";
@@ -105,13 +106,40 @@ function parseBufferedN3(body: string, options: ParseRdfSyncOptions, signal: Abo
     factory: budget.factory,
   });
   budget.start();
-  const quads = parser.parse(body);
-  const store = new Store();
-  for (const quad of quads) {
+  const store = createStore(options);
+  const insert = (quad: Quad) => {
     options.check?.();
     checkAbort(signal);
     store.addQuad(quad);
     options.onQuad?.(quad);
+  };
+  if (options.incremental) {
+    // N3's event input lexes synchronously inside the data and end listeners.
+    // Only the listener interface is needed, so this also works in browsers.
+    const listeners = new Map<string, (data?: string) => void>();
+    const input = {
+      on(event: string, listener: (data?: string) => void) {
+        listeners.set(event, listener);
+        return this;
+      },
+    } as EventEmitter;
+    const observed: Quad[] = [];
+    let complete = false;
+    parser.parse(input, (error, quad) => {
+      if (error) throw error;
+      if (!quad) complete = true;
+      else if (options.onQuad) observed.push(quad);
+      else insert(quad);
+    });
+    const data = listeners.get("data");
+    const end = listeners.get("end");
+    if (!data || !end) throw new Error("RDF parser did not register input listeners");
+    data(body || " "); // An empty data event does not initialize N3's lexer.
+    end();
+    if (!complete) throw new Error("Incomplete RDF parse");
+    for (const quad of observed) insert(quad);
+  } else {
+    for (const quad of parser.parse(body)) insert(quad);
   }
   options.check?.();
   checkAbort(signal);
@@ -277,7 +305,7 @@ function parseDefault(
   budget.start();
   const onAbort = () => fail(abortError(signal));
   signal.addEventListener("abort", onAbort, { once: true });
-  const storePromise = collectIntoStore(parser);
+  const storePromise = collectIntoStore(parser, options);
   const pumpPromise = pumpBody(parser, body, maxBytes, signal, checkChunk, (cancel) => {
     cancelPump = cancel;
   }).catch((cause: unknown) => {
@@ -316,9 +344,9 @@ export function extractMediaType(headerValue: string | null): string | null {
 
 /** Wire up the parser's `data`/`end`/`error` events so each emitted
  * quad lands directly in a fresh `Store`. */
-function collectIntoStore(parser: QuadTransform): Promise<Store> {
+function collectIntoStore(parser: QuadTransform, options: ParseRdfOptions): Promise<Store> {
   return new Promise<Store>((resolve, reject) => {
-    const store = new Store();
+    const store = createStore(options);
     parser.on("data", (quad) => {
       store.addQuad(quad);
     });
@@ -327,6 +355,12 @@ function collectIntoStore(parser: QuadTransform): Promise<Store> {
       resolve(store);
     });
   });
+}
+
+function createStore(options: ParseRdfOptions): Store {
+  const store = options.storeFactory?.() ?? new Store([], { factory: options.factory });
+  if (store.size !== 0) throw new RdfFetchError("Parser store must be empty.");
+  return store;
 }
 
 /** Feed a string or web `ReadableStream<Uint8Array>` into the parser.

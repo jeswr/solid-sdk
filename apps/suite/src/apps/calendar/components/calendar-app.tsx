@@ -18,6 +18,7 @@ import {
   Toaster,
 } from "@jeswr/suite-ui";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { SuiteFrame } from "@/components/interim-shell/suite-frame";
@@ -85,6 +86,7 @@ export function CreateCalendar() {
           <form
             onSubmit={async (event) => {
               event.preventDefault();
+              event.stopPropagation();
               setSaving(true);
               setError("");
               try {
@@ -174,7 +176,7 @@ function Sidebar() {
           </div>
         ))}
       <h3>Shared with me</h3>
-      <p className="cal-muted">No shared calendars yet.</p>
+      <Link href="/shared?app=calendar">View shared calendars</Link>
       <label className="cal-week-preference">
         Week starts on
         <select
@@ -237,7 +239,7 @@ function Details() {
       )}
       <h3>Reminders</h3>
       {event.reminders?.length ? (
-        <ul>
+        <ul aria-label="Reminders">
           {event.reminders.map((reminder, index) => (
             <li key={String(index)}>{reminderSummary(reminder)}</li>
           ))}

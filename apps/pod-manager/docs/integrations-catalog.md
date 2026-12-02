@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 # Integrations catalog — connect your accounts to your pod
 
 > Status: SPEC. Drives `src/lib/integrations/` and the `/connect` surface.
@@ -11,7 +12,7 @@ Every integration implements `IntegrationAdapter` (`src/lib/integrations/core/ty
 | Member | Contract |
 |---|---|
 | `metadata` | id, name, tier, `authKind`, OAuth scopes, pod categories it writes, plain-language "what you get" copy, and an honest `requirements` list (what the maintainer must register for live mode). |
-| `authorize()` | End-user **OAuth2 authorization-code + PKCE** in a popup, via the shared engine (`core/oauth.ts`). Tokens live **in memory only** — never `localStorage`, never sent anywhere except the app's own platform token endpoint (or the adapter's declared token-exchange proxy, when the platform refuses secretless PKCE). |
+| `authorize()` | End-user **OAuth2 authorization-code + PKCE** in a popup, via the shared engine (`core/oauth.ts`). Access tokens live **in memory only**; hosts may opt into `@jeswr/pod-connectors/vault` for encrypted refresh credentials (CON-A1). Tokens never enter the pod or `localStorage` and are sent only to the app's own platform token endpoint (or the adapter's declared token-exchange proxy, when the platform refuses secretless PKCE). |
 | `import(ctx)` | Pull from the source API (`ctx.api` — token-backed when live, fixture-backed in demo), normalise to RDF with **standard vocabularies** (schema.org / FOAF via typed `@rdfjs/wrapper` classes — never hand-built triples), and write into the pod through `ctx.write(...)` → `src/lib/pod-data.writeResource` + Type-Index registration. Returns an incremental `cursor` where the API supports one. |
 
 **Idempotency**: imports write whole collection documents at deterministic URLs
@@ -32,6 +33,12 @@ re-import overwrites in place, never duplicates.
   shown as "Coming soon — needs platform approval".
 - **Tier C** apps have no user-grade API → shown as "Import from export file"; each has
   a shipped parser for its official data export (`src/lib/integrations/file-adapters.ts`).
+
+Token-proxy env values require HTTPS, with HTTP allowed only on `localhost`, `127.0.0.1`
+or `[::1]` for development. Responses must be JSON (GitHub is requested with JSON Accept);
+`scope` may be a string or a string array (Twitch), normalized with spaces; other scope
+types are ignored. The Node CLI vault key is `CONNECTOR_VAULT_KEY`, never a public Next.js
+env value. `--vault` without it exits 2; a key alone warns and leaves credentials in memory.
 
 ## Live robustness (sparse-response contract)
 
@@ -99,7 +106,7 @@ Go-live checklist per app (the honest list) lives in each adapter's
 | Google Calendar | `google-calendar` | Calendar | OAuth verification + restricted-scope review |
 | Google Photos | `google-photos` | Media | Photos Library API approval |
 | YouTube | `youtube` | Media | API audit for watch/like history scopes |
-| Fitbit | `fitbit` | Health | Developer app review for intraday data |
+| Google Health | `google-health` | Health | Enable Google Health API in a Google OAuth project; Restricted readonly scopes require Google verification/security review for public use |
 | Garmin | `garmin` | Health, Mobility | Partner-program (Health/Connect API) approval. **Hybrid**: a file import of the user's own Garmin Connect export ships today (see Tier C); the partner application draft is `docs/garmin-partner-application.md` |
 | Instagram | `instagram` | Media, Social & interests | Meta app review |
 | Facebook | `facebook` | Social & interests | Meta app review |
@@ -108,6 +115,14 @@ Go-live checklist per app (the honest list) lives in each adapter's
 | X (Twitter) | `x-twitter` | Social & interests | Paid API tier + elevated access |
 | Slack | `slack` | Work & education | Workspace-admin install approval model |
 | Pinterest | `pinterest` | Media, Social & interests | Trial-access review |
+
+Google Health replaces Fitbit's live API and OAuth, retired on 2 November 2026.
+Users must authorize with Google; Fitbit tokens cannot migrate. The deprecated `fitbit`
+adapter remains available for stored connections and fixture demos, refuses live imports,
+and is excluded from the new-connection catalog. The Google Health writer retains
+`integrations/fitbit/` and existing exercise identifiers. There was no Fitbit file importer
+in this package. See the [connector README](../../../packages/pod-connectors/README.md#google-health-con-a4)
+for imported types, bounded incremental sync and the isolated provider assumptions.
 
 ## Tier C — no user-grade API: import from export file (file imports shipped)
 

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (private index first, storage confinement, fallback reasons)
 //
 // mailbox-discovery.ts — derive the INBOX MAILBOX DOCUMENT URL the <Inbox
 // mailboxUrl /> component needs, from the authenticated session.
@@ -54,6 +55,25 @@ export interface DiscoveredMailbox {
   isFallback: boolean;
   /** How the URL was derived, for the banner / diagnostics. */
   source: "type-index" | "convention";
+  /**
+   * Why the convention was used: nothing is registered (`unregistered`), a Type Index could
+   * not be read (`unreadable`), or the registration points outside the session's pod root
+   * (`outside`). Absent when the mailbox was discovered.
+   */
+  reason?: "unregistered" | "unreadable" | "outside";
+}
+
+/**
+ * Whether a registered mail container belongs to the pod at `podRoot`: same HTTP(S) origin,
+ * path under the root, no credentials, no percent-encoded dot or separator.
+ */
+export function isMailContainerInPod(container: string, podRoot: string): boolean {
+  if (!URL.canParse(container) || !URL.canParse(podRoot)) return false;
+  const pod = new URL(asContainer(podRoot));
+  const mail = new URL(container);
+  if (!/^https?:$/.test(pod.protocol) || mail.origin !== pod.origin) return false;
+  if (mail.username !== "" || mail.password !== "") return false;
+  return mail.pathname.startsWith(pod.pathname) && !/%(2e|2f|5c)/i.test(mail.pathname);
 }
 
 /** Ensure a container URL ends in a single trailing slash. */
@@ -68,11 +88,15 @@ function asContainer(url: string): string {
  * discovery-failure catch path, so an authenticated user is NEVER stranded
  * without an `<Inbox>` to render (roborev MEDIUM).
  */
-export function conventionalMailbox(podRoot: string): DiscoveredMailbox {
+export function conventionalMailbox(
+  podRoot: string,
+  reason: NonNullable<DiscoveredMailbox["reason"]> = "unregistered",
+): DiscoveredMailbox {
   return {
     mailboxUrl: folderDocument(podRoot, WellKnownFolders.inbox),
     isFallback: true,
     source: "convention",
+    reason,
   };
 }
 
@@ -87,42 +111,52 @@ function inboxDocInContainer(mailContainer: string): string {
 }
 
 /**
- * Read a Type-Index document and return the FIRST container registered for
- * `schema:EmailMessage`, or undefined when the fetch/parse fails or no
- * registration exists. A registration may use `solid:instance` (a single
- * resource) or `solid:instanceContainer` (a container); Pod Mail registers a
- * container, so we prefer `container` and accept `instance`'s parent as a
- * last resort. Never throws — discovery failure degrades to the convention.
+ * Read a Type-Index document and return every container registered for
+ * `schema:EmailMessage` (empty when none is, or when the document does not
+ * exist), or `"unreadable"` when the fetch/parse fails for any other reason
+ * (401, 403, 5xx, network) — "could not look" is not "nothing registered". A
+ * registration may use `solid:instance` (a single resource) or
+ * `solid:instanceContainer` (a container); Pod Mail registers a container, so
+ * we prefer `container` and accept `instance`'s parent as a last resort. Never
+ * throws — discovery failure degrades to the convention.
  */
-async function mailContainerFromIndex(
+async function mailContainersFromIndex(
   indexUrl: string,
   fetchImpl?: typeof fetch,
-): Promise<string | undefined> {
+): Promise<string[] | "unreadable"> {
   let dataset: DatasetCore;
   try {
     ({ dataset } = await fetchRdf(indexUrl, fetchImpl ? { fetch: fetchImpl } : undefined));
-  } catch {
-    return undefined; // missing / unreadable index → fall back to the convention.
+  } catch (error) {
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 404 || status === 410 ? [] : "unreadable";
   }
   const index = new TypeIndexDataset(dataset, DataFactory);
+  const containers: string[] = [];
   for (const entry of index.locate(Classes.EmailMessage)) {
-    if (entry.container !== undefined) return entry.container;
+    if (entry.container !== undefined) containers.push(entry.container);
     // A single-instance registration: the mail container is its parent.
-    if (entry.instance !== undefined) return new URL("./", entry.instance).toString();
+    else if (entry.instance !== undefined && URL.canParse(entry.instance))
+      containers.push(new URL("./", entry.instance).toString());
   }
-  return undefined;
+  return containers;
 }
 
 /**
- * Discover the inbox mailbox document for a session. Tries the public then the
- * private Type Index for a `schema:EmailMessage` registration; on any failure or
+ * Discover the inbox mailbox document for a session. Tries the PRIVATE then the
+ * public Type Index for a `schema:EmailMessage` registration; on any failure or
  * absence, returns the conventional `<podRoot>mail/folders/inbox.ttl` with
- * `isFallback: true`.
+ * `isFallback: true` and the `reason`.
+ *
+ * The private index comes first because only the owner can write it. A
+ * registration is data (a public index with a loose ACL can be written by
+ * others) and its target is then read with the session's authenticated fetch as
+ * "Your inbox", so a container is accepted only inside `podRoot`.
  *
  * `profileDataset` is the already-fetched WebID profile dataset (the host reads
  * it once for the session); we read the Type-Index pointer off it via a typed
  * accessor rather than re-fetching. `fetchImpl` is the authenticated fetch (omit
- * to use the auth-patched global).
+ * to use the public global fetch).
  */
 export async function discoverMailbox(
   webId: string,
@@ -131,19 +165,26 @@ export async function discoverMailbox(
   fetchImpl?: typeof fetch,
 ): Promise<DiscoveredMailbox> {
   const pointers = new TypeIndexPointers(webId, profileDataset, DataFactory);
-  const indexUrls = [pointers.publicTypeIndex, pointers.privateTypeIndex].filter(
+  const indexUrls = [pointers.privateTypeIndex, pointers.publicTypeIndex].filter(
     (u): u is string => typeof u === "string" && u.length > 0,
   );
+  let reason: NonNullable<DiscoveredMailbox["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const container = await mailContainerFromIndex(indexUrl, fetchImpl);
-    if (container !== undefined) {
-      return {
-        mailboxUrl: inboxDocInContainer(container),
-        isFallback: false,
-        source: "type-index",
-      };
+    const containers = await mailContainersFromIndex(indexUrl, fetchImpl);
+    if (containers === "unreadable") {
+      reason = "unreadable";
+      continue;
+    }
+    for (const container of containers) {
+      if (isMailContainerInPod(container, podRoot))
+        return {
+          mailboxUrl: inboxDocInContainer(container),
+          isFallback: false,
+          source: "type-index",
+        };
+      reason = "outside";
     }
   }
-  // No registration discoverable → the conventional inbox document.
-  return conventionalMailbox(podRoot);
+  // No usable registration → the conventional inbox document.
+  return conventionalMailbox(podRoot, reason);
 }

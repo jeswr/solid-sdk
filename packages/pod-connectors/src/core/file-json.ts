@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2
 import { ChunkSlices } from "./chunk-slices.js";
 import type { ImportFile } from "./file-import.js";
 import { fileText } from "./file-stream.js";
@@ -151,19 +154,29 @@ class JsonReader {
 export interface JsonEntry {
   readonly path: string;
   readonly value: unknown;
+  /** Set on a boundary entry: one member of the array at `path` has ended. */
+  readonly end?: true;
 }
 
 /** Select array members and optional root fields without retaining the export.
- * An oversized selected value is discarded and counted once through onSkip.
+ * An oversized selected value is discarded and its selector path reported once through onSkip.
  * Overflow outside a selected value (including routing keys) fails the file.
+ * onUnselected reports array members containing no matching selector; empty
+ * selected arrays still match. Mixed wrapper/flat imports can account for omissions.
+ * For each path in `boundaries` (an unselected array on a selector path, such as a list
+ * of chats), a `{ path, value: undefined, end: true }` entry follows each member, after
+ * every entry selected inside it, so callers can group entries by member.
  */
 export async function* jsonEntries(
   file: ImportFile,
   arrays: readonly string[],
   fields: readonly string[] = [],
-  onSkip: () => void = () => {},
+  onSkip: (path: string) => void = () => {},
+  onUnselected: (arrayPath: string) => void = () => {},
+  boundaries: readonly string[] = [],
 ): AsyncGenerator<JsonEntry> {
   const reader = new JsonReader(file);
+  let selections = 0;
   const next = async (retainString = false): Promise<Token> => {
     const token = await reader.next(retainString);
     if (!token) throw new Error("Unexpected end of JSON export.");
@@ -197,8 +210,10 @@ export async function* jsonEntries(
             (target) =>
               target === child || target.startsWith(`${child}.`) || target.startsWith(`${child}[]`),
           );
-        if (relevant && fields.includes(child)) yield* record(child, depth + 1);
-        else yield* visit(child, await next(), depth + 1, selected, !relevant);
+        if (relevant && fields.includes(child)) {
+          selections++;
+          yield* record(child, depth + 1);
+        } else yield* visit(child, await next(), depth + 1, selected, !relevant);
         const end = await next();
         if (end.kind === "}") break;
         expect(end, ",");
@@ -206,6 +221,8 @@ export async function* jsonEntries(
       }
     } else if (first.kind === "[") {
       const select = !selected && !ignored && arrays.includes(path);
+      if (select) selections++;
+      const bounded = !select && !selected && !ignored && boundaries.includes(path);
       let firstMember = true;
       while (true) {
         // Start before reading a member so its first token is also bounded.
@@ -215,10 +232,13 @@ export async function* jsonEntries(
           if (select) reader.endRecord();
           return;
         }
+        const before = selections;
         yield* visit(`${path}[]`, value, depth + 1, selected || select, ignored);
+        if (!select && !selected && !ignored && selections === before) onUnselected(path);
+        if (bounded) yield { path, value: undefined, end: true };
         if (select) {
           const raw = reader.endRecord();
-          if (raw === undefined) onSkip();
+          if (raw === undefined) onSkip(path);
           else yield { path, value: JSON.parse(raw) };
         }
         const end = await next();
@@ -232,9 +252,17 @@ export async function* jsonEntries(
   }
   async function* record(path: string, depth: number): AsyncGenerator<JsonEntry> {
     reader.beginRecord();
-    yield* visit(path, await next(), depth, true);
+    const first = await next();
+    // A field can support both an object and an array envelope. Stream members
+    // when the same path is an array selector instead of retaining its wrapper.
+    if (first.kind === "[" && arrays.includes(path)) {
+      reader.endRecord();
+      yield* visit(path, first, depth);
+      return;
+    }
+    yield* visit(path, first, depth, true);
     const raw = reader.endRecord();
-    if (raw === undefined) onSkip();
+    if (raw === undefined) onSkip(path);
     else yield { path, value: JSON.parse(raw) };
   }
   try {

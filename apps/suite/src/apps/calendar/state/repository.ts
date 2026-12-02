@@ -1,7 +1,12 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch, podScopedUrl, refuseRedirects } from "@jeswr/guarded-fetch";
+import { createOwnerOnlyDestinationChecks } from "@jeswr/pod-access";
+import { verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
+import { createPodClient } from "@jeswr/storage-client";
 import { termsEqual } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import {
@@ -18,6 +23,60 @@ export interface CalendarAccount {
   fetch: typeof globalThis.fetch;
   /** Pristine public transport, never an authenticated session fetch. */
   publicFetch?: typeof globalThis.fetch;
+  /** The session mode. Only "demo" may use the demo pod's marker, never a real pod. */
+  mode?: string;
+  /** Replaces the owner-only checks, for tests. Defaults to the shared @jeswr/pod-access ones. */
+  privateDestination?: CalendarPrivacyChecks;
+}
+/** Owner-only verification before a write and confirmation of the stored version after it. */
+export interface CalendarPrivacyChecks {
+  verify(url: string): Promise<boolean>;
+  confirm(url: string, version: { etag?: string }): Promise<boolean>;
+}
+/** Thrown, with a safe user-facing message, when a calendar cannot be proven owner-only. */
+export class CalendarPrivacyError extends Error {
+  constructor() {
+    super(
+      "Your pod could not confirm that this calendar would stay private, so it was not created.",
+    );
+    this.name = "CalendarPrivacyError";
+  }
+}
+/**
+ * Thrown when a calendar could not be proven private and the cleanup could not be confirmed
+ * either, so something may remain in the pod. The message names no URL or policy.
+ */
+export class CalendarUnconfirmedError extends CalendarPrivacyError {
+  constructor() {
+    super();
+    this.message =
+      "Your pod could not confirm that this calendar is private, and it could not be removed. Check its sharing in your pod.";
+    this.name = "CalendarUnconfirmedError";
+  }
+}
+function privacyChecks(account: CalendarAccount): CalendarPrivacyChecks {
+  if (account.privateDestination) return account.privateDestination;
+  if (account.mode === "demo") {
+    const verify = (url: string) =>
+      verifyPrivateDemoAccess({ ...account, mode: "demo" }, url, account.webId);
+    return { verify, confirm: verify };
+  }
+  const checks = createOwnerOnlyDestinationChecks({
+    podRoot: account.storageUrl,
+    ownerWebId: account.webId,
+    openStorage: async () =>
+      (await createPodClient({ fetch: account.fetch, storage: account.storageUrl })).storage,
+  });
+  return { verify: checks.verifyPrivateDestination, confirm: checks.confirmPrivateWrite };
+}
+/** Any refusal, rejection or unreadable policy fails closed. */
+async function requirePrivate(prove: () => Promise<boolean>): Promise<void> {
+  try {
+    if (await prove()) return;
+  } catch {
+    // An unavailable access policy is a refusal too.
+  }
+  throw new CalendarPrivacyError();
 }
 // Capture before sign-in can patch the global. Foreign profile reads omit cookies and refuse redirects.
 const publicFetch = globalThis.fetch.bind(globalThis);
@@ -103,7 +162,17 @@ export async function discoverCalendars(
   }
   const calendars: CalendarInfo[] = [];
   const warnings: CalendarWarning[] = [];
+  const held = unconfirmed.get(accountKey(account));
   for (const url of urls) {
+    if (held?.has(url)) {
+      // Not listed, so no event is written into a calendar that may be readable by others.
+      warnings.push({
+        calendarUrl: url,
+        title: "A calendar that could not be confirmed private is not shown",
+        error: new CalendarUnconfirmedError(),
+      });
+      continue;
+    }
     try {
       const item = await io.loadCalendar(url);
       if (item)
@@ -120,49 +189,158 @@ export async function discoverCalendars(
   }
   return { calendars, warnings };
 }
-// Only resume resources created by this account's own incomplete attempt.
-const creations = new WeakMap<CalendarAccount, Set<string>>();
+/** What an incomplete attempt created: the document's ETag, and the events folder's if it made one. */
+interface Creation {
+  etag: string | null;
+  folder?: { etag: string | null };
+}
+// Only resume resources created by this account's own incomplete attempt, and only once the
+// document was confirmed owner-only.
+const creations = new WeakMap<CalendarAccount, Map<string, Creation>>();
+const accountKey = (account: CalendarAccount) =>
+  JSON.stringify([account.webId, account.storageUrl]);
+/**
+ * Calendar documents that could not be confirmed private and could not be removed, per pod
+ * account, for the life of the page: discovery keeps them out of the calendar list.
+ */
+const unconfirmed = new Map<string, Set<string>>();
+function holdUnconfirmed(account: CalendarAccount, url: string) {
+  const key = accountKey(account);
+  unconfirmed.set(key, (unconfirmed.get(key) ?? new Set<string>()).add(url));
+}
+export interface CreateCalendarOptions {
+  /**
+   * A fresh calendar that never adopts existing resources: a random slug, and an existing
+   * events folder is refused instead of reused (412). For calendars that are shared on creation.
+   */
+  exclusive?: boolean;
+}
+/**
+ * Deletes a resource this call created, only while it still has the ETag this call obtained.
+ * Returns whether the resource is confirmed gone; a missing validator or a changed resource
+ * is never deleted. A weak validator or `*` is no proof that the resource is the one this call
+ * wrote (a lenient server could delete on either), so neither is sent.
+ */
+async function removeCreated(
+  account: CalendarAccount,
+  url: string,
+  etag: string | null | undefined,
+): Promise<boolean> {
+  if (!etag || etag === "*" || etag.startsWith("W/")) return false;
+  try {
+    const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(url, {
+      method: "DELETE",
+      headers: { "If-Match": etag },
+      redirect: "error",
+    });
+    return response.ok || response.status === 404;
+  } catch {
+    return false;
+  }
+}
+/**
+ * The refusal, or the distinct unconfirmed state when the document could not be removed. The
+ * document that stays is remembered, so discovery does not list it as a usable calendar.
+ */
+function refusal(account: CalendarAccount, url: string, error: unknown, removed: boolean): unknown {
+  if (removed || !(error instanceof CalendarPrivacyError)) return error;
+  holdUnconfirmed(account, url);
+  return new CalendarUnconfirmedError();
+}
+/** Creates (or resumes creating) a calendar and returns its document URL. */
 export async function createCalendar(
   account: CalendarAccount,
   title: string,
   colour: string,
-): Promise<void> {
+  options: CreateCalendarOptions = {},
+): Promise<string> {
   const io = calendarIO(account.fetch, account.storageUrl);
-  const url = new URL(`calendar/${calendarSlug(title)}.ttl`, account.storageUrl).href;
+  const slug = calendarSlug(title);
+  const url = new URL(
+    `calendar/${options.exclusive ? `${slug}-${crypto.randomUUID()}` : slug}.ttl`,
+    account.storageUrl,
+  ).href;
   const container = eventContainer(url);
   let attempts = creations.get(account);
   if (!attempts) {
-    attempts = new Set();
+    attempts = new Map();
     creations.set(account, attempts);
   }
   const attempt = JSON.stringify([url, title.trim(), colour]);
-  if (!attempts.has(attempt)) {
-    await io.saveCalendar(url, { title: title.trim(), color: colour }, { create: true });
-    attempts.add(attempt);
+  const privacy = privacyChecks(account);
+  let creation = attempts.get(attempt);
+  if (!creation) {
+    // Prove the destination owner-only before any private byte is sent.
+    await requirePrivate(() => privacy.verify(url));
+    const etag = await io.saveCalendar(
+      url,
+      { title: title.trim(), color: colour },
+      { create: true },
+    );
+    try {
+      await requirePrivate(() => privacy.confirm(url, etag ? { etag } : {}));
+    } catch (error) {
+      throw refusal(account, url, error, await removeCreated(account, url, etag));
+    }
+    // Recorded only once confirmed: an identical call made meanwhile (a double submit) takes
+    // the checks itself and stops at the conditional create, instead of skipping them.
+    creation = { etag: etag ?? null };
+    attempts.set(attempt, creation);
   }
-  // An empty LDP BasicContainer is represented by the request Link header, no invented RDF.
-  const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(
-    container,
-    {
-      method: "PUT",
-      headers: {
-        "If-None-Match": "*",
-        "Content-Type": "text/turtle",
-        Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+  const made = creation;
+  /** Remove what this attempt created; the folder only if this attempt made it. */
+  const undo = async () => {
+    if (made.folder) await removeCreated(account, container, made.folder.etag);
+    const removed = await removeCreated(account, url, made.etag);
+    attempts.delete(attempt);
+    return removed;
+  };
+  let indexUrl: string;
+  try {
+    // An empty LDP BasicContainer is represented by the request Link header, no invented RDF.
+    const response = await createPodScopedFetch(account.storageUrl, { fetch: account.fetch })(
+      container,
+      {
+        method: "PUT",
+        headers: {
+          "If-None-Match": "*",
+          "Content-Type": "text/turtle",
+          Link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"',
+        },
+        body: "",
       },
-      body: "",
-    },
-  );
-  if (!response.ok && response.status !== 412)
-    throw new CalendarHttpError(response.status, response.headers.get("etag"));
-  const { indexUrl } = await ensureTypeRegistrations({
-    webId: account.webId,
-    podRoot: account.storageUrl,
-    registrations: [],
-    fetchImpl: calendarFetch(account),
-  });
-  await io.registerCalendar(indexUrl, url, container);
+    );
+    if (!response.ok && (options.exclusive || response.status !== 412))
+      throw new CalendarHttpError(response.status, response.headers.get("etag"));
+    // Only a folder this attempt created may be removed; a 412 adopted an existing one, unless
+    // an earlier call of this same attempt made it.
+    if (response.ok) made.folder = { etag: response.headers.get("etag") };
+    ({ indexUrl } = await ensureTypeRegistrations({
+      webId: account.webId,
+      podRoot: account.storageUrl,
+      registrations: [],
+      fetchImpl: calendarFetch(account),
+    }));
+  } catch (error) {
+    // An exclusive slug is never used again, so nothing could resume or remove this attempt:
+    // take back what it created. Other calendars keep the attempt, to be resumed by a retry.
+    if (options.exclusive) await undo();
+    throw error;
+  }
+  // The events folder must also inherit owner-only access before events are stored in it.
+  try {
+    await requirePrivate(() => privacy.verify(new URL("events.ttl", container).href));
+  } catch (error) {
+    throw refusal(account, url, error, await undo());
+  }
+  try {
+    await io.registerCalendar(indexUrl, url, container);
+  } catch (error) {
+    if (options.exclusive) await undo();
+    throw error;
+  }
   attempts.delete(attempt);
+  return url;
 }
 /** Range order: by start, then by URL so ties are stable. */
 export function compareOccurrences(a: Occurrence, b: Occurrence): number {
@@ -182,7 +360,18 @@ export async function loadRange(
     calendars.map(async (calendar) => {
       try {
         // eventsInRange expands each series exactly once with expandEvent, retaining source identity/ETag.
-        for (const item of await io.eventsInRange(calendar.container, from, to, timeZone))
+        for (const item of await io.eventsInRange(
+          calendar.container,
+          from,
+          to,
+          timeZone,
+          (url, error) =>
+            warnings.push({
+              calendarUrl: calendar.url,
+              title: `An event in ${calendar.title} could not be read (${url})`,
+              error,
+            }),
+        ))
           events.push({ ...item, id: JSON.stringify([item.url, item.data.start]), calendar });
       } catch (error) {
         warnings.push({

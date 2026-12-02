@@ -1,6 +1,8 @@
+// AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Opus 5.5
 /**
  * `@jeswr/model-runtime` — the ONE audited generic runtime for the
  * federation-codegen pipeline. It interprets a JSON shape-manifest to parse /
@@ -22,12 +24,20 @@
  */
 
 export {
+  compareExactDecimals,
   type DatatypeMapper,
+  type DecimalMapping,
+  EXACT_DECIMAL_MAX_LENGTH,
+  exactDecimalMapper,
+  exactDecimalWithinBounds,
   expandDatatype,
+  fieldLiteralMapper,
   iriMapper,
+  isExactDecimalLexical,
   isKnownDatatype,
   isXsdDate,
   isXsdDateTime,
+  isXsdDateTimeStamp,
   isXsdDuration,
   type JsType,
   literalMapper,
@@ -40,36 +50,52 @@ export {
   isHttpIri,
   isSafeAbsoluteIri,
   isTurtlePrefixName,
+  isUpperAlpha3,
+  matchesStringPattern,
+  type StringPattern,
   sanitizeText,
   subjectIri,
   tryRead,
 } from "./guards.js";
-
+export {
+  type ConstraintSeverity,
+  type ConstraintTerm,
+  constraintTerm,
+  type EntityInvariant,
+  type HasValueConstraint,
+  type InvariantExpression,
+  validateConstraintTerm,
+} from "./invariants.js";
 export {
   type AnyManifestEntity,
   type CompositeManifestEntity,
   isCompositeEntity,
   MANIFEST_VERSION,
+  MAX_ORDERED_ITEMS,
   type ManifestEntity,
   ManifestError,
   type ManifestField,
   type ManifestFieldGuards,
   type ManifestNode,
+  type ManifestOrdered,
   type ManifestScalar,
   type ModelManifest,
   RUNTIME_MAJOR,
   validateManifest,
 } from "./manifest.js";
-
 export {
+  applyScalarGuards,
+  type ClassWalkBudget,
   type DefineModelOptions,
   defineModel,
   type EntityData,
   type EntityWrapper,
   type EntityWrapperConstructor,
+  hasDatasetClassForSchema as hasDatasetClass,
   MigrationError,
   type Model,
   type ModelEntity,
+  resetOrderedField,
 } from "./model.js";
 export {
   createParseScope,
