@@ -27,7 +27,8 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
 import { permissionDate } from "../../lib/permissions/view";
 import { requestedDurationText } from "../../lib/requests/duration";
@@ -35,6 +36,7 @@ import {
   cardLabels,
   decidedText,
   initials,
+  messageText,
   purposeLine,
   type ReadableRequest,
   requestCards,
@@ -74,12 +76,14 @@ export function RequestRow({
   onReview?: ((entry: ReadableRequest, trigger: HTMLElement) => void) | undefined;
 }) {
   const purpose = purposeLine(entry.purpose);
+  const message = messageText(entry.message);
   return (
     <li className="hm-request-row" aria-label={`Request from ${requesterName(entry)}`}>
       <Requester entry={entry} />
       <div className="hm-request-details">
         <p className="hm-request-types">{cardLabels(requestCards(entry)).join(", ")}</p>
         {purpose && <p>{purpose}</p>}
+        {message && <p className="hm-request-message">“{message}”</p>}
         <p className="hm-request-muted">
           {!onReview
             ? decidedText(entry, permissionDate)
@@ -116,6 +120,31 @@ export function UnreadableNote({ count, onDismiss }: { count: number; onDismiss:
 }
 
 export const UNREADABLE_TITLE = "Couldn't read this request";
+/**
+ * `/permissions/requests?request=<id>` (the notifications tray's "Review request"): open that
+ * pending request's ConsentSheet once the list is ready. Only an id in the owner's own listing
+ * opens anything; a missing or decided id leaves the page as it is.
+ */
+function RequestDeepLink({
+  pending,
+  ready,
+  onOpen,
+}: {
+  pending: readonly ReadableRequest[];
+  ready: boolean;
+  onOpen: (entry: ReadableRequest) => void;
+}) {
+  const id = useSearchParams().get("request");
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !id || opened.current === id) return;
+    opened.current = id;
+    const entry = pending.find((candidate) => candidate.id === id);
+    if (entry) onOpen(entry);
+  }, [id, pending, ready, onOpen]);
+  return null;
+}
+
 export const DENY_UNREADABLE_UNAVAILABLE =
   "Denying a request that couldn't be read isn't available yet";
 
@@ -219,8 +248,20 @@ export function RequestsPage() {
     ) : (
       <EmptyState title={pending ? EMPTY_PENDING : EMPTY_DECIDED} body="" />
     );
+  const openLinked = useCallback((entry: ReadableRequest) => {
+    trigger.current = null;
+    setTab("pending");
+    setReviewing(entry);
+  }, []);
   return (
     <div className="hm-page hm-requests-page">
+      <Suspense fallback={null}>
+        <RequestDeepLink
+          pending={requests.pending}
+          ready={requests.status === "ready"}
+          onOpen={openLinked}
+        />
+      </Suspense>
       <header>
         <Link className="hm-request-back" href="/permissions">
           Permissions

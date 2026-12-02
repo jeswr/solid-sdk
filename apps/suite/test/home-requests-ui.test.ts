@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   decide: vi.fn(),
   preview: vi.fn(),
+  denyUnreadable: vi.fn(),
+  search: new URLSearchParams(),
   caps: {} as Record<string, boolean>,
   accounts: [] as { id: string; name: string; webId: string }[],
   switchTo: vi.fn(),
@@ -21,6 +23,11 @@ vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   listRequests: mocks.list,
   decide: mocks.decide,
   previewDecision: mocks.preview,
+  denyUnreadable: mocks.denyUnreadable,
+}));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useSearchParams: () => mocks.search,
 }));
 vi.mock("../src/shell/environment", () => ({
   useSuiteEnvironment: () => ({ SUITE_TEST_CAPS: mocks.caps }),
@@ -95,6 +102,7 @@ import {
 } from "../src/apps/home/components/requests/requests-page";
 import {
   EXPIRY_NOT_ENFORCED,
+  messageText,
   NOT_SAVED,
   PREVIEW_CHANGED,
 } from "../src/apps/home/lib/requests/model";
@@ -147,6 +155,7 @@ async function previewFor(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.search = new URLSearchParams();
   mocks.caps = { accessRequests: true };
   mocks.accounts = [];
   mocks.session = {
@@ -1006,7 +1015,7 @@ it("disables Select all and Share when nothing in the request can be shared", as
   expect(button(sheet, "Share").disabled).toBe(true);
 });
 
-it("notes unreadable inbox items, uncounted, each with a Deny that says why it can't run, dismissable", async () => {
+it("notes unreadable inbox items, uncounted, each deniable, dismissable", async () => {
   const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
   const worse: AccessRequestEntry = { id: `${ROOT}inbox/worse`, status: "unreadable" };
   mocks.list.mockResolvedValue([bad, worse]);
@@ -1020,15 +1029,14 @@ it("notes unreadable inbox items, uncounted, each with a Deny that says why it c
   expect(unreadableText(1)).toBe(
     "1 item in your inbox isn't an access request or couldn't be read.",
   );
-  // §5.4: each unreadable item is a row with Deny only. pod-access can't deny one yet, so Deny
-  // is disabled and explains why; nothing from the item itself is shown.
+  // §5.4: each unreadable item is a row with Deny only; nothing from the item itself is shown.
   const rows = view.host.querySelectorAll(".hm-request-unreadable");
   expect(rows).toHaveLength(2);
   expect(rows[0]?.querySelector("h3")?.textContent).toBe(UNREADABLE_TITLE);
   expect(rows[0]?.textContent).not.toContain("inbox/bad");
-  expect(button(rows[0] as Element, "Deny").disabled).toBe(true);
-  expect(rows[0]?.querySelector(`[aria-label="${DENY_UNREADABLE_UNAVAILABLE}"]`)).not.toBeNull();
-  await click(button(note, "Dismiss"));
+  expect(button(rows[0] as Element, "Deny").disabled).toBe(false);
+  expect(rows[0]?.querySelector(`[aria-label="${DENY_UNREADABLE_UNAVAILABLE}"]`)).toBeNull();
+  await click(note.querySelector("button") as HTMLButtonElement);
   expect(view.host.querySelector(".hm-request-unreadable")).toBeNull();
   expect(view.host.querySelector(".hm-request-note")).toBeNull();
   expect(mocks.decide).not.toHaveBeenCalled();
@@ -1036,6 +1044,62 @@ it("notes unreadable inbox items, uncounted, each with a Deny that says why it c
   await view.unmount();
   const again = await mount(h(RequestsPage));
   expect(again.host.querySelector(".hm-request-note")).toBeNull();
+});
+
+it("denies an unreadable item through pod-access and drops it from the list", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockResolvedValue({ status: "denied", recordUrl: `${ROOT}r` });
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as Element, "Deny"));
+  expect(mocks.denyUnreadable).toHaveBeenCalledWith(
+    bad,
+    expect.objectContaining({ webId: mocks.session.webId, storage: ROOT }),
+  );
+  expect(mocks.toast.success).toHaveBeenCalledWith("Request denied");
+  await vi.waitFor(() => expect(view.host.querySelector(".hm-request-unreadable")).toBeNull());
+  expect(mocks.list).toHaveBeenCalledTimes(2);
+});
+
+it("keeps an unreadable item when its denial fails", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockRejectedValue(new Error("not in your inbox"));
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as Element, "Deny"));
+  expect(mocks.toast.error).toHaveBeenCalled();
+  await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+  expect(view.host.querySelector(".hm-request-unreadable")).not.toBeNull();
+});
+
+it("opens the ConsentSheet a tray link names, and shows the requester's message", async () => {
+  const noted: Readable = { ...request, message: "Hi!\u202e  I coach your\nrunning club." };
+  mocks.search = new URLSearchParams({ request: noted.id });
+  mocks.list.mockResolvedValue([noted]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() => expect(document.querySelector(".hm-request-sheet")).not.toBeNull());
+  const sheet = dialog();
+  expect(sheet.textContent).toContain("MaraCoach wrote: “Hi! I coach your running club.”");
+  const row = view.host.querySelector('[aria-label="Request from MaraCoach"]');
+  expect(row?.querySelector(".hm-request-message")?.textContent).toBe(
+    "“Hi! I coach your running club.”",
+  );
+  expect(messageText("   ")).toBeUndefined();
+  expect(messageText(undefined)).toBeUndefined();
+  expect(Array.from(messageText("x".repeat(400)) as string)).toHaveLength(300);
+  await view.unmount();
+});
+
+it("ignores a tray link to a request that isn't waiting", async () => {
+  mocks.search = new URLSearchParams({ request: `${ROOT}inbox/elsewhere.ttl` });
+  mocks.list.mockResolvedValue([request]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Request from MaraCoach"]')).not.toBeNull(),
+  );
+  expect(document.querySelector(".hm-request-sheet")).toBeNull();
 });
 
 it("leaves unreadable inbox items out of the Permissions Requests badge", async () => {
