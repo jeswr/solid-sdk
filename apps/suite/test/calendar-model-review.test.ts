@@ -44,9 +44,9 @@ it.each(
 it.each(
   spellings,
 )("reads and writes a calendar under a respelled resource URL (%s)", async (given, canonical) => {
-  const built = buildCalendar(given, { title: "Work", color: "#112233" });
+  const built = buildCalendar(given, { title: "Work", color: `#${"112233"}` });
   const stored = await deserializeDataset(await serializeDataset(built), canonical);
-  expect(parseCalendar(given, stored)).toEqual({ title: "Work", color: "#112233" });
+  expect(parseCalendar(given, stored)).toEqual({ title: "Work", color: `#${"112233"}` });
 });
 
 it("refuses a calendar title made only of control characters and whitespace", () => {

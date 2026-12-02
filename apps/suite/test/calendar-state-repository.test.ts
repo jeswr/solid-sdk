@@ -608,9 +608,14 @@ describe("Calendar creation privacy", () => {
       ),
     );
     await expect(
-      createCalendar({ ...noFolder.account, privateDestination: checks }, "Family", "#111111", {
-        exclusive: true,
-      }),
+      createCalendar(
+        { ...noFolder.account, privateDestination: checks },
+        "Family",
+        PALETTE[0] as string,
+        {
+          exclusive: true,
+        },
+      ),
     ).rejects.toThrow("500");
     expect(noFolder.log.map((entry) => entry.url)).toEqual([
       expect.stringMatching(/calendar\/family-[0-9a-f-]{36}\.ttl$/),
@@ -629,7 +634,7 @@ describe("Calendar creation privacy", () => {
       createCalendar(
         { ...noRegistration.account, privateDestination: checks },
         "Family",
-        "#111111",
+        PALETTE[0] as string,
         { exclusive: true },
       ),
     ).rejects.toThrow();
@@ -663,12 +668,12 @@ describe("Calendar creation privacy", () => {
         confirm: async () => true,
       },
     };
-    await expect(createCalendar(session, "Resumed", "#111111")).rejects.toThrow();
+    await expect(createCalendar(session, "Resumed", PALETTE[0] as string)).rejects.toThrow();
     expect(shared.log).toEqual([]);
     expect((await account.fetch(`${root}calendar/resumed/`, { method: "HEAD" })).status).toBe(200);
     failRegistration = false;
     refuse = true;
-    await expect(createCalendar(session, "Resumed", "#111111")).rejects.toBeInstanceOf(
+    await expect(createCalendar(session, "Resumed", PALETTE[0] as string)).rejects.toBeInstanceOf(
       CalendarPrivacyError,
     );
     expect(shared.log.map((entry) => entry.url)).toEqual([
@@ -688,12 +693,21 @@ describe("Calendar creation privacy", () => {
     const { account, io } = await setup();
     const checks = { verify: async () => true, confirm: async () => true };
     // The first creation sets up the Type Index; afterwards only registration writes to it.
-    await createCalendar({ ...account, privateDestination: checks }, "Warm up", "#111111");
+    await createCalendar(
+      { ...account, privateDestination: checks },
+      "Warm up",
+      PALETTE[0] as string,
+    );
     const exclusive = deletes(failRegistration(account));
     await expect(
-      createCalendar({ ...exclusive.account, privateDestination: checks }, "Family", "#111111", {
-        exclusive: true,
-      }),
+      createCalendar(
+        { ...exclusive.account, privateDestination: checks },
+        "Family",
+        PALETTE[0] as string,
+        {
+          exclusive: true,
+        },
+      ),
     ).rejects.toThrow();
     expect(exclusive.log).toHaveLength(2);
     expect(
@@ -701,7 +715,11 @@ describe("Calendar creation privacy", () => {
     ).toEqual([]);
     const plain = deletes(failRegistration(account));
     await expect(
-      createCalendar({ ...plain.account, privateDestination: checks }, "Plain", "#111111"),
+      createCalendar(
+        { ...plain.account, privateDestination: checks },
+        "Plain",
+        PALETTE[0] as string,
+      ),
     ).rejects.toThrow();
     expect(plain.log).toEqual([]);
     expect((await io.loadCalendar(`${root}calendar/plain.ttl`))?.data.title).toBe("Plain");
@@ -738,10 +756,10 @@ describe("Calendar creation privacy", () => {
       return false;
     });
     const session: CalendarAccount = { ...account, privateDestination: { verify, confirm } };
-    const first = createCalendar(session, "Twice", "#111111");
+    const first = createCalendar(session, "Twice", PALETTE[0] as string);
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     // The first call is still confirming: the second must not skip verification and register.
-    const second = createCalendar(session, "Twice", "#111111");
+    const second = createCalendar(session, "Twice", PALETTE[0] as string);
     await expect(second).rejects.toThrow("412");
     expect(verify).toHaveBeenCalledTimes(2);
     release();
