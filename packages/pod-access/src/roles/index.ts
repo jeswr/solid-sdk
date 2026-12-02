@@ -22,10 +22,22 @@ export type {
   LwsDecisionResult,
   LwsRequestEntry,
   LwsRequestedTarget,
+  LwsRequestListing,
 } from "./decide.js";
-export { decide, dismissLwsRequest, listLwsRequests } from "./decide.js";
+export {
+  decideLwsRequest,
+  dismissLwsRequest,
+  listLwsRequests,
+  MAX_LWS_REQUESTS,
+} from "./decide.js";
 export { isRoleError } from "./errors.js";
-export type { LwsGrantSnapshot, LwsRolesOptions, LwsSetGrantsOptions } from "./lws.js";
+export type {
+  LwsGrantSnapshot,
+  LwsKeptGrant,
+  LwsRolesOptions,
+  LwsSetGrantsOptions,
+  LwsSetGrantsResult,
+} from "./lws.js";
 export { readLwsGrants, setLwsGrants } from "./lws.js";
 export { modesToRole, rolesToModes } from "./mapping.js";
 export type {

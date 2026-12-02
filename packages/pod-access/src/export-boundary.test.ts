@@ -81,7 +81,8 @@ describe("public export boundary", () => {
           "isRoleError", "isSealed", "isSecuring", "modesToRole", "movePreservingAccess",
           "readAccessModes", "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant",
           "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants", "unsealAccess",
-          "verifyPrivateDemoAccess", "decide", "dismissLwsRequest", "listLwsRequests",
+          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests",
+          "MAX_LWS_REQUESTS",
           "readLwsGrants", "setLwsGrants",
         ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");

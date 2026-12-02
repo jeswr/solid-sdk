@@ -5,7 +5,7 @@ import { StorageError } from "@jeswr/storage-client";
 import { describe, expect, test } from "vitest";
 import { lwsSetup } from "../../test/lws-roles-helpers.js";
 import {
-  decide,
+  decideLwsRequest as decide,
   dismissLwsRequest,
   type LwsRequestEntry,
   listLwsRequests,
@@ -25,7 +25,7 @@ async function setup() {
     s.seed({ ...s.doc(access, "AccessRequest"), ...extra }, s.requests);
   const options = { ...s.options, now: () => NOW };
   const pending = async (id: string) => {
-    const entry = (await listLwsRequests(options)).find((e) => e.id === id);
+    const entry = (await listLwsRequests(options)).requests.find((e) => e.id === id);
     if (entry?.status !== "pending") throw new Error("not pending");
     return entry;
   };
@@ -51,7 +51,7 @@ describe("listLwsRequests", () => {
       s.policy(BOB, [s.target], ["read"]),
       s.policy(BOB, [s.target, s.other], ["modify"]),
     ]);
-    const list = await listLwsRequests(s.options);
+    const list = (await listLwsRequests(s.options)).requests;
     const byId = new Map(list.map((e) => [e.id, e]));
     expect(byId.get(good)).toMatchObject({
       status: "pending",
@@ -93,7 +93,7 @@ describe("listLwsRequests", () => {
     const s = await setup();
     const id = await s.ask([s.policy()]);
     s.storage.read.mockRejectedValueOnce(new Error("network"));
-    expect(await listLwsRequests(s.options)).toEqual([
+    expect((await listLwsRequests(s.options)).requests).toEqual([
       expect.objectContaining({ id, status: "unreadable", reason: "malformed" }),
     ]);
     s.storage.read.mockRejectedValueOnce(new Error("network"));
@@ -184,7 +184,7 @@ describe("decide (LWS)", () => {
         },
       ]),
     );
-    expect(await listLwsRequests(s.options)).toEqual([]);
+    expect((await listLwsRequests(s.options)).requests).toEqual([]);
     expect((await readLwsGrants(s.target, s.options)).grants).toEqual([
       expect.objectContaining({
         role: "editor",
@@ -297,6 +297,6 @@ describe("decide (LWS)", () => {
     s.storage.delete.mockRejectedValueOnce(new Error("denied"));
     const result = await decide(entry, { approve: true }, s.options);
     expect(result).toMatchObject({ status: "approved", requestRemoved: false });
-    expect(await listLwsRequests(s.options)).toHaveLength(1);
+    expect((await listLwsRequests(s.options)).requests).toHaveLength(1);
   });
 });

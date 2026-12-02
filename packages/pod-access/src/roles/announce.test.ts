@@ -109,21 +109,14 @@ describe("share notifications", () => {
     expect(notifier).toHaveBeenCalledTimes(1);
   });
 
-  it("the default notifier uses the injected fetch and never throws", async () => {
+  it("notify: true without a notifier is refused before any I/O (review L2)", async () => {
     const mem = memoryAccess("wac");
     mem.attach(resource, await fixture("wac"));
-    const result = await setGrants([resource], [manager, selection("viewer")], {
-      ...mem.options,
-      webId: owner,
-      notify: true,
-      message: "Hello",
-    });
-    expect(result.applied).toEqual([resource]);
-    expect(result.notification).toMatchObject({
-      requested: true,
-      message: "Hello",
-      delivered: false,
-      deliveries: [{ url: resource, agent: bob, role: "viewer", result: { delivered: false } }],
-    });
+    const opts = { ...mem.options, webId: owner, notify: true, message: "Hello" };
+    await expect(
+      setGrants([resource], [manager, selection("viewer")], opts),
+    ).rejects.toBeInstanceOf(TypeError);
+    await expect(addGrant([resource], selection("viewer"), opts)).rejects.toBeInstanceOf(TypeError);
+    expect(mem.calls).toEqual([]);
   });
 });

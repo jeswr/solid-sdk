@@ -11,7 +11,7 @@ This package implements Solid WAC/ACP and LWS ODRL sharing via `createAccessClie
 the offline ACL translation core extracted from Pod Migrator, and notification delivery.
 `./testing` remains reserved. The `./roles` subpath owns the injected-fetch Solid role client
 from SDK-APP-04 (role/mode mapping, `readGrants`, `setGrants`, `addGrant`, `removeGrant`) plus
-the LWS ODRL role path (`readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decide`). The `./requests-solid` entry adds Solid request
+the LWS ODRL role path (`readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`). The `./requests-solid` entry adds Solid request
 listing, `request()`, receipt-annotated grants and decisions ported from Access Manager, granting through `./roles`. Sharing uses `AccessGrant`; the existing neutral policy `Grant`
 keeps its Set-based modes, conditions, scope and provenance for translation consumers.
 Design of record:
@@ -128,16 +128,19 @@ LWS roles (`./roles`): `readLwsGrants`/`setLwsGrants` map viewer=read, editor=re
 (chatroom read+create), commenter=read plus create on the comments container; manager is
 unsupported. Never round Delete or partial actions up to a role or delete them silently; revoke
 before share; refuse deleting records that span other resources or agents; L4: an agent leaving
-the selection also loses its Append-only comments grants. `listLwsRequests` is tolerant (the
-request service is attacker-writable: bad records are `unreadable`, never a thrown listing);
-`decide(entry, …)` must re-check the listed `version` and refuse `conflict` on any change, never
+the selection also loses its Append-only comments grants, but comments-only agents (no role on
+the resource) are kept and reported, and only changing agents are examined. Never grant on the
+storage's own access services (`reserved-target`) or to agent classes (reuse `agentUrl`).
+`listLwsRequests` is tolerant and capped (the request service is attacker-writable: bad records
+and containers are `unreadable`, never a thrown listing; `truncated` past MAX_LWS_REQUESTS);
+`decideLwsRequest(entry, …)` reads only that record and must re-check the listed `version` and refuse `conflict` on any change, never
 grant beyond the request (role, actions, expiry; never Delete/Control/public), report written
 grants on a part-way failure (`partial-approval`), and return agent plus effective expiry.
 `dismissLwsRequest` deletes by URL+ETag without decoding.
 
 Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, for applied URLs
-and changed WebID roles only, never throwing (`notification.deliveries`). The default notifier
-uses the injected fetch on foreign origins; document and prefer an explicit `notifier`.
+and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
+an explicit `notifier`; never build one from the session fetch (foreign origins).
 `./requests-solid` `request()` posts only through `publicFetch` and returns a Location only inside
 the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 

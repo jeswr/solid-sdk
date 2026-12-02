@@ -93,17 +93,17 @@ export interface RolesOptions extends RoleContext {
 }
 /**
  * `notify: true` announces each new or changed WebID role on a resource whose writes completed
- * (`setGrants`, `addGrant`), after all writes, through `notifier` or a default LDN notifier built
- * from `fetch` and `webId`. `message` becomes the notification's content.
+ * (`setGrants`, `addGrant`), after all writes, through the required `notifier`. `message` becomes
+ * the notification's content.
  */
 export interface GrantMutationOptions extends RolesOptions {
   webId: string;
   notify?: boolean;
   message?: string;
   /**
-   * The SDK-APP-07 notifier (`createNotify` from `./notify`). Without it the default notifier
-   * reads recipients' WebID profiles and POSTs to their inboxes with `fetch`, which therefore
-   * must not attach bearer credentials to foreign origins.
+   * The SDK-APP-07 notifier (`createNotify` from `./notify`), required with `notify: true`
+   * (TypeError before any I/O otherwise). No default is built from `fetch`, which may carry the
+   * session's credentials to the origins recipients' profiles name.
    */
   notifier?: Notify;
 }

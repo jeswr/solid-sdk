@@ -3,10 +3,21 @@
 // listing tolerates bad records and an approval is bound to the exact record the owner reviewed.
 import { StorageError } from "@jeswr/storage-client";
 import type { ListedRecord } from "../lws.js";
+import { agentUrl } from "../requests-solid/http.js";
 import type { AccessMode } from "../types.js";
 import { roleError } from "./errors.js";
-import { core, type LwsRolesOptions, lwsAgentKey, lwsModes } from "./lws.js";
-import type { Role, RoleError } from "./types.js";
+import {
+  core,
+  isReservedTarget,
+  type LwsRolesOptions,
+  lwsAgentKey,
+  lwsModes,
+  reservedTargets,
+} from "./lws.js";
+import type { ResourceKind, Role, RoleError } from "./types.js";
+
+/** Most request records one listing reads; more are reported as `truncated`. */
+export const MAX_LWS_REQUESTS = 100;
 
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
 
@@ -19,7 +30,7 @@ export interface LwsRequestedTarget {
 }
 /**
  * A request record. `version` binds what was listed (record ETag and decoded content); pass the
- * listed entry back to `decide` unchanged. Unreadable records can only be denied or dismissed.
+ * listed entry back to `decideLwsRequest` unchanged. Unreadable records can only be denied or dismissed.
  */
 export type LwsRequestEntry =
   | {
@@ -34,9 +45,22 @@ export type LwsRequestEntry =
   | {
       id: string;
       status: "unreadable";
-      reason: "malformed" | "multiple-agents" | "public" | "conflicting-constraints";
+      reason:
+        | "malformed"
+        | "container"
+        | "multiple-agents"
+        | "public"
+        | "agent-class"
+        | "conflicting-constraints"
+        | "reserved-target";
       version: string;
     };
+/** A bounded listing of the request service. */
+export interface LwsRequestListing {
+  requests: LwsRequestEntry[];
+  /** More than MAX_LWS_REQUESTS members are listed; only the first were read. */
+  truncated: boolean;
+}
 export interface LwsDecision {
   approve: boolean;
   /** viewer or editor; omitted grants the highest role the request fully asks for. */
@@ -46,6 +70,12 @@ export interface LwsDecision {
 }
 export interface LwsDecideOptions extends LwsRolesOptions {
   now?: () => Date;
+  /**
+   * The kind of each target, by URL. Unlisted targets are folders when they end in `/`, else
+   * `kind` when the request has a single target, else `resource`. `kind` with several targets
+   * is refused: it would label every target alike.
+   */
+  kinds?: Readonly<Record<string, ResourceKind>>;
 }
 export interface LwsDecisionGrant {
   target: string;
@@ -71,7 +101,7 @@ export interface LwsDecisionResult {
 function iso(date: Date | undefined): string | null {
   return date ? date.toISOString() : null;
 }
-function entry(record: ListedRecord): LwsRequestEntry {
+function entry(record: ListedRecord, reserved: readonly string[]): LwsRequestEntry {
   const base = { id: record.id };
   const unreadable = (reason: Extract<LwsRequestEntry, { status: "unreadable" }>["reason"]) => ({
     ...base,
@@ -79,11 +109,21 @@ function entry(record: ListedRecord): LwsRequestEntry {
     reason,
     version: JSON.stringify(["lws-request", record.id, record.etag]),
   });
+  if (record.container) return unreadable("container");
   if (record.grants === null) return unreadable("malformed");
   const agents = new Set(record.grants.map((g) => lwsAgentKey(g.agent)));
   if (agents.size !== 1) return unreadable("multiple-agents");
   const agent = [...agents][0] as string;
   if (agent === PUBLIC) return unreadable("public");
+  // Solid agent classes (acp:PublicAgent, acp:/acl:AuthenticatedAgent) name everyone too.
+  try {
+    agentUrl(agent);
+  } catch {
+    return unreadable("agent-class");
+  }
+  // The access services themselves are never grantable: a grant there could mint more grants.
+  if (record.grants.some((g) => isReservedTarget(g.target, reserved)))
+    return unreadable("reserved-target");
   const byTarget = new Map<string, LwsRequestedTarget>();
   for (const g of record.grants) {
     const previous = byTarget.get(g.target);
@@ -116,19 +156,17 @@ function entry(record: ListedRecord): LwsRequestEntry {
   };
 }
 
-async function listed(options: LwsRolesOptions) {
-  const c = core(options);
-  const records = await c.listRecords("AccessRequest", true);
-  return { c, records, entries: records.map(entry) };
-}
-
 /**
- * List the LWS access request service. A record that cannot be read or decoded, names several
- * agents or the public, or asks for one target under different constraints is listed as
+ * List the LWS access request service, reading at most MAX_LWS_REQUESTS members. A member that
+ * is a container, cannot be read or decoded, names several agents, the public or an agent class,
+ * targets an access service, or asks for one target under different constraints is listed as
  * `unreadable` instead of failing the listing: anyone may write to the request service.
  */
-export async function listLwsRequests(options: LwsRolesOptions): Promise<LwsRequestEntry[]> {
-  return (await listed(options)).entries;
+export async function listLwsRequests(options: LwsRolesOptions): Promise<LwsRequestListing> {
+  const c = core(options);
+  const { records, truncated } = await c.listRequestRecords(MAX_LWS_REQUESTS);
+  const reserved = reservedTargets(options.storage);
+  return { requests: records.map((r) => entry(r, reserved)), truncated };
 }
 
 async function remove(options: LwsRolesOptions, record: ListedRecord): Promise<void> {
@@ -147,8 +185,7 @@ async function remove(options: LwsRolesOptions, record: ListedRecord): Promise<v
  * not listed by the advertised request service are never deleted (returns false).
  */
 export async function dismissLwsRequest(id: string, options: LwsRolesOptions): Promise<boolean> {
-  const { records } = await listed(options);
-  const record = records.find((r) => r.id === id);
+  const record = await core(options).findRequestRecord(id);
   if (record === undefined) return false;
   await remove(options, record);
   return true;
@@ -158,10 +195,9 @@ export async function dismissLwsRequest(id: string, options: LwsRolesOptions): P
 function granted(
   requested: readonly AccessMode[],
   role: Role | undefined,
-  options: LwsRolesOptions,
+  kind: ResourceKind,
   id: string,
 ): { role: Role; modes: AccessMode[] } {
-  const kind = options.kind ?? "resource";
   const asked = new Set(requested);
   const covers = (r: Role) => lwsModes(r, kind).resource.every((m) => asked.has(m));
   if (role !== undefined) {
@@ -177,13 +213,13 @@ function granted(
 }
 
 /**
- * Decide an LWS access request listed by `listLwsRequests`. The record is re-read and must
+ * Decide an LWS access request listed by `listLwsRequests`. Only that record is re-read; it must
  * still match the listed entry's `version` (`conflict` otherwise), so an approval grants exactly
  * what the owner reviewed. Approval creates one grant per target (reusing an identical existing
  * grant), then deletes the request; denial deletes the request. Nothing is ever granted to the
  * public, beyond the request, or past its expiry.
  */
-export async function decide(
+export async function decideLwsRequest(
   reviewed: LwsRequestEntry,
   decision: LwsDecision,
   options: LwsDecideOptions,
@@ -195,12 +231,11 @@ export async function decide(
     (!(decision.expiresAt instanceof Date) || !Number.isFinite(decision.expiresAt.getTime()))
   )
     throw new TypeError("Expected a valid expiry date");
-  const { c, records, entries } = await listed(options);
-  const index = records.findIndex((r) => r.id === reviewed.id);
-  const record = records[index];
-  const current = entries[index];
-  if (record === undefined || current === undefined)
+  const c = core(options);
+  const record = await c.findRequestRecord(reviewed.id);
+  if (record === undefined)
     throw roleError("conflict", reviewed.id, "The request is no longer listed");
+  const current = entry(record, reservedTargets(options.storage));
   if (current.version !== reviewed.version)
     throw roleError("conflict", reviewed.id, "The request changed after it was reviewed");
   if (!decision.approve) {
@@ -210,9 +245,15 @@ export async function decide(
   if (current.status !== "pending")
     throw roleError("unsupported", record.id, "An unreadable request can only be denied");
   const now = (options.now ?? (() => new Date()))().getTime();
+  const single = current.targets.length === 1;
+  if (options.kind !== undefined && !single)
+    throw new TypeError("Pass kinds per target for a request with several targets");
   // Plan every target before the first write.
   const planned = current.targets.map((t) => {
-    const { role, modes } = granted(t.modes, decision.role, options, record.id);
+    const kind =
+      options.kinds?.[t.target] ??
+      (t.target.endsWith("/") ? "folder" : single ? (options.kind ?? "resource") : "resource");
+    const { role, modes } = granted(t.modes, decision.role, kind, record.id);
     if (
       decision.expiresAt !== undefined &&
       t.expiresAt !== undefined &&

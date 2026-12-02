@@ -76,6 +76,8 @@ export interface ListedRecord {
   id: string;
   etag: string | null;
   grants: AccessRequest[] | null;
+  /** A nested container listed inside the request service. */
+  container?: true;
 }
 
 export function createLwsAccess(options: AccessClientOptions) {
@@ -226,50 +228,92 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     });
   }
   async function records(kind: "AccessGrant" | "AccessRequest"): Promise<RecordEntry[]> {
-    return (await listRecords(kind, false)) as RecordEntry[];
-  }
-  /**
-   * List a service's records. Strict listings fail closed on any record; a tolerant listing
-   * (for the requester-writable request service) reports an unreadable record as `grants: null`
-   * with whatever validator its read returned, so one bad record cannot block the others.
-   * Listing structure (scope, duplicates, nested containers) always fails closed.
-   */
-  async function listRecords(
-    kind: "AccessGrant" | "AccessRequest",
-    tolerant: boolean,
-  ): Promise<ListedRecord[]> {
     const endpoint = service(kind === "AccessGrant" ? "accessGrants" : "accessRequests");
-    const result: ListedRecord[] = [];
+    const result: RecordEntry[] = [];
     const seen = new Set<string>();
     for await (const entry of storage.listAll(endpoint)) {
       scoped(entry.url);
       if (entry.kind !== "resource" || entry.url === endpoint || seen.has(entry.url))
         fail("invalid-response", endpoint);
       seen.add(entry.url);
-      let etag: string | null = null;
-      try {
-        const read = await storage.read(entry.url, { accept: MEDIA });
-        etag = read.etag;
-        if (
-          read.status !== 200 ||
-          read.url !== entry.url ||
-          read.contentType?.split(";")[0]?.trim().toLowerCase() !== MEDIA
-        )
-          fail("invalid-response", endpoint);
-        let grants: AccessRequest[];
-        try {
-          grants = decode(JSON.parse(await read.text()), kind, entry.url);
-        } catch (error) {
-          if (error instanceof StorageError) throw error;
-          return fail("invalid-response", entry.url);
-        }
-        result.push({ id: entry.url, etag, grants });
-      } catch (error) {
-        if (!tolerant) throw error;
-        result.push({ id: entry.url, etag, grants: null });
-      }
+      result.push((await readRecord(kind, entry.url, endpoint)) as RecordEntry);
     }
     return result;
+  }
+  /** Read and decode one record; strict callers let every failure propagate. */
+  async function readRecord(
+    kind: "AccessGrant" | "AccessRequest",
+    url: string,
+    endpoint: string,
+    seen?: { etag: string | null },
+  ): Promise<ListedRecord> {
+    const read = await storage.read(url, { accept: MEDIA });
+    if (seen) seen.etag = read.etag;
+    if (
+      read.status !== 200 ||
+      read.url !== url ||
+      read.contentType?.split(";")[0]?.trim().toLowerCase() !== MEDIA
+    )
+      fail("invalid-response", endpoint);
+    let grants: AccessRequest[];
+    try {
+      grants = decode(JSON.parse(await read.text()), kind, url);
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      return fail("invalid-response", url);
+    }
+    return { id: url, etag: read.etag, grants };
+  }
+  /**
+   * Tolerant read of one listed member of the requester-writable request service: anything that
+   * cannot be read or decoded, including a nested container, becomes `grants: null` with the
+   * validator its read (or HEAD) returned.
+   */
+  async function tolerantRecord(
+    url: string,
+    kind: string,
+    endpoint: string,
+  ): Promise<ListedRecord> {
+    if (kind !== "resource") {
+      const head = await storage.head(url).catch(() => undefined);
+      return { id: url, etag: head?.etag ?? null, grants: null, container: true };
+    }
+    const seen = { etag: null as string | null };
+    try {
+      return await readRecord("AccessRequest", url, endpoint, seen);
+    } catch {
+      return { id: url, etag: seen.etag, grants: null };
+    }
+  }
+  /**
+   * List the request service tolerantly: at most `limit` members are read (`truncated` when more
+   * are listed), duplicates are skipped and one bad member never blocks the others. Listing
+   * scope still fails closed.
+   */
+  async function listRequestRecords(
+    limit: number,
+  ): Promise<{ records: ListedRecord[]; truncated: boolean }> {
+    const endpoint = service("accessRequests");
+    const records: ListedRecord[] = [];
+    const seen = new Set<string>();
+    for await (const entry of storage.listAll(endpoint)) {
+      scoped(entry.url);
+      if (entry.url === endpoint || seen.has(entry.url)) continue;
+      seen.add(entry.url);
+      if (records.length >= limit) return { records, truncated: true };
+      records.push(await tolerantRecord(entry.url, entry.kind, endpoint));
+    }
+    return { records, truncated: false };
+  }
+  /** Find one listed member of the request service by id and read only that member. */
+  async function findRequestRecord(id: string): Promise<ListedRecord | undefined> {
+    const endpoint = service("accessRequests");
+    for await (const entry of storage.listAll(endpoint)) {
+      scoped(entry.url);
+      if (entry.url === id && id !== endpoint)
+        return tolerantRecord(entry.url, entry.kind, endpoint);
+    }
+    return undefined;
   }
   function encode(
     kind: "AccessGrant" | "AccessRequest",
@@ -443,6 +487,7 @@ export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
     grant,
     encode,
     records,
-    listRecords,
+    listRequestRecords,
+    findRequestRecord,
   };
 }
