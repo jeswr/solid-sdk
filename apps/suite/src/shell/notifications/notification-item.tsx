@@ -28,6 +28,7 @@ import {
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
+import { useDisplayPreferences } from "../settings/display";
 import styles from "./notifications.module.css";
 
 const icons = {
@@ -56,6 +57,7 @@ export function NotificationItem({
   onOpenSync,
 }: NotificationItemProps) {
   const caps = useCapabilities();
+  const { accountIds } = useDisplayPreferences();
   const id = useId();
   const [role, setRole] = useState(item.request?.roles[0] ?? "viewer");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -111,6 +113,13 @@ export function NotificationItem({
           {!item.read && <span className="suite-sr-only">, unread</span>}
         </p>
         {item.body && <p className={styles.muted}>{item.body}</p>}
+        {/* AUTHORED-BY Claude Opus 5.5: Settings › Advanced › "Show Account IDs in lists". */}
+        {accountIds && item.actor?.webId && (
+          <p className={`${styles.muted} ${styles.account}`}>
+            <span className="suite-sr-only">{item.actor.name}, Account ID: </span>
+            {item.actor.webId}
+          </p>
+        )}
         {item.createdAt.getTime() !== UNDATED && (
           <time className={styles.muted} dateTime={item.createdAt.toISOString()}>
             {new Intl.DateTimeFormat(undefined, {
