@@ -545,10 +545,14 @@ function SharingContent({
                         {person.name ?? person.webId}
                         {person.webId === selfWebId && " (you)"}
                       </strong>
-                      {/* Settings › Advanced › "Show Account IDs in lists" (02 §9). A row
-                          without a name already shows its Account ID as the name. */}
-                      {accountIds && person.name && (
-                        <span className={styles.account}>Account ID: {person.webId}</span>
+                      {/* 02 §6: every named row has a secondary line so two people with the
+                          same name stay distinguishable (also for keyboard users): the full
+                          Account ID when "Show Account IDs in lists" (02 §9) is on, else the
+                          host. A row without a name already shows its Account ID as the name. */}
+                      {person.name && (
+                        <span className={styles.account}>
+                          {accountIds ? `Account ID: ${person.webId}` : accountHost(person.webId)}
+                        </span>
                       )}
                       {person.inherited && (
                         <a href={person.inherited.from} rel="noopener noreferrer">
@@ -827,4 +831,12 @@ function SharingContent({
       <Toaster />
     </>
   );
+}
+
+function accountHost(webId: string): string {
+  try {
+    return new URL(webId).host;
+  } catch {
+    return webId;
+  }
 }
