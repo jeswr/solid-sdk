@@ -177,6 +177,14 @@ logos, letter fallback on absence/error); native `Kbd`; labelled live `StatusDot
 App/file icons can be `decorative` beside existing text. File metadata takes precedence
 over filename fallback; unknown JSON is not assumed to be JSON-LD.
 
+`PresenceAvatars people max size labels` stacks the people viewing or editing an item
+(`{ id: webId, name, image?, activity?: "viewing" | "editing" }`). It renders a labelled list,
+one entry per WebID (editing wins over viewing); past `max` (default 4) the last slot becomes
+"+N" and screen readers hear every hidden name. Each avatar's ring uses the collaborator
+colour: `presenceHue(webId)` hashes the WebID (FNV-1a) onto the 15 original app hues, and
+`presenceColour(webId)` returns its `var(--presence-<hue>)` for cursors and selections.
+English copy is the default; pass `labels` for translations.
+
 The dev-only host exposes `/dev/components/primitives`, `/dev/components/atoms`, and
 individual component routes linked from `/dev/components`. `ds-02-components.spec.ts`
 checks axe, keyboard interaction, focus, density, touch targets and 320px reflow, and writes
