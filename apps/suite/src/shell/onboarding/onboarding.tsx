@@ -37,10 +37,17 @@ import {
 } from "./profile";
 
 /** Name and photo become editable once the profile turns out to be writable. */
-function useProfileEditor(account: SuiteAccount): ProfileEditor {
+export function useProfileEditor(account: SuiteAccount): ProfileEditor {
   const { fetchFor } = useAccounts();
   const [editor, setEditor] = useState<{ id: string; editor: ProfileEditor } | null>(null);
+  // The provider hands out a new `fetchFor` (and account object) on each render; reading them
+  // through a ref keys the profile read on the account itself, so re-renders don't re-read it.
+  const latest = useRef({ account, fetchFor });
+  latest.current = { account, fetchFor };
+  const hasFetchFor = Boolean(fetchFor);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the account's identity.
   useEffect(() => {
+    const { account, fetchFor } = latest.current;
     if (account.kind !== "solid" || !fetchFor) return;
     const controller = new AbortController();
     let fetchImpl: typeof fetch;
@@ -53,7 +60,7 @@ function useProfileEditor(account: SuiteAccount): ProfileEditor {
       if (!controller.signal.aborted) setEditor({ id: account.id, editor: loaded });
     });
     return () => controller.abort();
-  }, [account, fetchFor]);
+  }, [account.id, account.kind, account.webId, account.storageUrl, hasFetchFor]);
   return editor?.id === account.id ? editor.editor : READ_ONLY_PROFILE;
 }
 

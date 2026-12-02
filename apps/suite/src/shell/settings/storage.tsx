@@ -18,14 +18,17 @@ type Usage = { id: string; report: UsageReport } | { id: string; failed: true } 
  * from the sizes its own listings report. The walk is aborted when the account or page changes.
  */
 function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => void } {
-  const { active, status, fetch, fetchFor } = useAccounts();
+  const accounts = useAccounts();
+  const { active, status } = accounts;
   const [usage, setUsage] = useState<Usage>(null);
   const [attempt, setAttempt] = useState(0);
   const id = active?.id;
   const kind = active?.kind;
   const storageUrl = active?.storageUrl;
-  const accountFetch = useRef<typeof globalThis.fetch>(fetch);
-  accountFetch.current = active && fetchFor ? fetchFor(active) : fetch;
+  // `fetchFor` throws once the session has ended (expired, retiring), so it is resolved per
+  // request, never during render: an ended session fails the walk, not the page.
+  const latest = useRef(accounts);
+  latest.current = accounts;
   useEffect(() => {
     void attempt;
     if (!id) return;
@@ -46,7 +49,10 @@ function useStorageUsage(): { usage: Usage; measuring: boolean; measure: () => v
     else if (storageUrl && status === "ready")
       void createPodClient({
         storage: storageUrl,
-        fetch: (input, init) => accountFetch.current(input, init),
+        fetch: async (input, init) => {
+          const { active: account, fetch, fetchFor } = latest.current;
+          return (account && fetchFor ? fetchFor(account) : fetch)(input, init);
+        },
         signal,
       })
         .then(({ storage }) => measureUsage(storage, signal))
