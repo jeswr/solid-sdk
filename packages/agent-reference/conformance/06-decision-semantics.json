@@ -399,12 +399,13 @@
     },
     {
       "id": "CORE-IN-20",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/runtime/operations.ts"],
       "tests": ["test/claim-failures.test.ts", "test/branch-comparison.test.ts"],
       "traces": ["benefit-claim--branch-1--baseline.json", "sell-a-car--branch-1--baseline.json"],
       "reasons": [],
-      "note": "Failed evidence is withheld and the gate asks for a cure or blocks a dependent action."
+      "note": "Failed evidence is withheld and the gate asks for a cure or blocks a dependent action, but where no replacement could pass, such as an empty accepted-source list, the engine still asks for more with source-not-authoritative instead of refusing (sst-ans.348).",
+      "bead": "sst-ans.348"
     },
     {
       "id": "CORE-IN-21",

@@ -260,12 +260,8 @@ principal and other parties rely on them: entries in the principal's own list ar
 prevails over any register (CORE-K-3), and each principal's memory, policies and record are
 kept apart (CORE-K-4).
 
-The reference engine applies CORE-K-4 when it adopts saved state that has no ownership
-marker. It establishes the actor and party through local signed evidence. A verified
-description in the checkpointed ledger that names only the actor can establish that actor
-as its own party. A different party needs independent proof, such as a locally signed
-outgoing envelope in the saved state that names the party. We recommend the same of any
-engine that restores state.
+CORE-K-4 also says what an agent must establish before it adopts saved state that has no
+ownership marker. That requirement is in Answerable Core, section 6.
 
 ## 9. Keeping the core contained
 

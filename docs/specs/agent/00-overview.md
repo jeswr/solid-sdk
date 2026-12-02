@@ -155,6 +155,13 @@ The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119 and
 Each requirement has an identifier, such as `CORE-IN-3`, so that a trace can cite the clause a
 check applied. Sections marked "not normative" explain and do not add requirements.
 
+Many documents in this family were written when the checks were part of Answerable Core,
+and they still speak of a check, a gate or a verdict. Read those words as follows. The
+behavior a clause requires, such as what is admitted, sent, refused, held for approval or
+recorded, is required of every agent. The mechanism it names, such as which check gives
+which verdict, is required only of an implementation that claims Answerable Decision
+Semantics. Another engine owes the same behavior by its own means.
+
 An identifier never changes, and it does not say which document defines the clause. The
 `CORE-E`, `CORE-D`, `CORE-M`, `CORE-S`, `CORE-K-1` to `CORE-K-4`, `CORE-R`, `CORE-L` and
 `CORE-X` clauses are in Answerable Core. The `CORE-C-1` to `CORE-C-5`, `CORE-IN` and

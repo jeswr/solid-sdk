@@ -6,10 +6,11 @@ Draft 0.1, 2 December 2026. Optional. Normative for an implementation that claim
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
-way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and fixed
-rules for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
+way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
+for turning verdicts into outcomes. One combination of verdicts is not yet settled by a
+clause (see the open questions). It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
-defines an evaluator that gives the same answer everywhere.
+defines an evaluator.
 
 ## 1. Scope
 
@@ -81,13 +82,17 @@ obligation in section 5 of Answerable Core.
 
 | Obligation in Answerable Core | Carried here by |
 |---|---|
-| CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15, CORE-IN-20, CORE-IN-21 |
-| CORE-E-2. Content that is not admitted has no effect | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, CORE-IN-21 |
+| CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15 |
+| CORE-E-2. Content that is not admitted has no effect, and the one exception | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, and RL-8 in the reliance document |
 | CORE-E-3. Data that arrives without terms | CORE-IN-11 |
-| CORE-E-4. What is established before an action is taken | The five outbound checks: CORE-OUT-2 to CORE-OUT-6, CORE-OUT-9, CORE-OUT-10, CORE-OUT-14 |
-| CORE-E-5. Every action, whatever proposed it | CORE-OUT-1, CORE-OUT-2, CORE-OUT-12, CORE-OUT-13 |
+| CORE-E-10. Every kind of claim an operation needs is covered | CORE-IN-21 |
+| CORE-E-12. Bounds on what is read | CORE-IN-18 |
+| CORE-E-4. What is established before an action is taken | The five outbound checks: CORE-OUT-2 to CORE-OUT-5, CORE-OUT-9 |
+| CORE-E-13. How a grant is read | CORE-OUT-2a, CORE-OUT-14 |
+| CORE-E-11. Limits and the principal's stop | CORE-OUT-6, CORE-OUT-10 |
+| CORE-E-5. Every action, whatever proposed it, and the public read | CORE-OUT-1, CORE-OUT-2, CORE-OUT-12, CORE-OUT-13, CORE-IN-9 |
 | CORE-E-6. What an outgoing message carries | CORE-OUT-5, CORE-OUT-11, the accountability check |
-| CORE-E-7. Approval of an exact action | CORE-OUT-7, CORE-OUT-8 |
+| CORE-E-7. Approval of an exact action | CORE-OUT-6, CORE-OUT-7, CORE-OUT-8 |
 | CORE-E-8. A question that is not decided | CORE-C-2, CORE-C-3, CORE-C-4 |
 | CORE-E-9. What the other party is told | CORE-C-5, CORE-IN-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
 
@@ -253,6 +258,64 @@ rules. Deciding to accept an issuer is validation, not verification.
   message that passed stay admitted. The operation does not go ahead, and the core is not
   handed the message as a request to act on.
 
+CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
+[reliance document](16b-reliance.md), as follows. This reading is part of this document.
+
+- **An item and the message.** A statement in a message is an item. When an item fails the
+  trust framework or the reliance check, the check records that failure against the item,
+  with its reason. Whether the failure also decides the outcome for the message depends on
+  its class, which the next bullets give. For CORE-C-2, the verdict of a check on the
+  message is the verdict that results after those rules are applied. An item's recorded
+  failure that does not hold the message up, under these rules, does not stop the outcome
+  from being admit. The failed item is still not admitted.
+- **Replaceable failures.** A failure is **replaceable** when the reason it failed for is
+  one of `source-unknown`, `source-not-authoritative`, `method-not-accepted`, `stale-data`,
+  `confidence-too-low`, `completeness-not-established`, `superseded-by-better-source` and
+  `representation-out-of-scope`. These are the cases CORE-IN-20 describes: another
+  statement, from an accepted source, made by an accepted method, fresher, or complete,
+  could cure them. A replaceable failure of a kind the operation needs holds the operation
+  up under CORE-IN-20, and its reason decides the reply, even when another statement of
+  that kind passed or is already held. Conflicting evidence is never resolved silently. The
+  outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
+  agent to go ahead on the passing statement instead (CORE-E-10). This document does not:
+  it takes the stricter of the two courses.
+- **Configured cases.** A gate's configuration can name cases that hold a message up
+  before the rule above is applied, and whatever kinds of claim the operation declares.
+  The reference engine has three. A statement whose stated confidence is below the floor
+  holds the message up with `confidence-too-low`. A statement of the kind
+  `income.gross.monthly-series` that lacks corroboration holds it up with
+  `evidence-missing`. A statement of that same kind with a term whose registry meaning is
+  not accepted holds it up with `unsupported-term`. In each case the outcome is ask for
+  more, and the reply says what is needed.
+- **Other failures of an item.** Any other failure of an item, such as `malformed` on an
+  ordinary statement of evidence, is recorded as that item's failure. The item is not
+  admitted and stays out of memory. By itself the failure does not hold the operation up
+  and gives no reason to the reply. For CORE-IN-21 the item counts as a statement that did
+  not arrive. So when another statement of its kind passed or is held, the operation goes
+  ahead on that one. When it was the only evidence of its kind, the kind is not covered.
+- **Failures of what the message carries as a whole.** Some statements are not evidence
+  for one kind among several. The message carries them as a precondition, and it cannot be
+  admitted without them. A payment receipt is the case in the reference engine. When such a
+  statement fails for any reason, replaceable or not, the outcome for the message is
+  refuse, with the reason the statement failed for. This holds even when every kind the
+  operation declares is covered.
+- **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
+  more in one reply with one reason code. The reason is `source-not-authoritative` when a
+  source rule blocks the statements of any kind that is not covered. Otherwise it is
+  `structured-form-required` when a kind arrived only as unstructured content from a source
+  accepted for it (UNS-5). Otherwise it is `evidence-missing`. The detail of the reply
+  names every kind that is not covered and what would be accepted for each, including a
+  request for structured evidence where that applies, whichever code the reply carries.
+  So `evidence-missing` in CORE-IN-21 is for a kind of which no statement arrived, or of
+  which the only statements failed in a way that is not replaceable.
+- **A failure and an absence together.** When a statement of one needed kind failed in a
+  replaceable way and another needed kind is not covered, there is one reply. It keeps the
+  failed statement's reason and also names every kind that is not covered.
+- A statement that an approver chose to rely on under RL-8 is still not admitted. It covers
+  its kind for the one action the approver approved. The stop that CORE-IN-20 requires for
+  an action that depends on a claim that was not admitted does not apply to that action.
+  It applies to every other action that depends on the statement.
+
 ### 5.3 Outbound checks
 
 An **action** is anything that has an effect outside the agent: sending a message, calling a
@@ -363,5 +426,13 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 - A complete table for combining verdicts. CORE-C-2 and CORE-C-3 settle the common cases.
   What an evaluation gives when one check fails and another asks for more is fixed today by
   the published outlines, not by a clause.
+- Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
+  CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
+  failure. The reference engine decides by the reason code alone. With an empty list of
+  accepted sources for a needed kind, it asks for more with `source-not-authoritative`,
+  although no replacement could pass. The clauses stand and the engine does not meet them
+  in this case. Tracked as sst-ans.348.
+- Whether the three configured cases of section 5.2 belong in this document or in a domain
+  profile. They are described here as the reference engine has them.
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
   Formal Semantics, so that two engines can be compared check by check without a trace.

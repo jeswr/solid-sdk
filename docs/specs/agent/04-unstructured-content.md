@@ -15,8 +15,8 @@ vocabulary can carry?**
 
 ## 1. Why this document
 
-The checks in Answerable Core and Answerable Decision Semantics work on claims: statements
-in terms both sides know, that a rule can test. Much of what people send each other is not that. A doctor's letter hedges. A
+The obligations of Answerable Core, and the checks of Answerable Decision Semantics that
+carry them, work on claims: statements in terms both sides know, that a rule can test. Much of what people send each other is not that. A doctor's letter hedges. A
 photograph shows damage. A reference is an opinion. A borrower explains why they need time.
 
 The design does not require everything to be structured, and it does not pretend a model's
@@ -80,8 +80,9 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   only where the domain profile lists it. A domain profile SHOULD NOT list it for any
   claim on which an action that binds the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
-  only as unstructured content, the reliance check gives `ask-more` with
-  `structured-form-required` and names the kind of claim. The agent SHOULD ask the content's
+  only as unstructured content, the agent asks for more with `structured-form-required` and
+  names the kind of claim. Under Answerable Decision Semantics this is the reliance check
+  giving `ask-more`. The agent SHOULD ask the content's
   source, not its sender, when they differ: the merchant for the receipt, not the customer
   for a better photograph.
 - **UNS-6. Keep the original.** The record keeps the digest of the unstructured content next
@@ -109,10 +110,13 @@ prose says. So the check works on what the prose *could* say.
   Everything else is free text, whatever its field is called. An identifier the core
   invents is free text: words can be written into one.
 - **UNS-9. The context rule.** Free text MAY leave without approval only when every item in
-  that set would itself pass the disclosure and conditions of use checks for this recipient
-  and purpose. Otherwise, if the mandate allows step-up authorization, the disclosure check
-  gives `ask-principal` with `context-not-clear`. The gate shows the text to the approver
-  the mandate authorizes. If the mandate allows no one to decide, the check gives `fail`.
+  that set could itself be sent to this recipient for this purpose under CORE-E-4: no more
+  than the task needs, and under terms that allow it. Otherwise, if the mandate allows
+  step-up authorization, the action is held for it with `context-not-clear`, and the
+  approver the mandate authorizes is shown the text. If the mandate allows no one to
+  decide, the action stops. Under Answerable Decision Semantics the items are tested with
+  the disclosure and conditions of use checks, and the disclosure check gives
+  `ask-principal` or `fail`.
 - **UNS-9a. The other side of the context rule.** UNS-9 protects the principal's data. The
   same reasoning protects the people the agent writes to. When the core's context for a task
   holds content from a source that was not accepted, free text to another party MAY leave
