@@ -17,8 +17,14 @@
  * tests pin so a future regression deleting the sweep FAILS here.
  */
 import { describe, expect, it } from 'vitest';
-import { CANONICAL_TURTLE_VARY_KEY, deleteVariantBytes } from '../src/cache-coherence.js';
+import {
+  CANONICAL_TURTLE_VARY_KEY,
+  deleteVariantBytes,
+  evictListingPages,
+} from '../src/cache-coherence.js';
 import { keyRequest } from '../src/cache-policy.js';
+import { MetadataStore } from '../src/metadata-store.js';
+import { MockByteCache } from './mocks.js';
 
 /**
  * A byte cache that records exactly which synthetic keys were deleted. It keys on
@@ -94,5 +100,44 @@ describe('deleteVariantBytes — no-leak orphan sweep', () => {
     // With an empty variant list the orphan byte is still swept (no-leak).
     expect(cache.has(URL_A, CANONICAL_TURTLE_VARY_KEY)).toBe(false);
     expect(cache.deleted).toContain(keyRequest(URL_A, CANONICAL_TURTLE_VARY_KEY).url);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe('evictListingPages', () => {
+  it.each([
+    true,
+    false,
+  ])('evicts every continuation page of a listing (change hook: %s)', async (hooked) => {
+    const meta = await MetadataStore.openNamed(`solid-offline:evict-${Math.random()}`);
+    const cache = new MockByteCache();
+    const container = 'https://pod.example/c/';
+    const page2 = 'https://pod.example/c/?page=2';
+    const row = (url: string, nextPages: string[]) => ({
+      key: `${url} accept=text/turtle`,
+      url,
+      varyKey: 'accept=text/turtle',
+      contentType: 'text/turtle',
+      fetchedAt: 1,
+      vary: 'Accept',
+      aclStatus: 'ok' as const,
+      status: 200,
+      nextPages,
+    });
+    await meta.put(row(page2, []));
+    await cache.put(keyRequest(page2, 'accept=text/turtle'), new Response('p2'));
+    try {
+      const changed: string[] = [];
+      await evictListingPages(
+        container,
+        [row(container, [page2])],
+        hooked ? { cache, meta, beforeChange: (url) => changed.push(url) } : { cache, meta },
+      );
+      expect(changed).toEqual(hooked ? [page2] : []);
+      expect(await meta.getByUrl(page2)).toEqual([]);
+      expect(await cache.match(keyRequest(page2, 'accept=text/turtle'))).toBeUndefined();
+    } finally {
+      meta.close();
+    }
   });
 });

@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/solid-offline
 
@@ -456,6 +457,13 @@ import { useOfflineStatus } from '@jeswr/solid-offline/react';
 const { syncing, pending, online } = useOfflineStatus(offline.status);
 // syncing === (pending > 0); use it to render a “Syncing…” indicator.
 ```
+
+## Testing
+
+`pnpm test` runs the Vitest suite headlessly (fake IndexedDB, mocked Cache API and fetch, jsdom
+for the React hooks) and fails below 100% statement, branch, function or line coverage of `src/`.
+`worker.ts` and `index.ts` are excluded: they bind real ServiceWorker and page globals, and the
+decision logic they call is covered directly.
 
 ## Links
 

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { access } from "node:fs/promises";
 import { createServer } from "node:net";
 import { forClientCredentials } from "@jeswr/pod-auth/node";
@@ -145,7 +146,8 @@ test("starts file-backed in-process CSS, uses pod-auth credentials and removes d
   expect(forClientCredentials).toHaveBeenCalledWith(
     expect.objectContaining({
       issuer: input.shorthand.baseUrl,
-      boundary: [running.root],
+      // The pod and its server-root notification service, nothing else on the server.
+      boundary: [running.root, `${input.shorthand.baseUrl}.notifications/`],
       allowInsecureLoopback: true,
       clientId: "fixture-id",
       clientSecret: "fixture-secret",
@@ -229,4 +231,51 @@ test.each([
   expect(logout).toHaveBeenCalledOnce();
   expect(mocks.stop).toHaveBeenCalledOnce();
   await expect(access(directory)).rejects.toThrow();
+});
+
+test("AUTH and ACCESS facilities open separate client-credentials sessions and close them", async () => {
+  await setup();
+  const sessions: { logout: ReturnType<typeof vi.fn>; fetchFor: ReturnType<typeof vi.fn> }[] = [];
+  const running = await cssTarget.start();
+  vi.mocked(forClientCredentials).mockImplementation(async () => {
+    const accountFetch = vi.fn<typeof fetch>(async () => new Response("account"));
+    const session = {
+      fetch: vi.fn<typeof fetch>(async () => new Response("plain")),
+      logout: vi.fn(async () => undefined),
+      identity: vi.fn(async () => ({ webId: null, issuer: "http://localhost:31337/" })),
+      fetchFor: vi.fn(() => accountFetch),
+    };
+    sessions.push(session);
+    return session as never;
+  });
+  const auth = running.auth;
+  expect(auth?.foreignUrl).toBe("http://localhost:31337/");
+  const wire = vi.fn<typeof fetch>();
+  const login = await auth?.login(wire);
+  expect(forClientCredentials).toHaveBeenLastCalledWith(expect.objectContaining({ fetch: wire }));
+  // The handle is account-bound, so it expires on logout instead of signing in again.
+  expect(await (await login?.fetch("http://localhost:31337/x"))?.text()).toBe("account");
+  await login?.logout();
+  expect(sessions[0]?.logout).toHaveBeenCalledOnce();
+  await auth?.restore(wire);
+  expect(await (await auth?.anonymousFetch(running.root))?.status).toBe(401);
+  const second = await running.secondIdentity?.();
+  expect(second?.webId).toMatch(/^http:\/\/localhost:31337\/conformance-.*\/profile\/card#me$/);
+  expect(second?.webId).not.toBe(running.webId);
+  expect(await running.secondIdentity?.()).toBe(second);
+  await running.stop();
+  // The restored and second-identity sessions are closed with the target.
+  expect(sessions[1]?.logout).toHaveBeenCalledOnce();
+  expect(sessions[2]?.logout).toHaveBeenCalledOnce();
+});
+
+test("a client-credentials login without an identity is refused", async () => {
+  await setup();
+  const running = await cssTarget.start();
+  vi.mocked(forClientCredentials).mockResolvedValue({
+    identity: async () => null,
+    logout: async () => undefined,
+  } as never);
+  await expect(running.auth?.login(vi.fn())).rejects.toThrow("identity");
+  await running.stop();
 });
