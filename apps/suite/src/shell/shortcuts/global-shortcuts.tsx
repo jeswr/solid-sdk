@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -9,8 +10,10 @@ import {
   type PaletteCreateAction,
   type PaletteRecent,
 } from "../search/command-palette";
+import { paletteCreateActions, usePaletteRecent } from "../search/palette-sources";
+import { useOptionalAccounts } from "../session/accounts-context";
 import { ShortcutHelpSheet } from "./help-sheet";
-import { useShortcut } from "./provider";
+import { useShortcut, useShortcutSettings } from "./provider";
 
 const destinations = [
   ["h", "Home", "/home"],
@@ -55,6 +58,26 @@ export function GlobalShortcuts({
   const { resolvedTheme, setTheme } = useTheme();
   const router = useRouter();
   const [helpReturn, setHelpReturn] = useState<HTMLElement | null>(null);
+  const accounts = useOptionalAccounts();
+  const { characterKeys } = useShortcutSettings();
+  const accountRecent = usePaletteRecent(paletteOpen && !recent, accounts?.active?.id);
+  const toggleTheme = () => setTheme(resolvedTheme === "dark" ? "light" : "dark");
+  // Shell actions: the theme toggle (Shift+D) and a switch to each other signed-in account.
+  const actions: PaletteCreateAction[] = [
+    {
+      id: "theme",
+      label: resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme",
+      run: toggleTheme,
+      ...(characterKeys ? { keys: "Shift+D" } : {}),
+    },
+    ...(accounts?.accounts ?? [])
+      .filter((account) => account.id !== accounts?.active?.id)
+      .map((account) => ({
+        id: `account.${account.id}`,
+        label: `Switch to ${account.name}`,
+        run: () => accounts?.switchTo(account.id),
+      })),
+  ];
   const openHelp = (returnTo: HTMLElement | null = null) => {
     setHelpReturn(returnTo);
     if (onOpenHelp) onOpenHelp();
@@ -84,7 +107,7 @@ export function GlobalShortcuts({
     keys: "Shift+D",
     label: "Toggle dark mode",
     group: "Global",
-    run: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
+    run: toggleTheme,
   });
   useShortcut({
     id: "global.palette",
@@ -114,8 +137,9 @@ export function GlobalShortcuts({
           // help sheet and its switch can always be reopened (WCAG 2.1.4).
           onOpenHelp={openHelp}
           {...(onOpenApps ? { onOpenApps } : {})}
-          {...(createActions ? { createActions } : {})}
-          {...(recent ? { recent } : {})}
+          createActions={createActions ?? paletteCreateActions((href) => router.push(href))}
+          actions={actions}
+          recent={recent ?? accountRecent}
           onSearch={onSearch ?? ((query) => router.push(`/search?q=${encodeURIComponent(query)}`))}
         />
       )}

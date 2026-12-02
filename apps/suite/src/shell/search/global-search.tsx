@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -19,12 +20,14 @@ import {
   groupSearchResults,
   readRecentSearches,
   recentSearchesKey,
+  recentSearchesKeyFor,
   type SearchResponse,
   type SearchResult,
   type SearchSource,
   searchHintKey,
   updateRecentSearches,
 } from "../lib/search-results";
+import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
 import { SearchResultRow } from "./result-row";
 import styles from "./search.module.css";
@@ -53,6 +56,9 @@ function SearchBox({
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
+  // Recent searches belong to the signed-in account, never to the device (02 §5).
+  const accountId = useOptionalAccounts()?.active?.id;
+  const recentKey = recentSearchesKeyFor(accountId);
   const [hintDismissed, setHintDismissed] = useState(true);
   const t = useT();
   const [response, setResponse] = useState<SearchResponse | null>(null);
@@ -70,12 +76,15 @@ function SearchBox({
   const open = expanded && (!!term || recent.length > 0);
   useEffect(() => {
     try {
-      setRecent(readRecentSearches(localStorage.getItem(recentSearchesKey)));
+      // The old device-wide list cannot be attributed to an account, so it is retired unread.
+      if (recentKey !== recentSearchesKey) localStorage.removeItem(recentSearchesKey);
+      setRecent(readRecentSearches(localStorage.getItem(recentKey)));
       setHintDismissed(localStorage.getItem(searchHintKey) === "dismissed");
     } catch {
+      setRecent([]);
       setHintDismissed(false);
     }
-  }, []);
+  }, [recentKey]);
   useEffect(() => {
     const controller = new AbortController();
     setResponse(null);
@@ -114,7 +123,7 @@ function SearchBox({
     const updated = updateRecentSearches(recent, term);
     setRecent(updated);
     try {
-      localStorage.setItem(recentSearchesKey, JSON.stringify(updated));
+      localStorage.setItem(recentKey, JSON.stringify(updated));
     } catch {
       /* Search still works without browser storage. */
     }
@@ -333,7 +342,7 @@ function SearchBox({
               onClick={() => {
                 setRecent([]);
                 try {
-                  localStorage.removeItem(recentSearchesKey);
+                  localStorage.removeItem(recentKey);
                 } catch {
                   /* Storage may be disabled. */
                 }
