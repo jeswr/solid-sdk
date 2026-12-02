@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { publicFetchFor, SessionProvider } from "../../src/auth/SessionContext.js";
 import { toTurtle } from "../../src/lib/rdf.js";
 import { App } from "../../src/ui/App.jsx";
-import { AgentLabel } from "../../src/ui/bits.jsx";
+import { AgentLabel, agentHost } from "../../src/ui/bits.jsx";
 import { BOB, OWNER } from "../fixtures.js";
 
 vi.mock("@jeswr/app-shell", () => ({
@@ -74,6 +74,22 @@ describe("display identity and public session transport", () => {
     );
     const name = await screen.findByText("Trusted clinic");
     expect(name.parentElement).toHaveTextContent(`Trusted clinic (${new URL(BOB).host})`);
+  });
+
+  // #610b B13: an IRI the RDF parser accepts but `URL` rejects used to crash the view.
+  it.each([
+    "not a url",
+    "urn:uuid:5e0b6a0c",
+    "https://[bad",
+  ])("renders an agent IRI that is not a usable URL (%s) without throwing", (agent) => {
+    const session = { webId: OWNER, fetch: vi.fn(), publicFetch: vi.fn<typeof fetch>() };
+    const view = render(
+      <SessionProvider session={session}>
+        <AgentLabel agent={agent} showHost />
+      </SessionProvider>,
+    );
+    expect(view.container.querySelector(".agent")).toHaveTextContent(agent);
+    expect(agentHost("https://bob.example/profile#me")).toBe("bob.example");
   });
 
   it.each([

@@ -18,7 +18,7 @@ test("list, contact card and edit form pass axe and return keyboard focus", asyn
   await expect(contactRow(page, "Ada Fern")).toBeVisible();
   await accessible(page);
   await searchContacts(page, "Ada Fern");
-  await expect(contactCount(page)).toHaveText("1 contacts matching “Ada Fern”");
+  await expect(contactCount(page)).toHaveText("1 contact matching “Ada Fern”");
   const row = contactRow(page, "Ada Fern");
   await row.press("Enter");
   const card = page.getByRole("region", { name: "Contact details", exact: true });
@@ -62,7 +62,7 @@ test("creates, searches, edits, trashes and restores a contact across reloads", 
   await expect(page.locator(".con-save")).toHaveText("");
   await card.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await searchContacts(page, "robin@example.org");
-  await expect(contactCount(page)).toHaveText("1 contacts matching “robin@example.org”");
+  await expect(contactCount(page)).toHaveText("1 contact matching “robin@example.org”");
   await contactRow(page, "Robin Example Edited").press("Enter");
   await card.getByRole("button", { name: "Delete", exact: true }).click();
   const confirmation = page.getByRole("alertdialog", { name: "Delete Robin Example Edited?" });
@@ -149,7 +149,7 @@ test("three-contact vCard warns about a duplicate and an included copy can be me
   await expect(page).toHaveURL(/\/contacts$/);
   await expect(contactCount(page)).toHaveText("42 contacts");
   await searchContacts(page, "mira.quill@example.org");
-  await expect(contactCount(page)).toHaveText("1 contacts matching “mira.quill@example.org”");
+  await expect(contactCount(page)).toHaveText("1 contact matching “mira.quill@example.org”");
   await page.reload();
   await expect(contactRow(page, "Mira Quill")).toBeVisible();
   await expect(contactRow(page, "Mira Quill copy")).toHaveCount(0);

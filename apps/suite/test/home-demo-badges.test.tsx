@@ -20,11 +20,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => current.session }));
 
-import { HomeCard } from "../src/apps/home/components/home-card";
+import { HomeCard, HomeConnectionsContext } from "../src/apps/home/components/home-card";
 import { ItemPage } from "../src/apps/home/components/item/item-page";
 import { DEMO_CONNECTOR } from "../src/apps/home/lib/connect/catalogue";
 import { classificationForType } from "../src/apps/home/lib/model/classify";
-import { connectorKey } from "../src/apps/home/state/connectors";
+import { connectorKey, useConnectors } from "../src/apps/home/state/connectors";
 
 const root = "https://pod.example/alice/";
 const webId = `${root}profile/card#me`;
@@ -338,4 +338,61 @@ it("falls back to the host for a rejected lookup and ignores late rejections", a
   await act(async () => delayed.reject(new Error("Late rejection")));
   expect(view.host.textContent).toBe("No item");
   await view.unmount();
+});
+
+// #587 F8 and F9.
+describe("Home cards in a list", () => {
+  it("share one read of the connector records, and keep the demo badge", async () => {
+    const item = await setup(false, true);
+    const listen = vi.spyOn(window, "addEventListener");
+    const card = (key: string) =>
+      h(HomeCard, {
+        key,
+        item,
+        view: { types: [], title: item.title, properties: [] },
+        storage: root,
+        webId,
+      });
+    function List() {
+      const [connections] = useConnectors(webId);
+      return h(
+        HomeConnectionsContext.Provider,
+        { value: connections },
+        card("a"),
+        card("b"),
+        card("c"),
+      );
+    }
+    const storageListeners = () => listen.mock.calls.filter(([type]) => type === "storage").length;
+    const view = await mount(h(List));
+    expect(storageListeners()).toBe(1);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(view.host.querySelectorAll('[role="note"][aria-label="Demo data"]')).toHaveLength(3);
+    });
+    await view.unmount();
+    // A card on its own still subscribes for itself.
+    listen.mockClear();
+    await mount(card("alone"));
+    expect(storageListeners()).toBe(1);
+  });
+
+  it("keeps the whole provenance label reachable when the card cuts it off", async () => {
+    const item = await setup(false, false);
+    const view = await mount(
+      h(HomeCard, {
+        item,
+        view: { types: [], title: item.title, properties: [] },
+        storage: root,
+        webId,
+      }),
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(view.host.querySelector(".hm-provenance")?.textContent).toBe("SProvided by Spotify");
+    });
+    expect(view.host.querySelector(".hm-provenance")?.parentElement?.getAttribute("title")).toBe(
+      "Provided by Spotify",
+    );
+  });
 });

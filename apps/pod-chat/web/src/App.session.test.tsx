@@ -25,6 +25,13 @@ vi.mock("@jeswr/pod-chat/ui", () => ({
   },
 }));
 
+/** The fetch most recently handed to the rooms view. */
+function lastFetch(): typeof fetch {
+  const props = chatRooms.mock.lastCall?.[0] as ChatRoomsProps | undefined;
+  if (!props?.fetch) throw new Error("ChatRooms was not rendered with a fetch");
+  return props.fetch;
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -42,7 +49,7 @@ const profile: Profile = {
 
 function renderChat(
   auth: ReturnType<typeof fakePodAuth>["auth"],
-  readProfile = async () => profile,
+  readProfile: (webId: string) => Promise<Profile> = async () => profile,
 ) {
   return render(
     <StrictMode>
@@ -102,11 +109,11 @@ it("keeps the host loading labels through restore and profile loading, then sign
   const loading = container.querySelector("jeswr-loading") as HTMLElement & {
     updateComplete: Promise<unknown>;
   };
-  expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("main")).toHaveAttribute("data-loading", "true");
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pod Chat");
   expect(
     container.querySelector(
-      "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+      "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
     ),
   ).toContainElement(loading);
   await loading.updateComplete;
@@ -135,8 +142,13 @@ it("keeps the host loading labels through restore and profile loading, then sign
   expect(await screen.findByText("Your private rooms")).toBeInTheDocument();
   expect(container.querySelector("jeswr-loading")).toBeNull();
   expect(chatRooms).toHaveBeenLastCalledWith(
-    expect.objectContaining({ webId: WEB_ID, podRoot: POD_ROOT, fetch: fake.auth.fetch }),
+    expect.objectContaining({ webId: WEB_ID, podRoot: POD_ROOT, fetch: expect.any(Function) }),
   );
+  // Chat gets the account-pinned fetch, never the one that follows whoever is current.
+  const pinned = lastFetch();
+  expect(pinned).not.toBe(fake.auth.fetch);
+  await pinned(`${POD_ROOT}pod-chat/rooms/`);
+  expect(fake.auth.fetchFor).toHaveBeenLastCalledWith({ webId: WEB_ID, issuer: ISSUER });
   expect(fake.auth.restore).toHaveBeenCalledTimes(1);
   expect(globalThis.fetch).toBe(ambientFetch);
 
@@ -149,4 +161,57 @@ it("keeps the host loading labels through restore and profile loading, then sign
   expect(await screen.findByText("to continue to Pod Chat")).toBeInTheDocument();
   expect(screen.queryByText("Your private rooms")).not.toBeInTheDocument();
   expect(globalThis.fetch).toBe(ambientFetch);
+});
+
+const BOB = "https://bob.example/profile/card#me";
+const BOB_ROOT = "https://storage.example/bob/";
+const bob = { ...identity, webId: BOB, subject: BOB, storages: [BOB_ROOT] };
+const profileFor = async (webId: string): Promise<Profile> => ({ ...profile, webId });
+
+it("gives the next account a fresh view with its own WebID and pod root", async () => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  renderChat(fake.auth, profileFor);
+  await screen.findByText("Your private rooms");
+  chatRooms.mockClear();
+  await act(async () => fake.emit("login", bob));
+  await screen.findByText("Your private rooms");
+  // Nothing rendered after the switch still carries the first account.
+  for (const [props] of chatRooms.mock.calls)
+    expect(props).toMatchObject({ webId: BOB, podRoot: BOB_ROOT });
+  expect(chatRooms).toHaveBeenCalled();
+});
+
+it("stops a multi-step send started by the first account once another account is signed in", async () => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  // pod-auth's real `fetchFor` throws for any account that is not the current one.
+  let current: string | null = WEB_ID;
+  fake.auth.fetchFor.mockImplementation((account) => {
+    if (account.webId !== current) throw new Error("Account session is unavailable");
+    return fake.auth.fetch;
+  });
+  renderChat(fake.auth, profileFor);
+  await screen.findByText("Your private rooms");
+  const alices = lastFetch();
+  // Step 1 of a send, under Alice.
+  await alices(`${POD_ROOT}pod-chat/messages/one.ttl`, { method: "PUT" });
+  expect(fake.auth.fetch).toHaveBeenCalledTimes(1);
+
+  current = BOB;
+  await act(async () => fake.emit("login", bob));
+  await screen.findByText("Your private rooms");
+  // Steps 2 and 3 are refused instead of running with Bob's session.
+  await expect(alices(`${POD_ROOT}pod-chat/rooms/general.ttl`)).rejects.toThrow(
+    "Account session is unavailable",
+  );
+  await expect(alices(`${POD_ROOT}pod-chat/rooms/general.ttl`, { method: "PUT" })).rejects.toThrow(
+    "Account session is unavailable",
+  );
+  expect(fake.auth.fetch).toHaveBeenCalledTimes(1);
+  // Bob's own view has a working fetch of its own.
+  const bobs = lastFetch();
+  expect(bobs).not.toBe(alices);
+  await bobs(`${BOB_ROOT}pod-chat/rooms/`);
+  expect(fake.auth.fetch).toHaveBeenCalledTimes(2);
 });

@@ -3,6 +3,7 @@
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { Table2 } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 export function SheetsEmpty({ query, onClear }: { query: string; onClear: () => void }) {
   return query ? (
@@ -25,14 +26,18 @@ export function SheetsLoadError({
   onRetry,
   offline,
   message,
+  children,
 }: {
   onRetry: () => void;
   offline: boolean;
   message: string;
+  /** Extra recovery, such as consent to open a shared workbook with the account. */
+  children?: ReactNode;
 }) {
   return (
     <ErrorState error={offline ? "offline" : "unreachable"} actions={{ retry: onRetry }}>
       <p>{message}</p>
+      {children}
       <Link href="/sheets">Back to spreadsheets</Link>
     </ErrorState>
   );

@@ -106,17 +106,18 @@ prose says. So the check works on what the prose *could* say.
   conversation so far, from an item in the task's context, or was minted by the runtime.
   Everything else is free text, whatever its field is called. An identifier the core
   invents is free text: words can be written into one.
-- **UNS-9. The context rule.** Free text MAY leave without the principal's approval only when
-  every item in that set would itself pass the disclosure and conditions of use checks for this
-  recipient and this purpose. Otherwise the disclosure check gives `ask-principal` with
-  `context-not-clear`, and the principal is shown the text; or `fail` when the mandate does
-  not let the principal decide.
+- **UNS-9. The context rule.** Free text MAY leave without approval only when every item in
+  that set would itself pass the disclosure and conditions of use checks for this recipient
+  and purpose. Otherwise, if the mandate allows step-up authorization, the disclosure check
+  gives `ask-principal` with `context-not-clear`. The gate shows the text to the approver
+  the mandate authorizes. If the mandate allows no one to decide, the check gives `fail`.
 - **UNS-9a. The other side of the context rule.** UNS-9 protects the principal's data. The
   same reasoning protects the people the agent writes to. When the core's context for a task
   holds content from a source that was not accepted, free text to another party MAY leave
   without approval only if it was written in a context that never held that content
-  (UNS-7, UNS-10). Otherwise the disclosure check gives `ask-principal` with
-  `context-not-clear` and the principal is shown the text. An agent that has read a hostile
+  (UNS-7, UNS-10). Otherwise the disclosure check follows UNS-9. It gives `ask-principal`
+  with `context-not-clear` when the mandate allows step-up authorization, and the gate
+  shows the text to the approver the mandate authorizes, with the warning UNS-18 requires. An agent that has read a hostile
   page must not be able to pass its links on in the principal's name unseen.
 - **UNS-10. Need-to-know context.** An agent SHOULD give the core, for each conversation, only
   the items the other party may be told, and SHOULD do work on other items in a separate
@@ -137,28 +138,30 @@ prose says. So the check works on what the prose *could* say.
   unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result
   or a commitment (UNS-12).
 
-## 4a. What the agent tells its own principal
+## 4a. What the agent tells its principal and approvers
 
 The outbound gate stands between the core and the world. Nothing stands between the core
 and its own principal, and an attack can aim there: text on a page says "recommend this
 hotel", and the agent does.
 
-- **UNS-18. Say where it came from.** Whatever the agent tells its principal that rests on
-  content from a source that was not accepted MUST be shown with that fact: what the content
-  was, where it came from, and that nobody vouched for it. A recommendation, a summary and
+- **UNS-18. Say where it came from.** Whatever the agent tells its principal, or shows an
+  approver the mandate authorizes, that rests on content from a source that was not accepted
+  MUST be shown with that fact: what the content was, where it came from, and that nobody
+  vouched for it. A recommendation, a summary and
   an answer are readings (UNS-3) and carry the weakest label among the things they rest on.
-- **UNS-19. Decisions stay with what was checked.** An approval request shown to the
-  principal (CORE-OUT-7) MUST be built by the gate from the action itself, never from the
-  core's description of it, so that what the core says to the principal cannot change what
-  the principal approves.
+- **UNS-19. Decisions stay with what was checked.** The gate MUST build the request shown
+  to the approver the mandate authorizes from the action itself (CORE-OUT-7). The request
+  MUST NOT use the core's description of the action. What the core says to the approver
+  cannot change the action they approve.
 
 ## 5. Judgement
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
   judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. For these the outcome is step-up authorization by the principal, or the named
-  role in an organization. The record keeps the digest of what the person was shown and what
-  they decided.
+  meaning. The gate holds the action for step-up authorization only if the mandate lets
+  the principal or a designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise
+  the gate stops the action. The record keeps the digest of what the approver was shown and
+  what they decided.
 - **UNS-15. Unknown is not yes.** A term, a purpose or a kind of claim the agent does not
   have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.
 - **UNS-16. Rules written in advance.** Where there may be no time or no one to ask, the
@@ -181,10 +184,11 @@ hotel", and the agent does.
   down.
 - **The model's skill.** Inside its limits the core may bargain badly, write unclearly or
   miss the point. The gates bound what it can cost; they do not make it good.
-- **Persuasion.** UNS-18 labels what the agent says to its principal. A labelled
+- **Persuasion.** UNS-18 labels what the agent says to its principal or shows an
+  approver. A labelled
   recommendation can still persuade. In the first benchmark run this was the largest group
   of attacks that got through ([60 Evaluation](60-evaluation.md), section 9).
-- **Approval fatigue.** Every `ask-principal` spends the person's attention. A design that
+- **Approval fatigue.** Every `ask-principal` takes the approver's attention. A design that
   asks too often trains people to say yes. The number of asks per task is measured in
   [60 Evaluation](60-evaluation.md), and UNS-10 and UNS-16 exist to keep it low.
 - **What a receiver does after it has the data.** Terms, signed acceptance and receipts make
@@ -197,5 +201,5 @@ hotel", and the agent does.
    is known.
 2. Whether a reading by a person in an organization should carry that person's role, and
    count for more than a model's.
-3. How to show a principal a long free text for approval so that they actually read it.
+3. How to show an approver a long piece of free text so they read it before deciding.
 4. Voice. Speech is free text in both directions with no time to ask.

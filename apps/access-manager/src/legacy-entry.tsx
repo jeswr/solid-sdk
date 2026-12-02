@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
 // The standalone app as it was mounted before it moved into Solid Suite Permissions. The entry
 // point no longer mounts it (main.tsx redirects); it stays so its tests keep covering the code.
+// Registers the login web component: only this (unmounted) signed-in app needs it.
+import "@jeswr/solid-elements";
 import { ThemeProvider } from "@jeswr/app-shell";
 import type { Root } from "react-dom/client";
 import { buildController } from "./auth/controller.js";

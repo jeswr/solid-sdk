@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   httpUrl,
   inStorage,
+  JSON_LD_MAX_BYTES,
   parseResource,
   primarySubject,
   readResource,
@@ -65,6 +66,42 @@ describe("typed RDF read model", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     }
     expect(globalFetch).not.toHaveBeenCalled();
+  });
+
+  // #521 F6 / #551 pattern 3: the JSON-LD branch used to buffer the whole body first.
+  it("stops reading a JSON-LD body at the byte cap instead of buffering all of it", async () => {
+    const url = `${STORAGE}huge.jsonld`;
+    const chunk = new TextEncoder().encode(" ".repeat(1024 * 1024));
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () => new Response(body, { headers: { "content-type": "application/ld+json" } }),
+    );
+    await expect(readResource(fetch, url)).rejects.toThrow();
+    // An endless body is abandoned just past the cap, not read until memory runs out.
+    expect(pulled).toBeGreaterThan(JSON_LD_MAX_BYTES / chunk.byteLength);
+    expect(pulled).toBeLessThan(JSON_LD_MAX_BYTES / chunk.byteLength + 4);
+    expect(cancelled).toBe(true);
+    // An aborted read stops too.
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      readResource(
+        async () =>
+          new Response('{"@id":"#it"}', { headers: { "content-type": "application/ld+json" } }),
+        url,
+        controller.signal,
+      ),
+    ).rejects.toThrow();
   });
 
   it("selects #it, #this, then most statements, with deterministic ties", async () => {

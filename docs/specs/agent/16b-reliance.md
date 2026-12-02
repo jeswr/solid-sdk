@@ -44,12 +44,12 @@ that is good enough for a task, and which statement prevails when two disagree.
 - **RL-8. A person may choose to rely.** Between people there is often no register and no
   accepted method: one side can show only what it says about itself. A profile MAY name
   kinds of claim that a person may choose to rely on. Such a statement is still not
-  admitted and never reaches the core. When an action depends on it, the outbound mandate
-  check leads to step-up authorization, with `method-not-accepted`, and the gate shows
-  the principal the statement, who made it and that nobody vouches for it (UNS-18, UNS-19).
-  A yes covers that action only. A profile SHOULD NOT name a kind of claim this way when
-  the action pays, or discloses personal data to anyone but the person who made the
-  statement.
+  admitted and never reaches the core. When an action depends on it and the mandate lets
+  someone decide, the outbound mandate check leads to step-up authorization with
+  `method-not-accepted`. The gate shows the approver the mandate authorizes the statement,
+  who made it and that nobody vouches for it (UNS-18, UNS-19). A yes covers that action
+  only. A profile SHOULD NOT name a kind of claim this way when the action pays or
+  discloses personal data to anyone but the person who made the statement.
 
 ## Which checks draw on it
 

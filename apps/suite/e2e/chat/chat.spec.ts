@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -314,10 +315,22 @@ test("keeps offline sends queued and supports multiline text and the edit shortc
 
 // The demo has one user and an LDN inbox. Seed an Offer through its fixture fetch;
 // Cross-user delivery remains tracked in the two-user CSS work (sst-rn91).
+// The Offer claims Bob, a second (fictional) member of the room: the user's own WebID is
+// never accepted as a sender claim.
 test("demo inbox offers open, join and disappear after leaving through the UI", async ({
   page,
 }) => {
-  await createRoom(page, "Invited book club");
+  await page.goto("/chat/new");
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Invited book club");
+  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("button", { name: "Add person", exact: true }).click();
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  await page.getByRole("button", { name: "Open conversation", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/r\//);
+  await expect(
+    page.getByRole("heading", { name: "Invited book club", level: 2, exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
   const roomUrl = page.url();
   await page.getByRole("button", { name: "Leave room", exact: true }).click();
   await expect(page.getByRole("button", { name: "Join room", exact: true })).toBeEnabled();
@@ -326,9 +339,7 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   // pod-access's Offer, serialised by solid-agent-notify's typed builder and Turtle writer.
   const offer = roomInvitation(room);
   if (offer.type !== "Offer") throw new Error("roomInvitation must build an Offer");
-  const body = await serializeTurtle(
-    buildActivity({ ...offer, type: offer.type, actor: `${root}profile/card#me` }),
-  );
+  const body = await serializeTurtle(buildActivity({ ...offer, type: offer.type, actor: BOB }));
   await page.evaluate(
     async ({ root, body }) => {
       const pod = window.__suiteDemoPod;
@@ -349,7 +360,7 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await expect(
     invitations.getByRole("link", { name: "Invited book club", exact: true }),
   ).toHaveAttribute("href", new URL(roomUrl).pathname);
-  await expect(invitations).toContainText("Invitation claims to be from alice.demo.pod");
+  await expect(invitations).toContainText("Invitation claims to be from bob.example.org");
   await invitations.getByRole("link").click();
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();

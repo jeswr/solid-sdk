@@ -21,7 +21,7 @@ const ACL = `@prefix acl: <http://www.w3.org/ns/auth/acl#>.
 `;
 
 /** A CSS-like pod: `note.txt` is public-read, owner-controlled; its ACL is owner-only. */
-function pod(anonymousHeader = 'user="read",public="read"') {
+function pod(anonymousHeader = 'user="read",public="read"', ownerSignedIn = true) {
   const requests: { method: string; url: string; authenticated: boolean }[] = [];
   let acl = ACL;
   const server = (method: string, url: string, authenticated: boolean, body?: string) => {
@@ -39,6 +39,7 @@ function pod(anonymousHeader = 'user="read",public="read"') {
     }
     if (url === ACL_URL) {
       if (!authenticated) return new Response(null, { status: 401 });
+      if (!ownerSignedIn) return new Response(null, { status: 403 });
       if (method === "GET")
         return new Response(acl, {
           status: 200,
@@ -113,11 +114,12 @@ describe("public resources under reactive authentication", () => {
     });
   });
 
-  test("an identified requester without Control is still refused before any ACL read", async () => {
-    const { storage, requests } = pod('user="read write",public="read"');
+  test("a signed-in requester without Control is refused by the server, never by WAC-Allow", async () => {
+    // Since #670 pod-access leaves authorisation to the server: the ACL read is refused with 403.
+    const { storage, requests } = pod('user="read write",public="read"', false);
     await expect(
       createAccessClient({ storage }).share(NOTE, { agent: BOB, modes: ["read"] }, {}),
     ).rejects.toMatchObject({ code: "forbidden" });
-    expect(requests.some((r) => r.url === ACL_URL)).toBe(false);
+    expect(requests.some((r) => r.url === ACL_URL && r.method === "PUT")).toBe(false);
   });
 });

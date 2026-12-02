@@ -237,7 +237,7 @@
    "id": "many",
    "name": "More than one principal",
    "problem": "Two applicants, two parents, a daughter acting for her father.",
-   "response": "Each principal has a mandate of their own. An agreement that binds several needs each one's approval of the same terms. Authority passed on can only narrow.",
+   "response": "Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. Authority passed on can only narrow.",
    "limit": "Who may decide for whom is law, and differs by place and by family.",
    "examples": [
     "joint-mortgage",
