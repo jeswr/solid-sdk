@@ -73,7 +73,10 @@ test("demo tray groups notifications, approves Editor, marks read and dismisses 
   await expect(bell.getByRole("status")).toHaveCount(0);
   // The demo pod's seeded legacy warning may join the tray, so dismiss until none is left.
   const dismiss = page.getByRole("button", { name: /^Dismiss / });
-  while (await dismiss.count()) await dismiss.first().click();
+  await expect(async () => {
+    if (await dismiss.count()) await dismiss.first().click();
+    await expect(dismiss).toHaveCount(0, { timeout: 1_000 });
+  }).toPass();
   await expect(page.getByText("You're all caught up", { exact: true })).toBeVisible();
   await capture(page, "empty", info.project.name);
   if ((page.viewportSize()?.width ?? 1280) >= 768) {
