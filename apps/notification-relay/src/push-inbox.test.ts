@@ -357,6 +357,41 @@ test("a store failure while reserving an LWS delivery is a 503 the storage can r
   expect(f.send).toHaveBeenCalledTimes(1);
 });
 
+test("a store failure in an LWS delivery's transaction reserves nothing, so the retry pushes", async () => {
+  const v = await vector();
+  const f = await setup({ protocol: "lws", storage });
+  f.outboundFetch.mockResolvedValue(Response.json(v.document));
+  const delivery = { ...event, protocol: "solid", subscription: f.registration.topics[0]?.channel };
+  const signed = v.signed(delivery, { url: f.inbox });
+  const request = () =>
+    new Request(f.inbox, {
+      method: "POST",
+      headers: signed.headers,
+      body: new Uint8Array(signed.body),
+    });
+  const reserve = vi.spyOn(f.store, "insertIfAbsent");
+  // Fail the delivery's transaction, not the registration lookup that precedes it.
+  const original = f.store.transaction.bind(f.store);
+  const spy = vi
+    .spyOn(f.store, "transaction")
+    .mockImplementationOnce(original)
+    .mockImplementationOnce(async () => {
+      throw new Error("redis://:hunter2@redis.example command timed out");
+    });
+  const failed = await f.relay.handle(request());
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(reserve.mock.calls.filter(([key]) => key.startsWith("push-webhook:"))).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // The storage's byte-identical retry is delivered once, and a further replay is still refused.
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  reserve.mockRestore();
+});
+
 test.each([
   "digest",
   "stale",

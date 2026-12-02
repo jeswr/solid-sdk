@@ -110,6 +110,7 @@ export function createPushInbox(options: {
     );
     if (!topic) return 202;
     let unauthenticated = false;
+    let replayKey: { key: string; ttlMs: number } | undefined;
     if (registration.protocol === "solid") {
       if (topic.sender) {
         try {
@@ -133,15 +134,10 @@ export function createPushInbox(options: {
       } catch {
         return 202;
       }
-      // Outside the catch above on purpose: a store failure must reach the route's 503 so the
-      // storage retries. Answering 202 here would drop a validly signed delivery in silence.
-      if (
-        !(await options.store.insertIfAbsent(
-          `push-webhook:${id}:${signed.fingerprint}`,
-          Math.max(1, signed.expires - options.now() + 1),
-        ))
-      )
-        return 202;
+      replayKey = {
+        key: `push-webhook:${id}:${signed.fingerprint}`,
+        ttlMs: Math.max(1, signed.expires - options.now() + 1),
+      };
     }
     // Store transactions may be replayed; choose entropy outside their pure callback.
     const payloadId = randomBytes(16).toString("hex");
@@ -154,6 +150,13 @@ export function createPushInbox(options: {
       const payload = activityPayload(id, topic.index, topic.kind, at, payloadId);
       return { installation, payload };
     });
+    // Reserve the LWS replay key only after the transaction succeeded: a store failure in the
+    // transaction then reaches the route's 503 with nothing reserved, so the storage's
+    // byte-identical retry is processed rather than answered 202 and dropped. A reservation
+    // failure also reaches the 503 (outside the verification catch on purpose). The LWS
+    // transaction is read-only, so running it before the reservation changes no state.
+    if (replayKey && !(await options.store.insertIfAbsent(replayKey.key, replayKey.ttlMs)))
+      return 202;
     if (delivery) {
       try {
         await options.pushSink?.send(delivery.installation, delivery.payload);

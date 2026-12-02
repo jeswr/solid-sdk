@@ -180,7 +180,8 @@ Three limits of that rule as it stands:
   new bodies anyway; the delivery sink's 10 a minute and 60 an hour limits bound the result.
 - **Store outage.** If the shared store fails while a validly signed LWS delivery is being
   reserved, or during either push-state transaction, the inbox answers 503 and nothing is
-  pushed, so the storage can retry. It never answers 202 for a delivery it dropped because of
+  pushed, so the storage can retry. The replay key is reserved only after the delivery's
+  transaction succeeds, so a failed attempt leaves nothing reserved and the retry is pushed. It never answers 202 for a delivery it dropped because of
   a store error. (Deliveries that fail verification are still answered 202 and dropped.)
 
 ### Running with fake sinks
@@ -263,7 +264,9 @@ malformed `RELAY_REDIS_COMMAND_TIMEOUT_MS`, a missing client, a client that cann
 constructed, or an injected `store` alongside the variable all throw, and startup errors never
 print the URL. `src/server.ts` awaits `checkStore()` before listening. An outage after startup
 makes replay checks and push routes fail (401 or 503), never pass; a webhook delivery that
-meets the outage is answered 503 so its sender retries. The key prefix (`relay:`) is a
+meets the outage is answered 503 so its sender retries. The exception is a Solid delivery on a
+topic with a stored `sender`: the sender token's DPoP replay check runs inside verification, so
+an outage there is answered 401 (fail closed, but the sender is not told to retry). The key prefix (`relay:`) is a
 constructor option only, so two deployments must not share one Redis database through the
 environment-configured store.
 
