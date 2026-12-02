@@ -33,7 +33,13 @@ function pod(aclBody: string) {
       ];
       if (url === root) link.push(`<${PIM}>; rel="type"`);
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // WAC evidence (owner-only verdicts require it since the owner-only model change).
+          "wac-allow": 'user="read write append control"',
+        },
       });
     }
     if (url === `${root}.acl`)

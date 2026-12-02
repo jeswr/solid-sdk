@@ -9,6 +9,7 @@ import type { Term } from "@rdfjs/types";
 import { Store } from "n3";
 import { serialize } from "../rdf.js";
 import type { Mode } from "../types.js";
+import { type Announcement, announceable, deliver } from "./announce.js";
 import { roleError } from "./errors.js";
 import { load, request, requireOk, type Snapshot } from "./http.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
@@ -434,6 +435,7 @@ async function prepare(
   grants: RoleGrant[],
   options: SetGrantsOptions,
   baseline?: Snapshot,
+  announce?: (announcement: Announcement) => void,
 ): Promise<Write[]> {
   const snapshot = baseline ?? (await load(url, options));
   const comments = options.commentsContainer
@@ -455,6 +457,16 @@ async function prepare(
   const current =
     options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const projected = project(snapshot, options, comments);
+  // SDK-APP-07: a selected WebID whose effective role on this resource changes is announced
+  // (after the batch's writes, and only if this URL's writes complete).
+  if (announce)
+    for (const grant of grants)
+      if (
+        !grant.inherited &&
+        announceable(grant.agent, options.webId) &&
+        !projected.some((g) => agentKey(g.agent) === agentKey(grant.agent) && g.role === grant.role)
+      )
+        announce({ url, agent: grant.agent.id, role: grant.role });
   const inherited = projected.filter((g) => g.inherited);
   const explicit = new Set(grants.filter((g) => !g.inherited).map((g) => agentKey(g.agent)));
   const desired = new Map<string, Row>();
@@ -608,7 +620,7 @@ async function prepare(
 /**
  * Full-set explicit role diff. Preflight every URL before any write; lockout and
  * unsupported metadata reject the batch. Other failures are reported per URL.
- * notify/message are recorded only; SDK-APP-07 will deliver notifications.
+ * With `notify`, new or changed WebID roles on applied URLs are announced after all writes.
  */
 export async function setGrants(
   urls: string[],
@@ -622,7 +634,24 @@ export async function setGrants(
     if (seen.has(key)) throw roleError("invalid-response", "", "Duplicate role grant");
     seen.add(key);
   }
-  return applyBatch(urls, options, (url) => prepare(url, grants, options));
+  const announcements: Announcement[] = [];
+  const result = await applyBatch(urls, options, (url) =>
+    prepare(url, grants, options, undefined, (a) => announcements.push(a)),
+  );
+  return announced(result, announcements, options);
+}
+/** Deliver the batch's announcements once every write has run; failures stay values. */
+async function announced(
+  result: SetGrantsResult,
+  announcements: Announcement[],
+  options: GrantMutationOptions,
+): Promise<SetGrantsResult> {
+  if (options.notify !== true) return result;
+  const deliveries = await deliver(announcements, result.applied, options);
+  result.notification.deliveries = deliveries;
+  result.notification.delivered =
+    deliveries.length > 0 && deliveries.every((d) => d.result.delivered);
+  return result;
 }
 function validateMetadata(grant: RoleGrant): void {
   if (grant.expiresAt !== undefined || grant.purpose !== undefined)
@@ -722,7 +751,15 @@ export async function addGrant(
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
   validateMetadata(grant);
-  return applyBatch(urls, options, (url) => prepareAgent(url, grant.agent, options, grant));
+  const announcements: Announcement[] = [];
+  const result = await applyBatch(urls, options, async (url) => {
+    const writes = await prepareAgent(url, grant.agent, options, grant);
+    // addGrant only writes when it adds or raises this agent's role.
+    if (writes.length && announceable(grant.agent, options.webId))
+      announcements.push({ url, agent: grant.agent.id, role: grant.role });
+    return writes;
+  });
+  return announced(result, announcements, options);
 }
 /**
  * Plan `addGrant` for each URL without writing: throws the first refusal (`owner-lockout`,

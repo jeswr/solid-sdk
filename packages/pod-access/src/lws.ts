@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   ACTION_IRI,
   type OdrlConstraint,
@@ -28,7 +29,7 @@ const BUILD_ACTIONS = {
   delete: "delete",
 } as const;
 
-function iri(value: unknown): asserts value is string {
+export function iri(value: unknown): asserts value is string {
   if (typeof value !== "string") throw new TypeError("Expected an absolute HTTP(S) identifier");
   let parsed: URL;
   try {
@@ -70,7 +71,22 @@ interface RecordEntry {
   grants: AccessRequest[];
 }
 
-export function createLwsAccess({ storage, storageId, identity }: AccessClientOptions) {
+/** A listed record; `grants` is null when a tolerant listing could not read or decode it. */
+export interface ListedRecord {
+  id: string;
+  etag: string | null;
+  grants: AccessRequest[] | null;
+}
+
+export function createLwsAccess(options: AccessClientOptions) {
+  return lwsCore(options).client;
+}
+
+/**
+ * Internal: the LWS services and strict codec behind `createLwsAccess`, shared with the role
+ * layer (`./roles`). Not exported from the package entry points.
+ */
+export function lwsCore({ storage, storageId, identity }: AccessClientOptions) {
   const unsupported = () => fail("unsupported", storage.root);
   function scoped(url: string) {
     iri(url);
@@ -210,29 +226,48 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
     });
   }
   async function records(kind: "AccessGrant" | "AccessRequest"): Promise<RecordEntry[]> {
+    return (await listRecords(kind, false)) as RecordEntry[];
+  }
+  /**
+   * List a service's records. Strict listings fail closed on any record; a tolerant listing
+   * (for the requester-writable request service) reports an unreadable record as `grants: null`
+   * with whatever validator its read returned, so one bad record cannot block the others.
+   * Listing structure (scope, duplicates, nested containers) always fails closed.
+   */
+  async function listRecords(
+    kind: "AccessGrant" | "AccessRequest",
+    tolerant: boolean,
+  ): Promise<ListedRecord[]> {
     const endpoint = service(kind === "AccessGrant" ? "accessGrants" : "accessRequests");
-    const result: RecordEntry[] = [];
+    const result: ListedRecord[] = [];
     const seen = new Set<string>();
     for await (const entry of storage.listAll(endpoint)) {
       scoped(entry.url);
       if (entry.kind !== "resource" || entry.url === endpoint || seen.has(entry.url))
         fail("invalid-response", endpoint);
       seen.add(entry.url);
-      const read = await storage.read(entry.url, { accept: MEDIA });
-      if (
-        read.status !== 200 ||
-        read.url !== entry.url ||
-        read.contentType?.split(";")[0]?.trim().toLowerCase() !== MEDIA
-      )
-        fail("invalid-response", endpoint);
-      let grants: AccessRequest[];
+      let etag: string | null = null;
       try {
-        grants = decode(JSON.parse(await read.text()), kind, entry.url);
+        const read = await storage.read(entry.url, { accept: MEDIA });
+        etag = read.etag;
+        if (
+          read.status !== 200 ||
+          read.url !== entry.url ||
+          read.contentType?.split(";")[0]?.trim().toLowerCase() !== MEDIA
+        )
+          fail("invalid-response", endpoint);
+        let grants: AccessRequest[];
+        try {
+          grants = decode(JSON.parse(await read.text()), kind, entry.url);
+        } catch (error) {
+          if (error instanceof StorageError) throw error;
+          return fail("invalid-response", entry.url);
+        }
+        result.push({ id: entry.url, etag, grants });
       } catch (error) {
-        if (error instanceof StorageError) throw error;
-        return fail("invalid-response", entry.url);
+        if (!tolerant) throw error;
+        result.push({ id: entry.url, etag, grants: null });
       }
-      result.push({ id: entry.url, etag: read.etag, grants });
     }
     return result;
   }
@@ -310,7 +345,7 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
         .map(({ target: _target, inbox: _inbox, ...grant }) => grant),
     );
   }
-  return {
+  const client = {
     grants,
     async share(
       url: string,
@@ -398,5 +433,16 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
         public: modes(publicGrants),
       };
     },
+  };
+  return {
+    client,
+    storage,
+    storageId: storageId as string,
+    service,
+    scoped,
+    grant,
+    encode,
+    records,
+    listRecords,
   };
 }

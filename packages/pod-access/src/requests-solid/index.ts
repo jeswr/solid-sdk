@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /** Solid request inbox and forward-only, conditional WAC/CSS ACP approval pipeline. */
 export { accessModel, roleFor, UnsupportedAccessModelError } from "./acl.js";
 export type {
@@ -28,4 +29,13 @@ export type {
   RequestStatus,
 } from "./inbox.js";
 export { listRequests } from "./listing.js";
+export type { ReceiptGrantSnapshot, ReceiptOptions } from "./receipts.js";
+export { MAX_RECEIPT_RECORDS, MAX_RECORD_READS, readGrantsWithReceipts } from "./receipts.js";
+export type { RequestOptions, RequestResult, SolidAccessRequest } from "./request.js";
+export {
+  MAX_PURPOSE_LENGTH,
+  MAX_REQUEST_TARGETS,
+  request,
+  requestTurtle,
+} from "./request.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";
