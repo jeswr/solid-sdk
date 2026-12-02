@@ -253,15 +253,15 @@
   },
   {
     "test": "SC-NOTIFY-container-events",
-    "status": "fail",
+    "status": "pass",
     "feature": "liveUpdates",
-    "reason": "assertion-failed"
+    "reason": null
   },
   {
     "test": "SC-NOTIFY-resource-update-delete",
-    "status": "fail",
+    "status": "pass",
     "feature": "liveUpdates",
-    "reason": "assertion-failed"
+    "reason": null
   },
   {
     "test": "SC-ACCESS-share-revoke",

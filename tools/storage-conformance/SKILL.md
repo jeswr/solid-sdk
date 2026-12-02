@@ -17,8 +17,8 @@ Harness facilities (`needs`: authentication, secondIdentity, restart, deployment
 after their witness (`facilities.ts`); undeclared facilities fail. Known gaps throw
 `ConformanceGap("<kind>-gap:<name>")` for a stable report reason; never use it to hide a
 regression. A target that cannot run here returns a reason from `unavailable()` and reports a
-visible skip. CSS NOTIFY fails offline because pod-notifications' JSON-LD context is not
-bundled by CSS 7.2: do not weaken the scenario or rewrite the context in the harness.
+visible skip. CSS NOTIFY passes offline because pod-notifications sends the
+`notification/v1` context CSS 7.2 bundles: never rewrite the context in the harness.
 The root entry exports scenarios, targets, `runTarget`, `evaluateCase`, `compareClaims`,
 `generateMatrix`, and `writeReports`; `./testing` exports structured error and RDF isomorphism assertions.
 

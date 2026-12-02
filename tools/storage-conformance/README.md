@@ -207,11 +207,10 @@ second WebID, without declaring the facility fails with `facility-undeclared:<fa
 
 T-082 limitations observed here:
 
-- **CSS SC-NOTIFY fails in this sandbox.** pod-notifications posts its subscription with the
-  JSON-LD context `https://www.w3.org/ns/solid/notifications-context/v1`. CSS 7.2 does not
-  bundle that context and must dereference it; without outbound DNS it answers 422. With the
-  context CSS bundles (`.../solid/notification/v1`) both scenarios pass end to end over
-  WebSocketChannel2023 (checked by hand, not committed). The scenario is not weakened.
+- **CSS SC-NOTIFY passes** over WebSocketChannel2023 since pod-notifications posts the
+  protocol's JSON-LD context `https://www.w3.org/ns/solid/notification/v1`, which CSS 7.2
+  bundles. It previously sent `.../solid/notifications-context/v1`, which CSS had to
+  dereference and, without outbound DNS, refused with 422.
 - The CSS session boundary includes the server-root `/.notifications/` service: without it the
   subscription POST is sent without credentials and refused.
 - Socket-kill reconnect (SC-NOTIFY), the LWS webhook relay, and live SQ-4a/4b/5 behaviour need a

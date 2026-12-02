@@ -25,9 +25,9 @@
 | SC-MOVE-container-cycle:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
 | SC-MOVE-resource | pass | skip (target-lacks:move) | pass | pass | not-run | not-run |
 | SC-MOVE-resource:absence:move | not-run | pass | not-run | not-run | not-run | not-run |
-| SC-NOTIFY-container-events | fail (assertion-failed) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
+| SC-NOTIFY-container-events | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
 | SC-NOTIFY-container-events:absence:liveUpdates | not-run | pass | pass | pass | not-run | not-run |
-| SC-NOTIFY-resource-update-delete | fail (assertion-failed) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
+| SC-NOTIFY-resource-update-delete | pass | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | skip (target-lacks:liveUpdates) | not-run | not-run |
 | SC-NOTIFY-resource-update-delete:absence:liveUpdates | not-run | pass | pass | pass | not-run | not-run |
 | SC-PATCH-json | pass | pass | pass | pass | not-run | not-run |
 | SC-PATCH-rdf | pass | pass | pass | pass | not-run | not-run |
