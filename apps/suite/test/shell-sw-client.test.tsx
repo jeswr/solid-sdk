@@ -224,6 +224,28 @@ describe("rememberPage", () => {
     await settle();
     expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual(["/home", "/drive"]);
   });
+  it("lets the latest of two quick switches record the owner, even when it settles first", async () => {
+    await reconcileRememberedPages("alice", localStorage, caches([]));
+    const postMessage = worker();
+    let finishBob: (names: string[]) => void = () => undefined;
+    const slow = {
+      keys: () =>
+        new Promise<string[]>((resolve) => {
+          finishBob = resolve;
+        }),
+      delete: async () => true,
+    };
+    const toBob = reconcileRememberedPages("bob", localStorage, slow);
+    await settle();
+    expect(await reconcileRememberedPages("carol", localStorage, caches([]))).toBe(true);
+    const carols = localStorage.getItem(OWNER);
+    finishBob([]);
+    await toBob;
+    expect(localStorage.getItem(OWNER)).toBe(carols);
+    rememberPage("/notes");
+    await settle();
+    expect(postMessage.mock.calls.map(([message]) => message.path)).toEqual(["/notes"]);
+  });
   it("C5: stops once another tab has made a different account the owner", async () => {
     await reconcileRememberedPages("alice", localStorage, caches([]));
     const mine = localStorage.getItem(OWNER);

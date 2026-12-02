@@ -120,6 +120,19 @@ describe('private thumbnails', () => {
     expect(imageRequests(fetch).map(([input]) => String(input))).toEqual([IMAGE]);
   });
 
+  it('does not follow a redirect that leaves the gallery root', async () => {
+    const fetch = sessionFetch(IMAGE, () =>
+      new Response(null, { status: 302, headers: { location: 'https://pod.example/private/x.jpg' } }),
+    );
+    const { img } = await brokenThumbnail(fetch);
+    await waitFor(() => expect(imageRequests(fetch)).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(imageRequests(fetch).map(([input]) => String(input))).toEqual([IMAGE]);
+    expect(imageRequests(fetch)[0]?.[1]?.redirect).toBe('manual');
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(img).toHaveAttribute('src', IMAGE);
+  });
+
   it('does nothing without an injected session fetch', async () => {
     const documents = listing(IMAGE);
     const global = vi.spyOn(globalThis, 'fetch').mockImplementation((async (

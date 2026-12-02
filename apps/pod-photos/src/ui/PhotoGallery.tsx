@@ -17,7 +17,7 @@
 // AUTH SEAM: the `fetch` prop is the injected authenticated fetch, threaded to
 // `usePhotoGallery` → the data layer. See usePhotoGallery.ts for the full note.
 
-import { podScopedUrl } from '@jeswr/guarded-fetch';
+import { createPodScopedFetch, podScopedUrl } from '@jeswr/guarded-fetch';
 import { useEffect, useState } from 'react';
 import { breadcrumbFor } from './breadcrumb.js';
 import { photoAltText, photoDimensions, photoTitle } from './format.js';
@@ -105,7 +105,8 @@ function PhotoThumbnail(props: {
     if (!scoped || !sessionFetch) return;
     const controller = new AbortController();
     let created: string | undefined;
-    loadImage(scoped, sessionFetch, controller.signal)
+    // Every redirect hop is checked against the root too, before the session fetch follows it.
+    loadImage(scoped, createPodScopedFetch(rootUrl, { fetch: sessionFetch }), controller.signal)
       .then((blob) => {
         if (!blob || controller.signal.aborted) return;
         created = URL.createObjectURL(blob);
@@ -117,7 +118,7 @@ function PhotoThumbnail(props: {
       controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [scoped, sessionFetch]);
+  }, [scoped, sessionFetch, rootUrl]);
 
   return (
     <img
