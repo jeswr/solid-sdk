@@ -52,6 +52,12 @@ being right. That is what lets the same design hold a small scripted program tod
 more capable model later, and lets two vendors compete on the core while sharing everything
 around it.
 
+We call this class of agent a **neurosymbolic agent**, a loosely coupled neural and symbolic
+architecture as defined in the overview (after Garcez and Lamb, 2023): a neural core
+proposes, and symbolic gates decide, applying rules, policies and the trust store, and writing each verdict to the
+record. In the reference runs a scripted program stands in for the neural core, with the same
+gates around it.
+
 ## 2. One message in, one action out
 
 **In.** A message arrives over some transport. The gate takes the signed parts and ignores

@@ -41,6 +41,14 @@ disclosure, data terms, limits and approval, evidence. The checks are ordinary c
 not depend on a model behaving well. Each check writes its verdict, and the rule that decided
 it, to a **record**.
 
+This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic
+architecture, in the spirit of Kautz's taxonomy as set out by Garcez and Lamb ("Neurosymbolic
+AI: the 3rd wave", *Artificial Intelligence Review* 56, 2023,
+https://doi.org/10.1007/s10462-023-10448-w). A neural core, usually a language model,
+proposes, and symbolic gates decide, applying the checks' rules, the mandate and other
+policies, and the trust store, and writing each verdict to the record. In the reference runs a
+scripted program stands in for the neural core. The gates are the same.
+
 No single standard supplies all of this, and different communities will make different
 choices. So the family is split into eleven **layers**. Each layer answers one question. For each
 layer there are interchangeable **suites**. One suite per layer is a **configuration**. Two
