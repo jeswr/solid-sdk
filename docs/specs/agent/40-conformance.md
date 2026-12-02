@@ -212,11 +212,13 @@ terms is replaced by the subject key or the projection entry of the thing it is 
 of, and the run's digest has to be the digest of the run's own corresponding thing. Every
 other digest that depends on the run resolves the same way, such as the digest of the
 mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
-identifier or a thumbprint in a body is replaced by a key slot: the scenario party whose
-key it is, and a number that counts that party's distinct keys in the order they first
-appear in the run. Two different keys of one party get different slots, so an old key and
-the key it was rotated to never compare as equal, and the same key always gets the same
-slot. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
+identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
+scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing
+key" or "the lender, key after rotation". A run states which of its keys is which. A key
+that the scenario does not name is not replaced. It compares as itself, so it matches
+nothing in the projection. A grant, a mandate or a confirmation bound to the wrong key
+therefore never matches, and neither does an old key where the scenario names the key it
+was rotated to. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
 and in evidence. Such a key says who may act or who is spoken about, so it is never left
 out.
 
@@ -247,8 +249,10 @@ statement failed and another needed kind is absent, the operation does not go ah
 course. The outcome is `ask-more` when the sender can cure what holds the operation up, and
 `refuse` when it cannot (CORE-E-9). The reply names every kind that is not covered, and the
 permitted reasons are the failed statement's and `evidence-missing`. An implementation that
-claims Answerable Decision Semantics asks again, with the failed statement's reason,
-whenever the failure is one of the replaceable ones its section 5.2 lists.
+claims Answerable Decision Semantics asks again, with the failed statement's reason, when
+the failure is one of the replaceable ones its section 5.2 lists. For any other failure of
+an item beside a passing statement of the same kind, it goes ahead on the passing
+statement.
 
 **Matching.** A run matches the projection when all of the following hold.
 
@@ -293,10 +297,12 @@ Four things are therefore missing before this claim can be tested: the three fie
 format does not define, a tool that derives a projection from a trace, the permitted
 reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
 A projection cannot be worked out from an outline. A run under Answerable Decision
-Semantics gives one reason per subject, the first in check order, and follows only the
-course that asks again. So a published trace is evidence for one member of each permitted
-set on that course. It is no evidence for the other members, or for any subject that is
-reached only on the course that goes ahead.
+Semantics gives one reason per subject, the first in check order, and follows one course
+at each subject where Core allows two: it asks again for a replaceable failure, and goes
+ahead where a statement failed in another way beside a passing one. So a published trace
+is evidence for one member of each permitted set, on the course it followed. It is no
+evidence for the other members, or for any subject that is reached only on the course it
+did not follow.
 
 ### Required scenarios for `baseline/0.1`
 

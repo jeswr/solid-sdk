@@ -336,7 +336,7 @@
     },
     {
       "id": "CORE-E-10",
-      "status": "met",
+      "status": "partly",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
       "traces": [
@@ -344,7 +344,8 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence."
+      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, but where no replacement could pass the engine asks for more instead of refusing as CORE-E-9 requires (sst-ans.348).",
+      "bead": "sst-ans.348"
     },
     {
       "id": "CORE-E-12",

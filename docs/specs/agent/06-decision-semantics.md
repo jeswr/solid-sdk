@@ -253,35 +253,56 @@ rules. Deciding to accept an issuer is validation, not verification.
 CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
 [reliance document](16b-reliance.md), as follows. This reading is part of this document.
 
-- A failed statement falls into one of two classes by the reason it failed for. A failure
-  is **replaceable** when the sender could cure it with another statement, which is the
-  case CORE-IN-20 describes: from a source the receiver accepts, made by an accepted
-  method, fresher, or complete. The replaceable reasons are `source-unknown`,
-  `source-not-authoritative`, `method-not-accepted`, `stale-data`, `confidence-too-low`,
-  `completeness-not-established`, `superseded-by-better-source` and
-  `representation-out-of-scope`. A gate's configuration can name further cases ahead of these; the reference
-  engine has three: a stated confidence below the floor, income that needs corroboration (which asks with
-  `evidence-missing`), and a term whose registry meaning is not accepted (`unsupported-term`). Every other failure,
-  such as `malformed`, is not replaceable.
-- A replaceable failure of a kind the operation needs holds the operation up under
-  CORE-IN-20, and its reason decides the reply, even when another statement of that kind
-  passed or is already held. Conflicting evidence is never resolved silently. The outcome
-  is ask for more. The passing statement stays admitted. Answerable Core allows an agent to
-  go ahead on the passing statement instead (CORE-E-10). This document does not: it takes
-  the stricter of the two courses.
-- A statement whose failure is not replaceable is not admitted and stays out of memory. It
-  does not hold the operation up and it gives no reason to the reply. For CORE-IN-21 it
-  counts as a statement that did not arrive. So when another statement of its kind passed
-  or is held, the operation goes ahead on that one. When it was the only evidence of its
-  kind, the kind is not covered and the outcome is ask for more with `evidence-missing`.
-- `evidence-missing` in CORE-IN-21 is therefore for a kind of which no statement arrived,
-  or of which the only statements failed in a way that is not replaceable. Where the kind
-  arrived only as unstructured content from a source accepted for it, the reason is
-  `structured-form-required` (UNS-5). Where a source rule blocks the only statements of a kind
-  that is not covered, the reason is `source-not-authoritative`.
-- When a statement of one needed kind failed in a replaceable way and another needed kind
-  is not covered, there is one reply. It keeps the failed statement's reason and also names
-  every kind that is not covered.
+- **An item and the message.** A statement in a message is an item. When an item fails the
+  trust framework or the reliance check, the check records that failure against the item,
+  with its reason. Whether the failure also decides the outcome for the message depends on
+  its class, which the next bullets give. For CORE-C-2, the verdict of a check on the
+  message is the verdict that results after those rules are applied. An item's recorded
+  failure that does not hold the message up, under these rules, does not stop the outcome
+  from being admit. The failed item is still not admitted.
+- **Replaceable failures.** A failure is **replaceable** when the reason it failed for is
+  one of `source-unknown`, `source-not-authoritative`, `method-not-accepted`, `stale-data`,
+  `confidence-too-low`, `completeness-not-established`, `superseded-by-better-source` and
+  `representation-out-of-scope`. These are the cases CORE-IN-20 describes: another
+  statement, from an accepted source, made by an accepted method, fresher, or complete,
+  could cure them. A replaceable failure of a kind the operation needs holds the operation
+  up under CORE-IN-20, and its reason decides the reply, even when another statement of
+  that kind passed or is already held. Conflicting evidence is never resolved silently. The
+  outcome is ask for more. The passing statement stays admitted. Answerable Core allows an
+  agent to go ahead on the passing statement instead (CORE-E-10). This document does not:
+  it takes the stricter of the two courses.
+- **Configured cases.** A gate's configuration can name cases that hold a message up
+  before the rule above is applied, and whatever kinds of claim the operation declares.
+  The reference engine has three. A statement whose stated confidence is below the floor
+  holds the message up with `confidence-too-low`. A statement of the kind
+  `income.gross.monthly-series` that lacks corroboration holds it up with
+  `evidence-missing`. A statement of that same kind with a term whose registry meaning is
+  not accepted holds it up with `unsupported-term`. In each case the outcome is ask for
+  more, and the reply says what is needed.
+- **Other failures of an item.** Any other failure of an item, such as `malformed` on an
+  ordinary statement of evidence, is recorded as that item's failure. The item is not
+  admitted and stays out of memory. By itself the failure does not hold the operation up
+  and gives no reason to the reply. For CORE-IN-21 the item counts as a statement that did
+  not arrive. So when another statement of its kind passed or is held, the operation goes
+  ahead on that one. When it was the only evidence of its kind, the kind is not covered.
+- **Failures of what the message carries as a whole.** Some statements are not evidence
+  for one kind among several. The message carries them as a precondition, and it cannot be
+  admitted without them. A payment receipt is the case in the reference engine. When such a
+  statement fails for any reason, replaceable or not, the outcome for the message is
+  refuse, with the reason the statement failed for. This holds even when every kind the
+  operation declares is covered.
+- **A kind that is not covered.** When a needed kind is not covered, the outcome is ask for
+  more in one reply with one reason code. The reason is `source-not-authoritative` when a
+  source rule blocks the statements of any kind that is not covered. Otherwise it is
+  `structured-form-required` when a kind arrived only as unstructured content from a source
+  accepted for it (UNS-5). Otherwise it is `evidence-missing`. The detail of the reply
+  names every kind that is not covered and what would be accepted for each, including a
+  request for structured evidence where that applies, whichever code the reply carries.
+  So `evidence-missing` in CORE-IN-21 is for a kind of which no statement arrived, or of
+  which the only statements failed in a way that is not replaceable.
+- **A failure and an absence together.** When a statement of one needed kind failed in a
+  replaceable way and another needed kind is not covered, there is one reply. It keeps the
+  failed statement's reason and also names every kind that is not covered.
 - A statement that an approver chose to rely on under RL-8 is still not admitted. It covers
   its kind for the one action the approver approved. The stop that CORE-IN-20 requires for
   an action that depends on a claim that was not admitted does not apply to that action.
@@ -397,5 +418,13 @@ recommendations that were CORE-C-6 and CORE-K-5, and describes what an agent kee
 - A complete table for combining verdicts. CORE-C-2 and CORE-C-3 settle the common cases.
   What an evaluation gives when one check fails and another asks for more is fixed today by
   the published outlines, not by a clause.
+- Where the reference engine diverges: a replacement that cannot succeed. CORE-IN-20 and
+  CORE-E-9 say the outcome is refuse when nothing the sender could supply would cure a
+  failure. The reference engine decides by the reason code alone. With an empty list of
+  accepted sources for a needed kind, it asks for more with `source-not-authoritative`,
+  although no replacement could pass. The clauses stand and the engine does not meet them
+  in this case. Tracked as sst-ans.348.
+- Whether the three configured cases of section 5.2 belong in this document or in a domain
+  profile. They are described here as the reference engine has them.
 - A formal statement of each check as a function of its inputs, in the manner of the ODRL
   Formal Semantics, so that two engines can be compared check by check without a trace.
