@@ -3,15 +3,16 @@
 // reviewer's probes, kept as tests.
 import "fake-indexeddb/auto";
 import { Blob as NodeBlob } from "node:buffer";
+import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { IDBFactory } from "fake-indexeddb";
 import { act, createElement, type ReactNode, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AccountsSession, useAccounts } from "../accounts.js";
-import { classifyError } from "../errors.js";
+import { classifyError, SessionEndedError } from "../errors.js";
 import { RefError } from "../refs.js";
 import { createFakeSuite, type FakeSuite, type FakeSuiteOptions } from "../testing.js";
-import type { Connection } from "./connection.js";
+import { Connection, defaultAdapters } from "./connection.js";
 import { type ClientIdInfo, type Session, useConnectionValue, useServices } from "./context.js";
 import {
   type ReadState,
@@ -27,7 +28,7 @@ import {
   useSubscription,
   useTypeIndex,
 } from "./hooks.js";
-import { ProvenanceTracker, READ_TAG_HEADER } from "./provenance.js";
+import { ProvenanceTracker, READ_TAG_HEADER, randomTag } from "./provenance.js";
 import { SuiteSdkProvider } from "./provider.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -361,7 +362,7 @@ describe("L3: a retried connection recovers its resource hooks", () => {
 });
 
 describe("L4: classification of lifecycle and code-less errors", () => {
-  it("a wrapped 'session ended' rejection asks for sign-in, as a direct one does", async () => {
+  it("N3: a call outliving a deliberate switch is SessionEndedError (unknown), wrapped or not", async () => {
     const fake = createFakeSuite(TWO);
     const { seen, Probe } = harness();
     await mount(createElement(fake.Provider, null, createElement(Probe)));
@@ -369,13 +370,32 @@ describe("L4: classification of lifecycle and code-less errors", () => {
     await act(async () => seen.accounts.switchTo(BOB));
     await settle();
     const direct = await stale.list(ALICE_ROOT).catch((error: unknown) => error);
-    expect(classifyError(direct)).toBe("reauth");
+    expect(direct).toBeInstanceOf(SessionEndedError);
+    expect(direct).toMatchObject({ code: "unauthenticated", name: "SessionEndedError" });
+    expect(classifyError(direct)).toBe("unknown");
     // storage-client wraps a rejected fetch as `network` with the cause.
     const wrapped = Object.assign(new Error("GET failed: network"), {
       code: "network",
       cause: direct,
     });
-    expect(classifyError(wrapped, true)).toBe("reauth");
+    expect(classifyError(wrapped, true)).toBe("unknown");
+    expect(classifyError(wrapped, false)).toBe("unknown");
+  });
+
+  it("N3: a call with no session to serve it asks for sign-in, wrapped or not", async () => {
+    const fake = createFakeSuite(TWO);
+    const { seen, Probe } = harness();
+    await mount(createElement(fake.Provider, null, createElement(Probe)));
+    await act(async () => fake.manager.expire(ALICE));
+    await settle();
+    expect(seen.session.status).toBe("expired");
+    const direct = await seen.storage.list(ALICE_ROOT).catch((error: unknown) => error);
+    expect(direct).not.toBeInstanceOf(SessionEndedError);
+    expect(classifyError(direct)).toBe("reauth");
+    const wrapped = Object.assign(new Error("GET failed: network"), {
+      code: "network",
+      cause: direct,
+    });
     expect(classifyError(wrapped, false)).toBe("reauth");
   });
 
@@ -387,6 +407,14 @@ describe("L4: classification of lifecycle and code-less errors", () => {
     );
     expect(classifyError(new Error("plain"), false)).toBe("unknown");
     expect(classifyError({ message: "Failed to fetch" }, false)).toBe("unknown");
+    // Programming errors that mention fetch or network are not transport failures (N3).
+    for (const message of [
+      "Failed to execute 'fetch' on 'Window': Invalid name",
+      "x.fetch is not a function",
+      "network is undefined",
+      "failed to fetch",
+    ])
+      expect(classifyError(new TypeError(message), false)).toBe("unknown");
     for (const message of [
       "Failed to fetch",
       "NetworkError when attempting to fetch resource.",
@@ -520,4 +548,125 @@ it("useServices throws outside the provider", () => {
   const local = createRoot(document.createElement("div"));
   expect(() => act(() => local.render(createElement(Probe)))).toThrow(/SuiteSdkProvider/);
   errors.mockRestore();
+});
+
+describe("N1: one discovery, over the non-interactive fetch", () => {
+  const Pod = "https://pod.example/alice/";
+  function server(cacheControl: string, typeLink: boolean): typeof fetch {
+    return async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? "GET";
+      if (url === Pod) {
+        const links = [
+          `<${Pod}.well-known/solid>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+        ];
+        if (typeLink) links.push(`<http://www.w3.org/ns/pim/space#Storage>; rel="type"`);
+        return new Response(null, {
+          status: 200,
+          headers: {
+            link: links.join(", "),
+            "cache-control": cacheControl,
+            "accept-patch": "text/n3",
+          },
+        });
+      }
+      if (url.endsWith(".well-known/solid"))
+        return new Response(`<${Pod}> a <http://www.w3.org/ns/pim/space#Storage> .`, {
+          status: 200,
+          headers: { "content-type": "text/turtle", "cache-control": cacheControl, etag: '"1"' },
+        });
+      return new Response(null, { status: method === "HEAD" || method === "GET" ? 404 : 405 });
+    };
+  }
+  const log =
+    (into: string[], to: typeof fetch): typeof fetch =>
+    async (input, init) => {
+      const request = input instanceof Request ? input : null;
+      into.push(`${init?.method ?? request?.method ?? "GET"} ${request?.url ?? String(input)}`);
+      return to(input, init);
+    };
+
+  for (const [cacheControl, typeLink] of [
+    ["max-age=0", true],
+    ["", false],
+    ["", true],
+  ] as const) {
+    it(`sends nothing interactively before the app's first call (cache-control "${cacheControl}", type link ${typeLink})`, async () => {
+      const srv = server(cacheControl, typeLink);
+      // What one discovery sends.
+      const once: string[] = [];
+      const expected = await defaultAdapters.createClient({
+        storage: Pod,
+        fetch: log(once, srv),
+        capabilities: createMemoryCache(),
+        signal: new AbortController().signal,
+      });
+      const interactive: string[] = [];
+      const background: string[] = [];
+      const connection = new Connection({
+        webId: `${Pod}profile#me`,
+        storage: Pod,
+        fetch: log(interactive, srv),
+        background: log(background, srv),
+        cache: createMemoryCache(),
+        profile: async () => ({}),
+        adapters: { ...defaultAdapters, createOutbox: () => null },
+      });
+      const client = await connection.client();
+      expect(interactive).toEqual([]);
+      expect(background).toEqual(once);
+      // The same again on refresh().
+      background.length = 0;
+      await connection.refresh();
+      expect(interactive).toEqual([]);
+      expect(background).toEqual(once);
+      // The app's own calls then use the interactive fetch.
+      const current = await connection.client();
+      await current.storage.head(`${Pod}x`).catch(() => undefined);
+      expect(interactive).toEqual([`HEAD ${Pod}x`]);
+      expect(client.storage.root).toBe(expected.storage.root);
+      connection.close();
+    });
+  }
+
+  it("falls back to the non-interactive fetch for a build request discovery did not send", async () => {
+    const interactive: string[] = [];
+    const background: string[] = [];
+    let builds = 0;
+    const respond: typeof fetch = async () => new Response("ok");
+    const connection = new Connection({
+      webId: ALICE,
+      storage: ALICE_ROOT,
+      fetch: log(interactive, respond),
+      background: log(background, respond),
+      cache: createMemoryCache(),
+      profile: async () => ({}),
+      adapters: {
+        ...defaultAdapters,
+        createOutbox: () => null,
+        createClient: async (options) => {
+          await options.fetch(new Request(`${ALICE_ROOT}seen`, { method: "HEAD" }));
+          if (++builds === 2) {
+            // The build replays discovery's response; it reaches neither transport again.
+            const replayed = await options.fetch(`${ALICE_ROOT}seen`, { method: "HEAD" });
+            expect(await replayed.text()).toBe("ok");
+            await options.fetch(`${ALICE_ROOT}only-in-build`);
+          }
+          return fake.adapters.createClient(options);
+        },
+      },
+    });
+    const fake = createFakeSuite();
+    await connection.client();
+    expect(interactive).toEqual([]);
+    expect(background).toEqual([`HEAD ${ALICE_ROOT}seen`, `GET ${ALICE_ROOT}only-in-build`]);
+    connection.close();
+  });
+});
+
+it("N4: read tags fall back to getRandomValues outside secure contexts", () => {
+  vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(171) });
+  expect(randomTag()).toBe("ab".repeat(16));
+  vi.unstubAllGlobals();
+  expect(randomTag()).toMatch(/^[0-9a-f-]{36}$/);
 });

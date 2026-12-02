@@ -10,6 +10,7 @@ import {
   type StorageClient,
   StorageError,
 } from "@jeswr/storage-client";
+import { SessionEndedError } from "../errors.js";
 import { createSearch } from "../search/client.js";
 import type { Search, SearchClient } from "../search/types.js";
 import { type ProfileData, readProfile } from "./profile.js";
@@ -114,11 +115,12 @@ export interface ConnectionInit {
   profile(webId: string): Promise<ProfileData>;
 }
 
+/** The session is unavailable (signed out, expired, restore ended without one): sign in. */
 export function closedError(url: string): StorageError {
   return new StorageError("unauthenticated", {
     url,
     method: "GET",
-    message: "The account session this call belongs to has ended",
+    message: "No account session is available for this call",
   });
 }
 
@@ -158,7 +160,7 @@ export class Connection {
       (transport: typeof fetch): typeof fetch =>
       (input, requestInit) => {
         // Defence in depth: a paged read still running at sign-out never sends another request.
-        if (signal.aborted) return Promise.reject(closedError(init.storage));
+        if (signal.aborted) return Promise.reject(new SessionEndedError(init.storage));
         return transport(input, requestInit);
       };
     this.fetch = this.provenance.wrap(guarded(init.fetch));
@@ -185,7 +187,7 @@ export class Connection {
   }
 
   #assertOpen(): void {
-    if (this.closed) throw closedError(this.#init.storage);
+    if (this.closed) throw new SessionEndedError(this.#init.storage);
   }
 
   async #discover(fetch: typeof globalThis.fetch): Promise<PodClient> {
@@ -200,14 +202,42 @@ export class Connection {
   }
 
   /**
-   * Discovery runs on mount, without a user gesture, so it uses the non-interactive fetch. The
-   * interactive client for the app's own calls is then built from the shared description cache.
+   * Discovery runs on mount (and on refresh) without a user gesture, so it goes over the
+   * non-interactive fetch, once. The interactive client is built from that discovery's own
+   * responses: while it is being built its transport replays them (falling back to the
+   * non-interactive fetch for anything not seen), and only once built does it switch to the
+   * interactive fetch. No request reaches the interactive fetch before the app's first call,
+   * whatever the description cache holds (review N1).
    */
   async #discoverBoth(): Promise<PodClient> {
-    const background = await this.#discover(this.background);
-    const client = await this.#discover(this.fetch);
-    this.#service(client).background = background;
-    return client;
+    const recorded = new Map<string, Response>();
+    let phase: "discover" | "build" | "done" = "discover";
+    const key = (input: RequestInfo | URL, init: RequestInit | undefined) => {
+      const request = input instanceof Request ? input : null;
+      const url = request === null ? String(input) : request.url;
+      return `${init?.method ?? request?.method ?? "GET"} ${url}`;
+    };
+    const background: typeof fetch = async (input, init) => {
+      if (phase !== "discover") return this.background(input, init);
+      const response = await this.background(input, init);
+      recorded.set(key(input, init), response.clone());
+      return response;
+    };
+    const interactive: typeof fetch = (input, init) => {
+      if (phase === "done") return this.fetch(input, init);
+      const replay = recorded.get(key(input, init));
+      return replay === undefined ? this.background(input, init) : Promise.resolve(replay.clone());
+    };
+    try {
+      const backgroundClient = await this.#discover(background);
+      phase = "build";
+      const client = await this.#discover(interactive);
+      this.#service(client).background = backgroundClient;
+      return client;
+    } finally {
+      phase = "done";
+      recorded.clear();
+    }
   }
 
   /** The same storage over the non-interactive fetch (set by `#discoverBoth`). */
@@ -375,7 +405,7 @@ export class Connection {
 
   close(): void {
     if (this.closed) return;
-    this.#lifetime.abort(closedError(this.#init.storage));
+    this.#lifetime.abort(new SessionEndedError(this.#init.storage));
     this.#listeners.clear();
     this.#snapshot.outbox?.close();
   }
@@ -396,6 +426,7 @@ export class Slot {
   #connection: Connection | null = null;
   #waiters: Waiter[] = [];
   #closed = false;
+  #ended = true;
   #available = true;
   #mounted = 0;
 
@@ -414,7 +445,9 @@ export class Slot {
   #refuse(): Promise<Connection> {
     return this.fallback !== null && !this.fallback.closed
       ? this.fallback.get()
-      : Promise.reject(closedError(this.url));
+      : Promise.reject(
+          this.#closed && this.#ended ? new SessionEndedError(this.url) : closedError(this.url),
+        );
   }
 
   get(): Promise<Connection> {
@@ -446,9 +479,15 @@ export class Slot {
     if (!available) this.#flush();
   }
 
-  close(): void {
+  /**
+   * `ended` (default): the session this slot served is over (switch, sign-out, unmount), and
+   * calls reject `SessionEndedError`. `false`: there never was one to serve (start-up restore
+   * ended signed out or expired), and calls reject a plain `unauthenticated` (sign in).
+   */
+  close(ended = true): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#ended = ended;
     this.#connection = null;
     this.#flush();
   }

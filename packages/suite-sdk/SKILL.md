@@ -22,7 +22,7 @@ Apps import `@jeswr/suite-sdk/react` (A-1). It re-exports the root, `./offline`,
 can call `decodeRef` and `classifyError`. The hook modules it re-exports keep their own directive.
 Keep new hooks in modules that carry `"use client"`, and keep pure helpers free of React.
 The pure helpers also have their own subpaths, `@jeswr/suite-sdk/refs` (the ref codecs and
-`RefError`) and `@jeswr/suite-sdk/errors` (`classifyError`, `ErrorCategory`). Server components
+`RefError`) and `@jeswr/suite-sdk/errors` (`classifyError`, `ErrorCategory`, `SessionExpiredError`, `SessionEndedError`). Server components
 and framework-free models import those, so they do not load the whole façade (offline, accounts,
 search); `./react` keeps re-exporting the same bindings.
 
@@ -44,17 +44,21 @@ search); `./react` keeps re-exporting the same bindings.
     `unknown`; 405 and 415 become `unsupported`;
   - `CapabilitiesError`: `network` as above; `description-unreachable` becomes `reauth` (401),
     `forbidden` (403) or `unreachable`; other codes become `unknown`;
+  - the façade's `SessionEndedError` (a call outliving a deliberate switch or sign-out, or a
+    façade kept from an ended session; `code: "unauthenticated"`) anywhere in the cause chain
+    is `unknown`, checked before everything else: nothing needs a sign-in;
   - pod-auth `IssuerNotAuthorizedError`, `UnknownAccountError`, the façade's
     `SessionExpiredError` and any error named `SessionExpiredError` or with the message
     `Session expired` become `reauth`, **checked first and through `error.cause`** (up to 8 levels,
     cycles stop): storage-client wraps pod-auth's thrown expiry as `StorageError("network")`.
-    A `code: "unauthenticated"` anywhere in the chain is `reauth` too, so the façade's "session
-    ended" rejection (`StorageError("unauthenticated")`) is `reauth` whether it is raised
-    directly or wrapped as `network`;
+    A `code: "unauthenticated"` anywhere in the chain is `reauth` too, so the façade's "no
+    session" rejection (a plain `StorageError("unauthenticated")`: signed out, expired, restore
+    ended without a session) is `reauth` whether it is raised directly or wrapped as `network`;
   - objects with a storage `code`, then an HTTP `status` (0 = network);
   - an error with neither `code` nor `status` is a connectivity error only when transport-shaped:
-    a `TypeError` whose message names a fetch/network failure ("Failed to fetch", "NetworkError
-    …", "Load failed", "fetch failed") or an `RdfFetchError`; these are `offline` while offline
+    a `TypeError` whose message is exactly an engine's fetch failure (`Failed to fetch`,
+    `NetworkError when attempting to fetch resource.`, `Load failed`, `fetch failed`) or an
+    `RdfFetchError`; these are `offline` while offline
     and `unreachable` while online. Everything else (`RefError`, `SubscriptionClosedError`,
     programming errors) is `unknown`.
   Never inspect raw errors in UI code.
@@ -115,13 +119,18 @@ only while `signed-in`. Expiry state is derived from data, never a latch:
 
 **Interactive vs background fetch (pod-auth `nonInteractiveFetch`).** Only imperative
 `useStorage()` calls (user actions) use the account's interactive `fetch`. Everything that
-fetches on render or in an effect uses `nonInteractiveFetch`: discovery (run first, over
-`nonInteractiveFetch`; the interactive client is then built from the shared description cache),
+fetches on render or in an effect uses `nonInteractiveFetch`: discovery (run once, over
+`nonInteractiveFetch`; the interactive client is built from that discovery's recorded responses,
+falling back to `nonInteractiveFetch` for anything it did not send, and switches to the
+interactive fetch only once built, also on `refresh()`: no interactive request before the app's
+first `useStorage()` call, whatever the description cache holds),
 `useResource`/`useContainer` (`connection.backgroundClient()`), `useSearch`, outbox replay,
 notifications (subscribe and poll), the type index, inbox detection and `useProfile`. None of them
 opens a sign-in or authorization popup without a user gesture. A read that would need one gets
 the server's 401: `StorageError("unauthenticated")`, and `ReadState.category` (=
-`classifyError(error)`, set whenever `error` is) is `reauth`, so the UI offers a sign-in button. `useProfile` reads the active account's
+`classifyError(error)`, set whenever `error` is) is `reauth`. Offer a button: while signed in,
+retry with `useStorage().read` from the click (interactive, no new login; `signIn()` would run a
+full new login and remount the subtree); while signed out or expired, `useSession().signIn()`. `useProfile` reads the active account's
 own profile with its `nonInteractiveFetch` and any other WebID with `credentials: "omit"`.
 
 **`useCapabilities()`** → `{ caps?, features?, loading, error?, refresh }`. `caps` is undefined
@@ -137,8 +146,10 @@ with no storage reports an error.
 **`useStorage()`** returns one stable façade per account session (identity does not change on
 connection or discovery). Calls made while restoring or connecting wait for the connection;
 calls made during restoring are handed to the restored account (no previous identity existed).
-After the session ends (switch, sign-out, expiry, no storage) calls reject
-`StorageError("unauthenticated")` and never reach another account. `client`, `root`,
+After the session ends calls reject and never reach another account: after a switch or
+sign-out (the slot or connection closed) with `SessionEndedError` (`unknown`); while signed out,
+expired or without storage, or once restore ends without a session, with a plain
+`StorageError("unauthenticated")` (`reauth`). Both have `code: "unauthenticated"`. `client`, `root`,
 `protocol` are getters of the current client. `listAll` collects every page (≤ 10 000, repeating
 cursors fail `invalid-response`). `write`, `writeRdf`, `create` and `delete` default to
 `offline: 'queue'` when an outbox exists; `requiresOnline: true` sends directly. `patch`, `move`
@@ -157,7 +168,8 @@ loading, stale, fromCache, refresh`) plus `data` / `listing`
 `refresh()` keeps data while loading; a failed refresh keeps data and sets `error`. State is
 tagged with its target, so another account's data is never rendered. `fromCache`/`stale` come
 from the worker's `X-Solid-Offline-Cache` header **of this read's own responses**: each read
-sends a private tag header (`x-suite-sdk-read`, a random UUID per read) that the connection's
+sends a private tag header (`x-suite-sdk-read`, 128 random bits per read: `crypto.randomUUID`,
+or `crypto.getRandomValues` hex outside secure contexts) that the connection's
 fetch wrapper strips before the request leaves the page (from `init` and from a `Request` input)
 and uses to record provenance per read; tags it did not open are stripped and ignored. Overlapping reads of
 one URL (another hook, `useStorage().read`, a model's `readRdf`) cannot change it. `parse` may be

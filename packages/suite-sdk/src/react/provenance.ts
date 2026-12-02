@@ -13,6 +13,16 @@ export interface Provenance {
   stale: boolean;
 }
 
+/**
+ * 128 random bits as hex. `crypto.randomUUID` exists only in secure contexts; an http dev server
+ * on a LAN address still has `crypto.getRandomValues` (review N4).
+ */
+export function randomTag(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 interface Collected {
   fromCache: boolean;
   stale: boolean;
@@ -31,7 +41,7 @@ export class ProvenanceTracker {
    * random, so a caller-supplied header cannot name another read (review I1).
    */
   open(): string {
-    const tag = crypto.randomUUID();
+    const tag = randomTag();
     this.#reads.set(tag, { fromCache: false, stale: false });
     return tag;
   }

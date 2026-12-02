@@ -254,7 +254,7 @@ export function SuiteSdkProvider(props: SuiteSdkProviderProps): ReactNode {
     void restore.then(() => {
       if (!live) return;
       tracker.restored();
-      if (manager.active() === null || tracker.snapshot().activeExpired !== null) gate.close();
+      if (manager.active() === null || tracker.snapshot().activeExpired !== null) gate.close(false);
       setRestoring(false);
     });
     return () => {
@@ -356,7 +356,7 @@ function AccountSession({ children }: { children?: ReactNode }): ReactNode {
   useEffect(() => {
     slot.setAvailable(available);
     // After restore, a session that cannot connect ends the restore gate's wait too.
-    if (!available && !restoring && gate.current === null) gate.close();
+    if (!available && !restoring && gate.current === null) gate.close(false);
   }, [slot, available, restoring, gate]);
   const [connection, setConnection] = useState<Connection | null>(null);
   const fetch = pod.fetch;

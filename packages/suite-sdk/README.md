@@ -88,9 +88,17 @@ Following pod-auth's guidance, only the app's own `useStorage()` calls (made fro
 use the account's interactive `fetch`. Everything that fetches on render or in an effect uses its
 `nonInteractiveFetch`, so it never opens a sign-in popup: storage discovery, `useResource`,
 `useContainer`, `useSearch`, outbox replay, notifications, the type index, inbox detection and
-`useProfile` (other people's profiles are read without credentials). A render-time read that
-needs a sign-in fails `unauthenticated`, and its `ReadState.category` is `reauth`: show a sign-in
-button whose handler calls `useSession().signIn()` or the `useStorage()` call.
+`useProfile` (other people's profiles are read without credentials). Storage discovery runs
+once, over `nonInteractiveFetch`; the interactive client is built from that discovery's own
+responses, so nothing is sent interactively before the app's first `useStorage()` call. A
+render-time read that needs interaction fails `unauthenticated`, and its `ReadState.category` is
+`reauth`: offer a button. While signed in, its handler retries the read with
+`useStorage().read` (the interactive fetch authorizes or asks for consent without a new login);
+while signed out or expired, it calls `useSession().signIn()`.
+
+A call still in flight when the user switches account or signs out rejects `SessionEndedError`
+(`code: "unauthenticated"`, exported from `./errors`), which `classifyError` maps to `unknown`
+rather than `reauth`: nothing needs a sign-in, and UIs normally ignore it.
 
 For unit tests, `createFakeSuite()` from `@jeswr/suite-sdk/testing` gives a `Provider` with
 in-memory storages (Solid or LWS), fake accounts (`manager.expire(webId)`), an offline switch,

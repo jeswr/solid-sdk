@@ -242,7 +242,10 @@ export interface ReadState {
   error?: unknown;
   /**
    * `classifyError(error)` when there is an error. These reads use the non-interactive fetch, so
-   * a read that needs a sign-in is `reauth`: offer `useSession().signIn()` (a user gesture).
+   * a read that needs interaction is `reauth`. Offer a button (a user gesture): while signed in,
+   * its handler retries the read with `useStorage().read` (the interactive fetch authorizes a
+   * new credential context or asks for consent without a new login); while signed out or
+   * expired, it calls `useSession().signIn()`.
    */
   category?: ErrorCategory;
   loading: boolean;

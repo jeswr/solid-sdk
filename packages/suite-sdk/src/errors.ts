@@ -2,7 +2,7 @@
 import { IssuerNotAuthorizedError } from "@jeswr/pod-auth";
 import { UnknownAccountError } from "@jeswr/pod-auth/accounts";
 import { CapabilitiesError } from "@jeswr/storage-capabilities";
-import type { StorageErrorCode } from "@jeswr/storage-client";
+import { StorageError, type StorageErrorCode } from "@jeswr/storage-client";
 
 /** The UI error categories of 01-design-system §9; suite-ui's `errorStateCopy` gives their copy. */
 export type ErrorCategory =
@@ -85,6 +85,23 @@ export class SessionExpiredError extends Error {
   }
 }
 
+/**
+ * The façade's rejection for a call whose account session ended (the user switched account or
+ * signed out while it was in flight, or a façade kept from that session was used). Its `code` is
+ * still `unauthenticated`, but `classifyError` maps it to `unknown`: nothing needs a sign-in, and
+ * UIs normally ignore it (review N3).
+ */
+export class SessionEndedError extends StorageError {
+  constructor(url: string) {
+    super("unauthenticated", {
+      url,
+      method: "GET",
+      message: "The account session this call belongs to has ended",
+    });
+    this.name = "SessionEndedError";
+  }
+}
+
 /** How far `classifyError` follows `error.cause`; bounds hostile or cyclic chains. */
 const MAX_CAUSE_DEPTH = 8;
 
@@ -92,7 +109,7 @@ function needsSignIn(error: object): boolean {
   return (
     error instanceof IssuerNotAuthorizedError ||
     error instanceof UnknownAccountError ||
-    // A storage `unauthenticated` anywhere in the chain, including the façade's "session ended"
+    // A storage `unauthenticated` anywhere in the chain, including the façade's "no session"
     // rejection that storage-client wraps as `network` (review L4).
     (error as { code?: unknown }).code === "unauthenticated" ||
     (error instanceof Error &&
@@ -109,38 +126,50 @@ function needsSignIn(error: object): boolean {
 function isTransportFailure(error: object): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "RdfFetchError") return true;
-  return error instanceof TypeError && /fetch|network|load failed/i.test(error.message);
+  return error instanceof TypeError && TRANSPORT_MESSAGE.test(error.message);
+}
+
+function hasEnded(error: object): boolean {
+  return error instanceof Error && error.name === "SessionEndedError";
 }
 
 /**
- * pod-auth's fetch throws `Error("Session expired")`, and storage-client wraps every thrown fetch
- * as `StorageError("network", { cause })`: the re-auth signal is usually one or more causes deep.
+ * Whether `test` holds for the error or a cause. pod-auth's fetch throws `Error("Session
+ * expired")`, and storage-client wraps every thrown fetch as `StorageError("network", { cause })`:
+ * the signal is usually one or more causes deep.
  */
-function causesSignIn(error: unknown): boolean {
+function inChain(error: unknown, test: (error: object) => boolean): boolean {
   const seen = new Set<object>();
   let current = error;
   for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth++) {
     if (typeof current !== "object" || current === null || seen.has(current)) return false;
-    if (needsSignIn(current)) return true;
+    if (test(current)) return true;
     seen.add(current);
     current = (current as { cause?: unknown }).cause;
   }
   return false;
 }
 
+/** Exact engine messages for a failed fetch: Chromium, Firefox, WebKit, Node (undici). */
+const TRANSPORT_MESSAGE =
+  /^(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/;
+
 /**
  * Maps an error from the SDK to the category the shell's `<ErrorState>` renders (A-7). Handles
  * `StorageError` (by `code`), `CapabilitiesError`, the pod-auth sign-in errors and any error
  * object carrying a storage `code` or an HTTP `status`. A sign-in error anywhere in the
  * `cause` chain (for example pod-auth's "Session expired" inside a storage `network` error) is
- * `reauth`, as is a storage `unauthenticated` in the chain (the façade's "session ended"
- * rejection, even when storage-client wrapped it as `network`). An error with neither `code` nor
+ * `reauth`, as is a storage `unauthenticated` in the chain (for example the façade's rejection
+ * while no session is available, even when storage-client wrapped it as `network`). A
+ * `SessionEndedError` anywhere in the chain (a call outliving a deliberate switch or sign-out)
+ * is `unknown` and is checked first. An error with neither `code` nor
  * `status` is a connectivity error only when it is transport-shaped (fetch's network
  * `TypeError` or fetch-rdf's `RdfFetchError`): `offline` while offline, `unreachable` while
  * online. Everything else is `unknown`. `online` defaults to `navigator.onLine`.
  */
 export function classifyError(error: unknown, online = currentlyOnline()): ErrorCategory {
-  if (causesSignIn(error)) return "reauth";
+  if (inChain(error, hasEnded)) return "unknown";
+  if (inChain(error, needsSignIn)) return "reauth";
   if (error instanceof CapabilitiesError) {
     if (error.code === "network") return fromCode("network", online);
     if (error.code === "description-unreachable") {
