@@ -59,7 +59,11 @@ describe("assignment announce", () => {
     expect(await announceAssignment({ ...session, mode: "demo" }, assignment, factory)).toBe(false);
     expect(factory).not.toHaveBeenCalled();
     expect(
-      await announceAssignment({ ...session, publicFetch: undefined }, assignment, factory),
+      await announceAssignment(
+        { webId: session.webId, displayName: "Alice", mode: "solid" },
+        assignment,
+        factory,
+      ),
     ).toBe(false);
     expect(factory).not.toHaveBeenCalled();
     expect(canAnnounce(undefined)).toBe(false);

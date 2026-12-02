@@ -75,6 +75,7 @@ async function family() {
     parent: child.task.id,
   });
   const second = await cache.createTask(frame.inbox, { title: "Book van", parent: parent.task.id });
+  if (!second) throw new Error("Missing second child");
   await cache.createTask(frame.inbox, { title: "Unrelated" });
   return { parent, child, grandchild, second };
 }
