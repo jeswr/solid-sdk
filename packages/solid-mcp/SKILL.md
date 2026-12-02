@@ -255,8 +255,11 @@ do not publish, submit, upload, deploy or enable anything as part of this work.
 
 Generic mutations re-read private context discovery on each operation. They refuse the
 registered context, its ancestors and advertised ACL, and private index/preferences
-pointers and their advertised ACLs. Unprovable discovery with a configured owner blocks
-generic mutations with the fixed personal-data diagnostic. Setup uses its separate
+pointers and their advertised auxiliaries. When discovery fails (for example an unreadable
+pointer, or a pointer ACL that cannot be proven owner-only, as on any ACP pod), they still
+refuse every pointer read so far, the in-pod profile and the conventional context path with
+their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
+refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
 owner-facing capability; it is never registered as an MCP tool.
 Governing ancestor ACL mutation protection comes from the advertised-link guard
 (`governingAuxiliaries`); do not add an ACL-suffix guard. The context guard protects every

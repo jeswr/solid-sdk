@@ -132,7 +132,8 @@ owner to approve in one batch.
 1. `context_read` MCP tool (this PR).
 2. Implemented: private Type Index registration and discovery for `SharedContext`, plus an
    owner-facing setup helper that creates the document with an owner-only ACL. Governing
-   ancestor ACL mutation protection for pointer/profile documents follows PR #447.
+   ancestor ACL mutation protection for pointer/profile documents comes from the
+   server-advertised association guard.
 3. `context_propose_edit` with owner approval and an `If-Match` write.
 4. `pkg-memory` payment-card template with the PAN/CVV refusal rules above.
 5. `pkg-memory` health observation templates (measurement, lab result, vaccination, encounter),

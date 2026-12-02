@@ -252,9 +252,27 @@ export class PodOutput {
     try {
       await withPodReadLimits(async () => {
         const index = contextTypeIndex(this.pod);
-        const context =
-          (await index.discover()) ?? new URL(SHARED_CONTEXT_PATH, this.pod.root).href;
-        const protectedUrls = [...index.protectedUrls(), context];
+        const conventional = new URL(SHARED_CONTEXT_PATH, this.pod.root).href;
+        let context: string | undefined;
+        let discovered = true;
+        try {
+          context = await index.discover();
+        } catch {
+          // Failed discovery already makes context_read refuse, so a write elsewhere cannot
+          // steer the context. Keep denying everything discovery identified (pointers read
+          // so far, the profile and the conventional path) and let unrelated targets proceed.
+          discovered = false;
+        }
+        const protectedUrls = [
+          ...index.protectedUrls(),
+          context ?? conventional,
+          ...(discovered ? [] : [conventional]),
+        ];
+        const profile = podScopedUrlOrUndefined(
+          { podRoot: this.pod.root },
+          this.pod.webId.split("#")[0] as string,
+        );
+        if (!discovered && profile) protectedUrls.push(profile);
         for (const target of [...protectedUrls]) {
           const metadata = await this.pod.head?.(target);
           if (metadata?.aclError) throw new Error(PERSONAL_DATA_DENIED);

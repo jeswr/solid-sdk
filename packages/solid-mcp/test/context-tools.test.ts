@@ -256,6 +256,11 @@ describe("shared context", () => {
     for (const formatted of [
       "4111111111111111",
       "4111-1111-1111-1111",
+      "4111.1111.1111.1111",
+      "4111,1111,1111,1111",
+      "4111_1111_1111_1111",
+      "4111\n1111\n1111\n1111",
+      "4111 1111.1111-1111",
       "4111 1111 1111 1111 12/27",
       "4111111111111111 2024",
       "ref 99 4111111111111111",
@@ -1275,6 +1280,31 @@ it("generic tools refuse mutations of the discovered context, pointers, ACLs and
   }
   expect(write).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
+});
+
+it("an unprovable discovery pointer (ACP pod) keeps unrelated generic writes available", async () => {
+  const pod = await contextFixture();
+  const prefs = await linkPreferences(pod);
+  // ACP: every HEAD advertises an access-control resource instead of a WAC ACL.
+  pod.head = async (target) => ({
+    acr: [`${target}.acr`],
+    auxiliaryResources: [`${target}.acr`],
+  });
+  expect(await readSharedContext(pod)).toEqual({
+    status: "error",
+    reason: "pointer_acl_untrusted",
+  });
+  const output = new PodOutput(pod);
+  // Everything discovery identified stays refused, with its advertised auxiliaries.
+  for (const url of [prefs, `${prefs}.acr`, PROFILE, CONTEXT, `${CONTEXT}.acr`])
+    await expect(output.write(url, encode("replacement"), "text/plain", {})).rejects.toThrow(
+      "Personal data requires a purpose-limited tool",
+    );
+  // An unrelated document is still writable, as it is on a pod without a Type Index.
+  await output.write(`${ROOT}notes/todo.txt`, encode("ordinary"), "text/plain", {
+    ifNoneMatch: "*",
+  });
+  expect(new TextDecoder().decode((await pod.read(`${ROOT}notes/todo.txt`)).body)).toBe("ordinary");
 });
 
 it.each([

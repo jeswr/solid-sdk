@@ -201,7 +201,7 @@ env_vars = ["SOLID_MCP_POD_ROOT", "SOLID_MCP_WEBID", "SOLID_MCP_READONLY", "SOLI
   unavailable pointer ACL evidence returns `{status:"error",reason:"pointer_acl_untrusted"}`
   without reading or returning context text. The public profile remains exempt.
   ACP-only pods advertising `rel="acl"` to `.acr` or `?ext=acr` fail closed as untrusted
-  context (`context_untrusted`): the API returns `{status:"untrusted",url,reason:"acl_unverifiable"}`,
+  context: the API returns `{status:"untrusted",url,reason:"acl_unverifiable"}`,
   or `pointer_acl_untrusted` when discovery pointers use ACP. ACP is unsupported.
   Helpers: `readSharedContext`, `sharedContextUrl`, `createContextToolRegistry`,
   `setupSharedContext`. See decision 0004.
@@ -246,9 +246,9 @@ ignored unless the first argument is `context-init`, whose options are validated
 
 Trust reads and ACL checks are separate requests. A concurrent owner or ACL controller
 can change content, pointers or permissions between them; these checks do not provide an
-atomic read/ACL snapshot. Generic mutation protection for governing ancestor ACLs of
-pointer/profile documents is deferred to PR #447's server-advertised ACL discovery;
-this branch adds no ACL-suffix restriction.
+atomic read/ACL snapshot. Governing ancestor ACLs of protected areas and of the
+pointer/profile documents are protected by the server-advertised association guard
+(`governingAuxiliaries` plus the context guard); there is no ACL-suffix restriction.
 
 ## Portable pod access
 
@@ -734,8 +734,11 @@ mutation tools continue to refuse ACL provisioning.
 
 Generic mutations re-read private context discovery on each operation. They refuse the
 registered context, its ancestors and advertised ACL, and private index/preferences
-pointers and their advertised ACLs. Unprovable discovery with a configured owner blocks
-generic mutations with the fixed personal-data diagnostic. Setup uses its separate
+pointers and their advertised auxiliaries. When discovery fails (for example an unreadable
+pointer, or a pointer ACL that cannot be proven owner-only, as on any ACP pod), they still
+refuse every pointer read so far, the in-pod profile and the conventional context path with
+their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
+refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
 owner-facing capability; it is never registered as an MCP tool.
 
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
