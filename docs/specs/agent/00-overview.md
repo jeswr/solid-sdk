@@ -42,7 +42,8 @@ reasoning sees it: integrity, trust framework, mandate, conditions of use, relia
 action the agent proposes passes five **outbound checks**, in order, before anything leaves:
 mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
 covers spending, rate and other limits. When the gate holds an action for **step-up
-authorization**, it asks the principal to approve that exact action. The checks are
+authorization**, it asks the principal, or a **designated approver** the mandate names, to
+approve that exact action. The checks are
 ordinary code. Each check writes its verdict and the rule that decided it to a **record**.
 
 This class of agent is a **neurosymbolic agent**: a loosely coupled neural and symbolic

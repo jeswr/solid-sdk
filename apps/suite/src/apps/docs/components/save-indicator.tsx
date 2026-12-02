@@ -1,8 +1,13 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
+import { Badge, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@jeswr/suite-ui";
 import { Check, LoaderCircle, TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { SaveState } from "../lib/editor/logic";
+import { COLLAB_CHIP_HINT, COLLAB_CHIP_TEXT } from "../lib/editor/poll-merge";
 /** Visual feedback follows every write; saved announcements are capped at once per 30 seconds. */
 export function SaveIndicator({ status, state }: { status: string; state: SaveState }) {
   const [announcement, setAnnouncement] = useState("");
@@ -25,5 +30,29 @@ export function SaveIndicator({ status, state }: { status: string; state: SaveSt
       <span aria-hidden="true">{status}</span>
       <span className="sr-only">{announcement}</span>
     </div>
+  );
+}
+
+/**
+ * Collaboration status beside the save status (DOC-06 §6.1). This storage offers
+ * neither live co-editing nor live updates, so changes merge by polling.
+ */
+export function CollabChip() {
+  // A link, so the explanation's "Settings › Storage" destination is one keyboard stop.
+  // The tooltip opens on hover and on keyboard focus (spec 6.1: a Badge with a tooltip);
+  // aria-description keeps the sentence available to screen readers while it is closed.
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Badge asChild variant="outline" className="docs-collab">
+            <Link href="/settings/storage" aria-description={COLLAB_CHIP_HINT}>
+              {COLLAB_CHIP_TEXT}
+            </Link>
+          </Badge>
+        </TooltipTrigger>
+        <TooltipContent>{COLLAB_CHIP_HINT}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }

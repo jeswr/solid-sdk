@@ -4,10 +4,19 @@
 "use client";
 
 /** Shared shell account adapter for web and native app sessions. */
-import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { AccountsContextValue } from "@/shell/session/accounts-provider";
 import { getDemoPod, resetDemoPod } from "../demo-pod/browser";
-import { ABSENT } from "./extension-session";
+import { ABSENT, useSolidExtension } from "./extension-session";
 import { openNativePodCache } from "./native-pod-cache";
 import type { PodSession, SessionState } from "./types";
 
@@ -30,6 +39,18 @@ export function ShellPodSessionProvider({
   const latest = useRef(accounts);
   latest.current = accounts;
   const account = accounts.active;
+  // The extension is offered only where the shell registers its backend (a UI hint, as ever).
+  const detected = useSolidExtension();
+  const extension = accounts.backendKinds?.includes("extension") ? detected : ABSENT;
+  const [extensionError, setExtensionError] = useState<unknown>();
+  const connectExtension = useCallback(async () => {
+    setExtensionError(undefined);
+    try {
+      await latest.current.signInWith("extension", { webId: "" });
+    } catch (error) {
+      if (mounted.current) setExtensionError(error);
+    }
+  }, []);
   const mounted = useRef(true);
   // Restore liveness before descendants start passive reads during Strict Mode's
   // effect replay. Cleanup still fences requests after a real unmount.
@@ -181,8 +202,9 @@ export function ShellPodSessionProvider({
       : accounts.status !== "signed-out" && session
         ? { status: "ready" as const, session }
         : { status: "signed-out" as const }),
-    extension: ABSENT,
-    connectExtension: async () => {},
+    extension,
+    connectExtension,
+    ...(extensionError === undefined ? {} : { extensionError }),
   };
   return <SessionContext value={state}>{children}</SessionContext>;
 }

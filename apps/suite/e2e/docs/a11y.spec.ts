@@ -146,7 +146,7 @@ test("version history panel and preview have no axe violations", async ({ page }
 test("Share dialog has no axe violations", async ({ page }) => {
   await openDocument(page);
   await page.getByRole("button", { name: "Share", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Share “Accessible plan”", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Share Accessible plan", exact: true });
   // Audit the loaded sharing controls, after the permission lookup finishes.
   await expect(dialog.getByRole("combobox", { name: "Add people", exact: true })).toBeEnabled();
   await accessible(page);
@@ -213,7 +213,7 @@ test("keyboard-only: create, write a heading and paragraph, comment and open Sha
   await expect(share).toBeEnabled();
   await tabTo(page, share);
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Share “Keyboard plan”", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Share Keyboard plan", exact: true });
   await expect(dialog).toBeVisible();
   const people = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await expect(people).toBeEnabled();

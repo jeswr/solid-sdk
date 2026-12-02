@@ -1,7 +1,8 @@
 # AUTHORED-BY Claude Opus 5.5
 # Browser extension end-to-end suite (apps/extension), carried over from the standalone
 # jeswr/solid-suite-extension CI. Lint, typecheck, unit tests and build run in gate.yml.
-# The e2e suite starts a LOCAL Community Solid Server and two static test sites.
+# The e2e suite starts a LOCAL Community Solid Server and two static test sites, and the
+# suite-on-extension proof also starts the suite's production build.
 name: extension
 
 on:
@@ -9,6 +10,7 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
+      - "apps/suite/**"
       - ".github/workflows/extension.yml"
       - "pnpm-lock.yaml"
   push:
@@ -16,6 +18,7 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
+      - "apps/suite/**"
       - ".github/workflows/extension.yml"
       - "pnpm-lock.yaml"
 
@@ -29,7 +32,7 @@ concurrency:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -39,6 +42,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@jeswr/app-extension^...
+      # suite-drive.spec.ts runs the suite's production build beside the extension (bwc.2-f).
+      # Next's security-advisory nudge can stop the first build once; a retry continues.
+      - name: Build the suite for the Drive proof
+        run: |
+          pnpm turbo run build --filter=@jeswr/app-suite \
+            || pnpm turbo run build --filter=@jeswr/app-suite
       - name: Install Playwright Chromium
         working-directory: apps/extension
         run: |
