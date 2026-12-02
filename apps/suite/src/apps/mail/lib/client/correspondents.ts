@@ -5,19 +5,22 @@ import { mailAddressName } from "../model/client-support";
 import type { MailClient } from "./client";
 import { bareAddress } from "./owner";
 
-/** How many of the newest messages feed recipient suggestions. */
+/** At most this many message documents are read for recipient suggestions. */
 export const CORRESPONDENT_WINDOW = 500;
+/** People one wrote to come first, then people who wrote. */
+const CORRESPONDENT_FOLDERS = ["sent", "inbox"] as const;
 
 /**
- * People from the account's recent mail, for recipient suggestions: everyone who wrote or was
- * addressed, with how often and when last, leaving out the owner's own addresses.
+ * People from the account's mail, for recipient suggestions: everyone who wrote or was
+ * addressed in up to {@link CORRESPONDENT_WINDOW} messages from Sent and Inbox, with how often
+ * and when last, leaving out the owner's own addresses. Only those documents are read.
  */
 export async function recentCorrespondents(
   client: MailClient,
   account: string,
 ): Promise<RecentRecipient[]> {
   const [messages, own] = await Promise.all([
-    client.newestMessages(account, CORRESPONDENT_WINDOW),
+    client.folderSample(account, CORRESPONDENT_FOLDERS, CORRESPONDENT_WINDOW),
     client.ownerAddresses(account),
   ]);
   const skip = new Set(own);

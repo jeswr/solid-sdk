@@ -59,6 +59,20 @@ describe("Takeout ZIP import", () => {
     ).toBe("From x\n");
   });
 
+  it("hands inflated output on in small pieces, however large the read chunk", async () => {
+    const big = `From a\n${"x".repeat(16 * 1024 * 1024)}\n`;
+    const archive = zip({ "All.mbox": big });
+    let largest = 0;
+    let total = 0;
+    for await (const chunk of takeoutChunks(new Blob([archive as BlobPart]), {
+      chunkSize: archive.byteLength,
+    })) {
+      largest = Math.max(largest, chunk.length);
+      total += chunk.length;
+    }
+    expect(total).toBe(big.length);
+    expect(largest).toBeLessThan(big.length / 2);
+  });
   it("refuses a ZIP without a mailbox, a damaged ZIP and invalid chunk sizes", async () => {
     await expect(
       drain(takeoutChunks(new Blob([zip({ "Takeout/Drive/a.txt": "x" }) as BlobPart]))),

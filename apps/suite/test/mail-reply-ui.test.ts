@@ -3,6 +3,7 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
+import { MailError } from "../src/apps/mail/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { decodeRef, encodeRef } from "../src/lib/refs";
 import { act, click, h, key, mount } from "./drive-ui-dom";
@@ -289,4 +290,53 @@ it("attaches files to a new message by saving it as a draft, and removes them", 
   await settle();
   expect(edit.host.querySelector('[role="alert"]')?.textContent).toBe("Too big");
   await edit.unmount();
+});
+
+it("explains a reply that couldn't load and notes a file left behind on removal", async () => {
+  vi.spyOn(client, "ownerAddresses").mockRejectedValueOnce(new MailError("forbidden", 403));
+  mocks.params = new URLSearchParams({ reply: encodeRef(first), mode: "reply" });
+  const failed = await mount(h(ComposePage));
+  await settle();
+  expect(failed.host.querySelector("h1")?.textContent).toBe("Couldn't open this message");
+  expect(failed.host.querySelector('[role="alert"]')?.textContent).toBe(
+    "You don't have access to this",
+  );
+  await failed.unmount();
+
+  const saved = await client.saveDraft("personal", {
+    to: ["mira@example.org"],
+    cc: [],
+    subject: "Files",
+    text: "",
+  });
+  const withFile = await client.attachToDraft(saved, new File(["a"], "a.txt"));
+  mocks.params = new URLSearchParams({ draft: encodeRef(withFile.iri) });
+  const edit = await mount(h(ComposePage));
+  await settle();
+  vi.spyOn(client, "detachFromDraft").mockResolvedValueOnce({ ...withFile, leftover: true });
+  await click(edit.host.querySelector('[aria-label="Remove a.txt"]')!);
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "Removed from the draft. The stored copy couldn't be deleted.",
+  );
+  expect(edit.host.textContent).not.toContain("a.txt");
+  await edit.unmount();
+});
+
+it("does not accept a suggestion while the field is read-only", async () => {
+  const people = [{ email: "ann@example.org", frequency: 1, lastUsed: 1 }];
+  let value = "";
+  const change = vi.fn((next: string) => {
+    value = next;
+  });
+  const render = (readOnly: boolean) =>
+    h(RecipientField, { id: "to", value, onValueChange: change, people, readOnly });
+  const view = await mount(render(false));
+  const input = view.host.querySelector("input")!;
+  await type(input, "a");
+  await view.render(render(true));
+  await key(input, "Enter");
+  await click(view.host.querySelector('[role="option"]')!);
+  expect(value).toBe("a");
+  await view.unmount();
 });

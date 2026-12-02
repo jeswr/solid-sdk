@@ -18,6 +18,8 @@ export interface TakeoutOptions {
 }
 
 const NEWLINE = new Uint8Array([0x0a]);
+/** Compressed bytes inflated at a time, which bounds the inflated output held at once. */
+const INFLATE_SLICE = 4 * 1024;
 
 /**
  * Streams every `.mbox` entry of a Takeout ZIP as one mailbox, without unzipping to disk.
@@ -29,7 +31,7 @@ export async function* takeoutChunks(
   blob: Blob,
   options: TakeoutOptions = {},
 ): AsyncGenerator<Uint8Array> {
-  const chunkSize = options.chunkSize ?? 1024 * 1024;
+  const chunkSize = options.chunkSize ?? 64 * 1024;
   if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new TypeError("Invalid chunk size");
   const ready: Uint8Array[] = [];
   let failure: unknown;
@@ -55,14 +57,20 @@ export async function* takeoutChunks(
   for (let offset = 0; offset < blob.size || offset === 0; offset += chunkSize) {
     const end = Math.min(blob.size, offset + chunkSize);
     const bytes = new Uint8Array(await blob.slice(offset, end).arrayBuffer());
-    try {
-      unzip.push(bytes, end >= blob.size);
-    } catch (error) {
-      failure ??= error;
+    // Inflation is synchronous, so the compressed bytes go in small slices and the output is
+    // handed on after each: at deflate's ~1:1030 ratio a slice inflates to about 4 MB at most.
+    for (let at = 0; at < bytes.length || at === 0; at += INFLATE_SLICE) {
+      const next = Math.min(bytes.length, at + INFLATE_SLICE);
+      try {
+        unzip.push(bytes.subarray(at, next), end >= blob.size && next >= bytes.length);
+      } catch (error) {
+        failure ??= error;
+      }
+      if (failure) throw new MailFileError("Couldn't read this ZIP file. Download it again.");
+      while (ready.length > 0) yield ready.shift() as Uint8Array;
+      if (next >= bytes.length) break;
     }
-    if (failure) throw new MailFileError("Couldn't read this ZIP file. Download it again.");
     options.onRead?.(end);
-    while (ready.length > 0) yield ready.shift() as Uint8Array;
     if (end >= blob.size) break;
   }
   if (mailboxes === 0)

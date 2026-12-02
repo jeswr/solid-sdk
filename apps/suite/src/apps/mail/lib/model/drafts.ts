@@ -323,12 +323,23 @@ export async function discardDraft(
   // A reply leaves the shared conversation before its document goes.
   if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
     await joinThread(store, thread, draft.iri, false);
-  const files = [...message.attachments];
+  // Only files stored for this draft are deleted; any other listed URL is left alone.
+  const prefix = draftAttachmentPrefix(root, draft.iri);
+  const files = [...message.attachments].filter((url) => url.startsWith(prefix));
   await remove(documentOf(draft.iri), loaded.etag);
   for (const url of files) await remove(url, null);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
 }
 
+/**
+ * Where a draft's files are stored: `mail/attachments/<account>/<draft id>-<n>`, beside the
+ * account root `mail/<account>/` (the same layout as `attachmentUrl`).
+ */
+export function draftAttachmentPrefix(root: string, draftIri: string): string {
+  const account = new URL(root).pathname.split("/").at(-2) as string;
+  const id = draftIri.slice(`${root}messages/`.length, -".ttl#it".length);
+  return new URL(`../attachments/${account}/${id}-`, root).href;
+}
 export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 20;
 export interface DraftAttachmentInput {
@@ -394,14 +405,19 @@ export async function attachToDraft(
   }
   return { iri: draft.iri, etag: loaded.etag, url };
 }
-/** Takes a file off the draft (under the caller's ETag), then deletes the stored file. */
+/**
+ * Takes a file off the draft (under the caller's ETag), then deletes the stored file, trying
+ * twice. Once the draft is saved the file is no longer part of it: a failed delete only leaves
+ * the file behind (`leftover`), and the new version is still returned. A later attach skips a
+ * leftover name.
+ */
 export async function detachFromDraft(
   store: MailStore,
   root: string,
   draft: SavedDraft,
   url: string,
   remove: (url: string, etag: string | null) => Promise<void>,
-): Promise<SavedDraft> {
+): Promise<SavedDraft & { leftover: boolean }> {
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   if (!message.attachments.has(url)) throw new MailError("not-found", 404);
   message.attachments.delete(url);
@@ -411,6 +427,15 @@ export async function detachFromDraft(
   metadata.contentType = undefined;
   metadata.size = undefined;
   await store.save(loaded);
-  await remove(url, null);
-  return { iri: draft.iri, etag: loaded.etag };
+  const saved = { iri: draft.iri, etag: loaded.etag };
+  if (!url.startsWith(draftAttachmentPrefix(root, draft.iri))) return { ...saved, leftover: false };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await remove(url, null);
+      return { ...saved, leftover: false };
+    } catch {
+      // Try once more; the draft itself is already saved without the file.
+    }
+  }
+  return { ...saved, leftover: true };
 }

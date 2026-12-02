@@ -291,6 +291,22 @@ describe("reply drafts from unusual imported data", () => {
 });
 
 describe("recipient suggestions", () => {
+  it("reads at most the capped number of documents from the chosen folders", async () => {
+    const { client } = await setup();
+    const load = vi.spyOn(client.store, "load");
+    const two = await client.folderSample(account, ["sent", "inbox"], 2);
+    expect(two).toHaveLength(2);
+    // Two folder documents and two message documents.
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(two[0]?.subjectLine).toBe("Re: Garden rota");
+    // A folder member whose document is gone is skipped; a missing folder is empty.
+    const inbox = folderIriFromKey(client.root(account), "inbox");
+    const folder = await client.store.load(inbox.split("#")[0] as string);
+    folder.mailbox.findFolder(inbox)?.addMessage(`${client.root(account)}messages/gone.ttl#it`);
+    await client.store.save(folder);
+    const all = await client.folderSample(account, ["inbox", "trash"], 10);
+    expect(all.map((m) => m.subjectLine)).toEqual(["Seeds", "Garden rota"]);
+  });
   it("lists people from recent mail without the owner, with counts and names", async () => {
     const { client } = await setup();
     const people = await recentCorrespondents(client, account);
@@ -302,7 +318,7 @@ describe("recipient suggestions", () => {
   });
   it("drops invalid names and addresses", async () => {
     const client = new MailClient(createDemoPod({ root }).fetch, root);
-    vi.spyOn(client, "newestMessages").mockImplementation(async () => {
+    vi.spyOn(client, "folderSample").mockImplementation(async () => {
       const mailbox = new MailboxDataset(new Store(), DataFactory);
       const m = mailbox.createMessage("https://x.example/m#it");
       m.sender = "mailto:odd@example.org";
