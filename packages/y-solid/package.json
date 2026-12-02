@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "A Yjs provider that stores a Yjs CRDT document in a Solid or LWS pod: an append-only, header-ordered binary update log with safe compaction over @jeswr/storage-client (v2 YSolidProvider), optional live sync with awareness through a y-protocol-v1 relay with log-mode fallback, and the original fetch-based SolidPersistence (v1).",
   "type": "module",
+  "sideEffects": false,
   "license": "MIT",
   "author": "Jesse Wright",
   "repository": {

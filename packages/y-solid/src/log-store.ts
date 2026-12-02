@@ -33,6 +33,8 @@ export const LOG_CONTENT_TYPE = "application/octet-stream";
 export const DEFAULT_MAX_LOG_BYTES = 64 * 1024 * 1024;
 /** Default cap on one listing page (16 MiB). */
 export const DEFAULT_MAX_LOG_LISTING_BYTES = 16 * 1024 * 1024;
+/** v1 `SolidUpdateStore` resource names: 15-digit zero-padded ms, a dash and a UUID. */
+export const V1_NAME = /^\d{15}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Default cap on the number of members one listing may yield. */
 export const DEFAULT_MAX_LOG_MEMBERS = 100_000;
 
@@ -45,6 +47,15 @@ export interface LogItem {
   readonly order: LogOrder;
   /** Yjs update bytes, header stripped. */
   readonly update: Uint8Array;
+  /**
+   * True when the resource is recognisably part of the log: a `JYU1`/`JYS1` header, or a v1
+   * name (`<15-digit ms>-<uuid>`). Only recognised members are ever deleted by compaction or
+   * counted towards its threshold; any binary that merely decodes as an (often empty) Yjs update
+   * is applied but left alone.
+   */
+  readonly recognised: boolean;
+  /** Body size in bytes (for per-pass memory budgets). */
+  readonly bytes: number;
 }
 
 /** Outcome of reading one member. */
@@ -105,6 +116,8 @@ export class SolidLogStore {
   private readonly maxMembers: number;
   private readonly clock: () => number;
   private readonly random: () => Uint8Array;
+  /** LWS members whose parent the server confirmed to be this container (they never move). */
+  private readonly confirmed = new Set<string>();
 
   constructor(options: SolidLogStoreOptions) {
     const { storage, container } = options;
@@ -133,7 +146,10 @@ export class SolidLogStore {
     this.random = options.random ?? freshRandom;
   }
 
-  /** True when `url` is a resource this log may read, write or delete. */
+  /**
+   * Syntactic check: true when `url` may be a member of this log. On LWS a member must also be
+   * confirmed by the server's `up` link before it is read, applied or deleted.
+   */
   isMember(url: string): boolean {
     let parsed: URL;
     try {
@@ -174,9 +190,29 @@ export class SolidLogStore {
     return [...new Set(urls)].sort();
   }
 
+  /**
+   * LWS identifiers carry no path containment, so a listed member is confirmed through the
+   * server's `up` link (`storage.parentOf`) before it is read, applied or deleted. Solid
+   * containment is the path check in {@link isMember}.
+   */
+  private async contained(url: string, signal?: AbortSignal): Promise<boolean> {
+    if (!this.isMember(url)) return false;
+    if (this.storage.protocol !== "lws" || this.confirmed.has(url)) return true;
+    let parent: string | null;
+    try {
+      parent = await this.storage.parentOf(url, signal ? { signal } : undefined);
+    } catch (cause) {
+      if (errorCode(cause) === "not-found") return false;
+      throw cause;
+    }
+    if (parent !== this.container) return false;
+    this.confirmed.add(url);
+    return true;
+  }
+
   /** Read and decode one member. Network and permission failures throw. */
   async read(url: string, signal?: AbortSignal): Promise<LogReadOutcome> {
-    if (!this.isMember(url)) {
+    if (!(await this.contained(url, signal))) {
       return { status: "invalid", error: new Error(`[y-solid] ${url} is not a member of the log`) };
     }
     let bytes: Uint8Array;
@@ -202,7 +238,8 @@ export class SolidLogStore {
       }
       throw cause;
     }
-    const decoded = decodeLogBody(bytes, lastSegment(url)).find((candidate: DecodedLogBody) =>
+    const name = lastSegment(url);
+    const decoded = decodeLogBody(bytes, name).find((candidate: DecodedLogBody) =>
       isDecodableUpdate(candidate.update),
     );
     if (!decoded) {
@@ -211,7 +248,12 @@ export class SolidLogStore {
         error: new Error(`[y-solid] skipped log member ${url}: not a Yjs update`),
       };
     }
-    return { status: "ok", item: { url, etag, ...decoded } };
+    const recognised =
+      decoded.kind !== "legacy" || (this.storage.protocol === "solid" && V1_NAME.test(name));
+    return {
+      status: "ok",
+      item: { url, etag, ...decoded, recognised, bytes: bytes.byteLength },
+    };
   }
 
   /** Append an update (`JYU1`). Returns the created URL. */
@@ -246,7 +288,7 @@ export class SolidLogStore {
         if (!result.created) {
           throw new Error(`[y-solid] ${kind} ${result.url} was not confirmed as a new resource`);
         }
-        if (!this.isMember(result.url)) {
+        if (!(await this.contained(result.url, signal))) {
           throw new Error(`[y-solid] server placed a ${kind} outside the log: ${result.url}`);
         }
         return result.url;
@@ -260,7 +302,9 @@ export class SolidLogStore {
 
   /** Delete a member only if it still has the ETag it was read with. */
   async remove(url: string, etag: string, signal?: AbortSignal): Promise<LogRemoveOutcome> {
-    if (!this.isMember(url)) throw new Error(`[y-solid] refusing to delete non-member ${url}`);
+    if (!(await this.contained(url, signal))) {
+      throw new Error(`[y-solid] refusing to delete non-member ${url}`);
+    }
     try {
       await this.storage.delete(url, { ifMatch: etag, ...(signal ? { signal } : {}) });
       return "deleted";

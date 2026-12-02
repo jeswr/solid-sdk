@@ -36,10 +36,18 @@ export interface ServiceDescriptionLike {
   }[];
 }
 
-/** Find a `y-protocol-v1` CrdtSyncService (with its room template) in a storage description. */
-export function liveServiceFrom(description: ServiceDescriptionLike): LiveService | undefined {
+/**
+ * Find a `y-protocol-v1` CrdtSyncService (with its room template) in a storage description.
+ * Pass `endpoint` (e.g. `features.realtimeCollab.detail.endpoint`) to take the template from the
+ * same service entry that capability resolution chose.
+ */
+export function liveServiceFrom(
+  description: ServiceDescriptionLike,
+  endpoint?: string,
+): LiveService | undefined {
   for (const service of description.services) {
     if (!service.type.includes(CRDT_SYNC_SERVICE)) continue;
+    if (endpoint !== undefined && service.endpoint !== endpoint) continue;
     if (!service.conformsTo?.includes(Y_PROTOCOL_V1)) continue;
     const template = service.extra[ROOM_TEMPLATE_IRI] ?? service.extra.roomTemplate;
     const value = Array.isArray(template) ? template[0] : template;

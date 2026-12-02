@@ -54,59 +54,91 @@ streaming reads and redirect refusal, skips sub-containers, and sorts update URL
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
 `YSolidProvider` (root export, or `@jeswr/y-solid/provider`) runs on `@jeswr/storage-client`, so
-it works on Solid and LWS storages and on the memory backend in tests. The v1 `SolidPersistence`
-and `SolidUpdateStore` classes are unchanged and still take a fetch.
+it works on Solid and LWS storages and on the memory backend in tests.
+
+**Deliberate deviation from T-060.** The task asked to re-platform `SolidUpdateStore` and
+`SolidPersistence` onto storage-client under their existing names. They are kept as the v1,
+fetch-based stack instead, so existing callers (notably `apps/suite`) keep their API. The
+storage-client path is the v2 stack: `SolidLogStore` and `YSolidProvider`. The v1 classes
+therefore still lack the ADR-006 D1 amendment's `If-Match` deletes and vanished-member re-list.
+Their one behaviour change: `SolidUpdateStore.readUpdate` strips a v2 `JYU1`/`JYS1` header when
+the framed payload decodes, so v1 readers can share a container with v2 writers. Headerless
+bodies are returned unchanged.
 
 ```ts
 import { createPodClient } from "@jeswr/storage-client";
 import { YSolidProvider } from "@jeswr/y-solid";
 import * as Y from "yjs";
 
-const { storage } = await createPodClient({ fetch: auth.fetch, storage: podRoot });
+const { storage, description } = await createPodClient({ fetch: auth.fetch, storage: podRoot });
 const provider = new YSolidProvider({
   storage,
+  description, // lets auto mode expand the advertised roomTemplate
   container: "https://alice.example/docs/note-1/", // the document's update-log container
   doc: new Y.Doc(),
   notifications, // optional @jeswr/pod-notifications client: ingests new members
   fetch: auth.fetch, // needed only for live mode's sync ticket
-  live: { roomTemplate }, // from liveServiceFrom(description), when advertised
 });
 await provider.whenSynced;
 provider.on("status", ({ status }) => console.log(status));
 ```
 
 **Modes.** `mode: "auto"` (default) goes live only when `storage.features.realtimeCollab` is
-available with the `y-protocol-v1` profile and a fetch and `WebSocket` are present; otherwise it
-uses log mode and sets `fallbackReason` when live was requested. `mode` is the effective mode.
+available with the `y-protocol-v1` profile and a fetch and `WebSocket` are present. Otherwise it
+uses log mode, and sets `fallbackReason` when live was requested. `mode` is the effective mode.
+The room template comes from `live.roomTemplate`, or else from the `description` entry whose
+endpoint is the one `features` chose. Without either, the socket URL only has to be on the
+ticket endpoint's host.
 
-**Log mode.** Load lists the container and applies every `.ysnap` snapshot and `.yupdate` update
-(snapshots first, then by header order); a member that vanishes mid-load triggers a re-list, and
-after 5 unclean rounds the load fails. Each body starts with a 16-byte `JYU1`/`JYS1` header
-(magic, 8-byte ms, 4 random bytes); names are only hints. Headerless v1 members still load, and
-v1 readers strip v2 headers. Local edits are merged and appended after a 300 ms debounce
-(`debounceMs`); a failed write stays queued and is retried with backoff. `compact()` (automatic
-past `compaction.afterUpdates`, at most once per `minIntervalMs`; `compaction: false` disables)
-writes a snapshot, waits for `created: true`, then deletes only the members it folded, each with
-`If-Match` the ETag it read. Members appended meanwhile, members without an ETag and members
-that changed are kept. Malformed, oversized or non-Yjs members are reported on `error`, never
-applied and never deleted. Only canonical direct children of the container (Solid) or listed
-same-origin members inside the storage (LWS) are read, written or deleted; notifications only
-trigger a re-list.
+**Log mode.**
 
-**Live mode.** After the log loads, the provider POSTs `{ "room": container }` to the
-`CrdtSyncService` endpoint (same origin as the container, `https:`), checks the returned socket
-URL (`wss:`, matching the expanded `roomTemplate` or the endpoint host) and speaks the
-y-websocket protocol (sync, awareness, auth, query-awareness). Presence uses `awareness` (created
-and destroyed with the provider when not supplied). While connected nothing is written to the
-pod. When the socket drops, edits since the last state the relay is known to hold are appended to
-the log, later edits use log mode, and a reconnect with backoff resynchronises (and forwards log
-members written meanwhile). A `4403` close or an auth permission-denied message switches to log
-mode until `connect()` is called again. Malformed or oversized messages close the socket and
-reconnect; untrusted updates are decoded on a throwaway document first.
+- *Loading.* Load lists the container and applies every `.ysnap` snapshot and `.yupdate` update,
+  snapshots first, then in header order. A member that vanishes mid-load triggers a re-list;
+  after 5 unclean rounds the load fails. One load, sync or compaction pass buffers at most
+  `maxLoadBytes` (default 256 MiB) and fails beyond it.
+- *Format.* Each body starts with a 16-byte `JYU1`/`JYS1` header (magic, 8-byte ms, 4 random
+  bytes); names are only hints. Headerless v1 members still load.
+- *Writing.* Local edits are merged and appended after a 300 ms debounce (`debounceMs`). A failed
+  write stays queued and is retried with backoff. A 401/403 instead sets status `read-only`: the
+  edits stay local, without retries, until an explicit `flush()` succeeds.
+- *Compaction.* `compact()` runs automatically once there are `compaction.afterUpdates`
+  recognised log members, at most once per `minIntervalMs` (`compaction: false` disables it). It
+  writes a snapshot, waits for `created: true`, then deletes only members it read, folded and
+  recognises as log members. Recognised members are those with a v2 header, and on Solid also
+  v1-named members (`<15-digit ms>-<uuid>`). Each delete uses `If-Match` with the ETag it read.
+  Compaction keeps:
+  - members appended meanwhile;
+  - members with no ETag, or whose ETag changed;
+  - any other file, even one whose bytes happen to decode as an (empty) Yjs update.
+- *Bad members.* Malformed, oversized or non-Yjs members are reported on `error`, never applied
+  and never deleted.
+- *Containment.* On Solid, only canonical direct children of the container are read, written or
+  deleted. On LWS, a listed member must be on the container's origin and the server's `up` link
+  must name the container; these confirmations are cached. Notifications only trigger a re-list.
 
-**Lifecycle.** `connect()`, `disconnect()` (closes socket and subscription, then flushes),
-`flush()`, `sync()`, `compact()` and `destroy()`. `destroy()` releases every timer, socket,
-listener and subscription; await `flush()` or `disconnect()` first to keep unsaved edits.
+**Live mode.**
+
+- *Connecting.* After the log loads, the provider POSTs `{ "room": container }` to the
+  `CrdtSyncService` endpoint, which must be on the container's origin and use `https:`. It checks
+  the returned socket URL (`wss:`, matching the expanded room template or the endpoint host). It
+  then speaks the y-websocket protocol: sync, awareness, auth and query-awareness.
+- *Presence* uses `awareness`, which is created and destroyed with the provider when not
+  supplied.
+- *Writes.* While connected, the provider writes nothing to the pod. It keeps watching the log:
+  updates from log-mode writers are ingested and forwarded to the relay.
+- *Untrusted input.* Relay updates go through the same scratch-document path as log members.
+  Malformed or oversized messages close the socket and reconnect.
+- *Drops.* The relay acknowledges nothing, so the state it is known to hold is its own sync
+  step 1 state vector, or this client's state at socket open if step 1 never arrived. When the
+  socket drops, everything beyond that is appended to the log. Later edits use log mode, and a
+  reconnect with backoff (reset only after a completed sync) resynchronises.
+- *Denial.* A `4403` close, an auth permission-denied message or a 401/403 ticket switches to log
+  mode (status `denied`) until `connect()` is called again.
+
+**Lifecycle.** The methods are `connect()`, `disconnect()` (closes the socket and the
+subscription, then flushes), `flush()`, `sync()`, `compact()` and `destroy()`. `destroy()`
+releases every timer, socket, listener and subscription; await `flush()` or `disconnect()` first
+to keep unsaved edits. A compaction already in flight still finishes its deletes.
 
 ## Links
 

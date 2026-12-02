@@ -27,20 +27,22 @@ import {
   encodeAwarenessUpdate,
   removeAwarenessStates,
 } from "y-protocols/awareness";
-import { readSyncStep1, writeSyncStep1 } from "y-protocols/sync";
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
-import { applyUntrusted, isDecodableUpdate, toError } from "./apply.js";
+import { writeSyncStep1, writeSyncStep2 } from "y-protocols/sync";
+import { Doc, decodeStateVector, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import { applyUntrusted, toError } from "./apply.js";
 import { compareOrder } from "./header.js";
 import {
   CLOSE_FORBIDDEN,
   CLOSE_PROTOCOL_ERROR,
   LiveError,
   type LiveService,
+  liveServiceFrom,
   MESSAGE_AUTH,
   MESSAGE_AWARENESS,
   MESSAGE_QUERY_AWARENESS,
   MESSAGE_SYNC,
   requestTicket,
+  type ServiceDescriptionLike,
   Y_PROTOCOL_V1,
   type YWebSocket,
   type YWebSocketConstructor,
@@ -75,6 +77,8 @@ export type YSolidStatus =
   | "disconnected"
   /** Log mode: no relay in use. */
   | "log"
+  /** The storage refused a log write (401/403): edits stay local until `flush()` succeeds. */
+  | "read-only"
   /** The relay refused this agent; the provider stays in log mode. */
   | "denied";
 
@@ -95,7 +99,7 @@ export interface YSolidOptions {
   fetch?: typeof globalThis.fetch;
   /**
    * Extension: relay details. `endpoint` defaults to the `realtimeCollab` feature's endpoint;
-   * `roomTemplate` comes from the description (see `liveServiceFrom`).
+   * `roomTemplate` defaults to the template of that same service in `description`.
    */
   live?: Partial<LiveService> & {
     WebSocket?: YWebSocketConstructor;
@@ -104,6 +108,13 @@ export interface YSolidOptions {
     /** Cap on one socket message. Default 64 MiB. */
     maxMessageBytes?: number;
   };
+  /**
+   * Extension: the storage description (`createPodClient(...).description`), so auto mode can
+   * expand the `roomTemplate` of the service `features.realtimeCollab` chose.
+   */
+  description?: ServiceDescriptionLike;
+  /** Extension: cap on the bytes one load, sync or compaction pass buffers. Default 256 MiB. */
+  maxLoadBytes?: number;
   /** Extension: write debounce in ms. Default 300. */
   debounceMs?: number;
   /** Extension: cap on one log resource. Default 64 MiB. */
@@ -128,6 +139,7 @@ export interface YSolidEvents {
 const DEFAULT_AFTER_UPDATES = 200;
 const DEFAULT_MIN_INTERVAL_MS = 60_000;
 const MAX_LOAD_ROUNDS = 5;
+const DEFAULT_MAX_LOAD_BYTES = 256 * 1024 * 1024;
 const SOCKET_OPEN = 1;
 
 const defaultTimers: YSolidTimers = {
@@ -180,7 +192,10 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
 
   /** Log members already applied (or skipped as invalid). */
   private readonly known = new Set<string>();
-  private memberCount = 0;
+  /** Recognised log members currently in the container (the compaction threshold counts these). */
+  private readonly logMembers = new Set<string>();
+  private readonly maxLoadBytes: number;
+  private readOnly = false;
   private lastCompaction: number;
   private pending: Uint8Array[] = [];
   private flushTimer: unknown;
@@ -202,7 +217,11 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
 
   private socket: YWebSocket | undefined;
   private socketListeners: [string, (event: never) => void][] = [];
-  private liveSynced = false;
+  /**
+   * The newest state the relay is known to hold: our state vector at socket open, replaced by
+   * the relay's own state vector from its sync step 1. Never advanced by the relay's step 2,
+   * which acknowledges nothing we sent.
+   */
   private liveBaseline: Uint8Array | undefined;
   private reconnectTimer: unknown;
   private reconnectAttempts = 0;
@@ -233,6 +252,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     this.ownsAwareness = options.awareness === undefined;
     this.awareness = options.awareness ?? new Awareness(this.doc);
     this.debounceMs = Math.max(0, options.debounceMs ?? 300);
+    this.maxLoadBytes = Math.max(1, options.maxLoadBytes ?? DEFAULT_MAX_LOAD_BYTES);
     this.compaction =
       options.compaction === false
         ? false
@@ -277,7 +297,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
         return;
       }
       this.pending.push(update);
-      this.scheduleFlush(this.debounceMs);
+      if (!this.readOnly) this.scheduleFlush(this.debounceMs);
     };
     this.doc.on("update", this.onDocUpdate);
 
@@ -305,6 +325,11 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       feature.state === "available" && feature.detail.protocols.includes(Y_PROTOCOL_V1);
     if (requested === "auto" && !advertised) return {};
     const endpoint = options.live?.endpoint ?? (advertised ? feature.detail.endpoint : undefined);
+    const roomTemplate =
+      options.live?.roomTemplate ??
+      (endpoint && options.description
+        ? liveServiceFrom(options.description, endpoint)?.roomTemplate
+        : undefined);
     const missing = !endpoint
       ? "no sync service endpoint"
       : !options.fetch
@@ -316,7 +341,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     return {
       service: {
         endpoint: endpoint as string,
-        ...(options.live?.roomTemplate ? { roomTemplate: options.live.roomTemplate } : {}),
+        ...(roomTemplate ? { roomTemplate } : {}),
       },
     };
   }
@@ -347,8 +372,10 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       throw error;
     }
     if (this.destroyed) return;
+    // Watch the log in both modes: log-mode writers keep appending while this client is live,
+    // and what they append is forwarded to the relay as it is ingested.
+    void this.subscribe();
     if (this.wantLive) this.openLive();
-    else void this.subscribe();
   }
 
   /** Close the relay socket and notifications, and write pending edits to the log. */
@@ -422,9 +449,11 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     for (let round = 0; round < MAX_LOAD_ROUNDS; round++) {
       if (this.destroyed) return applied;
       const urls = await this.store.list();
-      this.memberCount = urls.length;
+      const listed = new Set(urls);
+      for (const member of this.logMembers) if (!listed.has(member)) this.logMembers.delete(member);
       const items: LogItem[] = [];
       let vanished = false;
+      let budget = this.maxLoadBytes;
       for (const url of urls) {
         if (this.known.has(url)) continue;
         const outcome = await this.store.read(url);
@@ -432,7 +461,10 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
         else if (outcome.status === "invalid") {
           this.known.add(url);
           this.report(outcome.error);
-        } else items.push(outcome.item);
+        } else {
+          budget = this.spend(budget, outcome.item);
+          items.push(outcome.item);
+        }
       }
       if (this.destroyed) return applied;
       const ordered = sortForApply(items);
@@ -445,13 +477,26 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       this.forwardToRelay(before);
       for (const error of result.errors) this.report(error);
       if (!result.complete) throw new Error("[y-solid] log updates failed to integrate");
-      for (const item of ordered) this.known.add(item.url);
+      for (const item of ordered) {
+        this.known.add(item.url);
+        if (item.recognised) this.logMembers.add(item.url);
+      }
       applied += result.applied;
       if (!vanished) return applied;
     }
     throw new Error(
       `[y-solid] log ${this.container} kept changing during load (${MAX_LOAD_ROUNDS} rounds)`,
     );
+  }
+
+  private spend(budget: number, item: LogItem): number {
+    const left = budget - item.bytes;
+    if (left < 0) {
+      throw new Error(
+        `[y-solid] log ${this.container} exceeds the ${this.maxLoadBytes}-byte load budget`,
+      );
+    }
+    return left;
   }
 
   /**
@@ -512,12 +557,23 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       try {
         const url = await this.store.append(merged);
         this.known.add(url);
-        this.memberCount++;
+        this.logMembers.add(url);
         this.writeFailures = 0;
+        if (this.readOnly) {
+          this.readOnly = false;
+          this.setStatus(this.mode === "live" ? "disconnected" : "log", "write accepted");
+        }
       } catch (cause) {
         this.pending = [merged, ...this.pending];
         this.writeFailures++;
         this.report(cause);
+        const code = (cause as { code?: unknown } | null)?.code;
+        if (code === "forbidden" || code === "unauthenticated") {
+          // Retrying cannot help; keep the edits local and say so. `flush()` tries again.
+          this.readOnly = true;
+          this.setStatus("read-only", toError(cause).message);
+          throw cause;
+        }
         const base = Math.max(this.debounceMs, 250);
         this.scheduleFlush(Math.min(30_000, base * 2 ** Math.min(this.writeFailures - 1, 8)));
         throw cause;
@@ -531,7 +587,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
   private maybeCompact(): void {
     if (this.destroyed || !this.compaction || this.compactRun) return;
     if (this.mode === "live") return; // the relay owns persistence (and compaction)
-    if (this.memberCount < this.compaction.afterUpdates) return;
+    if (this.logMembers.size < this.compaction.afterUpdates) return;
     if (this.clock() - this.lastCompaction < this.compaction.minIntervalMs) return;
     this.compact().catch((error: unknown) => this.report(error));
   }
@@ -555,11 +611,15 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     await this.flush().catch(() => {});
     const urls = await this.store.list();
     const items: LogItem[] = [];
+    let budget = this.maxLoadBytes;
     for (const url of urls) {
       const outcome = await this.store.read(url);
-      if (outcome.status === "ok") items.push(outcome.item);
+      if (outcome.status !== "ok") continue;
+      budget = this.spend(budget, outcome.item);
+      items.push(outcome.item);
     }
-    if (items.length <= 1 || this.destroyed) return undefined;
+    // Only recognised log members are deleted, so folding needs at least two of them.
+    if (items.filter((item) => item.recognised).length <= 1 || this.destroyed) return undefined;
     const ordered = sortForApply(items);
     const scratch = new Doc();
     let state: Uint8Array;
@@ -586,21 +646,22 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
     if (live.complete) for (const item of fresh) this.known.add(item.url);
     const snapshot = await this.store.writeSnapshot(state);
     this.known.add(snapshot);
+    this.logMembers.add(snapshot);
     const failures: Error[] = [];
-    let remaining = urls.length + 1;
     for (const item of ordered) {
-      if (item.url === snapshot || item.etag === null) continue;
+      // Never delete what is not recognisably ours: a stray file that merely decodes as an
+      // (empty) Yjs update, or a member without an ETag to condition the delete on.
+      if (item.url === snapshot || item.etag === null || !item.recognised) continue;
       try {
         const outcome = await this.store.remove(item.url, item.etag);
         if (outcome !== "changed") {
           this.known.delete(item.url);
-          remaining--;
+          this.logMembers.delete(item.url);
         }
       } catch (cause) {
         failures.push(toError(cause));
       }
     }
-    this.memberCount = remaining;
     for (const failure of failures) this.report(failure);
     return snapshot;
   }
@@ -614,7 +675,7 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       const subscription = await this.notificationsClient.subscribe([this.container], {
         depth: "members",
       });
-      if (this.destroyed || (this.wantLive && this.liveSynced)) {
+      if (this.destroyed) {
         await subscription.close();
         return;
       }
@@ -736,7 +797,6 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
       return;
     }
     this.socket = socket;
-    this.liveSynced = false;
     const listen = (
       type: "open" | "message" | "close" | "error",
       handler: (event: never) => void,
@@ -843,23 +903,25 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
   private onSyncMessage(decoder: decoding.Decoder): void {
     const step = decoding.readVarUint(decoder);
     if (step === 0) {
-      this.send(MESSAGE_SYNC, (encoder) => readSyncStep1(decoder, encoder, this.doc));
+      const vector = decoding.readVarUint8Array(decoder);
+      decodeStateVector(vector); // throws on a malformed vector
+      // The relay holds exactly this: everything beyond it is unconfirmed until a later step 1.
+      this.liveBaseline = vector;
+      this.send(MESSAGE_SYNC, (encoder) => writeSyncStep2(encoder, this.doc, vector));
       return;
     }
     if (step !== 1 && step !== 2) throw new Error(`unknown sync step ${step}`);
     const update = decoding.readVarUint8Array(decoder);
-    // Untrusted bytes decode on a throwaway document before touching the live one.
-    if (!isDecodableUpdate(update)) throw new Error("undecodable update");
-    applyUpdate(this.doc, update, this);
+    // Untrusted bytes go through the scratch-document path, never straight into the live doc.
+    const result = applyUntrusted(this.doc, [update], this);
+    if (result.errors.length > 0) throw result.errors[0];
     if (step === 1) {
       // Back off is reset only by a completed sync, so a relay that accepts and then drops
       // every connection is not retried in a tight loop.
       this.reconnectAttempts = 0;
-      this.liveSynced = true;
-      this.liveBaseline = encodeStateVector(this.doc);
       this.synced = true;
-      // Live: the relay persists, so log-mode notification ingestion is no longer needed.
-      void this.closeSubscription();
+      // The log subscription stays open: log-mode writers still append, and their edits are
+      // forwarded to the relay as they are ingested.
       this.emit("synced", [true]);
     }
   }
@@ -878,7 +940,6 @@ export class YSolidProvider extends ObservableV2<YSolidEvents> {
   private onSocketClose(socket: YWebSocket, code: number, reason: string): void {
     if (this.socket !== socket) return;
     this.detachSocket();
-    this.liveSynced = false;
     // Remote presence is no longer known.
     const others = [...this.awareness.getStates().keys()].filter(
       (client) => client !== this.doc.clientID,
