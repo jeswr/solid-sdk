@@ -34,7 +34,7 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing } from "../groups/group-sharing";
 import {
@@ -43,6 +43,7 @@ import {
   shareRoleOptions,
   shareSubtitle,
 } from "../lib/share-options";
+import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
 import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
@@ -72,8 +73,23 @@ export interface ShareDialogProps {
   additionalAction?: { label: string; run: () => Promise<void> };
   onPeopleAdded?: (count: number) => void;
   useProfile?: (webId: string) => SharingProfile;
+  /**
+   * Called after a write that changed who has access (people, general access, groups or the
+   * additional action), even when the reload that follows fails, so callers can refresh
+   * listings. Not called for writes that were rejected before changing anything.
+   */
+  onSaved?: (change: ShareSaveEvent) => void;
+  /** The signed-in account's WebID: its row reads "(you)". */
+  selfWebId?: string;
+}
+/** AUTHORED-BY Claude Opus 5.5: what an `onSaved` notification changed. */
+export interface ShareSaveEvent {
+  url: string;
+  change: "people" | "general" | "group" | "additional";
 }
 const emptyProfile = () => ({ loading: false });
+const focusable =
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
 export function ShareDialog(props: ShareDialogProps) {
   // Reset account-scoped rows before committing a render with a replacement adapter.
@@ -82,6 +98,12 @@ export function ShareDialog(props: ShareDialogProps) {
     setSession({ adapter: props.adapter, serial: session.serial + 1 });
   const [mobile, setMobile] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
+  const saving = useRef(false);
+  const onOpenChange = (next: boolean) => {
+    if (!next && saving.current) return;
+    props.onOpenChange(next);
+  };
   useEffect(() => {
     const query = matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
@@ -98,7 +120,7 @@ export function ShareDialog(props: ShareDialogProps) {
   const Content = mobile ? SheetContent : DialogContent;
   return (
     <TooltipProvider>
-      <Root open={props.open} onOpenChange={props.onOpenChange}>
+      <Root open={props.open} onOpenChange={onOpenChange}>
         <Content
           {...(mobile ? { side: "bottom" as const } : {})}
           className={styles.dialog}
@@ -108,7 +130,13 @@ export function ShareDialog(props: ShareDialogProps) {
           }}
         >
           {props.open && (
-            <SharingContent key={`${session.serial}:${props.url}`} {...props} mobile={mobile} />
+            <SharingContent
+              key={`${session.serial}:${props.url}`}
+              {...props}
+              onOpenChange={onOpenChange}
+              mobile={mobile}
+              savingRef={saving}
+            />
           )}
         </Content>
       </Root>
@@ -131,8 +159,16 @@ function SharingContent({
   mobile,
   notice,
   additionalAction,
-}: ShareDialogProps & { mobile: boolean }) {
+  onSaved,
+  selfWebId,
+  savingRef,
+}: ShareDialogProps & { mobile: boolean; savingRef: MutableRefObject<boolean> }) {
   const id = useId();
+  const { accountIds } = useDisplayPreferences();
+  const header = useRef<HTMLElement>(null);
+  const saved = useRef(onSaved);
+  saved.current = onSaved;
+  const [announcement, setAnnouncement] = useState("");
   const online = !useNeedsConnection().disabled;
   const [state, setState] = useState<SharingState>();
   const [error, setError] = useState("");
@@ -148,7 +184,7 @@ function SharingContent({
   const [saving, setSaving] = useState("");
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
-  const busy = useRef(false);
+  const busy = savingRef;
   const alive = useRef(true);
   const generation = useRef(0);
   const toasts = useRef<(string | number)[]>([]);
@@ -162,11 +198,51 @@ function SharingContent({
     document.getElementById(focusAfterSave)?.focus();
     setFocusAfterSave("");
   }, [focusAfterSave, saving]);
+  // AUTHORED-BY Claude Opus 5.5: a save disables (or removes) the control that started it, so
+  // the browser drops focus. Once the save settles, return focus to that control (when it sits in
+  // the changed row), else to the row's first control, else to the "People with access" heading.
+  const refocus = useRef<{ origin: Element | null; row: string } | undefined>(undefined);
+  const [settled, setSettled] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per settled save.
+  useEffect(() => {
+    const target = refocus.current;
+    if (!target || saving) return;
+    refocus.current = undefined;
+    const dialog = header.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    const active = document.activeElement;
+    const row = [...dialog.querySelectorAll<HTMLElement>("[data-share-row]")].find(
+      (element) => element.dataset.shareRow === target.row,
+    );
+    // Leave focus that is still on the control, still in its row, or that moved out of the
+    // dialog (a toast's Undo). Focus on the body, or parked elsewhere in the dialog by its focus
+    // trap while the control was disabled, comes back.
+    const kept =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.isConnected &&
+      !(active as HTMLButtonElement).disabled &&
+      (!dialog.contains(active) || active === target.origin || !!row?.contains(active)) &&
+      active !== dialog;
+    if (kept) return;
+    const usable = (element: Element | null | undefined): element is HTMLElement =>
+      element instanceof HTMLElement &&
+      element.isConnected &&
+      dialog.contains(element) &&
+      !(element as HTMLButtonElement).disabled;
+    const candidate = [
+      row?.contains(target.origin) ? target.origin : null,
+      row?.matches(focusable) ? row : row?.querySelector(focusable),
+      dialog.querySelector<HTMLElement>("[data-share-people-heading]"),
+    ].find(usable);
+    candidate?.focus();
+  }, [settled, saving]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A retry explicitly reloads the same resource.
   useEffect(() => {
     alive.current = true;
     generation.current += 1;
     busy.current = false;
+    setAnnouncement("");
     setSaving("");
     setSelected([]);
     const controller = new AbortController();
@@ -188,6 +264,7 @@ function SharingContent({
     );
     return () => {
       alive.current = false;
+      busy.current = false;
       controller.abort();
       for (const toastId of toasts.current) toast.dismiss(toastId);
     };
@@ -209,6 +286,8 @@ function SharingContent({
     row: string,
     write: () => Promise<void>,
     success?: (loaded: SharingState) => void,
+    /** For writes that change several grants: whether any of them landed before a failure. */
+    partial?: () => boolean,
   ) {
     if (
       busy.current ||
@@ -222,16 +301,21 @@ function SharingContent({
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
     busy.current = true;
+    refocus.current = { origin: document.activeElement, row };
     setSaving(row);
     setError("");
+    setAnnouncement("");
+    let wrote = false;
     try {
       await write();
+      wrote = true;
       const loaded = await adapter.load(url, new AbortController().signal);
       if (!active()) return;
       setState(loaded);
       if (loaded.readOnly)
         throw new ShareError(loaded.readOnly === "forbidden" ? "forbidden" : "network");
       success?.(loaded);
+      setAnnouncement("Saved");
     } catch (cause) {
       if (!active()) return;
       setError(cause instanceof ShareError ? cause.message : "Couldn't change sharing. Try again.");
@@ -246,9 +330,15 @@ function SharingContent({
         }
       }
     } finally {
+      if (wrote || partial?.())
+        saved.current?.({
+          url,
+          change: row === "general" || row === "additional" ? row : "people",
+        });
       if (active()) {
         busy.current = false;
         setSaving("");
+        setSettled((value) => value + 1);
       }
     }
   }
@@ -325,11 +415,12 @@ function SharingContent({
               );
           });
       },
+      () => added.length > 0,
     );
   }
   return (
     <>
-      <header className={styles.header}>
+      <header className={styles.header} ref={header}>
         <FileTypeIcon
           name={name}
           contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
@@ -372,7 +463,7 @@ function SharingContent({
               <RequestAccess url={url} adapter={adapter} caps={caps} />
             )}
           {state.grantDisabledReason && <p role="status">{state.grantDisabledReason}</p>}
-          <section aria-label="Add people" className={styles.section}>
+          <section aria-label="Add people" className={styles.section} data-share-row="add">
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
               <PeoplePicker
@@ -426,7 +517,9 @@ function SharingContent({
             </fieldset>
           </section>
           <section className={styles.section} aria-label="People with access">
-            <h2>People with access</h2>
+            <h2 tabIndex={-1} data-share-people-heading="">
+              People with access
+            </h2>
             <ul className={styles.people}>
               {[...state.people]
                 .sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner"))
@@ -434,7 +527,12 @@ function SharingContent({
                   <li
                     key={person.webId}
                     className={styles.person}
-                    aria-label={person.name ?? person.webId}
+                    data-share-row={person.webId}
+                    aria-label={
+                      person.webId === selfWebId
+                        ? `${person.name ?? person.webId} (you)`
+                        : (person.name ?? person.webId)
+                    }
                   >
                     <Avatar>
                       <AvatarImage src={person.photoUrl} alt="" />
@@ -443,8 +541,15 @@ function SharingContent({
                       </AvatarFallback>
                     </Avatar>
                     <div className={styles.identity}>
-                      <strong>{person.name ?? person.webId}</strong>
-                      <span className={styles.account}>Account ID: {person.webId}</span>
+                      <strong title={person.webId}>
+                        {person.name ?? person.webId}
+                        {person.webId === selfWebId && " (you)"}
+                      </strong>
+                      {/* Settings › Advanced › "Show Account IDs in lists" (02 §9). A row
+                          without a name already shows its Account ID as the name. */}
+                      {accountIds && person.name && (
+                        <span className={styles.account}>Account ID: {person.webId}</span>
+                      )}
                       {person.inherited && (
                         <a href={person.inherited.from} rel="noopener noreferrer">
                           Inherited from {person.inherited.fromName}
@@ -573,10 +678,14 @@ function SharingContent({
               url={url}
               targets={groupTargets}
               disabled={disabled}
-              onSaved={() => setAttempt((value) => value + 1)}
+              onSaved={() => {
+                saved.current?.({ url, change: "group" });
+                setAnnouncement("Saved");
+                setAttempt((value) => value + 1);
+              }}
             />
           )}
-          <section className={styles.section} aria-label="General access">
+          <section className={styles.section} aria-label="General access" data-share-row="general">
             <Label htmlFor={`${id}-general`}>General access</Label>
             <Select
               value={state.general.mode}
@@ -683,6 +792,7 @@ function SharingContent({
       {additionalAction && (
         <Button
           disabled={grantsDisabled}
+          data-share-row="additional"
           onClick={() => {
             if (!sharingGrantPolicy(current.current).disabled)
               void act("additional", additionalAction.run);
@@ -706,7 +816,13 @@ function SharingContent({
           Copy link
         </Button>
         <span role="status">{copied ? "Link copied" : ""}</span>
-        <Button onClick={() => onOpenChange(false)}>Done</Button>
+        <span role="status" className="suite-sr-only">
+          {announcement}
+        </span>
+        {/* A save in flight must finish (or fail) before the dialog can close. */}
+        <Button disabled={!!saving} onClick={() => onOpenChange(false)}>
+          Done
+        </Button>
       </footer>
       <Toaster />
     </>
