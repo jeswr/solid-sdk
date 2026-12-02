@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
@@ -75,8 +76,10 @@ simplest form and the one that discloses most, which is why the other profiles e
 ### `by-reference-solid`
 
 The data stays in a pod. The sender's outbound gate does two things as one action: it grants
-the receiver read access to the resource, and it sends a pointer with the terms of use. The
-five outbound checks run on "change who can read this" exactly as they run on "send this".
+the receiver read access to the resource, and it sends a pointer with the terms of use.
+What Answerable Core requires before an action (CORE-E-4) applies to "change who can read
+this" exactly as it applies to "send this". Under Answerable Decision Semantics, the five
+outbound checks run on both.
 
 - The grant MUST be no wider than the terms: same resource, same party, same period.
 - The receiver's read of the pod is an inbound message and passes its five checks.

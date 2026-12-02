@@ -299,7 +299,7 @@
     },
     {
       "id": "CORE-E-2",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/gates/inbound.ts",
         "src/runtime/agent.ts",
@@ -323,7 +323,7 @@
         "sell-a-car--branch-1--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on content that is not admitted having no effect through CORE-IN-3, CORE-IN-16, CORE-IN-17 and CORE-IN-20, whose rows carry the detailed evidence."
+      "note": "The engine meets this outcome obligation on content that is not admitted having no effect through CORE-IN-3, CORE-IN-16, CORE-IN-17 and CORE-IN-20, whose rows carry the detailed evidence, and the RL-8 exception is exercised only through the rows of the reliance document."
     },
     {
       "id": "CORE-E-3",
@@ -333,6 +333,27 @@
       "traces": ["no-training-terms--baseline.json"],
       "reasons": [],
       "note": "The engine meets this outcome obligation on the default for data that arrives without terms through CORE-IN-11, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-11 remain."
+    },
+    {
+      "id": "CORE-E-10",
+      "status": "met",
+      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
+      "traces": [
+        "benefit-claim--needed-claim-left-out--baseline.json",
+        "small-business-loan--needed-claim-left-out--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence."
+    },
+    {
+      "id": "CORE-E-12",
+      "status": "partly",
+      "code": ["src/core/limits.ts", "src/bindings/bytes.ts", "src/wire/document.ts"],
+      "tests": ["test/carrier-bounds.test.ts", "test/wire.test.ts"],
+      "traces": ["mortgage-envelope-refusals--too-many-items--baseline.json"],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on bounds on the size and rate of what is read through CORE-IN-18, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-18 remain."
     },
     {
       "id": "CORE-E-4",
@@ -346,9 +367,8 @@
         "src/derive/rules.ts",
         "src/mechanisms/dataset-query.ts",
         "src/gates/quality.ts",
-        "src/core/limits.ts",
-        "src/runtime/agent.ts",
-        "src/store/ledger.ts"
+        "src/store/ledger.ts",
+        "src/runtime/agent.ts"
       ],
       "tests": [
         "test/outside-effect-actions.test.ts",
@@ -359,12 +379,8 @@
         "test/references.test.ts",
         "test/terms-rulings.test.ts",
         "test/solid-access-control.test.ts",
-        "test/task-budget.test.ts",
-        "test/payment-mandate-reload.test.ts",
         "test/runtime-graph-ingress.test.ts",
-        "test/durable-capabilities.test.ts",
-        "test/principal-stop.test.ts",
-        "test/scenario-runs.test.ts"
+        "test/durable-capabilities.test.ts"
       ],
       "traces": [
         "mortgage-over-ask--baseline.json",
@@ -373,13 +389,48 @@
         "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json",
         "research-data-access--branch-1--baseline.json",
         "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
+        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain."
+    },
+    {
+      "id": "CORE-E-13",
+      "status": "met",
+      "code": [
+        "src/mechanisms/mandate.ts",
+        "src/mechanisms/policy-engine.ts",
+        "src/gates/outbound.ts"
+      ],
+      "tests": [
+        "test/outside-effect-actions.test.ts",
+        "test/settlement/payment-journeys.test.ts",
+        "test/capabilities-b-adversarial.test.ts"
+      ],
+      "traces": [
+        "shopping-agent--asked-to-look-not-to-buy--baseline.json",
+        "mortgage-main--fee-payee-differs--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence."
+    },
+    {
+      "id": "CORE-E-11",
+      "status": "partly",
+      "code": ["src/core/limits.ts", "src/gates/outbound.ts", "src/runtime/agent.ts"],
+      "tests": [
+        "test/task-budget.test.ts",
+        "test/payment-mandate-reload.test.ts",
+        "test/principal-stop.test.ts",
+        "test/scenario-runs.test.ts"
+      ],
+      "traces": [
         "mortgage-out-of-limit--baseline.json",
         "probing-counterparty--round-limit--baseline.json",
-        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
         "mortgage-stopped--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5, CORE-OUT-6, CORE-OUT-9 and CORE-OUT-10, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-6 and CORE-OUT-9 remain."
+      "note": "The engine meets this outcome obligation on limits and the principal's stop through CORE-OUT-6 and CORE-OUT-10, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-6 remain."
     },
     {
       "id": "CORE-E-5",
@@ -437,14 +488,27 @@
     {
       "id": "CORE-E-7",
       "status": "partly",
-      "code": ["src/gates/outbound.ts", "src/gates/approvals.ts", "src/gates/approval-release.ts"],
-      "tests": ["test/approval-release.test.ts", "test/named-approver.test.ts"],
+      "code": [
+        "src/gates/outbound.ts",
+        "src/gates/approvals.ts",
+        "src/gates/approval-release.ts",
+        "src/core/limits.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/approval-release.test.ts",
+        "test/named-approver.test.ts",
+        "test/task-budget.test.ts",
+        "test/payment-mandate-reload.test.ts"
+      ],
       "traces": [
         "mortgage-main--baseline.json",
-        "mortgage-main--approval-reused--usage-control-human-approval.json"
+        "mortgage-main--approval-reused--usage-control-human-approval.json",
+        "mortgage-out-of-limit--baseline.json",
+        "probing-counterparty--round-limit--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on approval of an exact action through CORE-OUT-7, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-7 remain."
+      "note": "The engine meets this outcome obligation on approval of an exact action through CORE-OUT-7 and CORE-OUT-6, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-7 and CORE-OUT-6 remain."
     },
     {
       "id": "CORE-E-8",
@@ -477,22 +541,30 @@
         "src/core/schema.ts",
         "src/gates/inbound.ts",
         "src/runtime/agent.ts",
+        "src/gates/outbound.ts",
+        "src/runtime/operations.ts",
         "src/gates/common.ts",
         "src/core/conversation.ts"
       ],
       "tests": [
         "test/traces.test.ts",
         "test/needed-claims-scenarios.test.ts",
+        "test/engine.test.ts",
+        "test/claim-failures.test.ts",
         "test/challenge-record-key.test.ts",
+        "test/branch-comparison.test.ts",
         "test/inbound-closing.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
         "benefit-claim--needed-claim-left-out--baseline.json",
+        "mortgage-main--profile-key-swapped--identity-webid.json",
+        "benefit-claim--branch-1--baseline.json",
+        "sell-a-car--branch-1--baseline.json",
         "mortgage-main--did-method-not-listed--identity-did.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-8 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain."
+      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain."
     },
     {
       "id": "CORE-S-1",

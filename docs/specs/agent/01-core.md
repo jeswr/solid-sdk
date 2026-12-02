@@ -248,11 +248,25 @@ on.
 - **CORE-E-2.** Content that is not admitted has no effect. An agent MUST NOT keep it as a
   fact, rely on it, pass it on, or act on it as a request. An action that depends on a claim
   that was not admitted MUST NOT be taken. One statement in a message can fail while others
-  in the same message are admitted.
+  in the same message are admitted. There is one exception. Where a domain profile names
+  the kind of claim as one a person may choose to rely on (RL-8), and the mandate lets
+  someone decide, the action MAY be taken after an approval that meets CORE-E-7, given by an
+  approver who was shown the statement, who made it and that nobody vouches for it. The
+  approval covers that action only. The statement is still not admitted.
 - **CORE-E-3.** When data that needs terms arrives with none, the agent MUST treat it under
   the default set by the domain profile. When the domain profile sets none, the default is:
   use for the purpose of the current interaction only, no onward sharing, delete when that
   purpose ends.
+- **CORE-E-10.** When the operation a message belongs to declares the kinds of claim it
+  needs, the agent MUST NOT go ahead with the operation unless each kind is covered: by a
+  statement admitted from this message, or by one already held for this task about the same
+  subject and still fit. Where a kind is not covered, the agent asks for more with the
+  reason `evidence-missing`, and names each kind that is missing and what it would accept.
+  Statements in the message that were admitted stay admitted. The message is not acted on
+  as a request.
+- **CORE-E-12.** An agent MUST limit the size of messages it will read and the rate at which
+  it will accept them from one sender, and MUST refuse beyond those limits before doing any
+  costly work.
 
 ### 5.2 Before an action is taken
 
@@ -262,14 +276,36 @@ tool, changing who can read something, making a payment, accepting an offer.
 - **CORE-E-4.** An agent MUST NOT take an action unless its principal's mandate allows that
   action for this purpose and party and within its limits, the recipient is established and
   accepted for it, no more data is disclosed than the task needs, and the terms on every
-  item sent allow this use and recipient. An action that needs exact-action approval is
-  taken only after that approval. An action the mandate prohibits is not taken, whatever
-  else allows it. No action is taken after the principal has stopped the agent, or when the
-  decision to take it cannot be written to the record.
+  item sent allow this use and recipient. Where the trust framework states what a recipient
+  is registered to ask for, the data requested MUST be within that registration. Among the
+  ways the configuration allows and the recipient accepts, the agent MUST use the one that
+  reveals least: a derived statement before the statements it came from, and among derived
+  statements the one that shows the fewest parties the least (DER-21). An action that needs
+  exact-action approval is taken only after that approval. An action the mandate prohibits
+  is not taken, whatever else allows it. No action is taken after the principal has stopped
+  the agent. The decision to take an action MUST be written to the record before the action
+  is taken, and the result after. If the record cannot be written, the action MUST NOT be
+  taken.
+- **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
+  of action, its object, its counterparty, its amount and the data it carries. Whatever a
+  grant leaves unnamed is not granted by it. A permission for a general action grants the
+  more specific actions it includes only where they have no effect outside the agent. An
+  action that discloses data to another party, moves or pays money, accepts or makes an
+  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
+  general action still prohibits every action it includes. The same reading applies to the
+  terms attached to data: terms that permit use do not permit passing the data on.
+- **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
+  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST be able to stop the agent. A stopped agent takes no
+  action, and says so in its record.
 - **CORE-E-5.** CORE-E-4 applies to every action, whichever part of the agent proposed it,
   and to the action as it would be carried out, not as it was described. Sending a message
   is an action, whether or not the message asks for anything. A read that contacts another
   party is an action. An agent MUST NOT have an effect outside itself in any other way.
+  There is one exception to CORE-E-4. A request to a party that is not established MAY go
+  when it carries nothing of the principal's, including in its address, and what comes back
+  is treated as content, not instruction. Such a request is made on no one's behalf, so no
+  mandate is needed for it (CORE-E-8). A lookup against a public service under the public
+  read configuration is the usual case.
 - **CORE-E-6.** A message that leaves MUST carry, for each item of data in it, terms at
   least as strict as those the sender is itself bound by, and the quality information of
   each claim. A claim that was derived, estimated or reported by the principal MUST NOT be
@@ -277,9 +313,15 @@ tool, changing who can read something, making a payment, accepting an offer.
   receiver needs to check it.
 - **CORE-E-7.** An approval counts for CORE-E-4 only when it comes from the approver the
   mandate authorizes for that action, is bound to the exact action by digest, has not
-  expired and has not been used before. The request the approver sees MUST describe the
-  action itself and the rule that requires approval. It MUST NOT be text supplied by
-  whatever proposed the action.
+  expired and has not been used before. The approver can be the principal, a person the
+  mandate names, or the holder of a role it names. For a role, the agent MUST verify who
+  holds it at approval time through the trust framework, using the organization's records.
+  Every approval MUST expire and MUST be usable once. The request the approver sees MUST
+  describe the action itself and the rule that requires approval. It MUST NOT be text
+  supplied by whatever proposed the action. If the mandate allows a task-budget exception
+  for a payment, the signed approval MUST cover the task and the current step limit, action
+  limit and action-window duration, and the request MUST state that the exception covers
+  this exact payment once in any action window until the approval expires.
 
 ### 5.3 A question that is not decided
 
@@ -293,11 +335,18 @@ missing.
   the agent itself has established that it does not arise, and its record says why. A
   message sent on no one's behalf, for example, has no authority to trace.
 - **CORE-E-9.** What an agent tells the other party about a message it did not admit is one
-  of three things: what more would let it admit the message (a `challenge`, CORE-M-8), that
-  it declines (a `refuse`), or that it could not decide (an `indeterminate`). Each carries a
-  reason code from section 9, within the limit of CORE-X-1. The code MUST be one for a
-  question that was in fact not established or not decided. When there are several such
-  questions, the agent MAY give the code for any one of them.
+  of four things: what more would let it admit the message (a `challenge`, CORE-M-8), that
+  it declines (a `refuse`), that it could not decide (an `indeterminate`), or that the
+  message used something it does not implement (an `unsupported`). When a statement or a
+  message fails and the sender could cure the failure with something more, such as a
+  statement from an accepted source, one made by an accepted method, a fresher or a complete
+  one, or a stronger approval, the agent asks for more: it names what it would accept and
+  gives the reason. When nothing the sender could supply would cure it, the agent refuses.
+  Each reply carries a reason code from section 9, within the limit of CORE-X-1. A message
+  that fails integrity is answered, if at all, with nothing beyond a reason code. The code
+  MUST be one for a question that was in fact not established or not decided. When there
+  are several such questions, the agent MAY give the code for any one of them. The same
+  holds for the reason recorded for an action that is not taken.
 
 What the agent then does is the **outcome**. For a message it is one of **admit**, **ask for
 more** or **refuse**. For an action it is one of **go**, **step-up authorization** or
@@ -332,20 +381,28 @@ parties and the principal rely on them.
 - **CORE-K-4.** An agent that acts for more than one principal MUST keep each principal's
   memory, policies and record apart.
 
+CORE-K-4 also applies when adopting saved state without an ownership marker. The
+implementation MUST establish the actor and party through local signed evidence. A
+verified description in the checkpointed ledger that names only the actor can establish
+that actor as its own party. A different party requires independent proof, such as a
+locally signed outgoing envelope in the saved state that names the party.
+
 The [reference architecture](02-reference-architecture.md#8-what-an-agent-keeps) describes
 what an agent keeps and how the reference engine keeps it. It is not normative.
 
 ## 7. The record
 
-The record is what an auditor reads. It shows each question the agent decided and how, not
-the machinery that decided it. An agent that runs the checks of Answerable Decision
+The record is what an auditor reads. It shows each question the agent took up and how it
+came out, not the machinery that decided it. A question that was not decided has an entry
+like any other. An agent that runs the checks of Answerable Decision
 Semantics writes one entry per check, and that meets CORE-R-1.
 
-- **CORE-R-1.** The agent MUST write one entry for every question it decides about a message
-  or an action (section 5), every outcome, every request to its principal and the reply,
+- **CORE-R-1.** The agent MUST write one entry for every question it takes up about a
+  message or an action (section 5), whether the result is established, not established or
+  not decided, and one for every outcome, every request to its principal and the reply,
   every action taken and every result observed.
 - **CORE-R-2.** Each entry MUST state the time, the message or action it concerns by
-  identifier and digest, the question decided, its result, the reason code, the rule
+  identifier and digest, the question, its result, the reason code, the rule
   applied, and the configuration in force.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
@@ -482,10 +539,12 @@ Conformance to this document is judged on what crosses the wire and on what the 
 shows. It is not judged on how the agent decided.
 
 An implementation conforms to Answerable Core under a configuration when, for each scenario
-the [conformance document](40-conformance.md) requires for that configuration, it sends and
-accepts the messages the expected outline shows, reaches the same outcomes, gives a reason
-code the outline allows for each refusal and reply, and keeps a record that meets section 7.
-A claim of conformance to Answerable Core always names a configuration.
+the [conformance document](40-conformance.md) requires for that configuration, its run
+matches the scenario's Core projection: it sends the same messages, reaches the same
+outcomes, makes the same approval requests, gives a permitted reason code for each reply
+and each decision, and keeps a record that meets section 7. A claim of conformance to
+Answerable Core always names a configuration. The conformance document defines the
+projection. It also says what is still missing before this claim can be tested on its own.
 
 The order in which an implementation settled its questions, and the names it gives its
 checks, are not part of this claim. An implementation whose trace also matches the outline

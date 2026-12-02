@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # The model and the wire
@@ -93,8 +94,8 @@ that fails gives the verdict `fail` with the reason `malformed` and the detail s
   before parsing. A document with more than 64 unnamed nodes is refused
   (`too-many-blank-nodes`). What an agent creates SHOULD name every node.
 - **MW-14. The core is another party.** What a core produces is read by MW-10 to MW-13
-  like any document from outside. A gate MUST NOT take an object from the core on trust
-  (CORE-OUT-1, CORE-OUT-2).
+  like any document from outside. An agent MUST NOT take an object from the core on trust
+  (CORE-E-5; CORE-OUT-1 and CORE-OUT-2 under Answerable Decision Semantics).
 
 ## Canonical forms, digests and proofs
 
@@ -125,9 +126,10 @@ agent needs to know which is in use.
 
 ## Inside an agent
 
-- **MW-19. Checks read the graph.** Every check of both gates, and every mechanism a check
-  calls, reads through typed access to the graph: the message, the statements it carries,
-  the mandate's rules, the terms. A check MUST NOT read a parsed JSON object, and MUST NOT
+- **MW-19. Checks read the graph.** Whatever decides a question of Answerable Core, section
+  5, which under Answerable Decision Semantics is every check of both gates, and every
+  mechanism it calls, reads through typed access to the graph: the message, the statements
+  it carries, the mandate's rules, the terms. A check MUST NOT read a parsed JSON object, and MUST NOT
   build a statement by joining strings.
 - **MW-20. One reader, one writer.** Bytes become a graph in one place and a graph becomes
   bytes in one place. Everything else in the agent handles graphs.

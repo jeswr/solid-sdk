@@ -5,8 +5,9 @@ Draft 0.1, 2 December 2026. Optional. Normative for an implementation that claim
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
-way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and fixed
-rules for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
+way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
+for turning verdicts into outcomes. One combination of verdicts is not yet settled by a
+clause (see the open questions). It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator that gives the same answer everywhere.
 
@@ -80,13 +81,17 @@ obligation in section 5 of Answerable Core.
 
 | Obligation in Answerable Core | Carried here by |
 |---|---|
-| CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15, CORE-IN-20, CORE-IN-21 |
-| CORE-E-2. Content that is not admitted has no effect | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, CORE-IN-21 |
+| CORE-E-1. What is established before content is admitted | The five inbound checks: CORE-IN-1 to CORE-IN-15 |
+| CORE-E-2. Content that is not admitted has no effect, and the one exception | CORE-IN-3, CORE-IN-16, CORE-IN-17, CORE-IN-20, and RL-8 in the reliance document |
 | CORE-E-3. Data that arrives without terms | CORE-IN-11 |
-| CORE-E-4. What is established before an action is taken | The five outbound checks: CORE-OUT-2 to CORE-OUT-6, CORE-OUT-9, CORE-OUT-10, CORE-OUT-14 |
-| CORE-E-5. Every action, whatever proposed it | CORE-OUT-1, CORE-OUT-2, CORE-OUT-12, CORE-OUT-13 |
+| CORE-E-10. Every kind of claim an operation needs is covered | CORE-IN-21 |
+| CORE-E-12. Bounds on what is read | CORE-IN-18 |
+| CORE-E-4. What is established before an action is taken | The five outbound checks: CORE-OUT-2 to CORE-OUT-5, CORE-OUT-9 |
+| CORE-E-13. How a grant is read | CORE-OUT-2a, CORE-OUT-14 |
+| CORE-E-11. Limits and the principal's stop | CORE-OUT-6, CORE-OUT-10 |
+| CORE-E-5. Every action, whatever proposed it, and the public read | CORE-OUT-1, CORE-OUT-2, CORE-OUT-12, CORE-OUT-13, CORE-IN-9 |
 | CORE-E-6. What an outgoing message carries | CORE-OUT-5, CORE-OUT-11, the accountability check |
-| CORE-E-7. Approval of an exact action | CORE-OUT-7, CORE-OUT-8 |
+| CORE-E-7. Approval of an exact action | CORE-OUT-6, CORE-OUT-7, CORE-OUT-8 |
 | CORE-E-8. A question that is not decided | CORE-C-2, CORE-C-3, CORE-C-4 |
 | CORE-E-9. What the other party is told | CORE-C-5, CORE-IN-3, CORE-IN-8, CORE-IN-20, CORE-IN-21 |
 

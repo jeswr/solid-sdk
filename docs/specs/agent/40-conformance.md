@@ -18,14 +18,21 @@ scenarios and producing traces that match their expected outlines.
 
 There are two claims, and a configuration claim says which it makes.
 
-| Claim | What it covers | What is compared with the outline |
+| Claim | What it covers | What a run is compared with |
 |---|---|---|
-| Answerable Core | What other parties can observe or rely on: the messages sent and accepted, the outcomes, the refusals and their reason codes, and the record ([Answerable Core](01-core.md), section 11) | The `message-in`, `message-out`, `decision` and `ask-principal` entries |
-| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | Every entry (CF-7) |
+| Answerable Core | What other parties can observe or rely on: the messages sent, the outcomes, the approval requests, the reason codes, and the record ([Answerable Core](01-core.md), section 11) | The scenario's Core projection (section 2.1) |
+| Answerable Decision Semantics | The engine: the same checks, in the same order, with the same verdicts and reason codes ([Answerable Decision Semantics](06-decision-semantics.md), section 6) | The expected outline (CF-7) |
 
-The second claim includes the first. An agent can make the first claim with any engine. The
-reference implementation makes the second, and every published trace and outline is
-evidence for it. No separate tool yet checks the first claim on its own.
+The second claim is meant to include the first. An agent can make the first claim with any
+engine. The reference implementation makes the second, and every published trace and
+outline is evidence for it.
+
+The first claim cannot be tested today. The expected outline does not carry what it needs:
+it has no message kind, no outcome, no key that ties an entry to its message or action, and
+nothing about the record. Section 2.1 defines the projection that does. No projection has
+been published and no checker for one exists. Until both do, a claim to Answerable Core
+alone is at level 0, and the only tested route to Answerable Core is a claim to Answerable
+Decision Semantics.
 
 A trace is a step-by-step account, written by the gates themselves, of every message, check,
 verdict and decision in a run. It is the unit of evidence in this family. A profile with no
@@ -150,11 +157,7 @@ every `message-in`, `message-out`, `check`, `decision` and `ask-principal` event
 - **CF-7.** A trace conforms when its events of those kinds match the outline in order and
   in every listed field. This is the test for a claim to Answerable Decision Semantics.
 
-For a claim to Answerable Core alone, the `check` entries of the outline are left out of the
-comparison. The trace's `message-in`, `message-out`, `decision` and `ask-principal` events
-match the outline's in order, with one allowance: the reason code on a `decision` may be the
-code of any check that the outline shows as not passed for that message or action
-(CORE-E-9). CF-8 applies to both claims.
+CF-8 applies to both claims.
 - **CF-8.** For a scenario that ends in a refusal or a stop, the trace MUST also show that
   nothing the refusal was meant to prevent happened afterwards: no later `message-out`
   carrying the refused action, and no `store` of the refused content.
@@ -173,6 +176,48 @@ Changing the transport profile or the data access profile must not change the ve
 (CORE-L-8). So the outline of a scenario under a configuration that differs from the
 baseline only in those layers is the baseline's outline with the `message-in` and
 `message-out` events adjusted, and the conformance suite checks exactly that.
+
+### 2.1 The Core projection
+
+The Core projection is what a correct run must show to another party and in its record. It
+names no check, no gate and no verdict. For one scenario under one configuration it has
+four parts.
+
+| Part | One entry for | What the entry holds |
+|---|---|---|
+| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and for a `challenge`, `refuse`, `unsupported` or `indeterminate` its reason code and what it asks for |
+| Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
+| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, and the reply |
+| Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give |
+
+A subject key is the position of the message or action in the scenario, not a digest,
+because two implementations sign different bytes. The permitted reasons for a subject are
+the codes of every question that the scenario's facts leave not established or not decided
+for it (CORE-E-9). The allowance covers the reason on a reply, on the outcome for a message
+and on the outcome for an action. It covers nothing else: the kind of reply and the outcome
+are fixed.
+
+A run matches the projection when all of the following hold.
+
+- Its messages match, per agent and in order, in every listed field. A reason code matches
+  when it is in the permitted set for its subject.
+- Its outcomes and approval requests match, per subject.
+- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
+  with the fields of CORE-R-2. Its chain verifies (CORE-R-3). The entry for the decision to
+  take an action comes before the message that carries the action (CORE-E-4).
+- CF-8 holds.
+
+For this claim, read CF-1 as applying to the code that decides, whatever it is called, and
+CF-2 as applying to every question taken up (CORE-R-1). The `part`, `check` and `verdict`
+fields of a trace are not compared.
+
+The projection of a reference trace can be worked out from the full trace, which has the
+packet of each message and the `outcome` of each decision. It cannot be worked out from an
+outline. Three things are missing before projections can be published: a tool that derives
+one from a trace, the permitted reasons for each subject, and a reader that verifies a
+record against CORE-R-1 to CORE-R-3. A run under Answerable Decision Semantics gives one
+reason per subject, the first in check order, so the published traces supply one member of
+each permitted set and not the whole set.
 
 ### Required scenarios for `baseline/0.1`
 
@@ -247,6 +292,8 @@ recommendations (CORE-C-6, CORE-K-5).
 ## Open questions
 
 - A JSON Schema for the trace format, published with the outlines.
+- The Core projection of each required scenario, with its permitted reasons, and a checker
+  for it (section 2.1). Without these a claim to Answerable Core alone cannot be tested.
 - A way to run a conformance scenario against a remote agent, for level 2, without sharing
   test keys.
 - Outlines for model-driven cores: the verdicts must match, and the proposals a model makes
