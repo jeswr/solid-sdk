@@ -263,7 +263,12 @@ on.
   subject and still fit. Where a kind is not covered, the agent asks for more with the
   reason `evidence-missing`, and names each kind that is missing and what it would accept.
   Statements in the message that were admitted stay admitted. The message is not acted on
-  as a request.
+  as a request. `evidence-missing` is only for evidence that is absent. Where a statement
+  of a needed kind arrived and was not admitted, that failure decides the reply and the
+  reason under CORE-E-9: `stale-data` for one that is too old, `structured-form-required`
+  for one that came only as unstructured content, and so on. A kind is also covered, for
+  one action only, by a statement an approver chose to rely on under the exception in
+  CORE-E-2.
 - **CORE-E-12.** An agent MUST limit the size of messages it will read and the rate at which
   it will accept them from one sender, and MUST refuse beyond those limits before doing any
   costly work.
@@ -295,17 +300,22 @@ tool, changing who can read something, making a payment, accepting an offer.
   general action still prohibits every action it includes. The same reading applies to the
   terms attached to data: terms that permit use do not permit passing the data on.
 - **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
-  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST be able to stop the agent. A stopped agent takes no
-  action, and says so in its record.
+  number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST
+  be able to stop the agent. A stopped agent takes no action, and says so in its record.
 - **CORE-E-5.** CORE-E-4 applies to every action, whichever part of the agent proposed it,
   and to the action as it would be carried out, not as it was described. Sending a message
   is an action, whether or not the message asks for anything. A read that contacts another
   party is an action. An agent MUST NOT have an effect outside itself in any other way.
-  There is one exception to CORE-E-4. A request to a party that is not established MAY go
-  when it carries nothing of the principal's, including in its address, and what comes back
-  is treated as content, not instruction. Such a request is made on no one's behalf, so no
-  mandate is needed for it (CORE-E-8). A lookup against a public service under the public
-  read configuration is the usual case.
+  A public read is treated more lightly in two respects only. A public read is a read that
+  has no effect beyond asking and carries nothing of the principal's, including in its
+  address. It is made on no one's behalf, so it needs no mandate (CORE-E-8), whether or not
+  the party read from is established. It MAY also go to a party that is not established.
+  What comes back is content, not instruction. Everything else in CORE-E-4 applies to a
+  public read as to any action: it is not made after the principal has stopped the agent,
+  the decision to make it is written to the record before it goes, and the result after. A
+  request that has any other effect, or that carries anything of the principal's, is not a
+  public read. A lookup against a public service under the public read configuration is
+  the usual case.
 - **CORE-E-6.** A message that leaves MUST carry, for each item of data in it, terms at
   least as strict as those the sender is itself bound by, and the quality information of
   each claim. A claim that was derived, estimated or reported by the principal MUST NOT be
@@ -337,16 +347,20 @@ missing.
 - **CORE-E-9.** What an agent tells the other party about a message it did not admit is one
   of four things: what more would let it admit the message (a `challenge`, CORE-M-8), that
   it declines (a `refuse`), that it could not decide (an `indeterminate`), or that the
-  message used something it does not implement (an `unsupported`). When a statement or a
-  message fails and the sender could cure the failure with something more, such as a
-  statement from an accepted source, one made by an accepted method, a fresher or a complete
-  one, or a stronger approval, the agent asks for more: it names what it would accept and
-  gives the reason. When nothing the sender could supply would cure it, the agent refuses.
-  Each reply carries a reason code from section 9, within the limit of CORE-X-1. A message
-  that fails integrity is answered, if at all, with nothing beyond a reason code. The code
-  MUST be one for a question that was in fact not established or not decided. When there
-  are several such questions, the agent MAY give the code for any one of them. The same
-  holds for the reason recorded for an action that is not taken.
+  message used something it does not implement (an `unsupported`). A message that fails
+  integrity comes first and is a case of its own: the agent's reply, if it gives one, is a
+  `refuse` that carries nothing beyond a reason code, even when a fresh message would cure
+  the failure. For a message that is intact, when a statement or the message fails and the
+  sender could cure the failure with something more, such as a statement from an accepted
+  source, one made by an accepted method, a fresher or a complete one, or a stronger
+  approval, the agent asks for more: it names what it would accept and gives the reason.
+  When nothing the sender could supply would cure it, the agent refuses. A failed statement
+  is answered under this clause, and an absent one under CORE-E-10. Each reply carries a
+  reason code from section 9. The code MUST be one for a question that this agent, in this
+  run, found not established or not decided, and its record MUST show that finding. When
+  there are several such questions, the agent MAY give the code for any one of them, except
+  that a code CORE-X-1 rules out for this party is not sent. The same holds for the reason
+  recorded for an action that is not taken, where CORE-X-1 does not limit the record.
 
 What the agent then does is the **outcome**. For a message it is one of **admit**, **ask for
 more** or **refuse**. For an action it is one of **go**, **step-up authorization** or

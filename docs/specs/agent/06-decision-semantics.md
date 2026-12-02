@@ -9,7 +9,7 @@ way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, 
 for turning verdicts into outcomes. One combination of verdicts is not yet settled by a
 clause (see the open questions). It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
-defines an evaluator that gives the same answer everywhere.
+defines an evaluator.
 
 ## 1. Scope
 

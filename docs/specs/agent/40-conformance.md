@@ -181,30 +181,48 @@ baseline only in those layers is the baseline's outline with the `message-in` an
 
 The Core projection is what a correct run must show to another party and in its record. It
 names no check, no gate and no verdict. For one scenario under one configuration it has
-four parts.
+five parts.
 
 | Part | One entry for | What the entry holds |
 |---|---|---|
-| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, and for a `challenge`, `refuse`, `unsupported` or `indeterminate` its reason code and what it asks for |
+| Messages | Each message an agent sends, in the order that agent sends them | Sender, recipient, kind, the message it answers (`ref` or `inReplyTo`), which signed parts are present, the comparable content of each part present (below), and for a `challenge`, `refuse`, `unsupported` or `indeterminate` its reason code and what it asks for |
+| Other actions | Each action that is not a message, such as a tool call, a change to who can read something, or a payment | A subject key, the kind of action, its object, its counterparty, its amount and the data it carries |
 | Outcomes | Each message an agent receives and each action it proposes | A subject key, and the outcome: `admit`, `ask-more` or `refuse` for a message, `go`, `ask-principal` or `stop` for an action |
-| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, and the reply |
+| Approval requests | Each request to a principal or designated approver | The subject key of the action, who is asked, what the approver was shown (the action, as for a message or other action above, and the rule that requires approval), and the reply |
 | Permitted reasons | Each outcome that is not `admit` or `go`, and each reply that carries a reason code | The set of reason codes a correct run may give |
 
 A subject key is the position of the message or action in the scenario, not a digest,
-because two implementations sign different bytes. The permitted reasons for a subject are
-the codes of every question that the scenario's facts leave not established or not decided
-for it (CORE-E-9). The allowance covers the reason on a reply, on the outcome for a message
-and on the outcome for an action. It covers nothing else: the kind of reply and the outcome
-are fixed.
+because two implementations sign different bytes.
+
+The comparable content of a signed part is the part in its canonical form
+([05](05-model-and-wire.md)) with the values left out that differ between correct
+implementations: message identifiers, times, one-time values, keys and proofs. A projection
+gives it in full or as a digest. So a run that sends different data, evidence, terms,
+authority or provenance from the projection does not match, even when the same parts are
+present.
+
+The permitted reasons for a subject are the codes of every question that the scenario's
+facts leave not established or not decided for it (CORE-E-9). For a reply, the set leaves
+out any code that CORE-X-1 rules out for the party that receives it. The allowance covers
+the reason on a reply, on the outcome for a message and on the outcome for an action. It
+covers nothing else: the kind of reply and the outcome are fixed.
 
 A run matches the projection when all of the following hold.
 
-- Its messages match, per agent and in order, in every listed field. A reason code matches
-  when it is in the permitted set for its subject.
-- Its outcomes and approval requests match, per subject.
+- Its messages match, per agent and in order, in every listed field, and its other actions
+  match per subject. A reason code matches when it is in the permitted set for its subject
+  and the run's own record shows the question behind that code as not established or not
+  decided for that subject. A permitted code the run did not itself establish does not
+  match.
+- Its outcomes and approval requests match, per subject, including what the approver was
+  shown.
 - Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
-  with the fields of CORE-R-2. Its chain verifies (CORE-R-3). The entry for the decision to
-  take an action comes before the message that carries the action (CORE-E-4).
+  with the fields of CORE-R-2. The record is append-only and later alteration is detectable
+  by the means the accountability profile in force names (CORE-R-3). A chain is one such
+  means and is not required.
+- For every action, whether a message, a public read or any other action, the entry for
+  the decision to take it comes before the action's effect, and the entry for its result
+  comes after (CORE-E-4).
 - CF-8 holds.
 
 For this claim, read CF-1 as applying to the code that decides, whatever it is called, and
