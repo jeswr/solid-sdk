@@ -849,12 +849,23 @@ describe("profiles and configurations in RDF", () => {
     ]);
   });
 
+  /** Everything typed as `type` or as any class below it by rdfs:subClassOf, as SHACL does. */
+  function instancesOf(data: ReturnType<typeof parseRdfSync>, type: string) {
+    const classes = new Set([type]);
+    for (const known of classes)
+      for (const sub of data.getSubjects(`${RDFS}subClassOf`, known, null)) classes.add(sub.value);
+    const found = new Map<string, ReturnType<typeof data.getSubjects>[number]>();
+    for (const known of classes)
+      for (const node of data.getSubjects(`${RDF}type`, known, null)) found.set(node.value, node);
+    return [...found.values()];
+  }
+
   /** The two rules SHACL Core cannot state (see the header of the shapes file). */
   function identifierProblems(turtle: string): string[] {
     const data = parseRdfSync(turtle);
     const problems: string[] = [];
     for (const type of ["ProfileVersion", "VocabularyVersion"])
-      for (const version of data.getSubjects(`${RDF}type`, ANS + type, null)) {
+      for (const version of instancesOf(data, ANS + type)) {
         const of = objects(data, version.value, `${DCT}isVersionOf`)[0];
         const info = objects(data, version.value, `${OWL}versionInfo`)[0];
         const expected =
@@ -865,7 +876,7 @@ describe("profiles and configurations in RDF", () => {
               : version.value;
         if (version.value !== expected) problems.push(`version IRI ${version.value}`);
       }
-    for (const config of data.getSubjects(`${RDF}type`, `${AWP}Configuration`, null)) {
+    for (const config of instancesOf(data, `${AWP}Configuration`)) {
       const info = objects(data, config.value, `${OWL}versionInfo`)[0];
       if (!config.value.endsWith(`/${info}`)) problems.push(`configuration IRI ${config.value}`);
       const fixed = objects(data, config.value, `${ANS}vocabulary`).map(
@@ -892,12 +903,14 @@ describe("profiles and configurations in RDF", () => {
       ),
     );
     for (const parameter of open) {
+      // Values are compared as RDF terms: "ndjson"@en is not the allowed "ndjson".
       const values = objects(data, config, `${ANS}parameter`)
         .filter((node) => objects(data, node, "https://schema.org/propertyID").includes(parameter))
-        .flatMap((node) => objects(data, node, "https://schema.org/value"));
+        .flatMap((node) => data.getObjects(node, "https://schema.org/value", null));
+      const allowed = data.getObjects(parameter, `${ANS}allowedValue`, null);
       if (values.length === 0) problems.push(`${config} leaves ${parameter} open`);
       else if (values.length > 1) problems.push(`${config} fixes ${parameter} twice`);
-      else if (!objects(data, parameter, `${ANS}allowedValue`).includes(values[0] as string))
+      else if (!allowed.some((term) => term.equals(values[0] ?? null)))
         problems.push(`${config} fixes ${parameter} to a value it does not allow`);
     }
     return problems;
@@ -929,6 +942,17 @@ describe("profiles and configurations in RDF", () => {
       `version IRI ${pinnedNine}`,
       `${Test} selects ${pinnedNine}`,
     ]);
+    // Typing the configuration and the version only through subclasses changes nothing.
+    const viaSubclasses = `${selectsNine
+      .replace(`<${Test}> a awp:Configuration`, `<${Test}> a <${Test}/Kind>`)
+      .replace(`<${pinnedNine}> a ans:ProfileVersion`, `<${pinnedNine}> a <${Test}/VersionKind>`)}
+      <${Test}/Kind> rdfs:subClassOf awp:Configuration .
+      <${Test}/VersionKind> rdfs:subClassOf ans:ProfileVersion .`;
+    expect(viaSubclasses).not.toContain(`<${pinnedNine}> a ans:ProfileVersion`);
+    expect(identifierProblems(viaSubclasses)).toEqual([
+      `version IRI ${pinnedNine}`,
+      `${Test} selects ${pinnedNine}`,
+    ]);
     expect(identifierProblems(configuration(`; ans:selects ${eleven}`))).toEqual([]);
     // Two versions of a vocabulary the shapes do not list by name.
     const domain = (
@@ -955,9 +979,10 @@ describe("profiles and configurations in RDF", () => {
         owl:versionInfo "0.1" ; ans:leavesOpen <${framing}> .
       <${framing}> a ans:Parameter ; rdfs:label "Framing" ;
         ans:allowedValue "ndjson", "length-prefixed" .`;
-    const value = (name: string, text: string) =>
+    const literal = (name: string, term: string) =>
       `<${Test}/${name}> a <https://schema.org/PropertyValue> ;
-        <https://schema.org/propertyID> <${framing}> ; <https://schema.org/value> "${text}" .`;
+        <https://schema.org/propertyID> <${framing}> ; <https://schema.org/value> ${term} .`;
+    const value = (name: string, text: string) => literal(name, `"${text}"`);
     const selects = eleven.replace(`<${NS}profile/transport/direct-http/0.1>`, `<${framed}/0.1>`);
     const framedConfiguration = (parameters: string, values: string) =>
       `${configuration(`; ans:selects ${selects}${parameters}`)}\n${added}\n${values}`;
@@ -980,6 +1005,18 @@ describe("profiles and configurations in RDF", () => {
     const once = framedConfiguration(`; ans:parameter <${Test}/f>`, value("f", "ndjson"));
     expect(await conforms(once)).toBe(true);
     expect(identifierProblems(once)).toEqual([]);
+    // The same text with a language tag is a different RDF term, so it is not allowed.
+    const tagged = framedConfiguration(`; ans:parameter <${Test}/f>`, literal("f", '"ndjson"@en'));
+    expect(identifierProblems(tagged)).toEqual([
+      `${Test} fixes ${framing} to a value it does not allow`,
+    ]);
+    // A configuration typed only through a subclass of awp:Configuration is still checked.
+    const kind = `${Test}/Kind`;
+    const subclassed = `${missing.replace(`<${Test}> a awp:Configuration`, `<${Test}> a <${kind}>`)}
+<${kind}> rdfs:subClassOf awp:Configuration .`;
+    expect(subclassed).not.toContain(`<${Test}> a awp:Configuration`);
+    expect(await conforms(subclassed)).toBe(true);
+    expect(identifierProblems(subclassed)).toEqual([`${Test} leaves ${framing} open`]);
     // The same check covers the signature algorithm, which the shapes also state.
     const none = configuration(`; ans:selects ${eleven}`, Test, pins(Required));
     expect(identifierProblems(none)).toEqual([
