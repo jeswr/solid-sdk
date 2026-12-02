@@ -10,6 +10,7 @@ import type { AccessGrant, AccessMode, AccessRequest } from "../types.js";
 import { type Announcement, deliver } from "./announce.js";
 import { roleError } from "./errors.js";
 import { rolesToModes } from "./mapping.js";
+import { isCanonicalTarget } from "./targets.js";
 import type { AgentRef, ResourceKind, Role, RoleGrant, SetGrantsResult } from "./types.js";
 
 const PUBLIC = "http://xmlns.com/foaf/0.1/Agent";
@@ -58,22 +59,40 @@ interface Group {
   expires?: Date;
 }
 
-/** The storage's own access grant and request service endpoints, when advertised. */
+/**
+ * The storage's own access grant and request service endpoints, when advertised, in their
+ * WHATWG-serialised form without any query, fragment or trailing slash.
+ */
 export function reservedTargets(storage: StorageClient): string[] {
   const out: string[] = [];
   for (const kind of ["accessGrants", "accessRequests"] as const) {
     const feature = storage.features[kind];
-    if (feature.state === "available" && feature.detail.endpoint !== undefined)
-      out.push(feature.detail.endpoint);
+    if (feature.state === "available" && feature.detail.endpoint !== undefined) {
+      const url = new URL(feature.detail.endpoint);
+      url.search = "";
+      url.hash = "";
+      out.push(url.href.replace(/\/+$/, "").toLowerCase());
+    }
   }
   return out;
 }
-/** A service endpoint or anything under it: a grant there could create or alter grants. */
+/**
+ * A service endpoint (with or without its trailing slash) or anything under it: a grant there
+ * could create or alter grants. Pass canonical targets (`isCanonicalTarget`); the comparison is
+ * case-insensitive, as on case-insensitive backends.
+ */
 export function isReservedTarget(target: string, reserved: readonly string[]): boolean {
-  return reserved.some(
-    (endpoint) =>
-      target === endpoint || target.startsWith(endpoint.endsWith("/") ? endpoint : `${endpoint}/`),
-  );
+  const lower = target.toLowerCase();
+  return reserved.some((endpoint) => lower === endpoint || lower.startsWith(`${endpoint}/`));
+}
+/** Refuse a target spelled other than canonically (see `isCanonicalTarget`). */
+export function canonicalTarget(target: string): void {
+  if (!isCanonicalTarget(target))
+    throw roleError(
+      "unsupported",
+      target,
+      "LWS targets must be canonical: no query, fragment, empty or dot segment, or encoded unreserved character",
+    );
 }
 export function core(options: LwsRolesOptions): Core {
   return lwsCore({ storage: options.storage, storageId: options.storageId });
@@ -335,12 +354,16 @@ function plan(s: State, desired: Map<string, Desired>, options: LwsSetGrantsOpti
       if (partial)
         throw roleError("unsupported", s.url, "Partial grants need a richer policy model");
       const key = constraintKey(wanted.purpose, wanted.expires);
-      const same =
-        current.length === 1 &&
-        current[0]?.[0] === key &&
-        roles[0] === wanted.role &&
-        (wanted.role === "commenter" ? commentGroups.length === 1 : commentGroups.length === 0);
-      if (same) continue;
+      // Unchanged role and constraints: nothing is replanned. Comments access the role does not
+      // account for (beyond Append, or under other constraints) is left as it is and reported.
+      if (current.length === 1 && current[0]?.[0] === key && roles[0] === wanted.role) {
+        const extra = commentGroups.filter(
+          (g) => wanted.role !== "commenter" || constraintKey(g.purpose, g.expires) !== key,
+        );
+        if (extra.length > 0)
+          result.kept.push({ url: s.url, agent: wanted.agent, reason: "comments-only" });
+        continue;
+      }
       if (!roles.includes(wanted.role) && wanted.agent.type === "webid")
         result.announcements.push({ url: s.url, agent: wanted.agent.id, role: wanted.role });
     }
@@ -399,6 +422,7 @@ export async function setLwsGrants(
     ...(options.commentsContainer !== undefined ? [options.commentsContainer] : []),
   ]) {
     c.scoped(url);
+    canonicalTarget(url);
     if (isReservedTarget(url, reserved))
       throw roleError("unsupported", url, "Access services cannot be shared");
   }

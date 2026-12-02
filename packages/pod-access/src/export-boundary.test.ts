@@ -81,7 +81,7 @@ describe("public export boundary", () => {
           "isRoleError", "isSealed", "isSecuring", "modesToRole", "movePreservingAccess",
           "readAccessModes", "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant",
           "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants", "unsealAccess",
-          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests",
+          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests", "readLwsRequest",
           "MAX_LWS_REQUESTS",
           "readLwsGrants", "setLwsGrants",
         ].sort());

@@ -646,7 +646,7 @@ their documented types (`Role`, `ResourceKind`, `AgentRef`,
 `GrantMutationOptions`, `SetGrantsOptions`, `SetGrantsResult`, `PrincipalModes`,
 `AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`, `ShareDelivery`).
 For LWS it adds `readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`,
-`dismissLwsRequest`, `MAX_LWS_REQUESTS` and their types (`LwsRolesOptions`, `LwsGrantSnapshot`,
+`dismissLwsRequest`, `readLwsRequest`, `MAX_LWS_REQUESTS` and their types (`LwsRolesOptions`, `LwsGrantSnapshot`,
 `LwsSetGrantsOptions`, `LwsSetGrantsResult`, `LwsKeptGrant`, `LwsRequestListing`,
 `LwsRequestEntry`, `LwsRequestedTarget`, `LwsDecision`, `LwsDecideOptions`, `LwsDecisionGrant`,
 `LwsDecisionResult`). The LWS decision is deliberately not called `decide`, which is the Solid
@@ -973,13 +973,19 @@ come from the record's constraints. One row is returned per contributing record.
 opaque token over the ids and ETags of the records touching `url` and the comments container.
 
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
-public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent` and
-`acl:AuthenticatedAgent` are refused as WebIDs), never the storage's own access grant or request
-service (or anything under them) as a target or comments container, no manager, no inherited rows, valid purpose IRIs and expiry dates, one role and
+public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
+`acl:AuthenticatedAgent`, `foaf:Agent` and `odrl:All`, under `http:` or `https:`, are refused as
+WebIDs), canonical targets only (no query, fragment, empty or dot segment, or percent-encoded
+unreserved character, `%`, `/` or `\`: another spelling could name a different resource), never
+the storage's own access grant or request service (with or without its trailing slash, compared
+case-insensitively against the advertised endpoint without query or fragment, or anything under
+it) as a target or comments container, no manager, no inherited rows, valid purpose IRIs and expiry dates, one role and
 constraint set per agent (identical repeated rows are fine), and with `notify` a `notifier` and
 `webId`. Each URL is then read, checked against `expected` (a snapshot or `{ [url]: version }`;
-`conflict` otherwise), planned and written before the next URL. An unchanged agent sends no
-write. A changed or removed agent's records are deleted with their own ETags (Delete with
+`conflict` otherwise), planned and written before the next URL. An agent whose role and
+constraints are unchanged sends no write and is not examined further; comments-container access
+its role does not account for (more than Append, or Append under other constraints) is left as it
+is and reported in `kept` (`comments-only`). A changed or removed agent's records are deleted with their own ETags (Delete with
 If-Match; a missing or wildcard ETag is `precondition-required`) before the new record is
 created, so a failure part-way leaves less access, never more. A record that also covers another
 resource or agent cannot be deleted here (`unsupported`). Only agents this call changes are
@@ -998,11 +1004,17 @@ fetch). Use one comments container per call: version tokens include its records.
 skipped). Because anyone may post there, a member that cannot be read or decoded is listed as
 `{ status: "unreadable", reason: "malformed" }` instead of failing the listing, as are nested
 containers (`container`), envelopes naming several agents (`multiple-agents`), the public
-(`public`) or a Solid agent class (`agent-class`), envelopes targeting the access grant or request
+(`public`) or an agent class (`agent-class`), envelopes with a non-canonical target
+(`non-canonical`: a query, empty or dot segment, or percent-encoded unreserved character),
+envelopes targeting the access grant or request
 service or anything under them (`reserved-target`: a grant there could mint further grants), and
 envelopes asking for one target under different constraints (`conflicting-constraints`). A pending entry carries `agent`, `targets` (`{ target, modes,
 purpose?, expiresAt? }` per resource, modes merged) and optional `inbox`. Every entry carries a
-`version` binding the record ETag and its decoded content. `createAccessClient().requests()`
+`version` binding the record ETag and its decoded content. When `truncated`, a request known by
+id (for example from an LDN notification) is still reachable: `readLwsRequest(id, options)`
+reads only that member of the service and returns its entry, classified as the listing would, or
+`undefined` when the service does not list it; pass the entry to `decideLwsRequest`.
+`createAccessClient().requests()`
 keeps its strict, fail-closed behaviour.
 
 `decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
@@ -1013,8 +1025,9 @@ what the owner reviewed (a record rewritten after listing is never approved). Wi
 `viewer` or `editor` and must be fully within each target's requested actions (otherwise
 `unsupported`); without `role` each target gets the highest role its request fully asks for. The
 role mapping uses each target's kind: `options.kinds[target]`, else `folder` for a URL ending in
-`/`, else `options.kind` when the request has a single target, else `resource`; `kind` with
-several targets throws `TypeError`.
+`/`, else `options.kind` when the request has a single target, else `resource`. Passing `kind`
+for a request with several targets throws `TypeError` (it would label every target alike), so do
+not reuse one options object carrying `kind` across list, set and decide calls: use `kinds`.
 Delete and Control are never granted. Expiry defaults to the request's own; a decision
 `expiresAt` later than the request's, or an effective expiry not in the future (`now` is
 injectable), throws `RangeError` before any write. Every target is planned before the first
@@ -1028,6 +1041,10 @@ a failed delete leaves the grants standing and `requestRemoved: false`). Results
 record, readable or not. `dismissLwsRequest(id, options)` deletes a listed member by URL and
 ETag (a container's from HEAD) without decoding it, reading only that member (false when the id
 is not listed).
+
+Ancestors of the access services (such as the storage root) stay grantable: the SDK treats LWS
+grants as exact, and this assumes the server does not inherit grants from a container to its
+members.
 
 Deviations from SDK-APP-04 and the LWS access-request draft: the grant envelope has no field to
 reference its request, so grants do not point back at it; instead the approved request is

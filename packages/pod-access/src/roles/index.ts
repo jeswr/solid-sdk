@@ -29,6 +29,7 @@ export {
   dismissLwsRequest,
   listLwsRequests,
   MAX_LWS_REQUESTS,
+  readLwsRequest,
 } from "./decide.js";
 export { isRoleError } from "./errors.js";
 export type {

@@ -35,20 +35,24 @@ export function httpUrl(url: string): string {
 }
 
 /** Agent-class vocabularies: an IRI in these names everyone (or every signed-in agent), not one agent. */
+/** Compared against the `http:` form of the requester, so `https:` spellings match too. */
 const AGENT_CLASS_PREFIXES: readonly string[] = Object.freeze([
   "http://www.w3.org/ns/solid/acp#",
   "http://www.w3.org/ns/auth/acl#",
   "http://xmlns.com/foaf/0.1/Agent",
+  "http://www.w3.org/ns/odrl/2/All",
 ]);
 
 /**
  * A requester WebID: a safe HTTP(S) IRI that is not an access-control agent class such as
- * `acp:PublicAgent`, `acp:AuthenticatedAgent`, `acl:AuthenticatedAgent` or `foaf:Agent`, which a
- * grant would turn into public or any-signed-in-agent access.
+ * `acp:PublicAgent`, `acp:AuthenticatedAgent`, `acl:AuthenticatedAgent`, `foaf:Agent` or `odrl:All`
+ * (under `http:` or `https:`), which a grant would turn into public or any-signed-in-agent access.
  */
 export function agentUrl(url: string): string {
   httpUrl(url);
-  if (AGENT_CLASS_PREFIXES.some((prefix) => url.startsWith(prefix)))
+  const parsed = new URL(url);
+  const http = `http:${parsed.href.slice(parsed.protocol.length)}`;
+  if (AGENT_CLASS_PREFIXES.some((prefix) => http.startsWith(prefix)))
     throw new TypeError("An agent class can't be an access requester");
   return url;
 }

@@ -25,20 +25,8 @@ export function isGrantableTarget(
   } catch {
     return false;
   }
-  const { pathname } = url;
-  const ambiguous = [...pathname.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
-    const code = Number.parseInt(hex as string, 16);
-    return code < 0x20 || code === 0x7f || /[A-Za-z0-9\-._~%/\\]/.test(String.fromCharCode(code));
-  });
-  if (
-    url.origin !== base.origin ||
-    target.includes("?") ||
-    target.includes("#") ||
-    pathname.includes("//") ||
-    ambiguous
-  )
-    return false;
-  const path = decoded(pathname);
+  if (url.origin !== base.origin || nonCanonical(target, url.pathname)) return false;
+  const path = decoded(url.pathname);
   const root = decoded(base.pathname);
   if (path === undefined || root === undefined || !root.endsWith("/") || !path.startsWith(root))
     return false;
@@ -63,4 +51,30 @@ function decoded(path: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether `target` is a single canonical spelling of a resource: an absolute URL already in its
+ * WHATWG-serialised form (no dot segments, lower-case scheme and host), with no query, fragment,
+ * empty path segment or percent-encoding a server may decode into another name. Two canonical
+ * targets name the same resource only when they are equal, so plain string checks against them
+ * (such as reserved service prefixes) cannot be bypassed by another spelling.
+ */
+export function isCanonicalTarget(target: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    return false;
+  }
+  return url.href === target && !nonCanonical(target, url.pathname);
+}
+
+/** A query, fragment, empty segment or ambiguous percent-encoding (shared by both checks). */
+function nonCanonical(target: string, pathname: string): boolean {
+  const ambiguous = [...pathname.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
+    const code = Number.parseInt(hex as string, 16);
+    return code < 0x20 || code === 0x7f || /[A-Za-z0-9\-._~%/\\]/.test(String.fromCharCode(code));
+  });
+  return target.includes("?") || target.includes("#") || pathname.includes("//") || ambiguous;
 }
