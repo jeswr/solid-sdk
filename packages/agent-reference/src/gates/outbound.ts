@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
@@ -53,6 +54,11 @@ import { termsLinks } from "../trace/linked.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
 import { paymentDocumentIn, paymentTrace } from "../wire/payment.js";
+import {
+  type ApprovalState,
+  type ApprovalsRule,
+  DESIGNATED_APPROVER_FAILURE,
+} from "./approvals.js";
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80j)
@@ -206,8 +212,14 @@ export interface OutboundDeps {
   ) => ((reason: string) => void) | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
-    rule: import("./approvals.js").ApprovalsRule,
-  ) => "pass" | "missing" | "invalid";
+    rule: ApprovalsRule,
+    otherRule?: ApprovalsRule,
+  ) => ApprovalState;
+  readonly requestNamedApproval?: (
+    intent: ActionIntent,
+    people: readonly Iri[],
+    prompt: string,
+  ) => void;
   readonly personApproved?: (intent: ActionIntent, role?: string) => boolean;
   readonly demandedApproval?: (intent: ActionIntent) =>
     | {
@@ -917,13 +929,17 @@ export class OutboundGate {
     return ok;
   }
 
-  private findRule(id: string | undefined): { rule: OdrlRule; withApproval: boolean } | undefined {
-    const m = this.deps.mandate();
-    if (!m || !id) return undefined;
-    const auto = m.autonomous.permissions?.find((r) => r.id === id);
-    if (auto) return { rule: auto, withApproval: false };
-    const ask = m.withApproval.permissions?.find((r) => r.id === id);
-    return ask ? { rule: ask, withApproval: true } : undefined;
+  private findRule(decision: AuthorisationDecision) {
+    const mandate = this.deps.mandate();
+    if (!mandate || !decision.matchedRule) return undefined;
+    const withApproval =
+      decision.basis === "owner-approval" || decision.outcome === "approval-required";
+    const matching = (policy: OwnerMandate["autonomous"]) =>
+      policy.permissions?.find(({ id }) => id === decision.matchedRule);
+    const approval = withApproval ? matching(mandate.withApproval) : undefined;
+    if (approval) return { rule: approval, withApproval: true };
+    const autonomous = matching(mandate.autonomous);
+    return autonomous && { rule: autonomous, withApproval: false };
   }
 
   private disclosedFact(intent: ActionIntent, id: string): AdmittedFact | undefined {
@@ -1513,7 +1529,33 @@ export class OutboundGate {
       return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
     };
     const ctx = this.deps.gate;
-    const matched = this.findRule(decision.matchedRule);
+    const matched = this.findRule(decision);
+    const person =
+      ctx.personDecisions?.find((p) => p.action === scope.action) ??
+      (ctx.email && scope.operation === "urn:op:email"
+        ? { action: scope.action, decider: "principal" as const }
+        : undefined);
+    const decider = person?.decider;
+    const role =
+      typeof decider === "string"
+        ? decider === "principal"
+          ? undefined
+          : decider
+        : decider && "role" in decider
+          ? decider.role
+          : undefined;
+    const namedPerson =
+      decider && typeof decider === "object" && "person" in decider ? decider.person : undefined;
+    const approvals = matched?.rule.approvals;
+    const namedDecision: ApprovalsRule | undefined = namedPerson
+      ? { count: 1, people: [namedPerson], distinctFromRequester: false }
+      : undefined;
+    const roleDecision: ApprovalsRule | undefined = role
+      ? { count: 1, roles: [role], distinctFromRequester: false }
+      : undefined;
+    const hasNamedApprover = !!(approvals?.people?.length || namedDecision);
+    // An explicitly named approver can satisfy the mandate's with-approval permission.
+    // An additional principal decision, payment limit or recipient demand still applies.
     const ruleRef = matched
       ? {
           rule: {
@@ -1531,6 +1573,7 @@ export class OutboundGate {
     let askPayment: ((budget?: PaymentTaskBudget, roleNotice?: string) => Release) | undefined;
     let paymentApprovalReason: string | undefined;
     let paymentApproved = false;
+    let describeNamedApproval: (() => string) | undefined;
     if (scope.action === "pay") {
       let bindingRefusal: AuthorityRefusal | undefined;
       const facts = PaymentFacts.fromIntent(
@@ -1619,8 +1662,8 @@ export class OutboundGate {
               ? "approved"
               : requiresLimitApproval ||
                   decision.basis === "owner-approval" ||
-                  decision.outcome === "approval-required" ||
-                  ctx.personDecisions?.some((p) => p.action === "pay")
+                  (decision.outcome === "approval-required" && !hasNamedApprover) ||
+                  (person && !namedDecision)
                 ? "required"
                 : "unneeded",
       });
@@ -1672,6 +1715,8 @@ export class OutboundGate {
           },
         };
       }
+      describeNamedApproval = () =>
+        this.paymentApprovalRequest(facts, held?.agreement?.service, limit);
       // The payment gate supplies the exact-order ask once the generic checks allow it.
       askPayment = (budget, roleNotice) => {
         const reason = budget ? "budget-exceeded" : (paymentApprovalReason ?? "approval-required");
@@ -2221,36 +2266,29 @@ export class OutboundGate {
       }
     }
 
-    // 5. Limits and approval. Profile judgement and role approvals cannot be overridden by
-    // an autonomous mandate or by the principal substituting their own signature.
-    const person =
-      ctx.personDecisions?.find((p) => p.action === scope.action) ??
-      (ctx.email && scope.operation === "urn:op:email"
-        ? { action: scope.action, decider: "principal" as const }
-        : undefined);
-    const approvals = (
-      matched?.rule as
-        | (OdrlRule & { approvals?: import("./approvals.js").ApprovalsRule })
-        | undefined
-    )?.approvals;
-    const approvalState = approvals
-      ? (this.deps.organisationApprovals?.(intent, approvals) ?? "missing")
-      : "pass";
-    if (approvalState === "invalid") {
+    // 5. Limits and approval. Each applicable requirement must pass.
+    const checkApprovers = (rule: ApprovalsRule | undefined, other?: ApprovalsRule) =>
+      rule ? (this.deps.organisationApprovals?.(intent, rule, other) ?? "missing") : "pass";
+    const approvalState = checkApprovers(
+      approvals,
+      hasNamedApprover ? (namedDecision ?? roleDecision) : undefined,
+    );
+    const namedState = checkApprovers(namedDecision, approvals);
+    const roleState = hasNamedApprover ? checkApprovers(roleDecision, approvals) : "pass";
+    if (approvalState === "invalid" || namedState === "invalid" || roleState === "invalid") {
+      const reason = hasNamedApprover ? "approval-denied" : "not-authorised";
       this.verdict(
         verdicts,
         subject,
         "limits-approval",
         "fail",
-        "An approver lacks a current admitted role or is the requester.",
-        { reason: "not-authorised" },
+        hasNamedApprover
+          ? DESIGNATED_APPROVER_FAILURE
+          : "An approver lacks a current admitted role or is the requester.",
+        { reason },
       );
-      this.decide("stop", "The separation of duties requirement is not met.", "not-authorised");
-      return {
-        outcome: "stop",
-        verdicts,
-        decision: { ...decision, outcome: "deny", reason: "not-authorised" },
-      };
+      this.decide("stop", "The separation of duties requirement is not met.", reason);
+      return { outcome: "stop", verdicts, decision: { ...decision, outcome: "deny", reason } };
     }
     let paymentBudgetToAsk: PaymentTaskBudget | undefined;
     if (askPayment && budgetExceeded) {
@@ -2272,18 +2310,43 @@ export class OutboundGate {
         paymentBudgetToAsk = budgetExceeded;
     }
     const holdPayment = paymentApprovalReason || paymentBudgetToAsk ? askPayment : undefined;
-    if (
-      approvalState === "missing" ||
-      (person &&
-        !this.deps.personApproved?.(
-          intent,
-          typeof person.decider === "object" ? person.decider.role : undefined,
-        ))
-    ) {
+    const missingPersonDecision =
+      person &&
+      (namedDecision
+        ? namedState !== "pass"
+        : hasNamedApprover && role
+          ? roleState !== "pass"
+          : !this.deps.personApproved?.(intent, role));
+    if (approvalState === "missing" || missingPersonDecision) {
       if (actionApprovalUnavailable) return stopForRequiredApproval(actionApprovalUnavailable);
-      const roles =
-        approvals?.roles ??
-        (person && typeof person.decider === "object" ? [person.decider.role] : []);
+      const roles = approvals?.roles ?? (role ? [role] : []);
+      const people = [
+        ...new Set([
+          ...(approvalState === "missing" ? (approvals?.people ?? []) : []),
+          ...(namedPerson && missingPersonDecision ? [namedPerson] : []),
+        ]),
+      ];
+      const approvers = [...roles, ...people];
+      const requirement = (rule: ApprovalsRule) => {
+        const names = [...(rule.roles ?? []), ...(rule.people ?? [])];
+        return `Requires ${rule.count} approval(s) from ${names.join(", ")}.`;
+      };
+      const ruleText = people.length
+        ? [
+            ...(approvalState === "missing" && approvals ? [requirement(approvals)] : []),
+            ...(missingPersonDecision && namedDecision ? [requirement(namedDecision)] : []),
+            ...(missingPersonDecision && roleDecision ? [requirement(roleDecision)] : []),
+            ...(missingPersonDecision && decider === "principal"
+              ? ["Also requires approval from the principal."]
+              : []),
+          ].join(" ")
+        : `Requires ${approvals?.count ?? 1} approval(s) from ${approvers.join(", ") || "the principal"}.`;
+      const description =
+        people.length && describeNamedApproval
+          ? describeNamedApproval()
+          : this.approvalRequest(intent, undefined, evidence);
+      const request = `${approvers.length ? `To ${approvers.join(", ")}: ` : ""}${description}${people.length ? ` ${ruleText}` : ""} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`;
+      if (people.length) this.deps.requestNamedApproval?.(intent, people, request);
       this.verdict(
         verdicts,
         subject,
@@ -2294,13 +2357,15 @@ export class OutboundGate {
           reason: "approval-required",
           rule: {
             id: matched?.rule.id ?? subject,
-            text: `Requires ${approvals?.count ?? 1} approval(s) from ${roles.join(", ") || "the principal"}.`,
+            text: ruleText,
           },
         },
       );
       if (holdPayment) {
-        const roleNotice = roles.length
-          ? `After you approve, approval from ${roles.join(", ")} is still required.`
+        const roleNotice = approvers.length
+          ? people.length
+            ? `Approval from ${approvers.join(", ")} is also required.`
+            : `After you approve, approval from ${roles.join(", ")} is still required.`
           : undefined;
         return holdPayment(paymentBudgetToAsk, roleNotice);
       }
@@ -2316,7 +2381,7 @@ export class OutboundGate {
         reason: "approval-required",
         chat: {
           who: "agent",
-          text: `${roles.length ? `To ${roles.join(", ")}: ` : ""}${this.approvalRequest(intent, undefined, evidence)} Action digest: ${subject}. Parameters: ${JSON.stringify(intent.parameters)}`,
+          text: request,
         },
         caption: "The gate built this request from the action and the approval rule.",
       });
@@ -2326,6 +2391,10 @@ export class OutboundGate {
         decision: { ...decision, outcome: "approval-required", reason: "approval-required" },
       };
     }
+
+    const designatedApproved = hasNamedApprover;
+    if (designatedApproved && decision.outcome === "approval-required")
+      decision = { ...decision, outcome: "permit", reason: "approval-given" };
 
     const paymentLimit = (matched?.rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)
       ?.limit;
@@ -2378,7 +2447,7 @@ export class OutboundGate {
         : decision;
     if (
       decision.outcome === "permit" &&
-      decision.basis === "autonomous" &&
+      (decision.basis === "autonomous" || designatedApproved) &&
       limitText &&
       !this.deps.personApproved?.(intent)
     ) {
@@ -2387,7 +2456,11 @@ export class OutboundGate {
         outcome: "approval-required",
         reason: `principal limit: ${limitText}`,
       };
-    } else if (decision.outcome === "permit" && decision.basis === "autonomous" && demandText) {
+    } else if (
+      decision.outcome === "permit" &&
+      (decision.basis === "autonomous" || designatedApproved) &&
+      demandText
+    ) {
       effective = {
         ...decision,
         outcome: "approval-required",
@@ -2487,12 +2560,14 @@ export class OutboundGate {
       subject,
       "limits-approval",
       "pass",
-      effective.basis === "owner-approval"
-        ? demanded
-          ? `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(scope.recipient)} asked.`
-          : `${this.owner} approved this exact action.`
-        : `Inside what the agent may do on its own, and within ${this.owner}'s limits.`,
-      effective.basis === "owner-approval" && !decision.approval
+      designatedApproved && effective.basis !== "owner-approval"
+        ? "The required designated approval covers this exact action."
+        : effective.basis === "owner-approval"
+          ? demanded
+            ? `${this.owner} approved this exact action with ${demanded.label}, as ${this.name(scope.recipient)} asked.`
+            : `${this.owner} approved this exact action.`
+          : `Inside what the agent may do on its own, and within ${this.owner}'s limits.`,
+      (effective.basis === "owner-approval" || designatedApproved) && !decision.approval
         ? { reason: "approval-given" }
         : decision.approval
           ? {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
@@ -41,7 +42,11 @@ if (selectedConfiguration && !selected)
   throw new Error("A configuration selection requires --scenario");
 const authorship =
   "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)";
-const status = { "x-authored-by": authorship, schema: "agent-scenario-runs/0.1", paths: [] };
+const status = {
+  "x-authored-by": `${authorship}; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)`,
+  schema: "agent-scenario-runs/0.1",
+  paths: [],
+};
 const recordedPaths = readScenarioRuns(root);
 const index = [];
 const writers = [];

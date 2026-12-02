@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -384,6 +385,52 @@ export class InboundGate {
           record: this.deps.record,
         })
       : undefined;
+  }
+
+  /** Resolve approval keys through the same current actor identity binding as sender integrity. */
+  async approvalActorKey(
+    configuration: string | undefined,
+    kid: string,
+  ): Promise<PinnedKey | undefined> {
+    const { gate, trust } = this.deps;
+    const at = this.deps.now();
+    const directory = gate.webId;
+    if (configuration && !alternativeInstalled(gate, configuration)) return undefined;
+    let fetched: PinnedKey | undefined;
+    if (
+      configuration &&
+      (configuration === CONFIG_WEBID || configuration === directory?.configuration)
+    ) {
+      const result = await directory?.resolveDeclared?.(configuration, kid);
+      if (!result?.ok) return undefined;
+      fetched = result.key;
+    }
+    const key = trust.actorResolver(at, () => fetched)(kid);
+    if (
+      !key ||
+      (fetched && (key.subject !== fetched.subject || key.party !== fetched.party)) ||
+      (gate.organizations &&
+        key.party &&
+        !(await this.currentOrganizationActorKey(key.party, key))?.ok)
+    )
+      return undefined;
+    const config = configurationById(configuration ?? "");
+    const integrity = config?.integrity;
+    if (integrity?.status === "selected" && key.alg !== integrity.alg) return undefined;
+    if (
+      config?.acceptedDidMethods &&
+      [key.subject, key.party].some(
+        (id) =>
+          id &&
+          (!id.startsWith("did:") || !config.acceptedDidMethods?.includes(id.split(":")[1] ?? "")),
+      )
+    )
+      return undefined;
+    return key;
+  }
+
+  private currentOrganizationActorKey(party: string, key: { kid: string; subject: string }) {
+    return this.organizations()?.key(party, key.kid, key.subject, "actor");
   }
 
   private get name() {
@@ -844,12 +891,7 @@ export class InboundGate {
       return fail("malformed", "duplicate content part");
 
     if (signedBy && this.deps.gate.organizations && sender.onBehalfOf) {
-      const current = await this.organizations()?.key(
-        sender.onBehalfOf,
-        signedBy.kid,
-        signedBy.subject,
-        "actor",
-      );
+      const current = await this.currentOrganizationActorKey(sender.onBehalfOf, signedBy);
       if (!current?.ok)
         return fail(
           current?.reason ?? "lookup-failed",

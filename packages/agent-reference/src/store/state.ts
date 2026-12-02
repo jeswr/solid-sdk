@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
@@ -159,6 +160,7 @@ export interface PendingAction {
   readonly continuation: Json;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
   readonly prompt?: string;
+  readonly namedApproval?: { readonly people: readonly Iri[]; readonly prompt: string };
   readonly createdAt: string;
 }
 

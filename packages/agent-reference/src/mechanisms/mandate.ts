@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -38,6 +39,7 @@ import type {
   Iri,
   VerificationResult,
 } from "../core/types.js";
+import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import { scopedId } from "../model/named-values.js";
 import type { SigningKey } from "./jws.js";
@@ -101,13 +103,7 @@ const rule = z
     assigner: z.string().optional(),
     constraints: z.array(constraint).max(16).optional(),
     duties: z.array(z.unknown()).max(8).optional(),
-    approvals: z
-      .strictObject({
-        count: z.number().int().min(1).max(16),
-        roles: z.array(z.string()).min(1),
-        distinctFromRequester: z.boolean(),
-      })
-      .optional(),
+    approvals: approvalsRuleSchema.optional(),
     limit: z
       .strictObject({
         perAction: z.number().nonnegative(),
@@ -176,9 +172,15 @@ export const mandateSchema = z
   })
   .strict();
 
+export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
+type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
+  readonly permissions?: readonly MandateRule[];
+  readonly prohibitions?: readonly MandateRule[];
+};
+
 export type OwnerMandate = Omit<z.infer<typeof mandateSchema>, "autonomous" | "withApproval"> & {
-  readonly autonomous: OdrlPolicy;
-  readonly withApproval: OdrlPolicy;
+  readonly autonomous: MandatePolicy;
+  readonly withApproval: MandatePolicy;
 };
 
 export interface LoadedMandate {

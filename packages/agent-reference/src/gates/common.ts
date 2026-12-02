@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -16,9 +17,8 @@
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
  * text generated from the policy that produced a verdict.
  */
-import type { OdrlRule } from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
-import type { LoadedMandate } from "../mechanisms/mandate.js";
+import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
 import { vocabularyLabel } from "../model/labels.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
@@ -662,7 +662,7 @@ export interface GateContext {
   readonly rules?: readonly import("../derive/rules.js").DerivationRule[];
   readonly personDecisions?: readonly {
     readonly action: string;
-    readonly decider: "principal" | { readonly role: string };
+    readonly decider: import("./approvals.js").PersonDecider;
   }[];
   readonly requester?: string;
   readonly singleUse?: {
@@ -868,7 +868,7 @@ function words(id: string, name?: Namer): string {
 
 /** Plain-English text for one ODRL rule of a mandate. */
 export function ruleText(
-  rule: OdrlRule,
+  rule: MandateRule,
   opts: { owner: string; name: Namer; withApproval: boolean },
 ): string {
   const purposes: string[] = [];
@@ -880,15 +880,20 @@ export function ruleText(
     if (c.leftOperand === "recipient") recipients.push(...values.map((v) => opts.name(String(v))));
   }
   const verb = rule.type === "prohibition" ? "never lets the agent" : "lets the agent";
+  const approvals = rule.approvals;
+  const namedApproval = approvals?.people?.length
+    ? `, after ${approvals.count} ${approvals.count === 1 ? "approval" : "approvals"} from ${[
+        ...(approvals.roles ?? []),
+        ...approvals.people.map(opts.name),
+      ].join(", ")}`
+    : undefined;
   return [
     `${opts.owner}'s mandate ${verb} ${rule.action} ${words(rule.target ?? "anything", opts.name)}`,
     purposes.length > 0 ? ` for ${purposes.join(" or ")}` : "",
     recipients.length > 0 ? ` with ${recipients.join(" or ")}` : "",
     rule.type === "prohibition"
       ? ""
-      : opts.withApproval
-        ? `, after ${opts.owner} approves`
-        : `, on its own`,
+      : (namedApproval ?? (opts.withApproval ? `, after ${opts.owner} approves` : ", on its own")),
     ".",
   ].join("");
 }

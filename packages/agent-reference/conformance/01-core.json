@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -822,6 +822,7 @@
       ],
       "tests": [
         "test/approval-release.test.ts",
+        "test/named-approver.test.ts",
         "test/outbound-held-payment.test.ts",
         "test/settlement/payment-journeys.test.ts",
         "test/usage-human-alternative.test.ts"
@@ -829,10 +830,12 @@
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--approval-reused--usage-control-human-approval.json",
-        "mortgage-out-of-limit--baseline.json"
+        "mortgage-out-of-limit--baseline.json",
+        "named-approver--baseline.json",
+        "named-approver--unnamed--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception.",
+      "note": "The named-approver tests cover current identity binding, digest, expiry, single use and a mixed role/person quorum. The new traces show release after the named signer approves and refusal of another signer. A payment approval prompt stating the one-use task-budget exception and an approval-mismatch refusal still lack committed traces.",
       "bead": "sst-ans.326"
     },
     {

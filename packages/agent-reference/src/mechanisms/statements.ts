@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -125,6 +126,8 @@ export async function verifyStatement<T>(
     trust: TrustStore;
     typ: string;
     role: KeyRole;
+    /** Optional trusted resolver, e.g. the configured actor identity suite. */
+    resolve?: (kid: string) => PinnedKey | undefined;
     schema: z.ZodType<T>;
     limits: PilotLimits;
     verifier: Iri;
@@ -134,7 +137,7 @@ export async function verifyStatement<T>(
 ): Promise<StatementCheck<T>> {
   const keyAt = options.trust.receiptTime(digestBytes(jws), options.at);
   const result = await verifyCompact(jws, {
-    resolve: options.trust.resolver(options.role, options.algs, keyAt),
+    resolve: options.resolve ?? options.trust.resolver(options.role, options.algs, keyAt),
     typ: options.typ,
     allowedAlgs: options.algs ?? ["EdDSA", "ES256"],
     limits: options.limits,

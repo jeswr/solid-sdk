@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
@@ -17,6 +18,7 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
+import { approvalsRuleSchema, personDeciderSchema } from "../gates/approvals.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
@@ -47,6 +49,10 @@ const slug = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const json = z.json();
 const object = z.record(z.string(), json);
 const strings = z.array(z.string());
+const authoredMandateRule = z.intersection(
+  object,
+  z.looseObject({ approvals: approvalsRuleSchema.optional() }),
+);
 const reason = z.enum([
   ...CORE_REASON_CODES,
   "no-structured-content",
@@ -194,7 +200,7 @@ const baseDomainProfileSchema = z.strictObject({
     .array(
       z.strictObject({
         action: z.string(),
-        decider: z.union([z.literal("principal"), z.strictObject({ role: z.string() })]),
+        decider: personDeciderSchema,
       }),
     )
     .default([]),
@@ -1224,9 +1230,9 @@ export const scenarioSchema = z.strictObject({
   mandates: z.array(
     z.strictObject({
       agent: slug,
-      autonomous: z.array(object),
-      withApproval: z.array(object),
-      prohibitions: z.array(object).default([]),
+      autonomous: z.array(authoredMandateRule),
+      withApproval: z.array(authoredMandateRule),
+      prohibitions: z.array(authoredMandateRule).default([]),
       limits: z
         .strictObject({
           maxRetentionDays: z.number().nonnegative().optional(),

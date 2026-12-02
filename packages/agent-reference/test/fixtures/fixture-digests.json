@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "digests": {
     "profiles/age-check.json": "sha-256:777deb775be446b630848449020571d0a56d2ffc7fcd4e2391cbfec8249e2063",
     "profiles/agent-handoff.json": "sha-256:49411e22fc92429cff94fdfaa104308db75410e95050d15ebec852a9952167d1",
@@ -132,6 +132,7 @@
     "scenarios/mortgage-terms-refusals.json": "sha-256:20ed3f777c81ae902e4b702ca212eff08406b250f6693152fbb8c110889c934f",
     "scenarios/mortgage-unpinned-key.json": "sha-256:d25edebd4a5db3dfa7652bbef23508260344ee7978b6f280be4a0aa0e07fb636",
     "scenarios/mortgage-withdrawn-mandate.json": "sha-256:f110eb527f0b2654bfb3f966837cf7972fafa4c2deb5939a9b6040b4226c73a5",
+    "scenarios/named-approver.json": "sha-256:4a10cbcc3fb3604b6c64c6c24fe7ce31a41614e800a2c6bc96707012bcc82ba9",
     "scenarios/no-agent-on-the-other-side.json": "sha-256:f595fb39a4e4e48093fc4df31d96d213c949c3295fc0a7794c59b946e9109b84",
     "scenarios/no-training-terms.json": "sha-256:53b315b046816d0c47b01d989e7365865b36597f8798f1f8e4516af481a86eb5",
     "scenarios/onward-leak.json": "sha-256:5191ef684fd3e8dd871f2fca698915bdb84849b86a84b117bb7a7395485a4280",

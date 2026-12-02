@@ -1191,6 +1191,10 @@
                 "const": "principal"
               },
               {
+                "type": "string",
+                "minLength": 1
+              },
+              {
                 "type": "object",
                 "properties": {
                   "role": {
@@ -1199,6 +1203,20 @@
                 },
                 "required": [
                   "role"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "person": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`#]*(?:#[^\\s<>\"{}|\\\\^`#]*)?$"
+                  }
+                },
+                "required": [
+                  "person"
                 ],
                 "additionalProperties": false
               }
@@ -1782,6 +1800,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "$id": "urn:agent-reference:schema:domain-profile:0.2"
 }
