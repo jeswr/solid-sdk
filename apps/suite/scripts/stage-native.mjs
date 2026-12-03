@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { filesUnder } from "./route-manifest.mjs";
 
@@ -16,6 +16,8 @@ export const stageKeep = [retryReceipts, ["browser", ...retryReceipts]];
 export async function clearStage(stage, keep = stageKeep) {
   let entries;
   try {
+    // A link or a file where the stage should be is removed, never followed.
+    if (!(await lstat(stage)).isDirectory()) return await rm(stage, { force: true });
     entries = await readdir(stage, { withFileTypes: true });
   } catch (error) {
     if (error?.code === "ENOENT") return;
