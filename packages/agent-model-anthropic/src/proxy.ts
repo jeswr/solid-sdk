@@ -1,0 +1,344 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-model)
+import {
+  type ModelPrice,
+  type RateLimitStore,
+  type SpendStore,
+  UsageMeter,
+  validPrice,
+} from "./budget.js";
+import {
+  BodyTooLarge,
+  type FetchTransport,
+  isPositiveInteger,
+  isRecord,
+  mediaType,
+  readUtf8,
+} from "./protocol.js";
+import { type FinishSpend, meteredStream } from "./proxy-stream.js";
+
+export {
+  createMemoryRateLimitStore,
+  createMemorySpendStore,
+  type ModelPrice,
+  type RateLimitStore,
+  type SpendStore,
+} from "./budget.js";
+export type { FetchTransport } from "./protocol.js";
+
+export interface ProxyRateLimit {
+  store: RateLimitStore;
+  windowMs: number;
+  maxRequests: number;
+  /** The hosting ingress must set this header from trusted connection information. */
+  ipHeader?: string;
+  sessionMaxRequests?: number;
+}
+
+export interface ProxySpend {
+  store: SpendStore;
+  dailyCapMicroDollars: number;
+  prices: Readonly<Record<string, ModelPrice>>;
+}
+
+export interface ModelProxyConfig {
+  apiKey: string;
+  allowedOrigins: readonly string[];
+  allowedModels: readonly string[];
+  maxTokensCap: number;
+  maxToolsPerRequest: number;
+  maxBodyBytes: number;
+  rateLimit: ProxyRateLimit;
+  spend: ProxySpend;
+  path?: string;
+  upstream?: string | URL;
+  anthropicVersion?: string;
+  fetch: FetchTransport;
+  now?: () => Date;
+}
+
+const allowedFields = [
+  "model",
+  "messages",
+  "system",
+  "tools",
+  "tool_choice",
+  "max_tokens",
+  "stream",
+  "temperature",
+  "stop_sequences",
+  "metadata",
+] as const;
+const allowedHeaders = ["content-type", "authorization"];
+const upstreamError = "Model upstream failed.";
+const budgetError = "Model budget is unavailable.";
+
+function invalidConfig(): never {
+  throw new Error("Invalid model proxy configuration.");
+}
+
+function responseHeaders(origin?: string): Headers {
+  const headers = new Headers({
+    "cache-control": "no-store",
+    vary: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+  });
+  if (origin) headers.set("access-control-allow-origin", origin);
+  return headers;
+}
+
+function errorResponse(headers: Headers, status: number, message: string): Response {
+  return Response.json({ error: message }, { status, headers });
+}
+
+function preflight(request: Request, headers: Headers): Response {
+  const proposed = request.headers.get("access-control-request-headers");
+  const requested =
+    proposed
+      ?.toLowerCase()
+      .split(",")
+      .map((header) => header.trim()) ?? [];
+  if (
+    request.headers.get("access-control-request-method") !== "POST" ||
+    requested.some((header) => !allowedHeaders.includes(header))
+  ) {
+    return errorResponse(headers, 403, "Preflight is not allowed.");
+  }
+  headers.set("access-control-allow-methods", "POST");
+  headers.set("access-control-allow-headers", allowedHeaders.join(", "));
+  return new Response(null, { status: 204, headers });
+}
+
+async function withinRateLimit(request: Request, config: ProxyRateLimit): Promise<boolean> {
+  const ip =
+    request.headers
+      .get(config.ipHeader ?? "x-forwarded-for")
+      ?.split(",", 1)[0]
+      ?.trim() || "unknown";
+  const hits = await config.store.hit(JSON.stringify([ip]), config.windowMs);
+  if (!isPositiveInteger(hits)) throw new Error("Invalid rate limit count.");
+  if (hits > config.maxRequests) return false;
+
+  const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) return true;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const hashedToken = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  const sessionHits = await config.store.hit(JSON.stringify([ip, hashedToken]), config.windowMs);
+  if (!isPositiveInteger(sessionHits)) throw new Error("Invalid rate limit count.");
+  return sessionHits <= (config.sessionMaxRequests ?? config.maxRequests);
+}
+
+function customTool(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.type === undefined || value.type === "custom") &&
+    typeof value.name === "string" &&
+    isRecord(value.input_schema)
+  );
+}
+
+function upstreamUrl(value: string | URL): string {
+  try {
+    const url = new URL(value);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (
+      (url.protocol === "https:" || (loopback && url.protocol === "http:")) &&
+      !url.username &&
+      !url.password
+    )
+      return url.href;
+  } catch {
+    // URL errors can contain user info from a misconfigured endpoint.
+  }
+  return invalidConfig();
+}
+
+function upstreamHeaders(apiKey: string, version: string): Headers {
+  try {
+    return new Headers({
+      "x-api-key": apiKey,
+      "anthropic-version": version,
+      "content-type": "application/json",
+    });
+  } catch {
+    return invalidConfig();
+  }
+}
+
+export function createModelProxy(
+  config: ModelProxyConfig,
+): (request: Request) => Promise<Response> {
+  const {
+    apiKey,
+    allowedOrigins,
+    allowedModels,
+    maxTokensCap,
+    maxToolsPerRequest,
+    maxBodyBytes,
+    rateLimit,
+    spend,
+    path = "/api/model",
+    upstream = "https://api.anthropic.com/v1/messages",
+    anthropicVersion = "2023-06-01",
+    fetch: send,
+    now = () => new Date(),
+  } = config;
+  if (
+    !apiKey ||
+    typeof send !== "function" ||
+    /\s/.test(apiKey) ||
+    !anthropicVersion ||
+    !path.startsWith("/") ||
+    ![
+      maxTokensCap,
+      maxBodyBytes,
+      rateLimit.maxRequests,
+      rateLimit.windowMs,
+      spend.dailyCapMicroDollars,
+    ].every(isPositiveInteger) ||
+    !Number.isSafeInteger(maxToolsPerRequest) ||
+    maxToolsPerRequest < 0 ||
+    (rateLimit.sessionMaxRequests !== undefined && !isPositiveInteger(rateLimit.sessionMaxRequests))
+  ) {
+    return invalidConfig();
+  }
+  const target = upstreamUrl(upstream);
+  const outboundHeaders = upstreamHeaders(apiKey, anthropicVersion);
+  const origins = new Set(allowedOrigins);
+  const prices = new Map<string, ModelPrice>();
+  for (const model of allowedModels) {
+    const price = Object.hasOwn(spend.prices, model) ? spend.prices[model] : undefined;
+    if (!model || !validPrice(price)) return invalidConfig();
+    prices.set(model, { ...price });
+  }
+
+  let blockedThroughDay = "";
+  const encodedKey = JSON.stringify(apiKey).slice(1, -1);
+
+  return async (request) => {
+    const origin = request.headers.get("origin");
+    if (!origin || !origins.has(origin) || origin === "null" || origin.includes(apiKey)) {
+      return errorResponse(responseHeaders(), 403, "Origin is not allowed.");
+    }
+    const headers = responseHeaders(origin);
+    if (new URL(request.url).pathname !== path)
+      return errorResponse(headers, 404, "Model route not found.");
+    if (request.method === "OPTIONS") return preflight(request, headers);
+    if (request.method !== "POST") {
+      headers.set("allow", "POST, OPTIONS");
+      return errorResponse(headers, 405, "Method is not allowed.");
+    }
+    if (mediaType(request.headers) !== "application/json") {
+      return errorResponse(headers, 415, "Expected a JSON request.");
+    }
+
+    try {
+      if (!(await withinRateLimit(request, rateLimit))) {
+        return errorResponse(headers, 429, "Model rate limit reached.");
+      }
+    } catch {
+      return errorResponse(headers, 503, "Model rate limit is unavailable.");
+    }
+
+    let body: unknown;
+    try {
+      body = request.body
+        ? JSON.parse(await readUtf8(request.body, request.signal, maxBodyBytes))
+        : undefined;
+    } catch (error) {
+      return error instanceof BodyTooLarge
+        ? errorResponse(headers, 413, "Model request is too large.")
+        : errorResponse(headers, 400, "Invalid JSON request.");
+    }
+    if (
+      !isRecord(body) ||
+      !isPositiveInteger(body.max_tokens) ||
+      !Array.isArray(body.messages) ||
+      (body.stream !== undefined && typeof body.stream !== "boolean")
+    ) {
+      return errorResponse(headers, 400, "Invalid model request.");
+    }
+    const price = typeof body.model === "string" ? prices.get(body.model) : undefined;
+    if (!price) return errorResponse(headers, 403, "Model is not allowed.");
+    if (
+      body.tools !== undefined &&
+      (!Array.isArray(body.tools) ||
+        body.tools.length > maxToolsPerRequest ||
+        !body.tools.every(customTool))
+    ) {
+      return errorResponse(headers, 400, "Invalid or too many model tools.");
+    }
+
+    let day: string;
+    try {
+      day = now().toISOString().slice(0, 10);
+      if (day <= blockedThroughDay) return errorResponse(headers, 503, budgetError);
+      const total = await spend.store.add(day, 0);
+      if (!validSpendTotal(total)) return errorResponse(headers, 503, budgetError);
+      if (total >= spend.dailyCapMicroDollars)
+        return errorResponse(headers, 429, "Daily model budget reached.");
+    } catch {
+      return errorResponse(headers, 503, budgetError);
+    }
+
+    const finishSpend: FinishSpend = async (cost) => {
+      try {
+        const added = cost ?? spend.dailyCapMicroDollars;
+        if (validSpendTotal(await spend.store.add(day, added), added)) return true;
+      } catch {
+        // An accounting write failure closes admission for this instance for the day.
+      }
+      if (day > blockedThroughDay) blockedThroughDay = day;
+      return false;
+    };
+
+    const admitted = Object.fromEntries(
+      allowedFields.filter((name) => Object.hasOwn(body, name)).map((name) => [name, body[name]]),
+    );
+    admitted.max_tokens = Math.min(body.max_tokens, maxTokensCap);
+    let response: Response;
+    try {
+      response = await send(target, {
+        method: "POST",
+        headers: new Headers(outboundHeaders),
+        body: JSON.stringify(admitted),
+        redirect: "error",
+      });
+    } catch {
+      return errorResponse(headers, 502, upstreamError);
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      const status = response.status >= 400 && response.status < 600 ? response.status : 502;
+      return errorResponse(headers, status, "Model upstream rejected the request.");
+    }
+
+    if (mediaType(response.headers) === "text/event-stream" && response.body) {
+      headers.set("content-type", "text/event-stream");
+      return new Response(meteredStream(response.body, apiKey, price, finishSpend), { headers });
+    }
+
+    let cost: number;
+    let json: string;
+    try {
+      const value: unknown = await response.json();
+      if (!isRecord(value) || value.type === "error") throw new Error("Invalid upstream response.");
+      const meter = new UsageMeter();
+      meter.observe(value.usage);
+      cost = meter.cost(price);
+      json = JSON.stringify(value);
+    } catch {
+      if (!(await finishSpend())) return errorResponse(headers, 503, budgetError);
+      return errorResponse(headers, 502, upstreamError);
+    }
+    if (!(await finishSpend(cost))) return errorResponse(headers, 503, budgetError);
+    if (json.includes(encodedKey)) return errorResponse(headers, 502, upstreamError);
+
+    headers.set("content-type", "application/json");
+    return new Response(json, { headers });
+  };
+}
+
+function validSpendTotal(total: number, minimum = 0): boolean {
+  return Number.isSafeInteger(total) && total >= minimum;
+}

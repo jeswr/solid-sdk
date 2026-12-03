@@ -92,6 +92,7 @@
     "@jeswr/pod-connectors",
     "@jeswr/pod-media-loader",
     "@jeswr/agent-model",
+    "@jeswr/agent-model-anthropic",
     "@jeswr/agent-channels",
     "@jeswr/agent-mandate",
     "@jeswr/agent-reference",
