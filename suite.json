@@ -97,6 +97,7 @@
     "@jeswr/agent-channels",
     "@jeswr/agent-mandate",
     "@jeswr/agent-reference",
+    "@jeswr/x402-seller",
     "@jeswr/agent-gate-adapter",
     "@jeswr/agent-executor",
     "@jeswr/agent-audit",
@@ -241,6 +242,11 @@
     {
       "slug": "agent-chat",
       "name": "@jeswr/app-agent-chat",
+      "kind": "application"
+    },
+    {
+      "slug": "errand-test-shop",
+      "name": "@jeswr/app-errand-test-shop",
       "kind": "application"
     }
   ],
