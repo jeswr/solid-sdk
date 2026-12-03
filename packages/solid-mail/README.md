@@ -10,7 +10,8 @@
 
 Browser-safe live RDF wrappers for `Message`, `Thread`, `Folder` and `Attachment`,
 plus `MailboxDataset`, `parseMailbox` and synchronous `serialiseToTurtle`. The API
-follows the model in `apps/suite/src/apps/mail/lib/model/`; apps switch separately.
+follows the model in `apps/suite/src/apps/mail/lib/model/`; Suite Mail and Pod Mail
+both use it.
 Storage I/O, operations, importing, paths, Type Index and HTML helpers stay in apps.
 
 Install in the workspace with `"@jeswr/solid-mail": "workspace:*"`.
@@ -33,6 +34,15 @@ Read state derives from `dateRead`. `Thread.markThread()` adds both
 `schema:Conversation` and `sioc:Thread`; mailbox enumeration selects the former.
 Wrapping an attachment at its binary IRI never adds a type automatically.
 Decoded `bodyHtml` is inert data and must be sanitized before rendering.
+
+Pod data is untrusted, so IRI fields are scheme-checked. `sender`, `to`, `cc` and
+`bcc` hold `mailto:` or http(s) IRIs; `attachments`, `encoding`, `partOfThread`,
+`inReplyTo`, `folderIris` and both `messageIris` sets hold http(s) IRIs only. No
+field admits an IRI with credentials. A stored value outside this policy
+(`javascript:`, `data:`, `file:`, `urn:` and so on) reads as absent and stays in the
+document; writing one throws `TypeError`, and `delete`/`clear` still remove it.
+`isHttpIri` and `isAddressIri` are exported. An accepted IRI may still point outside
+the user's pod: check the origin before fetching it with credentials.
 
 The root and `/message`, `/thread`, `/folder`, `/attachment`, `/mailbox`,
 `/serialise` and `/vocab` entries expose the corresponding model modules.
@@ -64,8 +74,9 @@ hand-composed and no required shape constraint is bypassed.
 
 The committed config uses `self` subjects, keeping caller-provided subject IRIs,
 and disables text sanitization to preserve decoded mail text and HTML exactly.
-There are no defaults, whitespace normalization, IRI canonicalization or
-HTTP-only filters; safe absolute `mailto:`, `urn:` and HTTP(S) IRIs remain valid.
+There are no defaults, whitespace normalization or IRI canonicalization. The
+facade (`src/iri.ts`) adds the scheme policy described above; subject IRIs are not
+scheme-checked, so a safe absolute `urn:` subject remains valid.
 The document parser keeps the app's existing fetch-rdf defaults and Turtle format.
 
 ## Exact divergences
@@ -93,6 +104,9 @@ pinned in `test/compatibility.test.ts`:
   item never hides the valid ones. Invalid IRI fields drop on read/write (clearing a scalar on write);
   invalid type-set additions throw. Safe absolute IRIs preserve their exact
   lexical spelling.
+- IRI field values are scheme-checked (see above): a `javascript:`, `data:`,
+  `file:`, `urn:` or credentialed value, which both app models returned, reads as
+  absent, and writing one throws `TypeError` instead of storing it.
 
 The generated wrappers additionally expose `id`, `isInstance` and `mark()`.
 `isInstance` recognizes data-graph subclasses. Existing mailbox enumeration stays
@@ -115,7 +129,7 @@ The shared package follows suite's newer model. Compared with `apps/pod-mail`:
   folder slugs and prefix map otherwise behave identically.
 
 These are model-scope differences. Each app retains its own I/O, paths, importer,
-operations and Type Index behavior for the later switch PRs.
+operations and Type Index behavior.
 
 The excluded directory surfaces also differ. Suite's Type Index registration
 clears an existing instance/container value when that location is omitted;
@@ -135,7 +149,7 @@ after saving, optionally from another dataset. Pod-mail defaults to global fetch
 uses `loadOrEmpty`, separate error subclasses/`mapFetchError`, ordinary fetch-rdf
 limits, allows an explicit unconditional save without an ETag, accepts any
 non-null ETag and leaves loaded metadata unchanged after save. These differences
-are outside the shared package and must stay separate during the app switches.
+are outside the shared package and stay separate.
 
 ## Development
 

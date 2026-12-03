@@ -103,12 +103,10 @@
   ],
   "personDecisions": [
     {
-      "action": "transfer",
-      "decider": "principal"
+      "action": "transfer"
     },
     {
-      "action": "distribute",
-      "decider": "principal"
+      "action": "distribute"
     }
   ],
   "readings": [

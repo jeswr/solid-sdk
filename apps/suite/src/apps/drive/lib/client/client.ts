@@ -155,14 +155,21 @@ export interface DriveClient {
     url: string,
     options?: { ifMatch: string; readonly verifyHeaders?: ResourceAssertion["verifyHeaders"] },
   ): Promise<DriveItem>;
-  read(url: string): Promise<Blob>;
+  read(url: string, options?: ReadOptions): Promise<Blob>;
   /**
    * The body when it is at most `limit` bytes, else `undefined`. Checks Content-Length first and
    * stops reading at the cap, so an oversized or lying response never fills memory.
    */
-  readLimited(url: string, limit: number): Promise<Blob | undefined>;
+  readLimited(
+    url: string,
+    limit: number,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<Blob | undefined>;
   /** Bytes and validator from the same GET, for subsequent conditional deletion. */
-  readVersion(url: string): Promise<{
+  readVersion(
+    url: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<{
     body: Blob;
     etag?: string;
     /** The GET's Content-Type, including its declared charset. */
@@ -267,6 +274,29 @@ export type DriveErrorKind =
   | "upload-not-certified"
   | "partial-failure"
   | "invalid-trash-record";
+
+export interface ReadOptions {
+  /** Cancels the request and the body read. */
+  readonly signal?: AbortSignal;
+  /**
+   * Most bytes to read: a larger Content-Length is refused before the body is read, and the
+   * body read stops at the cap. Either way the read rejects with {@link ReadLimitError}.
+   */
+  readonly limit?: number;
+  /**
+   * Read as `readLimited` does: the URL and the final response must be in the signed-in
+   * storage and redirects are refused. For bytes handed to the OS (native saves).
+   */
+  readonly ownStorage?: boolean;
+}
+
+/** A bounded read found a body over its `limit`. */
+export class ReadLimitError extends Error {
+  constructor(readonly url: string) {
+    super(`Larger than the read limit at ${url}`);
+    this.name = "ReadLimitError";
+  }
+}
 
 export class DriveError extends Error {
   constructor(
@@ -750,9 +780,12 @@ export function createSolidDriveClient(options: {
     };
   };
 
-  const readVersion: DriveClient["readVersion"] = async (url) => {
+  const readVersion: DriveClient["readVersion"] = async (url, opts) => {
     await provision.check(url);
-    const response = await ensureOk(await http(url), url);
+    const response = await ensureOk(
+      await (opts?.signal ? http(url, { signal: opts.signal }) : http(url)),
+      url,
+    );
     rememberType(url, response.headers);
     const body = await response.blob();
     const etag = response.headers.get("etag");
@@ -772,8 +805,6 @@ export function createSolidDriveClient(options: {
       discovery: access.endpointCapture(url, response.headers),
     };
   };
-
-  const read: DriveClient["read"] = async (url) => (await readVersion(url)).body;
 
   // Native preview and save reads hand bytes to the OS, so they stay inside the
   // signed-in pod: the request and the final response must both be in storage,
@@ -796,15 +827,39 @@ export function createSolidDriveClient(options: {
     }
   };
 
-  const readLimited: DriveClient["readLimited"] = async (url, limit) => {
+  const readLimited: DriveClient["readLimited"] = async (url, limit, opts) => {
     if (!inStorage(url)) throw new DriveError("forbidden", 403, url);
     await provision.check(url);
-    const response = await ensureOk(await http(url, { redirect: "error" }), url);
+    const response = await ensureOk(
+      await http(url, { redirect: "error", ...(opts?.signal ? { signal: opts.signal } : {}) }),
+      url,
+    );
     if (response.redirected || (response.url !== "" && !inStorage(response.url))) {
       await response.body?.cancel().catch(() => undefined);
       throw new DriveError("forbidden", 403, url);
     }
     rememberType(url, response.headers);
+    return boundedBody(response, limit);
+  };
+
+  const read: DriveClient["read"] = async (url, opts = {}) => {
+    const signal = opts.signal ? { signal: opts.signal } : {};
+    if (opts.ownStorage) {
+      const body = await readLimited(url, opts.limit ?? Number.POSITIVE_INFINITY, signal);
+      if (!body) throw new ReadLimitError(url);
+      return body;
+    }
+    if (opts.limit === undefined) return (await readVersion(url, signal)).body;
+    await provision.check(url);
+    const response = await ensureOk(await http(url, signal), url);
+    rememberType(url, response.headers);
+    const body = await boundedBody(response, opts.limit);
+    if (!body) throw new ReadLimitError(url);
+    return body;
+  };
+
+  /** The body when it is at most `limit` bytes; stops reading once it is over. */
+  async function boundedBody(response: Response, limit: number): Promise<Blob | undefined> {
     const type = response.headers.get("content-type") ?? "";
     const declared = response.headers.get("content-length");
     if (declared !== null && Number(declared) > limit) {
@@ -829,7 +884,7 @@ export function createSolidDriveClient(options: {
       parts.push(value);
     }
     return new Blob(parts as BlobPart[], { type });
-  };
+  }
 
   const readRdf: DriveClient["readRdf"] = async (url) => {
     await provision.check(url);

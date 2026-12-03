@@ -261,7 +261,14 @@
           "id": "urn:rule:refer",
           "type": "permission",
           "action": "use",
-          "target": "urn:op:health-referral"
+          "target": "urn:op:health-referral",
+          "approvals": {
+            "count": 1,
+            "roles": [
+              "clinician"
+            ],
+            "distinctFromRequester": false
+          }
         }
       ],
       "withApproval": []

@@ -10,7 +10,7 @@
       "tests": ["test/did.test.ts", "test/webid.test.ts"],
       "traces": ["mortgage-main--identity-did.json", "mortgage-main--identity-webid.json"],
       "reasons": [],
-      "note": "Each identity suite specifies its name form for agents, principals and operators."
+      "note": "Each identity profile specifies its name form for agents, principals and operators."
     },
     {
       "id": "ID-2",
@@ -19,7 +19,7 @@
       "tests": ["test/did.test.ts", "test/webid.test.ts"],
       "traces": ["mortgage-main--identity-did.json", "mortgage-main--identity-webid.json"],
       "reasons": [],
-      "note": "The suite specifies the key discovery endpoint and the independently established trust basis."
+      "note": "The profile specifies the key discovery endpoint and the independently established trust basis."
     },
     {
       "id": "ID-3",
@@ -28,7 +28,7 @@
       "tests": ["test/webid.test.ts", "test/did.test.ts"],
       "traces": ["mortgage-main--profile-key-swapped--identity-webid.json"],
       "reasons": [],
-      "note": "The suite defines the evidence of name control and keeps it separate from source and mandate decisions."
+      "note": "The profile defines the evidence of name control and keeps it separate from source and mandate decisions."
     },
     {
       "id": "ID-4",
@@ -50,7 +50,7 @@
       ],
       "traces": ["mortgage-main--identity-webid.json", "mortgage-main--identity-did.json"],
       "reasons": ["unknown-key"],
-      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The scenario schema cannot express rotation. Requiring validUntil remains a profile choice."
+      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The scenario schema cannot express rotation. Requiring validUntil remains an identity profile choice."
     },
     {
       "id": "ID-5",
@@ -79,7 +79,7 @@
       "tests": [],
       "traces": [],
       "reasons": [],
-      "note": "The suite states whether identifiers are linkable across relationships and whether scoped names can be used."
+      "note": "The profile states whether identifiers are linkable across relationships and whether scoped names can be used."
     },
     {
       "id": "ID-7",
@@ -88,7 +88,7 @@
       "tests": ["test/anonymous.test.ts", "test/anonymous-alternative.test.ts"],
       "traces": ["mortgage-main--identity-anonymous.json"],
       "reasons": [],
-      "note": "The suite describes when an unnamed requester is acceptable and which operations remain public."
+      "note": "The profile describes when an unnamed requester is acceptable and which operations remain public."
     }
   ]
 }

@@ -54,17 +54,54 @@ export function encodeRef(url: string): string {
   return toBase64Url(assertHttpUrl(url).href);
 }
 
+/** Options for `decodeRef`. */
+export interface DecodeRefOptions {
+  /**
+   * A storage root (an absolute http(s) container URL). When given, `decodeRef` only accepts a
+   * URL inside it: the same origin (scheme, host and port, so `http:` never passes for an
+   * `https:` root), a path at or below the root's path on a segment boundary, no userinfo, and
+   * no remaining segment that is a percent-encoded dot segment or contains an encoded `/` or `\`.
+   * A missing trailing slash on the root is added, so `/alice` scopes to `/alice/`.
+   */
+  within?: string;
+}
+
+/** Normalises a storage root for `within`. @throws {TypeError} For anything but an http(s) root. */
+function storageRoot(within: string): URL {
+  const root = assertHttpUrl(within);
+  if (root.username || root.password || root.search || root.hash)
+    throw new TypeError("within must be a storage root without userinfo, query or fragment");
+  if (!root.pathname.endsWith("/")) root.pathname = `${root.pathname}/`;
+  return root;
+}
+
+/** A path segment a server could read as `.`/`..` or as more than one segment once decoded. */
+const unsafeSegment = /^(?:\.|%2e){1,2}$|%2f|%5c/i;
+
+function isWithin(url: URL, root: URL): boolean {
+  if (url.origin !== root.origin || url.username || url.password) return false;
+  if (!url.pathname.startsWith(root.pathname)) return false;
+  return url.pathname
+    .slice(root.pathname.length)
+    .split("/")
+    .every((segment) => !unsafeSegment.test(segment));
+}
+
 /**
  * Reverses `encodeRef`. Only canonical references decode: the base64url must be the canonical
  * encoding and the URL must already be in its normalised form, so each resource has exactly one
- * reference. URLs with userinfo never decode. A decoded URL can name any http(s) origin; scoping
- * it to the user's storage is the route's job.
- * @throws {RefError} For anything else; routes render their 404 page.
+ * reference. URLs with userinfo never decode. Without `within`, a decoded URL can name any http(s) origin and scoping it to the
+ * user's storage is the route's job; with `within`, a URL outside that storage root is refused.
+ * @throws {RefError} For anything else, including a URL outside `within`; routes render 404.
+ * @throws {TypeError} When `within` is not an http(s) URL, or has userinfo, a query or a fragment.
  */
-export function decodeRef(ref: string): string {
+export function decodeRef(ref: string, options: DecodeRefOptions = {}): string {
+  const root = options.within === undefined ? undefined : storageRoot(options.within);
   try {
     const href = fromBase64Url(ref);
-    if (assertHttpUrl(href).href !== href) throw new RefError(ref);
+    const url = assertHttpUrl(href);
+    if (url.href !== href) throw new RefError(ref);
+    if (root && !isWithin(url, root)) throw new RefError(ref);
     return href;
   } catch {
     throw new RefError(ref);

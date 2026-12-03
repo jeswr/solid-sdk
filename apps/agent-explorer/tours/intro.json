@@ -70,7 +70,7 @@
       "state": "scenario=mortgage-main&config=transport-email&step=11&level=checks&focus=sams-agent.message-out",
       "target": "config.transport",
       "title": "Switch a layer",
-      "text": "Each selector picks one suite for one layer. Here the transport is email. The checks give the same answers, and the timeline marks the steps whose outline changed."
+      "text": "Each selector picks one profile for one layer. Here the transport is email. The checks give the same answers, and the timeline marks the steps whose outline changed."
     },
     {
       "view": "explore",

@@ -149,6 +149,16 @@
   object-fit: contain;
   min-height: 0;
 }
+.sld-canvas img.sld-drawing {
+  flex: 1 1 0;
+  width: 100%;
+  max-height: 100%;
+}
+/* A thumbnail's drawing waits here until it scrolls into view. */
+.sld-picture-slot {
+  display: block;
+  min-height: 1px;
+}
 .sld-columns {
   display: flex;
   gap: 6%;
@@ -174,6 +184,11 @@
 }
 .sld-markdown pre {
   white-space: pre-wrap;
+}
+.sld-editor-header .sld-share-help {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: end;
 }
 .sld-editor-header > input {
   max-width: 24rem;

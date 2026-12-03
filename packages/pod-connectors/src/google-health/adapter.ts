@@ -7,6 +7,7 @@ import { IntegrationSyncError } from "../core/errors.js";
 import { MAX_FUTURE_SKEW_MS } from "../core/state.js";
 import type { IntegrationAdapter } from "../core/types.js";
 import {
+  API,
   DAY_MS,
   DEFAULT_LIMITS,
   DEFAULT_LOOKBACK_DAYS,
@@ -181,6 +182,7 @@ export function createGoogleHealthAdapter({
       ],
     },
     oauth: createGoogleOAuthConfig("health"),
+    apiOrigins: [new URL(API).origin],
     createSourceAuth: (config, token, fetch) =>
       createGoogleHealthSourceAuth({ config, token, fetch }),
     // Synthetic fixtures moved by whole days so demos fall inside the first-import lookback.

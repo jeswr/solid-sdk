@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -89,7 +90,9 @@ The browser map substitutes loaders that report the archives are unavailable.
 
 `pnpm run traces` (after `pnpm run build`) writes every trace to
 `traces/<scenario>--<configuration>.json` (plus `traces/index.json`); the Turbo `test` task
-runs it first. Expected outlines are committed in `outlines/`; a test fails when a
+runs it first. Scenario configurations run in parallel child processes, one per core
+(`--jobs=<n>` sets the count; `--jobs=1` and `--record-outlines` run in one process), and
+results are written in the same order as a sequential run. Expected outlines are committed in `outlines/`; a test fails when a
 run departs from them. After an intended change, use `pnpm run scenarios --record-outlines`
 and review the diff. The five maintained mortgage outlines retain their original array format.
 
@@ -508,6 +511,16 @@ The store ontology and SHACL shapes are published in `vocab/answerable-stores.tt
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
 `vocab/context/store-v1.jsonld` context is for display. The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.
+
+The closed lists of the specification (reason codes, verdicts, outcomes, message kinds,
+checks, methods, uses and purposes) are published as SKOS concept schemes in
+`vocab/answerable-registries.ttl`. It adds SKOS statements about the terms that
+`vocab/answerable.ttl` defines and renames none of them. Layers, profiles and configurations
+are described with W3C PROF in `vocab/answerable-profiles.ttl`, and
+`vocab/answerable-profiles.shacl.ttl` checks that a configuration names exactly one profile
+for each layer. New identifiers are under `https://answerableagents.org/ns/`. The engine
+does not load these three files; `test/registries-profiles.test.ts` keeps them in step with
+the specification documents and the engine's lists.
 
 A range shown to a forum proves less about the implementation statement than the whole
 record does. The peer's anchor receipt carries the statement digest that the subject gave

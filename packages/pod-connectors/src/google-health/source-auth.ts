@@ -37,25 +37,39 @@ function rollupQuery(input: string | Request, init: RequestInit | undefined): bo
 }
 
 const TOKEN_RESOURCE = "Google OAuth token endpoint";
+/** RFC 6749 section 5.2 codes that name the client or the request, not the user's grant. */
+const CONFIGURATION_ERRORS: ReadonlySet<string | undefined> = new Set([
+  "invalid_client",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_request",
+  "invalid_scope",
+]);
 
 async function readRefreshResponse(res: Response, budget: RunBudget, signal: AbortSignal) {
   if (res.ok) return readJson(res, ID, TOKEN_RESOURCE, 64 * 1024, budget, signal);
   let body: unknown;
-  if (res.status === 400 || res.status === 403) body = await readGoogleError(res, budget, signal);
+  if ([400, 401, 403].includes(res.status)) body = await readGoogleError(res, budget, signal);
   else void res.body?.cancel().catch(() => {});
   if (res.status === 429 || (res.status === 403 && quotaDenied(body)))
     throw new RateLimitedError(ID, TOKEN_RESOURCE);
-  const temporary =
-    res.status === 400 &&
-    record(body) &&
-    (body.error === "temporarily_unavailable" || body.error === "server_error");
-  // Includes OAuth invalid_grant (400) for an expired or revoked refresh credential.
-  if (!temporary && [400, 401, 403].includes(res.status))
+  const code = record(body) && typeof body.error === "string" ? body.error : undefined;
+  // Client authentication or request shape: a host configuration fault that a new user grant
+  // cannot repair. RFC 6749 section 5.2 answers a failed client authentication with 401.
+  if (res.status === 401 || (res.status === 400 && CONFIGURATION_ERRORS.has(code)))
+    throw new IntegrationAuthError(
+      ID,
+      "not-configured",
+      "Google refused the token client configuration. Check the Google OAuth client settings.",
+    );
+  // An expired or revoked refresh credential (400 invalid_grant), or a denied account (403).
+  if (res.status === 403 || (res.status === 400 && code === "invalid_grant"))
     throw new IntegrationAuthError(
       ID,
       "reauthorise",
       "Google token refresh failed. Re-authorize Google Health.",
     );
+  // Temporary errors and unrecognised 400 answers (e.g. a broken token proxy) are sync errors.
   throw new IntegrationSyncError(ID, `Google token refresh failed (${res.status}).`, {
     status: res.status,
   });
@@ -208,7 +222,13 @@ export function createGoogleHealthSourceAuth(options: {
         refreshing ??= refresh().finally(() => {
           refreshing = undefined;
         });
-        await refreshing;
+        const shared = refreshing;
+        // A cancelled caller leaves at once; the shared refresh still completes in the
+        // background, so a rotated credential is kept and delivered to the sink.
+        if (signal) {
+          shared.catch(() => {});
+          await during(signal, () => shared);
+        } else await shared;
       }
       signal?.throwIfAborted();
       return auth().fetch(snapshot.input, forwarded);

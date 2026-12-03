@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import type { ActionProposal } from "@jeswr/agent-model";
 import { approvalPreview, proposalTermsDigest } from "./executor.js";
 import type { AccountRef, OutboxEntry, RenderableProposal, SendBinding } from "./types.js";
@@ -29,7 +30,9 @@ export function createOutboxProjector(options: {
     const id = proposal.intent.binding;
     const binding = bindings.get(id);
     const account = accounts.get(id);
-    if (binding?.id !== id || !account) throw new ProposalRefusedError("unsupported-binding");
+    // A binding that cannot preview its wire can never be approved: refuse before signing.
+    if (binding?.id !== id || !account || typeof binding.send?.preview !== "function")
+      throw new ProposalRefusedError("unsupported-binding");
 
     const expected = { proposalId: proposal.id, conversation: proposal.intent.conversation };
     const release = await options.sign(proposal);

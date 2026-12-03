@@ -36,7 +36,15 @@ search); `./react` keeps re-exporting the same bindings.
   URLs with userinfo never encode or decode (`TypeError` / `RefError`); identifier refs also
   reject `.`/`..` path segments (including `%2e`). An identifier ref is an RDF term to compare
   with data, never a URL to fetch, link or prefix-check (it is not normalised).
-  A decoded ref may name any http(s) origin: routes must still scope it to the user's storage before fetching or linking.
+  A decoded ref may name any http(s) origin: routes must still scope it to the user's storage
+  before fetching or linking. `decodeRef(ref, { within: storageRoot })` does that scoping and
+  throws `RefError` (render 404) for a URL outside the root: another origin (scheme, host or
+  port, so `http:` fails for an `https:` root), a path that is not at or below the root's path on
+  a segment boundary (`/alice-evil/` and `/alice` both fail for `/alice/`; a root without a
+  trailing slash gets one), userinfo, or a segment holding `%2F`/`%5C` or an encoded dot segment.
+  Dot segments are already resolved by the canonical-URL check, so `/alice/../bob` is `/bob`. An
+  invalid root (not http(s), or with userinfo, query or fragment) throws `TypeError`. Prefer
+  `within` whenever the route knows the storage root; `DecodeRefOptions` is exported.
 - `classifyError(error, online = navigator.onLine)` maps errors to the 01-§9 UI categories that
   suite-ui's `errorStateCopy` renders (A-7). The mapping table:
   - every `StorageErrorCode` by code: `network` becomes `offline` when offline, else `unreachable`;

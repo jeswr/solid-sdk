@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -70,6 +71,8 @@ interface PendingRecovery {
 }
 
 /** One owner for the CRDT, mirrors and serial snapshot queue, independent of React mounts. */
+/** A reconnect pending this long is presumed hung and no longer shared. */
+export const RECONNECT_STALE_MS = 120_000;
 export class DocumentPersistence {
   doc = new Doc();
   private readonly automaticVersions = new AutomaticVersions();
@@ -126,6 +129,8 @@ export class DocumentPersistence {
   private invalidVersion: number | undefined;
   private tail: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The reconnect in flight and when it started; callers share it (single flight). */
+  private reconnecting: { run: Promise<void>; started: number } | undefined;
   private stopped = false;
   private opened = false;
   private needsFullState = false;
@@ -1463,7 +1468,25 @@ export class DocumentPersistence {
       this.markDirty();
     }
   }
-  async reconnect() {
+  /**
+   * Single flight: the retry timer, the `online` event and poll merging share one
+   * run, so two provider reconciliations never race. A run pending longer than
+   * RECONNECT_STALE_MS is presumed hung (a stalled fetch) and a fresh one starts.
+   */
+  reconnect(): Promise<void> {
+    const now = Date.now();
+    const current = this.reconnecting;
+    if (current && now - current.started < RECONNECT_STALE_MS) return current.run;
+    const flight = {
+      started: now,
+      run: this.reconnectOnce().finally(() => {
+        if (this.reconnecting === flight) this.reconnecting = undefined;
+      }),
+    };
+    this.reconnecting = flight;
+    return flight.run;
+  }
+  private async reconnectOnce() {
     if (this.stopped) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
       this.online = false;

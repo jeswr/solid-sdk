@@ -39,6 +39,7 @@ describe("Drive listing presentation", () => {
       { id: "7d", label: "Last 7 days" },
       { id: "30d", label: "Last 30 days" },
       { id: "year", label: "This year" },
+      { id: "custom", label: "Custom" },
     ]);
     expect(Object.values(TYPE_FILTER_LABELS)).toEqual([
       "Folders",

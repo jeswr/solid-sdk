@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c)
@@ -31,13 +34,19 @@ import { Store } from "n3";
 import { z } from "zod";
 import { digestOf, isIri } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
-import { instantClockTick, isIsoInstant } from "../core/schema.js";
+import {
+  instantAtOrBefore,
+  instantBefore,
+  instantNanoseconds,
+  isIsoInstant,
+} from "../core/schema.js";
 import type {
   ActionIntent,
   AuthorisationDecision,
   Iri,
   VerificationResult,
 } from "../core/types.js";
+import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import { scopedId } from "../model/named-values.js";
 import type { SigningKey } from "./jws.js";
@@ -101,13 +110,7 @@ const rule = z
     assigner: z.string().optional(),
     constraints: z.array(constraint).max(16).optional(),
     duties: z.array(z.unknown()).max(8).optional(),
-    approvals: z
-      .strictObject({
-        count: z.number().int().min(1).max(16),
-        roles: z.array(z.string()).min(1),
-        distinctFromRequester: z.boolean(),
-      })
-      .optional(),
+    approvals: approvalsRuleSchema.optional(),
     limit: z
       .strictObject({
         perAction: z.number().nonnegative(),
@@ -131,7 +134,19 @@ const policy = z
     prohibitions: z.array(rule).max(64).optional(),
     obligations: z.array(z.unknown()).max(16).optional(),
   })
-  .strict();
+  .strict()
+  .refine((p) => {
+    const ids = [
+      ...(p.permissions ?? []),
+      ...(p.prohibitions ?? []),
+      ...(p.obligations ?? []),
+    ].flatMap((rule) =>
+      typeof rule === "object" && rule !== null && "id" in rule && typeof rule.id === "string"
+        ? [rule.id]
+        : [],
+    );
+    return new Set(ids).size === ids.length;
+  }, "duplicate rule ids within a policy");
 
 export const standingRuleSchema = z.strictObject({
   id: iri,
@@ -176,9 +191,15 @@ export const mandateSchema = z
   })
   .strict();
 
+export type MandateRule = OdrlRule & { readonly approvals?: ApprovalsRule };
+type MandatePolicy = Omit<OdrlPolicy, "permissions" | "prohibitions"> & {
+  readonly permissions?: readonly MandateRule[];
+  readonly prohibitions?: readonly MandateRule[];
+};
+
 export type OwnerMandate = Omit<z.infer<typeof mandateSchema>, "autonomous" | "withApproval"> & {
-  readonly autonomous: OdrlPolicy;
-  readonly withApproval: OdrlPolicy;
+  readonly autonomous: MandatePolicy;
+  readonly withApproval: MandatePolicy;
 };
 
 export interface LoadedMandate {
@@ -289,6 +310,8 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
   };
 }
 
+const originalPayeeRule = Symbol("original payee rule");
+
 /** Scope pay rules before invoking the selected policy engine. */
 export function evaluateMandatePolicy(
   engine: PolicyEngine,
@@ -321,9 +344,15 @@ export function evaluateMandatePolicy(
       )
         return [];
       // With no verified payee, the recipient cannot narrow an otherwise applicable prohibition.
-      return [{ ...rule, constraints: constraints.filter((c) => c.leftOperand !== "recipient") }];
+      return [
+        {
+          ...rule,
+          [originalPayeeRule]: rule,
+          constraints: constraints.filter((c) => c.leftOperand !== "recipient"),
+        },
+      ];
     });
-  return engine.evaluate(
+  const verdict = engine.evaluate(
     {
       ...policy,
       permissions: scope(policy.permissions, false),
@@ -331,6 +360,10 @@ export function evaluateMandatePolicy(
     },
     request,
   );
+  const matched = verdict.matchedPermission;
+  return matched && originalPayeeRule in matched
+    ? { ...verdict, matchedPermission: matched[originalPayeeRule] as OdrlRule }
+    : verdict;
 }
 
 export function isPayeeScopedRule(rule?: OdrlRule): boolean {
@@ -347,10 +380,11 @@ export function actionDigest(intent: ActionIntent): string {
 export const NO_MANDATE_GRANT = "no applicable grant in the mandate (deny by default)";
 
 export function mandateWindowFailure(mandate: OwnerMandate, at: string): string | undefined {
-  const now = Date.parse(at);
-  if (now < Date.parse(mandate.validFrom)) return "mandate-invalid: not yet valid";
-  if (now >= Date.parse(mandate.validUntil)) return "mandate-invalid: expired";
+  if (!instantAtOrBefore(mandate.validFrom, at)) return "mandate-invalid: not yet valid";
+  if (!instantBefore(at, mandate.validUntil)) return "mandate-invalid: expired";
 }
+
+export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
 
 export interface EvaluateInput {
   readonly loaded: (Pick<LoadedMandate, "mandate" | "digest"> & Partial<LoadedMandate>) | undefined;
@@ -364,6 +398,8 @@ export interface EvaluateInput {
   readonly approvals?: ReadonlyMap<string, { id: Iri; decision: "approve" | "deny" }>;
   /** The declared policy module (default: `@jeswr/solid-odrl`). Never falls back. */
   readonly engine?: PolicyEngine;
+  readonly requiresPerson?: boolean;
+  readonly onMatchedPermission?: (match: MatchedMandatePermission) => void;
 }
 
 /**
@@ -440,7 +476,31 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       reason: `prohibited (with-approval policy): ${withApproval.reason}`,
     };
   }
-  if (auto.effect === "permit") {
+  // An evaluator must identify the permission before its local approval or limit can be enforced.
+  if (
+    (
+      [
+        [auto, m.autonomous],
+        [withApproval, m.withApproval],
+      ] as const
+    ).some(
+      ([verdict, policy]) =>
+        verdict.effect === "permit" &&
+        !verdict.matchedPermission &&
+        policy.permissions?.some((rule) => rule.approvals || "limit" in rule),
+    )
+  )
+    return {
+      ...base,
+      outcome: "indeterminate",
+      reason: "the evaluator did not identify the matched permission",
+    };
+  if (
+    auto.effect === "permit" &&
+    (!input.requiresPerson || (auto.matchedPermission as MandateRule | undefined)?.approvals)
+  ) {
+    if (auto.matchedPermission)
+      input.onMatchedPermission?.({ rule: auto.matchedPermission, withApproval: false });
     return {
       ...base,
       outcome: "permit",
@@ -450,7 +510,9 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     };
   }
   if (withApproval.effect === "permit") {
-    const approval = input.approvals?.get(digest);
+    const rule = withApproval.matchedPermission as MandateRule | undefined;
+    if (rule) input.onMatchedPermission?.({ rule, withApproval: true });
+    const approval = rule?.approvals ? undefined : input.approvals?.get(digest);
     const matchedRule = withApproval.matchedRule;
     if (approval?.decision === "approve") {
       return {
@@ -480,7 +542,8 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   return {
     ...base,
     outcome: "deny",
-    reason: NO_MANDATE_GRANT,
+    reason:
+      auto.effect === "permit" && input.requiresPerson ? "approval-required" : NO_MANDATE_GRANT,
   };
 }
 
@@ -583,10 +646,10 @@ export async function verifyApproval(
       verification: check.verification,
     };
   }
-  const now = Date.parse(options.at);
-  const issued = instantClockTick(a.issuedAt);
-  const expires = instantClockTick(a.validUntil);
-  if (!Number.isFinite(now) || !Number.isFinite(issued) || !Number.isFinite(expires)) {
+  const now = instantNanoseconds(options.at);
+  const issued = instantNanoseconds(a.issuedAt);
+  const expires = instantNanoseconds(a.validUntil);
+  if (now === undefined || issued === undefined || expires === undefined) {
     return { ok: false, reason: "malformed", verification: check.verification };
   }
   if (issued > now) {

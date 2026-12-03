@@ -10528,5 +10528,31 @@
     },
     "configuration": "baseline",
     "events": 17
+  },
+  {
+    "file": "named-approver--baseline.json",
+    "scenario": {
+      "id": "named-approver",
+      "title": "A named reviewer approves a note",
+      "steps": {
+        "1": "publish-note.",
+        "2": "review."
+      }
+    },
+    "configuration": "baseline",
+    "events": 21
+  },
+  {
+    "file": "named-approver--unnamed--baseline.json",
+    "scenario": {
+      "id": "named-approver--unnamed",
+      "title": "A named reviewer approves a note: Another reviewer signs instead of the named reviewer.",
+      "steps": {
+        "1": "publish-note.",
+        "2": "review."
+      }
+    },
+    "configuration": "baseline",
+    "events": 15
   }
 ]

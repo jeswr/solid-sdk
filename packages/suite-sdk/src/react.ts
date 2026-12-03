@@ -43,6 +43,7 @@ export {
 export type { ProfileData } from "./react/profile.js";
 export type { SuiteSdkProviderProps } from "./react/provider.js";
 export { SuiteSdkProvider } from "./react/provider.js";
+export type { DecodeRefOptions } from "./refs.js";
 export {
   decodeIdentifierRef,
   decodeRef,

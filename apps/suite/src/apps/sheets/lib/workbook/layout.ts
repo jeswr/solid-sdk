@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { WorkbookLinkError } from "../contract";
 import { workbookLayout } from "../model";
@@ -21,16 +22,21 @@ export function assertWorkbook(root: string, container: string): string {
   return url;
 }
 
-/** A shared workbook is <owner pod>/sheets/<workbook>/ on the reader's storage origin. */
+// One path segment: not dot-prefixed (.acl, .well-known, .meta) and without ;-parameters.
+const SEGMENT = "[^/.;][^/;]*/";
+
+/**
+ * A shared workbook is <owner pod>/sheets/<workbook>/ on the reader's storage origin. The
+ * owner pod sits at the same depth as the reader's pod, and none of its segments is named
+ * `sheets`, so a folder inside a pod (`/bob/private/sheets/a/`) or a workbook's own derived
+ * `sheets/` folder (`/bob/sheets/a/sheets/b/`) is never taken for a workbook.
+ */
 export function assertSharedWorkbook(root: string, container: string): string {
   try {
     const url = workbookLayout(container).container;
-    if (
-      url !== container ||
-      /[%?#]/.test(container) ||
-      // No dot-prefixed (.acl, .well-known, .meta) or ;-parameter segments anywhere.
-      !/^\/(?:[^/.;][^/;]*\/)+sheets\/[^/.;][^/;]*\/$/.test(new URL(url).pathname)
-    )
+    const depth = new URL("../", root).pathname.split("/").length - 2;
+    const shape = new RegExp(`^/(?:(?!sheets/)${SEGMENT}){${depth}}sheets/${SEGMENT}$`);
+    if (url !== container || /[%?#]/.test(container) || !shape.test(new URL(url).pathname))
       throw new WorkbookLinkError();
     return assertWithinPodScope(new URL("/", root).href, url);
   } catch {

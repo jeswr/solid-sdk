@@ -346,7 +346,7 @@ test("overview views render from the index without fetching event data", () => {
       useCases: JSON.parse(
         readFileSync(new URL("../data/use-cases.json", import.meta.url), "utf8"),
       ),
-      specs: [{ id: "01-core", title: "Core", markdown: "# Core\n\nContent." }],
+      specs: [{ id: "01-core", title: "Answerable Core", markdown: "# Answerable Core\n\nContent." }],
     },
   };
   window.self = window.top = window;
@@ -390,7 +390,7 @@ test("overview views render from the index without fetching event data", () => {
   assert.match(output.tests, /7<small>events, 3 checks/);
   assert.match(
     output.layers,
-    new RegExp("<h1>" + model.layers.length + " layers, one suite each</h1>"),
+    new RegExp("<h1>" + model.layers.length + " layers, one profile each</h1>"),
   );
   assert.match(
     output.layers,

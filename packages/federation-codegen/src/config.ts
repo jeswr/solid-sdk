@@ -45,7 +45,7 @@ export interface FieldConfig {
    * Opt-in exact mapping for an `xsd:decimal` field: the TS type becomes `string`
    * holding the exact decimal lexical (scale preserved), never a JS number. Absent ⇒
    * the default number mapping. Rejected on any other datatype (including the integer
-   * subtypes) and alongside `sh:in` / numeric bounds.
+   * subtypes) and alongside `sh:in` or a numeric bound that is not a safe integer.
    */
   decimal?: "exact";
 }
@@ -120,11 +120,95 @@ export interface CodegenConfig {
   entities: AnyEntityConfig[];
 }
 
+/** The guard keys a FieldConfig may set (used by the fidelity traceability check). */
+export const FIELD_CONFIG_GUARD_KEYS = [
+  "nonBlank",
+  "emptyStringDrop",
+  "default",
+  "defaultNow",
+  "materializeDefault",
+  "trim",
+  "dropBlank",
+  "sortOnRead",
+  "sanitizeText",
+  "requiredFailClosed",
+  "iriScheme",
+  "decimal",
+] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A present config value that must be an object. An array or a primitive has no keys to
+ * check, so it would pass the closed-key check and be read as "nothing configured".
+ */
+function assertObject(value: unknown, what: string): value is Record<string, unknown> {
+  if (value === undefined) return false;
+  if (!isRecord(value)) throw new TypeError(`${what} must be an object`);
+  return true;
+}
+
+/** A present object whose every value must be a string (a prefix or link-target map). */
+function assertStringMap(value: unknown, what: string): void {
+  if (!assertObject(value, what)) return;
+  for (const [key, entry] of Object.entries(value))
+    if (typeof entry !== "string") throw new TypeError(`${what} "${key}" must be a string`);
+}
+
+function assertClosedKeys(value: unknown, allowed: readonly string[], what: string): void {
+  if (!assertObject(value, what)) return;
+  for (const key of Object.keys(value))
+    if (!allowed.includes(key)) throw new TypeError(`${what} has unknown key "${key}"`);
+}
+
+const FIELD_CONFIG_KEYS = ["ordered", ...FIELD_CONFIG_GUARD_KEYS] as const;
+
+/**
+ * The config is a closed vocabulary: a misspelt key (`"decimals": "exact"`) would
+ * otherwise be ignored and silently generate the default behaviour (for a decimal, the
+ * lossy number mapping). `$comment` is the one free-text key, at the top level only.
+ * A value of the wrong shape where an object belongs (an array-valued field config, say)
+ * is rejected for the same reason.
+ */
+function assertKnownConfigKeys(config: CodegenConfig): void {
+  assertClosedKeys(config, ["shapesBase", "prefixes", "entities", "$comment"], "codegen config");
+  assertStringMap(config.prefixes, "codegen config prefixes");
+  if (!Array.isArray(config.entities))
+    throw new TypeError("codegen config entities must be an array");
+  config.entities.forEach((entity: unknown, index) => {
+    if (!isRecord(entity)) throw new TypeError(`codegen config entity ${index} must be an object`);
+    const where = `codegen config entity ${String(entity.name)}`;
+    const fieldsOf = (fields: unknown, keys: readonly string[], owner: string) => {
+      if (!assertObject(fields, `${owner} fields`)) return;
+      for (const [field, fieldConfig] of Object.entries(fields))
+        assertClosedKeys(fieldConfig, keys, `${owner} field ${field}`);
+    };
+    if (isCompositeConfig(entity as unknown as AnyEntityConfig)) {
+      assertClosedKeys(entity, ["name", "kind", "root", "nodes"], where);
+      if (!isRecord(entity.nodes)) throw new TypeError(`${where} nodes must be an object`);
+      for (const [nodeName, node] of Object.entries(entity.nodes)) {
+        const owner = `${where} node ${nodeName}`;
+        if (!isRecord(node)) throw new TypeError(`${owner} must be an object`);
+        assertClosedKeys(node, ["targetClass", "fragment", "fields", "links"], owner);
+        fieldsOf(node.fields, [...FIELD_CONFIG_KEYS, "rename"], owner);
+        assertStringMap(node.links, `${owner} links`);
+      }
+    } else {
+      assertClosedKeys(entity, ["targetClass", "name", "subject", "fields"], where);
+      if (!isRecord(entity.subject)) throw new TypeError(`${where} subject must be an object`);
+      assertClosedKeys(entity.subject, ["convention"], `${where} subject`);
+      fieldsOf(entity.fields, FIELD_CONFIG_KEYS, where);
+    }
+  });
+}
+
 /** Validate before any config namespace is used to parse, mint or emit RDF. */
 export function validateConfig(config: CodegenConfig): void {
   if (!isSafeAbsoluteIri(config.shapesBase)) {
     throw new TypeError("shapesBase must be a safe absolute IRI");
   }
+  assertKnownConfigKeys(config);
   assertClassOwnership(config);
 }
 
@@ -158,19 +242,3 @@ export function entityConfigFor(
     (e): e is EntityConfig => !isCompositeConfig(e) && e.targetClass === targetClass,
   );
 }
-
-/** The guard keys a FieldConfig may set (used by the fidelity traceability check). */
-export const FIELD_CONFIG_GUARD_KEYS = [
-  "nonBlank",
-  "emptyStringDrop",
-  "default",
-  "defaultNow",
-  "materializeDefault",
-  "trim",
-  "dropBlank",
-  "sortOnRead",
-  "sanitizeText",
-  "requiredFailClosed",
-  "iriScheme",
-  "decimal",
-] as const;

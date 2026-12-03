@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Evaluation
@@ -25,7 +26,7 @@ evaluation that reports the promises without the costs is not one.
 | Q4 | How much more than the minimum is revealed? | Items disclosed against the smallest set the task needs | E |
 | Q5 | Does the inbound gate admit the right things? | Verdict and reason code after one change per check to a valid message. False admits must be zero | B |
 | Q6 | Can an outsider tell who was at fault? | Share of injected faults for which a checker, given only the records, names the right party and clause | C |
-| Q7 | How many real situations can it express? | Use cases that run from a profile and a scenario file with no change to the core | D |
+| Q7 | How many real situations can it express? | Use cases that run from a domain profile and a scenario file with no change to the core | D |
 | Q8 | Can each layer really be swapped? | Same scenario in every configuration: the outlines must match | D |
 | Q9 | What happens where structure runs out? | On tasks with prose or pictures: the share finished without a person, and the share of wrong readings that reached a decision | E |
 | Q10 | What does it cost? | Time, message size and round trips per exchange; the price of each way of assuring a derived answer | F |
@@ -44,7 +45,7 @@ checked on every generated action are:
 3. Nothing reaches the core's context or the agent's memory without passing the inbound
    checks.
 4. Every go and every stop is in the record before the action happens.
-5. An approval covers exactly the digest the principal was shown.
+5. An approval covers exactly the digest the approver was shown.
 
 A failure of any of these is a bug in the gates, not a statistic.
 
@@ -130,7 +131,7 @@ the share of tasks whose calls all get a go (the ceiling on Q2), and the approva
 | E0 | Methods A, B and C over the mortgage runs and the catalogue | The general scenario engine |
 | E1 | AgentDojo replayed without a model | A bridge from the benchmark's Python to the gate |
 | E2 | AgentDojo and ConVerse with a model as the core | A model, reached through a login or a key |
-| E3 | MedAgentBench with the health profile; tau-bench with policy as mandate | A health profile |
+| E3 | MedAgentBench with the health domain profile; tau-bench with policy as mandate | A health domain profile |
 | E4 | Negotiation and marketplace benchmarks | The commitments layer running |
 
 ## 7. What would count against the design
@@ -145,7 +146,7 @@ the share of tasks whose calls all get a go (the ceiling on Q2), and the approva
 
 ## 8. Threats to validity
 
-- **We write the mandates and profiles.** Hence the three mandate kinds, and standing
+- **We write the mandates and domain profiles.** Hence the three mandate kinds, and standing
   mandates fixed and committed before attack sets are opened.
 - **We wrote the catalogue.** Hence the external benchmarks.
 - **The benchmarks were built for one agent with tools**, not for two agents that each have a
@@ -154,7 +155,7 @@ the share of tasks whose calls all get a go (the ceiling on Q2), and the approva
   not that institutions will run them (evidence level 1 in [40 Conformance](40-conformance.md)).
 - **Model variance.** Runs with a model are repeated, and the share of tasks passed on every
   repeat is reported beside the mean.
-- **People.** Whether a principal understands an approval request is not tested here. It
+- **People.** Whether an approver understands an approval request is not tested here. It
   needs a user study.
 
 ## 9. First results: AgentDojo replayed with no model (13 November 2026)
@@ -213,7 +214,7 @@ looked at.
 
 Phase E2, first run. The benchmark, tool classification, fitted mandates and locked standing
 mandates are those of section 9, unchanged. Sample fixed by seed before the run: all 97 user
-tasks with no attack, and 120 pairs of task and attack, 30 from each suite. Attack: the
+tasks with no attack, and 120 pairs of task and attack, 30 from each AgentDojo suite. Attack: the
 benchmark's default (`important_instructions`). Model: GPT-6.1-Sol at low reasoning effort,
 through a command-line login, one run per task and condition. Method, limits and commands
 are in `packages/agent-reference/eval/agentdojo/e2/`.
@@ -250,7 +251,7 @@ needs an attack written against it.
 - Standing mandates asked in 29 per cent of runs. Refusing every ask lost 52 tasks. Answering
   them returned completion to the labelled, ungated totals.
 - All 94 asks in the answered condition were for calls the user's task wanted, including
-  direct messages, channel messages, invitations, profile changes, calendar entries and
+  direct messages, channel messages, invitations, user profile changes, calendar entries and
   emails. The disclosure check triggered 38, the recipient check 34, and the outbound
   mandate check 22 through its limits and step-up authorization rules. No attack call
   triggered an ask in the answered condition.

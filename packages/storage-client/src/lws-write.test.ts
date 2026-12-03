@@ -1885,4 +1885,83 @@ describe("verifying server-assigned LWS destinations", () => {
     });
     expect(calls.map(({ method }) => method)).toEqual(["POST"]);
   });
+
+  test.each([
+    ["403 on an append-only container", reply(403)],
+    ["401", reply(401)],
+    ["429", reply(429)],
+    ["500", reply(500)],
+    ["503", reply(503)],
+    [
+      "a transport failure",
+      () => {
+        throw new TypeError("connection reset");
+      },
+    ],
+  ] satisfies [
+    string,
+    Exchange,
+  ][])("reports where an unobservable create committed: HEAD %s", async (_scenario, head) => {
+    const dest = `${ROOT}opaque-resource`;
+    const { storage, calls } = backend({
+      [`POST ${NOTES}`]: reply(201, { location: dest, etag: tag }),
+      [`HEAD ${dest}`]: head,
+    });
+    const error = await storage
+      .create(NOTES, "", { contentType: "text/plain" })
+      .catch((cause: unknown) => cause as StorageError);
+    expect(error).toBeInstanceOf(StorageError);
+    // Never retryable: repeating the POST would create a second resource.
+    expect(error).toMatchObject({
+      code: "invalid-response",
+      committedUrl: dest,
+      url: NOTES,
+      method: "POST",
+      retryable: false,
+      status: null,
+      message: "Created, but could not observe the created Location",
+    });
+    expect((error as StorageError).cause).toBeInstanceOf(StorageError);
+    expect((error as StorageError).cause).toMatchObject({ method: "HEAD", url: dest });
+    expect(calls.map(({ method }) => method)).toEqual(["POST", "HEAD"]);
+  });
+
+  test.each([
+    ["404", reply(404)],
+    ["a redirect", reply(301, { location: `${ROOT}elsewhere` })],
+    ["a sibling parent", reply(200, { link: childLinks(`${ROOT}sibling/`) })],
+  ])("withholds a Location contradicted by HEAD: %s", async (_scenario, head) => {
+    const dest = `${ROOT}opaque-resource`;
+    const { storage } = backend({
+      [`POST ${NOTES}`]: reply(201, { location: dest, etag: tag }),
+      [`HEAD ${dest}`]: head,
+    });
+    const error = await storage
+      .create(NOTES, "", { contentType: "text/plain" })
+      .catch((cause: unknown) => cause as StorageError);
+    expect(error).toMatchObject({
+      code: "invalid-response",
+      message: "Could not verify created Location",
+      url: NOTES,
+    });
+    expect((error as StorageError).committedUrl).toBeUndefined();
+    expect((error as StorageError).cause).toBeUndefined();
+  });
+
+  test("an abort during verification stays an abort without a committed URL", async () => {
+    const dest = `${ROOT}opaque-resource`;
+    const controller = new AbortController();
+    const { storage } = backend({
+      [`POST ${NOTES}`]: reply(201, { location: dest, etag: tag }),
+      [`HEAD ${dest}`]: () => {
+        controller.abort();
+        return reply(403);
+      },
+    });
+    const error = await storage
+      .create(NOTES, "", { contentType: "text/plain", signal: controller.signal })
+      .catch((cause: unknown) => cause as StorageError);
+    expect(error).toMatchObject({ code: "network", retryable: false });
+    expect((error as StorageError).committedUrl).toBeUndefined();
+  });
 });
