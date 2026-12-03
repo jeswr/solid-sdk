@@ -402,8 +402,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* AUTHORED-BY Claude Opus 5.5: §2.6, the scrim fades in 80ms instead of disappearing. */
   .suite-sheet-overlay {
-    animation: none;
+    animation: suite-fade-in var(--duration-fade, 80ms) linear;
   }
 }
 

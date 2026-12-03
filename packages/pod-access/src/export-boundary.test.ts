@@ -87,9 +87,9 @@ describe("public export boundary", () => {
       const requests = await load("@jeswr/pod-access/requests-solid");
       assert.deepEqual(Object.keys(requests).sort(), [
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
-        "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "RequestConflictError",
+        "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "RequestConflictError",
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
-        "decide", "deriveGrantId", "listRequests", "previewDecision",
+        "decide", "denyUnreadable", "deriveGrantId", "listRequests", "previewDecision", "requestAccess",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
       ].sort());
       for (const entry of entries) {
@@ -98,7 +98,7 @@ describe("public export boundary", () => {
         assert.equal("copyDataset" in entry, false);
         for (const [name, value] of Object.entries(entry)) {
           if (typeof value !== "function") continue;
-          if (["UnsupportedAccessModelError", "RequestConflictError", "DecisionPreviewConflictError", "ApprovalRevokedError"].includes(name)) {
+          if (["UnsupportedAccessModelError", "RequestConflictError", "DecisionPreviewConflictError", "ApprovalRevokedError", "AccessRequestError"].includes(name)) {
             assert.ok(value.prototype instanceof Error);
             continue;
           }

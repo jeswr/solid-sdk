@@ -40,6 +40,7 @@ import {
   revokeCopy,
 } from "../../lib/permissions/view";
 import type { PermissionsBinding } from "../../state/permissions";
+import { ChangeDuration } from "./change-duration";
 
 /**
  * Explains a disabled control in a tooltip. The wrapper is a tab stop only when the
@@ -167,10 +168,21 @@ export function PermissionLines({
             <div className="hm-permission-line-main">
               <div>
                 <p>
-                  <strong>{label}</strong> → {featureLabel(line, name)} · {durationLabel(line)}
+                  <strong>{label}</strong> → {featureLabel(line, name, binding.caps)} ·{" "}
+                  {durationLabel(line, binding.caps)}
                 </p>
                 <p className="hm-permission-muted">{roleLabel(line.role)}</p>
                 {scopeLabel && <p className="hm-permission-muted">{scopeLabel}</p>}
+                {!removed && (
+                  <ChangeDuration
+                    line={line}
+                    label={label}
+                    name={name}
+                    caps={binding.caps}
+                    reason={reason}
+                    onChange={binding.changeDuration}
+                  />
+                )}
               </div>
               <DisabledHint reason={reason} focusable={!blocked}>
                 <Switch
@@ -201,7 +213,7 @@ export function PermissionLines({
             )}
             {removed && (
               <div className="su-consequence" role="status">
-                <p>{consequenceText(line, name, storage)}</p>
+                <p>{consequenceText(line, name, storage, binding.caps)}</p>
                 {removed.stale ? (
                   <p className="hm-permission-muted">
                     This access was changed elsewhere, so it can't be restored here
@@ -348,11 +360,11 @@ export function PermissionAccessRow({
             items={row.lines.map((line) => ({
               id: line.key,
               label: dataTypeLabel(line, storage),
-              feature: featureLabel(line, name),
-              duration: durationLabel(line),
+              feature: featureLabel(line, name, binding.caps),
+              duration: durationLabel(line, binding.caps),
               checked: !binding.removed[line.key],
               sources: [roleLabel(line.role)],
-              consequence: consequenceText(line, name, storage),
+              consequence: consequenceText(line, name, storage, binding.caps),
               ...(reason ? { disabled: true as const, reason } : {}),
             }))}
             onItemChange={(key, checked) => {
@@ -402,7 +414,7 @@ export function PermissionAccessRow({
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {confirm && confirm !== "all"
-                  ? consequenceText(confirm, name, storage)
+                  ? consequenceText(confirm, name, storage, binding.caps)
                   : allCopy.description}
               </AlertDialogDescription>
             </AlertDialogHeader>

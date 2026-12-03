@@ -299,6 +299,9 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
+`requestAccess` (session only inside a described pim:Storage root, else `publicFetch` or `no-inbox`)
+and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
+
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in
 Node). The latter forces `credentials: "omit"` and `redirect: "error"`, refuses 3xx and bounds

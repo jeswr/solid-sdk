@@ -63,7 +63,7 @@ export function displayNameFromUsername(username: string): string {
     .join(" ");
 }
 
-export type UsernameCheck = "idle" | "checking" | "available" | "taken" | "error";
+export type UsernameCheck = "idle" | "checking" | "available" | "taken" | "unknown" | "error";
 
 /** The live status line under the username field. */
 export function usernameStatus(username: string, check: UsernameCheck): string {
@@ -77,6 +77,8 @@ export function usernameStatus(username: string, check: UsernameCheck): string {
       return `${username} is available.`;
     case "taken":
       return `${username} is taken. Try another username.`;
+    case "unknown":
+      return `We can't tell whether ${username} is free until you create your account.`;
     case "error":
       return "We couldn't check this username. You can still try to create your account.";
     case "idle":
@@ -132,4 +134,24 @@ export function passwordStrength(
   )
     score = 1;
   return { score, label: LABELS[score], acceptable: true };
+}
+
+/**
+ * The password problem to show before anything is sent; null when it can be
+ * used. Length is the requirement; providers also trim spaces at the ends, so
+ * those are refused rather than silently changed.
+ */
+export function passwordProblem(password: string): string | null {
+  if ([...password].length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters.`;
+  if (password.trim() !== password) return "Remove the spaces at the start or end.";
+  return null;
+}
+
+/** The display name problem; null when it can be used. Control characters are refused. */
+export function displayNameProblem(displayName: string): string | null {
+  if (displayName.trim().length === 0) return "Enter a display name.";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(displayName))
+    return "Use only letters, numbers, spaces and punctuation.";
+  return null;
 }

@@ -51,9 +51,10 @@ const LANGUAGE_TAG = /^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/;
  * Never serialize an untrusted term verbatim through n3.Writer. IRIs and datatypes must already
  * be escaped, language tags must be well formed, and only the default graph is accepted. Blank
  * node labels come from foreign documents (JSON-LD allows any label), so every blank node is
- * relabelled to a generated `b<n>` label, preserving identity within the document.
+ * relabelled to a generated `b<n>` label, preserving identity within the document. A `baseIRI`
+ * writes IRIs relative to it (the base itself as `<>`).
  */
-export async function turtle(dataset: DatasetCore): Promise<string> {
+export async function turtle(dataset: DatasetCore, baseIRI?: string): Promise<string> {
   const copy = canonicalizeAccmDataset(dataset, DataFactory);
   const labels = new Map<string, string>();
   const safe = <T extends Term>(term: T): T => {
@@ -84,7 +85,7 @@ export async function turtle(dataset: DatasetCore): Promise<string> {
     quads.push(DataFactory.quad(safe(q.subject), safe(q.predicate), safe(q.object)) as Quad);
   }
   return new Promise((resolve, reject) => {
-    const writer = new Writer();
+    const writer = new Writer(baseIRI === undefined ? {} : { baseIRI });
     writer.addQuads(quads);
     writer.end((error, result) => (error ? reject(error) : resolve(result)));
   });

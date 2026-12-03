@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 export { MemorySharingAdapter } from "./memory-adapter";
 export { RequestAccess } from "./request-access";
-export { ShareDialog, type ShareDialogProps } from "./share-dialog";
+export { ShareDialog, type ShareDialogProps, type ShareSaveEvent } from "./share-dialog";
 export {
   type ShareCapabilities,
   ShareError,

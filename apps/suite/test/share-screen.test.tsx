@@ -309,6 +309,7 @@ it("makes an expired share inert, offers shell reauthentication, and keeps the p
   const accounts = {
     status: "ready",
     active: account,
+    accounts: [account],
     reauth,
     signOut: vi.fn(),
   } as unknown as AccountsContextValue;

@@ -19,6 +19,7 @@ import {
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
+import { clearRecentSearches } from "../lib/search-results";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
@@ -178,19 +179,26 @@ export function AccountsProvider({
       backends.map(async (backend) => {
         if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
         try {
-          return { backend, account: await backend.restore() };
+          const accounts = backend.restoreAll
+            ? await backend.restoreAll()
+            : [await backend.restore()].filter((account) => account !== null);
+          return { backend, accounts };
         } catch {
           // A backend that could not answer keeps its remembered accounts (as expired).
-          return { backend, account: null, failed: true };
+          return { backend, accounts: [] as SuiteAccount[], failed: true };
         }
       }),
     ).then((restored) => {
       if (cancelled || revision !== generation.current) return;
       let next = remembered;
       for (const result of restored) {
-        if (!result?.account) continue;
-        sessions.current.set(result.account.id, result.backend);
-        next = accountsReducer(next, { type: "remember", account: result.account });
+        if (!result) continue;
+        for (const account of result.accounts) {
+          // Two backends must never claim one account; the first restore keeps it.
+          if (sessions.current.has(account.id)) continue;
+          sessions.current.set(account.id, result.backend);
+          next = accountsReducer(next, { type: "remember", account });
+        }
       }
       // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
       const forgotten: SuiteAccount[] = [];
@@ -226,19 +234,27 @@ export function AccountsProvider({
       }
     });
     const unsubscribe = backends.map((backend) =>
-      backend.onExpired(() => {
+      backend.onExpired((accountId) => {
         if (backend.whenExpired === "remove") {
           // Sign-out runs the usual cleanup; the backend has already let go of the session.
           for (const [id, owner] of [...sessions.current])
-            if (owner === backend) void removeAccount.current(id).catch(() => {});
+            if (owner === backend && (accountId === undefined || id === accountId))
+              void removeAccount.current(id).catch(() => {});
           return;
         }
-        const activeExpired =
-          current.current.activeId !== null &&
-          sessions.current.get(current.current.activeId) === backend;
-        for (const [id, owner] of sessions.current)
-          if (owner === backend) sessions.current.delete(id);
-        if (activeExpired) changeStatus("expired");
+        // An ID ends that one account's session; without one, every session of this backend.
+        const ended = [...sessions.current]
+          .filter(
+            ([id, owner]) => owner === backend && (accountId === undefined || id === accountId),
+          )
+          .map(([id]) => id);
+        for (const id of ended) sessions.current.delete(id);
+        const activeId = current.current.activeId;
+        if (activeId !== null && ended.includes(activeId)) {
+          // Handles keyed to the old session (isActiveAccount(…, version)) end with it.
+          ++sessionVersion.current;
+          changeStatus("expired");
+        }
       }),
     );
     return () => {
@@ -260,6 +276,9 @@ export function AccountsProvider({
     if (!backend || (kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO))
       throw new SignInError("unavailable");
     const account = await backend.signIn(hint, options);
+    // A sign-out, a newer sign-in or a remount wins over this one. Switching accounts while the
+    // sign-in window is open does not: the backend has already committed the session, and the
+    // person finished signing in after the switch, so the new account is kept and made active.
     if (revision !== generation.current || attempt !== signInAttempt.current)
       throw new Error("The account changed while signing in. Please try again.");
     ++generation.current;
@@ -286,6 +305,7 @@ export function AccountsProvider({
     sessions.current.delete(id);
     try {
       clearRecentItems(localStorage, id);
+      clearRecentSearches(localStorage, id);
     } catch {
       /* Browser storage may be blocked. */
     }
@@ -321,6 +341,7 @@ export function AccountsProvider({
     sessions.current.clear();
     try {
       clearRecentItems(localStorage);
+      clearRecentSearches(localStorage);
     } catch {
       /* Browser storage may be blocked. */
     }
@@ -342,10 +363,8 @@ export function AccountsProvider({
   const reauth = () => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     if (!account) return Promise.reject(new SignInError("unavailable"));
-    return signInWith(
-      account.kind,
-      account.issuer ? { issuer: account.issuer } : { webId: account.webId },
-    );
+    // Reauthenticate exactly this account: a provider hint could land in another account.
+    return signInWith(account.kind, { webId: account.webId });
   };
   const authenticatedFetch: typeof fetch = async (input, init) => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
@@ -389,10 +408,8 @@ export function AccountsProvider({
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
         add: signIn,
-        switchTo: (id) => {
-          ++generation.current;
-          dispatch({ type: "switch", id });
-        },
+        // Not a generation change: a sign-in still in progress completes and is recorded.
+        switchTo: (id) => dispatch({ type: "switch", id }),
         signOut,
         signOutAll,
         reauth,
