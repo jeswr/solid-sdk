@@ -99,8 +99,13 @@ Build the workspace dependencies first. From this directory, build and preview t
 opt-in shell.
 
 ```bash
-VITE_ERRAND_SHOP_ORIGIN=https://shop.example pnpm run build:real
-pnpm run preview --mode real
+export PATH=/opt/node24/bin:$PATH
+VITE_ERRAND_REAL_ORIGIN=http://localhost:4173 \
+VITE_ERRAND_POD_ORIGIN=http://localhost:3000 \
+VITE_ERRAND_SHOP_ORIGIN=http://localhost:4191 \
+VITE_ERRAND_MODEL_PROXY=http://localhost:4192/api/model \
+pnpm run build:real
+pnpm run preview --mode real --host localhost --port 4173 --strictPort
 ```
 
 Open `/?mode=test-real`. The app navigates to `test-real.html` with the query intact so
@@ -115,15 +120,21 @@ worker.
 
 | Variable | Value |
 | --- | --- |
+| `VITE_ERRAND_REAL_ORIGIN` | Required origin serving the test-real build and its Solid Client Identifier Document |
 | `VITE_ERRAND_SHOP_ORIGIN` | Origin of the test shop |
 | `VITE_ERRAND_MODEL_PROXY` | Public model proxy endpoint |
 | `VITE_ERRAND_MODEL` | Optional model identifier for the proxy adapter |
 | `VITE_ERRAND_RPC_URL` | Public Base Sepolia RPC endpoint for the connection policy |
-| `VITE_ERRAND_POD_ORIGIN` | Origin of the tester's pod for the connection policy |
+| `VITE_ERRAND_POD_ORIGIN` | Origin allowed for the tester’s pod storage. Defaults to the app origin |
+| `VITE_ERRAND_OIDC_ORIGIN` | Additional connection origin for a separate identity provider or WebID host |
 
-Serve `test-real.html` at the configured base path. If the host also emits a CSP
-response header, it needs to allow the same test origins and blob worker on that one
-page. The checked-in Vercel policy is for the public build.
+Serve `dist-real` at the exact configured origin and Vite base path. The build emits
+`clientid.jsonld` with its absolute Client ID and exact `errand-auth-callback.html`
+redirect. Serve the document as `application/ld+json`, publicly reachable by the
+Solid identity provider, and serve the callback without forwarding it to the main app.
+The loopback HTTP build uses dynamic client registration with the local provider.
+If the host emits a CSP response header, allow the configured test origins and blob
+worker for `test-real.html`. The checked-in Vercel CSP is for the public build.
 
 `networkedWorld({ origin, fetch })` reads `GET /api/catalogue` and
 `GET /api/products/:id`. The provisional contract is `{ items: [product, ...] }`
@@ -135,10 +146,21 @@ IDs use letters, digits, underscores or hyphens initially, with dots and colons
 also allowed after the first character. The host gates catalogue access and the
 transport makes credential-free reads with redirects disabled.
 
-The shell uses its own local session and platform passkey. Its model integration
-point is `createRealModelSample()`, which loads `createModelProxyAdapter()` when a
-proxy endpoint is configured. The adapter is a stub in this slice. Model turns
-require a live sample. Purchases, mortgage tools and trace export are unavailable.
+Test mode signs in with a WebID via a popup before loading the shopping session.
+The header shows the WebID and the verified Solid storage root. The WebID must resolve
+to one storage on the configured pod origin. Test mode has its own local session and
+platform passkey. Its model sampler runs in the window through the configured proxy.
+Endpoint failures appear in chat and the core stays live. The purchase transport is
+still being integrated. Mortgage tools and trace export are unavailable in test mode.
+
+Errand uses `errand-test-real-counter.ttl` at the root of the selected pod. Keep that
+resource under owner-only write access. The pod needs strong ETags and atomic conditional
+writes. Its CORS policy must expose `ETag` and allow the conditional and cache-control
+headers. Errand probes those preconditions once per browser session, compares the signed
+local ledger checkpoint at startup and before a purchase, and advances the counter after
+a ledger-changing save. An older checkpoint stops the session. An unverified record leaves
+reads and chat available while spending is paused. Test mode keeps the local ledger tied to
+the pod and omits Start over.
 
 ## Commands
 

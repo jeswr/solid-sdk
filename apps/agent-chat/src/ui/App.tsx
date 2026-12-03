@@ -3,7 +3,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AGENT_NAME, PERSONAS } from "../engine/engine.js";
+import { POD_ROLLBACK, POD_UNVERIFIED } from "../engine/pod-counter.js";
 import type { Session } from "../engine/session.js";
+import type { RealPodIdentity } from "../real-sign-in.js";
 import { ApprovalSheet, HoldToConfirm, SetupSheet, useSigning } from "./approval.js";
 import { Icon } from "./art.js";
 import { Composer, Conversation } from "./chat.js";
@@ -21,10 +23,12 @@ export function App({
   session,
   demoHref,
   restoring,
+  podIdentity,
 }: {
   session: Session;
   demoHref?: string;
   restoring?: boolean;
+  podIdentity?: RealPodIdentity;
 }) {
   const engine = session.engine;
   const state = useSyncExternalStore(
@@ -103,6 +107,27 @@ export function App({
     };
   }, [engine, ready, verificationOpen]);
 
+  const podHeader = import.meta.env.MODE === "real" && podIdentity && (
+    <div className="pod-identity">
+      <span title={podIdentity.webId}>WebID {podIdentity.webId}</span>
+      <span title={podIdentity.storage}>Pod {podIdentity.storage}</span>
+    </div>
+  );
+  if (import.meta.env.MODE === "real" && state.counterStatus === "local-behind") {
+    return (
+      <>
+        <header className="topbar">
+          <div className="title">{AGENT_NAME}</div>
+          {podHeader}
+        </header>
+        <main className="column">
+          <h1 role="alert">{POD_ROLLBACK}</h1>
+          <p>Errand has stopped. Open Errand on the device with your latest saved session.</p>
+        </main>
+      </>
+    );
+  }
+
   return (
     <div className={`shell ${view === "chat" ? "" : "no-glance"}`}>
       <nav className="rail" aria-label="Main">
@@ -172,7 +197,10 @@ export function App({
         <div className="title">{title}</div>
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
         {import.meta.env.MODE === "real" && engine.testReal && (
-          <span className="demo-label">Test mode: testnet money only</span>
+          <>
+            <span className="demo-label">Test mode: testnet money only</span>
+            {podHeader}
+          </>
         )}
         {demoHref && !showSetup && (
           <a className="demo-label" href={demoHref}>
@@ -192,6 +220,11 @@ export function App({
       </header>
 
       <main className="main">
+        {import.meta.env.MODE === "real" && ready && state.counterStatus === "unverifiable" && (
+          <p className="column muted" role="status">
+            {POD_UNVERIFIED}
+          </p>
+        )}
         {starting && (
           <p className="column muted" role="status">
             {restoring ? "Restoring your session" : "Starting the agent"}
@@ -229,7 +262,9 @@ export function App({
               {state.resumeBlocked
                 ? state.readOnly
                   ? "Stopped. Reload to try again."
-                  : "Stopped. Use Start over to clear the saved session."
+                  : engine.testReal
+                    ? "Stopped. Reload to try again."
+                    : "Stopped. Use Start over to clear the saved session."
                 : `Stopped. ${AGENT_NAME} will take no action until you resume.`}
             </span>
             {canVerify &&

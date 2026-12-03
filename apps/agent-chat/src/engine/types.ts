@@ -2,9 +2,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol
+
 import type { Fact, Money, Outcome } from "@jeswr/agent-consent";
 import type { TraceEvent } from "@jeswr/agent-reference/host";
 import type { ApprovalView, LimitView, MandateRuleView } from "./engine.js";
+import type { CounterStatus } from "./pod-counter.js";
 
 export const SAVED_HISTORY = "Shown from saved history. Not re-checked on this device.";
 
@@ -169,6 +171,7 @@ export interface EngineState {
   readonly mandateRules: readonly MandateRuleView[];
   readonly needsSetup: boolean;
   readonly startupError?: string;
+  readonly counterStatus?: CounterStatus;
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;

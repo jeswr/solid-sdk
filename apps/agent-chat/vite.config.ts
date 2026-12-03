@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5 (smoke fix)
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
@@ -110,11 +111,14 @@ const realWorkerPrefix = "assets/errand-worker-";
 function testRealHtml(env: Record<string, string>): Plugin {
   let base = "/";
   const origins = new Set<string>();
+  let appOrigin: string | undefined;
   for (const key of [
     "VITE_ERRAND_MODEL_PROXY",
     "VITE_ERRAND_SHOP_ORIGIN",
     "VITE_ERRAND_RPC_URL",
     "VITE_ERRAND_POD_ORIGIN",
+    "VITE_ERRAND_OIDC_ORIGIN",
+    "VITE_ERRAND_REAL_ORIGIN",
   ]) {
     const value = env[key];
     if (!value) continue;
@@ -132,8 +136,11 @@ function testRealHtml(env: Record<string, string>): Plugin {
       (key.endsWith("_ORIGIN") && url.pathname !== "/")
     )
       throw new Error(`Invalid ${key}. Use a public HTTPS URL or a local HTTP test URL.`);
-    origins.add(url.origin);
+    if (key === "VITE_ERRAND_REAL_ORIGIN") appOrigin = url.origin;
+    else origins.add(url.origin);
   }
+  if (!appOrigin) throw new Error("Set VITE_ERRAND_REAL_ORIGIN for the test-real build.");
+  const origin = appOrigin;
   return {
     name: "errand-test-real-html",
     configResolved(config) {
@@ -162,6 +169,30 @@ function testRealHtml(env: Record<string, string>): Plugin {
           return `<meta http-equiv="Content-Security-Policy" content="${real}" />\n    <meta name="errand-worker" content="${workerUrl}" />`;
         });
         this.emitFile({ type: "asset", fileName: "test-real.html", source });
+        this.emitFile({
+          type: "asset",
+          fileName: "errand-auth-callback.html",
+          source: readFileSync(new URL("./real/callback.html", import.meta.url), "utf8"),
+        });
+        const app = new URL(base, origin);
+        const client = {
+          "@context": "https://www.w3.org/ns/solid/oidc-context.jsonld",
+          client_id: new URL("clientid.jsonld", app).href,
+          client_name: "Errand test mode",
+          client_uri: app.href,
+          redirect_uris: [new URL("errand-auth-callback.html", app).href],
+          scope: "openid webid offline_access",
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+          dpop_bound_access_tokens: true,
+        };
+        this.emitFile({
+          type: "asset",
+          fileName: "clientid.jsonld",
+          source: `${JSON.stringify(client, null, 2)}
+`,
+        });
       },
     },
   };

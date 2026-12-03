@@ -108,6 +108,26 @@ function errorResponse(headers: Headers, status: number, message: string): Respo
   return Response.json({ error: message }, { status, headers });
 }
 
+async function isProviderRejection(response: Response): Promise<boolean> {
+  const { status, headers, body } = response;
+  if (status >= 400 && status < 500) return true;
+  if (status < 500 || status >= 600) return false;
+  if (headers.get("request-id")?.trim()) return true;
+  if (!body) return false;
+  try {
+    const value: unknown = JSON.parse(await readUtf8(body, AbortSignal.timeout(2_000), 16_384));
+    return (
+      isRecord(value) &&
+      value.type === "error" &&
+      isRecord(value.error) &&
+      (value.error.type === "api_error" || value.error.type === "overloaded_error") &&
+      typeof value.error.message === "string"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function preflight(request: Request, headers: Headers): Response {
   const proposed = request.headers.get("access-control-request-headers");
   const requested =
@@ -392,9 +412,10 @@ export function createModelProxy(
         return errorResponse(headers, 502, upstreamError);
       }
       if (!response.ok) {
+        const refundable = await isProviderRejection(response);
         void response.body?.cancel().catch(() => undefined);
-        // HTTP rejections are unbilled. A status of zero does not establish an HTTP outcome.
-        if (response.status !== 0 && !(await finishSpend(0))) {
+        // A gateway error can arrive after the provider accepted the request.
+        if (refundable && !(await finishSpend(0))) {
           return errorResponse(headers, 503, budgetError);
         }
         const status = response.status >= 400 && response.status < 600 ? response.status : 502;

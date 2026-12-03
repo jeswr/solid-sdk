@@ -10,7 +10,7 @@ import { bundledWorker } from "./helpers/worker.js";
 
 const marker = "Test mode: testnet money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|payment rail not wired yet|model adapter is not wired yet/;
+  /["']test-real["']|api\/catalogue|payment rail not wired yet|Sign in with your pod|errand-auth-callback|This device's saved session/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
@@ -19,15 +19,18 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
   const shop = "https://shop.example";
   const rpc = "https://rpc.example/base-sepolia";
   const pod = "https://pod.example";
+  const origin = "https://errand.example";
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("GITHUB_SHA", "real-bundle-test");
   vi.stubEnv("APP_BASE_PATH", "/");
   vi.stubEnv("CLIENT_BASE_PATH", "");
   vi.stubEnv("VITE_ERRAND_REAL", "1");
+  vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", origin);
   vi.stubEnv("VITE_ERRAND_MODEL_PROXY", model);
   vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
   vi.stubEnv("VITE_ERRAND_RPC_URL", rpc);
   vi.stubEnv("VITE_ERRAND_POD_ORIGIN", pod);
+  vi.stubEnv("VITE_ERRAND_OIDC_ORIGIN", "https://issuer.example");
   try {
     for (const mode of ["production", "artifact", "real"]) {
       const outDir = join(root, mode);
@@ -43,6 +46,17 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       if (mode === "real") {
         expect(assets).toContain(marker);
         expect(assets).toMatch(testRealCode);
+        const document = JSON.parse(readFileSync(join(outDir, "clientid.jsonld"), "utf8"));
+        expect(document).toMatchObject({
+          client_id: `${origin}${base}clientid.jsonld`,
+          redirect_uris: [`${origin}${base}errand-auth-callback.html`],
+          token_endpoint_auth_method: "none",
+          dpop_bound_access_tokens: true,
+        });
+        expect(readFileSync(join(outDir, "errand-auth-callback.html"), "utf8")).toContain(
+          "no-referrer",
+        );
+        expect(assets).toContain("Sign in with your pod");
         const realHtml = readFileSync(join(outDir, "test-real.html"), "utf8");
         const real = realHtml.match(policyMeta)?.[1];
         expect(real).toBe(
@@ -50,12 +64,16 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
             ?.replace("worker-src 'self'", "worker-src 'self' blob:")
             .replace(
               "connect-src 'self'",
-              "connect-src 'self' https://model.example https://shop.example https://rpc.example https://pod.example",
+              "connect-src 'self' https://model.example https://shop.example https://rpc.example https://pod.example https://issuer.example",
             ),
         );
         const workerPath = realHtml.match(/<meta name="errand-worker" content="([^"]+)" \/>/)?.[1];
         if (!base || !workerPath?.startsWith(base))
           throw new Error("The real page has no base-aware worker URL.");
+        const workerSource = readFileSync(join(outDir, workerPath.slice(base.length)), "utf8");
+        expect(workerSource).not.toMatch(
+          /errand-test-real-counter|Sign in with your pod|Sampling was aborted/,
+        );
         const worker = pathToFileURL(join(outDir, workerPath.slice(base.length)));
         const realHost = await WorkerHost.open(bundledWorker(worker.href), {
           commit: "real-bundle-test",
@@ -70,7 +88,7 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
             }),
           );
           await expect(realHost.tools.buyProduct("p:socks")).rejects.toThrow(
-            "payment rail not wired yet",
+            /Spending is paused until Errand can verify/,
           );
         } finally {
           await realHost.close();
@@ -90,8 +108,16 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(assets.match(testRealCode)?.[0]).toBeUndefined();
         expect(assets.match(/(?:model|shop|rpc|pod)\.example/)?.[0]).toBeUndefined();
         expect(readdirSync(outDir)).not.toContain("test-real.html");
+        expect(readdirSync(outDir)).not.toContain("clientid.jsonld");
+        expect(readdirSync(outDir)).not.toContain("errand-auth-callback.html");
+        expect(assets).not.toContain(origin);
       }
     }
+    vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", "https://errand.example/wrong-path");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      /^Invalid VITE_ERRAND_REAL_ORIGIN\./,
+    );
+    vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", origin);
     vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "https://user:private-value@model.example");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       /^Invalid VITE_ERRAND_MODEL_PROXY\./,

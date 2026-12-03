@@ -143,9 +143,18 @@ importers:
       '@jeswr/agent-consent':
         specifier: workspace:*
         version: link:../../packages/agent-consent
+      '@jeswr/agent-model-anthropic':
+        specifier: workspace:*
+        version: link:../../packages/agent-model-anthropic
       '@jeswr/agent-reference':
         specifier: workspace:*
         version: link:../../packages/agent-reference
+      '@jeswr/pod-auth':
+        specifier: workspace:*
+        version: link:../../packages/pod-auth
+      '@jeswr/pod-monotonic-counter':
+        specifier: workspace:*
+        version: link:../../packages/pod-monotonic-counter
       jose:
         specifier: ^6.0.0
         version: 6.2.14
@@ -159,6 +168,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.5.0
         version: 2.5.0
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../../packages/storage-client
       '@playwright/test':
         specifier: 1.60.0
         version: 1.60.0

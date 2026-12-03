@@ -69,7 +69,12 @@ export interface SampleTool {
 
 export type SampleFn = (
   input: Text[],
-  opts: { tools: SampleTool[]; cache?: boolean; onText?: (e: { text: string }) => void },
+  opts: {
+    tools: SampleTool[];
+    cache?: boolean;
+    signal?: AbortSignal;
+    onText?: (e: { text: string }) => void;
+  },
 ) => Promise<{ text: string }>;
 
 type Properties = Record<string, { type: "string" | "number"; enum?: readonly string[] }>;
@@ -216,7 +221,7 @@ export function liveCore(sample: SampleFn, testReal = false): Core {
         : SYSTEM;
       const result = await sample(
         [{ role: "user", content: system }, ...context.history, { role: "user", content: text }],
-        { tools: [...offered, proposed], cache: false },
+        { tools: [...offered, proposed], cache: false, ...(shoppingOnly ? { signal } : {}) },
       ).finally(() => {
         dispatchOpen = false;
       });
@@ -227,12 +232,12 @@ export function liveCore(sample: SampleFn, testReal = false): Core {
       dispatchOpen = false;
       await Promise.allSettled(executions.values());
       signal.throwIfAborted();
-      if (executions.size) {
-        say("The live model stopped responding. Check Activity before asking me to do more.");
+      if (shoppingOnly) {
+        say("The live model is unavailable.");
         return;
       }
-      if (shoppingOnly) {
-        say("The test mode model is unavailable.");
+      if (executions.size) {
+        say("The live model stopped responding. Check Activity before asking me to do more.");
         return;
       }
       context.fallback();
