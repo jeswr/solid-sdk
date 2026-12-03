@@ -97,36 +97,39 @@ export function CanDo({
             Stop {AGENT_NAME}
           </button>
         </div>
-        <h2>Start over</h2>
-        <div className="card card-pad">
-          <p>
-            {testReal
-              ? "Clear chats, limits, activity and signing keys for test mode from this browser."
-              : "Clear chats, limits, activity and signing keys for both standard and demo mode from this browser."}
-          </p>
-          {confirmReset ? (
-            <div style={{ width: 180 }}>
-              <HoldToConfirm
-                label="Hold to start over"
-                primary={false}
-                onConfirm={() => {
-                  setConfirmReset(false);
-                  setConfirming(undefined);
-                  void session.engine.startOver();
-                }}
-              />
+        {!testReal && (
+          <>
+            <h2>Start over</h2>
+            <div className="card card-pad">
+              <p>
+                Clear chats, limits, activity and signing keys for both standard and demo mode from
+                this browser.
+              </p>
+              {confirmReset ? (
+                <div style={{ width: 180 }}>
+                  <HoldToConfirm
+                    label="Hold to start over"
+                    primary={false}
+                    onConfirm={() => {
+                      setConfirmReset(false);
+                      setConfirming(undefined);
+                      void session.engine.startOver();
+                    }}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={state.resetting || state.readOnly}
+                  onClick={() => setConfirmReset(true)}
+                >
+                  {state.resetting ? "Clearing session…" : "Start over"}
+                </button>
+              )}
             </div>
-          ) : (
-            <button
-              type="button"
-              className="btn"
-              disabled={state.resetting || state.readOnly}
-              onClick={() => setConfirmReset(true)}
-            >
-              {state.resetting ? "Clearing session…" : "Start over"}
-            </button>
-          )}
-        </div>
+          </>
+        )}
         {!testReal && (
           <p className="about">
             About: this is a demo of an Answerable agent. The stores, banks and people are fictional

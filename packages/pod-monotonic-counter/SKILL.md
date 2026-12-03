@@ -22,6 +22,8 @@ Use `check({ value, commitment })` on each load. `in-sync` means both fields mat
 reconciliation of a possible lost write. `missing` is valid only for known first-run
 initialization. `unverifiable` requires blocking spend until the counter can be trusted.
 Hold spending until verification or recovery finishes.
+When the record belongs to a specific WebID, pass `{ expectedWriter }` to both
+`check` and `advance` to verify the remote writer before trusting the record.
 
 A trusted pod can expose rollback of browser storage. A pod or authorized writer that can
 rewrite the counter can defeat detection. The probe tests one sibling and the current server

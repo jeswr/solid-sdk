@@ -76,9 +76,11 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
 - The shared budget returns 429 when the reservation would cross `dailyCapMicroDollars`.
   `maxInFlight` also bounds concurrent admitted requests across IPs and sessions in each proxy
   instance, including streams that are still being metered. Valid usage settles against the
-  original UTC day, even if the request ends after midnight. A definite upstream non-2xx
-  HTTP response refunds the full reservation. Ambiguous transport failures and unreadable
-  success responses retain the reservation. Store failures return 503, or a safe SSE error
+  original UTC day, even if the request ends after midnight. An upstream 4xx refunds the full
+  reservation. An upstream 5xx refunds it when the response includes a `request-id`
+  header or an Anthropic `api_error` or `overloaded_error` JSON envelope. Gateway errors
+  without that evidence, ambiguous transport failures and unreadable success responses
+  retain the reservation. Store failures return 503, or a safe SSE error
   after headers have been sent. A failed adjustment closes admission on that instance for
   the UTC day.
 - Streaming is enabled by default and requires a host `waitUntil(promise)` hook. The proxy
@@ -136,6 +138,7 @@ const handler = createModelProxy({
     ipHeader: "x-vercel-forwarded-for",
     windowMs: 60_000,
     maxRequests: 20,
+    ipv6PrefixLimit: 100,
   },
   spend: {
     store: spendStore,

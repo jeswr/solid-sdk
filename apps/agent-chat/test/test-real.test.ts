@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-flag)
+import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SampleFn } from "../src/engine/core.js";
 import { EngineHost } from "../src/engine/host/host.js";
@@ -7,6 +8,7 @@ import { Session } from "../src/engine/session.js";
 import { browserPeers, indexedDbEngineStorage } from "../src/engine/storage.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { createRealModelSample } from "../src/real-model.js";
+import { createRealPodCounter } from "../src/real-pod-counter.js";
 import { browserEnv, forgetPasskey, STORE_KEY, verifyUser } from "../src/ui/passkey.js";
 import { memoryStorage } from "./helpers/passkey.js";
 import { sessionStorage } from "./helpers/session-storage.js";
@@ -137,7 +139,7 @@ it("uses a separate passkey record for verification and resets", async () => {
   expect([...storage.map]).toEqual([[STORE_KEY, "standard passkey"]]);
 });
 
-it("restores only the test-real chat and device key and resets only that session", async () => {
+it("restores only the test-real chat and device key and retains the pod-tied session", async () => {
   vi.stubEnv("MODE", "real");
   vi.stubGlobal("IDBKeyRange", idbKeyRange);
   const { open } = stagedIndexedDb();
@@ -173,7 +175,7 @@ it("restores only the test-real chat and device key and resets only that session
       { type: "text", role: "agent", text: "test shop only" },
     ]);
     await restored.engine.startOver();
-    expect(restored.engine.getState().chats.flatMap(({ messages }) => messages)).toEqual([]);
+    expect(restored.engine.getState().chats.flatMap(({ messages }) => messages)).toHaveLength(2);
     const standardSaved = await standard.loadControl();
     expect(standardSaved.principalKid).toBeTypeOf("string");
     expect(standardSaved.principalKid).not.toBe(savedKid);
@@ -217,17 +219,28 @@ it("uses the gated networked world in the worker and keeps simulated purchases, 
     .fn<typeof fetch>()
     .mockImplementation(async () => Response.json({ items: [item] }));
   vi.stubGlobal("fetch", fetchShop);
-  const host = await WorkerHost.open(channelWorker(), {
-    commit: "real-test",
-    mode: "test-real",
-    demoMode: true,
+  const storage = sessionStorage();
+  const root = "https://pod.example/alice/";
+  const podCounter = await createRealPodCounter({
+    storage: createMemoryStorage({ root }),
+    url: new URL("counter.ttl", root).href,
+    writer: `${root}profile/card#me`,
   });
+  const host = await WorkerHost.open(
+    channelWorker((options) => EngineHost.open({ ...options, storage, peers: owner() })),
+    {
+      podCounter,
+      commit: "real-test",
+      mode: "test-real",
+      demoMode: true,
+    },
+  );
   try {
     const draft = await host.mandateDraft();
     await expect(host.setMandate(draft)).rejects.toThrow(/passkey/i);
     await expect(host.tools.searchProducts("sticker")).rejects.toThrow();
     expect(fetchShop).not.toHaveBeenCalled();
-    await host.setMandate(draft, verified);
+    await host.setMandate(await host.mandateDraft(), verified);
     expect(await host.tools.searchProducts("sticker")).toMatchObject([{ id: item.id }]);
     await expect(host.tools.buyProduct("p:socks")).rejects.toThrow("payment rail not wired yet");
     await expect(host.tools.compareLenders()).rejects.toThrow(/unavailable/i);
@@ -269,7 +282,7 @@ it("uses only the live model in test-real mode, including when the model fails",
     const messages = engine.getState().chats.flatMap(({ messages }) => messages);
     expect(messages).toMatchObject([
       { type: "text", role: "user", text: "get a mortgage" },
-      { type: "text", role: "agent", text: "The test mode model is unavailable." },
+      { type: "text", role: "agent", text: "The live model is unavailable." },
     ]);
     expect(engine.getState().core).toBe("live");
     await expect(engine.sessionTrace()).resolves.toBeUndefined();
@@ -282,7 +295,135 @@ it("loads the model seam only with a configured proxy", async () => {
   vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "");
   await expect(createRealModelSample()).resolves.toBeUndefined();
   vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "https://model.example/messages");
-  await expect(createRealModelSample()).rejects.toThrow(
-    "The test mode model adapter is not wired yet.",
-  );
+  await expect(createRealModelSample()).resolves.toBeTypeOf("function");
+});
+
+const modelEndpoint = "https://model.example/messages";
+const toolTurn = {
+  stop_reason: "tool_use",
+  content: [
+    { type: "tool_use", id: "tool_search", name: "search_products", input: { query: "sticker" } },
+  ],
+};
+
+async function openModelSession(fetch: typeof globalThis.fetch) {
+  vi.stubEnv("MODE", "real");
+  vi.stubEnv("VITE_ERRAND_MODEL_PROXY", modelEndpoint);
+  vi.stubEnv("VITE_ERRAND_MODEL", "test-model");
+  vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
+  vi.stubGlobal("fetch", fetch);
+  const storage = sessionStorage();
+  const session = new Session({
+    mode: "test-real",
+    storage,
+    openHost: (options) =>
+      WorkerHost.open(
+        channelWorker((open) => EngineHost.open({ ...open, storage, peers: owner() })),
+        options,
+      ),
+  });
+  const sample = await createRealModelSample();
+  if (!sample) throw new Error("The model endpoint was not loaded.");
+  session.enableLive(sample);
+  await session.engine.ready;
+  await session.engine.setup(await session.engine.draftSetup(), verified);
+  return session;
+}
+
+it("completes a proxy tool-use turn through the worker's networked catalogue", async () => {
+  const outbound: Record<string, unknown>[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    if (input.toString() === `${shop}/api/catalogue`) return Response.json({ items: [item] });
+    expect(input.toString()).toBe(modelEndpoint);
+    expect(init?.credentials).toBe("omit");
+    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    outbound.push(JSON.parse(String(init?.body)));
+    return Response.json(
+      outbound.length === 1
+        ? toolTurn
+        : {
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "I found a Test Sticker for 1.25 USDC." }],
+          },
+    );
+  });
+  const session = await openModelSession(fetch);
+  try {
+    await session.send("Search for the test sticker");
+    expect(fetch.mock.calls.map(([url]) => url.toString())).toEqual([
+      modelEndpoint,
+      `${shop}/api/catalogue`,
+      modelEndpoint,
+    ]);
+    expect(outbound[1]).toMatchObject({
+      model: "test-model",
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: "user",
+          content: [
+            expect.objectContaining({
+              type: "tool_result",
+              tool_use_id: "tool_search",
+              content: expect.stringContaining(item.id),
+            }),
+          ],
+        }),
+      ]),
+    });
+    expect(session.engine.getState().chats[0]?.messages.at(-1)).toMatchObject({
+      role: "agent",
+      text: "I found a Test Sticker for 1.25 USDC.",
+    });
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("aborts the live proxy fetch and discards a late tool-use response when stopped", async () => {
+  let recordSignal!: (signal: AbortSignal | null | undefined) => void;
+  let respond!: (response: Response) => void;
+  const began = new Promise<AbortSignal | null | undefined>((resolve) => {
+    recordSignal = resolve;
+  });
+  const reply = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>((_input, init) => {
+    recordSignal(init?.signal);
+    return reply;
+  });
+  const session = await openModelSession(fetch);
+  try {
+    const sending = session.send("Search for the test sticker");
+    const signal = await began;
+    await session.engine.stop();
+    expect(signal?.aborted).toBe(true);
+    respond(Response.json(toolTurn));
+    await sending;
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(session.engine.getState().chats[0]?.messages).not.toContainEqual(
+      expect.objectContaining({ role: "agent" }),
+    );
+  } finally {
+    await session.engine.close();
+  }
+});
+
+it("shows a safe unavailable message on a proxy HTTP failure without trying the scripted core", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(Response.json({ error: "private proxy error" }, { status: 502 }));
+  const session = await openModelSession(fetch);
+  try {
+    await session.send("find running sneakers");
+    const state = session.engine.getState();
+    expect(state.core).toBe("live");
+    expect(state.chats[0]?.messages).toMatchObject([
+      { role: "user", text: "find running sneakers" },
+      { role: "agent", text: "The live model is unavailable." },
+    ]);
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    await session.engine.close();
+  }
 });

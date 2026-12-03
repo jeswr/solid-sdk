@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-flag)
 import { money } from "@jeswr/agent-consent";
-import type { ProductQuery, World } from "./tools.js";
+import type { ProductQuery, PurchaseProgress, World } from "./tools.js";
 
 interface TestShopProduct {
   readonly id: string;
@@ -87,7 +87,7 @@ export function networkedWorld({
       if (!validId.test(id)) throw new Error("Invalid product identifier.");
       return readProduct(await read(`/api/products/${encodeURIComponent(id)}`), id).product;
     },
-    async buyProduct(_productId: string): Promise<never> {
+    async buyProduct(_productId: string): Promise<PurchaseProgress> {
       throw new Error("payment rail not wired yet");
     },
   } satisfies World & { productPage(id: string): Promise<TestShopProduct> };

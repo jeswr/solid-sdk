@@ -3,6 +3,25 @@ import { expect, it, vi } from "vitest";
 import type { ClientEndpoint, FromHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { serveEngineHost } from "../src/engine/worker/serve.js";
+import { createRealWorker } from "../src/real-worker.js";
+
+it("loads the test-real worker entry directly so it receives the response CSP", () => {
+  const Worker = vi.fn(class {});
+  vi.stubGlobal("Worker", Worker);
+  vi.stubGlobal("location", new URL("https://errand.example/test-app/test-real.html"));
+  vi.stubGlobal("document", {
+    querySelector: () => ({ content: "/test-app/assets/errand-real-worker-test.js" }),
+  });
+  try {
+    createRealWorker();
+    expect(Worker).toHaveBeenCalledExactlyOnceWith(
+      "https://errand.example/test-app/assets/errand-real-worker-test.js",
+      { type: "module" },
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("forwards worker CSP violations before the host opens", () => {
   const { port1: scope, port2: client } = new MessageChannel();

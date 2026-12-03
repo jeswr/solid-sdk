@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-21)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
+
 import type { MandateDrafts, PrincipalAsk } from "../host/host.js";
 import type { AuthorizationResult, Authorize, EngineOpenOptions } from "../host/persist.js";
 import { productView, selectVariant } from "../host/product-view.js";
 import type { ShoppingTools } from "../host/tools.js";
 import type { TraceLink } from "../host/trace.js";
+import type { CounterRequest } from "../pod-counter.js";
 import type {
   Catalogue,
   ClientEndpoint,
@@ -47,6 +49,7 @@ export class WorkerHost {
     private readonly endpoint: ClientEndpoint,
     private readonly now: () => Date,
     private readonly authorize?: Authorize,
+    private readonly podCounter?: CounterRequest,
   ) {
     endpoint.addEventListener("message", ({ data }) => void this.#receive(data));
     const fail = () =>
@@ -57,12 +60,19 @@ export class WorkerHost {
 
   static async open(endpoint: ClientEndpoint, options: EngineOpenOptions): Promise<WorkerHost> {
     const { authorize, commit, demoMode, mode, now = () => new Date() } = options;
-    const host = new WorkerHost(endpoint, now, authorize);
+    const podCounter =
+      import.meta.env.MODE === "real" && mode === "test-real" ? options.podCounter : undefined;
+    const host = new WorkerHost(endpoint, now, authorize, podCounter?.request);
     try {
       host.#catalogue = await host.#request({
         type: "open",
         id: ++host.#id,
-        options: { commit, demoMode, ...(mode === undefined ? {} : { mode }) },
+        options: {
+          commit,
+          demoMode,
+          ...(mode === undefined ? {} : { mode }),
+          ...(podCounter ? { podBinding: podCounter.binding } : {}),
+        },
       });
       return host;
     } catch (error) {
@@ -103,6 +113,17 @@ export class WorkerHost {
 
   async #receive(message: FromHost) {
     if (this.#failure || message === null || typeof message !== "object") return;
+    if (import.meta.env.MODE === "real" && message.type === "pod-counter") {
+      let status: Awaited<ReturnType<CounterRequest>> = "unverifiable";
+      try {
+        status = (await this.podCounter?.(message.operation, message.checkpoint)) ?? status;
+      } catch {
+        // Pod failures may contain private transport information.
+      }
+      if (!this.#failure)
+        this.endpoint.postMessage({ type: "pod-counter-result", id: message.id, status });
+      return;
+    }
     if (message.type === "diagnostic") {
       console.error(
         message.diagnostic,
@@ -179,6 +200,7 @@ export class WorkerHost {
         this.endpoint.postMessage({ type: "verification", id: message.id, result });
       return;
     }
+    if (message.type !== "result" && message.type !== "error") return;
     const call = this.#calls.get(message.id);
     this.#calls.delete(message.id);
     if (message.type === "result") call?.resolve(message.value);
@@ -219,6 +241,10 @@ export class WorkerHost {
 
   get halted() {
     return this.#view.halted || !!this.#failure;
+  }
+
+  get counterStatus() {
+    return import.meta.env.MODE === "real" ? this.#view.counterStatus : undefined;
   }
 
   get stopped() {

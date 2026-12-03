@@ -32,6 +32,11 @@ import {
 } from "jose";
 import type { AppMode } from "../mode.js";
 import {
+  type BoundCounter,
+  isLedgerCommitment,
+  type SealedCounterCheckpoint,
+} from "../pod-counter.js";
+import {
   type EngineStorage,
   LEDGER_CHECKPOINT_INTERVAL,
   type SessionPeers,
@@ -88,6 +93,7 @@ export interface EngineOpenOptions {
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
+  readonly podCounter?: BoundCounter;
   /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
   readonly authorize?: Authorize;
 }
@@ -150,6 +156,7 @@ interface MortgageCheckpoint {
 }
 
 interface CheckpointData {
+  readonly podCounterSeal?: string;
   readonly principal: DeviceKey;
   readonly principalRecords?: readonly string[];
   readonly trace: TraceCheckpoint;
@@ -272,7 +279,7 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
 export async function sign(
   key: DeviceKey,
   bytes: Uint8Array,
-  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP,
+  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP | typeof POD_COUNTER_TYP,
 ): Promise<string> {
   const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })
@@ -296,6 +303,54 @@ export function ledgerCommitment(runtimes: readonly (readonly [string, number, L
   return digestOf(
     Object.fromEntries(runtimes.map(([id, from, { seq, hash }]) => [id, { from, seq, hash }])),
   );
+}
+
+export function snapshotLedgerCommitment(snapshot: EngineSnapshot): string {
+  return ledgerCommitment(
+    Object.entries(snapshot.runtimes).map(([id, { ledgerFrom, entries }]) => [
+      id,
+      ledgerFrom ?? 1,
+      entries.at(-1) ?? LEDGER_GENESIS,
+    ]),
+  );
+}
+
+const POD_COUNTER_TYP = "errand-pod-counter+jws";
+
+export function sealPodCheckpoint(principal: DeviceKey, point: SealedCounterCheckpoint) {
+  return sign(principal, new TextEncoder().encode(JSON.stringify(point)), POD_COUNTER_TYP);
+}
+
+export async function readPodCheckpoint(
+  principal: DeviceKey,
+  seal: string | undefined,
+  ledgerCommit: string,
+  expectedBinding: string | undefined,
+): Promise<SealedCounterCheckpoint | undefined> {
+  if (!seal || !isLedgerCommitment(expectedBinding)) return;
+  try {
+    const { payload, protectedHeader } = await compactVerify(
+      seal,
+      await importJWK(principal.publicJwk, "ES256"),
+      { algorithms: ["ES256"] },
+    );
+    const { value, commitment, previous, binding, pendingIntent } = JSON.parse(
+      new TextDecoder().decode(payload),
+    );
+    if (
+      protectedHeader.typ === POD_COUNTER_TYP &&
+      protectedHeader.kid === principal.kid &&
+      Number.isSafeInteger(value) &&
+      value > 0 &&
+      commitment === ledgerCommit &&
+      binding === expectedBinding &&
+      (pendingIntent === undefined || typeof pendingIntent === "string") &&
+      (value === 1 ? previous === "" : isLedgerCommitment(previous))
+    )
+      return { value, commitment, previous, binding, pendingIntent };
+  } catch {
+    return;
+  }
 }
 
 function sealPayload(

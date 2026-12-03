@@ -36,6 +36,14 @@ import {
 import { base64url, compactVerify, decodeJwt, importJWK } from "jose";
 import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
 import { type AppMode, sessionMode } from "../mode.js";
+import {
+  type CounterOperation,
+  type CounterStatus,
+  isLedgerCommitment,
+  POD_ROLLBACK,
+  POD_UNVERIFIED,
+  type SealedCounterCheckpoint,
+} from "../pod-counter.js";
 import { PRINCIPAL } from "../presentation.js";
 import {
   browserPeers,
@@ -62,15 +70,18 @@ import {
   paymentTransfers,
   RECENT_RECEIPTS,
   type RuntimeCursor,
+  readPodCheckpoint,
   readSnapshot,
   SAVE_FAILED,
   type SettledPurchase,
   STORE_KEYS_TYP,
   savedEngineStop,
   savedLedgerStop,
+  sealPodCheckpoint,
   sessionPrincipal,
   sign,
   signingChallenge,
+  snapshotLedgerCommitment,
   storeKeysPayload,
   TRACE_LIMIT,
   type TraceCheckpoint,
@@ -198,6 +209,8 @@ const rejected = (reason: string): StepResult => ({
 const blocked = (reason: string): MortgageProgress => ({ status: "blocked", reason });
 const stopped = () =>
   Object.assign(new Error("stopped-by-principal"), { reason: "stopped-by-principal" });
+class PodSpendRefusal extends Error {}
+
 class MandateChanged extends Error {
   constructor() {
     super("The spending mandate changed before the purchase completed.");
@@ -233,6 +246,10 @@ export class EngineHost {
   readonly tools: ShoppingTools;
 
   readonly #mode: AppMode;
+  #counterStatus?: CounterStatus;
+  #counterPoint?: SealedCounterCheckpoint;
+  #counterSeal?: string;
+  #pendingSpend?: string;
   #active?: FictionalRuntime;
   #market: World;
   #storage?: EngineStorage;
@@ -330,9 +347,19 @@ export class EngineHost {
       buyProduct: (productId, variant, chatId, instruction) =>
         this.#tool(
           "Buy a product",
-          () => this.#market.buyProduct(productId, variant, chatId),
+          () => {
+            const dispatch = () => this.#market.buyProduct(productId, variant, chatId);
+            return import.meta.env.MODE === "real" && this.testReal
+              ? this.#withSpendIntent(
+                  { productId, ...(variant === undefined ? {} : { variant }) },
+                  dispatch,
+                  ({ status }) => status,
+                )
+              : dispatch();
+          },
           true,
           instruction,
+          true,
         ),
       explainRules: (instruction) =>
         this.#tool(
@@ -437,6 +464,12 @@ export class EngineHost {
 
   get testReal() {
     return import.meta.env.MODE === "real" && this.#mode === "test-real";
+  }
+
+  get counterStatus(): CounterStatus | undefined {
+    return import.meta.env.MODE === "real" && this.testReal
+      ? (this.#counterStatus ?? "unverifiable")
+      : undefined;
   }
 
   get deviceKid(): string | undefined {
@@ -556,7 +589,12 @@ export class EngineHost {
   }
 
   get stopped(): boolean {
-    return this.#stopped || this.#halted || this.#isStopped();
+    return (
+      (import.meta.env.MODE === "real" && this.counterStatus === "local-behind") ||
+      this.#stopped ||
+      this.#halted ||
+      this.#isStopped()
+    );
   }
 
   get notices(): readonly string[] {
@@ -651,6 +689,8 @@ export class EngineHost {
 
   startOver(restart = false): Promise<void> {
     return this.#serial(async () => {
+      if (import.meta.env.MODE === "real" && this.testReal)
+        throw new Error("Test mode keeps the saved ledger tied to your pod.");
       if (this.#closed) throw new Error("The shopping session is closed.");
       const storage = this.#storage;
       if ((restart || storage) && !this.#writer) throw new Error(READ_ONLY);
@@ -976,6 +1016,11 @@ export class EngineHost {
         this.#buying = this.#matchesPurchase(ask);
         if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
           return rejected("assurance-insufficient");
+        const spendApproval =
+          import.meta.env.MODE === "real" &&
+          this.testReal &&
+          this.#livePending().some((pending) => this.#answersAsk(pending, jws, "approve"));
+        if (spendApproval) await this.#verifySpending();
         if (
           ask.kind === "approval" &&
           ask.intent.action === "pay" &&
@@ -984,11 +1029,20 @@ export class EngineHost {
           await this.#world.checkPaymentLedger();
           await this.#guard();
         }
-        const before = this.#recorder.events().at(-1)?.seq ?? 0;
-        const result =
-          ask.kind === "trust"
-            ? await shopper.submitTrustDecision(ask.requestId, jws)
-            : await shopper.submitApproval(jws);
+        let before = 0;
+        const submit = () => {
+          before = this.#recorder.events().at(-1)?.seq ?? 0;
+          return ask.kind === "trust"
+            ? shopper.submitTrustDecision(ask.requestId, jws)
+            : shopper.submitApproval(jws);
+        };
+        const result = spendApproval
+          ? await this.#withSpendIntent(
+              { actionDigest: ask.actionDigest },
+              submit,
+              ({ disposition }) => disposition,
+            )
+          : await submit();
         const decision = this.#answersAsk(ask, jws, "deny")
           ? "deny"
           : this.#answersAsk(ask, jws, "approve")
@@ -1074,7 +1128,8 @@ export class EngineHost {
       false,
       async (error) => {
         // A journal preflight refuses before the approval reaches the engine.
-        if (error instanceof PaymentHistoryError) return undefined;
+        if (error instanceof PaymentHistoryError || error instanceof PodSpendRefusal)
+          return undefined;
         if (ask.kind !== "approval" || !this.#answersAsk(ask, jws, "approve")) return undefined;
         const consumed = await this.#world.shopper.submitApproval(jws, { consumeOnly: true });
         if (consumed.disposition !== "local") return undefined;
@@ -1323,6 +1378,8 @@ export class EngineHost {
           throw new Error("The mandate draft changed during verification");
         if (replacement) this.#pendingAsk(replacement.ask);
         const purchase = replacement && this.#purchase;
+        if (import.meta.env.MODE === "real" && this.testReal && purchase)
+          await this.#verifySpending();
         const result = await this.#world.shopper.reloadMandate(mandateJws, representationJws);
         if (!result.ok) throw new Error(result.reason);
         this.#currentMandate = result.mandate;
@@ -1445,6 +1502,7 @@ export class EngineHost {
     run: () => Promise<T>,
     whileStopped = false,
     onFailure?: (error: unknown) => Promise<T | undefined>,
+    spending = false,
   ): Promise<T> {
     return this.#serial(async () => {
       this.#stepEpoch = this.#epoch;
@@ -1458,6 +1516,8 @@ export class EngineHost {
         }
       }
       this.#assertReady(whileStopped);
+      if (import.meta.env.MODE === "real" && this.testReal && spending)
+        await this.#verifySpending();
       this.#busy = true;
       try {
         if (this.#storage) {
@@ -1511,10 +1571,91 @@ export class EngineHost {
 
   #assertReady(whileStopped = false, allowBusy = false): void {
     if (this.#closed) throw new Error("The shopping session is closed.");
+    if (import.meta.env.MODE === "real" && this.counterStatus === "local-behind")
+      throw new Error(POD_ROLLBACK);
     if (this.#halted) throw new Error(SAVE_FAILED);
     if (this.readOnly) throw new Error(READ_ONLY);
     if (this.stopped && !whileStopped) throw stopped();
     if (this.#busy && !allowBusy) throw new Error("The shopping session is busy.");
+  }
+
+  async #checkCounter(operation: CounterOperation, point: SealedCounterCheckpoint): Promise<void> {
+    if (this.#counterStatus === "local-behind") return;
+    const counter = this.#options?.podCounter;
+    const { binding, value, commitment, previous } = point;
+    this.#counterStatus =
+      counter?.binding === binding
+        ? await counter
+            .request(operation, { value, commitment, previous })
+            .catch(() => "unverifiable" as const)
+        : "unverifiable";
+    if (this.#counterStatus === "local-behind") {
+      this.#stopped = true;
+      this.#voidWork();
+      this.#published = [];
+    }
+  }
+
+  async #verifySpending(): Promise<void> {
+    if (import.meta.env.MODE !== "real") return;
+    if (this.#counterPoint && this.#counterSeal)
+      await this.#checkCounter("check", this.#counterPoint);
+    if (this.#counterSeal && this.#counterStatus === "in-sync" && !this.#pendingSpend) return;
+    this.#publish();
+    throw new PodSpendRefusal(
+      this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
+    );
+  }
+
+  #spendLedger() {
+    const cursor = this.#world.checkpoints.get(SAM)?.cursor;
+    if (!cursor) throw new Error("Incomplete engine session");
+    return cursor.ledger;
+  }
+
+  #recordSpendOutcome(id: string, outcome: string): void {
+    if (import.meta.env.MODE !== "real") return;
+    const record = { type: "errand-spend-outcome", id, outcome };
+    this.#spendLedger().append(record, this.#now().toISOString());
+    this.#pendingSpend = undefined;
+  }
+
+  async #withSpendIntent<T>(
+    intent: { productId: string; variant?: string } | { actionDigest: string },
+    dispatch: () => Promise<T>,
+    outcome: (result: T) => string,
+  ): Promise<T> {
+    if (import.meta.env.MODE !== "real") return dispatch();
+    const predecessor = this.#counterPoint;
+    if (!predecessor || predecessor.value > Number.MAX_SAFE_INTEGER - 2)
+      throw new PodSpendRefusal(POD_UNVERIFIED);
+    const id = newUrn();
+    const record = { type: "errand-spend-intent", id, ...intent };
+    this.#spendLedger().append(record, this.#now().toISOString());
+    this.#pendingSpend = id;
+    const step = this.#archive.step + 1;
+    if (!(await this.#checkpoint(step, "Record a spending intent"))) throw new GenerationConflict();
+    if (
+      this.#counterStatus !== "in-sync" ||
+      this.#counterPoint?.value !== predecessor.value + 1 ||
+      this.#counterPoint.pendingIntent !== id
+    )
+      throw new PodSpendRefusal(
+        this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
+      );
+    await this.#guard();
+    if (this.#closed) throw new Error("The shopping session is closed.");
+    let result: T;
+    try {
+      result = await dispatch();
+    } catch (error) {
+      this.#recordSpendOutcome(id, "unconfirmed");
+      if (!(await this.#checkpoint(step, "Record a spending outcome")))
+        throw new GenerationConflict();
+      throw error;
+    }
+    this.#recordSpendOutcome(id, outcome(result));
+    return result;
   }
 
   #publish(): void {
@@ -1618,6 +1759,12 @@ export class EngineHost {
   }
 
   #discard(): void {
+    if (import.meta.env.MODE === "real" && this.testReal) {
+      this.#counterPoint = undefined;
+      this.#counterSeal = undefined;
+      this.#pendingSpend = undefined;
+      if (this.#counterStatus !== "local-behind") this.#counterStatus = undefined;
+    }
     this.#ready = false;
     this.#active = undefined;
     this.#principal = undefined;
@@ -1785,6 +1932,13 @@ export class EngineHost {
       if (!stoppedOnReload && saved && this.#storage)
         stoppedOnReload = await savedLedgerStop(saved.snapshot, SAM, this.#storage);
       this.#discard();
+      if (import.meta.env.MODE === "real" && this.testReal && (saved?.invalid || saved?.snapshot)) {
+        this.#counterStatus = "unverifiable";
+        this.#stopped = true;
+        this.#halted = true;
+        this.#notices.add("The saved session could not be verified.");
+        return;
+      }
       if (!saved || (!saved.invalid && saved.snapshot === undefined)) throw error;
       this.#notices.add(error instanceof UnsignedLedgerError ? error.message : DISCARDED);
       if (!this.#storage) throw error;
@@ -1804,6 +1958,29 @@ export class EngineHost {
       snapshot = undefined;
       this.#principal = await sessionPrincipal();
       await this.#install(this.#signer(this.#principal));
+    }
+    if (import.meta.env.MODE === "real" && this.testReal && this.#storage && this.#principal) {
+      const fresh = !snapshot && saved?.generation === 0 && !saved.stopped && !saved.interrupted;
+      const binding = this.#options?.podCounter?.binding;
+      if (snapshot) {
+        this.#counterPoint = await readPodCheckpoint(
+          this.#principal,
+          snapshot.podCounterSeal,
+          snapshotLedgerCommitment(snapshot),
+          binding,
+        );
+        if (this.#counterPoint) {
+          this.#counterSeal = snapshot.podCounterSeal;
+          this.#pendingSpend = this.#counterPoint.pendingIntent;
+        }
+      } else if (fresh && isLedgerCommitment(binding)) {
+        const genesis = { value: 0, commitment: "", previous: null, binding };
+        await this.#checkCounter("check", genesis);
+        if (this.#counterStatus === "missing") this.#counterPoint = genesis;
+      }
+      if (this.#counterPoint && this.#counterSeal)
+        await this.#checkCounter("check", this.#counterPoint);
+      if (this.#counterStatus === "local-behind") return;
     }
     if (reportInterrupted && saved?.interrupted) this.#notices.add(INTERRUPTED);
     const trustHolds = Object.keys(this.#world.shopper.pendingTrustRequests()).length;
@@ -1832,7 +2009,19 @@ export class EngineHost {
     this.#stepEpoch = this.#epoch;
     const cursors = [...this.#world.checkpoints.values()].map(({ cursor }) => cursor);
     const heads = cursors.map(({ ledger }) => ledger.head().hash);
-    await this.#recover();
+    if (
+      import.meta.env.MODE === "real" &&
+      this.testReal &&
+      this.#pendingSpend &&
+      this.#counterStatus === "in-sync"
+    ) {
+      this.#recordSpendOutcome(this.#pendingSpend, "interrupted");
+      this.#notices.add(
+        "An interrupted purchase could have reached the test shop. Check its status before trying again.",
+      );
+    }
+    if (import.meta.env.MODE !== "real" || !this.testReal || this.#counterStatus === "in-sync")
+      await this.#recover();
     // Keep idle restoration read-only. Fresh store keys and their startup records stay
     // in memory until a user action or interrupted work needs another checkpoint.
     if (
@@ -1955,6 +2144,25 @@ export class EngineHost {
       const ledgerCommit = ledgerCommitment(
         ready.map(({ id, data: { cursor } }) => [id, cursor.ledgerFrom, cursor.ledger.head()]),
       );
+      let nextCounter: SealedCounterCheckpoint | undefined;
+      let podCounterSeal: string | undefined;
+      if (import.meta.env.MODE === "real" && this.testReal && this.#counterPoint) {
+        const previous = this.#counterPoint;
+        if (previous.commitment !== ledgerCommit) {
+          if (previous.value === Number.MAX_SAFE_INTEGER)
+            throw new Error("The test mode counter is exhausted.");
+          nextCounter = {
+            value: previous.value + 1,
+            commitment: ledgerCommit,
+            previous: previous.commitment,
+            binding: previous.binding,
+            ...(this.#pendingSpend ? { pendingIntent: this.#pendingSpend } : {}),
+          };
+          podCounterSeal = await sealPodCheckpoint(principal, nextCounter);
+        } else {
+          podCounterSeal = this.#counterSeal;
+        }
+      }
       const runtimes = Object.fromEntries(
         await Promise.all(
           ready.map(
@@ -2008,6 +2216,7 @@ export class EngineHost {
       this.#generation = await this.#storage.commit(
         {
           principal,
+          ...(podCounterSeal ? { podCounterSeal } : {}),
           principalRecords: this.#principalRecords,
           stopped,
           runtimes,
@@ -2045,6 +2254,12 @@ export class EngineHost {
         this.#generation,
         this.#ownerGeneration,
       );
+      if (import.meta.env.MODE === "real" && this.testReal && nextCounter && podCounterSeal) {
+        this.#counterPoint = nextCounter;
+        this.#counterSeal = podCounterSeal;
+        await this.#checkCounter("advance", nextCounter);
+        if (this.#counterStatus === "local-behind") return true;
+      }
       if (!(await this.#atCurrentGeneration())) return false;
       for (const { cursor } of checkpoints.values()) cursor.committed();
     }
@@ -2119,19 +2334,26 @@ export class EngineHost {
     run: () => Promise<T>,
     requiresMandate = true,
     instruction?: string,
+    spending = false,
   ): Promise<T> {
     const epoch = this.#epoch;
     const wasStopped = this.stopped;
-    return this.#step(title, async () => {
-      await this.#guard();
-      if (wasStopped || this.#epoch !== epoch) throw stopped();
-      if (requiresMandate && !this.#installedMandate)
-        throw new Error("Set the principal's mandate first");
-      if (instruction !== undefined) this.#world.shopper.instruct(instruction);
-      const result = await run();
-      await this.#guard();
-      return result;
-    });
+    return this.#step(
+      title,
+      async () => {
+        await this.#guard();
+        if (wasStopped || this.#epoch !== epoch) throw stopped();
+        if (requiresMandate && !this.#installedMandate)
+          throw new Error("Set the principal's mandate first");
+        if (instruction !== undefined) this.#world.shopper.instruct(instruction);
+        const result = await run();
+        await this.#guard();
+        return result;
+      },
+      false,
+      undefined,
+      spending,
+    );
   }
 
   async #deliver(sender: AgentRuntime, result: StepResult): Promise<readonly StepResult[]> {

@@ -637,6 +637,9 @@ export class Engine {
       ...(stopped ? { working: false } : {}),
       stopped,
       readOnly,
+      ...(import.meta.env.MODE === "real" && this.testReal
+        ? { counterStatus: host.counterStatus }
+        : {}),
       usedLive: host.usedLive || this.#state.usedLive,
       deviceKid,
       resumeBlocked: halted,

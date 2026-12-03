@@ -31,7 +31,6 @@ import {
   IDP,
   INDEX,
   issuerTerms,
-  LEDGER_GENESIS,
   type LedgerEntry,
   LenderPrequalHandler,
   MODEL_MONTHLY,
@@ -78,12 +77,12 @@ import { AGENT_NAME, PRINCIPAL } from "../presentation.js";
 import { PAYMENT, PURPOSE, paymentRule } from "./mandate.js";
 import {
   type EngineSnapshot,
-  ledgerCommitment,
   PAYMENT_TRANSFER,
   paymentTransfers,
   type RuntimeCursor,
   runtimeCursor,
   type SettledPurchase,
+  snapshotLedgerCommitment,
   UnsignedLedgerError,
   verifyStoreKeys,
 } from "./persist.js";
@@ -518,15 +517,7 @@ export async function createWorld(
     cast.every(({ id }) => saved.runtimes[id] && saved.runtimes[id].ledgerHeadSeal === undefined)
   )
     throw new UnsignedLedgerError();
-  const ledgerCommit =
-    saved &&
-    ledgerCommitment(
-      Object.entries(saved.runtimes).map(([id, { ledgerFrom, entries }]) => [
-        id,
-        ledgerFrom ?? 1,
-        entries.at(-1) ?? LEDGER_GENESIS,
-      ]),
-    );
+  const ledgerCommit = saved && snapshotLedgerCommitment(saved);
   const cursorFor = (id: string) =>
     runtimeCursor(saved?.runtimes[id], {
       runtime: id,

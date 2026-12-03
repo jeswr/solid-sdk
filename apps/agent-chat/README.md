@@ -99,8 +99,13 @@ Build the workspace dependencies first. From this directory, build and preview t
 opt-in shell.
 
 ```bash
-VITE_ERRAND_SHOP_ORIGIN=https://shop.example pnpm run build:real
-pnpm run preview --mode real
+export PATH=/opt/node24/bin:$PATH
+VITE_ERRAND_REAL_ORIGIN=http://localhost:4173 \
+VITE_ERRAND_POD_ORIGIN=http://localhost:3000 \
+VITE_ERRAND_SHOP_ORIGIN=http://localhost:4191 \
+VITE_ERRAND_MODEL_PROXY=http://localhost:4192/api/model \
+pnpm run build:real
+pnpm run preview --mode real --host localhost --port 4173 --strictPort
 ```
 
 Open `/?mode=test-real`. The app navigates to `test-real.html` with the query intact so
@@ -110,20 +115,34 @@ builds exclude the mode.
 
 The real build accepts these public configuration values. Use HTTPS, or HTTP on
 loopback for local fixtures. Keep credentials and API keys out of Vite environment
-values. The policy uses only the configured origins and covers the page and its blob
-worker.
+values. The page's policy allows the configured service origins. The worker is loaded
+from a same-origin script with a separate response CSP that allows connections to the
+test shop and RPC. Configure the shop and RPC on origins separate from the pod and
+identity provider. The model proxy runs in the window.
 
 | Variable | Value |
 | --- | --- |
+| `VITE_ERRAND_REAL_ORIGIN` | Required origin serving the test-real build and its Solid Client Identifier Document |
 | `VITE_ERRAND_SHOP_ORIGIN` | Origin of the test shop |
 | `VITE_ERRAND_MODEL_PROXY` | Public model proxy endpoint |
 | `VITE_ERRAND_MODEL` | Optional model identifier for the proxy adapter |
 | `VITE_ERRAND_RPC_URL` | Public Base Sepolia RPC endpoint for the connection policy |
-| `VITE_ERRAND_POD_ORIGIN` | Origin of the tester's pod for the connection policy |
+| `VITE_ERRAND_POD_ORIGIN` | Required origin allowed for the tester’s pod storage |
+| `VITE_ERRAND_OIDC_ORIGIN` | Additional connection origin for a separate identity provider or WebID host |
 
-Serve `test-real.html` at the configured base path. If the host also emits a CSP
-response header, it needs to allow the same test origins and blob worker on that one
-page. The checked-in Vercel policy is for the public build.
+Serve `dist-real` at the exact configured origin and Vite base path. The build emits
+`clientid.jsonld` with its absolute Client ID and exact `errand-auth-callback.html`
+redirect. Serve the document as `application/ld+json`, publicly reachable by the
+Solid identity provider, and serve the callback without forwarding it to the main app.
+The loopback HTTP build uses dynamic client registration with the local provider.
+Apply the build's `_headers` rule as an HTTP response header for the named worker
+script. Vite preview applies the rule automatically. On hosts that do not read
+`_headers`, configure the equivalent rule and check the script response header
+before serving the real app. If the host applies a CSP response header to
+`test-real.html`, it also needs to allow the page's configured service origins and
+same-origin workers. The checked-in Vercel CSP is for the public build.
+The first-party worker can still read same-origin IndexedDB. Its connection policy
+limits outbound requests and does not isolate browser storage.
 
 `networkedWorld({ origin, fetch })` reads `GET /api/catalogue` and
 `GET /api/products/:id`. The provisional contract is `{ items: [product, ...] }`
@@ -135,10 +154,30 @@ IDs use letters, digits, underscores or hyphens initially, with dots and colons
 also allowed after the first character. The host gates catalogue access and the
 transport makes credential-free reads with redirects disabled.
 
-The shell uses its own local session and platform passkey. Its model integration
-point is `createRealModelSample()`, which loads `createModelProxyAdapter()` when a
-proxy endpoint is configured. The adapter is a stub in this slice. Model turns
-require a live sample. Purchases, mortgage tools and trace export are unavailable.
+Test mode signs in with a WebID via a popup before loading the shopping session.
+The header shows the WebID and the verified Solid storage root. The WebID must resolve
+to one storage on the configured pod origin. Test mode has its own local session and
+platform passkey. Its model sampler runs in the window through the configured proxy.
+Endpoint failures appear in chat and the core stays live. The purchase transport is
+still being integrated. Mortgage tools and trace export are unavailable in test mode.
+
+Errand uses `errand-test-real-counter.ttl` at the root of the selected pod. Keep that
+resource under owner-only write access. The pod needs strong ETags and atomic conditional
+writes. Its CORS policy must expose `ETag` and allow the conditional and cache-control
+headers. Errand probes those preconditions once per browser session. The signed local
+checkpoint binds the ledger to a hash of the counter URL and signed-in WebID. The
+window checks that the counter's writer matches the WebID. An older checkpoint for the
+same binding stops the session. A missing or mismatched binding, including older seals
+created before the binding was introduced, pauses spending while reads and chat stay
+available. Test mode keeps the local ledger tied to the pod and omits Start over.
+
+Before dispatching a purchase, Errand checks the existing checkpoint, saves a unique
+pending intent in the local ledger and conditionally advances the pod to that
+commitment. Dispatch requires a successful write and read-back. The outcome goes into
+the ledger and advances the pod again. If the app closes after the intent write, the
+local ledger and pod are aligned at the intent. Reload records it as interrupted and
+does not replay the request. Check the shop before trying again because a crash may
+also have occurred after dispatch.
 
 ## Commands
 

@@ -446,6 +446,28 @@ describe("createModelProxy admission", () => {
     expect(transport).toHaveBeenCalledTimes(3);
   });
 
+  it("enforces both IPv6 limits at the Vercel example's thresholds", async () => {
+    const { proxy, transport } = fixture({
+      rateLimit: {
+        store: createMemoryRateLimitStore(),
+        windowMs: 60_000,
+        maxRequests: 20,
+        ipHeader: "x-vercel-forwarded-for",
+        ipv6PrefixLimit: 100,
+      },
+    });
+    const send = (ip: string) => proxy(request(payload, { "x-vercel-forwarded-for": ip }));
+    for (let prefix = 1; prefix <= 5; prefix++) {
+      for (let request = 0; request < 20; request++)
+        expect((await send(`2001:db8:aaaa:${prefix}::1`)).status).toBe(200);
+      // Each rejected /64 request must leave the wider counter available to its peers.
+      expect((await send(`2001:db8:aaaa:${prefix}::2`)).status).toBe(429);
+    }
+    expect((await send("2001:db8:aaaa:6::1")).status).toBe(429);
+    expect((await send("2001:db8:bbbb:1::1")).status).toBe(200);
+    expect(transport).toHaveBeenCalledTimes(101);
+  });
+
   it.each([0, -1, 1.5, Number.NaN])("rejects an invalid IPv6 prefix limit (%s)", (limit) => {
     expect(() =>
       fixture({
@@ -773,7 +795,7 @@ describe("createModelProxy accounting and upstream isolation", () => {
   });
 
   it.each([
-    400, 401, 429, 500, 529,
+    400, 401, 429,
   ])("refunds upstream %d without forwarding headers or body", async (status) => {
     const store = trackedStore();
     const { proxy, transport } = fixture({
@@ -796,6 +818,49 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    new Response("upstream failed", { status: 500, headers: { "request-id": "req_test" } }),
+    new Response(
+      JSON.stringify({ type: "error", error: { type: "overloaded_error", message: secret } }),
+      { status: 529 },
+    ),
+  ])("refunds provider-identified $status without exposing the identifying data", async (upstream) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 4_000 },
+    });
+    transport.mockResolvedValueOnce(upstream);
+    const response = await proxy(request());
+    expect(response.status).toBe(upstream.status);
+    expect(response.headers.has("request-id")).toBe(false);
+    expect(await response.json()).toEqual({ error: "Model upstream rejected the request." });
+    expect(store.adjust.mock.calls).toEqual([[store.reserve.mock.calls[0]?.[0], -reserved(store)]]);
+    expect((await proxy(request())).status).toBe(200);
+  });
+
+  it.each([
+    new Response("<html>Bad gateway</html>", { status: 502 }),
+    Response.json({ type: "error", error: { message: secret } }, { status: 504 }),
+    Response.json({ error: { type: "api_error", message: secret } }, { status: 524 }),
+    Response.json(
+      { type: "error", error: { type: "gateway_error", message: secret } },
+      { status: 502 },
+    ),
+    new Response("x".repeat(17 * 1024), { status: 502 }),
+  ])("keeps the reservation for an ambiguous HTTP $status", async (upstream) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 4_000 },
+    });
+    transport.mockResolvedValueOnce(upstream);
+    const response = await proxy(request());
+    expect(response.status).toBe(upstream.status);
+    expect(await response.text()).not.toContain(secret);
+    expect(store.adjust).not.toHaveBeenCalled();
+    expect((await proxy(request())).status).toBe(429);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
   it("fails closed if the spend store cannot record a refund", async () => {
     const store = trackedStore();
     const { proxy, transport } = fixture({
@@ -813,6 +878,7 @@ describe("createModelProxy accounting and upstream isolation", () => {
   it.each([
     ["a thrown transport error", () => Promise.reject(new Error(secret))],
     ["an unknown upstream status", async () => Response.error()],
+    ["an upstream redirect", async () => new Response(null, { status: 302 })],
     [
       "an unreadable success body",
       async () =>
