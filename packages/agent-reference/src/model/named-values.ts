@@ -3,14 +3,14 @@
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { RequiredAs, TermAs, TermFrom } from "@rdfjs/wrapper";
-import { DataFactory, Store, termToId } from "n3";
+import { DataFactory, Store } from "n3";
 import { isIri } from "../core/canonical.js";
 import { assertJsonBounds, DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
 import type { Json, JsonObject } from "../core/types.js";
 import { createHash } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { attachmentGraph, attachmentTerm } from "./attachments.js";
-import { containsObject, objectsAt, subjectsAt } from "./indexed-store.js";
+import { containsObject, objectIdsAt, subjectsAt, termId } from "./indexed-store.js";
 import { RdfNode } from "./nodes.js";
 
 export const SCHEMA = "https://schema.org/";
@@ -81,23 +81,29 @@ export class NamedValuesNode extends RdfNode {
         throw new TypeError("Invalid array entry name");
       return names;
     };
+    const size = (graph: Store) =>
+      graph.countQuads(
+        this as never,
+        DataFactory.namedNode(SCHEMA + "itemListElement"),
+        null,
+        null,
+      );
     // Indexed lookups keep iteration linear without caching a value or membership.
     // Every access still observes edits to the admitted store and attachment graph.
     const entryFor = (name: string): NamedValueNode | undefined => {
       const graph = attachmentGraph(this.dataset, this.id) ?? this.dataset;
       const named = subjectsAt(graph, SCHEMA + "name", DataFactory.literal(name));
-      // A common field name belongs to entries of many collections. Past a few candidates,
-      // one read of this collection's own entries replaces a store lookup per candidate.
+      // A common field name belongs to entries of many collections. When there are more
+      // such entries than this collection has of its own, one read of its own entries
+      // replaces a store lookup per candidate. A long list read by index keeps the lookups.
       let terms: Term[];
-      if (named.length <= MEMBERSHIP_PROBES) {
+      if (named.length <= MEMBERSHIP_PROBES || named.length <= size(graph)) {
         terms = named.filter((term) =>
           containsObject(graph, this as never, SCHEMA + "itemListElement", term),
         );
       } else {
-        const own = new Set<string>();
-        for (const term of objectsAt(graph, this as never, SCHEMA + "itemListElement"))
-          own.add(termToId(term as never));
-        terms = named.filter((term) => own.has(termToId(term as never)));
+        const own = objectIdsAt(graph, this as never, SCHEMA + "itemListElement");
+        terms = named.filter((term) => own.has(termId(term)));
       }
       if (terms.length > 1) throw new TypeError("Duplicate parameter name");
       if (!terms[0]) return undefined;
@@ -106,15 +112,7 @@ export class NamedValuesNode extends RdfNode {
         throw new TypeError("Parameter name/IRI mismatch");
       return entry;
     };
-    const length = () => {
-      const graph = attachmentGraph(this.dataset, this.id) ?? this.dataset;
-      return graph.countQuads(
-        this as never,
-        DataFactory.namedNode(SCHEMA + "itemListElement"),
-        null,
-        null,
-      );
-    };
+    const length = () => size(attachmentGraph(this.dataset, this.id) ?? this.dataset);
     const view = new Proxy(target, {
       ownKeys: () => (array ? [...keys(), "length"] : keys()),
       getOwnPropertyDescriptor: (target, key) =>
