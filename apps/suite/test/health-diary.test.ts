@@ -510,6 +510,25 @@ describe("private Health diary on the demo pod", () => {
       const clean = createDiaryPreferencesStore(pod.fetch, ROOT, OWNER);
       await expect(clean.save({ enabled: true, trigger: "lactose" })).resolves.toBeDefined();
     });
+    it("passes a failed settings read through reset without replacing the stored settings", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const clean = createDiaryPreferencesStore(pod.fetch, ROOT, OWNER);
+      await clean.save({ enabled: true, trigger: "lactose" });
+      // Only reset's first read fails: if reset swallowed that error, its second read would
+      // succeed and it would overwrite the trigger with the default.
+      let failures = 1;
+      const offline = createDiaryPreferencesStore(
+        (input, init) =>
+          String(input) === clean.url && (init?.method ?? "GET") === "GET" && failures-- > 0
+            ? Promise.reject(new TypeError("offline"))
+            : pod.fetch(input, init),
+        ROOT,
+        OWNER,
+      );
+      await expect(offline.reset()).rejects.toThrow("offline");
+      expect(failures).toBe(0);
+      await expect(clean.read()).resolves.toEqual({ enabled: true, trigger: "lactose" });
+    });
     it("saves normally when the file, its container and the Health root stay owner-only", async () => {
       const { diary, pod } = fixture();
       const saved = await diary.save(meal, "fine");
