@@ -227,8 +227,9 @@ payee's word is not proof of payment, and the chain does not say what a transfer
 
 **Scope.** Version 0.1 covers one asset on one chain: USDC on Base Sepolia, network
 `eip155:84532`, token contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`. The chain and
-the contract are fixed by this profile, not taken from a message. Another deployment is
-added only by a new version.
+the contract are fixed by this profile, not taken from a message. So is the domain the
+authorisation is signed under (EIP-712): name `USDC`, version `2`, chain 84532, and that
+contract. Another deployment is added only by a new version.
 
 **Before signing.** The payment requirements sent with status 402 are not the request for
 payment by themselves: they carry no agreement and no due date. The gate reads them
@@ -236,6 +237,9 @@ together with its own record of the agreement and of the invoice. CM-10 to CM-14
 before anything is signed:
 
 - The agreement is held, verified and in effect (CM-10).
+- The requirement chosen from the 402 answer is for the approved resource, uses scheme
+  `exact` with EIP-3009, and names the pinned network and token. Anything else is not a
+  request for what was agreed, and the gate signs nothing (`no-agreement`).
 - The amount in the requirements is exactly the agreed amount in the token's smallest
   unit. A conversion that is not exact is `amount-differs`. The address to pay is bound to
   the payee by an accepted source (CM-11).
@@ -247,7 +251,18 @@ before anything is signed:
   contract refuses a nonce only for one wallet on one token, so it cannot stop a second
   order from another wallet.
 - The authorisation the gate signs names this wallet, this address, this value and both
-  time bounds (CM-14). The gate stores it with the order.
+  time bounds (CM-14). It is signed under the pinned domain. The requirement also states a
+  domain name and version; if either differs from the pinned values the gate refuses, and
+  never signs under a domain a message supplied. The gate stores the authorisation with
+  the order.
+
+**Telling the payee which order.** The x402 payload has no place for an agreement or an
+order. So the gate also sends the order to the payee's agent as an ordinary verifiable
+message, before the paid request or with it, as `rdf-order` carries its objects. The
+message names the order, the agreement and its terms digest, the resource, and the nonce
+of the authorisation. It cannot pay anything. The payee ties the payment it receives to
+that message by the nonce and the resource, and its statement repeats what the message
+said. A payee that has no such message has nothing to state, and sends no receipt.
 
 **The payee's statement.** The standard `PAYMENT-RESPONSE` stays as x402 defines it. The
 payee's statement is a separate message of kind `receipt`, signed and checked as any
@@ -257,9 +272,13 @@ token contract, the paying wallet, the address paid, the amount, the nonce, the 
 the agreement and its terms digest, the order it settles, and the time of issue.
 
 **Matching the order.** The payer finds the one stored, approved order the statement
-names. Every field above must equal that order and its stored authorisation, the paying
-wallet and the resource included. A difference is `receipt-mismatch`. From here on the
-payer uses the stored order, never the statement, for what to look for on the chain.
+names. Ten fields must equal that order and its stored authorisation: the network, the
+token contract, the paying wallet, the address paid, the amount, the nonce, the resource,
+the agreement, the terms digest, and the order. A difference is `receipt-mismatch`. Two
+fields are not compared with the order, because the order was made before they existed.
+The transaction hash is what the payer looks up, and the time of issue is checked as the
+time of any message is. From here on the payer uses the stored order, never the
+statement, for what to look for on the chain.
 
 **The chain.** The payer asks a node it accepts as authoritative for this chain, over an
 authenticated connection (`source-not-authoritative` otherwise). It looks the transaction
@@ -280,10 +299,17 @@ of these must hold:
 
 A reverted transaction, a different call, or events that do not match are
 `receipt-mismatch`. A transaction not yet found, too shallow, or a node that cannot be
-reached is none of these: the payer waits. While it waits, the order is neither complete
-nor free. The gate MUST NOT sign a new authorisation for the same amount due until the
-first order has been reconciled: shown complete, or shown unable to complete because its
-time bound has passed with the nonce unused.
+reached is none of these: the payer waits.
+
+**One authorisation for one amount due.** The reservation made before signing is never
+released: not while the payer waits, not when the order completes, and not after a
+reorganisation. In version 0.1 the gate signs one authorisation for an amount due and
+never a second. While that authorisation is within its time bounds, the same signed
+authorisation may be sent again; the contract lets it move the money at most once. Once
+it has passed its upper bound without completing, the order has failed, and this profile
+has no way to pay that amount due again. The parties make a new agreement, or settle
+another way. A fresh authorisation would be safe only with final evidence that the first
+can no longer be used, and the sequencer's head does not give that.
 
 **Depth.** `min-confirmations` is a parameter this profile leaves open. The allowed
 values are 1, 3, 6, 12 and 32, and a configuration fixes exactly one (CORE-L-16). The
@@ -296,7 +322,8 @@ block. It is not finality on the chain beneath, and version 0.1 does not offer t
 the chain, token, wallet and nonce together. The record holds the block hash and the head
 observed. The same evidence presented again changes nothing; a different receipt for an
 order already complete is `replay-conflict`. If the block later leaves the canonical
-chain, the completion is void and the order goes back to being reconciled, as above.
+chain, the completion is void and the payer is waiting again, under the same reservation
+and the same authorisation.
 
 **Lifting.** The offer, the agreement and the invoice are the payer's own records, with
 the payment requirements as the payee's request against them. The order to pay is the
