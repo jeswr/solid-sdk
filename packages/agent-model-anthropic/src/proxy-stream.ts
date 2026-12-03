@@ -12,69 +12,125 @@ const forwardedEvents = new Set([
   "ping",
 ]);
 
-// The finish callback receives undefined when a successful response cannot be metered.
-export type FinishSpend = (cost?: number) => Promise<boolean>;
+export type FinishSpend = (cost: number) => Promise<boolean>;
 
+const maxQueuedBytes = 1024 * 1024;
 const encoder = new TextEncoder();
 const encodeEvent = (type: string, json: string) =>
   encoder.encode(`event: ${type}\ndata: ${json}\n\n`);
 const streamError = () =>
   encodeEvent("error", '{"type":"error","error":{"message":"Model stream failed."}}');
 
-const suffix = (value: string, key: string) =>
-  value.slice(Math.max(0, value.length - key.length + 1));
+interface Frame {
+  bytes: Uint8Array;
+  held: boolean;
+}
 
-function streamKeyCheck(key: string) {
-  const encodedKey = JSON.stringify(key).slice(1, -1);
-  let textTail = "";
-  const toolTails = new Map<number, string>();
-  return (event: Record<string, unknown>, json: string) => {
-    if (json.includes(encodedKey)) return true;
-    const index = event.index;
-    const block = event.content_block;
-    const delta = event.delta;
-    const text =
-      event.type === "content_block_start" && isRecord(block) && block.type === "text"
-        ? block.text
-        : event.type === "content_block_delta" && isRecord(delta) && delta.type === "text_delta"
-          ? delta.text
-          : undefined;
-    if (typeof text === "string") {
-      const joined = textTail + text;
-      if (joined.includes(key)) return true;
-      textTail = suffix(joined, key);
+interface Fragment {
+  frame: Frame;
+  text: string;
+}
+
+function prefixAtEnd(text: string, key: string): number {
+  for (let length = Math.min(text.length, key.length - 1); length > 0; length--) {
+    if (text.endsWith(key.slice(0, length))) return length;
+  }
+  return 0;
+}
+
+/** Hold frames contributing to a possible key prefix, preserving wire order. */
+class StreamKeyFilter {
+  private readonly encodedKey: string;
+  private readonly tails = new Map<"text" | number, Fragment[]>();
+  private queue: Frame[] = [];
+  private queuedBytes = 0;
+
+  constructor(private readonly key: string) {
+    this.encodedKey = JSON.stringify(key).slice(1, -1);
+  }
+
+  push(type: string, event: Record<string, unknown>): boolean {
+    const json = JSON.stringify(event);
+    if (json.includes(this.encodedKey)) return false;
+    const frame = { bytes: encodeEvent(type, json), held: false };
+    const { content_block: block, delta, index } = event;
+    if (type === "content_block_start" && isRecord(block) && block.type === "text") {
+      if (typeof block.text === "string" && !this.checkFragment("text", block.text, frame))
+        return false;
     }
-    if (typeof index !== "number") return false;
-    if (event.type === "content_block_stop") toolTails.delete(index);
-    if (
-      event.type === "content_block_delta" &&
-      isRecord(delta) &&
-      delta.type === "input_json_delta" &&
-      typeof delta.partial_json === "string"
-    ) {
-      const joined = (toolTails.get(index) ?? "") + delta.partial_json;
-      if (joined.includes(encodedKey) || joined.includes(key)) return true;
-      toolTails.set(index, suffix(joined, encodedKey));
+    if (type === "content_block_delta" && isRecord(delta)) {
+      if (delta.type === "text_delta" && typeof delta.text === "string") {
+        if (!this.checkFragment("text", delta.text, frame)) return false;
+      }
+      if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+        if (typeof index !== "number" || !this.checkFragment(index, delta.partial_json, frame))
+          return false;
+      }
     }
-    return false;
-  };
+    if (type === "content_block_stop" && typeof index === "number") {
+      for (const fragment of this.tails.get(index) ?? []) fragment.frame.held = false;
+      this.tails.delete(index);
+    }
+    this.queue.push(frame);
+    this.queuedBytes += frame.bytes.byteLength;
+    return this.queuedBytes <= maxQueuedBytes;
+  }
+
+  private checkFragment(channel: "text" | number, text: string, frame: Frame): boolean {
+    if (text === "") return true;
+    const tail = this.tails.get(channel) ?? [];
+    const combined = tail.map((fragment) => fragment.text).join("") + text;
+    const keys = channel === "text" ? [this.key] : [this.key, this.encodedKey];
+    if (keys.some((key) => combined.includes(key))) return false;
+    const withheld = Math.max(...keys.map((key) => prefixAtEnd(combined, key)));
+    let safeLength = combined.length - withheld;
+    frame.held = true;
+    tail.push({ frame, text });
+    for (const fragment of tail) {
+      if (safeLength < fragment.text.length) {
+        fragment.text = fragment.text.slice(safeLength);
+        fragment.frame.held = true;
+        break;
+      }
+      safeLength -= fragment.text.length;
+      fragment.frame.held = false;
+    }
+    const remaining = tail.filter((fragment) => fragment.frame.held);
+    if (remaining.length === 0) this.tails.delete(channel);
+    else this.tails.set(channel, remaining);
+    return true;
+  }
+
+  *drain(complete = false) {
+    let count = 0;
+    for (const frame of this.queue) {
+      if (frame.held && !complete) break;
+      count++;
+      this.queuedBytes -= frame.bytes.byteLength;
+      yield frame.bytes;
+    }
+    this.queue = this.queue.slice(count);
+  }
 }
 
 async function* streamEvents(
   body: ReadableStream<Uint8Array>,
   apiKey: string,
   price: ModelPrice,
+  maxTokensCap: number,
   finishSpend: FinishSpend,
 ) {
   const meter = new UsageMeter();
-  const reflectsKey = streamKeyCheck(apiKey);
+  let filter: StreamKeyFilter | undefined = new StreamKeyFilter(apiKey);
   let finalUsage = false;
-  let complete = false;
-  let reflected = false;
+  let startCostWithOutputCap: number | undefined;
   try {
     for await (const event of sseEvents(body)) {
       const type = event.type;
-      if (type === "error") break;
+      if (type === "error") {
+        if (startCostWithOutputCap !== undefined) await finishSpend(startCostWithOutputCap);
+        break;
+      }
       if (typeof type !== "string" || !forwardedEvents.has(type)) continue;
       if (
         type === "message_start" &&
@@ -82,26 +138,24 @@ async function* streamEvents(
         event.message.usage !== undefined
       ) {
         meter.observe(event.message.usage);
+        startCostWithOutputCap = meter.costWithOutputCap(price, maxTokensCap);
       }
       if (type === "message_delta" && event.usage !== undefined) {
         finalUsage = meter.observe(event.usage) || finalUsage;
       }
-      const json = JSON.stringify(event);
-      reflected ||= reflectsKey(event, json);
+      if (filter && !filter.push(type, event)) filter = undefined;
       if (type === "message_stop") {
         if (!finalUsage) break;
-        const cost = meter.cost(price);
-        complete = true;
-        if ((await finishSpend(cost)) && !reflected) yield encodeEvent(type, json);
+        if ((await finishSpend(meter.cost(price))) && filter) yield* filter.drain(true);
         else yield streamError();
         return;
       }
-      if (!reflected) yield encodeEvent(type, json);
+      if (filter) yield* filter.drain();
     }
   } catch {
     // Decode, transport and usage failures are reported with the same safe SSE error.
   }
-  if (!complete) await finishSpend();
+  // Truncation or an upstream error without start usage leaves the reservation in place.
   yield streamError();
 }
 
@@ -109,17 +163,17 @@ export function meteredStream(
   body: ReadableStream<Uint8Array>,
   apiKey: string,
   price: ModelPrice,
+  maxTokensCap: number,
   finishSpend: FinishSpend,
-): ReadableStream<Uint8Array> {
+): { body: ReadableStream<Uint8Array>; done: Promise<void> } {
   let forwarding = true;
-  let meter: Promise<void>;
-  return new ReadableStream(
+  let done!: Promise<void>;
+  const outbound = new ReadableStream(
     {
       start(controller) {
-        meter = (async () => {
-          // Keep metering even if the client stops reading. Bound the outbound queue so a
-          // stalled reader cannot trade off accounting against memory in the proxy.
-          for await (const event of streamEvents(body, apiKey, price, finishSpend)) {
+        done = (async () => {
+          // Bound the outbound queue while accounting continues after a client disconnect.
+          for await (const event of streamEvents(body, apiKey, price, maxTokensCap, finishSpend)) {
             if (!forwarding) continue;
             if ((controller.desiredSize ?? 0) <= 0) {
               forwarding = false;
@@ -133,9 +187,9 @@ export function meteredStream(
       },
       cancel() {
         forwarding = false;
-        return meter;
       },
     },
-    { highWaterMark: 1024 * 1024, size: (chunk) => chunk.byteLength },
+    { highWaterMark: maxQueuedBytes, size: (chunk) => chunk.byteLength },
   );
+  return { body: outbound, done };
 }

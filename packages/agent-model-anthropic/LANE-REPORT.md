@@ -32,3 +32,49 @@ pnpm run lint:root
 
 - Regenerate the shared skills index when integrating this package and rerun the gates on the combined worktree. Live Anthropic and Vercel verification belong to deployment.
 - Hosting still needs exact app origins, enabled models and rates, a trusted IP header, daily and rate quotas, and a choice of shared rate and spend stores. The in-memory example stores last for one process. The spending ceiling blocks new admissions based on accounted usage, so an already admitted request can finish above the cap.
+
+## Fix 1
+
+| Review finding | Change | Regression coverage |
+| --- | --- | --- |
+| 1. External content and cache TTL | Strict admission for message and system blocks preserves inline text, custom tool calls and text-only tool results. Allowlisted fields exclude external sources, provider-hosted tools and cache TTLs above five minutes. The README distinguishes body bytes from estimated token cost. | Rejects URL images, file and base64 documents, server-tool blocks, nested result sources, invalid result bodies and one-hour cache markers in messages, system, tools and the top level before calling upstream. Accepts a normal multi-tool turn with five-minute caching. |
+| 2. Concurrent budget overshoot | Atomically reserves each request's estimated input at the highest configured input rate plus the full configured output cap. Settles usage against the admission day's reservation. `maxInFlight` caps concurrent requests across all IPs and sessions in one proxy instance until metering finishes. | Two proxies sharing a spend store cannot both acquire the last reservation. Checks the reservation formula, actual-use refund, UTC rollover, cross-IP concurrency saturation and slot release. |
+| 3. Aborted stream metering | Streaming requires a host `waitUntil` hook at construction. The registered metering promise survives browser cancellation. Incomplete usage retains the reservation. The Vercel example uses `@vercel/functions`. | Construction requires the hook. A paused stream registers the promise, retains budget during cancellation and settles when upstream usage arrives. An unread stream also settles. |
+| 4. Instance-local stores | Added shared Upstash Redis REST stores with Lua-backed atomic reserve, signed adjustment via `INCRBY`, and a fixed-window rate counter. Redis credentials and returned errors are filtered. Built-in memory stores require explicit opt-in. | Mock REST checks the exact scripts, single-command reservation, concurrent admission, signed integer adjustment, day scoping, TTLs, fixed rate windows and generic errors. Both built-in memory stores are tested individually for opt-in. |
+| 5. Ingress header and rate buckets | Requires a trusted IP header. IPv6 buckets use /64 prefixes. The bounded memory store fails closed on new keys at capacity and sweeps expired entries. | Checks missing configuration, requests with only `x-forwarded-for`, equivalent IPv6 spellings and separate prefixes, and capacity without eviction of active keys. |
+| 6. Split key reflection | Holds SSE frames that contribute to a possible key prefix until subsequent text resolves it. Preserves wire order and also guards split tool JSON. | Checks that neither fragment of a key is sent across deltas or text blocks and that split tool JSON is suppressed. Unmatched prefixes are forwarded when a valid stream completes. |
+| 7. Upstream SSE error cost | With valid start usage, an explicit upstream error settles at reported input and cache usage plus the full output reservation. Errors without start usage and truncated streams retain the original request reservation. | Checks the exact partial charge after a start event, reservation retention before a start or on truncation, and subsequent admission against the same day's remaining capacity. |
+
+### Public API and verification
+
+Import `createModelProxy` and `createUpstashStores({ url, token, fetch, keyPrefix })` from
+`@jeswr/agent-model-anthropic/proxy`. Pass the returned `rateLimitStore` and `spendStore`
+to the handler. A custom spend store implements `reserve(day, amount, cap)` and
+`adjust(day, delta)` in integer microdollars. The proxy requires `maxInFlight` and
+`rateLimit.ipHeader`. Configure `waitUntil` for streaming or set `streaming: false`.
+For development with memory stores, set `allowInMemoryStores: true`. See the
+[README](README.md) for the Vercel handler and pricing configuration.
+
+Use Node 24 with `export PATH=/opt/node24/bin:$PATH` and run from the workspace root.
+
+```sh
+npx turbo run lint build typecheck test --filter=@jeswr/agent-model-anthropic --cache-dir=/tmp/errand-model-turbo-cache --concurrency=2
+pnpm run lint:root
+node scripts/check-skills.mjs
+```
+
+- Scoped Turbo gate passed all five tasks using a temporary cache because the default cache
+  directory is read-only. Package Vitest passed 76 tests across three files with at most two
+  fork workers. Turbo reported the existing agent workspace dependency cycle.
+- Standalone root lint passed, including SDK layers, codegen, RDF discipline and duplication.
+  The root icon-button guard passed 20 tests. No root guard was blocked by Git permissions.
+- The package skill was updated. Ran `check-skills.mjs --write` in a temporary workspace copy
+  with the changed skill, compared the regenerated index byte-for-byte, and ran
+  `node scripts/check-skills.mjs` successfully in the lane (112 skills).
+- Twelve isolated mutations each triggered a regression failure. The mutations exercised the
+  block allowlist, TTL limit, reservation and concurrency limits, lifetime hook, Redis reserve
+  script, memory opt-in, IP header, IPv6 bucketing, map capacity, key holdback and SSE error cost.
+- Deployment verification remains open. The sandbox denied the optional Redis Unix-socket smoke
+  test, so Redis verification used mocked REST. Vercel, Upstash and Anthropic were unverified live.
+  The input reservation uses a conservative token estimate, and the concurrency cap is per proxy
+  instance. Shared Redis enforces the daily budget and rate limits across instances.

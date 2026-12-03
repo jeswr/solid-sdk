@@ -41,70 +41,93 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
 `anthropicVersion` defaults to `2023-06-01`. Both entry points take a host-supplied
 `FetchTransport`, which can be replaced with a mock in tests.
 
-- Exact origins and POST-only CORS admission limit which browser pages can call the route.
-  Request bytes, tool count, model allowlist and clamped `max_tokens` bound individual requests.
-  Tools are client-executed custom definitions, keeping provider-hosted tool fees outside the route.
-- The first value in the configured IP header identifies the IP bucket. Configure this to a
-  header your ingress sets from trusted connection data. The default is `x-forwarded-for`.
-  Requests without an IP share a bucket. A bearer token optionally narrows the rate limit further
-  using an IP plus token-digest bucket. `sessionMaxRequests` defaults to `maxRequests`.
-- `RateLimitStore.hit(key, windowMs)` atomically records a hit. `SpendStore.add(day, microDollars)`
-  atomically adds spend and returns the new total. A zero add reads the UTC day's total.
-  Memory stores reset when the process restarts. Configure shared atomic stores in a deployment
-  with multiple instances or cold starts.
-- Price each allowed model in integer microdollars per million tokens for `input`, `output`,
-  `cacheRead` and `cacheWrite`. For example, USD 3 per million is `3000000`.
-  Use the highest applicable cache-write rate if multiple TTLs are enabled. Charges use the
-  provider's usage counters and round up to the nearest microdollar. Streaming combines the
-  start counters with cumulative deltas and records the charge before forwarding the terminal
-  event. Metering continues if a caller stops reading, while the host keeps the invocation alive.
-- Once accounted usage reaches `dailyCapMicroDollars`, new requests return 429. Unusable usage
-  on a successful upstream response closes the budget by writing the cap to the store. A store
-  failure returns 503, or emits a safe SSE error after headers have been sent. A failed charge
-  also closes admission for the current instance for the UTC day.
+- Exact origins and POST-only CORS govern browser admission. `maxBodyBytes` limits transport
+  bytes. Messages admit inline text, custom tool calls, and results containing only strings or
+  text blocks. System prompts admit strings and text blocks. Images, documents, external sources
+  and provider-hosted tools are rejected. Ephemeral cache markers on admitted blocks and tool
+  definitions may use the default TTL or `5m`.
+- Set `rateLimit.ipHeader` to the header your ingress populates from trusted connection data.
+  The first IP in that header identifies the bucket. IPv6 addresses share a bucket per /64.
+  Missing or invalid IPs share a bucket. If a bearer token is present, the proxy also applies an IP
+  and token-digest limit. `sessionMaxRequests` defaults to `maxRequests`.
+- `RateLimitStore.hit(key, windowMs)` atomically records a hit and returns the count in the
+  window. `SpendStore.reserve(day, microDollars, capMicroDollars)` atomically reserves capacity
+  against the UTC day's total. `SpendStore.adjust(day, deltaMicroDollars)` applies the signed
+  difference between usage cost and the original reservation.
+- `createUpstashStores({ url, token, fetch, keyPrefix })` returns `{ rateLimitStore, spendStore }`
+  backed by Redis REST. Use a shared database and prefix across instances of one deployment.
+  Rate entries expire after their first-hit window. Spend keys expire three days after the last
+  successful reservation on that UTC day. Built-in memory stores require
+  `allowInMemoryStores: true` for local development and tests. They reset on process restart, and
+  the memory rate store refuses new buckets when its entry limit is full.
+- Model rates are integer microdollars per million tokens for `input`, `output`, `cacheRead`,
+  and `cacheWrite`. For example, USD 3 per million is `3000000`. The proxy clamps the requested
+  output to `maxTokensCap`. Each request reserves the full configured output cap plus estimated
+  input at the highest configured input, cache-read or cache-write price. The estimator uses one
+  token per UTF-8 byte of the serialized upstream request plus 1,024 tokens for framing and model
+  overhead. Costs round up to the nearest integer microdollar.
+- The shared budget returns 429 when the reservation would cross `dailyCapMicroDollars`.
+  `maxInFlight` also bounds concurrent admitted requests across IPs and sessions in each proxy
+  instance, including streams that are still being metered. Valid usage settles against the
+  original UTC day, even if the request ends after midnight. Store failures return 503, or a safe
+  SSE error after headers have been sent. A failed adjustment closes admission on that instance
+  for the UTC day.
+- Streaming is enabled by default and requires a host `waitUntil(promise)` hook. The proxy
+  registers the metering promise even when the client disconnects. Use `streaming: false` to
+  accept JSON requests without a lifetime hook. Completed streams settle using final cumulative
+  usage. On an upstream SSE error with valid start usage, the proxy charges the reported input
+  and cache usage plus the full output reservation. If the stream is truncated, usage is
+  unusable, or metering cannot finish, the original reservation stays in place.
 
 ### Threat model
 
 The proxy keeps the project key on the server and sends it only to the configured upstream.
-It builds fresh response headers and maps upstream failures to short errors. CORS protects
-browser callers. Other HTTP clients can supply their own Origin and session headers, and a
-determined client within the rate limit can use up the budget. The daily cap gates admission
-after spend is recorded. Concurrent requests already accepted can bring usage above the cap.
-Use a dedicated project key with a provider-side spending limit to bound charges across
-instances, network failures, and function timeouts.
+It builds fresh response headers, maps upstream failures to short errors, and holds SSE fragments
+that could complete a reflected key. Non-browser callers can supply their own Origin and session
+headers and use the quota available to them. The shared cap bounds the sum of accepted
+reservations and settled charges at admission. The input token count is an estimate, and actual
+provider charges can exceed the cap if token usage or prices exceed the reservation. Use a
+dedicated project key with a provider-side spending limit.
 
 ### Vercel example
 
-Place the following in `api/model.ts` in the proxy project. The example uses memory stores for
-a local or single-instance test. For a shared deployment, provide implementations backed by
-the same durable store across instances.
+Place the following in `api/model.ts` in the proxy project. Configure the Upstash REST endpoint
+and token as server-side environment variables and set the same deployment prefix in every
+instance.
 
 ```ts
-import {
-  createMemoryRateLimitStore,
-  createMemorySpendStore,
-  createModelProxy,
-} from "@jeswr/agent-model-anthropic/proxy";
+import { createModelProxy, createUpstashStores } from "@jeswr/agent-model-anthropic/proxy";
+import { waitUntil } from "@vercel/functions";
 
 const model = process.env.ERRAND_MODEL_ID ?? "";
 const numberFrom = (name: string) => Number(process.env[name] ?? Number.NaN);
 
+const fetch = globalThis.fetch.bind(globalThis);
+const { rateLimitStore, spendStore } = createUpstashStores({
+  url: process.env.UPSTASH_REDIS_REST_URL ?? "",
+  token: process.env.UPSTASH_REDIS_REST_TOKEN ?? "",
+  fetch,
+  keyPrefix: "errand:model",
+});
+
 const handler = createModelProxy({
   apiKey: process.env.ERRAND_MODEL_API_KEY ?? "",
-  fetch: globalThis.fetch.bind(globalThis),
+  fetch,
+  waitUntil,
   allowedOrigins: (process.env.ERRAND_MODEL_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   allowedModels: [model],
   maxBodyBytes: 64 * 1024,
   maxTokensCap: 2048,
+  maxInFlight: 8,
   maxToolsPerRequest: 12,
   rateLimit: {
-    store: createMemoryRateLimitStore(),
+    store: rateLimitStore,
     ipHeader: "x-vercel-forwarded-for",
     windowMs: 60_000,
     maxRequests: 20,
   },
   spend: {
-    store: createMemorySpendStore(),
+    store: spendStore,
     dailyCapMicroDollars: numberFrom("ERRAND_MODEL_DAILY_CAP_MICRODOLLARS"),
     prices: {
       [model]: {

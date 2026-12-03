@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-model)
 import {
+  estimateReservation,
+  isMemoryStore,
   type ModelPrice,
   type RateLimitStore,
   type SpendStore,
@@ -14,6 +16,7 @@ import {
   mediaType,
   readUtf8,
 } from "./protocol.js";
+import { customTool, inlineText, validCacheControl, validMessage } from "./proxy-request.js";
 import { type FinishSpend, meteredStream } from "./proxy-stream.js";
 
 export {
@@ -24,13 +27,14 @@ export {
   type SpendStore,
 } from "./budget.js";
 export type { FetchTransport } from "./protocol.js";
+export { createUpstashStores, type UpstashStoreConfig } from "./upstash.js";
 
 export interface ProxyRateLimit {
   store: RateLimitStore;
   windowMs: number;
   maxRequests: number;
   /** The hosting ingress must set this header from trusted connection information. */
-  ipHeader?: string;
+  ipHeader: string;
   sessionMaxRequests?: number;
 }
 
@@ -47,8 +51,13 @@ export interface ModelProxyConfig {
   maxTokensCap: number;
   maxToolsPerRequest: number;
   maxBodyBytes: number;
+  maxInFlight: number;
   rateLimit: ProxyRateLimit;
   spend: ProxySpend;
+  allowInMemoryStores?: boolean;
+  /** Defaults to true. Streaming requires a host hook that extends invocation lifetime. */
+  streaming?: boolean;
+  waitUntil?: (promise: Promise<void>) => void;
   path?: string;
   upstream?: string | URL;
   anthropicVersion?: string;
@@ -69,6 +78,8 @@ const allowedFields = [
   "metadata",
 ] as const;
 const allowedHeaders = ["content-type", "authorization"];
+const headerName = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const encoder = new TextEncoder();
 const upstreamError = "Model upstream failed.";
 const budgetError = "Model budget is unavailable.";
 
@@ -107,34 +118,40 @@ function preflight(request: Request, headers: Headers): Response {
   return new Response(null, { status: 204, headers });
 }
 
+function ipBucket(header: string | null): string {
+  const ip = header?.split(",", 1)[0]?.trim() ?? "";
+  if (/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip)) {
+    return ip.split(".").every((part) => Number(part) <= 255) ? ip : "unknown";
+  }
+  if (!ip.includes(":") || !/^[\da-f:.]+$/i.test(ip)) return "unknown";
+  try {
+    // The URL parser canonicalizes IPv6 spelling, including IPv4-embedded addresses.
+    const address = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+    const [left, right] = address.split("::");
+    const head = left ? left.split(":") : [];
+    const tail = right ? right.split(":") : [];
+    const prefix = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail];
+    return `${prefix.slice(0, 4).join(":")}::/64`;
+  } catch {
+    return "unknown";
+  }
+}
+
 async function withinRateLimit(request: Request, config: ProxyRateLimit): Promise<boolean> {
-  const ip =
-    request.headers
-      .get(config.ipHeader ?? "x-forwarded-for")
-      ?.split(",", 1)[0]
-      ?.trim() || "unknown";
+  const ip = ipBucket(request.headers.get(config.ipHeader));
   const hits = await config.store.hit(JSON.stringify([ip]), config.windowMs);
   if (!isPositiveInteger(hits)) throw new Error("Invalid rate limit count.");
   if (hits > config.maxRequests) return false;
 
   const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return true;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(token));
   const hashedToken = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   const sessionHits = await config.store.hit(JSON.stringify([ip, hashedToken]), config.windowMs);
   if (!isPositiveInteger(sessionHits)) throw new Error("Invalid rate limit count.");
   return sessionHits <= (config.sessionMaxRequests ?? config.maxRequests);
-}
-
-function customTool(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    (value.type === undefined || value.type === "custom") &&
-    typeof value.name === "string" &&
-    isRecord(value.input_schema)
-  );
 }
 
 function upstreamUrl(value: string | URL): string {
@@ -175,8 +192,12 @@ export function createModelProxy(
     maxTokensCap,
     maxToolsPerRequest,
     maxBodyBytes,
+    maxInFlight,
     rateLimit,
     spend,
+    allowInMemoryStores,
+    streaming = true,
+    waitUntil,
     path = "/api/model",
     upstream = "https://api.anthropic.com/v1/messages",
     anthropicVersion = "2023-06-01",
@@ -189,9 +210,16 @@ export function createModelProxy(
     /\s/.test(apiKey) ||
     !anthropicVersion ||
     !path.startsWith("/") ||
+    typeof rateLimit.ipHeader !== "string" ||
+    !headerName.test(rateLimit.ipHeader) ||
+    typeof streaming !== "boolean" ||
+    (streaming && typeof waitUntil !== "function") ||
+    (allowInMemoryStores !== true &&
+      (isMemoryStore(rateLimit.store) || isMemoryStore(spend.store))) ||
     ![
       maxTokensCap,
       maxBodyBytes,
+      maxInFlight,
       rateLimit.maxRequests,
       rateLimit.windowMs,
       spend.dailyCapMicroDollars,
@@ -213,6 +241,7 @@ export function createModelProxy(
   }
 
   let blockedThroughDay = "";
+  let inFlight = 0;
   const encodedKey = JSON.stringify(apiKey).slice(1, -1);
 
   return async (request) => {
@@ -254,7 +283,12 @@ export function createModelProxy(
       !isRecord(body) ||
       !isPositiveInteger(body.max_tokens) ||
       !Array.isArray(body.messages) ||
-      (body.stream !== undefined && typeof body.stream !== "boolean")
+      !body.messages.every(validMessage) ||
+      (body.system !== undefined && !inlineText(body.system)) ||
+      (body.stream !== undefined && typeof body.stream !== "boolean") ||
+      (body.stream === true && !streaming) ||
+      Object.hasOwn(body, "source") ||
+      !validCacheControl(body.cache_control)
     ) {
       return errorResponse(headers, 400, "Invalid model request.");
     }
@@ -269,76 +303,104 @@ export function createModelProxy(
       return errorResponse(headers, 400, "Invalid or too many model tools.");
     }
 
-    let day: string;
+    if (inFlight >= maxInFlight)
+      return errorResponse(headers, 429, "Model concurrency limit reached.");
+    inFlight++;
+    let streamingInFlight = false;
     try {
-      day = now().toISOString().slice(0, 10);
-      if (day <= blockedThroughDay) return errorResponse(headers, 503, budgetError);
-      const total = await spend.store.add(day, 0);
-      if (!validSpendTotal(total)) return errorResponse(headers, 503, budgetError);
-      if (total >= spend.dailyCapMicroDollars)
-        return errorResponse(headers, 429, "Daily model budget reached.");
-    } catch {
-      return errorResponse(headers, 503, budgetError);
-    }
+      const admitted = Object.fromEntries(
+        allowedFields.filter((name) => Object.hasOwn(body, name)).map((name) => [name, body[name]]),
+      );
+      admitted.max_tokens = Math.min(body.max_tokens, maxTokensCap);
 
-    const finishSpend: FinishSpend = async (cost) => {
+      let day: string;
+      let reserved: number;
+      let outboundBody: string;
       try {
-        const added = cost ?? spend.dailyCapMicroDollars;
-        if (validSpendTotal(await spend.store.add(day, added), added)) return true;
+        outboundBody = JSON.stringify(admitted);
+        reserved = estimateReservation(
+          encoder.encode(outboundBody).byteLength,
+          maxTokensCap,
+          price,
+        );
+        day = now().toISOString().slice(0, 10);
+        if (day <= blockedThroughDay) return errorResponse(headers, 503, budgetError);
+        const accepted = await spend.store.reserve(day, reserved, spend.dailyCapMicroDollars);
+        if (accepted === false) return errorResponse(headers, 429, "Daily model budget reached.");
+        if (accepted !== true) return errorResponse(headers, 503, budgetError);
       } catch {
-        // An accounting write failure closes admission for this instance for the day.
+        return errorResponse(headers, 503, budgetError);
       }
-      if (day > blockedThroughDay) blockedThroughDay = day;
-      return false;
-    };
 
-    const admitted = Object.fromEntries(
-      allowedFields.filter((name) => Object.hasOwn(body, name)).map((name) => [name, body[name]]),
-    );
-    admitted.max_tokens = Math.min(body.max_tokens, maxTokensCap);
-    let response: Response;
-    try {
-      response = await send(target, {
-        method: "POST",
-        headers: new Headers(outboundHeaders),
-        body: JSON.stringify(admitted),
-        redirect: "error",
-      });
-    } catch {
-      return errorResponse(headers, 502, upstreamError);
-    }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      const status = response.status >= 400 && response.status < 600 ? response.status : 502;
-      return errorResponse(headers, status, "Model upstream rejected the request.");
-    }
+      const finishSpend: FinishSpend = async (cost) => {
+        try {
+          const delta = cost - reserved;
+          if (delta !== 0) await spend.store.adjust(day, delta);
+          return true;
+        } catch {
+          // An accounting write failure closes admission for this instance for the day.
+          if (day > blockedThroughDay) blockedThroughDay = day;
+          return false;
+        }
+      };
 
-    if (mediaType(response.headers) === "text/event-stream" && response.body) {
-      headers.set("content-type", "text/event-stream");
-      return new Response(meteredStream(response.body, apiKey, price, finishSpend), { headers });
-    }
+      let response: Response;
+      try {
+        response = await send(target, {
+          method: "POST",
+          headers: new Headers(outboundHeaders),
+          body: outboundBody,
+          redirect: "error",
+        });
+      } catch {
+        return errorResponse(headers, 502, upstreamError);
+      }
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => undefined);
+        const status = response.status >= 400 && response.status < 600 ? response.status : 502;
+        return errorResponse(headers, status, "Model upstream rejected the request.");
+      }
 
-    let cost: number;
-    let json: string;
-    try {
-      const value: unknown = await response.json();
-      if (!isRecord(value) || value.type === "error") throw new Error("Invalid upstream response.");
-      const meter = new UsageMeter();
-      meter.observe(value.usage);
-      cost = meter.cost(price);
-      json = JSON.stringify(value);
-    } catch {
-      if (!(await finishSpend())) return errorResponse(headers, 503, budgetError);
-      return errorResponse(headers, 502, upstreamError);
-    }
-    if (!(await finishSpend(cost))) return errorResponse(headers, 503, budgetError);
-    if (json.includes(encodedKey)) return errorResponse(headers, 502, upstreamError);
+      if (mediaType(response.headers) === "text/event-stream") {
+        if (body.stream !== true || !waitUntil || !response.body) {
+          void response.body?.cancel().catch(() => undefined);
+          return errorResponse(headers, 502, upstreamError);
+        }
+        const stream = meteredStream(response.body, apiKey, price, maxTokensCap, finishSpend);
+        streamingInFlight = true;
+        const metering = stream.done.finally(() => {
+          inFlight--;
+        });
+        try {
+          waitUntil(metering);
+        } catch {
+          void stream.body.cancel().catch(() => undefined);
+          return errorResponse(headers, 503, budgetError);
+        }
+        headers.set("content-type", "text/event-stream");
+        return new Response(stream.body, { headers });
+      }
 
-    headers.set("content-type", "application/json");
-    return new Response(json, { headers });
+      let cost: number;
+      let json: string;
+      try {
+        const value: unknown = await response.json();
+        if (!isRecord(value) || value.type === "error")
+          throw new Error("Invalid upstream response.");
+        const meter = new UsageMeter();
+        meter.observe(value.usage);
+        cost = meter.cost(price);
+        json = JSON.stringify(value);
+      } catch {
+        return errorResponse(headers, 502, upstreamError);
+      }
+      if (!(await finishSpend(cost))) return errorResponse(headers, 503, budgetError);
+      if (json.includes(encodedKey)) return errorResponse(headers, 502, upstreamError);
+
+      headers.set("content-type", "application/json");
+      return new Response(json, { headers });
+    } finally {
+      if (!streamingInFlight) inFlight--;
+    }
   };
-}
-
-function validSpendTotal(total: number, minimum = 0): boolean {
-  return Number.isSafeInteger(total) && total >= minimum;
 }
