@@ -216,7 +216,11 @@ export function App({
               </span>
             )}
             {state.testSpend !== undefined && state.testSpend > 0 && (
-              <span>Spent {(state.testSpend / 100).toFixed(2)} USDC</span>
+              <span>
+                Spent {(state.testSpend / 100).toFixed(2)} USDC
+                {!!state.testUnverifiedSpend &&
+                  ` (includes ${(state.testUnverifiedSpend / 100).toFixed(2)} USDC recorded as spent, unverified)`}
+              </span>
             )}
             {podHeader}
           </>
@@ -248,12 +252,20 @@ export function App({
             >
               Reconcile test payment
             </button>
-            {state.abandonablePayments?.map(({ orderId, txHash }) => (
+            {state.abandonablePayments?.map(({ orderId, txHash, unverified }) => (
               <div key={orderId}>
-                <p>
-                  Transfer <code>{txHash}</code> is confirmed. Abandoning the hold records it as
-                  spent without a shop receipt.
-                </p>
+                {unverified ? (
+                  <p>
+                    The saved order <code>{orderId}</code> is missing and its authorization window
+                    has ended. Recording it as spent counts the full amount against your spending
+                    limit without verifying the transfer.
+                  </p>
+                ) : (
+                  <p>
+                    Transfer <code>{txHash}</code> is confirmed. Abandoning the hold records it as
+                    spent without a shop receipt.
+                  </p>
+                )}
                 <button
                   type="button"
                   disabled={state.working || !canVerify || state.stopped || abandon.locked}
@@ -261,7 +273,7 @@ export function App({
                     void abandon.sign((authorize) => engine.abandonPaymentHold(orderId, authorize))
                   }
                 >
-                  Abandon this hold
+                  {unverified ? "Record as spent, unverified" : "Abandon this hold"}
                 </button>
               </div>
             ))}

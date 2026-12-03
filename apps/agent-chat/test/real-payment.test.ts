@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-pay)
 
-import { AgentRuntime } from "@jeswr/agent-reference/host";
+import { AgentRuntime, MemoryLedger } from "@jeswr/agent-reference/host";
 import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
 import { recoverAuthorization } from "@jeswr/agent-reference/settlement/eip3009";
 import { base64 } from "@jeswr/agent-reference/settlement/http";
 import { Ledger } from "@jeswr/agent-reference/settlement/ledger";
+import type { ShopOrderRecord } from "@jeswr/agent-reference/settlement/x402/browser-payer";
 import { X402Facilitator } from "@jeswr/agent-reference/settlement/x402/facilitator";
 import { verifyOrderMessage } from "@jeswr/agent-reference/settlement/x402/order-message";
 import {
@@ -16,9 +17,11 @@ import {
   type PaymentPayload,
   realHeaders,
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
+import { compactVerify, importJWK } from "jose";
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
-import { PROVIDER } from "../src/engine/host/world.js";
+import type { EngineSnapshot } from "../src/engine/host/persist.js";
+import { PROVIDER, SAM } from "../src/engine/host/world.js";
 import { GenerationConflict, type TestRealTransaction } from "../src/engine/storage.js";
 import type { FromHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
@@ -357,6 +360,9 @@ async function fixture(
     expire: () => {
       now += 62;
     },
+    setTime(seconds: number) {
+      now = seconds;
+    },
     duringDispatch(hook?: () => Promise<void>) {
       dispatch = hook;
     },
@@ -672,6 +678,7 @@ it("keeps and identifies a hold whose saved quote format is unreadable", async (
   const [quoteKey] = [...f.table.keys()].filter((id) => id.startsWith("x402:quote:"));
   if (!orderKey || !quoteKey) throw new Error("Expected a signed order and quote.");
   f.table.set(quoteKey, { format: "unrecognized" });
+  f.expire();
   const restored = await f.open();
   try {
     const notice = restored.notices.find((notice) =>
@@ -679,6 +686,7 @@ it("keeps and identifies a hold whose saved quote format is unreadable", async (
     );
     expect(notice).toContain(orderKey.slice("x402:order:".length));
     expect(restored.canReconcilePayment).toBe(true);
+    expect(restored.abandonablePayments).toEqual([]);
     expect(f.paid).toHaveBeenCalledOnce();
   } finally {
     await restored.close();
@@ -768,7 +776,26 @@ it("abandons an expired, confirmed hold through the worker only with a verified 
     expect(worker.receipts()).toEqual([]);
     expect(f.paid).toHaveBeenCalledTimes(dispatches);
     const { snapshot } = await f.storage.load();
-    expect(JSON.stringify(snapshot)).toContain("errand-x402-paid-without-receipt");
+    const saved = snapshot as EngineSnapshot;
+    const paid = saved.runtimes[SAM]?.entries.find(
+      ({ record }) => record.type === "errand-x402-paid-without-receipt",
+    )?.record;
+    if (typeof paid?.decisionJws !== "string") throw new Error("Expected a signed abandon entry.");
+    const { payload, protectedHeader } = await compactVerify(
+      paid.decisionJws,
+      await importJWK(saved.principal.publicJwk, "ES256"),
+    );
+    expect(protectedHeader).toMatchObject({ alg: "ES256", kid: saved.principal.kid });
+    expect(new TextDecoder().decode(payload)).toBe(
+      new TextDecoder().decode(ceremony.mock.calls[0]?.[0]),
+    );
+    expect(JSON.parse(new TextDecoder().decode(payload))).toMatchObject({
+      type: "errand-x402-paid-without-receipt",
+      orderId,
+      transaction: txHash,
+      minor: 1,
+      blockHash,
+    });
     expect(JSON.stringify(snapshot)).not.toContain("errand-x402-unused");
   } finally {
     await worker.close();
@@ -779,6 +806,139 @@ it("abandons an expired, confirmed hold through the worker only with a verified 
     expect(restored.testSpend).toBe(1);
     expect(restored.meters()[0]?.used.minor).toBe(1);
     expect(restored.receipts()).toEqual([]);
+  } finally {
+    await restored.close();
+  }
+});
+
+it.each([
+  "missing",
+  "invalid",
+  "different amount",
+])("refuses a saved abandon entry with a %s decision signature even with valid ledger seals", async (damage) => {
+  const f = await fixture({ receipt: "absent", chainExpired: true });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+    f.expire();
+    await f.host.reconcilePayment();
+    const [offer] = f.host.abandonablePayments;
+    if (!offer) throw new Error("Expected an offer to abandon the confirmed hold.");
+    // Insert the defective decision before checkpointing so the entire outer ledger and pod
+    // commitment still validate on restore. Only the separate decision proof should fail.
+    const append = MemoryLedger.prototype.append;
+    const alter = vi.spyOn(MemoryLedger.prototype, "append").mockImplementation(function (
+      this: MemoryLedger,
+      record,
+      at,
+      statement,
+    ) {
+      if (record.type !== "errand-x402-paid-without-receipt")
+        return append.call(this, record, at, statement);
+      const changed = { ...record } as typeof record & { decisionJws?: string; minor?: number };
+      if (damage === "missing") delete changed.decisionJws;
+      if (damage === "invalid") changed.decisionJws = "invalid";
+      if (damage === "different amount") changed.minor = 2;
+      return append.call(this, changed, at, statement);
+    });
+    await f.host.abandonPaymentHold(offer.orderId, verify);
+    alter.mockRestore();
+  } finally {
+    await f.host.close();
+  }
+  const restored = await f.open();
+  try {
+    expect(restored.counterStatus).toBe("in-sync");
+    expect(restored.testSpend).toBe(0);
+    await expect(restored.reconcilePayment()).rejects.toThrow(/saved test payment holds/i);
+    await expect(restored.tools.buyProduct("postcard")).rejects.toThrow(
+      /saved test payment holds/i,
+    );
+  } finally {
+    await restored.close();
+  }
+});
+
+it("records a missing order as unverified spend only after ledger expiry and a passkey check", async () => {
+  const f = await fixture({ receipt: "absent" });
+  await f.host.setMandate(
+    f.host.mandateDraft({
+      store: PROVIDER,
+      kind: "monthly",
+      limit: { minor: 10, currency: "USD" },
+    }),
+    verify,
+  );
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "blocked" });
+  } finally {
+    await f.host.close();
+  }
+  const [key] = [...f.table.keys()].filter((id) => id.startsWith("x402:order:"));
+  if (!key) throw new Error("Expected an order key.");
+  const row = f.table.get(key) as ShopOrderRecord | undefined;
+  if (!row?.order) throw new Error("Expected a signed order.");
+  const orderId = row.order.facts.id;
+  const { validBefore } = row.order.payload.payload.authorization;
+  f.table.delete(key);
+  f.setTime(Number(validBefore) - 1);
+  const host = await f.open();
+  try {
+    const ceremony = vi.fn(verify);
+    expect(host.abandonablePayments).toEqual([]);
+    await expect(host.abandonPaymentHold(orderId, ceremony)).rejects.toThrow(
+      /cannot be abandoned/i,
+    );
+    expect(ceremony).not.toHaveBeenCalled();
+    expect(host.notices.join(" ")).toContain(orderId);
+    expect(host.meters()[0]?.used.minor).toBe(1);
+
+    f.setTime(Number(validBefore));
+    await host.reconcilePayment();
+    expect(readHostView(host).abandonablePayments).toEqual([{ orderId, unverified: true }]);
+    await expect(host.abandonPaymentHold(orderId)).rejects.toThrow(/passkey/i);
+    await expect(
+      host.abandonPaymentHold(orderId, async (...args) => {
+        f.table.set(key, row);
+        return verify(...args);
+      }),
+    ).rejects.toThrow(/could not be verified/i);
+    f.table.delete(key);
+    await host.reconcilePayment();
+    await expect(
+      host.abandonPaymentHold(orderId, async (...args) => {
+        f.setTime(Number(validBefore) - 1);
+        return verify(...args);
+      }),
+    ).rejects.toThrow(/could not be verified/i);
+    f.setTime(Number(validBefore));
+    await host.reconcilePayment();
+    expect(host.canReconcilePayment).toBe(true);
+    expect(host.testSpend).toBe(0);
+
+    await host.abandonPaymentHold(orderId, ceremony);
+    expect(ceremony).toHaveBeenCalledOnce();
+    expect(JSON.parse(new TextDecoder().decode(ceremony.mock.calls[0]?.[0]))).toMatchObject({
+      orderId,
+      validBefore,
+      unverified: true,
+      minor: 1,
+    });
+    expect(host.canReconcilePayment).toBe(false);
+    expect(readHostView(host).testUnverifiedSpend).toBe(1);
+    const { snapshot } = await f.storage.load();
+    expect(JSON.stringify(snapshot)).not.toMatch(/errand-x402-(?:release|unused)/);
+  } finally {
+    await host.close();
+  }
+  const restored = await f.open();
+  try {
+    expect(restored.canReconcilePayment).toBe(false);
+    expect(restored.testSpend).toBe(1);
+    expect(readHostView(restored).testUnverifiedSpend).toBe(1);
+    expect(restored.meters()[0]?.used.minor).toBe(1);
+    expect(restored.receipts()).toEqual([]);
+    expect(f.paid).toHaveBeenCalledOnce();
   } finally {
     await restored.close();
   }

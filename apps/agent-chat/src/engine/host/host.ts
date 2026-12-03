@@ -76,6 +76,7 @@ import {
   type EngineOpenOptions,
   type EngineSnapshot,
   ledgerCommitment,
+  PAYMENT_ABANDON_TYP,
   type PausedPurchase,
   paymentTransfers,
   RECENT_RECEIPTS,
@@ -148,8 +149,13 @@ interface HeldRealPayment {
   readonly binding: string;
   readonly minor: number;
   readonly agreement: string;
+  readonly validBefore?: string;
   readonly consent?: SettledPurchase["consent"];
 }
+
+type PaymentAbandonEvidence =
+  | { transaction: string; blockHash: string; blockNumber: string }
+  | { unverified: true; validBefore: string };
 
 type FictionalRuntime = Awaited<ReturnType<typeof createWorld>>;
 type ApprovalIntent = ReturnType<AgentRuntime["pendingApprovals"]>[number]["intent"];
@@ -272,12 +278,13 @@ export class EngineHost {
   #pendingSpend?: string;
   #realMarket?: ReturnType<typeof networkedWorld>;
   #realHolds = new Map<string, HeldRealPayment>();
-  #abandonablePayments = new Map<string, string>();
+  #abandonablePayments = new Map<string, PaymentAbandonEvidence>();
   #realPaymentsRestored = false;
   #wallet?: TestWalletView;
   #realPaymentNotice?: string;
   #refreshAfterRelease = false;
   #testSpend = 0;
+  #testUnverifiedSpend = 0;
   #active?: FictionalRuntime;
   #market: World;
   #storage?: EngineStorage;
@@ -545,6 +552,10 @@ export class EngineHost {
     return import.meta.env.MODE === "real" && this.testReal ? this.#testSpend : undefined;
   }
 
+  get testUnverifiedSpend() {
+    return import.meta.env.MODE === "real" && this.testReal ? this.#testUnverifiedSpend : undefined;
+  }
+
   get canReconcilePayment() {
     return (
       import.meta.env.MODE === "real" &&
@@ -558,7 +569,11 @@ export class EngineHost {
 
   get abandonablePayments() {
     return import.meta.env.MODE === "real"
-      ? [...this.#abandonablePayments].map(([orderId, txHash]) => ({ orderId, txHash }))
+      ? [...this.#abandonablePayments].map(([orderId, evidence]) =>
+          "unverified" in evidence
+            ? { orderId, unverified: evidence.unverified }
+            : { orderId, txHash: evidence.transaction },
+        )
       : [];
   }
 
@@ -1948,6 +1963,7 @@ export class EngineHost {
       this.#realPaymentsRestored = false;
       this.#realPaymentNotice = undefined;
       this.#testSpend = 0;
+      this.#testUnverifiedSpend = 0;
       if (this.#counterStatus !== "local-behind") this.#counterStatus = undefined;
     }
     this.#ready = false;
@@ -3188,6 +3204,7 @@ export class EngineHost {
       reference: purchase.reference,
       orderId: facts.id,
       binding: authorized.binding,
+      validBefore: authorized.validBefore,
       minor: purchase.minor,
       agreement: facts.agreement,
       ...(consent ? { consent } : {}),
@@ -3257,13 +3274,14 @@ export class EngineHost {
     const storage = this.#storage;
     const cursor = this.#world.checkpoints.get(SAM)?.cursor;
     const market = this.#realMarket;
-    if (!cursor || !storage || !market || this.#counterStatus !== "in-sync")
+    const principal = this.#principal;
+    if (!cursor || !storage || !market || !principal || this.#counterStatus !== "in-sync")
       throw new Error("Test payment restoration is unavailable.");
     const entries = cursor.hasBoundary
       ? await cursor.archive(() => storage.load())
       : cursor.ledger.entries();
     const purchases = new Map<string, SettledPurchase>();
-    const paidWithoutReceipt = new Map<string, number>();
+    const paidWithoutReceipt = new Map<string, { minor: number; unverified: boolean }>();
     const holds = new Map<string, HeldRealPayment>();
     const resolved = new Set<string>();
     for (const { record } of entries) {
@@ -3279,13 +3297,32 @@ export class EngineHost {
       }
       if (record.type === "errand-x402-unused" && typeof record.orderId === "string")
         resolved.add(record.orderId);
-      if (
-        record.type === "errand-x402-paid-without-receipt" &&
-        typeof record.orderId === "string" &&
-        typeof record.minor === "number"
-      ) {
-        paidWithoutReceipt.set(record.orderId, record.minor);
-        resolved.add(record.orderId);
+      if (record.type === "errand-x402-paid-without-receipt") {
+        const { decisionJws, ...decision } = record;
+        if (
+          typeof decisionJws !== "string" ||
+          typeof decision.orderId !== "string" ||
+          typeof decision.minor !== "number" ||
+          !Number.isSafeInteger(decision.minor) ||
+          decision.minor <= 0
+        )
+          throw new Error("The saved test payment decision is invalid.");
+        const { payload, protectedHeader } = await compactVerify(
+          decisionJws,
+          await importJWK(principal.publicJwk, "ES256"),
+          { algorithms: ["ES256"] },
+        );
+        if (
+          protectedHeader.typ !== PAYMENT_ABANDON_TYP ||
+          protectedHeader.kid !== principal.kid ||
+          digestOf(JSON.parse(new TextDecoder().decode(payload))) !== digestOf(decision)
+        )
+          throw new Error("The saved test payment decision is invalid.");
+        paidWithoutReceipt.set(decision.orderId, {
+          minor: decision.minor,
+          unverified: decision.unverified === true,
+        });
+        resolved.add(decision.orderId);
       }
     }
     // Signing is durable before the ledger commit. Recover that gap, including an accepted
@@ -3299,7 +3336,11 @@ export class EngineHost {
     const receipts = [...purchases.values()];
     this.#testSpend =
       receipts.reduce((spent, { receipt }) => spent + receipt.total.minor, 0) +
-      [...paidWithoutReceipt.values()].reduce((spent, minor) => spent + minor, 0);
+      [...paidWithoutReceipt.values()].reduce((spent, { minor }) => spent + minor, 0);
+    this.#testUnverifiedSpend = [...paidWithoutReceipt.values()].reduce(
+      (spent, { minor, unverified }) => spent + (unverified ? minor : 0),
+      0,
+    );
     this.#receipts = receipts.slice(-RECENT_RECEIPTS);
     this.#realHolds = holds;
     if (!holds.size) this.#realPaymentNotice = undefined;
@@ -3333,6 +3374,14 @@ export class EngineHost {
       this.#now().toISOString(),
     );
     return true;
+  }
+
+  #expiredLedgerAuthorization({ validBefore }: HeldRealPayment) {
+    // Only a signed authorization's deadline committed in the shopper ledger is evidence here.
+    if (typeof validBefore !== "string" || !/^\d+$/.test(validBefore)) return;
+    const deadline = Number(validBefore);
+    if (Number.isSafeInteger(deadline) && deadline > 0 && this.#now().getTime() >= deadline * 1000)
+      return validBefore;
   }
 
   async #reconcileRealPayments() {
@@ -3372,8 +3421,18 @@ export class EngineHost {
             configurationChanges.push(hold.orderId);
           if (result.state === "settled-without-receipt") {
             notices.push(`The test transfer ${result.txHash} has no verified shop receipt.`);
-            if ("confirmation" in result && result.confirmation)
-              this.#abandonablePayments.set(hold.orderId, result.txHash);
+            if ("confirmation" in result && result.confirmation) {
+              this.#abandonablePayments.set(hold.orderId, {
+                transaction: result.txHash,
+                blockHash: result.confirmation.blockHash,
+                blockNumber: String(result.confirmation.blockNumber),
+              });
+            }
+          }
+          if (result.state === "configuration-changed" && result.orderMissing) {
+            const validBefore = this.#expiredLedgerAuthorization(hold);
+            if (validBefore !== undefined)
+              this.#abandonablePayments.set(hold.orderId, { unverified: true, validBefore });
           }
           continue;
         }
@@ -3407,42 +3466,41 @@ export class EngineHost {
     await this.#step("Record a test payment without a shop receipt", async () => {
       await this.#verifyPaymentState();
       const hold = this.#realHolds.get(orderId);
-      const transaction = this.#abandonablePayments.get(orderId);
-      if (!hold || !transaction) throw new Error("This test payment hold cannot be abandoned.");
-      const type = "errand-x402-paid-without-receipt";
-      const bytes = encodePayload({
-        type,
+      const evidence = this.#abandonablePayments.get(orderId);
+      if (
+        !hold ||
+        !evidence ||
+        ("unverified" in evidence &&
+          this.#expiredLedgerAuthorization(hold) !== evidence.validBefore)
+      )
+        throw new Error("This test payment hold cannot be abandoned.");
+      const decision = {
+        type: "errand-x402-paid-without-receipt",
         orderId,
         binding: hold.binding,
-        transaction,
         minor: hold.minor,
+        ...evidence,
         nonce: newUrn(),
-      });
-      await this.#authorize(bytes, type, await signingChallenge(bytes), authorize);
+      };
+      const decisionJws = await this.#authorizedSign(decision, PAYMENT_ABANDON_TYP, authorize);
       await this.#guard();
       await this.#verifyPaymentState();
       const result = await market.reconcile(hold, SAM, this.#world.party(SAM).actorKey, this.#now);
-      if (
-        result.state !== "settled-without-receipt" ||
-        result.txHash !== transaction ||
-        !("confirmation" in result) ||
-        !result.confirmation
-      )
-        throw new Error("The confirmed test payment without a receipt could not be verified.");
+      const matches =
+        "unverified" in evidence
+          ? result.state === "configuration-changed" &&
+            result.orderMissing &&
+            this.#expiredLedgerAuthorization(hold) === evidence.validBefore
+          : result.state === "settled-without-receipt" &&
+            result.txHash === evidence.transaction &&
+            "confirmation" in result &&
+            result.confirmation?.blockHash === evidence.blockHash &&
+            String(result.confirmation.blockNumber) === evidence.blockNumber;
+      if (!matches)
+        throw new Error("The test payment hold could not be verified for this decision.");
       await this.#guard();
       if (this.#closed) throw new Error("The shopping session is closed.");
-      const { blockHash, blockNumber } = result.confirmation;
-      this.#spendLedger().append(
-        {
-          type,
-          orderId,
-          transaction,
-          minor: hold.minor,
-          blockHash,
-          blockNumber: String(blockNumber),
-        },
-        this.#now().toISOString(),
-      );
+      this.#spendLedger().append({ ...decision, decisionJws }, this.#now().toISOString());
       // Rebuild the held and spent amounts from the new ledger entry after the checkpoint.
       this.#realPaymentsRestored = false;
     });

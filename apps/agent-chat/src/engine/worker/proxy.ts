@@ -251,6 +251,10 @@ export class WorkerHost {
     return import.meta.env.MODE === "real" ? this.#view.testSpend : undefined;
   }
 
+  get testUnverifiedSpend() {
+    return import.meta.env.MODE === "real" ? this.#view.testUnverifiedSpend : undefined;
+  }
+
   get canReconcilePayment() {
     return import.meta.env.MODE === "real" && this.#view.canReconcilePayment;
   }

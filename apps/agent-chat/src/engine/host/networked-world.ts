@@ -400,6 +400,7 @@ export function networkedWorld({
       if (!signed) throw new Error("The signed test order could not be saved.");
       return {
         binding: digestOf(signed),
+        validBefore: signed.payload.payload.authorization.validBefore,
         settle: () => adapter.settleResource(objects),
       };
     },
@@ -410,6 +411,8 @@ export function networkedWorld({
       now: () => Date,
     ) {
       const record = await orders.get(orderId);
+      if (record === undefined)
+        return { state: "configuration-changed" as const, orderMissing: true };
       const purchase = await readSavedPurchase(reference);
       if (
         !record?.order ||

@@ -19,7 +19,7 @@ import { bundledWorker } from "./helpers/worker.js";
 
 const marker = "Test money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
+  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Record as spent, unverified|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
@@ -78,6 +78,7 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       if (mode === "real") {
         expect(assets).toContain(marker);
         expect(assets).toMatch(testRealCode);
+        expect(assets).toContain("Record as spent, unverified");
         expect(assets).toContain(pinnedPayTo);
         expect(assets).toContain(pinnedKid);
         const document = JSON.parse(readFileSync(join(outDir, "clientid.jsonld"), "utf8"));

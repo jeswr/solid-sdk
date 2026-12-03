@@ -148,16 +148,18 @@ it automatically.
 Vercel deployment requires Jesse's approval. Build with the approved test-real
 project's settings. The build stages Vercel Build Output API v3 files, including
 the worker CSP route and static site, under `.real-deploy/.vercel/output`. From
-`apps/agent-chat`, deploy a preview with the project name and team slug supplied
-explicitly.
+`apps/agent-chat`, deploy a preview with the approved Vercel project ID, project
+name and team slug supplied explicitly.
 
 ```bash
-node scripts/deploy-real.mjs --project errand-test-real --scope team-slug
+ERRAND_REAL_PROJECT_ID=prj_example node scripts/deploy-real.mjs --project errand-test-real --scope team-slug
 ```
 
-The script links the isolated staging directory and rejects a link to the public
-app's project ID when the public link is present. Add `--prod` only for an
-approved production deployment on the test-real project.
+The script verifies the linked project against `ERRAND_REAL_PROJECT_ID` and
+blocks deployment to project IDs in the repository's deployment workflows or the
+local public link. It also checks the known public explorer ID and the explorer
+name declared by its workflow. Add `--prod` only for an approved production
+deployment on the test-real project.
 
 The worker checks for an enforced `connect-src` block on the pod and identity
 provider before opening the session. Set `VITE_ERRAND_OIDC_ORIGIN` when the
@@ -170,7 +172,10 @@ Reconcile a held payment using its original quote, shop identity and confirmatio
 depth. If a configuration change prevents recovery, Errand lists the held order IDs.
 After the authorization window ends, a confirmed transfer with no verified receipt
 offers **Abandon this hold**. A passkey check records the transfer as paid without
-a receipt and clears the hold. The amount stays counted as spent.
+a receipt and clears the hold. If the saved order row is missing and the expiry
+recorded in the ledger has passed, **Record as spent, unverified** clears the hold
+and keeps the full amount charged against the spending limit. Both decisions are
+passkey-gated and signed in the ledger.
 
 Test mode signs in with a WebID and uses a separate device passkey. The worker
 creates a Base Sepolia test wallet in IndexedDB and shows only its address and

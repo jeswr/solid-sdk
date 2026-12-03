@@ -175,8 +175,12 @@ export interface EngineState {
   readonly counterStatus?: CounterStatus;
   readonly wallet?: import("./host/real-wallet.js").TestWalletView;
   readonly testSpend?: number;
+  readonly testUnverifiedSpend?: number;
   readonly canReconcilePayment?: boolean;
-  readonly abandonablePayments?: readonly { orderId: string; txHash: string }[];
+  readonly abandonablePayments?: readonly (
+    | { orderId: string; txHash: string; unverified?: never }
+    | { orderId: string; unverified: true; txHash?: never }
+  )[];
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;

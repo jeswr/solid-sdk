@@ -57,6 +57,7 @@ type LedgerSignature = typeof LEDGER_SEAL_TYP | typeof LEDGER_HEAD_TYP;
 type SignLedger = (bytes: Uint8Array<ArrayBuffer>, typ: LedgerSignature) => Promise<string>;
 /** The device principal seals a parked purchase's store public keys under this type. */
 export const STORE_KEYS_TYP = "errand-store-keys+jws";
+export const PAYMENT_ABANDON_TYP = "errand-x402-paid-without-receipt+jws";
 const STORE_KEYS = "ErrandStoreKeys";
 
 export class UnsignedLedgerError extends Error {
@@ -82,7 +83,7 @@ export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<
 
 export type Authorize = (
   bytes: Uint8Array<ArrayBuffer>,
-  kind: SignedKind | "errand-x402-paid-without-receipt",
+  kind: SignedKind | typeof PAYMENT_ABANDON_TYP,
   challenge: string,
 ) => Promise<AuthorizationResult>;
 
@@ -281,7 +282,12 @@ export async function sessionPrincipal(saved?: DeviceKey): Promise<DeviceKey> {
 export async function sign(
   key: DeviceKey,
   bytes: Uint8Array,
-  typ: PrincipalSignKind | LedgerSignature | typeof STORE_KEYS_TYP | typeof POD_COUNTER_TYP,
+  typ:
+    | PrincipalSignKind
+    | LedgerSignature
+    | typeof STORE_KEYS_TYP
+    | typeof POD_COUNTER_TYP
+    | typeof PAYMENT_ABANDON_TYP,
 ): Promise<string> {
   const jws = await new CompactSign(bytes)
     .setProtectedHeader({ alg: "ES256", kid: key.kid, typ })

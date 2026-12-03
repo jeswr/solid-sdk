@@ -648,6 +648,7 @@ export class Engine {
             counterStatus: host.counterStatus,
             wallet: host.wallet,
             testSpend: host.testSpend,
+            testUnverifiedSpend: host.testUnverifiedSpend,
             canReconcilePayment: host.canReconcilePayment,
             abandonablePayments: host.abandonablePayments,
           }
