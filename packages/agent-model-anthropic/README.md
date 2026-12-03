@@ -46,8 +46,15 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
   text blocks. System prompts admit strings and text blocks. Images, documents, external sources
   and provider-hosted tools are rejected. Ephemeral cache markers on admitted blocks and tool
   definitions may use the default TTL or `5m`.
+- Optional Messages fields are validated before a spend reservation. Tool choices are
+  `auto`, `any`, `none`, or `tool`. The `any` choice requires tools, and `tool` must name a
+  supplied tool. Metadata accepts an optional `user_id` of at most 256 UTF-16 code units.
+  Temperature must be a number from 0 to 1. Stop sequences allow up to 16 nonempty strings,
+  each at most 256 UTF-16 code units.
 - Set `rateLimit.ipHeader` to the header your ingress populates from trusted connection data.
-  The first IP in that header identifies the bucket. IPv6 addresses share a bucket per /64.
+  The first IP in that header identifies the bucket. IPv4-mapped addresses share their
+  native IPv4 bucket. Other IPv6 addresses share a bucket per /64. Set
+  `rateLimit.ipv6PrefixLimit` to also cap requests per IPv6 /48 in the same window.
   Missing or invalid IPs share a bucket. If a bearer token is present, the proxy also applies an IP
   and token-digest limit. `sessionMaxRequests` defaults to `maxRequests`.
 - `RateLimitStore.hit(key, windowMs)` atomically records a hit and returns the count in the
@@ -69,9 +76,11 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
 - The shared budget returns 429 when the reservation would cross `dailyCapMicroDollars`.
   `maxInFlight` also bounds concurrent admitted requests across IPs and sessions in each proxy
   instance, including streams that are still being metered. Valid usage settles against the
-  original UTC day, even if the request ends after midnight. Store failures return 503, or a safe
-  SSE error after headers have been sent. A failed adjustment closes admission on that instance
-  for the UTC day.
+  original UTC day, even if the request ends after midnight. A definite upstream non-2xx
+  HTTP response refunds the full reservation. Ambiguous transport failures and unreadable
+  success responses retain the reservation. Store failures return 503, or a safe SSE error
+  after headers have been sent. A failed adjustment closes admission on that instance for
+  the UTC day.
 - Streaming is enabled by default and requires a host `waitUntil(promise)` hook. The proxy
   registers the metering promise even when the client disconnects. Use `streaming: false` to
   accept JSON requests without a lifetime hook. Completed streams settle using final cumulative
@@ -83,7 +92,9 @@ Tool results are JSON-serialized into text blocks. Supply only results the model
 
 The proxy keeps the project key on the server and sends it only to the configured upstream.
 It builds fresh response headers, maps upstream failures to short errors, and holds SSE fragments
-that could complete a reflected key. Non-browser callers can supply their own Origin and session
+that could complete a reflected key. A completed stream suppresses a held text suffix matching
+more than four key characters. A tool JSON tail with such a suffix fails the stream.
+Non-browser callers can supply their own Origin and session
 headers and use the quota available to them. The shared cap bounds the sum of accepted
 reservations and settled charges at admission. The input token count is an estimate, and actual
 provider charges can exceed the cap if token usage or prices exceed the reservation. Use a

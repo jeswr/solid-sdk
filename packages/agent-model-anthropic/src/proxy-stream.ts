@@ -15,6 +15,7 @@ const forwardedEvents = new Set([
 export type FinishSpend = (cost: number) => Promise<boolean>;
 
 const maxQueuedBytes = 1024 * 1024;
+const maxReleasedPrefix = 4;
 const encoder = new TextEncoder();
 const encodeEvent = (type: string, json: string) =>
   encoder.encode(`event: ${type}\ndata: ${json}\n\n`);
@@ -24,6 +25,7 @@ const streamError = () =>
 interface Frame {
   bytes: Uint8Array;
   held: boolean;
+  redactSuffix?: (length: number) => Uint8Array;
 }
 
 interface Fragment {
@@ -52,25 +54,42 @@ class StreamKeyFilter {
   push(type: string, event: Record<string, unknown>): boolean {
     const json = JSON.stringify(event);
     if (json.includes(this.encodedKey)) return false;
-    const frame = { bytes: encodeEvent(type, json), held: false };
-    const { content_block: block, delta, index } = event;
-    if (type === "content_block_start" && isRecord(block) && block.type === "text") {
-      if (typeof block.text === "string" && !this.checkFragment("text", block.text, frame))
+    const frame: Frame = { bytes: encodeEvent(type, json), held: false };
+    const { delta, index } = event;
+    const field = type === "content_block_start" ? "content_block" : "delta";
+    const textBlock = event[field];
+    if (
+      isRecord(textBlock) &&
+      typeof textBlock.text === "string" &&
+      ((type === "content_block_start" && textBlock.type === "text") ||
+        (type === "content_block_delta" && textBlock.type === "text_delta"))
+    ) {
+      const { text } = textBlock;
+      if (!this.checkFragment("text", text, frame)) return false;
+      if (frame.held) {
+        frame.redactSuffix = (length) =>
+          encodeEvent(
+            type,
+            JSON.stringify({ ...event, [field]: { ...textBlock, text: text.slice(0, -length) } }),
+          );
+      }
+    } else if (
+      type === "content_block_delta" &&
+      isRecord(delta) &&
+      delta.type === "input_json_delta" &&
+      typeof delta.partial_json === "string"
+    ) {
+      if (typeof index !== "number" || !this.checkFragment(index, delta.partial_json, frame))
         return false;
     }
-    if (type === "content_block_delta" && isRecord(delta)) {
-      if (delta.type === "text_delta" && typeof delta.text === "string") {
-        if (!this.checkFragment("text", delta.text, frame)) return false;
-      }
-      if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
-        if (typeof index !== "number" || !this.checkFragment(index, delta.partial_json, frame))
-          return false;
+    if (type === "content_block_stop" && typeof index === "number" && !this.endTail(index))
+      return false;
+    if (type === "message_stop") {
+      for (const channel of this.tails.keys()) {
+        if (!this.endTail(channel)) return false;
       }
     }
-    if (type === "content_block_stop" && typeof index === "number") {
-      for (const fragment of this.tails.get(index) ?? []) fragment.frame.held = false;
-      this.tails.delete(index);
-    }
+
     this.queue.push(frame);
     this.queuedBytes += frame.bytes.byteLength;
     return this.queuedBytes <= maxQueuedBytes;
@@ -101,10 +120,28 @@ class StreamKeyFilter {
     return true;
   }
 
-  *drain(complete = false) {
+  private endTail(channel: "text" | number): boolean {
+    const tail = this.tails.get(channel);
+    if (!tail) return true;
+    const length = tail.reduce((sum, fragment) => sum + fragment.text.length, 0);
+    for (const { frame, text } of tail) {
+      if (length > maxReleasedPrefix) {
+        // Text frames can retain their structure. Trimming tool JSON could change its meaning.
+        if (!frame.redactSuffix) return false;
+        const redacted = frame.redactSuffix(text.length);
+        this.queuedBytes += redacted.byteLength - frame.bytes.byteLength;
+        frame.bytes = redacted;
+      }
+      frame.held = false;
+    }
+    this.tails.delete(channel);
+    return true;
+  }
+
+  *drain() {
     let count = 0;
     for (const frame of this.queue) {
-      if (frame.held && !complete) break;
+      if (frame.held) break;
       count++;
       this.queuedBytes -= frame.bytes.byteLength;
       yield frame.bytes;
@@ -146,7 +183,7 @@ async function* streamEvents(
       if (filter && !filter.push(type, event)) filter = undefined;
       if (type === "message_stop") {
         if (!finalUsage) break;
-        if ((await finishSpend(meter.cost(price))) && filter) yield* filter.drain(true);
+        if ((await finishSpend(meter.cost(price))) && filter) yield* filter.drain();
         else yield streamError();
         return;
       }

@@ -219,6 +219,61 @@ describe("createModelProxy admission", () => {
     expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
   });
 
+  it.each([
+    { tool_choice: null },
+    { tool_choice: "auto" },
+    { tool_choice: { type: "invalid" } },
+    { tool_choice: { type: "none", name: "look" } },
+    { tool_choice: { type: "auto", disable_parallel_tool_use: "yes" } },
+    { tool_choice: { type: "tool" } },
+    { tool_choice: { type: "tool", name: "missing" } },
+    { tool_choice: { type: "tool", name: "look", extra: true } },
+    { tool_choice: { type: "any" }, tools: [] },
+    { tool_choice: { type: "tool", name: "look" }, tools: undefined },
+    { metadata: [] },
+    { metadata: { user_id: 1 } },
+    { metadata: { user_id: "local", extra: "field" } },
+    { metadata: { user_id: "a".repeat(257) } },
+    { temperature: "0.5" },
+    { temperature: -0.1 },
+    { temperature: 5 },
+    { stop_sequences: "stop" },
+    { stop_sequences: [1] },
+    { stop_sequences: [""] },
+    { stop_sequences: ["a".repeat(257)] },
+    { stop_sequences: Array.from({ length: 17 }, (_, index) => String(index)) },
+  ])("rejects invalid optional Messages fields before spending (%j)", async (override) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 8_000 },
+    });
+    expect((await proxy(request({ ...payload, tools: [allowedTool], ...override }))).status).toBe(
+      400,
+    );
+    expect(store.reserve).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { type: "auto", disable_parallel_tool_use: false },
+    { type: "any" },
+    { type: "none" },
+    { type: "tool", name: "look", disable_parallel_tool_use: true },
+  ])("forwards valid optional Messages fields with tool choice %j", async (toolChoice) => {
+    const { proxy, transport } = fixture({ maxBodyBytes: 8192 });
+    const body = {
+      ...payload,
+      tools: [allowedTool],
+      tool_choice: toolChoice,
+      metadata: { user_id: "a".repeat(256) },
+      temperature: 1,
+      stop_sequences: Array.from({ length: 16 }, (_, index) => String(index).padEnd(256, "!")),
+    };
+    expect((await proxy(request(body))).status).toBe(200);
+    expect(JSON.parse(String(transport.mock.calls[0]?.[1].body))).toEqual(body);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
   it("counts actual UTF-8 bytes despite a forged or missing Content-Length", async () => {
     const { proxy, transport } = fixture({ maxBodyBytes: 130 });
     const large = { ...payload, messages: [{ role: "user", content: "☕".repeat(15) }] };
@@ -351,6 +406,58 @@ describe("createModelProxy admission", () => {
     expect((await send("2001:db8:0:1:abcd::2")).status).toBe(429);
     expect((await send("2001:db8:0:2::1")).status).toBe(200);
     expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares native and IPv4-mapped addresses without grouping distinct IPv4 clients", async () => {
+    const { proxy, transport } = fixture({
+      rateLimit: {
+        store: createMemoryRateLimitStore(),
+        windowMs: 60_000,
+        maxRequests: 1,
+        ipHeader: "x-client-ip",
+        ipv6PrefixLimit: 1,
+      },
+    });
+    const send = (ip: string) => proxy(request(payload, { "x-client-ip": ip }));
+    expect((await send("192.0.2.10")).status).toBe(200);
+    expect((await send("::ffff:192.0.2.10")).status).toBe(429);
+    expect((await send("0:0:0:0:0:FFFF:C000:020a")).status).toBe(429);
+    expect((await send("::ffff:192.0.2.11")).status).toBe(200);
+    expect((await send("192.0.2.11")).status).toBe(429);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies the optional IPv6 /48 limit across /64s in addition to the /64 limit", async () => {
+    const { proxy, transport } = fixture({
+      rateLimit: {
+        store: createMemoryRateLimitStore(),
+        windowMs: 60_000,
+        maxRequests: 1,
+        ipHeader: "x-client-ip",
+        ipv6PrefixLimit: 2,
+      },
+    });
+    const send = (ip: string) => proxy(request(payload, { "x-client-ip": ip }));
+    expect((await send("2001:db8:aaaa:1::1")).status).toBe(200);
+    expect((await send("2001:db8:aaaa:1::2")).status).toBe(429);
+    expect((await send("2001:0DB8:AAAA:2::1")).status).toBe(200);
+    expect((await send("2001:db8:aaaa:3::1")).status).toBe(429);
+    expect((await send("2001:db8:bbbb:1::1")).status).toBe(200);
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])("rejects an invalid IPv6 prefix limit (%s)", (limit) => {
+    expect(() =>
+      fixture({
+        rateLimit: {
+          store: createMemoryRateLimitStore(),
+          windowMs: 60_000,
+          maxRequests: 1,
+          ipHeader: "x-client-ip",
+          ipv6PrefixLimit: limit,
+        },
+      }),
+    ).toThrow("Invalid model proxy configuration.");
   });
 
   it("bounds memory rate entries without evicting active limits", async () => {
@@ -667,8 +774,11 @@ describe("createModelProxy accounting and upstream isolation", () => {
 
   it.each([
     400, 401, 429, 500, 529,
-  ])("maps upstream %d without forwarding headers or body", async (status) => {
-    const { proxy, transport } = fixture();
+  ])("refunds upstream %d without forwarding headers or body", async (status) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 4_000 },
+    });
     transport.mockResolvedValueOnce(
       new Response(`private upstream error: ${secret}`, {
         status,
@@ -681,6 +791,51 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(response.headers.has("set-cookie")).toBe(false);
     expect(response.headers.get("access-control-allow-origin")).toBe(origin);
     expect(await response.json()).toEqual({ error: "Model upstream rejected the request." });
+    expect(store.adjust.mock.calls).toEqual([[store.reserve.mock.calls[0]?.[0], -reserved(store)]]);
+    expect((await proxy(request())).status).toBe(200);
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed if the spend store cannot record a refund", async () => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 8_000 },
+    });
+    store.adjust.mockRejectedValueOnce(new Error(secret));
+    transport.mockResolvedValueOnce(new Response(null, { status: 400 }));
+    const response = await proxy(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "Model budget is unavailable." });
+    expect((await proxy(request())).status).toBe(503);
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a thrown transport error", () => Promise.reject(new Error(secret))],
+    ["an unknown upstream status", async () => Response.error()],
+    [
+      "an unreadable success body",
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error(secret));
+            },
+          }),
+        ),
+    ],
+  ] as const)("retains the reservation after %s", async (_failure, send) => {
+    const store = trackedStore();
+    const { proxy, transport } = fixture({
+      spend: { store, prices, dailyCapMicroDollars: 4_000 },
+    });
+    transport.mockImplementationOnce(send);
+    const response = await proxy(request());
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain(secret);
+    expect(store.adjust).not.toHaveBeenCalled();
+    expect((await proxy(request())).status).toBe(429);
+    expect(transport).toHaveBeenCalledOnce();
   });
 
   it("maps upstream redirects and exceptions without leaking the key", async () => {
@@ -816,22 +971,90 @@ describe("createModelProxy accounting and upstream isolation", () => {
     expect(body).not.toContain(secret.slice(cut));
   });
 
-  it("flushes safe text ending with an incomplete key prefix on completion", async () => {
+  it.each([4, 5, 9])("filters a terminal key prefix of length %d", async (length) => {
     const { proxy, transport } = fixture();
-    const text = `ordinary incomplete prefix ${secret.slice(0, 9)}`;
+    const ordinary = "ordinary text ";
+    const prefix = secret.slice(0, length);
+    const fragments = [prefix.slice(0, 2), prefix.slice(2)];
     transport.mockResolvedValueOnce(
       sseResponse([
         { type: "message_start", message: { usage } },
-        { type: "content_block_start", index: 0, content_block: { type: "text", text } },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: ordinary + fragments[0] },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: fragments[1] },
+        },
         { type: "content_block_stop", index: 0 },
         { type: "message_delta", usage },
         { type: "message_stop" },
       ]),
     );
     const body = await (await proxy(request({ ...payload, stream: true }))).text();
-    expect(body).toContain(text);
+    expect(body).toContain(JSON.stringify(length > 4 ? ordinary : ordinary + fragments[0]));
+    expect(body).toContain(JSON.stringify(length > 4 ? "" : fragments[1]));
+    if (length > 4) {
+      expect(body).not.toContain(ordinary + fragments[0]);
+      expect(body).not.toContain(JSON.stringify(fragments[1]));
+    }
+    expect(body).toContain("event: content_block_stop");
     expect(body).toContain("event: message_stop");
     expect(body).not.toContain("event: error");
+  });
+
+  it("forwards a possible key prefix when later text rules out a match", async () => {
+    const { proxy, transport } = fixture();
+    const prefix = secret.slice(0, 9);
+    transport.mockResolvedValueOnce(
+      sseResponse([
+        { type: "message_start", message: { usage } },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: prefix },
+        },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ect demo" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", usage },
+        { type: "message_stop" },
+      ]),
+    );
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).toContain(JSON.stringify(prefix));
+    expect(body).toContain(JSON.stringify("ect demo"));
+    expect(body).toContain("event: message_stop");
+    expect(body).not.toContain("event: error");
+  });
+
+  it("discards a tool JSON tail that ends with a long key prefix and fails the stream", async () => {
+    const { proxy, transport } = fixture();
+    const prefix = secret.slice(0, 9);
+    transport.mockResolvedValueOnce(
+      sseResponse([
+        { type: "message_start", message: { usage } },
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "tool_use", id: "one", name: "look", input: {} },
+        },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "input_json_delta", partial_json: `{"value":"${prefix}` },
+        },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", usage },
+        { type: "message_stop" },
+      ]),
+    );
+    const body = await (await proxy(request({ ...payload, stream: true }))).text();
+    expect(body).not.toContain(prefix);
+    expect(body).toContain("event: error");
+    expect(body).not.toContain("event: message_stop");
   });
 
   it("rejects unsafe proxy configuration with a generic error", () => {

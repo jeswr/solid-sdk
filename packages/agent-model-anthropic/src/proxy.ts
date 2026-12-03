@@ -16,7 +16,13 @@ import {
   mediaType,
   readUtf8,
 } from "./protocol.js";
-import { customTool, inlineText, validCacheControl, validMessage } from "./proxy-request.js";
+import {
+  customTool,
+  inlineText,
+  validCacheControl,
+  validMessage,
+  validMessageOptions,
+} from "./proxy-request.js";
 import { type FinishSpend, meteredStream } from "./proxy-stream.js";
 
 export {
@@ -36,6 +42,8 @@ export interface ProxyRateLimit {
   /** The hosting ingress must set this header from trusted connection information. */
   ipHeader: string;
   sessionMaxRequests?: number;
+  /** Optional maximum per IPv6 /48 in the same window as the per-/64 limit. */
+  ipv6PrefixLimit?: number;
 }
 
 export interface ProxySpend {
@@ -118,30 +126,54 @@ function preflight(request: Request, headers: Headers): Response {
   return new Response(null, { status: 204, headers });
 }
 
-function ipBucket(header: string | null): string {
+function ipBuckets(header: string | null): { ip: string; ipv6Prefix?: string } {
   const ip = header?.split(",", 1)[0]?.trim() ?? "";
   if (/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip)) {
-    return ip.split(".").every((part) => Number(part) <= 255) ? ip : "unknown";
+    return { ip: ip.split(".").every((part) => Number(part) <= 255) ? ip : "unknown" };
   }
-  if (!ip.includes(":") || !/^[\da-f:.]+$/i.test(ip)) return "unknown";
+  if (!ip.includes(":") || !/^[\da-f:.]+$/i.test(ip)) return { ip: "unknown" };
   try {
     // The URL parser canonicalizes IPv6 spelling, including IPv4-embedded addresses.
     const address = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+    if (/^::ffff:[\da-f]+:[\da-f]+$/.test(address)) {
+      const octets = address
+        .split(":")
+        .slice(-2)
+        .flatMap((part) => {
+          const pair = Number.parseInt(part, 16);
+          return [pair >>> 8, pair & 255];
+        });
+      return { ip: octets.join(".") };
+    }
     const [left, right] = address.split("::");
     const head = left ? left.split(":") : [];
     const tail = right ? right.split(":") : [];
     const prefix = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail];
-    return `${prefix.slice(0, 4).join(":")}::/64`;
+    return {
+      ip: `${prefix.slice(0, 4).join(":")}::/64`,
+      ipv6Prefix: `${prefix.slice(0, 3).join(":")}::/48`,
+    };
   } catch {
-    return "unknown";
+    return { ip: "unknown" };
   }
 }
 
-async function withinRateLimit(request: Request, config: ProxyRateLimit): Promise<boolean> {
-  const ip = ipBucket(request.headers.get(config.ipHeader));
-  const hits = await config.store.hit(JSON.stringify([ip]), config.windowMs);
+async function hitRateLimit(config: ProxyRateLimit, ...bucket: string[]): Promise<number> {
+  const hits = await config.store.hit(JSON.stringify(bucket), config.windowMs);
   if (!isPositiveInteger(hits)) throw new Error("Invalid rate limit count.");
-  if (hits > config.maxRequests) return false;
+  return hits;
+}
+
+async function withinRateLimit(request: Request, config: ProxyRateLimit): Promise<boolean> {
+  const { ip, ipv6Prefix } = ipBuckets(request.headers.get(config.ipHeader));
+  if ((await hitRateLimit(config, ip)) > config.maxRequests) return false;
+  if (
+    ipv6Prefix !== undefined &&
+    config.ipv6PrefixLimit !== undefined &&
+    (await hitRateLimit(config, ipv6Prefix)) > config.ipv6PrefixLimit
+  ) {
+    return false;
+  }
 
   const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return true;
@@ -149,8 +181,7 @@ async function withinRateLimit(request: Request, config: ProxyRateLimit): Promis
   const hashedToken = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  const sessionHits = await config.store.hit(JSON.stringify([ip, hashedToken]), config.windowMs);
-  if (!isPositiveInteger(sessionHits)) throw new Error("Invalid rate limit count.");
+  const sessionHits = await hitRateLimit(config, ip, hashedToken);
   return sessionHits <= (config.sessionMaxRequests ?? config.maxRequests);
 }
 
@@ -226,7 +257,9 @@ export function createModelProxy(
     ].every(isPositiveInteger) ||
     !Number.isSafeInteger(maxToolsPerRequest) ||
     maxToolsPerRequest < 0 ||
-    (rateLimit.sessionMaxRequests !== undefined && !isPositiveInteger(rateLimit.sessionMaxRequests))
+    (rateLimit.sessionMaxRequests !== undefined &&
+      !isPositiveInteger(rateLimit.sessionMaxRequests)) ||
+    (rateLimit.ipv6PrefixLimit !== undefined && !isPositiveInteger(rateLimit.ipv6PrefixLimit))
   ) {
     return invalidConfig();
   }
@@ -302,6 +335,9 @@ export function createModelProxy(
     ) {
       return errorResponse(headers, 400, "Invalid or too many model tools.");
     }
+    if (!validMessageOptions(body, body.tools ?? [])) {
+      return errorResponse(headers, 400, "Invalid model request.");
+    }
 
     if (inFlight >= maxInFlight)
       return errorResponse(headers, 429, "Model concurrency limit reached.");
@@ -357,6 +393,10 @@ export function createModelProxy(
       }
       if (!response.ok) {
         void response.body?.cancel().catch(() => undefined);
+        // HTTP rejections are unbilled. A status of zero does not establish an HTTP outcome.
+        if (response.status !== 0 && !(await finishSpend(0))) {
+          return errorResponse(headers, 503, budgetError);
+        }
         const status = response.status >= 400 && response.status < 600 ? response.status : 502;
         return errorResponse(headers, status, "Model upstream rejected the request.");
       }

@@ -42,7 +42,7 @@ pnpm run lint:root
 | 3. Aborted stream metering | Streaming requires a host `waitUntil` hook at construction. The registered metering promise survives browser cancellation. Incomplete usage retains the reservation. The Vercel example uses `@vercel/functions`. | Construction requires the hook. A paused stream registers the promise, retains budget during cancellation and settles when upstream usage arrives. An unread stream also settles. |
 | 4. Instance-local stores | Added shared Upstash Redis REST stores with Lua-backed atomic reserve, signed adjustment via `INCRBY`, and a fixed-window rate counter. Redis credentials and returned errors are filtered. Built-in memory stores require explicit opt-in. | Mock REST checks the exact scripts, single-command reservation, concurrent admission, signed integer adjustment, day scoping, TTLs, fixed rate windows and generic errors. Both built-in memory stores are tested individually for opt-in. |
 | 5. Ingress header and rate buckets | Requires a trusted IP header. IPv6 buckets use /64 prefixes. The bounded memory store fails closed on new keys at capacity and sweeps expired entries. | Checks missing configuration, requests with only `x-forwarded-for`, equivalent IPv6 spellings and separate prefixes, and capacity without eviction of active keys. |
-| 6. Split key reflection | Holds SSE frames that contribute to a possible key prefix until subsequent text resolves it. Preserves wire order and also guards split tool JSON. | Checks that neither fragment of a key is sent across deltas or text blocks and that split tool JSON is suppressed. Unmatched prefixes are forwarded when a valid stream completes. |
+| 6. Split key reflection | Holds SSE frames that contribute to a possible key prefix until subsequent text resolves it. Preserves wire order and also guards split tool JSON. | Checks that neither fragment of a key is sent across deltas or text blocks and that split tool JSON is suppressed. With Fix 2, a completing stream releases held text prefixes of up to four characters and suppresses longer prefixes. |
 | 7. Upstream SSE error cost | With valid start usage, an explicit upstream error settles at reported input and cache usage plus the full output reservation. Errors without start usage and truncated streams retain the original request reservation. | Checks the exact partial charge after a start event, reservation retention before a start or on truncation, and subsequent admission against the same day's remaining capacity. |
 
 ### Public API and verification
@@ -78,3 +78,44 @@ node scripts/check-skills.mjs
   test, so Redis verification used mocked REST. Vercel, Upstash and Anthropic were unverified live.
   The input reservation uses a conservative token estimate, and the concurrency cap is per proxy
   instance. Shared Redis enforces the daily budget and rate limits across instances.
+
+## Fix 2
+
+- Definite upstream non-2xx HTTP responses release the entire reservation on the admission
+  day. Thrown sends, unknown HTTP status and unreadable successful responses retain it.
+  A refund write failure closes admission for that day on the proxy instance. Regression
+  tests cover 400, 401, 429, 500 and 529, verify the full adjustment and subsequent admission,
+  and check the ambiguous and failed-write paths.
+- The proxy checks tool choices, metadata, temperature and stop sequences before reserving
+  spend. Named choices must match an admitted tool. The proxy allows up to 256 UTF-16 code
+  units for `metadata.user_id` and up to 16 nonempty stop sequences of up to 256 code units
+  each. Regression tests check malformed values, both bounds, and round-trip forwarding of
+  valid values.
+- A completing SSE stream strips a held text suffix longer than four key characters while
+  preserving surrounding text and event order. A long tail in tool JSON fails the stream
+  to prevent altered tool input from reaching the client. Tests cover the four-character
+  boundary, prefixes split across frames, a later fragment that resolves the possible match,
+  and a long tool JSON tail.
+- `createModelProxy` now accepts optional `rateLimit.ipv6PrefixLimit`, a positive integer
+  for the /48 cap in the same window as the /64 cap. Native and IPv4-mapped representations
+  share the same IPv4 bucket. Tests verify both forms, independent IPv4 addresses, both IPv6
+  limits, and rejection of invalid configuration.
+
+Run the checks from the workspace root with Node 24.
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+npx turbo run lint build typecheck test --filter=@jeswr/agent-model-anthropic --concurrency=2 --cache-dir=/tmp/errand-model-turbo-cache
+VITEST_MAX_WORKERS=2 pnpm run lint:root
+node scripts/check-skills.mjs
+```
+
+- Before the fixes, 37 regression cases failed in the focused proxy suite. The scoped
+  Turbo gate then passed all five tasks, with 116 package tests across three files and
+  at most two Vitest workers. The built proxy subpath imported successfully and its
+  declarations include `ipv6PrefixLimit`. Turbo reported the existing workspace dependency cycle.
+- Standalone root lint passed, including SDK layers, codegen, RDF discipline, app duplication,
+  and the 20 icon-button tests. The skills check passed with 112 skills. Git permissions
+  caused no guard failures.
+- Verification used mock upstreams. Deployment still needs a host-selected /48 threshold
+  if the optional limit is enabled, and live upstream behavior remains unverified.

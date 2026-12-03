@@ -75,3 +75,61 @@ export function customTool(value: unknown): boolean {
     validCacheControl(value.cache_control)
   );
 }
+
+function validToolChoice(value: unknown, tools: readonly unknown[]): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  const { type, name, disable_parallel_tool_use: disableParallel } = value;
+  if (type === "none") return hasOnly(value, ["type"]);
+  if (disableParallel !== undefined && typeof disableParallel !== "boolean") return false;
+
+  switch (type) {
+    case "auto":
+    case "any":
+      return (
+        hasOnly(value, ["type", "disable_parallel_tool_use"]) &&
+        (type === "auto" || tools.length > 0)
+      );
+    case "tool":
+      return (
+        hasOnly(value, ["type", "name", "disable_parallel_tool_use"]) &&
+        typeof name === "string" &&
+        tools.some((tool) => isRecord(tool) && tool.name === name)
+      );
+    default:
+      return false;
+  }
+}
+
+function validMetadata(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      hasOnly(value, ["user_id"]) &&
+      (value.user_id === undefined ||
+        (typeof value.user_id === "string" && value.user_id.length <= 256)))
+  );
+}
+
+function validStopSequences(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length <= 16 &&
+      value.every((text) => typeof text === "string" && text.length > 0 && text.length <= 256))
+  );
+}
+
+export function validMessageOptions(
+  body: Record<string, unknown>,
+  tools: readonly unknown[],
+): boolean {
+  const { temperature } = body;
+  return (
+    validToolChoice(body.tool_choice, tools) &&
+    validMetadata(body.metadata) &&
+    (temperature === undefined ||
+      (typeof temperature === "number" && temperature >= 0 && temperature <= 1)) &&
+    validStopSequences(body.stop_sequences)
+  );
+}
