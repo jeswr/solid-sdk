@@ -58,10 +58,10 @@ import { type CellAnchor, commentStructuralEdit, shiftCellAnchor } from "../comm
 import type { MountEngine, Snapshot } from "../contract";
 import { readDelimited, tableCells } from "../csv/import";
 import {
+  openCellLink,
   presetLinkTarget,
   sanitizeCellLinks,
   sanitizeWorkbookLinks,
-  validLink,
 } from "../hyperlinks";
 import { serializeSnapshot } from "../model/snapshot";
 import type { AxisRange, StructuralEdit } from "../refs/model";
@@ -169,8 +169,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       UniverSheetsHyperLinkPreset({
         urlHandler: {
           navigateToOtherWebsite(url) {
-            const safe = validLink(url);
-            if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+            openCellLink(url);
           },
         },
       }),

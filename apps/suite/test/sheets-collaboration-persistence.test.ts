@@ -753,3 +753,27 @@ it("still fails the open on real load or seed errors, which are not skipped-memb
   holder.runtime = runtime;
   await expect(runtime.open(snapshot)).rejects.toThrow("Sync failed");
 });
+
+// AUTHORED-BY Claude Opus 5.5
+it("lets a viewer who cannot list the log open the snapshot alone (pr540 F7)", async () => {
+  const t = transport();
+  const refusing = (status: number) =>
+    class extends t.FakeStore {
+      override async listUpdateUrls(): Promise<string[]> {
+        throw new Error(`[y-solid] list ${container} failed: ${status} Refused`);
+      }
+    };
+  for (const status of [401, 403]) {
+    const viewer = new WorkbookCollaboration(container, t.fetch, true, new (refusing(status))());
+    await viewer.open(snapshot);
+    expect(sheetStates(viewer.doc).size).toBe(0);
+    await viewer.destroy();
+  }
+  // An editor, or a transient failure, still fails the open.
+  await expect(
+    new WorkbookCollaboration(container, t.fetch, false, new (refusing(403))()).open(snapshot),
+  ).rejects.toThrow("403");
+  await expect(
+    new WorkbookCollaboration(container, t.fetch, true, new (refusing(503))()).open(snapshot),
+  ).rejects.toThrow("503");
+});

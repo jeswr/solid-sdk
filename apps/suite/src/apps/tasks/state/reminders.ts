@@ -97,6 +97,17 @@ async function showSystemNotification(event: ReminderEvent, open: (taskUrl: stri
   }
 }
 
+/** Reminder toast ids shown in this tab, per account (int10 584-6). */
+const shownReminders = new Map<string, Set<string>>();
+/** Dismiss reminder toasts left by other accounts: they persist and name another account's task. */
+function dismissOtherAccounts(account: string): void {
+  for (const [other, tags] of shownReminders) {
+    if (other === account) continue;
+    for (const tag of tags) toast.dismiss(tag);
+    shownReminders.delete(other);
+  }
+}
+
 /** A system notification when already permitted, plus a toast that stays until dismissed. */
 export async function deliverReminder(
   event: ReminderEvent,
@@ -175,10 +186,17 @@ export function useReminderScheduler(
   });
   useEffect(() => {
     let testNow: Date | undefined;
+    const account = webId ?? sourceAccount(source);
+    dismissOtherAccounts(account);
     const scheduler = startReminderScheduler({
       source,
-      store: store ?? firedReminderStore(webId ?? sourceAccount(source)),
-      notify: (event) => deliverReminder(event, (url) => latest.current(url)),
+      store: store ?? firedReminderStore(account),
+      notify: async (event) => {
+        await deliverReminder(event, (url) => latest.current(url));
+        const tags = shownReminders.get(account) ?? new Set<string>();
+        tags.add(event.tag);
+        shownReminders.set(account, tags);
+      },
       now: () => testNow ?? new Date(),
       onError: (errors) => report(...errors),
       // A hidden tab could only show a toast nobody sees; leave the claim to a visible tab.

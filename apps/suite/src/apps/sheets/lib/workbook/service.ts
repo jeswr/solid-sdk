@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
@@ -292,7 +293,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     const publishedSnapshot = await io.authoritative(container, () =>
       storage.saveSnapshot(container, snapshot, { ifMatch: snapshotMatch }),
     );
-    if (acknowledgeVersion()) await history.prune().catch(() => {});
+    // Pruning lists and reads every sidecar: run it after the save, never inside it, so a
+    // closed tab cannot leave the projections and index behind the new snapshot.
+    const captured = acknowledgeVersion();
     let snapshotEtag = base.snapshotEtag;
     let pendingVerification: WorkbookVersion["pendingVerification"] = { snapshot };
     const derived: Record<string, string> = {};
@@ -372,6 +375,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       },
       () => {},
     );
+    if (captured) void history.prune().catch(() => {});
     return { metadata, version: { snapshotEtag, indexEtag, derived } };
   }
 

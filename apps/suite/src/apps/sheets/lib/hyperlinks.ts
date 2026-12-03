@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   CellValueType,
   CustomRangeType,
@@ -14,6 +15,17 @@ import type { Snapshot } from "./model/snapshot";
 export { validLink };
 
 type LinkCell = ICellData & { linkUrl?: string; linkId?: string };
+
+/**
+ * Open a cell link. A web link opens in a new tab with no opener; a `mailto:` link hands
+ * off in place, because a new tab for it can be left behind empty.
+ */
+export function openCellLink(url: string, target: Pick<Window, "open" | "location"> = window) {
+  const safe = validLink(url);
+  if (!safe) return;
+  if (safe.startsWith("mailto:")) target.location.assign(safe);
+  else target.open(safe, "_blank", "noopener,noreferrer");
+}
 
 /** Univer 1.2's link form prefixes mailto inputs; repair that before validation. */
 export function presetLinkTarget(input: string): string | null {
@@ -35,6 +47,28 @@ export function cellLinkUrls(cell: LinkCell): string[] {
     .filter((url): url is string => url !== null);
   const legacy = validLink(cell.linkUrl ?? "");
   return legacy ? [...urls, legacy] : urls;
+}
+
+/**
+ * CSV text for a cell with safe links, or undefined when it has none. A cell that is one
+ * link (all visible text inside link ranges) exports its URL text, as documented; a cell
+ * that mixes linked and unlinked text keeps its visible text and appends the URLs, so the
+ * unlinked words are never lost.
+ */
+export function linkedCellCsvText(cell: LinkCell): string | undefined {
+  const urls = cellLinkUrls(cell);
+  if (!urls.length) return undefined;
+  const body = cell.p?.body;
+  const ranges = (body?.customRanges ?? []).filter(
+    (range) => range.rangeType === CustomRangeType.HYPERLINK,
+  );
+  // A legacy `linkUrl` (or a body without ranges) links the whole cell.
+  if (!body || !ranges.length) return urls.join(" ");
+  const unlinked = Array.from(body.dataStream, (char, index) =>
+    ranges.some((range) => index >= range.startIndex && index <= range.endIndex) ? "" : char,
+  ).join("");
+  if (!linkPlainText(unlinked).trim()) return urls.join(" ");
+  return `${linkPlainText(body.dataStream)} (${urls.join(" ")})`;
 }
 
 /** Strip unsafe imported/pasted links without losing their visible label. */

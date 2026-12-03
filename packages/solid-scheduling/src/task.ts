@@ -27,8 +27,10 @@ import { sanitizeText } from "@jeswr/model-runtime";
 import {
   buildTask,
   parseTask,
+  Task,
   type TaskData,
   type TaskPriority,
+  taskSubject,
 } from "@jeswr/solid-task-model/task";
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store, Writer } from "n3";
@@ -378,7 +380,7 @@ export function parseSchedulingTask(
 
   // Federation fields come from the shared wf:Task model. parseTask guards each read and
   // drops non-http(s) IRIs, returning accepted IRIs exactly as stored.
-  const wf = parseTask(resourceUrl, dataset);
+  const wf = federationTask(resourceUrl, dataset, core.summary);
   if (wf !== undefined) {
     setIfDefined(data, "assignee", wf.assignee);
     setIfDefined(data, "priority", wf.priority);
@@ -389,6 +391,31 @@ export function parseSchedulingTask(
     setIfDefined(data, "duplicateOf", wf.duplicateOf);
   }
   return data;
+}
+
+/**
+ * The shared `wf:Task` half of a scheduling task. task-model's strict parse rejects the whole
+ * `wf:Task` when only its `dct:title` does not conform (absent, `dc:title`, language-tagged
+ * or repeated); the `sched:` half already carries the title, so the title alone must not
+ * drop assignee, priority, position and links (int6 pr502 F4). On that rejection the
+ * document is re-read from a scratch copy whose title is set to the valid `sched:summary`
+ * through the typed accessor; the pod dataset itself is never changed, and a subject that
+ * is not a `wf:Task` at all still yields nothing.
+ */
+function federationTask(
+  resourceUrl: string,
+  dataset: DatasetCore,
+  summary: string,
+): TaskData | undefined {
+  const strict = tryRead(() => parseTask(resourceUrl, dataset));
+  if (strict !== undefined) return strict;
+  return tryRead(() => {
+    const scratch = new Store([...dataset]);
+    const view = new Task(taskSubject(resourceUrl), scratch, DataFactory);
+    if (!view.isTask) return undefined;
+    view.title = summary;
+    return parseTask(resourceUrl, scratch);
+  });
 }
 
 /**

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import { NoteMoveBlockedError } from "../src/apps/notes/lib/model/errors";
 import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
@@ -225,11 +226,38 @@ it("keeps successes, selects failures and retries only the failed note with a fr
   expect(checkbox("Alpha")).toBeNull();
   expect(checkbox("Beta").checked).toBe(true);
   expect(document.querySelector("h1")?.textContent).toBe("1 selected");
+  // A note changed elsewhere is not archived unreviewed on retry (B2): it stays failed.
   await click(button("Retry failed notes"));
-  expect(archive).toHaveBeenCalledTimes(3);
-  expect(archive).toHaveBeenLastCalledWith({ ...original, etag: '"v2"' }, "archive");
-  expect(document.querySelector('[role="alert"]')).toBeNull();
-  expect(checkbox("Beta")).toBeNull();
+  expect(archive).toHaveBeenCalledTimes(2);
+  expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
+  expect(checkbox("Beta").checked).toBe(true);
+});
+
+it("adopts a refreshed version when retrying a label change", async () => {
+  const original = mocks.context.notes[1] as StoredNote;
+  const save = mocks.context.mutations.save;
+  const label = save.getMockImplementation() as (note: StoredNote, changes: NoteChanges) => unknown;
+  save.mockImplementation(async (note: StoredNote, changes: NoteChanges) => {
+    if (note.url === original.url && note.etag === '"v1"') {
+      mocks.context.notes = mocks.context.notes.map((item: StoredNote) =>
+        item.url === note.url ? { ...item, etag: '"v3"' } : item,
+      );
+      throw new Error("Conflict");
+    }
+    return label(note, changes);
+  });
+  await mount(render());
+  await click(checkbox("Beta"));
+  await click(button("Labels", toolbar()));
+  await fill("Label name", "Home");
+  await click(button("Add label"));
+  expect(document.querySelector(".notes-bulk-failure")).toBeTruthy();
+  await click(button("Retry failed notes"));
+  expect(save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: original.url, etag: '"v3"' }),
+    expect.anything(),
+  );
+  expect(document.querySelector(".notes-bulk-failure")).toBeNull();
 });
 
 it("keeps the count stable during optimistic removal and prevents duplicate bulk writes", async () => {
@@ -288,13 +316,11 @@ it.each([
   expect(mocks.context.move).toHaveBeenCalledTimes(2);
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   await ui.render(render("archived"));
+  // Beta changed elsewhere (v2), so the archive retry refuses it instead of adopting v2 (B2).
   await act(() => options.action.onClick());
-  expect(mocks.context.move).toHaveBeenCalledTimes(3);
-  expect(mocks.context.move).toHaveBeenLastCalledWith({ ...failed, etag: '"v2"' }, "archive");
+  expect(mocks.context.move).toHaveBeenCalledTimes(2);
   expect(checkbox("Alpha").checked).toBe(true);
-  expect(checkbox("Beta").checked).toBe(false);
-  expect(document.querySelector(".notes-bulk-failure")).toBeNull();
-  expect(mocks.toast.dismiss).toHaveBeenCalledWith(options.id);
+  expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
 });
 
 it("offers restore and confirmed permanent deletion only in Trash", async () => {
@@ -734,6 +760,9 @@ it("stops a running batch from writing once the account changes (B1)", async () 
     await gate.promise;
   });
   expect(mocks.context.move).toHaveBeenCalledTimes(1);
+  // The abandoned batch does not leave the selection bar busy for the new account (E5).
+  await click(checkbox("Beta"));
+  expect((button("Archive", toolbar()) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it.each([
@@ -764,4 +793,83 @@ it.each([
   await act(() => options.action.onClick());
   expect(failing).toHaveBeenCalledTimes(1);
   expect(document.querySelector(".notes-bulk-failure")?.textContent).toContain("changed");
+});
+
+it("ignores Notes keys while a menu is open or focused, so menu typeahead never acts (pr522 F4)", async () => {
+  await mount(render());
+  await act(() => button("Alpha").focus());
+  const menu = document.createElement("div");
+  menu.setAttribute("role", "menu");
+  const item = document.createElement("button");
+  item.setAttribute("role", "menuitem");
+  menu.append(item);
+  document.body.append(menu);
+  await key(document.body, "e");
+  await key(document.body, "#", true);
+  await act(() => item.focus());
+  await key(item, "f");
+  await key(item, "x");
+  menu.remove();
+  expect(mocks.context.move).not.toHaveBeenCalled();
+  expect(mocks.context.pin).not.toHaveBeenCalled();
+  expect(toolbar()).toBeNull();
+});
+
+it("starts a new range after an action clears the selection, not from the old anchor (pr522 F5)", async () => {
+  // Search keeps archived notes listed, so the same cards stay visible after the action.
+  mocks.context.move.mockImplementation(async (note: StoredNote) => note);
+  await mount(render("search", "", { q: "", label: "Work" }));
+  const titles = [...document.querySelectorAll(".notes-card h3")].map(
+    (element) => element.textContent as string,
+  );
+  expect(titles).toHaveLength(3);
+  await click(checkbox(titles[0] as string));
+  await click(button("Archive", toolbar()));
+  expect(toolbar()).toBeNull();
+  await act(() =>
+    checkbox(titles[2] as string).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    ),
+  );
+  expect(document.querySelector("h1")?.textContent).toBe("1 selected");
+  expect(checkbox(titles[0] as string).checked).toBe(false);
+});
+
+it("keeps an earlier failure and a newer selection when other actions and retries run (pr522 F6)", async () => {
+  let refuse = true;
+  mocks.context.move.mockImplementation(async (note: StoredNote) => {
+    if (refuse && note.url === saved("Beta").url) throw new Error("503");
+    mocks.context.notes = mocks.context.notes.filter((item: StoredNote) => item.url !== note.url);
+    return note;
+  });
+  await mount(render());
+  await click(checkbox("Beta"));
+  await click(button("Archive", toolbar()));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("couldn't be archived");
+  // An unrelated, successful action leaves the failure and its Retry in place.
+  await click(checkbox("Beta"));
+  await click(checkbox("Gamma"));
+  await click(button("Pin", toolbar()));
+  expect(mocks.context.pin).toHaveBeenCalledWith(saved("Gamma").url);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("couldn't be archived");
+  // The retry acts on Beta only and keeps the user's newer Gamma selection.
+  refuse = false;
+  expect(checkbox("Gamma").checked).toBe(true);
+  await click(button("Retry failed notes"));
+  expect(mocks.context.move).toHaveBeenLastCalledWith(saved("Beta"), "archive");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(checkbox("Beta")).toBeNull();
+  expect(checkbox("Gamma").checked).toBe(true);
+});
+
+it("moves focus to the page heading when the selection toolbar unmounts (pr522 F9)", async () => {
+  await mount(render());
+  await click(checkbox("Alpha"));
+  const clear = button("Clear selection", toolbar());
+  await act(() => clear.focus());
+  await click(clear);
+  expect(toolbar()).toBeNull();
+  const heading = document.querySelector("h1") as HTMLElement;
+  expect(heading.textContent).toBe("Notes");
+  expect(document.activeElement).toBe(heading);
 });

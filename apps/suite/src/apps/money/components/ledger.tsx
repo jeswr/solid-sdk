@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
-import type { Range, Transaction } from "@jeswr/solid-money";
+import { isTransactionWritable, type Range, type Transaction } from "@jeswr/solid-money";
 import {
   Button,
   DataTable,
@@ -28,6 +29,10 @@ import {
   TransferDialog,
 } from "./money-forms";
 import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
+
+/** A record with links Money can't read is shown read-only: every edit of it is refused. */
+const readOnly = (row: Transaction) => !isTransactionWritable(row);
+const READ_ONLY_LABEL = "Read-only: holds links Money can't read";
 
 function rangeFor(preset: string, today: string): Range {
   const now = new Date(`${today}T00:00:00Z`);
@@ -117,6 +122,10 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
       </>
     );
   const ids = [...selection.selectedKeys];
+  const selectedReadOnly = money.transactions.some((row) => ids.includes(row.id) && readOnly(row));
+  const open = (row: Transaction) => {
+    if (!readOnly(row)) setEdit(row);
+  };
   const categorise = (ids: string[], value?: string) =>
     void money.mutate(
       () => bulkCategorise(money.session, ids, value),
@@ -249,8 +258,14 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
             <strong>{ids.length} selected</strong>
             <CategorySelect
               label="Categorise selected as"
+              disabled={selectedReadOnly}
               onChange={(value) => categorise(ids, value)}
             />
+            {selectedReadOnly && (
+              <span className="mon-hint">
+                Deselect read-only transactions to categorise the rest.
+              </span>
+            )}
             <Button
               variant="outline"
               onClick={() =>
@@ -307,7 +322,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
                 getKey={(row) => row.id}
                 getLabel={(row) => row.description}
                 selection={selection}
-                onOpen={setEdit}
+                onOpen={open}
                 height={520}
                 columns={[
                   {
@@ -325,10 +340,18 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
                     size: 240,
                     minSize: 160,
                     render: (row) => (
-                      <button type="button" className="mon-row-open" onClick={() => setEdit(row)}>
+                      <button
+                        type="button"
+                        className="mon-row-open"
+                        disabled={readOnly(row)}
+                        onClick={() => open(row)}
+                      >
                         {row.description}
                         {row.debitAccount && (
                           <span className="mon-transfer-label">Paired transfer</span>
+                        )}
+                        {readOnly(row) && (
+                          <span className="mon-transfer-label">{READ_ONLY_LABEL}</span>
                         )}
                       </button>
                     ),
@@ -346,6 +369,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
                         <CategorySelect
                           label={`Category for ${row.description}`}
                           value={row.category}
+                          disabled={readOnly(row)}
                           onChange={(value) => categorise([row.id], value)}
                         />
                       ),
@@ -392,8 +416,16 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
                       checked={selection.selectedKeys.has(row.id)}
                       onChange={() => selection.toggle(row.id)}
                     />
-                    <button type="button" className="mon-row-open" onClick={() => setEdit(row)}>
+                    <button
+                      type="button"
+                      className="mon-row-open"
+                      disabled={readOnly(row)}
+                      onClick={() => open(row)}
+                    >
                       {row.description}
+                      {readOnly(row) && (
+                        <span className="mon-transfer-label">{READ_ONLY_LABEL}</span>
+                      )}
                     </button>
                     <Amount amount={row.amount} currency={row.currency} signed />
                   </div>
@@ -405,6 +437,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
                       <CategorySelect
                         label={`Category for ${row.description}`}
                         value={row.category}
+                        disabled={readOnly(row)}
                         onChange={(value) => categorise([row.id], value)}
                       />
                     )}
@@ -480,7 +513,11 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
           if (!open && !money.saving) setDeleteTargets(undefined);
         }}
         title={`Delete ${deleteTargets?.length ?? 0} transactions?`}
-        description="This cannot be undone. Paired transfers cannot be deleted individually."
+        description={`This cannot be undone. Paired transfers cannot be deleted individually.${
+          deleteTargets?.some(readOnly)
+            ? " Some selected transactions hold links Money can't show; deleting removes them too."
+            : ""
+        }`}
       >
         <Button
           variant="destructive"

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Badge,
@@ -85,7 +86,11 @@ export function DiaryView() {
         <div>
           <p className="hlt-eyebrow">FOOD & SYMPTOMS</p>
           <h1>Diary</h1>
-          <p className="hlt-muted">Your meals and symptoms, day by day. Private to you.</p>
+          {/* Only entries saved here are checked owner-only (F18); legacy entries say so below. */}
+          <p className="hlt-muted">
+            Your meals and symptoms, day by day. Entries you save here are checked to be private to
+            you.
+          </p>
         </div>
         <div className="hlt-diary-actions">
           <Button disabled={modeUnavailable} onClick={() => setForm({ kind: "meal" })}>
@@ -208,7 +213,10 @@ export function DiaryView() {
                             )}
                             {entry.note && <p className="hlt-diary-note">{entry.note}</p>}
                             {entry.readOnly ? (
-                              <p className="hlt-muted">Logged in the Coeliac app</p>
+                              <p className="hlt-muted">
+                                Logged in the Coeliac app. Who can see it is set there, not checked
+                                here.
+                              </p>
                             ) : (
                               <div className="hlt-diary-actions">
                                 <Button
