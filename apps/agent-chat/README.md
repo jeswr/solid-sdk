@@ -148,18 +148,19 @@ it automatically.
 Vercel deployment requires Jesse's approval. Build with the approved test-real
 project's settings. The build stages Vercel Build Output API v3 files, including
 the worker CSP route and static site, under `.real-deploy/.vercel/output`. From
-`apps/agent-chat`, deploy a preview with the approved Vercel project ID, project
-name and team slug supplied explicitly.
+`apps/agent-chat`, deploy a preview with the approved Vercel project ID and the
+`team_` ID for the team slug supplied to `--scope`.
 
 ```bash
-ERRAND_REAL_PROJECT_ID=prj_example node scripts/deploy-real.mjs --project errand-test-real --scope team-slug
+ERRAND_REAL_PROJECT_ID=prj_example ERRAND_REAL_ORG_ID=team_example \
+  node scripts/deploy-real.mjs --scope team-slug
 ```
 
-The script verifies the linked project against `ERRAND_REAL_PROJECT_ID` and
-blocks deployment to project IDs in the repository's deployment workflows or the
-local public link. It also checks the known public explorer ID and the explorer
-name declared by its workflow. Add `--prod` only for an approved production
-deployment on the test-real project.
+The script checks the configured project ID against the repository's `.yml` and
+`.yaml` deployment workflows, the local public link and the known public explorer
+ID before writing `.real-deploy/.vercel/project.json` from the supplied IDs. It
+removes the staging link if deployment fails. Add `--prod` only for an approved
+production deployment on the test-real project.
 
 The worker checks for an enforced `connect-src` block on the pod and identity
 provider before opening the session. Set `VITE_ERRAND_OIDC_ORIGIN` when the

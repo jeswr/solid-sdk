@@ -77,3 +77,8 @@ All 439 app unit tests passed across split runs. The combined run lost a Vitest 
 - `npx turbo run lint build typecheck --filter=@jeswr/app-agent-chat...` passed all 100 tasks. Adding `test` to that dependency-inclusive gate stopped in `@jeswr/reactive-authentication#test` on localhost listeners denied by the sandbox with `EPERM`.
 - `VITEST_MAX_WORKERS=2 npx turbo run lint build typecheck test --env-mode=loose --filter=@jeswr/app-agent-chat` passed all 23 tasks. All 464 app tests passed in 34 files, including the public, artifact and test-real builds. Coverage exceeded all thresholds at 91.18% statements, 87.38% branches, 95.01% functions and 94.57% lines. Turbo emitted read-only filesystem warnings and completed the scoped tasks.
 - The deployment tests used a stubbed Vercel CLI. Live deployment and the Base Sepolia acceptance run remain with the orchestrator.
+
+## Fix 4
+
+- The test-real deploy command takes `ERRAND_REAL_PROJECT_ID`, `ERRAND_REAL_ORG_ID` and `--scope <team-slug>`. It clears any prior staging link and checks the project ID against the public IDs from `.yml` and `.yaml` workflows, the local public link and the known explorer ID. It writes the staging link directly from the two validated ID values and removes it if deployment fails. The command drops `--project` and defaults to preview. Production requires `--prod`.
+- App lint passed on Node 24 with seven existing warnings in `src/styles.css` and `test/trace.test.ts`. All 20 focused Vitest cases passed offline, including public ID refusal with no staging link, `.yaml` workflow IDs, cleanup after a thrown deploy step and explicit production selection.
