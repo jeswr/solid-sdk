@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
+import { setImmediate } from "node:timers/promises";
 import {
   checkPayment,
   checkReceipt,
@@ -17,12 +18,7 @@ import {
   rawExchange,
 } from "@jeswr/agent-reference/settlement/adapter";
 import { carry, readCarried } from "@jeswr/agent-reference/settlement/carried";
-import {
-  addressFromKey,
-  authorizationOnceKey,
-  recoverAuthorization,
-  signAuthorization,
-} from "@jeswr/agent-reference/settlement/eip3009";
+import * as eip3009 from "@jeswr/agent-reference/settlement/eip3009";
 import { base64, decodeBase64url } from "@jeswr/agent-reference/settlement/http";
 import { Ledger } from "@jeswr/agent-reference/settlement/ledger";
 import { X402Facilitator } from "@jeswr/agent-reference/settlement/x402/facilitator";
@@ -35,7 +31,7 @@ import {
   X402Suite,
 } from "@jeswr/agent-reference/settlement/x402/index";
 import { accountIri } from "@jeswr/agent-reference/settlement/x402/lift";
-import { verifyOrderMessage } from "@jeswr/agent-reference/settlement/x402/order-message";
+import * as orderMessage from "@jeswr/agent-reference/settlement/x402/order-message";
 import {
   PAYEE_RECEIPT_PROFILE,
   PAYEE_RECEIPT_PROFILE_IRI,
@@ -62,7 +58,7 @@ const orderId = "urn:errand:order:test-sticker";
 const invoiceId = "urn:errand:invoice:test-sticker";
 const payTo = `0x${"22".repeat(20)}`;
 const secretKey = new Uint8Array(32).fill(5);
-const payer = addressFromKey(secretKey);
+const payer = eip3009.addressFromKey(secretKey);
 const { network, asset, domain, decimals } = BASE_SEPOLIA_USDC;
 const account = accountIri(payTo, network);
 const now = 1_800_000_000;
@@ -746,7 +742,7 @@ it.each([
   if (attack === "resource") payload.resource.url = `${origin}/api/orders/postcard`;
   if (attack === "network") Object.assign(payload.accepted, { network: "eip155:8453" });
   if (attack === "asset") payload.accepted.asset = payTo;
-  payload.payload.signature = signAuthorization(
+  payload.payload.signature = eip3009.signAuthorization(
     attack === "signature" ? { ...domain, chainId: "1" } : domain,
     auth,
     secretKey,
@@ -1176,48 +1172,62 @@ it("reports the confirmed debit when receipt admission fails", async () => {
   expect(f.settle).toHaveBeenCalledOnce();
 });
 
-it("reserves before generating a random nonce and persists the release before returning it", async () => {
+it("waits for a successful reservation before signing and saves both signatures before returning", async () => {
   const f = await setup();
   let reserved = () => {};
   let resume = () => {};
-  const didReserve = new Promise<void>((resolve) => {
+  const reservationHeld = new Promise<void>((resolve) => {
     reserved = resolve;
   });
-  const maySign = new Promise<void>((resolve) => {
+  const reservationMayReturn = new Promise<void>((resolve) => {
     resume = resolve;
   });
   const originalReserve = f.orders.reserve.bind(f.orders);
+  const originalSaveSigned = f.orders.saveSigned.bind(f.orders);
   const store: ShopOrderStore = f.orders;
-  const reservation = vi.spyOn(store, "reserve").mockImplementationOnce(async (record) => {
+  using reserve = vi.spyOn(store, "reserve").mockImplementationOnce(async (record) => {
     const result = originalReserve(record);
     reserved();
-    await maySign;
+    await reservationMayReturn;
     return result;
   });
-  const randomness = vi.spyOn(globalThis.crypto, "getRandomValues");
+  using signAuthorization = vi.spyOn(eip3009, "signAuthorization");
+  using signOrderMessage = vi.spyOn(orderMessage, "signOrderMessage");
+  using saveSigned = vi.spyOn(store, "saveSigned").mockImplementationOnce(async (id, order) => {
+    await setImmediate();
+    originalSaveSigned(id, order);
+  });
+  const first = f.approvedOrder();
   try {
-    const first = f.approvedOrder();
-    await didReserve;
-    expect(randomness.mock.calls.filter(([bytes]) => bytes?.byteLength === 32)).toHaveLength(0);
+    await expect(Promise.race([reservationHeld, first])).resolves.toBeUndefined();
+    expect(f.orders.get(orderId)?.reservation).toBeDefined();
     await expect(f.approvedOrder(f.makeSuite())).rejects.toMatchObject({ reason: "pending" });
     await expect(
       f.approvedOrder(f.makeSuite(), resource, "urn:errand:other-order"),
     ).rejects.toMatchObject({
       protocolCode: "order-conflict",
     });
+    expect(signAuthorization).not.toHaveBeenCalled();
+    expect(signOrderMessage).not.toHaveBeenCalled();
+    expect(saveSigned).not.toHaveBeenCalled();
+    expect(f.orders.get(orderId)?.order).toBeUndefined();
     resume();
     const approved = await first;
-    expect(reservation.mock.invocationCallOrder[0]).toBeLessThan(
-      randomness.mock.invocationCallOrder[0] ?? 0,
-    );
-    expect(randomness.mock.calls.filter(([bytes]) => bytes?.byteLength === 32)).toHaveLength(1);
-    expect(approved.payload.payload.authorization.nonce).toMatch(/^0x[0-9a-f]{64}$/);
-    expect(f.orders.get(orderId)?.order?.objects).toEqual(approved.order);
+    expect(signAuthorization).toHaveBeenCalledOnce();
+    expect(signOrderMessage).toHaveBeenCalledOnce();
+    expect(saveSigned).toHaveBeenCalledOnce();
+    expect(reserve).toHaveBeenCalledBefore(saveSigned);
+    const saved = f.orders.get(orderId)?.order;
+    expect(saved?.objects).toEqual(approved.order);
+    expect(saved?.payload).toEqual(approved.payload);
     expect(approved.payload.extensions).toBeUndefined();
     const auth = approved.payload.payload.authorization;
-    expect(recoverAuthorization(domain, auth, approved.payload.payload.signature)).toBe(payer);
+    expect(auth.nonce).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(eip3009.recoverAuthorization(domain, auth, approved.payload.payload.signature)).toBe(
+      payer,
+    );
     expect(
-      verifyOrderMessage(approved.correlation, {
+      orderMessage.verifyOrderMessage(approved.correlation, {
         method: "POST",
         resource,
         asset,
@@ -1231,31 +1241,27 @@ it("reserves before generating a random nonce and persists the release before re
     expect(other.payload.payload.authorization.nonce).not.toBe(auth.nonce);
   } finally {
     resume();
-    randomness.mockRestore();
+    await first.catch(() => undefined);
   }
 });
 
-it("keeps the reservation when admission fails before the signed order is saved", async () => {
+it("leaves the order unreserved when admission fails and reserves it on an admitted retry", async () => {
   const f = await setup({ refusePaymentAdmission: true });
+  using reserve = vi.spyOn(f.orders, "reserve");
+  using saveSigned = vi.spyOn(f.orders, "saveSigned");
   await expect(f.approvedOrder()).rejects.toThrow("Not admitted");
-  const reservation = f.orders.get(orderId)?.reservation;
-  expect(reservation).toBeDefined();
-  if (!reservation) throw new Error("Missing reservation");
-  expect(f.orders.get(orderId)?.order).toBeUndefined();
-  expect(
-    f.orders.reserve({
-      ...reservation,
-      orderId: "urn:different:order",
-      onceKey: "sha-256:different-key",
-    }),
-  ).toBe("conflict");
-  await expect(
-    f.approvedOrder(f.makeSuite(), resource, "urn:errand:other-order"),
-  ).rejects.toMatchObject({
-    protocolCode: "order-conflict",
-  });
-  await expect(f.approvedOrder(f.makeSuite())).rejects.toMatchObject({ reason: "pending" });
+  expect(reserve).not.toHaveBeenCalled();
+  expect(saveSigned).not.toHaveBeenCalled();
+  expect(f.orders.get(orderId)).toBeUndefined();
   expect(f.settle).not.toHaveBeenCalled();
+
+  f.admission.mockResolvedValue(undefined);
+  const { order } = await f.approvedOrder(f.makeSuite());
+  expect(reserve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ orderId }));
+  expect(f.orders.get(orderId)).toMatchObject({
+    reservation: { orderId },
+    order: { objects: order },
+  });
 });
 
 it("counts the inclusion block as one and confirms the USDC bytes overload", async () => {
@@ -1396,7 +1402,7 @@ it("clears both active acceptance keys together without letting a stale invalida
   const { order } = await second.approvedOrder(second.suite, resource, secondId);
   expect(order).toBeDefined();
   const auth = approved.payload.payload.authorization;
-  const usedKey = authorizationOnceKey(domain, auth);
+  const usedKey = eip3009.authorizationOnceKey(domain, auth);
   const evidence = { txHash: paid.receipt.txHash, confirmation: paid.confirmation };
   const receipt = { ...paid, statement: paid.receipt };
   expect(first.orders.accept(secondId, 0, usedKey, evidence, receipt)).toBe(false);
@@ -1449,17 +1455,18 @@ it("rejects unsupported depths at the standalone verifier and seller boundaries"
   );
 });
 
-it("requires an explicit successful reservation before generating an authorization", async () => {
+it("rejects with pending without signing or saving when reserve gives no success status", async () => {
   const f = await setup();
-  vi.spyOn(f.orders, "reserve").mockReturnValueOnce(undefined as never);
-  const randomness = vi.spyOn(globalThis.crypto, "getRandomValues");
-  try {
-    await expect(f.approvedOrder()).rejects.toMatchObject({ reason: "pending" });
-    expect(randomness.mock.calls.filter(([bytes]) => bytes?.byteLength === 32)).toHaveLength(0);
-    expect(f.orders.get(orderId)).toBeUndefined();
-  } finally {
-    randomness.mockRestore();
-  }
+  using reserve = vi.spyOn(f.orders, "reserve").mockReturnValueOnce(undefined as never);
+  using signAuthorization = vi.spyOn(eip3009, "signAuthorization");
+  using signOrderMessage = vi.spyOn(orderMessage, "signOrderMessage");
+  using saveSigned = vi.spyOn(f.orders, "saveSigned");
+  await expect(f.approvedOrder()).rejects.toMatchObject({ reason: "pending" });
+  expect(reserve).toHaveBeenCalledOnce();
+  expect(signAuthorization).not.toHaveBeenCalled();
+  expect(signOrderMessage).not.toHaveBeenCalled();
+  expect(saveSigned).not.toHaveBeenCalled();
+  expect(f.orders.get(orderId)).toBeUndefined();
 });
 
 it("issues a receipt from chain evidence when no facilitator response is available", async () => {
