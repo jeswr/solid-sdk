@@ -259,10 +259,12 @@ before anything is signed:
 **Telling the payee which order.** The x402 payload has no place for an agreement or an
 order. So the gate also sends the order to the payee's agent as an ordinary verifiable
 message, before the paid request or with it, as `rdf-order` carries its objects. The
-message names the order, the agreement and its terms digest, the resource, and the nonce
-of the authorisation. It cannot pay anything. The payee ties the payment it receives to
-that message by the nonce and the resource, and its statement repeats what the message
-said. A payee that has no such message has nothing to state, and sends no receipt.
+message names the order, the agreement and its terms digest, the resource, and the paying
+wallet and the nonce of the authorisation. It cannot pay anything. A nonce belongs to one
+wallet, and two wallets may use the same one. So the payee ties a payment it has verified
+to that message by five things together: the network, the token contract, the paying
+wallet, the nonce and the resource. Its statement repeats what the message said. A payee
+that finds no such message, or more than one, has nothing to state, and sends no receipt.
 
 **The payee's statement.** The standard `PAYMENT-RESPONSE` stays as x402 defines it. The
 payee's statement is a separate message of kind `receipt`, signed and checked as any
@@ -305,18 +307,25 @@ reached is none of these: the payer waits.
 released: not while the payer waits, not when the order completes, and not after a
 reorganisation. In version 0.1 the gate signs one authorisation for an amount due and
 never a second. While that authorisation is within its time bounds, the same signed
-authorisation may be sent again; the contract lets it move the money at most once. Once
-it has passed its upper bound without completing, the order has failed, and this profile
-has no way to pay that amount due again. The parties make a new agreement, or settle
-another way. A fresh authorisation would be safe only with final evidence that the first
-can no longer be used, and the sequencer's head does not give that.
+authorisation may be sent again; the contract lets it move the money at most once.
+
+Once the authorisation has passed its upper bound, the gate stops sending it. The order
+has not failed yet. A transfer made just before the bound can reach the required depth
+after it, or come back after a reorganisation. So the payer goes on waiting under the same
+reservation, and evidence of a valid transfer made within the bounds is accepted whenever
+it arrives and completes the order. The amount due may be settled again, by a new
+agreement or by other means, only when final evidence shows the authorisation was never
+used: the node's finalized block has a time at or after the upper bound, and at that
+block the contract's `authorizationState` for the paying wallet and the nonce is false.
+Until then nothing else is paid for that amount due.
 
 **Depth.** `min-confirmations` is a parameter this profile leaves open. The allowed
 values are 1, 3, 6, 12 and 32, and a configuration fixes exactly one (CORE-L-16). The
 block that holds the transaction counts as one, so the depth is the head's height minus
 that block's height, plus one. The head is the node's latest block. On Base Sepolia that
 is the sequencer's head. Depth there measures how much the sequencer has built on the
-block. It is not finality on the chain beneath, and version 0.1 does not offer that.
+block. It is not finality on the chain beneath, and version 0.1 does not ask for that
+before it accepts a receipt. The finalized block is used only for the rule above.
 
 **Accepting once.** Acceptance is recorded in one step, once for the order and once for
 the chain, token, wallet and nonce together. The record holds the block hash and the head
