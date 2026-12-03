@@ -46,3 +46,42 @@ it.each([
   const term = writeValue(value, root.id + ":other", root.dataset);
   expect(() => readValue(term, root.dataset, root.id)).toThrow(/invalid scoped named value/i);
 });
+
+// AUTHORED-BY Claude Fable 5.2
+// `live` resolves a field by name. Few same-named entries are checked against the collection
+// one by one; many are intersected with the collection's own entries. Both paths must agree.
+it.each([
+  { others: 0 },
+  { others: 3 },
+  { others: 12 },
+])("reads live fields when $others other collections share the field name", ({ others }) => {
+  const root = NamedValuesNode.from({ amount: 1, label: "mine" }, "urn:example:root");
+  for (let index = 0; index < others; index++)
+    NamedValuesNode.from({ amount: 100 + index }, `urn:example:other:${index}`, root.dataset);
+  const live = root.live as Record<string, unknown>;
+  expect(live.amount).toBe(1);
+  expect(live.label).toBe("mine");
+  expect("amount" in live).toBe(true);
+  expect("missing" in live).toBe(false);
+  expect(live.missing).toBeUndefined();
+  expect(Object.keys(live)).toEqual(["amount", "label"]);
+});
+
+it.each([
+  { others: 1 },
+  { others: 12 },
+])("refuses a second entry with the same name when $others other collections share it", ({
+  others,
+}) => {
+  const root = NamedValuesNode.from({ amount: 1 }, "urn:example:root");
+  const predicate = DataFactory.namedNode(SCHEMA + "itemListElement");
+  let borrowed: NamedValuesNode | undefined;
+  for (let index = 0; index < others; index++)
+    borrowed = NamedValuesNode.from(
+      { amount: 100 + index },
+      `urn:example:other:${index}`,
+      root.dataset,
+    );
+  root.dataset.addQuad(root as never, predicate, borrowed?.entries[0] as never);
+  expect(() => (root.live as Record<string, unknown>).amount).toThrow(/Duplicate parameter name/);
+});

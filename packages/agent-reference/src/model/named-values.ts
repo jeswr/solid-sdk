@@ -3,14 +3,14 @@
 import type { Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { RequiredAs, TermAs, TermFrom } from "@rdfjs/wrapper";
-import { DataFactory, Store } from "n3";
+import { DataFactory, Store, termToId } from "n3";
 import { isIri } from "../core/canonical.js";
 import { assertJsonBounds, DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
 import type { Json, JsonObject } from "../core/types.js";
 import { createHash } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { attachmentGraph, attachmentTerm } from "./attachments.js";
-import { containsObject, subjectsAt } from "./indexed-store.js";
+import { containsObject, objectsAt, subjectsAt } from "./indexed-store.js";
 import { RdfNode } from "./nodes.js";
 
 export const SCHEMA = "https://schema.org/";
@@ -25,6 +25,8 @@ const DEFAULT_GRAPH = DataFactory.defaultGraph();
 const COLLECTION = DataFactory.namedNode(`${AWP}NamedValueCollection`);
 const ITEM_LIST = DataFactory.namedNode(`${SCHEMA}ItemList`);
 const NULL_VALUE = DataFactory.namedNode(`${AWP}NullValue`);
+/** Candidate entries up to which `entryFor` asks the store about each one separately. */
+const MEMBERSHIP_PROBES = 4;
 
 function hasType(node: NamedValuesNode, type: Term): boolean {
   return node.dataset.countQuads(node as never, RDF_TYPE, type, DEFAULT_GRAPH) === 1;
@@ -83,9 +85,20 @@ export class NamedValuesNode extends RdfNode {
     // Every access still observes edits to the admitted store and attachment graph.
     const entryFor = (name: string): NamedValueNode | undefined => {
       const graph = attachmentGraph(this.dataset, this.id) ?? this.dataset;
-      const terms = subjectsAt(graph, SCHEMA + "name", DataFactory.literal(name)).filter((term) =>
-        containsObject(graph, this as never, SCHEMA + "itemListElement", term),
-      );
+      const named = subjectsAt(graph, SCHEMA + "name", DataFactory.literal(name));
+      // A common field name belongs to entries of many collections. Past a few candidates,
+      // one read of this collection's own entries replaces a store lookup per candidate.
+      let terms: Term[];
+      if (named.length <= MEMBERSHIP_PROBES) {
+        terms = named.filter((term) =>
+          containsObject(graph, this as never, SCHEMA + "itemListElement", term),
+        );
+      } else {
+        const own = new Set<string>();
+        for (const term of objectsAt(graph, this as never, SCHEMA + "itemListElement"))
+          own.add(termToId(term as never));
+        terms = named.filter((term) => own.has(termToId(term as never)));
+      }
       if (terms.length > 1) throw new TypeError("Duplicate parameter name");
       if (!terms[0]) return undefined;
       const entry = new NamedValueNode(terms[0], graph);
