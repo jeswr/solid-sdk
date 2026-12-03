@@ -145,6 +145,12 @@ test("F2b: a transient description failure learns nothing and does not fall thro
 
 test.each([
   ["a 429", () => new Response(null, { status: 429 })],
+  [
+    "a network failure",
+    () => {
+      throw new TypeError("offline");
+    },
+  ],
 ])("F2b: %s on the description learns nothing", async (_name, answer) => {
   const { boundary } = await learn(`${card(alice)}#me`, (request) =>
     request.url === description ? answer() : cssDefault(request),

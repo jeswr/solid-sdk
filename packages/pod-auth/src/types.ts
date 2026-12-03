@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
+import type { ResourceGrant } from "./grants.js";
+
 /** Structural key-value seam; values must support structured cloning, including CryptoKeys. */
 export interface KvStore<T extends {} = {}> {
   getItem(key: string): Promise<T | null>;
@@ -56,6 +58,22 @@ export interface PodAuthOptions {
    * supplied in init replay without buffering and are not limited. `0` buffers only empty bodies.
    */
   maxReplayBodyBytes?: number;
+  /**
+   * Transport for pod-auth's OWN unauthenticated reads on the browser path, e.g. so a host that
+   * allow-lists origins (a desktop webview's CSP) can gate them. Called with a single `Request`, which it
+   * must forward unchanged, and only for body-less GET/HEAD requests with no Authorization, DPoP,
+   * Proxy-Authorization or Cookie header, handed over with `credentials: "omit"`: authorization-server and
+   * challenge-driven metadata discovery, the Client Identifier Document, the WebID profile (including the
+   * engine's issuer verification), storage descriptions and their confirming HEADs. It never sees token,
+   * registration or revocation requests (POSTs), refresh or DPoP-proof traffic, the PKCE verifier, or any
+   * request made through `auth.fetch` or `auth.fetchFor`, and it is not an enforcement point for those
+   * origins. Pod-auth's HTTPS/loopback check runs first; the result must be a `Response`, must not
+   * have followed a redirect the request did not ask for, and is read under a 1 MiB cap
+   * (`InvalidInjectedResponseError`). The engine's 8 s WebID-read deadline includes this function's
+   * time. A rejection surfaces as `InjectedFetchError` whose `cause` is the rejection itself.
+   * Not accepted together with a CID agent subject (`lws.subject.cid`).
+   */
+  fetch?: typeof fetch;
 }
 
 /** Existing CID identity and its caller-owned signing key; no key is generated implicitly. */
@@ -96,11 +114,8 @@ export interface Identity {
  * document was reached through any redirect, same-origin included, or one the platform hid),
  * `storage-unconfirmed` (the server's evidence was ambiguous or contradicted itself, e.g. the
  * profile response carries several or a cross-origin storage description link, a claimed
- * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a
- * transient failure: 5xx, 429, or a probe whose fetch rejected with an error named `AbortError` or
- * `TimeoutError`; `logout()` then `login()` re-runs discovery), `fetch-rejected` (the host fetch rejected a
- * probe: see {@link StorageDiscoveryRejected}; `logout()` then `login()` re-runs discovery),
- * `storage-ineligible` (declared storages failed
+ * container is readable and untyped, or a probe got a 404 or redirect), `discovery-failed` (a transient failure: network error, 5xx
+ * or 429; the next login or restore tries again), `storage-ineligible` (declared storages failed
  * the scheme or `boundary.eligible` policy; `declaredBy` says whether the profile or the server
  * declared them). `none` means no automatic root: requests outside the configured
  * `boundary.roots` go out anonymous. Absent when no WebID was learned or `boundary.automatic` is
@@ -117,38 +132,7 @@ export type StorageDiscovery =
         | "storage-unconfirmed"
         | "discovery-failed";
     }
-  | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" }
-  | StorageDiscoveryRejected;
-
-/**
- * Discovery learned nothing because the host `fetch` itself rejected a credential-free probe
- * (the storage description GET, or a HEAD of an ancestor container) instead of answering.
- * The platform cannot tell a host-policy refusal (a Tauri or extension host that has not admitted
- * the origin) from being offline, a DNS or TLS failure, a CORS failure, a connect or headers
- * timeout (`TypeError: fetch failed`) or a redirect refused by `redirect: "error"`: all reject.
- * Apps should word it as "could not reach `origin`", inspect `cause` (host-specific) to recognise
- * their own host's refusal before offering to admit the origin. After the person admits it, call
- * `logout()` then `login()`: `login()` or `restore()` on a live session returns the existing identity
- * without probing, while `logout()` clears the learned discovery so the next login discovers afresh.
- *
- * `origin` is the origin of the probed URL, always the WebID document's own, and is the unit to
- * present as a trust decision. `url` is the probed URL without its fragment; its path and query
- * can be text chosen by the WebID's server, so treat it as diagnostic only. `cause` is the host's
- * own thrown value (any type, possibly `undefined`), shared by reference with every holder of the
- * Identity and kept for the session: it may not be structured-cloneable or JSON-serialisable, so
- * do not post an Identity across a messaging boundary without dropping it. pod-auth never logs it.
- * No root was learned, so pod requests go out anonymous as for any `source: "none"`; sign-in is
- * unaffected. HTTP error statuses are never rejections (`discovery-failed`/`storage-unconfirmed`),
- * nor are caller aborts, which reject the sign-in as before, nor a rejection named `AbortError` or
- * `TimeoutError` (`discovery-failed`).
- */
-export interface StorageDiscoveryRejected {
-  source: "none";
-  reason: "fetch-rejected";
-  url: string;
-  origin: string;
-  cause: unknown;
-}
+  | { source: "none"; reason: "storage-ineligible"; declaredBy: "profile" | "server" };
 
 /** Credential-free ownership snapshot from a pod-auth Identity. Missing identifiers fail closed. */
 export type GrantOwner = Pick<Identity, "webId" | "issuer" | "grantId">;
@@ -165,13 +149,20 @@ export interface LoginHint {
   webId?: string;
   issuer?: string;
 }
-export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge";
+export type AuthEventType = "login" | "logout" | "restore" | "expired" | "challenge" | "grants";
 export interface AuthEvent {
   type: AuthEventType;
   identity: Identity | null;
   timestamp: number;
   /** Challenged resource; supplied for challenge events. */
   url?: string;
+  /** The account's resource grants after the change; supplied for grants events. */
+  grants?: readonly ResourceGrant[];
+}
+
+/** Options for one {@link PodAuth.grantResource} call. */
+export interface GrantResourceOptions {
+  signal?: AbortSignal;
 }
 
 /** Options for one {@link PodAuth.login} call. */
@@ -265,4 +256,28 @@ export interface PodAuth {
   /** Reports current claims without discovery, refresh or UI interaction. */
   identity(): Promise<Identity | null>;
   on(event: AuthEventType, handler: (event: AuthEvent) => void): () => void;
+  /**
+   * Let the signed-in account open one resource or container on someone else's storage, which
+   * the user has chosen on a screen naming its origin. Call it only from that user gesture: where
+   * the browser reports user activation, a call without one is refused. The grant receives this
+   * account's credentials for reads and writes alike, and nothing else changes: it never becomes
+   * a storage, an authorization-server trust anchor or a login context, and redirects out of it
+   * get no credentials. Grants stay in memory for this account and end at logout, expiry or
+   * session change. Refusals reject with `ResourceGrantError`; granting a covered URL again
+   * returns the covering grant (the same object), so callers granting the same or nested URLs
+   * share one grant. Interactive cores only; agents and test doubles may omit it.
+   */
+  grantResource?(url: string, options?: GrantResourceOptions): Promise<ResourceGrant>;
+  /**
+   * Remove a grant by grant or exact root. Returns true on removal. Grants are not
+   * reference-counted: this ends the grant for every caller that holds it, including callers
+   * whose grant request returned this covering grant. Apps sharing one grant between views
+   * count holders themselves. Each credentialed send checks the current boundary synchronously
+   * before transport starts, so no credentialed send for the grant begins after this returns.
+   */
+  revokeResource?(grant: ResourceGrant | string): boolean;
+  /** This account's current resource grants, in the order they were made. */
+  grants?(): readonly ResourceGrant[];
+  /** Whether `url` is inside one of this account's resource grants. Synchronous. */
+  isWithinGrantedScope?(url: string | URL): boolean;
 }

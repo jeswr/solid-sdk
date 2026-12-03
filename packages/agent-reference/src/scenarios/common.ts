@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 /**
@@ -26,6 +27,7 @@ import {
 } from "../setup.js";
 import { MemoryLedger } from "../store/ledger.js";
 import { MemoryStateStore } from "../store/state.js";
+import { TrustResolver } from "../trust/resolver.js";
 import { scenarioPolicyEngine } from "./policy.js";
 
 export { type Ids, mandateOf, permit, signClaim } from "../fixtures/credentials.js";
@@ -41,6 +43,7 @@ export interface CastOptions {
 export class Cast {
   readonly agents = new Map<string, ProvisionedAgent>();
   readonly trust = new Map<string, TrustStoreData>();
+  private readonly operations = new Set<Iri>();
 
   constructor(
     private readonly now: () => Date,
@@ -96,6 +99,7 @@ export class Cast {
     }
     this.agents.set(identity.name, agent);
     this.trust.set(identity.name, agent.trust);
+    for (const operation of representationOps) this.operations.add(operation);
     return agent;
   }
 
@@ -124,6 +128,21 @@ export class Cast {
     this.trust.set(who, addSourceRule(this.trust.get(who) as TrustStoreData, rule));
   }
 
+  /** Install the synthetic cast's reviewed introductions as its available own-list policy. */
+  ownListResolver(name: string, trust: TrustStore): TrustResolver {
+    const introduced = new Set(
+      trust.data.keys.flatMap((key) =>
+        key.role === "actor" ? [key.subject, ...(key.party ? [key.party] : [])] : [],
+      ),
+    );
+    return new TrustResolver({
+      principal: name,
+      trust,
+      name: (id) => id ?? "unknown",
+      ownList: [...introduced].map((party) => ({ party, tasks: [...this.operations] })),
+    });
+  }
+
   async runtime(
     name: string,
     handlers: OperationHandler[],
@@ -146,6 +165,7 @@ export class Cast {
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
     const ledger = new MemoryLedger();
+    const trust = await TrustStore.load(this.trust.get(name));
     const runtime = await AgentRuntime.create({
       identity: {
         actor: p.identity.actor,
@@ -153,7 +173,7 @@ export class Cast {
         ...(p.identity.operator ? { operator: p.identity.operator } : {}),
       },
       actorKeys: [p.actorKey],
-      trust: await TrustStore.load(this.trust.get(name)),
+      trust,
       mandateJws: p.mandateJws,
       representationJws: p.representationJws,
       accepted,
@@ -165,6 +185,7 @@ export class Cast {
       ...(scenarioPolicyEngine() ? { policyEngine: scenarioPolicyEngine() } : {}),
       ...(this.options.ids ? { newId: this.options.ids(name) } : {}),
       ...extra,
+      gates: { resolver: this.ownListResolver(name, trust), ...extra.gates },
     });
     return { runtime, ledger };
   }

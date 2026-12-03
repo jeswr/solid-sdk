@@ -16,7 +16,7 @@ design + inventory + phasing lives in:
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md)
 (imported from `prod-solid-server/decisions/0022`, the ADR of record).
 
-**Current state:** 88 workspace packages and 17 applications are present. The original
+**Current state:** 112 workspace packages and 22 applications are present. The original
 forty packages and thirteen applications were imported with full history; later workspace
 additions are inventoried in `suite.json`. Maintainer-directed packages include
 `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and the shared security-critical LDP listing
@@ -57,7 +57,10 @@ package plan or explicit maintainer direction.
 4. **One Turbo gate:** `pnpm run gate` runs lint, dependency-first build, typecheck, and test for
    packages affected relative to `main` plus their dependents, with local caching. Use
    `pnpm run gate:full` at session close and before mirror publishing. Build precedes typecheck/test
-   because dist is not committed and workspace `.d.ts` resolution needs built output. roborev
+   because dist is not committed and workspace `.d.ts` resolution needs built output. In CI,
+   `.github/workflows/gate.yml` runs the same checks as parallel shards: each heavy test suite has
+   its own runner and `rest` takes every other package; a package moved into a heavy shard must be
+   excluded from `rest` in the same change. roborev
    reviews every commit (`.roborev.toml`: codex / gpt-5.6-sol, min severity low); read verdicts
    and address findings.
 

@@ -1,3 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
@@ -88,11 +94,18 @@ export interface OutboxEntry {
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /** Parties whose identities or authority this release relied on. */
+  readonly authorities?: readonly Iri[];
   /**
    * The action authorised when this message was emitted (propose/accept/invoke/deliver
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
+  readonly namedApproval?: {
+    readonly actionDigest: string;
+    readonly previousAnswer?: string;
+  };
   /**
    * Payload-free authorisation basis of a protected disclosure (domain conditions such as an
    * access grant); re-evaluated by the hosting role's checkers before every transmission.
@@ -127,6 +140,8 @@ export interface EffectState {
   readonly basis: Iri;
   readonly params: Json;
   readonly intentDigest: string;
+  /** Parties whose identities or authority were checked before executing this effect. */
+  readonly authorities?: readonly Iri[];
   readonly activityType?: string;
   readonly status: "planned" | "attempting" | "concluded";
   readonly conclusion?: OutcomeConclusion;
@@ -153,6 +168,7 @@ export interface PendingAction {
   readonly continuation: Json;
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
   readonly prompt?: string;
+  readonly namedApproval?: { readonly people: readonly Iri[] };
   readonly createdAt: string;
 }
 
@@ -252,6 +268,13 @@ export interface RuntimeState {
   outbox: Record<Iri, OutboxEntry>;
   effects: Record<string, EffectState>;
   pending: Record<string, PendingAction>;
+  namedApprovalInbox?: Record<
+    Iri,
+    import("../wire/approval-release.js").PendingNamedApproval & {
+      readonly configuration: string;
+      readonly answer?: string;
+    }
+  >;
   approvals: Record<
     string,
     {

@@ -3,6 +3,7 @@
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { Table2 } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 export function SheetsEmpty({ query, onClear }: { query: string; onClear: () => void }) {
   return query ? (
@@ -25,14 +26,18 @@ export function SheetsLoadError({
   onRetry,
   offline,
   message,
+  children,
 }: {
   onRetry: () => void;
   offline: boolean;
   message: string;
+  /** Extra recovery, such as consent to open a shared workbook with the account. */
+  children?: ReactNode;
 }) {
   return (
     <ErrorState error={offline ? "offline" : "unreachable"} actions={{ retry: onRetry }}>
       <p>{message}</p>
+      {children}
       <Link href="/sheets">Back to spreadsheets</Link>
     </ErrorState>
   );
@@ -49,12 +54,33 @@ export function SheetNotFound() {
   );
 }
 
-export function SheetsAccessNotice({ offline, readOnly }: { offline: boolean; readOnly: boolean }) {
-  if (!offline && !readOnly) return null;
+export function SheetsAccessNotice({
+  offline,
+  readOnly,
+  offlineCopy,
+}: {
+  offline: boolean;
+  readOnly: boolean;
+  /** When this device stored the copy on screen; set only while showing that copy. */
+  offlineCopy?: Date | undefined;
+}) {
+  if (!offline && !readOnly && !offlineCopy) return null;
   return (
     <div className="sht-access-notice" role="status">
-      {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
-      {readOnly && <p>View only. Download a copy or ask the owner for Write access to edit.</p>}
+      {offlineCopy ? (
+        <p>
+          Offline copy. You're viewing the version saved on this device on{" "}
+          <time dateTime={offlineCopy.toISOString()}>
+            {offlineCopy.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+          . Reconnect to edit or to see newer changes.
+        </p>
+      ) : (
+        <>
+          {offline && <p>You're offline. Reconnect to load or share spreadsheets.</p>}
+          {readOnly && <p>View only. Download a copy or ask the owner for Write access to edit.</p>}
+        </>
+      )}
     </div>
   );
 }

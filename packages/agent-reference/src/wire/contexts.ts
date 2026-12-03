@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 import type { DocumentLoader } from "@jeswr/fetch-rdf";
@@ -16,7 +17,7 @@ const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile
     ANSWERABLE_CONTEXT,
     [
       () => packageFile("vocab/context/v1.jsonld"),
-      "ddc44834897a9cf76e108dc63327355c0aad63cafac264947cf554c8e77cd13f",
+      "bc4bb3c6de47fca53d11eee1d4a718edff26be2524b5e48284ac6d5ef6cc4596",
     ],
   ],
   [

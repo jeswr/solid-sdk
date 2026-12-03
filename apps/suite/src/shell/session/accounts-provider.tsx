@@ -21,10 +21,12 @@ import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
+import { ExtensionBackend } from "./extension-backend";
 import { beforeSignOut } from "./sign-out-cleanup";
 import { SolidBackend } from "./solid-backend";
 import {
   type SessionBackend,
+  type SessionResourceGrant,
   type SessionStatus,
   SignInError,
   type SignInHint,
@@ -79,6 +81,8 @@ export interface AccountsContextValue {
   signOutAll(): Promise<void>;
   reauth(): Promise<SuiteAccount>;
   fetch: typeof fetch;
+  /** Present when the active account can open resources shared from other storages. */
+  grantResource?(url: string): Promise<SessionResourceGrant>;
 }
 
 export function AccountsProvider({
@@ -88,7 +92,9 @@ export function AccountsProvider({
   children: ReactNode;
   backends?: readonly SessionBackend[];
 }) {
-  const [backends] = useState(() => supplied ?? [new DemoBackend(), new SolidBackend()]);
+  const [backends] = useState<readonly SessionBackend[]>(
+    () => supplied ?? [new DemoBackend(), new SolidBackend(), new ExtensionBackend()],
+  );
   const [state, setState] = useState<AccountsState>(emptyAccounts);
   const [status, setStatus] = useState<SessionStatus>("loading");
   const current = useRef(state);
@@ -98,6 +104,7 @@ export function AccountsProvider({
   const generation = useRef(0);
   const signInAttempt = useRef(0);
   const sessionVersion = useRef(0);
+  const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
   const getActiveAccount = useCallback(() => {
     const { activeId, accounts } = current.current;
     return accounts.find((account) => account.id === activeId);
@@ -173,7 +180,8 @@ export function AccountsProvider({
         try {
           return { backend, account: await backend.restore() };
         } catch {
-          return null;
+          // A backend that could not answer keeps its remembered accounts (as expired).
+          return { backend, account: null, failed: true };
         }
       }),
     ).then((restored) => {
@@ -183,6 +191,17 @@ export function AccountsProvider({
         if (!result?.account) continue;
         sessions.current.set(result.account.id, result.backend);
         next = accountsReducer(next, { type: "remember", account: result.account });
+      }
+      // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
+      const forgotten: SuiteAccount[] = [];
+      for (const backend of backends) {
+        if (backend.whenExpired !== "remove") continue;
+        if (restored.some((result) => result?.backend === backend && "failed" in result)) continue;
+        for (const account of next.accounts) {
+          if (account.kind !== backend.kind || sessions.current.has(account.id)) continue;
+          forgotten.push(account);
+          next = accountsReducer(next, { type: "remove", id: account.id });
+        }
       }
       // Demo sessions never expire. Keep an inactive remembered demo usable when switching accounts.
       const demo = backends.find((backend) => backend.kind === "demo");
@@ -196,9 +215,24 @@ export function AccountsProvider({
       if (remembered.activeId)
         next = accountsReducer(next, { type: "switch", id: remembered.activeId });
       publish(next);
+      for (const account of forgotten) {
+        try {
+          clearRecentItems(localStorage, account.id);
+        } catch {
+          /* Browser storage may be blocked. */
+        }
+        clearTasksCachesFor(account.webId);
+        void purgeNativePodCache(account.webId).catch(() => {});
+      }
     });
     const unsubscribe = backends.map((backend) =>
       backend.onExpired(() => {
+        if (backend.whenExpired === "remove") {
+          // Sign-out runs the usual cleanup; the backend has already let go of the session.
+          for (const [id, owner] of [...sessions.current])
+            if (owner === backend) void removeAccount.current(id).catch(() => {});
+          return;
+        }
         const activeExpired =
           current.current.activeId !== null &&
           sessions.current.get(current.current.activeId) === backend;
@@ -268,6 +302,7 @@ export function AccountsProvider({
       retiring.current.delete(id);
     }
   };
+  removeAccount.current = signOut;
   const signOutAll = async () => {
     ++generation.current;
     const previous = current.current.accounts.map((account) => {
@@ -324,6 +359,16 @@ export function AccountsProvider({
       throw new Error("Sign in to continue");
     return backend.fetchFor(account)(input, init);
   };
+  const activeBackend = active ? sessions.current.get(active.id) : undefined;
+  const grantResource = activeBackend?.grantResource
+    ? async (url: string) => {
+        const account = current.current.accounts.find((a) => a.id === current.current.activeId);
+        const backend = account && sessions.current.get(account.id);
+        if (!account || !backend?.grantResource || currentStatus.current !== "ready")
+          throw new Error("Sign in to continue");
+        return backend.grantResource(account, url);
+      }
+    : undefined;
   return (
     <AccountsContext.Provider
       value={{
@@ -352,6 +397,7 @@ export function AccountsProvider({
         signOutAll,
         reauth,
         fetch: authenticatedFetch,
+        ...(grantResource && { grantResource }),
       }}
     >
       {children}

@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-// Reading views: Architecture, Message, Layers and suites, Tests, Roadmap. Classic script.
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
+// AUTHORED-BY Codex GPT-6 (Brief 60-39c)
+// Reading views: Architecture, Message, Layers and profiles, Tests, Roadmap. Classic script.
 (function () {
   'use strict';
   var AX = window.AX;
@@ -35,13 +38,13 @@
     }).join('') + '</div>';
   }
   // First matching event: real runs first, then fixtures, baseline configurations first.
-  function firstEventWith(group, id) {
+  function firstEventWith(group, ids) {
     var order = AX.traces.slice().sort(function (a, b) {
       return (a.isFixture - b.isFixture) || (b.isBaseline - a.isBaseline) || (AX.scenarioIds.indexOf(a.scenario.id) - AX.scenarioIds.indexOf(b.scenario.id));
     });
     for (var k = 0; k < order.length; k++) {
       var t = order[k];
-      var e = t.summary[group][id];
+      var e = ids.map(function (id) { return t.summary[group][id]; }).find(Boolean);
       if (e) return AX.buildHash('explore', { scenario: t.scenario.id, config: t.configuration.id, step: e.step, seq: e.seq, level: 'checks' });
     }
     return null;
@@ -49,8 +52,8 @@
 
   // ================= Architecture =================
   R.architecture = function (root, p) {
-    var sel = p.select || '';
-    var svg = '<svg class="arch-svg" viewBox="-24 -4 590 ' + (D.HX + 8) + '" role="img" aria-label="One agent: principal on top, inbound gate with five checks, the core, outbound gate with six checks, and four stores underneath.">' + D.DEFS +
+    var sel = AX.checkById[p.select]?.id || p.select || '';
+    var svg = '<svg class="arch-svg" viewBox="-24 -4 590 ' + (D.HX + 8) + '" role="img" aria-label="One agent: principal on top, inbound gate with five checks, the core, outbound gate with five checks, and four stores underneath.">' + D.DEFS +
       D.agent({ name: 'Sam\'s agent', role: 'Personal agent, acts for Sam', principal: 'Sam', full: true, selectable: true, selected: sel, anchors: 'arch' }).svg + '</svg>';
     function qlist(list, title) {
       return '<div><p class="qhead">' + esc(title) + '</p><ol class="qlist">' + list.map(function (c) {
@@ -59,8 +62,8 @@
     }
     var h = '<div class="page arch">';
     h += '<header><p class="eyebrow">Reference architecture</p><h1>Two gates around a black box</h1>';
-    h += '<p class="lede">Every agent in the walkthrough is built the same way. The core, usually a model, proposes. Ordinary code in two gates decides what comes in and what goes out, and writes every decision to a record. Select any part or check to read about it.</p></header>';
-    h += '<div class="arch-grid">' + qlist(M.inboundChecks, 'Inbound checks, in order') + figure(svg, 'The core sees only admitted, labelled data and holds no keys. Messages enter on the left and leave on the right. The trust store keeps a short list of its own and looks the rest up outside the agent.') + qlist(M.outboundChecks, 'Outbound checks, in order') + '</div>';
+    h += '<p class="lede">Every agent in the walkthrough has the shape of a neurosymbolic agent. The core, usually a model and here a scripted stand-in, proposes. Ordinary code in two gates decides what comes in and what goes out, and writes every decision to a record. Select any part or check to read about it.</p></header>';
+    h += '<div class="arch-grid">' + qlist(M.inboundChecks, 'Inbound checks, in order') + figure(svg, 'The core sees only admitted, labelled data and holds no keys. Messages enter on the left and leave on the right. The trust anchor store holds the principal’s own list with pinned keys, accepted roots and cached lookup answers.') + qlist(M.outboundChecks, 'Outbound checks, in order') + '</div>';
     h += selPanel(sel);
     // Outcomes.
     h += '<h2>What each gate can decide</h2><div class="cards">';
@@ -105,12 +108,12 @@
       h += '<p class="eyebrow">' + esc(AX.partName(c.gate)) + ', check ' + c.n + '</p><h3>' + esc(c.name) + '</h3><p><strong>' + esc(c.question) + '</strong></p><p class="muted">' + esc(c.detail) + '</p>';
       var store = D.CONSULTS[c.id];
       if (store) h += '<p class="small muted">Reads the ' + esc(AX.partName(store).toLowerCase()) + '.</p>';
-      var link = firstEventWith('checks', c.id);
+      var link = firstEventWith('checks', c.traceIds);
       h += riskChips(c.id);
       if (link) h += '<p><a class="btn small" href="' + link + '">See it in the walkthrough</a></p>';
     } else if (part) {
       h += '<p class="eyebrow">Part</p><h3>' + esc(part.name) + '</h3><p>' + esc(part.summary) + '</p>' + riskChips(part.id);
-      var pl = firstEventWith('parts', part.id);
+      var pl = firstEventWith('parts', [part.id]);
       if (pl) h += '<p><a class="btn small" href="' + pl + '">See it in the walkthrough</a></p>';
     } else {
       h += '<p class="muted">Nothing called ' + esc(sel) + ' in the model.</p>';
@@ -133,7 +136,7 @@
     }
     v('Solid as the persistence layer', [
       'The pod is where Sam and the agent meet. The agent\'s memory is a personal knowledge graph kept in sync with Sam\'s pod. What Sam writes there is ground truth from Sam, with metadata saying in which contexts it may be used.',
-      'When another party will need data more than once, the outbound gate grants that party read access in the pod and sends a pointer with the terms, instead of a copy. The same six checks run on "change who can read this" as on "send this". Reading someone else\'s pod is an inbound message.',
+      'When another party will need data more than once, the outbound gate grants that party read access in the pod and sends a pointer with the terms, instead of a copy. The same five checks run on "change who can read this" as on "send this". Reading someone else\'s pod is an inbound message.',
     ], mini(540, 210, 'Sam writes to the pod; the agent keeps memory in sync; North Bank gets a pointer and reads with a grant.',
       box(10, 20, 110, 44, 'Sam') + box(205, 14, 130, 58, 'Sam\'s pod', 'ground truth', 'accent-box') +
       box(10, 140, 160, 50, 'Sam\'s agent', 'memory, outbound gate') + box(385, 140, 145, 50, 'North Bank', 'inbound gate') +
@@ -154,13 +157,13 @@
       box(410, 82, 120, 52, 'Outbound gate', 'terms from inputs') + edge('M370 108 H408', '', 0, 0, 'accent')),
       'The model talks and plans; facts and rules decide what is true, and say why.');
     v('Asking for more', [
-      'On the way out, the mandate sorts actions into three groups: act alone, ask first, never.',
+      'On the way out, the mandate covers permissions and limits. The gate can let the action go, hold it for step-up authorization, or stop it.',
       'On the way in, a receiver can answer with a challenge instead of yes or no: "this mandate was approved with a password; for this action I need a certified face check". The receiver decides which level of assurance it accepts for each kind of action.',
-    ], mini(540, 220, 'The mandate sorts actions into act alone, ask first and never; a receiver can reply with a challenge for a stronger approval.',
+    ], mini(540, 220, 'The outbound gate can let an action go, hold it for step-up authorization or stop it; a receiver can reply with a challenge for a stronger approval.',
       box(10, 88, 110, 44, 'Proposed action') +
-      edge('M120 100 C140 100 140 40 158 40', '', 0, 0) + edge('M120 110 H158', '', 0, 0) + edge('M120 120 C140 120 140 180 158 180', '', 0, 0) +
+      edge('M120 100 C140 100 140 40 158 40', '', 0, 0) + edge('M120 110 H146', '', 0, 0) + edge('M120 120 C140 120 140 180 158 180', '', 0, 0) +
       D.rect(160, 24, 100, 32, 'box', 8) + D.text(210, 45, 'Act alone', 'lbl ok', 'middle') +
-      D.rect(160, 94, 100, 32, 'box', 8) + D.text(210, 115, 'Ask first', 'lbl', 'middle') +
+      box(148, 89, 124, 42, 'Step-up', 'authorization') +
       D.rect(160, 164, 100, 32, 'box', 8) + D.text(210, 185, 'Never', 'lbl no', 'middle') +
       D.text(330, 22, 'Sam\'s agent', 'lbl', 'middle') + D.text(480, 22, 'Harbour Bank', 'lbl', 'middle') +
       '<path d="M330 30 V210 M480 30 V210" class="edge dash" style="marker-end:none"/>' +
@@ -190,10 +193,10 @@
       'Trust the index for coverage and freshness; trust each record because its lender signed it.');
     v('Data quality and confidence', [
       'Trust is not only about who signed something. Each fact in memory carries how sure its source was, how fresh it is and how it was produced.',
-      'The fitness check asks whether that is good enough for the task in hand, and which source wins when two disagree. Sam can share a health record marked "probably right, but take the doctor\'s word over mine".',
-    ], mini(540, 180, 'Two income facts disagree; the fitness check picks the payroll figure.',
+      'The reliance check asks whether that is good enough for the task in hand, and which source wins when two disagree. Sam can share a health record marked "probably right, but take the doctor\'s word over mine".',
+    ], mini(540, 180, 'Two income facts disagree; the reliance check picks the payroll figure.',
       box(10, 18, 190, 56, 'Income 52,000', 'self-reported, confidence low') + box(10, 104, 190, 56, 'Income 54,000', 'payroll, confidence high, 3 days old') +
-      box(250, 60, 120, 56, 'Fitness check', 'which source wins?', 'accent-box') + box(410, 60, 120, 56, 'Uses 54,000', 'Sam\'s note kept, outranked') +
+      box(250, 60, 120, 56, 'Reliance check', 'which source wins?', 'accent-box') + box(410, 60, 120, 56, 'Uses 54,000', 'Sam\'s note kept, outranked') +
       edge('M200 46 C225 46 225 78 248 80', '', 0, 0) + edge('M200 132 C225 132 225 100 248 98', '', 0, 0) + edge('M370 88 H408', '', 0, 0, 'accent')),
       'Payroll outranks a self-reported income. The note stays in memory, marked as outranked.');
     return out;
@@ -203,11 +206,11 @@
   var LAYER_TEXT = {
     carriage: 'Whatever carries the message: an HTTP request, an A2A or MCP call, an email, or a pointer to a resource in a pod. Nothing the gates decide depends on it, so the same message gets the same answers over any of them.',
     header: 'Who sent the message, to whom, in which conversation, what kind of message it is and when. It carries a one-time value and a time window. The sender\'s signature covers this layer and every layer below it. The integrity check reads it first, and nothing else runs if it fails.',
-    authority: 'The mandate chain: the signed policy that says what this agent may do for its principal, and proof of how the principal approved it. The receiver follows it back to the person, and can ask for a stronger approval before it acts.',
+    authority: 'The mandate chain: the signed policy that says what this agent may do for its principal, and proof of how the principal approved it. The inbound mandate check follows it back to the principal, and can ask for a stronger approval before it acts.',
     content: 'The request, the offer or the data itself, in the terms both sides agreed. It can be the original statements or an answer derived from them, and it can travel by value or by reference.',
-    evidence: 'Statements signed by the authority for each claim, such as the bank\'s signature on a balance. For a derived answer it holds the record of the rule, the inputs and how the derivation is assured. The source check reads this layer.',
-    terms: 'What the receiver may do with the content, for what purpose and for how long. The terms check reads them on the way in. They stay on the data as labels, and the outbound gate reads them before anything is passed on.',
-    provenance: 'Where each part came from, which activity produced it, how fresh it is and how sure the source was. The fitness check uses it to decide whether the data is good enough, and the record keeps it.',
+    evidence: 'Statements signed by the authority for each claim, such as the bank\'s signature on a balance. For a derived answer it holds the record of the rule, the inputs and how the derivation is assured. The trust framework check reads this layer.',
+    terms: 'What the receiver may do with the content, for what purpose and for how long. The conditions of use check reads them on the way in. They stay on the data as labels, and the outbound gate reads them before anything is passed on.',
+    provenance: 'Where each part came from, which activity produced it, how fresh it is and how sure the source was. The reliance check uses it to decide whether the data is good enough, and the record keeps it.',
   };
   R.message = function (root, p) {
     var sel = p.select || '';
@@ -251,16 +254,7 @@
     root.innerHTML = h;
   };
 
-  // ================= Layers and suites =================
-  var SPEC_DOC = {
-    transport: '10-transport', 'data-access': '11-data-access', identity: '12-identity', meaning: '13-shared-meaning',
-    authority: '14-delegated-authority', authenticity: '15-authenticity', trust: '16-trust-framework', reliance: '16b-reliance',
-    'usage-control': '17-usage-control', commitments: '18-commitments', accountability: '19-accountability',
-  };
-  AX.specDocFor = function (layerId) {
-    var id = SPEC_DOC[layerId];
-    return id && (AX.data.specs || []).some(function (s) { return s.id === id; }) ? id : null;
-  };
+  // ================= Layers and profiles =================
   function suiteStatus(layerId, suiteId) {
     var users = AX.traces.filter(function (t) { return t.layersFull[layerId] === suiteId; });
     // A way of settling counts only where a payment is actually made.
@@ -278,11 +272,12 @@
   R.layers = function (root, p) {
     var sel = p.select || '';
     var h = '<div class="page">';
-    h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one suite each</h1>';
-    h += '<p class="lede">Each layer answers one question. A suite is one complete answer. A configuration picks one suite per layer, and the Explore view shows what changes when you switch one.</p></header>';
+    h += '<header><p class="eyebrow">Specification layers</p><h1>' + AX.orderedLayers.length + ' layers, one profile each</h1>';
+    h += '<p class="lede">Each layer answers one question. A profile selects and constrains the standards for that layer. A configuration picks one profile per layer, and the Explore view shows what changes when you switch one.</p></header>';
+    h += '<p class="small muted prose">The numbers give the order of the paper’s properties. Provenance (4) travels with the message and is shared across layers.</p>';
     h += '<p class="status-legend"><span><span class="suite runs" style="display:inline;padding:0 6px">Runs</span> a real trace uses it</span><span><span class="suite fixture" style="display:inline;padding:0 6px">Fixture only</span> only a development fixture uses it</span><span><span class="suite planned" style="display:inline;padding:0 6px">Planned</span> no trace yet</span></p>';
     if (M.maturityNote) h += '<p class="small muted prose">' + esc(M.maturityNote) + '</p>';
-    h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Suites</th></tr></thead><tbody>';
+    h += '<div class="table-wrap"><table class="data"><thead><tr><th>Layer</th><th>Question</th><th>Profiles</th></tr></thead><tbody>';
     var rows = [];
     AX.orderedLayers.forEach(function (l) {
       rows.push(l);

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29j); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29i); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29g); AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29f); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)",
   "schema": "agent-conformance/0.1",
   "document": "11-data-access.md",
   "requirements": [
@@ -28,7 +28,7 @@
         "mortgage-deposit-missing-attestation--baseline.json"
       ],
       "reasons": [],
-      "note": "The named aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The named by-query income path runs as a plain invocation with a scripted source derivation, not the dataset-query capability and its minimum-cohort safeguard (bead sst-ans.123). The two proved deposits still await sparq."
+      "note": "The named aggregate-mpc mortgage paths run with the documented research-grade aggregation assumptions. The two proved deposits still await sparq."
     },
     {
       "id": "DA-2",
@@ -72,7 +72,7 @@
       "tests": ["test/solid-by-reference.test.ts", "test/solid-access-control.test.ts"],
       "traces": ["mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json"],
       "reasons": [],
-      "note": "The pointer suite specifies how the released terms bound the access grant."
+      "note": "The pointer profile specifies how the released terms bound the access grant."
     },
     {
       "id": "DA-5",
@@ -85,7 +85,7 @@
       "tests": ["test/solid-reference-status.test.ts", "test/references.test.ts"],
       "traces": ["mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"],
       "reasons": [],
-      "note": "The suite states how withdrawal, expiry or deletion ends the route to the content."
+      "note": "The profile states how withdrawal, expiry or deletion ends the route to the content."
     },
     {
       "id": "DA-6",
@@ -153,6 +153,80 @@
       ],
       "reasons": ["derivation-not-verified"],
       "note": "Computing parties check the entire attestation set before partial release and blame the sender of a failing or missing attestation. The receiver independently verifies the set."
+    },
+    {
+      "id": "DA-11",
+      "status": "met",
+      "code": ["src/mechanisms/dataset-query.ts", "src/derive/rules.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": ["research-data-access--baseline.json"],
+      "reasons": [],
+      "note": "The holder counts distinct people whose inputs match kind, period and validity and applies DA-16 across population, subject and co-consented releases. Either kind of answer can fail the group check with rule-not-accepted. The holder rechecks population grant expiry after signing and records detailed reasons in its ledger."
+    },
+    {
+      "id": "DA-12",
+      "status": "met",
+      "code": ["src/mechanisms/dataset-query.ts", "src/mechanisms/statements.ts"],
+      "tests": ["test/dataset-query.test.ts", "test/mortgage-suite-scenarios.test.ts"],
+      "traces": ["mortgage-income-answer--baseline.json"],
+      "reasons": [],
+      "note": "A distinct holder-signed grant and subject-signed consent authorize a closed by-source rule."
+    },
+    {
+      "id": "DA-13",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/gates/inbound.ts",
+        "src/engine/run.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": ["test/dataset-query.test.ts", "test/mortgage-suite-scenarios.test.ts"],
+      "traces": [
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--answer-from-non-source--baseline.json",
+        "mortgage-income-answer--query-about-second-person--baseline.json"
+      ],
+      "reasons": ["rule-not-accepted", "deriver-not-accepted"],
+      "note": "The holder selects rows by their recorded person key and uses a single shared refusal event. The reader checks the issuer, subject and both digests against the grant presented in the same task on both inbound paths."
+    },
+    {
+      "id": "DA-14",
+      "status": "partly",
+      "code": ["src/mechanisms/dataset-query.ts", "src/model/store/record.ts", "src/engine/run.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": [
+        "mortgage-income-answer--baseline.json",
+        "mortgage-income-answer--query-about-second-person--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The holder verifies the subject’s pinned key at issuance and at each query. Caps and withdrawals use the verified payload digest across encodings and restarts. The signed-query tests verify co-consent signatures, scope, expiry, withdrawal and caps. Only co-consents that cover otherwise unknown input records in failing groups spend an answer. The runner exercises withdrawal, and a failed answer ledger append leaves the cap unused. Agent signing under a mandate is a follow-up."
+    },
+    {
+      "id": "DA-15",
+      "status": "met",
+      "code": ["src/mechanisms/dataset-query.ts", "src/gates/quality.ts"],
+      "tests": ["test/dataset-query.test.ts"],
+      "traces": ["mortgage-income-answer--baseline.json"],
+      "reasons": [],
+      "note": "The signed answer carries the consent’s policy with use constrained to its purpose and distribution constrained to its reader. A relied-on co-consent with different terms blocks the release."
+    },
+    {
+      "id": "DA-16",
+      "status": "met",
+      "code": [
+        "src/mechanisms/dataset-query.ts",
+        "src/derive/rules.ts",
+        "src/engine/schema.ts",
+        "src/engine/run.ts"
+      ],
+      "tests": ["test/dataset-query.test.ts", "test/dataset-query-release.test.ts"],
+      "traces": [
+        "research-data-access--baseline.json",
+        "mortgage-income-answer--query-about-second-person--baseline.json"
+      ],
+      "reasons": ["rule-not-accepted"],
+      "note": "The dataset schema declares each raw input kind's source. The holder refuses to load with rule-not-accepted if a source is declared for two kinds, including across datasets or after a restart. Copies and transformations of a record use its one input kind. Readers rely on the holder's declarations. Giving one source two identifiers defeats the check. A derived view shares its dependencies' atoms. One durable reader history groups population, subject and co-consented releases across datasets. An atom identifies the person, input kind, vector of numeric values for the holder catalogue's aggregable fields and ordinal among equal vectors. Counts and numeric aggregates share these atoms. Filters select inputs independently of identity. Each reader's history retains the field set digest per kind and refuses both scopes for that kind if the set changes. The holder refuses both scopes when release history lacks recorded source bindings and only initializes a missing source map when there are no prior releases. Earlier population history without recoverable vectors fails closed. A singleton group is known only when a subject or individual co-consented release matches the aggregate, selected values and exact atom set for each population evaluation reading it. Joint or bounded co-consents retain atom coverage and exclude their signers from the count. The holder spends only relied-on caps in the atomic save. Tests cover schema validation, refusal to load copies declared under the same identifier for overlapping cohorts, refusal of both query scopes after reopening unbound release history under a different kind, and grouping an accepted derived view with the underlying kind. Signed tests cover count against a fixed-weight sum in both orders, changing unaggregated numeric metadata, overlapping periods and catalogue changes. The generated oracle checks aggregate ambiguity with fixed-weight fields."
     }
   ]
 }

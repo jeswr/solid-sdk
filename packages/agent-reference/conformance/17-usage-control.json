@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "17-usage-control.md",
   "requirements": [
@@ -19,7 +19,7 @@
       "tests": ["test/wire.test.ts", "test/content-parts.test.ts"],
       "traces": ["insurance-claim-photos--baseline.json"],
       "reasons": [],
-      "note": "The suite defines digest binding between data and its protected terms."
+      "note": "The profile defines digest binding between data and its protected terms."
     },
     {
       "id": "UC-3",
@@ -28,7 +28,7 @@
       "tests": ["test/derive.test.ts", "test/capabilities-b-adversarial.test.ts"],
       "traces": ["cohort-count--baseline.json"],
       "reasons": [],
-      "note": "The suite specifies which input terms survive retention and derivation."
+      "note": "The profile specifies which input terms survive retention and derivation."
     },
     {
       "id": "UC-4",
@@ -46,7 +46,7 @@
       "tests": ["test/usage-model.test.ts", "test/usage-human-alternative.test.ts"],
       "traces": ["mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json"],
       "reasons": [],
-      "note": "The suite defines the roles of rules, the model and human approval, and allows the model only to tighten the rules."
+      "note": "The profile defines the roles of rules, the model and human approval, and allows the model only to tighten the rules."
     },
     {
       "id": "UC-6",
@@ -55,7 +55,7 @@
       "tests": ["test/solid-access-control.test.ts", "test/solid-by-reference.test.ts"],
       "traces": ["mortgage-main--usage-control-solid-access-control.json"],
       "reasons": [],
-      "note": "The suite names which enforcement happens at a gate and which happens at the resource holder."
+      "note": "The profile names which enforcement happens at a gate and which happens at the resource holder."
     },
     {
       "id": "UC-7",
@@ -64,7 +64,7 @@
       "tests": ["test/general-duties.test.ts", "test/capabilities-b-adversarial.test.ts"],
       "traces": ["erasure-request--baseline.json"],
       "reasons": [],
-      "note": "The suite specifies duties, their deadlines and the evidence of discharge or failure."
+      "note": "The profile specifies duties, their deadlines and the evidence of discharge or failure."
     },
     {
       "id": "UC-8",
@@ -86,7 +86,25 @@
       "tests": ["test/terms-rulings.test.ts", "test/usage-human-alternative.test.ts"],
       "traces": ["mortgage-main--supplier-terms-hold--usage-control-human-approval.json"],
       "reasons": [],
-      "note": "The suite describes how supplier restrictions and receiver rules combine without weakening either."
+      "note": "The profile describes how supplier restrictions and receiver rules combine without weakening either."
+    },
+    {
+      "id": "UC-10",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The supported actions are a concept scheme mapped to ODRL, with share under use for prohibitions and marked as needing a permission of its own; the engine does not read the scheme, apply inheritance from it, or read prohibitions through broader actions."
+    },
+    {
+      "id": "UC-11",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The common and mortgage purposes are concept schemes mapped to the Data Privacy Vocabulary; the engine does not read the schemes or check every broader purpose of a purpose."
     }
   ]
 }

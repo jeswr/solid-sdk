@@ -258,11 +258,13 @@ export function aggregateHoldings(
     )
       continue;
     if (members) members.folderScope = "members";
-    if (!resource || !members) continue;
-    if (JSON.stringify(resource.modes) === JSON.stringify(members.modes)) {
+    if (!resource) continue;
+    if (members && JSON.stringify(resource.modes) === JSON.stringify(members.modes)) {
       resource.resources.push(...members.resources);
       row.lines = row.lines.filter((line) => line !== members);
     } else {
+      // Unmerged, this line covers the folder alone, whether or not a members line sits beside
+      // it: unlabelled it would read as broader than "Everything in …".
       resource.folderScope = "resource";
     }
   }

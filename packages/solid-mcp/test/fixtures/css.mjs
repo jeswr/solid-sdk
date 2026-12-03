@@ -42,7 +42,11 @@ export function proofOf(request, token) {
 }
 
 /** `chatAcl: false` withholds chat ACL discovery (no `rel="acl"` Link) to exercise refusal. */
-export function mockCss({ chatAcl = true } = {}) {
+/**
+ * `personalClient` (an IRI) additionally serves an owner policy permitting that client to
+ * read pd:Contact for ServiceProvision, and an owner profile, to exercise personal tools.
+ */
+export function mockCss({ chatAcl = true, personalClient } = {}) {
   const stats = { tokens: 0, discoveries: 0, reads: 0, writes: 0 };
   const proofs = [];
   const chats = new Map();
@@ -117,6 +121,22 @@ export function mockCss({ chatAcl = true } = {}) {
         body = await serialize([...store], { format: "text/turtle" });
       }
       return new Response(body, { headers: { "content-type": "text/turtle" } });
+    }
+    if (personalClient && request.method === "GET") {
+      const policy = `${POD}private/pkg/mcp-policy.ttl`;
+      const turtle = (body) => new Response(body, { headers: { "content-type": "text/turtle" } });
+      if (request.url === policy)
+        return turtle(`@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+<${policy}> a odrl:Set ; odrl:permission [
+  odrl:action odrl:read ; odrl:target <https://w3id.org/dpv/pd#Contact> ;
+  odrl:assignee <${personalClient}> ; odrl:constraint [
+    odrl:leftOperand odrl:purpose ; odrl:operator odrl:eq ;
+    odrl:rightOperand <https://w3id.org/dpv#ServiceProvision>
+  ]
+] .`);
+      // The owner WebID is requested with its fragment.
+      if (request.url.split("#")[0] === `${POD}profile/card`)
+        return turtle(`<${POD}profile/card#me> <http://xmlns.com/foaf/0.1/name> "Alice Fixture" .`);
     }
     if (request.method === "HEAD")
       return new Response(null, {

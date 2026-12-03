@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // Adapted from Drive sharing/{rdf,sharing,apply}.ts (Codex GPT-6.1-Sol / Codex),
 // origin/main and claude/project-thread-okz5l7. No dependency on the application.
@@ -8,13 +9,13 @@ import type { DatasetCore, Term } from "@rdfjs/types";
 import { DatasetWrapper, SetFrom } from "@rdfjs/wrapper";
 import { AccessControlResource, AclResource, type Matcher, Policy } from "@solid/object";
 import { type BlankNode, DataFactory, type NamedNode, Store } from "n3";
-import { ACL, ACP, FOAF, modeIri, RDF, RdfNode, readModes } from "../rdf.js";
+import { ACL, ACP, FOAF, MATERIALIZED_FROM, modeIri, RDF, RdfNode, readModes } from "../rdf.js";
 import { readWac } from "../systems/wac.js";
 import type { EffectivePolicy, Grant, Mode, PodImplementation, Subject } from "../types.js";
 import { roleError } from "./errors.js";
 import type { AgentRef } from "./types.js";
 
-export const MATERIALIZED_FROM = "https://jeswr.org/ns/pod-access#materializedFrom";
+export { MATERIALIZED_FROM };
 
 /** Role-local provenance; the offline policy API keeps its existing grant shape. */
 export interface RolePolicy extends EffectivePolicy {
@@ -66,13 +67,19 @@ export function roots(dataset: DatasetCore): AccessControlResource[] {
   return [...values.values()];
 }
 /** Clone via typed setters, retaining annotations and foreign targets without building quads. */
-function clone(term: Term, from: DatasetCore, to: DatasetCore, exclude: string[]): Properties {
-  const result = properties(DataFactory.blankNode(), to);
+function clone(term: Term, from: DatasetCore, to: Store, exclude: string[]): Properties {
+  const result = properties(to.createBlankNode(), to);
   const original = properties(term, from);
   for (const predicate of new Set([...from.match(term)].map((q) => q.predicate.value)))
     if (!exclude.includes(predicate))
       for (const object of original.terms(predicate)) result.terms(predicate).add(object);
   return result;
+}
+/** Remove every statement about a node, so a discarded rule or clone leaves nothing behind. */
+function erase(term: Term, dataset: DatasetCore): void {
+  const node = properties(term, dataset);
+  for (const predicate of new Set([...dataset.match(term)].map((q) => q.predicate.value)))
+    node.terms(predicate).clear();
 }
 export function agentSubject(agent: AgentRef): Subject {
   switch (agent.type) {
@@ -343,8 +350,22 @@ export function materialize(
   }
   return result;
 }
+/** The WAC selector predicate (local name) and object IRI that name `agent`. */
+function wacPrincipal(agent: AgentRef): [string, string] {
+  const selector =
+    agent.type === "webid" ? "agent" : agent.type === "group" ? "agentGroup" : "agentClass";
+  const principal =
+    "id" in agent
+      ? agent.id
+      : agent.type === "public"
+        ? `${FOAF}Agent`
+        : `${ACL}AuthenticatedAgent`;
+  return [selector, principal];
+}
 /**
  * Split changed WAC principals from shared authorizations; preserve all other targets/defaults.
+ * A rule left with no principal or no target is erased rather than kept as inert residue: its
+ * whole subject when nothing references it, otherwise only its WAC statements.
  * With `members`, `memberModes` (default `modes`) is the principal's contents access: equal
  * modes share one rule, different modes get a resource-only and a default-only rule.
  */
@@ -356,30 +377,31 @@ export function replaceWac(
   members = false,
   memberModes: readonly Mode[] = modes,
 ): void {
-  const selector =
-    agent.type === "webid" ? "agent" : agent.type === "group" ? "agentGroup" : "agentClass";
-  const principal =
-    "id" in agent
-      ? agent.id
-      : agent.type === "public"
-        ? `${FOAF}Agent`
-        : `${ACL}AuthenticatedAgent`;
+  const [selector, principal] = wacPrincipal(agent);
   for (const auth of [...new AclResource(dataset, DataFactory).authorizations]) {
     const rule = properties(auth as Term, dataset);
     const scopes = ["accessTo", ...(members ? ["default", "defaultForNew"] : [])].filter((name) =>
       rule.values(ACL + name).has(resource),
     );
     if (!scopes.length || !rule.values(ACL + selector).has(principal)) continue;
-    const copy = clone(auth as Term, dataset, dataset, [
-      `${ACL}accessTo`,
-      `${ACL}default`,
-      `${ACL}defaultForNew`,
-    ]);
-    for (const scope of scopes) {
-      rule.values(ACL + scope).delete(resource);
-      copy.add(ACL + scope, resource);
+    const targets = [`${ACL}accessTo`, `${ACL}default`, `${ACL}defaultForNew`];
+    if (auth.agent.size + rule.terms(`${ACL}agentGroup`).size + auth.agentClass.size > 1) {
+      const copy = clone(auth as Term, dataset, dataset, targets);
+      copy.values(ACL + selector).delete(principal);
+      for (const scope of scopes) copy.add(ACL + scope, resource);
     }
-    copy.values(ACL + selector).delete(principal);
+    for (const scope of scopes) rule.values(ACL + scope).delete(resource);
+    if (!targets.some((predicate) => rule.terms(predicate).size > 0)) {
+      // A subject nothing else references goes entirely; a referenced one keeps its unrelated
+      // statements so the referring statements are not left pointing at nothing.
+      if ((dataset as DatasetCore).match(null, null, auth as Term).size === 0) {
+        erase(auth as Term, dataset);
+        continue;
+      }
+      rule.values(`${RDF}type`).delete(`${ACL}Authorization`);
+      for (const name of ["agent", "agentGroup", "agentClass", "mode", "origin"])
+        rule.terms(ACL + name).clear();
+    }
   }
   const same =
     modes.length === memberModes.length && modes.every((mode) => memberModes.includes(mode));
@@ -392,7 +414,7 @@ export function replaceWac(
         ];
   for (const [ruleModes, scopes] of rules) {
     if (!ruleModes.length) continue;
-    const rule = properties(DataFactory.blankNode(), dataset);
+    const rule = properties(dataset.createBlankNode(), dataset);
     rule.add(`${RDF}type`, `${ACL}Authorization`);
     for (const scope of scopes) rule.add(ACL + scope, resource);
     rule.add(ACL + selector, principal);
@@ -403,6 +425,10 @@ export function replaceWac(
  * Keep only the listed principals in a WAC access document: remove every other agent, group
  * and agent class from every rule (whatever its targets or scope), then remove every rule left
  * with no principal, which would otherwise be an inert rule that verifiers cannot place.
+ * A subject that uses WAC terms without the `acl:Authorization` type is removed whole, whoever
+ * it names: the role reader never counted it, so the kept principals' typed rules already carry
+ * the selection, and a strict verifier refuses the document while it remains. A principal that
+ * is not an IRI is never a kept principal.
  * Returns whether anything changed. It never adds a principal or a mode.
  */
 export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): boolean {
@@ -417,8 +443,8 @@ export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): 
     ],
   ];
   const rules = new Map<string, BlankNode | NamedNode>();
-  for (const name of ["agent", "agentGroup", "agentClass", "accessTo", "default", "mode"])
-    for (const quad of dataset.match(null, DataFactory.namedNode(ACL + name)))
+  for (const quad of dataset)
+    if (quad.predicate.value.startsWith(ACL))
       rules.set(
         JSON.stringify([quad.subject.termType, quad.subject.value]),
         quad.subject as BlankNode | NamedNode,
@@ -427,17 +453,20 @@ export function retainWacPrincipals(dataset: Store, keep: readonly AgentRef[]): 
   for (const term of rules.values()) {
     const rule = properties(term, dataset);
     let principals = 0;
-    for (const [name, identify] of selectors)
-      for (const value of [...rule.terms(ACL + name)]) {
-        if (keys.has(agentKey(identify(value)))) principals++;
-        else {
-          rule.terms(ACL + name).delete(value);
-          changed = true;
+    const typed = [...rule.terms(`${RDF}type`)].some(
+      (type) => type.termType === "NamedNode" && type.value === `${ACL}Authorization`,
+    );
+    if (typed)
+      for (const [name, identify] of selectors)
+        for (const value of [...rule.terms(ACL + name)]) {
+          if (value.termType === "NamedNode" && keys.has(agentKey(identify(value)))) principals++;
+          else {
+            rule.terms(ACL + name).delete(value);
+            changed = true;
+          }
         }
-      }
     if (principals) continue;
-    for (const predicate of new Set([...dataset.match(term)].map((q) => q.predicate.value)))
-      rule.terms(predicate).clear();
+    erase(term, dataset);
     changed = true;
   }
   return changed;
@@ -481,6 +510,8 @@ export function removeAcpAgent(
     )
       return term;
     const copy = clone(term, dataset, dataset, [`${ACP}allOf`, `${ACP}anyOf`]);
+    // Clones made for this policy. A dropped policy must not leave them behind as orphans.
+    const made: Term[] = [copy as Term];
     let never = false;
     for (const name of ["allOf", "anyOf"]) {
       const matchers = properties(term, dataset).nodes(ACP + name);
@@ -501,17 +532,23 @@ export function removeAcpAgent(
           // PublicAgent behind as an unconditional public authorization.
           if (subject.kind === "client" && !split.values(selector).size)
             split.values(`${ACP}agent`).clear();
-          if (emptied(split)) {
-            if (name === "allOf") never = true;
-            continue;
-          }
+          made.push(split as Term);
           next = split as Term;
+        }
+        // An emptied matcher never matches, whether this edit emptied it or it was stored so.
+        if (emptied(properties(next, dataset))) {
+          if (name === "allOf") never = true;
+          continue;
         }
         copy.terms(ACP + name).add(next);
         kept++;
       }
       if (name === "anyOf" && matchers.length && !kept) never = true;
     }
+    if (never) for (const node of made) erase(node, dataset);
+    else
+      for (const node of made.slice(1))
+        if (emptied(properties(node, dataset))) erase(node, dataset);
     return never ? undefined : (copy as Term);
   }
   for (const root of roots(dataset)) {
@@ -534,8 +571,51 @@ export function removeAcpAgent(
         node.terms(ACP + name).delete(control as Term);
         // A control left with no policy grants nothing; drop it rather than leave it inert.
         if (split.terms(`${ACP}apply`).size) node.terms(ACP + name).add(split as Term);
+        else erase(split as Term, dataset);
       }
   }
+}
+/**
+ * Unlink, from this resource's controls, every allow policy that can match nobody: one with no
+ * matcher, or whose matchers name no one. Such a policy grants nothing, so removing it changes
+ * no access, but a strict verifier refuses a document that holds one. `members` also covers the
+ * member controls. Returns whether anything changed. Callers prune the detached nodes.
+ */
+export function dropInertAcp(
+  dataset: Store,
+  resource: string,
+  url: string,
+  implementation: PodImplementation,
+  members = false,
+): boolean {
+  let changed = false;
+  const inert = (policy: Term) =>
+    !policySubjects(new Policy(policy, dataset, DataFactory), implementation).length;
+  for (const root of roots(dataset)) {
+    const node = properties(root as Term, dataset);
+    const target = node.iris(`${ACP}resource`)[0] ?? resource;
+    if (!ownAcpTarget(target, resource, url, implementation)) continue;
+    for (const name of ["access", ...(members ? ["memberAccess"] : [])])
+      for (const policy of node.nodes(ACP + name))
+        if (inert(policy as Term)) {
+          node.terms(ACP + name).delete(policy as Term);
+          changed = true;
+        }
+    for (const name of ["accessControl", ...(members ? ["memberAccessControl"] : [])])
+      for (const control of node.nodes(ACP + name)) {
+        const applied = properties(control as Term, dataset);
+        for (const policy of applied.nodes(`${ACP}apply`))
+          if (inert(policy as Term)) {
+            applied.terms(`${ACP}apply`).delete(policy as Term);
+            changed = true;
+          }
+        if (!applied.terms(`${ACP}apply`).size) {
+          node.terms(ACP + name).delete(control as Term);
+          changed = true;
+        }
+      }
+  }
+  return changed;
 }
 /**
  * Choose the subject that anchors this resource's controls. ESS resolves an ACR by its canonical
@@ -587,9 +667,33 @@ export function appendAcp(
 ): void {
   if (members === "only" && implementation === "ess")
     throw roleError("unsupported", url, "ESS management has no members-only form");
-  const root = acpResourceRoot(dataset, resource, url, implementation);
-  root.add(`${RDF}type`, `${ACP}AccessControlResource`);
-  root.add(`${ACP}resource`, resource);
+  const entries = [...rows];
+  // With nothing to add, an existing root for this resource already anchors the document; a
+  // further blank root would be an empty orphan added on every such write. ESS always resolves
+  // (or refuses) its canonical root, which is never a fresh node.
+  const anchored =
+    implementation !== "ess" &&
+    roots(dataset).some((existing) =>
+      properties(existing as Term, dataset)
+        .iris(`${ACP}resource`)
+        .includes(resource),
+    );
+  if (entries.length || !anchored) {
+    const root = acpResourceRoot(dataset, resource, url, implementation);
+    root.add(`${RDF}type`, `${ACP}AccessControlResource`);
+    root.add(`${ACP}resource`, resource);
+    appendAcpRows(dataset, root, entries, url, implementation, members);
+  }
+  pruneAcp(dataset);
+}
+function appendAcpRows(
+  dataset: Store,
+  root: Properties,
+  rows: { agent: AgentRef; modes: Set<Mode> }[],
+  url: string,
+  implementation: PodImplementation,
+  members: boolean | "only",
+): void {
   const vocabulary = implementation === "ess" ? ACP : ACL;
   for (const row of rows) {
     const matcher = properties(DataFactory.blankNode(), dataset);
@@ -622,7 +726,6 @@ export function appendAcp(
       root.terms(`${ACP}access`).add(management as Term);
     }
   }
-  pruneAcp(dataset);
 }
 /**
  * Detached policy/matcher RDF must not acquire meaning on a later read. Keep annotations, and
@@ -652,4 +755,58 @@ export function pruneAcp(dataset: Store): void {
     if (reachable.has(JSON.stringify([q.subject.termType, q.subject.value]))) continue;
     properties(q.subject, dataset).terms(q.predicate.value).clear();
   }
+}
+/**
+ * Prune `agent`'s copied rules in a WAC document. A rule the roles layer copied
+ * (`materializedFrom`) only from documents in `sources` keeps the agent while every mode it gives
+ * is still granted by what the resource would inherit with no document of its own (`inherited`).
+ * The markers only say where a copy came from: a folder ACL added since cuts those documents off,
+ * so they never decide what is still granted. Otherwise the agent is taken off the rule, and the
+ * modes still granted are given back in a narrowed copy of the rule (same scopes and markers).
+ * Other principals on a rule keep it; a rule left with no principal is removed whole. Rules the
+ * agent holds directly, copies naming a document not in `sources`, and rules that do not apply to
+ * `resource` are left alone. Returns whether anything changed.
+ */
+export function pruneCopiedPrincipal(
+  dataset: Store,
+  resource: string,
+  agent: AgentRef,
+  sources: ReadonlySet<string>,
+  inherited: ReadonlySet<Mode>,
+): boolean {
+  const [selector, principal] = wacPrincipal(agent);
+  let changed = false;
+  for (const auth of [...new AclResource(dataset, DataFactory).authorizations]) {
+    const rule = properties(auth as Term, dataset);
+    // Only rules that apply here: a document may hold rules for other targets or with none.
+    if (![`${ACL}accessTo`, `${ACL}default`].some((scope) => rule.iris(scope).includes(resource)))
+      continue;
+    // A copy of a copy names every document it came from; all must be known sources.
+    const from = rule.iris(MATERIALIZED_FROM);
+    if (!from.length || !from.every((origin) => sources.has(origin))) continue;
+    if (!rule.values(ACL + selector).has(principal)) continue;
+    const granted = readModes([...inherited].map(modeIri));
+    const modes = readModes(rule.iris(`${ACL}mode`));
+    if ([...modes].every((mode) => granted.has(mode))) continue;
+    const kept = [...modes].filter((mode) => granted.has(mode));
+    if (kept.length) {
+      const narrowed = clone(auth as Term, dataset, dataset, [
+        `${ACL}agent`,
+        `${ACL}agentGroup`,
+        `${ACL}agentClass`,
+        `${ACL}mode`,
+      ]);
+      narrowed.add(ACL + selector, principal);
+      for (const mode of kept) narrowed.add(`${ACL}mode`, modeIri(mode));
+    }
+    rule.values(ACL + selector).delete(principal);
+    changed = true;
+    if (["agent", "agentGroup", "agentClass"].some((name) => rule.terms(ACL + name).size > 0))
+      continue;
+    for (const predicate of new Set(
+      [...dataset.match(auth as unknown as BlankNode)].map((q) => q.predicate.value),
+    ))
+      rule.terms(predicate).clear();
+  }
+  return changed;
 }

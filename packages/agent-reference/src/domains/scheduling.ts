@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 /**
  * Domain adapter: deterministic personal-to-personal appointment negotiation (UC-02
@@ -92,6 +93,20 @@ export const meetingTermsSchema = z.strictObject({
   synthetic: z.literal(true),
 });
 export type MeetingTerms = z.infer<typeof meetingTermsSchema>;
+
+/** The selected slot must be one of the slots committed to by the offer. */
+export function calendarHoldInput(
+  terms: MeetingTerms,
+  selection: JsonObject | undefined,
+  conversation: string,
+): JsonObject | undefined {
+  const selected = slot.safeParse(selection?.slot);
+  if (!selected.success) return undefined;
+  const { start, end } = selected.data;
+  if (!terms.candidates.some((candidate) => candidate.start === start && candidate.end === end))
+    return undefined;
+  return { start, end, title: terms.title, conversation };
+}
 
 // ------------------------------------------------------------------ synthetic calendar
 
@@ -429,7 +444,8 @@ export class SchedulingHandler implements OperationHandler {
     role: "offeror" | "acceptor",
   ): AgreementPlan {
     const t = meetingTermsSchema.parse(agreement.terms);
-    const s = slot.parse(agreement.selection?.slot);
+    const params = calendarHoldInput(t, agreement.selection, agreement.conversation);
+    if (!params) throw new Error("agreed slot was not offered");
     const intent =
       role === "acceptor"
         ? this.acceptIntent(ctx, t, agreement.termsDigest)
@@ -440,12 +456,7 @@ export class SchedulingHandler implements OperationHandler {
         {
           adapter: CALENDAR_ADAPTER,
           key: ctx.identifierFor({ agreement: agreement.id, actor: ctx.self.actor }),
-          params: {
-            start: s.start,
-            end: s.end,
-            title: t.title,
-            conversation: agreement.conversation,
-          },
+          params,
           intent,
           activityType: "https://schema.org/ScheduleAction",
           receipt: { final: true },

@@ -1,4 +1,6 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Review round 5)
 /**
@@ -249,7 +251,11 @@ export interface ReceiveScope {
   readonly records: TrustLookup[];
   accepted?: Accepted;
   /** The seam's refusal of this receive and the more specific reason the gate decides. */
-  refusal?: { readonly seam: "unknown-key" | "lookup-failed"; readonly decision: LookupReason };
+  refusal?: {
+    readonly seam: "unknown-key" | "lookup-failed" | "not-authorised";
+    readonly decision: LookupReason;
+    readonly block?: string;
+  };
   /** Digests of compact proofs the key seam saw in this receive, including credentials. */
   readonly envelopes: Set<string>;
   /** The pinned key thumbprint seen at the signed-document seam. */
@@ -661,10 +667,10 @@ export class RegisterLookups {
   };
 
   /** Refuse through the seam, and keep the reason the gate decides for the receive. */
-  private refuse(scope: ReceiveScope | undefined, decision: LookupReason) {
+  private refuse(scope: ReceiveScope | undefined, decision: LookupReason, block?: string) {
     const reason: "unknown-key" | "lookup-failed" =
       decision === "lookup-failed" ? "lookup-failed" : "unknown-key";
-    if (scope) scope.refusal = { seam: reason, decision };
+    if (scope) scope.refusal = { seam: reason, decision, ...(block !== undefined && { block }) };
     return { ok: false as const, reason };
   }
 
@@ -693,7 +699,7 @@ export class RegisterLookups {
           path: [step(OWN_LIST, "own-list", "blocked")],
         });
       // The seam has no block reason: the own list withdraws acceptance of this key.
-      return this.refuse(scope, "source-not-authoritative");
+      return this.refuse(scope, "source-not-authoritative", block);
     }
     return pinned ? "pinned" : undefined;
   }
@@ -1012,12 +1018,32 @@ const ownStep = (says: string): PathStep => ({
 class RegisterTrustResolver extends TrustResolver {
   readonly #lookups: RegisterLookups;
   constructor(lookups: RegisterLookups) {
-    super({ principal: "The operator", trust: lookups.trust, name: String });
+    super({
+      principal: "The operator",
+      trust: lookups.trust,
+      ownList: lookups.config.blocked.map((party) => ({ party, tasks: [], block: true })),
+      name: String,
+    });
     this.#lookups = lookups;
   }
 
   private get lookups() {
     return this.#lookups;
+  }
+
+  override resolveSenderBlock(input: Parameters<TrustResolver["resolveSenderBlock"]>[0]) {
+    const blocked = super.resolveSenderBlock(input);
+    const scope = this.lookups.current();
+    if (blocked && scope) {
+      const record = this.lookups.blockedRecord(blocked.party, input.signedBy.kid);
+      if (record) scope.records.push(record);
+      scope.refusal = {
+        seam: "not-authorised",
+        decision: "source-not-authoritative",
+        block: blocked.party,
+      };
+    }
+    return blocked;
   }
 
   override resolveSource(input: Parameters<TrustResolver["resolveSource"]>[0]): Resolution {

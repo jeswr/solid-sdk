@@ -19,7 +19,7 @@ import { isAuxiliaryResource } from "./auxiliary.js";
 import { StorageError, type StorageErrorCode, storageErrorFrom } from "./errors.js";
 import { exactCreateSegment } from "./exact-create.js";
 import { discard, linksOf, scoped, send } from "./http.js";
-import { pathParent, throwIfAborted } from "./internal.js";
+import { pathParent, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { serializeQuads, WRITABLE_RDF } from "./rdf.js";
 import { isTrashEndpoint, postTrash } from "./services.js";
 import type { SolidBackendOptions } from "./solid-backend.js";
@@ -431,6 +431,15 @@ export function solidWrites(
         return (
           await createExact(parent, segment, kind, body ?? "", type, opts.signal, opts.keepalive)
         ).result;
+      // The Location screen below covers every path segment, the parent's included. A parent
+      // it refuses could only commit a POST whose result is then withheld, so refuse first.
+      if (isAuxiliaryResource(parent))
+        throw error(
+          "bad-request",
+          "POST",
+          parent,
+          "Server-assigned names are refused under an ambiguous or auxiliary container path",
+        );
       const slug = [...crypto.getRandomValues(new Uint8Array(16))]
         .map((byte) => BASE32[byte % 32])
         .join("");
@@ -471,9 +480,9 @@ export function solidWrites(
       try {
         head = await client().head(dest, { signal: opts.signal, revalidate: true });
         throwIfAborted("POST", parent, opts.signal);
-      } catch {
+      } catch (cause) {
         throwIfAborted("POST", parent, opts.signal);
-        throw error("invalid-response", "POST", parent, "Could not verify created Location");
+        throw unverifiedCreate(parent, dest, cause);
       }
       if (head.kind !== kind || isAuxiliaryResource(dest, head))
         throw error("invalid-response", "POST", parent, "Could not verify created Location");

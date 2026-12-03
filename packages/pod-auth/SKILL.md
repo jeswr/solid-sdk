@@ -1,9 +1,10 @@
 ---
 name: pod-auth
-description: Use when integrating @jeswr/pod-auth login, multi-account managers, bounded auth.fetch, restore, React sessions, Node agents, CSS self-registration or Client Identifier Documents, or migrating deprecated suite client authentication.
+description: Use when integrating @jeswr/pod-auth login, multi-account managers, bounded auth.fetch, resource grants for items shared from other pods, restore, React sessions, Node agents, CSS self-registration or Client Identifier Documents, or migrating deprecated suite client authentication.
 ---
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
@@ -178,20 +179,8 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   sibling, a descendant, or a readable
   container that does not self-identify. Report the outcome in `Identity.storageDiscovery`
   (`profile`, `storage-description`, `storage-type`, or `none` with `no-storage-declared`,
-  `profile-redirected`, `storage-unconfirmed`, `discovery-failed` (5xx/429, or a rejection named
-  `AbortError`/`TimeoutError`), `fetch-rejected` (the host fetch rejected the description GET or a
-  container HEAD: the result also carries `origin` (the WebID's own, the trust unit), a diagnostic
-  `url` without its fragment, and the host's own thrown `cause`, shared by reference and possibly not
-  clonable; sign-in is unaffected and nothing is learned) or `storage-ineligible` plus `declaredBy`)
-  so apps can explain anonymous pod access. For `fetch-rejected` the platform cannot tell a host-policy
-  refusal from offline/DNS/TLS/CORS/a timeout or a refused redirect: word it as "could not reach
-  `origin`", inspect `cause` to recognise your own host's refusal before offering to admit the origin,
-  and after admitting it call `logout()` then `login()`: `login()` or `restore()` on a live session
-returns the existing identity without probing, while `logout()` clears the learned discovery so the
-next login discovers afresh. (A same-WebID `learn()` also re-runs after `fetch-rejected` or
-`discovery-failed`, never after a learned root or another `none` reason, but only when an earlier login
-failed after discovery had published.)
-  `none` means no automatic root (configured
+  `profile-redirected`, `storage-unconfirmed`, `discovery-failed` or `storage-ineligible` plus
+  `declaredBy`) so apps can explain anonymous pod access; `none` means no automatic root (configured
   `boundary.roots` still apply).
   Never use `AutomaticCredentialBoundary` to authorize response-asserted roots: a target's type Link,
   storage Link/description, ancestor HEADs, challenge realm/AS or redirect destination is not a grant.
@@ -205,6 +194,21 @@ failed after discovery had published.)
   composition. Exchange endpoints must use granted origins and reject redirects. LWS audiences
   must stay inside an existing grant, directly or through a description rooted within it; metadata
   can only narrow authority. Refuse before sending claim/subject tokens to untrusted endpoints.
+- Resource grants (`grantResource`, README "Open a resource shared from another pod") are the only
+  consented foreign-credential mechanism; never add a second one. They live in a third
+  `consented` CredentialBoundary inside `createBoundary`: included in `allows`/`contextKey`, never
+  in `roots()`, `storages()`, `trustsOrigin`, AS/LWS trust (`allowsOwn`) or login contexts.
+  Requests starting in a grant use `redirect: "error"` (index.ts `confined`), and a granted
+  upgrade neither renews the shared session nor becomes `sessionRequest`. Their Solid session context aliases
+  the account's primary root (`contextFor`); UMA/LWS contexts stay per grant and stay untrusted.
+  Validate grants before network, re-validate synchronously at `consent` after awaits, fence on
+  the boundary generation and account, and clear them in `clear()`. Apps call it only from the
+  consent click; the core refuses calls without browser user activation. Grants are deduplicated
+  by covering root and never reference-counted: `revokeResource` ends a grant for every holder,
+  so apps sharing one grant between views count holders themselves (documented in README and
+  `types.ts`; do not add counting in the core, a revoke must stay fail-closed). Redirect
+  confinement keys on the request's first URL: own storage redirecting into a grant is followed
+  as normal (R582-4, info).
 - Keep authenticated fetch's manual redirects and per-hop credential checks. Clear automatic roots
   on logout/session supersession, fence pending identity discovery, and reload profile roots on restore.
 - Keep provider composition in `src/providers.ts`, ordered Solid-OIDC, UMA, then LWS. Share the Solid
@@ -229,6 +233,33 @@ failed after discovery had published.)
   gain resource access, and the first inherits the bootstrap session as in browser login.
 - Fence login, refresh, restore, persistence and logout against stale work after each awaited boundary.
   Do not expose identity until credentials and refresh rotation are durable.
+
+## Gate pod-auth's own requests (`fetch`)
+
+`PodAuthOptions.fetch` (browser path; rejected with a CID subject) is called with one `Request` and must
+forward it unchanged. It receives only body-less GET/HEAD requests with no Authorization, DPoP,
+Proxy-Authorization or Cookie header, handed over with `credentials: "omit"` (classification never reads
+`Request.body`): discovery metadata, the Client Identifier Document, the WebID profile (engine `verifyWebId`
+and boundary learning), storage descriptions and their confirming HEADs. There is no JWKS read. Token
+exchange, refresh, registration, revocation and every `auth.fetch` request stay on the global non-reactive
+transport; never route them through it, and do not call the gate an enforcement point for token endpoints,
+pod origins or browser redirect hops.
+Guards around it: HTTPS/loopback first; the result must be a `Response`, must not have redirected unless
+the request asked to follow (a non-follow response with an empty `url` is rejected as unverifiable, so return
+the platform `Response` or restore `url`), and its body is read under a 1 MiB cap
+(`InvalidInjectedResponseError`; a HEAD's `Content-Length` is not counted). Only the
+engine's WebID read has its own 256 KiB cap and 8 s deadline, which includes your function's time, so refuse
+promptly and prompt the user out of band. A rejection becomes `InjectedFetchError` (URL-free message, your
+error as `cause`; only the attempt's own abort reason passes through). It can surface from `login()`,
+`restore()` and `auth.fetch` (directly for refused challenge discovery; use `injectedFetchFailure(error)`
+for wrapped paths such as a refresh that re-reads the WebID); `restoreAll()` emits `refused` and `PodAuthProvider` sets `error`. A refused
+description GET or confirming HEAD fails login typed, does not mark the WebID learned, and discards the
+attempt's new grant. A refusal never
+drops a stored session (restore again after approving); a session dropped for a dead grant is still `null`;
+a real issuer-verification failure behaves as before. WebID-hinted login lets the host approve the WebID
+origin before authentication; issuer-only login needs approve-then-retry. Remote servers can steer which
+origins the host is asked about, so show origin and reason and never auto-approve. Deferring WebID
+verification in the engine is an unimplemented follow-up needing maintainer sign-off. See the README.
 
 ## Session lifecycle
 

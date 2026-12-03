@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 import {
   mkdtempSync,
@@ -82,16 +83,17 @@ export function publishScenarioRuns(
       const namedFiles = new Set(paths.map((row) => row.trace));
       const removed = previous.filter((row) => row.trace && !namedFiles.has(row.trace));
       const existing = JSON.parse(readFileSync(indexPath, "utf8"));
-      const replacedFiles = new Set([
-        ...index.map((item) => item.file),
-        ...removed.map((row) => row.trace),
-      ]);
+      const updates = new Map(index.map((item) => [item.file, item]));
+      const removedFiles = new Set(removed.map((row) => row.trace));
+      const mergedIndex = existing.flatMap((item) => {
+        if (removedFiles.has(item.file)) return [];
+        const update = updates.get(item.file);
+        updates.delete(item.file);
+        return [update ?? item];
+      });
       for (const writer of writers) writer.publish();
       removeUnlistedTraces(directory, removed);
-      replaceJson(indexPath, [
-        ...existing.filter((item) => !replacedFiles.has(item.file)),
-        ...index,
-      ]);
+      replaceJson(indexPath, [...mergedIndex, ...updates.values()]);
       replaceJson(manifestPath, { ...status, paths });
       return paths;
     },

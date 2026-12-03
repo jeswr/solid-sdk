@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -22,7 +23,7 @@ import {
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { type ConflictChoice, childUrl, uploadFile } from "../lib/operations/operations";
-import { normalizeUploadName } from "../lib/upload";
+import { largeUploadWarning, normalizeUploadName } from "../lib/upload";
 import type { DroppedFile } from "./dropped-files";
 
 export type UploadStatus = "queued" | "uploading" | "done" | "conflict" | "failed" | "skipped";
@@ -42,6 +43,8 @@ export interface UploadTask {
   readonly status: UploadStatus;
   readonly url?: string;
   readonly error?: string | undefined;
+  /** Advice that does not stop the upload, e.g. a file too large for a single request. */
+  readonly warning?: string | undefined;
   readonly conflictTarget?: DriveItem | undefined;
   readonly missingReplacement?: boolean | undefined;
 }
@@ -325,6 +328,7 @@ export function useUploadQueue(
           storageFailed = true;
           conflictSeen = true;
         }
+        const warning = largeUploadWarning(file.size);
         const job: Job = {
           onChange: options?.onChange,
           contentType: options?.preserveContentType ? file.type : undefined,
@@ -338,7 +342,14 @@ export function useUploadQueue(
           batch,
           task:
             target && !storageFailed
-              ? { id, name: file.name, folder: target, size: file.size, status: "queued" }
+              ? {
+                  id,
+                  name: file.name,
+                  folder: target,
+                  size: file.size,
+                  status: "queued",
+                  ...(warning ? { warning } : {}),
+                }
               : {
                   id,
                   name: file.name,

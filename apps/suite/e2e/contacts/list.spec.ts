@@ -106,7 +106,7 @@ test("labels filter the current list and search highlights matching text", async
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("14 contacts");
   await search(page, "Mira");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText(
-    "1 contacts matching “Mira”",
+    "1 contact matching “Mira”",
   );
   await expect(row(page, "Mira Quill").locator("mark").first()).toHaveText("Mira");
   await row(page, "Mira Quill").press("Enter");
@@ -201,7 +201,7 @@ test("starring persists across navigation and reload for this WebID", async ({ p
   await row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await navigation(page, /^Starred/);
   await expect(row(page, "Ada Fern")).toBeVisible();
-  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contacts");
+  await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("1 contact");
   await page.reload();
   await expect(
     row(page, "Ada Fern").getByRole("button", { name: "Star Ada Fern", exact: true }),
@@ -325,9 +325,9 @@ test("All contacts clears a reloaded search after visiting duplicates", async ({
   const count = page.locator(".con-list-heading").getByRole("status");
   await open(page);
   await search(page, "Ada Fern");
-  await expect(count).toHaveText("1 contacts matching “Ada Fern”");
+  await expect(count).toHaveText("1 contact matching “Ada Fern”");
   await page.reload();
-  await expect(count).toHaveText("1 contacts matching “Ada Fern”");
+  await expect(count).toHaveText("1 contact matching “Ada Fern”");
   await navigation(page, /^Merge duplicates/);
   await expect(page.getByRole("heading", { name: "Merge duplicates", exact: true })).toBeVisible();
   await navigation(page, /^All contacts/);

@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // The Explore view: configuration bar, chat, stage, inspector, timeline, player. Classic script.
 (function () {
   'use strict';
@@ -44,7 +46,7 @@
   function skeleton() {
     var cfg = AX.orderedLayers.map(function (l) {
       return '<div class="cfg-item" data-layer="' + l.id + '" data-anchor="config.' + l.id + '">' +
-        '<label for="cfg-' + l.id + '" title="' + esc(l.question) + '"><span class="lbadge' + (l.group === 'plumbing' ? ' plumb' : '') + '">' + esc(AX.layerLabel(l)) + '</span>' + esc(l.name) + '</label>' +
+        '<label for="cfg-' + l.id + '" title="' + esc(l.question) + '"><span class="lbadge' + (l.label === '·' ? ' plumb' : '') + '">' + esc(AX.layerLabel(l)) + '</span>' + esc(l.name) + '</label>' +
         '<select id="cfg-' + l.id + '" data-layer="' + l.id + '"></select></div>';
     }).join('');
     var scen = AX.scenarioIds.map(function (id) {
@@ -426,7 +428,10 @@
     document.dispatchEvent(new CustomEvent('ax:trace', { detail: t }));
   }
   function localConfigHtml(t) {
-    var layers = Object.entries(t.configuration.layers).map(function (entry) {
+    var ordered = Object.entries(t.configuration.layers).sort(function (a, b) {
+      return AX.layerRank(a[0]) - AX.layerRank(b[0]);
+    });
+    var layers = ordered.map(function (entry) {
       return '<div><dt>' + esc(entry[0]) + '</dt><dd><code>' + esc(entry[1]) + '</code></dd></div>';
     }).join('');
     return '<p><strong>' + esc(t.scenario.title) + '</strong></p>' +
@@ -782,6 +787,7 @@
     var c = AX.checkById[e.check] || { name: e.check, question: '', n: '' };
     var h = '<section class="chk' + (e.verdict === 'not-applicable' ? ' quiet' : '') + '" data-anchor="inspector.check"><h3>' + esc(c.n + '. ' + c.name) + ' check</h3>';
     h += '<p class="question">' + esc(c.question) + '</p>';
+    if (c.traceIds && c.traceIds.length > 1) h += '<p class="small muted">Trace check <code>' + esc(e.check) + '</code></p>';
     h += '<div class="verdict-row">' + AX.verdictPill(e.verdict) + (e.reason ? '<code class="reason">' + esc(e.reason) + '</code>' : '') + '</div>';
     if (e.resolution) h += AX.resolutionHtml(e.resolution);
     if (e.rule) h += '<dl class="kv"><dt>Rule</dt><dd>' + esc(displayText(e.rule.text)) + '<div class="rule-id"><code>' + esc(e.rule.id) + '</code></div></dd></dl>';
@@ -814,7 +820,10 @@
       var na = [];
       g.checks.forEach(function (c) {
         var i = c._i;
-        var btn = '<button type="button" class="linkish" data-jump="' + i + '" title="' + esc(displayText(c.caption)) + '">' + AX.glyphSvg(c.verdict, 14) + esc((AX.checkById[c.check] || {}).name || c.check) + '</button>';
+        var check = AX.checkById[c.check];
+        var name = check ? check.name : c.check;
+        if (check && check.traceIds.length > 1) name += ' · ' + c.check;
+        var btn = '<button type="button" class="linkish" data-jump="' + i + '" title="' + esc(displayText(c.caption)) + '">' + AX.glyphSvg(c.verdict, 14) + esc(name) + '</button>';
         if (c.verdict === 'not-applicable') na.push('<li class="na-row">' + btn + (c.reason ? '<code>' + esc(c.reason) + '</code>' : '') + '</li>');
         else h += '<li>' + btn + '</li>';
       });

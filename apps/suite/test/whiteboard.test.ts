@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   addElement,
   DEFAULT_STYLE,
@@ -171,7 +173,7 @@ describe("whiteboard pod orchestration", () => {
     "forbidden",
     "not-rdf",
     "invalid-response",
-  ] as const)("does not register after a degraded lookup (%s); a later clean lookup does", async (code) => {
+  ] as const)("does not register after a degraded lookup (%s) but reports it; a later clean lookup registers", async (code) => {
     const storage = createMemoryStorage({ protocol: "solid", root });
     const degraded = index();
     vi.mocked(degraded.find).mockRejectedValue(
@@ -179,7 +181,8 @@ describe("whiteboard pod orchestration", () => {
     );
     const repo = await prepareWhiteboards(storage, degraded);
     expect(repo.container).toBe(`${root}whiteboards/`);
-    expect(repo.registration).toEqual({ state: "unavailable" });
+    // Int3 delta-4 R1: boards saved now are unregistered, so the app is told (it warns on `failed`).
+    expect(repo.registration).toEqual({ state: "failed", reason: code });
     expect(degraded.register).not.toHaveBeenCalled();
     const clean = index();
     vi.mocked(clean.find).mockResolvedValue([]);
@@ -227,8 +230,8 @@ describe("whiteboard pod orchestration", () => {
       new StorageError("forbidden", { method: "PUT", url: root }),
     );
     const first = await prepareWhiteboards(storage, broken);
-    // A degraded lookup leaves registration unavailable and never attempts to register.
-    expect(first.registration).toEqual({ state: "unavailable" });
+    // A degraded lookup never attempts to register, and reports the folder as unregistered.
+    expect(first.registration).toEqual({ state: "failed", reason: "forbidden" });
     expect(broken.register).not.toHaveBeenCalled();
     const board = await first.create("Kept", scene());
     // Nothing is registered, so the next session finds the folder by its conventional name.

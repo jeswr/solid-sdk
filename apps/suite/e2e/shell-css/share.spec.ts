@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
@@ -27,6 +28,42 @@ async function activate(page: Page, target: Locator, keyboardOnly: boolean) {
     await tabTo(page, target);
     await page.keyboard.press("Enter");
   } else await target.click();
+}
+
+/** Choose a select option: Enter opens it, typing moves to the option, Enter picks it. */
+async function choose(page: Page, select: Locator, option: string, keyboardOnly: boolean) {
+  if (keyboardOnly) {
+    await tabTo(page, select);
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(option);
+    await page.keyboard.press("Enter");
+  } else {
+    await select.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+  }
+}
+
+/** Pick a WebID in the shared dialog's people picker and add it with a role. */
+async function addPerson(
+  page: Page,
+  dialog: Locator,
+  webId: string,
+  role: string,
+  keyboardOnly: boolean,
+) {
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  if (keyboardOnly) {
+    await tabTo(page, picker);
+    await page.keyboard.type(webId);
+    await page.keyboard.press("Enter");
+  } else {
+    await picker.fill(webId);
+    await picker.press("Enter");
+  }
+  const added = dialog.getByRole("combobox", { name: "New person's role", exact: true });
+  await choose(page, added, role, keyboardOnly);
+  await expect(added).toContainText(role);
+  await activate(page, dialog.getByRole("button", { name: "Add", exact: true }), keyboardOnly);
 }
 
 async function tabTo(page: Page, target: Locator) {
@@ -74,7 +111,7 @@ async function openShare(page: Page, row: Locator, name: string, keyboardOnly: b
       .getByRole("button", { name: "Share", exact: true }),
     keyboardOnly,
   );
-  const dialog = page.getByRole("dialog", { name: `Share “${name}”`, exact: true });
+  const dialog = page.getByRole("dialog", { name: `Share ${name}`, exact: true });
   await expect(dialog.getByRole("region", { name: "People with access" })).toBeVisible();
   return dialog;
 }
@@ -182,12 +219,16 @@ for (const keyboardOnly of [false, true]) {
         await expect(dialog.getByRole("note")).toContainText(
           "Items inside that have their own sharing won't change. Open an item's sharing to change it.",
         );
-        await expect(dialog.getByRole("button", { name: "Share", exact: true })).toBeDisabled();
+        await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
         await expect(
           dialog.getByRole("combobox", { name: "Add people", exact: true }),
         ).toBeEnabled();
-        await expect(dialog.getByLabel("Role for added people", { exact: true })).toBeEnabled();
-        await expect(dialog.getByLabel("Who can access", { exact: true })).toBeEnabled();
+        await expect(
+          dialog.getByRole("combobox", { name: "New person's role", exact: true }),
+        ).toBeEnabled();
+        await expect(
+          dialog.getByRole("combobox", { name: "General access", exact: true }),
+        ).toBeEnabled();
         await accessible(page);
         await anonymousStatus(folderUrl, 401);
         const denied = await bob.fetch(folderUrl);
@@ -233,31 +274,11 @@ for (const keyboardOnly of [false, true]) {
       await before.body?.cancel();
 
       const dialog = await openShare(page, file, fileName, keyboardOnly);
-      const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
-      if (keyboardOnly) {
-        await tabTo(page, picker);
-        await page.keyboard.type(cssAccount("bob").webId);
-        await page.keyboard.press("Enter");
-      } else {
-        await picker.fill(cssAccount("bob").webId);
-        await dialog.getByRole("button", { name: "Add person", exact: true }).click();
-      }
-      const addedRole = dialog.getByLabel("Role for added people", { exact: true });
-      if (keyboardOnly) {
-        await tabTo(page, addedRole);
-        await page.keyboard.press("End");
-      } else await addedRole.selectOption("editor");
-      await expect(addedRole).toHaveValue("editor");
-      await activate(
-        page,
-        dialog.getByRole("button", { name: "Share", exact: true }),
-        keyboardOnly,
-      );
-      const bobRole = dialog.getByLabel(`Role for ${cssAccount("bob").webId}`, { exact: true });
-      await expect(bobRole).toHaveValue("editor");
+      await addPerson(page, dialog, cssAccount("bob").webId, "Editor", keyboardOnly);
+      const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+      const bobRole = bobRow.getByRole("combobox");
+      await expect(bobRole).toContainText("Editor");
       await expect(bobRole).toBeEnabled();
-      if (keyboardOnly)
-        await expect(dialog.getByRole("button", { name: "Done", exact: true })).toBeFocused();
       await accessible(page);
 
       const shared = await bob.fetch(fileUrl);
@@ -275,17 +296,13 @@ for (const keyboardOnly of [false, true]) {
       expect(await ownerRead.text()).toBe(edited);
       await anonymousStatus(fileUrl, 401);
 
-      const general = dialog.getByLabel("Who can access", { exact: true });
-      if (keyboardOnly) {
-        await tabTo(page, general);
-        await page.keyboard.press("End");
-      } else await general.selectOption("anyone");
-      await expect(general).toHaveValue("anyone");
+      const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+      await choose(page, general, "Anyone with the link", keyboardOnly);
+      await expect(general).toContainText("Anyone with the link");
       await expect(general).toBeEnabled();
-      await expect(dialog.getByLabel("Link role", { exact: true })).toHaveValue("viewer");
       await expect(
-        dialog.getByText("Anyone can access this item without signing in.", { exact: false }),
-      ).toBeVisible();
+        dialog.getByRole("combobox", { name: "General access role", exact: true }),
+      ).toContainText("Viewer");
       const publicRead = await fetch(fileUrl, { redirect: "error" });
       expect(publicRead.status).toBe(200);
       expect(await publicRead.text()).toBe(edited);
@@ -293,10 +310,7 @@ for (const keyboardOnly of [false, true]) {
       expect(publicBobRead.status).toBe(200);
       expect(await publicBobRead.text()).toBe(edited);
       await expect(
-        dialog.getByText(
-          "Access end dates aren't available in this sharing dialog. Access continues until you remove it.",
-          { exact: true },
-        ),
+        dialog.getByText("Not available on this storage", { exact: true }),
       ).toBeVisible();
       info.annotations.push({
         type: "blocker",
@@ -306,25 +320,15 @@ for (const keyboardOnly of [false, true]) {
 
       // A public Viewer grant would keep Bob able to read after removing his Editor
       // grant. Restrict the link first so the final authenticated denial is meaningful.
-      if (keyboardOnly) {
-        await tabTo(page, general);
-        await page.keyboard.press("Home");
-      } else await general.selectOption("restricted");
-      await expect(general).toHaveValue("restricted");
+      await choose(page, general, "Restricted", keyboardOnly);
+      await expect(general).toContainText("Restricted");
       await expect(general).toBeEnabled();
       await anonymousStatus(fileUrl, 401);
       const stillShared = await bob.fetch(fileUrl);
       expect(stillShared.status).toBe(200);
       expect(await stillShared.text()).toBe(edited);
-      await activate(
-        page,
-        dialog.getByRole("button", {
-          name: `Remove access for ${cssAccount("bob").webId}`,
-          exact: true,
-        }),
-        keyboardOnly,
-      );
-      await expect(bobRole).toHaveCount(0);
+      await choose(page, bobRole, "Remove access", keyboardOnly);
+      await expect(bobRow).toHaveCount(0);
       await expect(general).toBeEnabled();
       const revoked = await bob.fetch(fileUrl);
       expect(revoked.status).toBe(403);
@@ -356,28 +360,10 @@ for (const keyboardOnly of [false, true]) {
         await expect(folder).toBeVisible();
         await expectOutsideStaysPrivate([fileUrl]);
         const dialog = await openShare(page, folder, folderName, keyboardOnly);
-        const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
-        if (keyboardOnly) {
-          await tabTo(page, picker);
-          await page.keyboard.type(cssAccount("bob").webId);
-          await page.keyboard.press("Enter");
-        } else {
-          await picker.fill(cssAccount("bob").webId);
-          await dialog.getByRole("button", { name: "Add person", exact: true }).click();
-        }
-        const addedRole = dialog.getByLabel("Role for added people", { exact: true });
-        if (keyboardOnly) {
-          await tabTo(page, addedRole);
-          await page.keyboard.press("End");
-        } else await addedRole.selectOption("editor");
-        await expect(addedRole).toHaveValue("editor");
-        await activate(
-          page,
-          dialog.getByRole("button", { name: "Share", exact: true }),
-          keyboardOnly,
-        );
-        const bobRole = dialog.getByLabel(`Role for ${cssAccount("bob").webId}`, { exact: true });
-        await expect(bobRole).toHaveValue("editor");
+        await addPerson(page, dialog, cssAccount("bob").webId, "Editor", keyboardOnly);
+        const bobRow = dialog.getByRole("listitem", { name: cssAccount("bob").webId, exact: true });
+        const bobRole = bobRow.getByRole("combobox");
+        await expect(bobRole).toContainText("Editor");
         await expect(bobRole).toBeEnabled();
         await accessible(page);
 
@@ -407,16 +393,15 @@ for (const keyboardOnly of [false, true]) {
         );
         await expect(dialog).toBeHidden();
         await openShare(page, folder, folderName, keyboardOnly);
-        await expect(bobRole).toHaveValue("editor");
+        await expect(bobRole).toContainText("Editor");
 
-        const general = dialog.getByLabel("Who can access", { exact: true });
-        if (keyboardOnly) {
-          await tabTo(page, general);
-          await page.keyboard.press("End");
-        } else await general.selectOption("anyone");
-        await expect(general).toHaveValue("anyone");
+        const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+        await choose(page, general, "Anyone with the link", keyboardOnly);
+        await expect(general).toContainText("Anyone with the link");
         await expect(general).toBeEnabled();
-        await expect(dialog.getByLabel("Link role", { exact: true })).toHaveValue("viewer");
+        await expect(
+          dialog.getByRole("combobox", { name: "General access role", exact: true }),
+        ).toContainText("Viewer");
         await anonymousStatus(folderUrl, 200);
         const publicRead = await fetch(uploadedUrl, { redirect: "error" });
         expect(publicRead.status).toBe(200);
@@ -425,26 +410,16 @@ for (const keyboardOnly of [false, true]) {
         await accessible(page);
 
         // A public Viewer grant would keep Bob able to read after removing his Editor grant.
-        if (keyboardOnly) {
-          await tabTo(page, general);
-          await page.keyboard.press("Home");
-        } else await general.selectOption("restricted");
-        await expect(general).toHaveValue("restricted");
+        await choose(page, general, "Restricted", keyboardOnly);
+        await expect(general).toContainText("Restricted");
         await expect(general).toBeEnabled();
         await anonymousStatus(folderUrl, 401);
         await anonymousStatus(uploadedUrl, 401);
         const stillShared = await bob.fetch(uploadedUrl);
         expect(stillShared.status).toBe(200);
         expect(await stillShared.text()).toBe(bytes);
-        await activate(
-          page,
-          dialog.getByRole("button", {
-            name: `Remove access for ${cssAccount("bob").webId}`,
-            exact: true,
-          }),
-          keyboardOnly,
-        );
-        await expect(bobRole).toHaveCount(0);
+        await choose(page, bobRole, "Remove access", keyboardOnly);
+        await expect(bobRow).toHaveCount(0);
         await expect(general).toBeEnabled();
         for (const url of [folderUrl, uploadedUrl]) {
           const revoked = await bob.fetch(url);

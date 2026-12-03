@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { click, h, mount } from "./drive-ui-dom";
 
@@ -6,6 +7,7 @@ const env = vi.hoisted(() => ({
   params: "",
   status: "ready",
   book: true,
+  contacts: [] as { id: string; displayName: string }[],
   retry: vi.fn(),
   createAddressBook: vi.fn(async () => {}),
 }));
@@ -18,7 +20,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
     status: env.status,
     book: env.book ? { url: "https://pod.example/contacts/book.ttl" } : null,
     data: { people: [], groups: [], incomplete: false },
-    contacts: [],
+    contacts: env.contacts,
     labels: () => [],
     retry: env.retry,
     createAddressBook: env.createAddressBook,
@@ -33,6 +35,7 @@ beforeEach(() => {
   env.params = "";
   env.status = "ready";
   env.book = true;
+  env.contacts = [];
   vi.clearAllMocks();
 });
 
@@ -110,5 +113,71 @@ describe("Contacts empty and error states", () => {
     const { host } = await mount(list());
     expect(host.querySelector('[aria-label="Loading contacts"]')).not.toBeNull();
     expect(host.querySelector(".suite-async-state")).toBeNull();
+  });
+
+  it("gives no count while loading or after a load failure", async () => {
+    const count = (host: Element) =>
+      host.querySelector(".con-list-heading [role='status']")?.textContent;
+    for (const status of ["loading", "error"]) {
+      env.status = status;
+      const view = await mount(list());
+      // The live region stays mounted, empty: "0 contacts" beside the alert would be false.
+      expect(count(view.host)).toBe("");
+      await view.unmount();
+    }
+    env.status = "ready";
+    expect(count((await mount(list())).host)).toBe("0 contacts");
+  });
+
+  it("counts one contact in the singular", async () => {
+    env.contacts = [{ id: "https://pod.example/contacts/ada.ttl#this", displayName: "Ada Fern" }];
+    // The table needs a pointer media query jsdom does not provide.
+    const scope = globalThis as { matchMedia?: unknown };
+    scope.matchMedia = () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const one = await mount(list());
+    expect(one.host.querySelector(".con-list-heading [role='status']")?.textContent).toBe(
+      "1 contact",
+    );
+    await one.unmount();
+    env.params = "q=Ada";
+    const found = await mount(list());
+    expect(found.host.querySelector(".con-list-heading [role='status']")?.textContent).toBe(
+      "1 contact matching “Ada”",
+    );
+    await found.unmount();
+    delete scope.matchMedia;
+  });
+
+  it("explains an Imported contacts view whose contacts are gone, without first-run copy", async () => {
+    env.params = "created=one,two";
+    const { host } = await mount(list());
+    expect(host.querySelector("h1")?.textContent).toBe("Imported contacts");
+    expect(host.querySelector("h3")?.textContent).toBe("No matches");
+    expect(host.querySelector(".suite-async-state p")?.textContent).toBe(
+      "These imported contacts aren't here any more.",
+    );
+    expect(host.textContent).not.toContain("No contacts yet");
+    expect(host.querySelector('a[href="/contacts/import"]')).toBeNull();
+  });
+
+  it("keeps the other filters in Clear search on a browser without URLSearchParams.size", async () => {
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size");
+    Object.defineProperty(URLSearchParams.prototype, "size", {
+      configurable: true,
+      get: () => undefined,
+    });
+    try {
+      env.params = "q=nobody&created=one,two";
+      const { host } = await mount(list());
+      expect(host.querySelector(".suite-async-actions a")?.getAttribute("href")).toBe(
+        "/contacts?created=one%2Ctwo",
+      );
+    } finally {
+      if (size) Object.defineProperty(URLSearchParams.prototype, "size", size);
+    }
   });
 });

@@ -11,6 +11,7 @@ import {
   bulkCategorise,
   deleteTransaction,
   READ_ONLY_TRANSACTION,
+  UNREADABLE_DESCRIPTION,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { categoriseByRules, type SavedRule } from "../src/apps/money/lib/data/rules";
@@ -91,6 +92,53 @@ describe("Money records with unreadable optional links", () => {
     const rows = await allTransactions(client);
     expect(rows.map((row) => row.id).sort()).toEqual([bad.id, good.id].sort());
     expect(rows.some((row) => row.postingTime.startsWith("2026-11"))).toBe(false);
+  });
+
+  it("refuses a cross-month move that would lose an unreadable description", async () => {
+    const { client, store, add } = await setup();
+    const bad = await add("fr", "Plain", "2026-10-31");
+    const shard = await store.read(bad.id.slice(0, bad.id.indexOf("#")));
+    for (const quad of [...shard.document.dataset])
+      if (quad.subject.value === bad.id && quad.predicate.value === V.description)
+        shard.document.dataset.delete(quad);
+    await store.write(shard.url, shard.document, shard.condition);
+    await inject(client, bad.id, `<${V.description}> "Café"@fr`);
+    const listed = must((await allTransactions(client)).find((row) => row.id === bad.id));
+    expect(listed.description).toBe("Transaction");
+    const writes = vi.fn();
+    const watched: MoneyClient = {
+      ...client,
+      fetch: async (input, init) => {
+        if (init?.method && init.method !== "GET") writes(String(input));
+        return client.fetch(input, init);
+      },
+    };
+    await expect(
+      updateTransaction(watched, listed, { ...listed, postingTime: "2026-11-01" }),
+    ).rejects.toThrow(UNREADABLE_DESCRIPTION);
+    expect(writes).not.toHaveBeenCalled();
+    expect(await shardText(client, shard.url)).toContain('"Café"@fr');
+    // An edit in the same month keeps the stored terms.
+    await updateTransaction(client, listed, { ...listed, amount: "-2" });
+    expect(await shardText(client, shard.url)).toContain('"Café"@fr');
+    // A new description is an edit, so the move goes ahead with it.
+    const edited = must((await allTransactions(client)).find((row) => row.id === bad.id));
+    const moved = await updateTransaction(client, edited, {
+      ...edited,
+      description: "Coffee",
+      postingTime: "2026-11-01",
+    });
+    const rows = await allTransactions(client);
+    expect(rows.map((row) => [row.id, row.description])).toEqual([[moved.id, "Coffee"]]);
+    // A readable description that happens to equal the default text still moves.
+    const plain = await updateTransaction(client, must(rows[0]), {
+      ...must(rows[0]),
+      description: "Transaction",
+    });
+    const back = await updateTransaction(client, plain, { ...plain, postingTime: "2026-10-31" });
+    expect((await allTransactions(client)).map((row) => [row.id, row.description])).toEqual([
+      [back.id, "Transaction"],
+    ]);
   });
 
   it("refuses a move of a transfer leg whose debit and credit links are both unreadable", async () => {

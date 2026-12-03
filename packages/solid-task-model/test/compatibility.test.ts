@@ -158,12 +158,14 @@ it("keeps the hardened first-valid, lexical-identity IRI policy on every scalar 
   });
 });
 
-it("public generated IRI accessors normalize valid values, drop ambiguity and guard live-set writes", () => {
+it("public IRI accessors keep a scalar's stored spelling, normalize set members and writes, drop ambiguity and guard live-set writes", () => {
   const dataset = store(
     '<#it> a wf:Task ; dct:title "T" ; wf:assignee <https://Alice.Example/me> ; wf:tracker <https://a.example/>, <https://b.example/> ; dct:requires <https://Bob.Example/t> .',
   );
   const view = new Task(taskSubject(RES), dataset, DataFactory);
-  expect(view.assignee).toBe("https://alice.example/me");
+  // A scalar reads back exactly as stored, agreeing with parseTask; sets still normalize.
+  expect(view.assignee).toBe("https://Alice.Example/me");
+  expect(view.assignee).toBe(parseTask(RES, dataset)?.assignee);
   expect(view.project).toBeUndefined();
   expect([...view.blockedBy]).toEqual(["https://bob.example/t"]);
   view.assignee = "javascript:x";
@@ -517,16 +519,51 @@ it("drops stored http(s) IRIs with control characters or an empty authority on p
   }
 });
 
-it("closing a task replaces a malformed stored completion time", () => {
+it.each([
+  '"2026-03-01"^^xsd:date',
+  '"garbage"^^xsd:dateTime',
+  '"2026-03-01T00:00:00Z"^^xsd:dateTime, "2026-03-02T00:00:00Z"^^xsd:dateTime',
+])("closing a task keeps a stored completion time the model cannot read: %s", (ended) => {
+  const dataset = store(`<#it> a wf:Task, wf:Closed ; dct:title "T" ; prov:endedAtTime ${ended} .`);
+  const t = new Task(taskSubject(RES), dataset, DataFactory);
+  const before = dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null);
+  t.state = "closed";
+  expect(dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null)).toEqual(before);
+  // Reopening still clears it, and closing a task with no stored time stamps one.
+  t.state = "open";
+  expect(dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null)).toEqual([]);
+  const now = Date.now();
+  t.state = "closed";
+  const stamped = dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null);
+  expect(stamped).toHaveLength(1);
+  expect(Date.parse(stamped[0]?.object.value ?? "")).toBeGreaterThanOrEqual(now - 1000);
+});
+
+it("scalar IRI accessors return the stored spelling, as parseTask does", () => {
   const dataset = store(
-    `<#it> a wf:Task ; dct:title "T" ; prov:endedAtTime "garbage"^^xsd:dateTime .`,
+    `<#it> a wf:Task ; dct:title "T" ; wf:assignee <https://pod.example/jos\u00E9/card#me> ;
+      dct:isPartOf <HTTPS://Pod.Example:443/t/2.ttl#it> ; dct:creator <https://alice.example> ;
+      dct:isReplacedBy <https://pod.example/a/../b> .`,
   );
   const t = new Task(taskSubject(RES), dataset, DataFactory);
-  const before = Date.now();
-  t.state = "closed";
-  const stored = dataset.getQuads(taskSubject(RES), prov("endedAtTime"), null, null);
-  expect(stored).toHaveLength(1);
-  expect(Date.parse(stored[0]?.object.value ?? "")).toBeGreaterThanOrEqual(before - 1000);
+  const data = parseTask(RES, dataset);
+  expect(t.assignee).toBe("https://pod.example/jos\u00E9/card#me");
+  expect(t.parent).toBe("HTTPS://Pod.Example:443/t/2.ttl#it");
+  expect(t.creator).toBe("https://alice.example");
+  expect(t.duplicateOf).toBe("https://pod.example/a/../b");
+  for (const key of ["assignee", "parent", "creator", "duplicateOf"] as const)
+    expect(t[key]).toBe(data?.[key]);
+  // A write still stores the normalized form, which then reads back unchanged.
+  t.parent = "https://pod.example/t/\u00E9.ttl#it";
+  expect(t.parent).toBe("https://pod.example/t/%C3%A9.ttl#it");
+  // Non-http(s) and ambiguous values stay dropped.
+  const other = store(
+    `<#it> a wf:Task ; dct:title "T" ; wf:assignee <javascript:alert(1)> ;
+      dct:isPartOf <https://a.example/1>, <https://a.example/2> .`,
+  );
+  const view = new Task(taskSubject(RES), other, DataFactory);
+  expect(view.assignee).toBeUndefined();
+  expect(view.parent).toBeUndefined();
 });
 
 it("reads a zoneless xsd:dateTime as UTC, whatever the process time zone", () => {

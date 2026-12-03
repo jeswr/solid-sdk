@@ -1,3 +1,8 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -13,9 +18,8 @@
  * its gates (trace sink, configuration, names, resolver, the principal's limits), and rule
  * text generated from the policy that produced a verdict.
  */
-import type { OdrlRule } from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
-import type { LoadedMandate } from "../mechanisms/mandate.js";
+import type { LoadedMandate, MandateRule } from "../mechanisms/mandate.js";
 import { vocabularyLabel } from "../model/labels.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
@@ -172,6 +176,9 @@ export interface AdmittedFact {
   readonly label: string;
   readonly claimType: string;
   readonly source: string;
+  /** Version of the admission provenance (source and supporting authorities). */
+  readonly provenanceVersion?: number;
+  readonly authorities?: readonly Iri[];
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
@@ -193,6 +200,50 @@ export interface AdmittedFact {
   };
   readonly dataUseGrant?: import("@jeswr/solid-odrl").OdrlPolicy;
   readonly statement?: import("../core/types.js").JsonObject;
+}
+
+export interface AuthorityRefusal {
+  readonly detail: string;
+  readonly block?: Resolution;
+}
+
+export const MISSING_FACT_PROVENANCE = "Retained evidence authority provenance is missing.";
+
+export function recheckRetainedAuthorities(
+  resolver: TrustResolver | undefined,
+  authorities: readonly Iri[] | undefined,
+  at: string,
+): AuthorityRefusal | undefined {
+  if (authorities === undefined) return { detail: MISSING_FACT_PROVENANCE };
+  if (!resolver)
+    return { detail: "The current own-list policy is unavailable for the retained authorities." };
+  const block = resolver.resolveAuthorityBlock(
+    authorities,
+    at,
+    (party) => `May the agent still rely on ${party} for this retained evidence?`,
+  );
+  if (block) return { detail: block.path[0]?.says ?? block.answer, block };
+}
+
+const FACT_PROVENANCE_VERSION = 1;
+
+export function factProvenance(
+  source: Iri,
+  authorities: Iterable<Iri>,
+): Required<Pick<AdmittedFact, "source" | "authorities" | "provenanceVersion">> {
+  return {
+    source,
+    authorities: [...new Set(authorities)].filter((party) => party !== source),
+    provenanceVersion: FACT_PROVENANCE_VERSION,
+  };
+}
+
+export function factAuthorities(
+  fact: Pick<AdmittedFact, "source" | "authorities" | "provenanceVersion">,
+): Iri[] | undefined {
+  if (fact.provenanceVersion !== FACT_PROVENANCE_VERSION || !Array.isArray(fact.authorities))
+    return undefined;
+  return [fact.source, ...fact.authorities];
 }
 
 /** A request for replacement evidence, built only from the receiver's profile. */
@@ -323,6 +374,37 @@ export class GateMemory {
       });
     }
   }
+  resumePrecedence(fact: AdmittedFact): void {
+    const {
+      supersededBy: _supersededBy,
+      supersedingRevision: _supersedingRevision,
+      disputedWith: _disputedWith,
+      ...active
+    } = fact;
+    this.facts.set(fact.id, active);
+    delete this.precedenceHolds[fact.id];
+    delete this.refusals[`statement:${fact.id}`];
+    for (const [scope, items] of Object.entries(this.contexts)) {
+      this.contexts[scope] = items.map((item) => {
+        if (
+          item.accepted !== false ||
+          (!item.supersededBy && !item.disputedWith?.length) ||
+          item.id !== fact.id ||
+          item.digest !== fact.digest ||
+          item.admittingDelivery?.receipt !== fact.admittingDelivery?.receipt ||
+          item.admittedPurpose !== fact.admittedPurpose
+        )
+          return item;
+        const { supersededBy, supersedingRevision, disputedWith, ...rest } = item;
+        return {
+          ...rest,
+          kind: item.kind === "precedence-hold" ? "statement" : item.kind,
+          accepted: true,
+        };
+      });
+    }
+  }
+
   rememberIdentifiers(scope: string, value: unknown): void {
     this.identifiers[scope] = [
       ...new Set([...(this.identifiers[scope] ?? []), ...identifiersIn(value)]),
@@ -334,7 +416,9 @@ export class GateMemory {
       ...(this.identifiers[task] ?? []),
       ...(this.identifiers[conversation] ?? []),
       ...identifiersIn(profile),
-      ...this.context(task).flatMap((item) => identifiersIn(item)),
+      ...this.context(task).flatMap(({ authorities: _authorities, ...item }) =>
+        identifiersIn(item),
+      ),
     ]);
     for (const address of this.descriptionAddresses) known.delete(address);
     return known;
@@ -579,7 +663,6 @@ export interface GateContext {
   readonly rules?: readonly import("../derive/rules.js").DerivationRule[];
   readonly personDecisions?: readonly {
     readonly action: string;
-    readonly decider: "principal" | { readonly role: string };
   }[];
   readonly requester?: string;
   readonly singleUse?: {
@@ -785,7 +868,7 @@ function words(id: string, name?: Namer): string {
 
 /** Plain-English text for one ODRL rule of a mandate. */
 export function ruleText(
-  rule: OdrlRule,
+  rule: MandateRule,
   opts: { owner: string; name: Namer; withApproval: boolean },
 ): string {
   const purposes: string[] = [];
@@ -797,15 +880,20 @@ export function ruleText(
     if (c.leftOperand === "recipient") recipients.push(...values.map((v) => opts.name(String(v))));
   }
   const verb = rule.type === "prohibition" ? "never lets the agent" : "lets the agent";
+  const approvals = rule.approvals;
+  const namedApproval = approvals?.people?.length
+    ? `, after ${approvals.count} ${approvals.count === 1 ? "approval" : "approvals"} from ${[
+        ...(approvals.roles ?? []),
+        ...approvals.people.map(opts.name),
+      ].join(", ")}`
+    : undefined;
   return [
     `${opts.owner}'s mandate ${verb} ${rule.action} ${words(rule.target ?? "anything", opts.name)}`,
     purposes.length > 0 ? ` for ${purposes.join(" or ")}` : "",
     recipients.length > 0 ? ` with ${recipients.join(" or ")}` : "",
     rule.type === "prohibition"
       ? ""
-      : opts.withApproval
-        ? `, after ${opts.owner} approves`
-        : `, on its own`,
+      : (namedApproval ?? (opts.withApproval ? `, after ${opts.owner} approves` : ", on its own")),
     ".",
   ].join("");
 }

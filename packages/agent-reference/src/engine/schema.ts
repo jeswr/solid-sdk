@@ -1,3 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -13,10 +19,20 @@ import { DEFAULT_LIMITS } from "../core/limits.js";
 import { CORE_REASON_CODES } from "../core/types.js";
 import { queryPolicyOptions } from "../derive/adapters/sparq-zk-query.js";
 import { ruleSchema, validateRules } from "../derive/rules.js";
+import { approvalsRuleSchema } from "../gates/approvals.js";
 import { agreementDefinitionSchema } from "../mechanisms/agreements.js";
 import { chainPolicySchema } from "../mechanisms/authority-chain.js";
 import { mappingPolicySchema, mappingTableSchema } from "../mechanisms/code-mapping.js";
-import { datasetRowSchema, protocolSchema, queryGrantSchema } from "../mechanisms/dataset-query.js";
+import {
+  datasetInputSourcesSchema,
+  datasetRowSchema,
+  MAX_QUERY_CO_CONSENTS,
+  protocolSchema,
+  queryGrantSchema,
+  subjectQueryConsentSchema,
+  subjectQueryGrantSchema,
+  subjectQueryProtocolSchema,
+} from "../mechanisms/dataset-query.js";
 import { TRANSPORT_DIRECT_HTTP_LIVE } from "../profile/configurations.js";
 import { dutyRuleSchema } from "../runtime/duties.js";
 import { negotiatedMeaningSchema } from "../standins/deliberation.js";
@@ -34,6 +50,10 @@ const slug = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const json = z.json();
 const object = z.record(z.string(), json);
 const strings = z.array(z.string());
+const authoredMandateRule = z.intersection(
+  object,
+  z.looseObject({ approvals: approvalsRuleSchema.optional() }),
+);
 const reason = z.enum([
   ...CORE_REASON_CODES,
   "no-structured-content",
@@ -181,7 +201,6 @@ const baseDomainProfileSchema = z.strictObject({
     .array(
       z.strictObject({
         action: z.string(),
-        decider: z.union([z.literal("principal"), z.strictObject({ role: z.string() })]),
       }),
     )
     .default([]),
@@ -443,12 +462,26 @@ const step = z.discriminatedUnion("type", [
     holder: slug,
     grant: slug,
     purpose: iri,
-    protocol: protocolSchema,
+    protocol: z.union([protocolSchema, subjectQueryProtocolSchema]),
+    subject: iri.optional(),
+    coConsents: z
+      .array(slug)
+      .max(MAX_QUERY_CO_CONSENTS)
+      .optional()
+      .meta({ "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)" }),
+  }),
+  z.strictObject({
+    ...base,
+    type: z.literal("withdraw-subject-consent"),
+    holder: slug,
+    consent: slug,
   }),
   z.strictObject({
     ...base,
     type: z.literal("admit-derived"),
     jws: json,
+    queryStep: slug.optional(),
+    subject: iri.optional(),
     purpose: iri,
     operation: iri.optional(),
   }),
@@ -1035,16 +1068,38 @@ export const scenarioSchema = z.strictObject({
     )
     .default([]),
   datasets: z
-    .array(z.strictObject({ holder: slug, id: iri, rows: z.array(datasetRowSchema) }))
+    .array(
+      z.strictObject({
+        holder: slug,
+        id: iri,
+        inputSources: datasetInputSourcesSchema,
+        rows: z.array(datasetRowSchema),
+        subjectPins: z.array(slug).optional(),
+      }),
+    )
     .default([]),
+  subjectConsents: z
+    .array(
+      z.strictObject({
+        id: slug,
+        signer: slug,
+        value: subjectQueryConsentSchema.omit({ type: true }),
+      }),
+    )
+    .optional(),
   queryGrants: z
     .array(
       z.strictObject({
         id: slug,
         holder: slug,
-        value: queryGrantSchema
-          .omit({ type: true, issuer: true, reader: true })
-          .extend({ reader: slug }),
+        value: z.union([
+          queryGrantSchema
+            .omit({ type: true, issuer: true, reader: true })
+            .extend({ reader: slug }),
+          subjectQueryGrantSchema
+            .omit({ type: true, issuer: true, reader: true, consent: true })
+            .extend({ reader: slug, consent: slug }),
+        ]),
       }),
     )
     .default([]),
@@ -1175,9 +1230,9 @@ export const scenarioSchema = z.strictObject({
   mandates: z.array(
     z.strictObject({
       agent: slug,
-      autonomous: z.array(object),
-      withApproval: z.array(object),
-      prohibitions: z.array(object).default([]),
+      autonomous: z.array(authoredMandateRule),
+      withApproval: z.array(authoredMandateRule),
+      prohibitions: z.array(authoredMandateRule).default([]),
       limits: z
         .strictObject({
           maxRetentionDays: z.number().nonnegative().optional(),

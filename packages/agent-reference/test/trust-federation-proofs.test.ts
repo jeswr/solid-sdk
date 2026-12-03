@@ -1,10 +1,16 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { signCompact } from "../src/mechanisms/jws.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { testKey } from "../src/reference/keys.js";
 import { presentFederation } from "../src/standins/federation.js";
-import { verifyFederationChain } from "../src/suites/trust-federation.js";
+import {
+  PresentedFederationResolver,
+  verifyFederationChain,
+} from "../src/suites/trust-federation.js";
+import type { OwnListEntry } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 
 it("checks every JWT signature, anchor, hop, expiry, hint, algorithm and effective policy", async () => {
@@ -77,8 +83,6 @@ it("checks every JWT signature, anchor, hop, expiry, hint, algorithm and effecti
   expect((await verifyFederationChain(evidence, policy, "2026-11-15T09:00:00Z")).ok).toBe(false);
 });
 it("expires a previously presented chain before another source or recipient decision", async () => {
-  const { PresentedFederationResolver } = await import("../src/suites/trust-federation.js");
-  const { TrustStore } = await import("../src/mechanisms/trust.js");
   const [root, superior, lender, actor] = await Promise.all(
     ["root", "superior", "lender", "actor"].map((x) => testKey(`federation/expiry/${x}`)),
   );
@@ -131,4 +135,72 @@ it("expires a previously presented chain before another source or recipient deci
       at: "2026-11-15T09:00:00Z",
     }).outcome,
   ).toBe("unresolved");
+});
+
+it.each([
+  "anchor",
+  "superior",
+] as const)("vetoes a valid federation route through a blocked %s", async (role) => {
+  const [root, superior, lender, actor] = await Promise.all(
+    ["root", "superior", "lender", "actor"].map((x) => testKey(`federation/block/${x}`)),
+  );
+  const at = "2026-11-13T09:00:00.000Z";
+  const input = {
+    anchor: { id: "https://federation.example/authority", key: root! },
+    superior: { id: "https://federation.example/superior", key: superior! },
+    subject: { id: "https://lender.example/", key: lender!, actorKey: actor! },
+    purpose: "urn:purpose:residential",
+    claimTypes: ["mortgage.product"],
+    at,
+  };
+  const ownList: OwnListEntry[] = [];
+  const resolver = new PresentedFederationResolver(
+    {
+      principal: "Sam",
+      trust: TrustStore.empty("urn:sam"),
+      name: String,
+      ownList,
+      traceLinked: true,
+    },
+    {
+      anchor: input.anchor.id,
+      keys: [root!],
+      subject: input.subject.id,
+      purpose: input.purpose,
+      claimTypes: input.claimTypes,
+      expectedSubjectKey: lender!.kid,
+    },
+  );
+  const evidence = await presentFederation(input);
+  const source = () =>
+    resolver.resolveSource({
+      evaluator: "urn:sam-agent",
+      source: input.subject.id,
+      claimType: "mortgage.product",
+      at,
+    });
+  const recipient = (party = input.subject.id) =>
+    resolver.resolveRecipient({
+      party,
+      task: "urn:mortgage",
+      taskLabel: "a mortgage",
+      at,
+    });
+  expect(await resolver.present(evidence, at)).toMatchObject({ ok: true });
+  expect(source().outcome).toBe("accepted");
+  expect(recipient().outcome).toBe("accepted");
+  const entry = { party: input[role].id, tasks: [], block: true };
+  ownList.push(entry);
+  for (const blocked of [source(), recipient()]) {
+    expect(blocked).toMatchObject({
+      outcome: "blocked",
+      path: [{ at: "Sam's own list", kind: "own-list", says: `${entry.party} is blocked.` }],
+    });
+    expect(resolver.traceBasis(blocked)?.entry).toBe(entry);
+  }
+  expect(await resolver.present(evidence, at)).toMatchObject({
+    ok: false,
+    reason: "source-not-authoritative",
+  });
+  expect(recipient("urn:unlisted").outcome).toBe("no-route");
 });

@@ -17,6 +17,7 @@ import { z } from "zod";
 import { auditSpecialRead } from "./audit.js";
 import {
   assertion,
+  existingPolicy,
   type MemoryClientInfo,
   MemoryNode,
   memoryContext,
@@ -268,11 +269,7 @@ export function createMemoryTools(
           return withPodReadLimits(async () => {
             // Recall never creates policy or storage, even on a writable server.
             const { store, client } = memoryContext(pod, true, clientSnapshot);
-            const permits = purposeFilter(
-              await store.writeDefaultPolicy(),
-              purpose,
-              client.clientId,
-            );
+            const permits = purposeFilter(await existingPolicy(store), purpose, client.clientId);
             const value = await store.list();
             const candidates = classifyNanopublications(value).filter(
               (np) =>

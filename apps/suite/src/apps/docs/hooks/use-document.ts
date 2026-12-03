@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { encodeRef } from "@/lib/refs";
 import type { PodSession } from "@/lib/session/pod-session";
 import { currentDraftId } from "../editor/drafts";
 import { DocumentPersistence } from "../editor/persistence";
+import { startPollMerge } from "../lib/editor/poll-merge";
 export function useDocument(session: PodSession, resource: string | undefined) {
   const router = useRouter();
   const draft = useSearchParams().get("draft");
@@ -95,18 +97,26 @@ export function useDocument(session: PodSession, resource: string | undefined) {
     addEventListener("offline", offline);
     addEventListener("online", online);
     document.addEventListener("visibilitychange", visibility);
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible" && current.current?.online)
-        void current.current.reconnect();
-      current.current?.notify();
-    }, 30_000);
+    // Poll-based merge (DOC-06 §6.1): one run at a time, only while visible and online.
+    const stopPolling = startPollMerge(() => current.current?.reconnect(), {
+      visible: () => document.visibilityState === "visible",
+      online: () => !!current.current?.online && navigator.onLine !== false,
+      tick: () => current.current?.notify(),
+      onVisible: (listener) => {
+        const changed = () => {
+          if (document.visibilityState === "visible") listener();
+        };
+        document.addEventListener("visibilitychange", changed);
+        return () => document.removeEventListener("visibilitychange", changed);
+      },
+    });
     return () => {
       removeEventListener("pagehide", flush);
       removeEventListener("beforeunload", beforeUnload);
       removeEventListener("offline", offline);
       removeEventListener("online", online);
       document.removeEventListener("visibilitychange", visibility);
-      clearInterval(timer);
+      stopPolling();
       const last = current.current;
       current.current = null;
       last?.release();

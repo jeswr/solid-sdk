@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35b)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-35c)
@@ -74,6 +75,7 @@ async function fixture({
   prose = false,
   otherSigner = false,
   payment = false,
+  withPersonApproval = false,
   intentParameters = {} as JsonObject,
   gates = (_f: Controls): Partial<Gates> => ({}),
 } = {}) {
@@ -130,21 +132,25 @@ async function fixture({
   }
   const mandateJws = await signMandate(
     f.receiver.ownerKey,
-    mandateOf("catalogue-release", [
-      permit("use", operation.id, [purpose], [sender.party]),
-      permit("distribute", operation.id, [purpose], [sender.party]),
-      ...(payment
-        ? [
-            permit(
-              "pay" as OdrlRule["action"],
-              operation.id,
-              [purpose],
-              [sender.party],
-              paymentRule,
-            ),
-          ]
-        : []),
-    ])({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: until }),
+    mandateOf(
+      "catalogue-release",
+      [
+        permit("use", operation.id, [purpose], [sender.party]),
+        permit("distribute", operation.id, [purpose], [sender.party]),
+        ...(payment
+          ? [
+              permit(
+                "pay" as OdrlRule["action"],
+                operation.id,
+                [purpose],
+                [sender.party],
+                paymentRule,
+              ),
+            ]
+          : []),
+      ],
+      withPersonApproval ? [permit("use", operation.id, [purpose], [sender.party])] : [],
+    )({ owner: principal.party, actor: principal.actor, validFrom: at, validUntil: until }),
   );
   const agreementHandler: OperationHandler = {
     ...f.handler,
@@ -790,9 +796,10 @@ it.each([
 ])("leaves an approved release unstaged on final flush $failure", async ({ failure, reason }) => {
   let armed = false;
   const f = await fixture({
+    withPersonApproval: true,
     gates: (controls) => ({
       // The principal decides every use, so the release consumes an approval when announced.
-      personDecisions: [{ action: "use", decider: "principal" as const }],
+      personDecisions: [{ action: "use" }],
       recordMirror: {
         flush: async () => {
           // Fail the write-ahead flush, before the release effects are staged.
