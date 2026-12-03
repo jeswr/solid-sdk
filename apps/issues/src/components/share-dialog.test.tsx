@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,10 @@ const sharing = vi.hoisted(() => ({
   revokeCopiedAccess: vi.fn(),
   lowerCopiedAccess: vi.fn(),
 }));
-vi.mock("@/lib/sharing", () => sharing);
+vi.mock("@/lib/sharing", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/sharing")>()),
+  ...sharing,
+}));
 vi.mock("@/components/person", () => ({
   PersonAvatar: () => null,
   PersonName: ({ webId }: { webId: string }) => <span>{webId}</span>,
@@ -20,6 +24,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from "sonner";
 import { ShareDialog } from "@/components/share-dialog";
+import { PartialSharingError } from "@/lib/sharing";
 
 const OWNER = "https://pod.example/alice/profile/card#me";
 const BOB = "https://pod.example/bob/profile/card#me";
@@ -63,9 +68,10 @@ describe("ShareDialog", () => {
 
   it("keeps the tracker grant and refreshes when copy revocation fails part-way", async () => {
     setup();
-    sharing.revokeCopiedAccess.mockRejectedValue(new Error("Access was only partly removed"));
+    const partial = new PartialSharingError([ISSUE], "removed");
+    sharing.revokeCopiedAccess.mockRejectedValue(partial);
     fireEvent.click(await screen.findByRole("button", { name: /remove/i }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Access was only partly removed"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(partial.message));
     expect(sharing.revokeAccess).not.toHaveBeenCalled();
     await waitFor(() => expect(sharing.listRoleAssignments).toHaveBeenCalledTimes(2));
   });
@@ -90,5 +96,20 @@ describe("ShareDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     await waitFor(() => expect(sharing.listRoleAssignments).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows a generic message, never raw parser or network text (int10 625 I-7)", async () => {
+    setup();
+    sharing.revokeCopiedAccess.mockRejectedValue(new TypeError("Unsafe RDF IRI"));
+    fireEvent.click(await screen.findByRole("button", { name: /remove/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not remove access."));
+    sharing.assignRole.mockRejectedValue(new TypeError("Unsafe RDF IRI"));
+    fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
+    fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not grant access."));
+    cleanup();
+    sharing.listRoleAssignments.mockRejectedValue(new TypeError("Unsafe RDF IRI"));
+    render(<ShareDialog open onOpenChange={() => {}} resourceUrl={TRACKER} ownerWebId={OWNER} />);
+    expect(await screen.findByText(/Could not read who this is shared with\./)).toBeTruthy();
   });
 });

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { takeoutFailure } from "../src/apps/photos/lib/data/takeout-import";
@@ -88,5 +89,34 @@ describe("owner-only upload destination", () => {
       reason: error.message,
     });
     expect(error.message).not.toMatch(/turn off|disable/iu);
+  });
+});
+
+describe("recent owner-only results across per-file uploads (N12)", () => {
+  it("reuses a positive result within the window, re-checks after it, and never keeps a refusal", async () => {
+    const { rememberVerifiedDestinations } = await import(
+      "../src/apps/photos/lib/data/private-destination"
+    );
+    let clock = 0;
+    let answer: boolean | Error = true;
+    const verify = vi.fn(async () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    const guard = rememberVerifiedDestinations(verify, 1000, () => clock);
+    const container = `${ROOT}photos/originals/`;
+    expect(await guard(container)).toBe(true);
+    expect(await guard(container)).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(1);
+    clock = 1000;
+    answer = false;
+    expect(await guard(container)).toBe(false);
+    expect(await guard(container)).toBe(false);
+    expect(verify).toHaveBeenCalledTimes(3);
+    answer = new Error("offline");
+    await expect(guard(container)).rejects.toThrow("offline");
+    answer = true;
+    expect(await guard(container)).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(5);
   });
 });

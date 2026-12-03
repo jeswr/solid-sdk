@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Skeleton } from "@jeswr/suite-ui";
 import { useEffect, useRef, useState } from "react";
@@ -45,10 +46,13 @@ export function NotesGrid({
     labels = [],
     sharedNotes = {},
     collaborators = {},
+    sharingPending = false,
   } = useNotesContext();
   const search = filters ?? { q: query };
   const searchContext = { prefs, podRoot: session.storageUrl, sharedNotes, collaborators };
   const browsing = view === "search" && !serializeNoteSearch(search);
+  // A sharing filter cannot report "none" until discovery has looked at every note.
+  const checkingShares = view === "search" && !!search.shared && sharingPending;
   const workspace = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(Date.now);
   const hasReminders = notes.some((note) => note.location !== "trashed" && hasNoteReminder(note));
@@ -96,6 +100,17 @@ export function NotesGrid({
     visible,
     JSON.stringify([view, label, serializeNoteSearch(search)]),
   );
+  // When the selection toolbar unmounts while it holds focus (action done, selection cleared),
+  // focus would drop to the page body; hand it to the page heading that replaces it instead.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const refocusHeading = useRef(false);
+  const hasSelection = bulk.selected.length > 0;
+  useEffect(() => {
+    if (hasSelection || !refocusHeading.current) return;
+    refocusHeading.current = false;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) heading.current?.focus();
+  }, [hasSelection]);
   const [focused, setFocused] = useState<string>();
   const focusCard = (url: string) => {
     setFocused(url);
@@ -145,10 +160,17 @@ export function NotesGrid({
         {bulk.selected.length} selected
       </p>
       {bulk.selected.length ? (
-        <NotesSelectionToolbar state={bulk} />
+        <NotesSelectionToolbar
+          state={bulk}
+          onUnmountWithFocus={() => {
+            refocusHeading.current = true;
+          }}
+        />
       ) : (
         <header className="notes-page-heading">
-          <h1>{title}</h1>
+          <h1 ref={heading} tabIndex={-1}>
+            {title}
+          </h1>
           {searching && search.q && <p>Results for “{search.q}”</p>}
         </header>
       )}
@@ -174,11 +196,19 @@ export function NotesGrid({
       )}
       <NotesAvailability />
       {searching && !loading && !error && (
-        <SearchFilters filters={search} notes={notes} labels={labels} context={searchContext} />
+        <SearchFilters
+          filters={search}
+          notes={notes}
+          labels={labels}
+          context={searchContext}
+          sharingPending={sharingPending}
+        />
       )}
       {searching && !browsing && !loading && !error && (
         <p role="status" aria-live="polite" aria-atomic="true" className="notes-search-count">
-          {count} {count === 1 ? "note" : "notes"} found
+          {checkingShares
+            ? "Checking which notes are shared…"
+            : `${count} ${count === 1 ? "note" : "notes"} found`}
         </p>
       )}
       {(view === "active" || view === "label") && (
@@ -210,14 +240,16 @@ export function NotesGrid({
       ) : error ? (
         <NotesLoadError retry={() => void refresh()} />
       ) : browsing ? null : count === 0 ? (
-        <NotesEmptyState
-          view={view}
-          onCreate={() =>
-            workspace.current
-              ?.querySelector<HTMLInputElement>('[aria-label="Take a note"]')
-              ?.focus()
-          }
-        />
+        checkingShares ? null : (
+          <NotesEmptyState
+            view={view}
+            onCreate={() =>
+              workspace.current
+                ?.querySelector<HTMLInputElement>('[aria-label="Take a note"]')
+                ?.focus()
+            }
+          />
+        )
       ) : (
         sections
           .filter((section) => section.notes.length > 0)

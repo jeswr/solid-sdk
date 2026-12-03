@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -124,12 +125,19 @@ function KnowledgePage() {
           </p>
           <h1>What your assistant knows</h1>
           <p className="hlt-muted">
-            Health facts drawn from your conversations, with their sources and uncertainty. You have
-            the final say.
+            {data?.source === "demo"
+              ? "A fictional sample of health facts an assistant drew from conversations, with their sources and uncertainty."
+              : data?.source === "file"
+                ? "Health facts from the file you opened, with their sources and uncertainty. You have the final say."
+                : "Health facts drawn from your conversations, with their sources and uncertainty. You have the final say."}
           </p>
         </div>
+        {/* A local file or the sample is not stored anywhere: say where it lives (K13). */}
         <span className="hlt-private">
-          <LockKeyhole size={14} aria-hidden="true" /> Private to you
+          <LockKeyhole size={14} aria-hidden="true" />{" "}
+          {data?.source === "file" || data?.source === "demo"
+            ? "Only in this browser"
+            : "Private to you"}
         </span>
       </header>
       <KnowledgeFile />

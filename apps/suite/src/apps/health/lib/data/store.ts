@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { createHealthStore } from "../model";
+import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
+import { createHealthStore, MAX_HEALTH_BODY_BYTES } from "../model";
 
 /** A lost create response is recoverable only when the stored resource matches. */
 async function createOrConfirm(
@@ -18,7 +20,14 @@ async function createOrConfirm(
     return response;
   const existing = await fetch(url, { redirect: "error" });
   if (!existing.ok) return response;
-  const body = await existing.text();
+  let body: string;
+  try {
+    body = await readBoundedText(existing, MAX_HEALTH_BODY_BYTES);
+  } catch (error) {
+    // A stored resource larger than any Health write cannot be the lost create: a conflict.
+    if (error instanceof ResponseBodyLimitError) return response;
+    throw error;
+  }
   let matches = body === init.body;
   if (!matches && new Headers(init.headers).get("content-type") === "text/turtle") {
     // Health creates use deterministic named resources. Compare RDF rather than
