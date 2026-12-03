@@ -119,6 +119,8 @@ ans:ConfigurationShape a sh:NodeShape ;
         sh:message "A configuration names at most one version of Answerable Decision Semantics." ] ;
     sh:property [ sh:path ans:selects ; sh:nodeKind sh:IRI ; sh:class ans:ProfileVersion ;
         sh:message "A configuration selects versions of profiles, and each is described (CORE-L-16)." ] ;
+    sh:property [ sh:path ( ans:selects dcterms:isVersionOf ) ; sh:not [ sh:class ans:ProposedProfile ] ;
+        sh:message "A configuration does not select a version of a proposed profile (CORE-L-5)." ] ;
     sh:property [ sh:path ( ans:selects dcterms:isVersionOf ans:layer ) ; sh:in ( <https://answerableagents.org/ns/layer/identity> <https://answerableagents.org/ns/layer/meaning> <https://answerableagents.org/ns/layer/authority> <https://answerableagents.org/ns/layer/authenticity> <https://answerableagents.org/ns/layer/trust> <https://answerableagents.org/ns/layer/reliance> <https://answerableagents.org/ns/layer/usage-control> <https://answerableagents.org/ns/layer/commitments> <https://answerableagents.org/ns/layer/accountability> <https://answerableagents.org/ns/layer/transport> <https://answerableagents.org/ns/layer/data-access> <https://answerableagents.org/ns/layer/settlement> ) ;
         sh:message "A configuration selects profiles only for the eleven layers and settlement." ] ;
     sh:property [ sh:path ans:notApplicable ; sh:class ans:LayerNotApplicable ; sh:node ans:LayerNotApplicableShape ] ;
