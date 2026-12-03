@@ -17,10 +17,19 @@ export const AUDITED_READ_HINTS: ToolHints;
 export const CARD_REDACTION = "[card number removed]";
 
 // @public
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & {
+    fetch?: typeof fetch;
+};
+
+// @public
+export function cliClientIri(config: Pick<CliConfig, "clientIri">): string | undefined;
+
+// @public
 export interface CliConfig {
     account?: string;
     // (undocumented)
     clientId?: string;
+    clientIri?: unknown;
     // (undocumented)
     clientSecret?: string;
     // (undocumented)
@@ -36,7 +45,7 @@ export interface CliConfig {
 }
 
 // @public
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort;
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort;
 
 // @public
 export function createCliFetch(config: CliConfig, fetchImpl?: typeof fetch): Promise<typeof fetch>;
@@ -311,7 +320,7 @@ export function writeResource(source: PodSource, url: string, content: string, c
 }>;
 
 // @public
-export function writesEnabled(config: SolidMcpConfig): boolean;
+export function writesEnabled(config: Pick<SolidMcpConfig, "readOnly">): boolean;
 
 // Warnings were encountered during analysis:
 //
