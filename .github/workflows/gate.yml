@@ -107,15 +107,17 @@ jobs:
           restore-keys: turbo-${{ matrix.name }}-
       - run: pnpm install --frozen-lockfile
       # The root checks and every affected package's lint run once, on `rest`. `--only`
-      # stops each lint task from running `//#lint:root` a second time.
+      # (below) stops each lint task from running `//#lint:root` a second time.
       - name: Root checks
         if: matrix.root
         run: pnpm run lint:root
+      - name: Build and typecheck
+        run: pnpm exec turbo run build typecheck $AFFECTED ${{ matrix.filter }} --concurrency=4
+      # After the build: some lint scripts bundle with esbuild and resolve workspace
+      # dependencies through dist/ (solid-seed and synthetic-rdf, see their turbo.json).
       - name: Lint affected packages
         if: matrix.root
         run: pnpm exec turbo run lint $AFFECTED --only --concurrency=4
-      - name: Build and typecheck
-        run: pnpm exec turbo run build typecheck $AFFECTED ${{ matrix.filter }} --concurrency=4
       # Vitest starts one worker per core, so more than two suites at once oversubscribes
       # the four-core runner.
       - name: Test
