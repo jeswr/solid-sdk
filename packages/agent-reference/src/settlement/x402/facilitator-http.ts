@@ -5,7 +5,6 @@ import { addressSchema } from "../eip3009.js";
 import { type FetchFn, fetchJson, transportUrl, x402Transport } from "./network-io.js";
 import {
   facilitatorVerificationSchema,
-  matchesSettlement,
   type PaymentPayload,
   type PaymentRequirements,
   type RealSettlementResponse,
@@ -157,15 +156,8 @@ export class HttpFacilitatorClient implements FacilitatorClient {
   }
 
   async settle(payload: PaymentPayload, _now: number, requirements: PaymentRequirements) {
-    const { payment, body } = this.request(payload, requirements);
-    const result = await this.call(
-      "settle",
-      realSettlementResponseSchema,
-      body,
-      (value) => !value.success,
-    );
-    if (!matchesSettlement(result, payment)) throw new Error("Invalid facilitator response");
-    return result;
+    const { body } = this.request(payload, requirements);
+    return this.call("settle", realSettlementResponseSchema, body, (value) => !value.success);
   }
 
   supported(): Promise<SupportedResponse> {

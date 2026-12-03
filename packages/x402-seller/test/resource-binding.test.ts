@@ -1,13 +1,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
 import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
 import { addressFromKey, signAuthorization } from "@jeswr/agent-reference/settlement/eip3009";
+import { base64, decodeJson } from "@jeswr/agent-reference/settlement/http";
 import type { FacilitatorClient } from "@jeswr/agent-reference/settlement/x402/facilitator-http";
 import {
+  ANSWERABLE_ORDER_HEADER,
+  signOrderMessage,
+} from "@jeswr/agent-reference/settlement/x402/order-message";
+import {
   BASE_SEPOLIA_USDC,
-  ERRAND_RESOURCE_BINDING,
   type PaymentPayload,
   realHeaders,
-  resourceNonce,
   X402_HEADERS,
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
 import { expect, it, vi } from "vitest";
@@ -35,9 +38,23 @@ it("binds a real signature to one method, URL and order ID even when another res
     now: () => now,
     facilitator: { verify, settle, supported: () => ({ kinds: [], extensions: [], signers: {} }) },
   });
-  const binding = { orderId: "urn:order:one", termsDigest: "sha-256:test-terms", salt: txHash };
+  const binding = {
+    orderId: "urn:order:one",
+    agreement: "urn:agreement:one",
+    termsDigest: "sha-256:test-terms",
+    method: item.method,
+    resource: item.resource.url,
+    nonce: txHash,
+  };
+  const correlation = signOrderMessage(binding, secret);
+  const decoded = decodeJson(correlation, "base64") as {
+    order: Record<string, string>;
+    signature: string;
+  };
+  const tamper = (field: string, value: string) =>
+    base64(JSON.stringify({ ...decoded, order: { ...decoded.order, [field]: value } }));
   const auth = {
-    nonce: resourceNonce(item.method, item.resource.url, binding),
+    nonce: binding.nonce,
     from,
     to: payTo,
     value: args.amount,
@@ -48,33 +65,23 @@ it("binds a real signature to one method, URL and order ID even when another res
     x402Version: 2,
     accepted: item.requirements,
     resource: item.resource,
-    extensions: { [ERRAND_RESOURCE_BINDING]: binding },
     payload: { signature: signAuthorization(domain, auth, secret), authorization: auth },
   };
   const fulfill = vi.fn((id: string) => ({ id }));
-  for (const [target, altered] of [
-    [other, { ...payload, resource: other.resource }],
-    [
-      item,
-      {
-        ...payload,
-        extensions: { [ERRAND_RESOURCE_BINDING]: { ...binding, orderId: "urn:order:two" } },
-      },
-    ],
-    [
-      item,
-      {
-        ...payload,
-        extensions: { [ERRAND_RESOURCE_BINDING]: { ...binding, termsDigest: "sha-256:other" } },
-      },
-    ],
-    [{ ...item, method: "GET" as const }, payload],
+  for (const [target, altered, orderHeader] of [
+    [other, { ...payload, resource: other.resource }, correlation],
+    [item, payload, tamper("orderId", "urn:order:two")],
+    [item, payload, tamper("agreement", "urn:agreement:two")],
+    [item, payload, tamper("termsDigest", "sha-256:other")],
+    [item, payload, signOrderMessage({ ...binding, nonce: `0x${"44".repeat(32)}` }, secret)],
+    [item, payload, signOrderMessage(binding, new Uint8Array(32).fill(3))],
+    [{ ...item, method: "GET" as const }, payload, correlation],
+    [item, payload, ""],
   ] as const) {
+    const headers = new Headers({ [X402_HEADERS.signature]: realHeaders.encodeSignature(altered) });
+    if (orderHeader) headers.set(ANSWERABLE_ORDER_HEADER, orderHeader);
     const response = await seller.handle(
-      new Request(target.resource.url, {
-        method: target.method,
-        headers: { [X402_HEADERS.signature]: realHeaders.encodeSignature(altered) },
-      }),
+      new Request(target.resource.url, { method: target.method, headers }),
       target,
       fulfill,
     );
@@ -86,7 +93,10 @@ it("binds a real signature to one method, URL and order ID even when another res
 
   const request = new Request(item.resource.url, {
     method: item.method,
-    headers: { [X402_HEADERS.signature]: realHeaders.encodeSignature(payload) },
+    headers: {
+      [X402_HEADERS.signature]: realHeaders.encodeSignature(payload),
+      [ANSWERABLE_ORDER_HEADER]: correlation,
+    },
   });
   verify.mockReturnValueOnce({ isValid: false, invalidReason: "insufficient_funds" });
   const refusal = await seller.handle(request, item, fulfill);
@@ -105,6 +115,7 @@ it("binds a real signature to one method, URL and order ID even when another res
   expect((await seller.handle(request, item, fulfill)).status).toBe(402);
   const edited = new Request(request, {
     headers: {
+      [ANSWERABLE_ORDER_HEADER]: correlation,
       [X402_HEADERS.signature]: realHeaders.encodeSignature({
         ...payload,
         extensions: { ...payload.extensions, altered: true },

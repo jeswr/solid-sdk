@@ -68,11 +68,9 @@ it.each([
   { transaction: "sha-256:ledger" },
   { transaction: "0x1234" },
   { network: "eip155:8453" },
-  { payer: payTo },
-  { amount: "2" },
   { errorReason: "settlement_pending" },
   { more: true },
-])("rejects malformed or mismatched settlement success (%j)", async (change) => {
+])("rejects malformed settlement evidence (%j)", async (change) => {
   const client = new HttpFacilitatorClient({
     url,
     fetch: async () => Response.json({ ...success, ...change }),
@@ -80,6 +78,12 @@ it.each([
   await expect(client.settle(payload, 5, payload.accepted)).rejects.toThrow(
     "Invalid facilitator response",
   );
+});
+
+it("preserves inconsistent settlement echoes as supporting evidence", async () => {
+  const response = { ...success, payer: payTo, amount: "2" };
+  const client = new HttpFacilitatorClient({ url, fetch: async () => Response.json(response) });
+  await expect(client.settle(payload, 5, payload.accepted)).resolves.toEqual(response);
 });
 
 it("allows a pending failure with its broadcast hash and refuses one without it", async () => {

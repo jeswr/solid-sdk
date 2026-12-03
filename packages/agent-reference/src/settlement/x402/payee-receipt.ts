@@ -75,6 +75,7 @@ const receiptSchema = z.strictObject({
   nonce: bytes32Schema,
   resource: z.url(),
   orderId: z.string().min(1).max(1024),
+  agreement: z.string().min(1).max(1024),
   termsDigest: termsDigestSchema,
   iat: z.number().int().nonnegative(),
 });

@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
 import { z } from "zod";
-import { digestOf } from "../../core/canonical.js";
 import { addressSchema, bytes32Schema, uint256Schema } from "../eip3009.js";
 import { decodeJson, encodeJson } from "../http.js";
 import {
@@ -86,19 +85,7 @@ const headers = {
 
 export { headers as X402_HEADERS };
 
-export const ERRAND_RESOURCE_BINDING = "errand-resource-binding";
 export const termsDigestSchema = z.string().min(1).max(1024);
-export const errandBindingSchema = z.strictObject({
-  orderId: z.string().min(1).max(1024),
-  termsDigest: termsDigestSchema,
-  salt: bytes32Schema,
-});
-export type ErrandResourceBinding = z.infer<typeof errandBindingSchema>;
-
-/** EIP-3009 signs the nonce. The public salt lets a seller verify the signed resource binding. */
-export function resourceNonce(method: string, url: string, binding: ErrandResourceBinding): string {
-  return `0x${digestOf([ERRAND_RESOURCE_BINDING, method, url, binding]).slice("sha-256:".length)}`;
-}
 
 export const realHeaders = {
   encodeRequired: (value: PaymentRequired) =>
@@ -111,16 +98,3 @@ export const realHeaders = {
     encodeJson(realSettlementResponseSchema.parse(value), "base64"),
   parseResponse: (value: string) => realSettlementResponseSchema.parse(decodeJson(value, "base64")),
 };
-
-/** Bind optional response echoes to the submitted payment when a facilitator supplies them. */
-export function matchesSettlement(
-  response: RealSettlementResponse,
-  payload: PaymentPayload,
-): boolean {
-  const { authorization } = payload.payload;
-  return (
-    (response.payer === undefined ||
-      response.payer.toLowerCase() === authorization.from.toLowerCase()) &&
-    (response.amount === undefined || response.amount === authorization.value)
-  );
-}

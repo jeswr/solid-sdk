@@ -2,7 +2,7 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
-import { addressSchema, bytes32Schema, uint256Schema } from "../eip3009.js";
+import { addressSchema, authorizationSchema, bytes32Schema, signatureSchema } from "../eip3009.js";
 import { type FetchFn, fetchJson, transportUrl, x402Transport } from "./network-io.js";
 import { BASE_SEPOLIA_USDC } from "./real-objects.js";
 
@@ -10,6 +10,12 @@ const topicOf = (event: string) => `0x${bytesToHex(keccak_256(new TextEncoder().
 const transferTopic = topicOf("Transfer(address,address,uint256)");
 const authorizationUsedTopic = topicOf("AuthorizationUsed(address,bytes32)");
 const authorizationStateSelector = topicOf("authorizationState(address,bytes32)").slice(0, 10);
+const transferSelector = topicOf(
+  "transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,uint8,bytes32,bytes32)",
+).slice(0, 10);
+const transferBytesSelector = topicOf(
+  "transferWithAuthorization(address,address,uint256,uint256,uint256,bytes32,bytes)",
+).slice(0, 10);
 const addressTopic = (address: string) => `0x${address.slice(2).toLowerCase().padStart(64, "0")}`;
 const quantity = z.string().regex(/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/);
 const rpcSuccess = z.strictObject({ jsonrpc: z.literal("2.0"), id: z.number(), result: z.json() });
@@ -17,14 +23,21 @@ const logSchema = z.object({
   address: addressSchema,
   topics: z.array(bytes32Schema).max(4),
   data: z.string().regex(/^0x(?:[0-9a-fA-F]{2})*$/),
-  removed: z.literal(false).optional(),
+  removed: z.boolean().optional(),
 });
 const receiptSchema = z.object({
   transactionHash: bytes32Schema,
   blockHash: bytes32Schema,
   blockNumber: quantity,
-  status: z.literal("0x1"),
+  status: z.enum(["0x0", "0x1"]),
   logs: z.array(logSchema),
+});
+const transactionSchema = z.object({
+  hash: bytes32Schema,
+  to: addressSchema.nullable(),
+  blockHash: bytes32Schema.nullable(),
+  blockNumber: quantity.nullable(),
+  input: z.string().regex(/^0x(?:[0-9a-fA-F]{2})*$/),
 });
 const blockSchema = z.object({ number: quantity, hash: bytes32Schema, timestamp: quantity });
 const authorizationLogSchema = logSchema.extend({ transactionHash: bytes32Schema });
@@ -33,10 +46,8 @@ const expectedSchema = z.object({
   asset: addressSchema.refine(
     (value) => value.toLowerCase() === BASE_SEPOLIA_USDC.asset.toLowerCase(),
   ),
-  payer: addressSchema,
-  payTo: addressSchema,
-  amount: uint256Schema.refine((value) => value !== "0"),
-  nonce: bytes32Schema,
+  authorization: authorizationSchema,
+  signature: signatureSchema,
 });
 export type ExpectedTransfer = z.infer<typeof expectedSchema>;
 
@@ -44,6 +55,18 @@ export interface TransferConfirmation {
   blockHash: string;
   blockNumber: bigint;
   confirmations: bigint;
+  head: { blockNumber: bigint; blockHash: string };
+}
+
+export const CONFIRMATION_DEPTHS = Object.freeze([1, 3, 6, 12, 32] as const);
+export function validConfirmationDepth(value: number): boolean {
+  return CONFIRMATION_DEPTHS.some((depth) => depth === value);
+}
+
+export class OnchainEvidenceError extends Error {
+  constructor(readonly reason: "pending" | "receipt-mismatch") {
+    super(reason);
+  }
 }
 
 interface RpcOptions {
@@ -73,7 +96,8 @@ async function baseSepoliaRpc({ rpcUrl, fetch: rpcTransport }: RpcOptions) {
     return parsed.result;
   }
   const chain = BigInt(quantity.parse(await rpc("eth_chainId")));
-  if (chain !== BigInt(BASE_SEPOLIA_USDC.chainId)) throw new Error();
+  if (chain !== BigInt(BASE_SEPOLIA_USDC.chainId))
+    throw new OnchainEvidenceError("receipt-mismatch");
   return rpc;
 }
 type ChainRpc = Awaited<ReturnType<typeof baseSepoliaRpc>>;
@@ -87,6 +111,64 @@ async function blockAt(rpc: ChainRpc, height: bigint | "latest") {
   return block;
 }
 
+const word = (value: string | number) => BigInt(value).toString(16).padStart(64, "0");
+
+function matchesCall(input: string, order: ExpectedTransfer): boolean {
+  const selector = input.slice(0, 10);
+  const words = input.slice(10).match(/.{1,64}/g) ?? [];
+  const [
+    from,
+    to,
+    amount,
+    validAfter,
+    validBefore,
+    nonce,
+    offsetOrV,
+    rOrLength,
+    sOrData,
+    tail,
+    last,
+  ] = words;
+  const auth = order.authorization;
+  if (
+    from !== addressTopic(auth.from).slice(2) ||
+    to !== addressTopic(auth.to).slice(2) ||
+    amount !== word(auth.value) ||
+    validAfter !== word(auth.validAfter) ||
+    validBefore !== word(auth.validBefore) ||
+    nonce !== auth.nonce.slice(2).toLowerCase()
+  )
+    return false;
+  const signature = order.signature.slice(2).toLowerCase();
+  if (selector === transferSelector)
+    return (
+      words.length === 9 &&
+      offsetOrV === word(`0x${signature.slice(128)}`) &&
+      rOrLength === signature.slice(0, 64) &&
+      sOrData === signature.slice(64, 128)
+    );
+  // The bytes overload uses a seven-word head and a 65-byte, zero-padded tail.
+  return (
+    selector === transferBytesSelector &&
+    words.length === 11 &&
+    offsetOrV === word(224) &&
+    rOrLength === word(65) &&
+    sOrData === signature.slice(0, 64) &&
+    tail === signature.slice(64, 128) &&
+    last === signature.slice(128).padEnd(64, "0")
+  );
+}
+
+async function observeChain(rpc: ChainRpc, blockNumber: bigint) {
+  const latest = await blockAt(rpc, "latest");
+  const head = { blockNumber: BigInt(latest.number), blockHash: latest.hash.toLowerCase() };
+  const canonical = blockNumber <= head.blockNumber ? await blockAt(rpc, blockNumber) : undefined;
+  // Ensure the observed head still anchors the height lookup. An advancing tip is fine.
+  if ((await blockAt(rpc, head.blockNumber)).hash.toLowerCase() !== head.blockHash)
+    throw new OnchainEvidenceError("pending");
+  return { head, canonicalHash: canonical?.hash.toLowerCase() };
+}
+
 async function confirm(
   rpc: ChainRpc,
   tx: string,
@@ -94,50 +176,54 @@ async function confirm(
   minimumConfirmations: number,
 ): Promise<TransferConfirmation> {
   const receipt = receiptSchema.parse(await rpc("eth_getTransactionReceipt", [tx]));
-  if (receipt.transactionHash.toLowerCase() !== tx) throw new Error();
+  if (receipt.transactionHash.toLowerCase() !== tx)
+    throw new OnchainEvidenceError("receipt-mismatch");
 
-  const from = addressTopic(order.payer);
-  const to = addressTopic(order.payTo);
-  const nonce = order.nonce.toLowerCase();
+  const blockNumber = BigInt(receipt.blockNumber);
+  const blockHash = receipt.blockHash.toLowerCase();
+  const { head, canonicalHash } = await observeChain(rpc, blockNumber);
+  if (blockHash !== canonicalHash) throw new OnchainEvidenceError("pending");
+  if (receipt.status !== "0x1") throw new OnchainEvidenceError("receipt-mismatch");
+
+  const transaction = transactionSchema.parse(await rpc("eth_getTransactionByHash", [tx]));
+  if (transaction.hash.toLowerCase() !== tx) throw new OnchainEvidenceError("receipt-mismatch");
+  if (
+    transaction.blockHash?.toLowerCase() !== blockHash ||
+    transaction.blockNumber === null ||
+    BigInt(transaction.blockNumber) !== blockNumber
+  )
+    throw new OnchainEvidenceError("pending");
   const asset = order.asset.toLowerCase();
-  const value = `0x${BigInt(order.amount).toString(16).padStart(64, "0")}`;
+  if (
+    transaction.to?.toLowerCase() !== asset ||
+    !matchesCall(transaction.input.toLowerCase(), order)
+  )
+    throw new OnchainEvidenceError("receipt-mismatch");
 
-  // USDC emits AuthorizationUsed immediately before Transfer for transferWithAuthorization.
-  // Pair adjacent logs so a batch cannot combine a nonce from one transfer with another transfer.
+  const { from, to, nonce, value } = order.authorization;
+  const used = [authorizationUsedTopic, addressTopic(from), nonce.toLowerCase()].join();
+  const transferred = [transferTopic, addressTopic(from), addressTopic(to)].join();
   const matches = receipt.logs.filter((log, i) => {
-    const topics = log.topics.map((topic) => topic.toLowerCase());
     const next = receipt.logs[i + 1];
-    if (
-      log.address.toLowerCase() !== asset ||
-      log.data !== "0x" ||
-      topics.length !== 3 ||
-      topics[0] !== authorizationUsedTopic ||
-      topics[1] !== from ||
-      topics[2] !== nonce ||
-      !next ||
-      next.address.toLowerCase() !== asset ||
-      next.data.toLowerCase() !== value
-    )
-      return false;
-    const transfer = next.topics.map((topic) => topic.toLowerCase());
     return (
-      transfer.length === 3 &&
-      transfer[0] === transferTopic &&
-      transfer[1] === from &&
-      transfer[2] === to
+      !log.removed &&
+      log.address.toLowerCase() === asset &&
+      log.data === "0x" &&
+      log.topics.map((topic) => topic.toLowerCase()).join() === used &&
+      next &&
+      !next.removed &&
+      next.address.toLowerCase() === asset &&
+      next.data.toLowerCase() === `0x${word(value)}` &&
+      next.topics.map((topic) => topic.toLowerCase()).join() === transferred
     );
   });
-  if (matches.length !== 1) throw new Error();
-  const blockNumber = BigInt(receipt.blockNumber);
-  const tip = BigInt(quantity.parse(await rpc("eth_blockNumber")));
-  const confirmations = tip - blockNumber + 1n;
-  if (confirmations < BigInt(minimumConfirmations)) throw new Error();
-  const canonical = await blockAt(rpc, blockNumber);
-  if (canonical.hash.toLowerCase() !== receipt.blockHash.toLowerCase()) throw new Error();
-  return { blockHash: receipt.blockHash, blockNumber, confirmations };
+  if (matches.length !== 1) throw new OnchainEvidenceError("receipt-mismatch");
+  const confirmations = head.blockNumber - blockNumber + 1n;
+  if (confirmations < BigInt(minimumConfirmations)) throw new OnchainEvidenceError("pending");
+  return { blockHash, blockNumber, confirmations, head };
 }
 
-/** Verify the USDC debit and its single-use authorization in a canonical Base Sepolia receipt. */
+/** Verify the direct USDC call, its events and canonical Base Sepolia depth. */
 export async function confirmTransferOnChain({
   txHash,
   expected,
@@ -148,13 +234,30 @@ export async function confirmTransferOnChain({
   expected: ExpectedTransfer;
   minimumConfirmations: number;
 }): Promise<TransferConfirmation> {
+  if (!validConfirmationDepth(minimumConfirmations)) throw new Error("Invalid confirmation depth");
   try {
     const tx = bytes32Schema.parse(txHash).toLowerCase();
     const order = expectedSchema.parse(expected);
-    if (!Number.isSafeInteger(minimumConfirmations) || minimumConfirmations < 1) throw new Error();
     return await confirm(await baseSepoliaRpc(options), tx, order, minimumConfirmations);
+  } catch (error) {
+    if (error instanceof OnchainEvidenceError) throw error;
+    throw new OnchainEvidenceError("pending");
+  }
+}
+
+export async function checkRecordedBlock(
+  options: RpcOptions,
+  { blockHash, blockNumber }: TransferConfirmation,
+  minimumConfirmations: number,
+): Promise<"canonical" | "reorged" | "pending"> {
+  try {
+    const { head, canonicalHash } = await observeChain(await baseSepoliaRpc(options), blockNumber);
+    if (canonicalHash !== blockHash.toLowerCase()) return "reorged";
+    return head.blockNumber - blockNumber + 1n < BigInt(minimumConfirmations)
+      ? "pending"
+      : "canonical";
   } catch {
-    throw new Error("Base Sepolia USDC transfer could not be confirmed");
+    return "pending";
   }
 }
 
@@ -170,27 +273,25 @@ async function firstBlockAtOrAfter(rpc: ChainRpc, timestamp: bigint, tip: bigint
   return first;
 }
 
-export type TransferReconciliation = { state: "unused" } | { state: "settled"; txHash: string };
+export type TransferReconciliation =
+  | { state: "unused" | "pending" }
+  | { state: "settled"; txHash: string };
 
 /** A failed lookup is indeterminate. Only an explicit unused state permits an unexpired retry. */
 export async function reconcileTransferOnChain({
   expected,
-  validAfter,
-  validBefore,
   ...options
 }: RpcOptions & {
   expected: ExpectedTransfer;
-  validAfter: string;
-  validBefore: string;
 }): Promise<TransferReconciliation> {
   try {
     const order = expectedSchema.parse(expected);
-    const startTime = BigInt(uint256Schema.parse(validAfter));
-    const endTime = BigInt(uint256Schema.parse(validBefore));
+    const startTime = BigInt(order.authorization.validAfter);
+    const endTime = BigInt(order.authorization.validBefore);
     if (startTime >= endTime) throw new Error();
     const rpc = await baseSepoliaRpc(options);
-    const payer = addressTopic(order.payer);
-    const nonce = order.nonce.toLowerCase();
+    const payer = addressTopic(order.authorization.from);
+    const nonce = order.authorization.nonce.toLowerCase();
     const call = {
       to: BASE_SEPOLIA_USDC.asset,
       data: authorizationStateSelector + payer.slice(2) + nonce.slice(2),
@@ -224,6 +325,7 @@ export async function reconcileTransferOnChain({
       if (
         logs.length !== 1 ||
         !log ||
+        log.removed ||
         log.address.toLowerCase() !== BASE_SEPOLIA_USDC.asset.toLowerCase() ||
         log.data !== "0x" ||
         log.topics.map((topic) => topic.toLowerCase()).join() !== topics.join()
@@ -236,6 +338,6 @@ export async function reconcileTransferOnChain({
     }
     throw new Error();
   } catch {
-    throw new Error("Base Sepolia USDC authorization outcome could not be reconciled");
+    return { state: "pending" };
   }
 }

@@ -78,3 +78,41 @@ The scoped Turbo gate passed all 39 tasks, including four seller tests and 57 sh
 ### Open questions
 
 The J78 profile/configuration validator is outside the owned settlement paths. Registering `min-confirmations` as a named open parameter remains spec and configuration work. The receipt IRI denotes a sketch pending the vocabulary PR. Live Base Sepolia RPC behavior and the public facilitator are covered by the later deployed acceptance run.
+
+## Fix 2
+
+| Brief item | Change | Regression coverage |
+| --- | --- | --- |
+| 1. Random nonce and atomic order state | The payer reserves the order ID, once-key and agreement instalment before it obtains 32 random bytes or signs. It saves the approved order and both signed headers before dispatch. Rebuilds read the stored bytes. The reservation survives a failed admission, completion and reorg. Acceptance atomically records order ID and the chain, token, authorizer and nonce scope. | Shop tests pause reservation and race rebuilt payers, compare independent random nonces and exact retry bytes, retain the reservation after admission fails, race acceptance, and reject reused order and nonce keys after a reorg. |
+| 2. Stored-order receipt binding | The payer compares the pinned shop's JWS with the persisted authorizer, resource, agreement, terms digest, order ID and payment fields. RPC receives the stored authorization and its token signature. | The shop signs forged payer, resource, agreement, terms and order claims with the real test shop key. The payer rejects them before RPC or receipt admission. |
+| 3. Exact USDC call and events | The verifier pins Base Sepolia USDC, checks the transaction by hash, matches the direct `transferWithAuthorization` ABI arguments and signature, and verifies `AuthorizationUsed` followed by `Transfer` from the token. | RPC fixtures retain matching logs while changing the transaction target, selector, authorization arguments, signature or hash. Tests also exercise changed logs and the valid signature bytes overload. |
+| 4. Canonical confirmations and reorgs | The verifier records inclusion and observed head hashes and heights, checks the observed head still anchors the canonical lookup, and counts inclusion as one. Depth is fixed per configuration and restricted to 1, 3, 6, 12 or 32. A later canonical block replacement persists `reconciliation-required`. Base Sepolia sequencer depth does not establish L1 finality. | Tests exercise allowed depths, rejection of configuration changes on rebuild, inclusion at depth one, unstable head, stale inclusion, reorg persistence across rebuilds and refusal of replacement orders. |
+| 5. Pending evidence | Missing or unavailable RPC data, an unsettled view and insufficient depth yield `pending`. The payer retains an authenticated receipt and can recheck after the authorization expires without making a new paid request. | Tests distinguish pending evidence from canonical reverts and mismatches, and complete a persisted receipt after expiry without sending another payment. |
+| 6. Pre-signing requirements | Quote admission checks resource, exact EIP-3009, pinned chain, asset, payee and advertised domain. Signing uses the deployment's fixed EIP-712 domain. | Quote mutations cover resource, scheme, transfer method, chain, token, payee, domain name and version. The positive test recovers the authorizer using the pinned domain. |
+| 7. Separate Answerable messages | `ANSWERABLE-ORDER` carries the wallet-signed order correlation, including method, resource and nonce. The Ed25519 shop JWS is a separate Answerable receipt in the response body. The x402 payment headers use their standard payloads. | Seller tests reject missing, edited, moved or wrongly signed correlations before the facilitator. Shop tests assert CORS, exact correlation retry bytes and echoed order claims. |
+| 8. Facilitator evidence | The payer obtains the lookup hash from the shop JWS and verifies it on chain. A facilitator response can be preserved as supporting evidence. When the shop's chain hook is enabled, the facilitator hash is a hint for discovery. | The shop integration accepts independently proven transfers with absent, contradictory or malformed `PAYMENT-RESPONSE` evidence. The chain hook tests cover an incorrect hash, a pending reply and a facilitator disconnect. The HTTP client test retains contradictory settlement echoes as supporting evidence. |
+
+### Host API and runtime behavior
+
+Construct the real HTTP `X402Suite` with `http.orders: ShopOrderStore`, a trusted Base Sepolia RPC URL and `minimumConfirmations`. Use one durable store across payer instances. `InMemoryShopOrderStore` is the single-process test implementation. The store specifies the atomic reservation and acceptance contracts and holds the signed bytes needed on restart. If reservation succeeds but the signed order cannot be saved, the reservation stays in place and the same order reports `pending`. The host supplies the already admitted payment order and the receipt admission callback for the enclosing Answerable message.
+
+Call `settleResource(order)` with the original protocol objects, including after a rebuild. A `SettlementError` with reason `pending` lets the host wait and recheck. `reconcileResource(orderId)` rechecks completed orders and reports `reconciliation-required` when the inclusion block is orphaned. The host should use that state when reconciling its ledger. The original reservation and acceptance keys remain permanent. The host can use `reconcileTransferOnChain({ rpcUrl, expected })` with the stored full authorization and signature to inspect the original payment. A deployed durable payer store and ledger reconciliation are host integration work.
+
+The local exact-EVM spec describes a direct token call. The tests cover direct calls and reject a forwarder fixture even when both logs match. The live facilitator's call shape is unverified in the offline environment. If it uses a forwarder or multicall, this verifier will require invocation-level evidence for the decoded inner call and its logs before that path can be admitted.
+
+### Verification
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+export VITEST_MAX_WORKERS=2
+npx --no-install turbo run lint build typecheck \
+  @jeswr/app-errand-test-shop#test @jeswr/x402-seller#test \
+  --filter=@jeswr/app-errand-test-shop... --concurrency=1 --env-mode=loose \
+  --cache-dir=/tmp/erl-shop-fix2-turbo
+pnpm --filter @jeswr/agent-reference exec vitest run test/settlement --maxWorkers=2
+pnpm run lint:root
+```
+
+The dependency-inclusive Turbo command with all test tasks stalled in the guarded-fetch loopback tests. A focused run of `test/node.test.ts` reproduced `listen EPERM` on `127.0.0.1`, and a direct Node listener probe reproduced the same sandbox restriction. The command above runs the dependency-inclusive lint, build and typecheck tasks and the lane's offline tests.
+
+The scoped Turbo gate passed all 39 tasks, including 92 shop tests and 4 seller tests. The agent-reference settlement suite passed 397 tests across 22 files. The standalone root lint passed, including the SDK layer, codegen, RDF discipline and app duplication guards.

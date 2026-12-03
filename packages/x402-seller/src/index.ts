@@ -8,7 +8,14 @@ import {
 } from "@jeswr/agent-reference/settlement/eip3009";
 import type { FacilitatorClient } from "@jeswr/agent-reference/settlement/x402/facilitator-http";
 import { transportUrl } from "@jeswr/agent-reference/settlement/x402/network-io";
-import type { ExpectedTransfer } from "@jeswr/agent-reference/settlement/x402/onchain";
+import {
+  type ExpectedTransfer,
+  OnchainEvidenceError,
+} from "@jeswr/agent-reference/settlement/x402/onchain";
+import {
+  ANSWERABLE_ORDER_HEADER,
+  verifyOrderMessage,
+} from "@jeswr/agent-reference/settlement/x402/order-message";
 import {
   loadShopSigningKey,
   PAYEE_RECEIPT_PROFILE,
@@ -18,17 +25,13 @@ import {
 } from "@jeswr/agent-reference/settlement/x402/payee-receipt";
 import {
   BASE_SEPOLIA_USDC,
-  ERRAND_RESOURCE_BINDING,
-  errandBindingSchema,
   facilitatorVerificationSchema,
-  matchesSettlement,
   type PaymentRequirements,
   type PaymentResource,
   type RealSettlementResponse,
   realHeaders,
   realRequirementsSchema,
   realSettlementResponseSchema,
-  resourceNonce,
   X402_HEADERS,
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
 import { InMemoryNonceStore, type NonceStore, type StoredReply } from "./nonce-store.js";
@@ -96,7 +99,6 @@ export function paymentRequired(resource: PricedResource): Response {
           resource: resource.resource,
           accepts: [resource.requirements],
           error,
-          extensions: { [ERRAND_RESOURCE_BINDING]: true },
         }),
         "Cache-Control": "no-store",
       },
@@ -144,8 +146,6 @@ function failureFrom(settlement: RealSettlementResponse): Response {
 
 export interface ChainCheck {
   expected: ExpectedTransfer;
-  validAfter: string;
-  validBefore: string;
   txHash?: string;
 }
 
@@ -197,20 +197,20 @@ export async function createX402Seller({
       if (header === null) return paymentRequired(priced);
 
       const time = now();
-      const checked = validatePayment(header, priced, time);
+      const correlation = request.headers.get(ANSWERABLE_ORDER_HEADER);
+      const checked = correlation && validatePayment(header, correlation, priced, time);
       if (!checked) return Response.json({ error: "invalid_payload" }, { status: 400 });
       const { payload, binding } = checked;
-      const { orderId, termsDigest } = binding;
+      const { orderId, agreement, termsDigest } = binding;
       const auth = payload.payload.authorization;
-      // The commitment is only interpreted by Errand. Keep caller-controlled extensions
-      // out of upstream facilitator hooks such as gas sponsorship.
+      // Keep caller-controlled extensions out of upstream hooks such as gas sponsorship.
       const facilitatorPayment = { ...payload, extensions: undefined };
       const nonceKey = authorizationOnceKey(BASE_SEPOLIA_USDC.domain, auth);
       let claim: Awaited<ReturnType<NonceStore["claim"]>>;
       try {
         claim = await nonces.claim({
           key: nonceKey,
-          fingerprint: digestOf(header),
+          fingerprint: digestOf([header, correlation]),
           expiresAt: Number(auth.validBefore),
           now: time,
         });
@@ -258,57 +258,58 @@ export async function createX402Seller({
 
         const expected: ExpectedTransfer = {
           network: requirements.network,
-          asset: requirements.asset.toLowerCase(),
-          payer: auth.from.toLowerCase(),
-          payTo: auth.to.toLowerCase(),
-          amount: auth.value,
-          nonce: auth.nonce.toLowerCase(),
+          asset: requirements.asset,
+          authorization: auth,
+          signature: payload.payload.signature,
         };
-        const check = (txHash?: string) =>
-          confirmOnChain?.({
-            expected: { ...expected },
-            validAfter: auth.validAfter,
-            validBefore: auth.validBefore,
-            txHash,
-          });
-        let txHash = retry.settlement?.success ? retry.settlement.transaction : undefined;
-        // A facilitator may reject /verify on the consumed nonce. Check the chain, if configured,
-        // or retry /settle with exactly the original authorization.
-        const recovered = attemptedSettlement && !txHash ? await check() : undefined;
-        txHash ??= recovered;
+        const check = (txHash?: string) => confirmOnChain?.({ expected, txHash });
+        const hint = () => retry?.settlement?.transaction || undefined;
+        let txHash: string | undefined;
+        if (attemptedSettlement && confirmOnChain) txHash = await check(hint());
+        if (txHash === undefined && !confirmOnChain && retry.settlement?.success)
+          txHash = retry.settlement.transaction;
         if (txHash === undefined) {
           const settleTime = now();
           if (!validWindow(auth, settleTime, requirements.maxTimeoutSeconds))
             return failedPayment("invalid_payload");
           attemptedSettlement = true;
-          const settlement = realSettlementResponseSchema.parse(
-            await facilitator.settle(
-              structuredClone(facilitatorPayment),
-              settleTime,
-              structuredClone(requirements),
-            ),
-          );
-          if (!matchesSettlement(settlement, payload)) throw new Error();
-          retry.settlement = { ...settlement, extensions: undefined };
-          if (!settlement.success) return failureFrom(settlement);
-          txHash = settlement.transaction;
+          let settlement: RealSettlementResponse | undefined;
+          try {
+            settlement = realSettlementResponseSchema.parse(
+              await facilitator.settle(
+                structuredClone(facilitatorPayment),
+                settleTime,
+                structuredClone(requirements),
+              ),
+            );
+            retry.settlement = { ...settlement, extensions: undefined };
+          } catch (error) {
+            if (!confirmOnChain) throw error;
+          }
+          if (confirmOnChain) txHash = await check(hint());
+          else if (settlement?.success) txHash = settlement.transaction;
+          if (txHash === undefined) {
+            if (settlement) return failureFrom(settlement);
+            throw new Error();
+          }
         }
         txHash = bytes32Schema.parse(txHash).toLowerCase();
-        if (
-          confirmOnChain &&
-          recovered === undefined &&
-          (await check(txHash))?.toLowerCase() !== txHash
-        )
-          throw new Error();
 
         const receipt = {
+          type: "receipt",
           profile: PAYEE_RECEIPT_PROFILE,
           jws: await signPayeeReceipt(key, {
-            ...expected,
+            network: expected.network,
+            asset: expected.asset.toLowerCase(),
+            payer: auth.from.toLowerCase(),
+            payTo: auth.to.toLowerCase(),
+            amount: auth.value,
+            nonce: auth.nonce.toLowerCase(),
             profile: PAYEE_RECEIPT_PROFILE,
             txHash,
             resource: resource.url,
             orderId,
+            agreement,
             termsDigest,
             iat: now(),
           }),
@@ -320,7 +321,13 @@ export async function createX402Seller({
         await nonces.complete(nonceKey, claim.token, reply);
         completed = true;
         return replyTo(reply);
-      } catch {
+      } catch (error) {
+        if (error instanceof OnchainEvidenceError && error.reason === "pending") {
+          const transaction = retry?.settlement?.transaction;
+          return transaction
+            ? failedPayment("settlement_pending", transaction)
+            : Response.json({ error: "settlement_pending" }, { status: 503 });
+        }
         return Response.json({ error: "Payment processing failed" }, { status: 502 });
       } finally {
         if (!completed) {
@@ -348,7 +355,7 @@ function validWindow(
   return start < current && current < end && end - current <= BigInt(maxTimeoutSeconds);
 }
 
-function validatePayment(header: string, priced: PricedResource, now: number) {
+function validatePayment(header: string, correlation: string, priced: PricedResource, now: number) {
   try {
     const requirements = realRequirementsSchema.parse(priced.requirements);
     const payload = realHeaders.parseSignature(header);
@@ -361,13 +368,14 @@ function validatePayment(header: string, priced: PricedResource, now: number) {
       !validWindow(auth, now, requirements.maxTimeoutSeconds)
     )
       return undefined;
-    const binding = errandBindingSchema.parse(payload.extensions?.[ERRAND_RESOURCE_BINDING]);
-    // Recompute the signed nonce to prevent reuse at a different same-price resource.
-    if (
-      auth.nonce.toLowerCase() !== resourceNonce(priced.method, priced.resource.url, binding) ||
-      recoverAuthorization(BASE_SEPOLIA_USDC.domain, auth, signature) !== auth.from.toLowerCase()
-    )
+    if (recoverAuthorization(BASE_SEPOLIA_USDC.domain, auth, signature) !== auth.from.toLowerCase())
       return undefined;
+    const binding = verifyOrderMessage(correlation, {
+      method: priced.method,
+      resource: priced.resource.url,
+      nonce: auth.nonce,
+      authorizer: auth.from,
+    });
     return { payload, binding };
   } catch {
     return undefined;

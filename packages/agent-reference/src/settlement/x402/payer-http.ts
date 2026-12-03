@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
 import type { PublicKeyRecord } from "../../mechanisms/jws.js";
-import { SettlementError } from "../adapter.js";
-import { authorizationOnceKey } from "../eip3009.js";
+import { invalid, SettlementError } from "../adapter.js";
 import type { HttpExchange } from "../http.js";
 import {
   boundedFetch,
@@ -11,23 +10,23 @@ import {
   x402Transport,
 } from "./network-io.js";
 import {
+  checkRecordedBlock,
   confirmTransferOnChain,
+  type ExpectedTransfer,
+  OnchainEvidenceError,
   reconcileTransferOnChain,
   type TransferConfirmation,
+  validConfirmationDepth,
 } from "./onchain.js";
+import { ANSWERABLE_ORDER_HEADER } from "./order-message.js";
+import type { ShopOrderStore, StoredShopOrder, StoredShopReceipt } from "./order-store.js";
 import {
   PAYEE_RECEIPT_PROFILE,
   type PayeeReceipt,
   type PayeeReceiptBinding,
   verifyPayeeReceipt,
 } from "./payee-receipt.js";
-import {
-  BASE_SEPOLIA_USDC,
-  type PaymentPayload,
-  type RealSettlementResponse,
-  realHeaders,
-  X402_HEADERS,
-} from "./real-objects.js";
+import { type RealSettlementResponse, realHeaders, X402_HEADERS } from "./real-objects.js";
 
 export interface X402HttpOptions {
   /** The shop origin whose identity and account the host has already authenticated. */
@@ -36,32 +35,13 @@ export interface X402HttpOptions {
   fetch?: FetchFn;
   rpcFetch?: FetchFn;
   minimumConfirmations: number;
-  /** Share a durable, atomically updated store across payer instances to reject receipt replay. */
-  seenNonces: SeenNonceStore;
+  /** Share a durable order store across payer instances. */
+  orders: ShopOrderStore;
 }
 
-export interface ShopPaymentResult {
-  exchange: HttpExchange;
+export interface ShopPaymentResult extends StoredShopReceipt {
   receipt: PayeeReceipt;
-  receiptJws: string;
   confirmation: TransferConfirmation;
-  supportingEvidence?: RealSettlementResponse;
-}
-
-/** Atomically record a new rail/asset/payer/nonce key and return false if it already exists. */
-export interface SeenNonceStore {
-  claim(key: string): boolean | Promise<boolean>;
-}
-
-/** Suitable for tests and a single process. */
-export class InMemorySeenNonceStore implements SeenNonceStore {
-  private readonly keys = new Set<string>();
-
-  claim(key: string): boolean {
-    if (this.keys.has(key)) return false;
-    this.keys.add(key);
-    return true;
-  }
 }
 
 export class SettledWithoutReceiptError extends SettlementError {
@@ -71,9 +51,7 @@ export class SettledWithoutReceiptError extends SettlementError {
 }
 
 interface ApprovedPayment {
-  orderId: string;
-  termsDigest: string;
-  payTo: string;
+  agreement: string;
   identity: PublicKeyRecord;
   now: () => number;
 }
@@ -86,7 +64,6 @@ export class ShopHttpTransport {
   private readonly rpcFetch?: FetchFn;
   private readonly rpcUrl: string;
   private readonly minimumConfirmations: number;
-  private readonly seenNonces: SeenNonceStore;
 
   constructor(options: X402HttpOptions) {
     try {
@@ -97,9 +74,18 @@ export class ShopHttpTransport {
       this.issueRequest = options.fetch ?? x402Transport(origin, timeoutMs, 65_536);
       this.rpcFetch = options.rpcFetch;
       this.minimumConfirmations = options.minimumConfirmations;
-      this.seenNonces = options.seenNonces;
-      if (typeof this.seenNonces?.claim !== "function") throw new Error();
-      if (!Number.isSafeInteger(this.minimumConfirmations) || this.minimumConfirmations < 1)
+      const store = options.orders;
+      if (
+        !validConfirmationDepth(this.minimumConfirmations) ||
+        ![
+          store?.reserve,
+          store?.get,
+          store?.saveSigned,
+          store?.saveReceipt,
+          store?.accept,
+          store?.voidCompletion,
+        ].every((method) => typeof method === "function")
+      )
         throw new Error();
     } catch {
       throw new Error("Invalid x402 HTTP payer configuration");
@@ -112,6 +98,7 @@ export class ShopHttpTransport {
       url.origin !== this.origin ||
       !["GET", "POST"].includes(input.method) ||
       input.body !== null ||
+      input.headers.has(ANSWERABLE_ORDER_HEADER) ||
       Object.values(X402_HEADERS).some((name) => input.headers.has(name))
     )
       throw new Error("Invalid shop resource request");
@@ -149,69 +136,95 @@ export class ShopHttpTransport {
     }
   }
 
-  claimReceipt(payload: PaymentPayload): boolean | Promise<boolean> {
-    return this.seenNonces.claim(
-      authorizationOnceKey(BASE_SEPOLIA_USDC.domain, payload.payload.authorization),
+  checkRecordedBlock(confirmation: TransferConfirmation) {
+    return checkRecordedBlock(
+      { rpcUrl: this.rpcUrl, fetch: this.rpcFetch },
+      confirmation,
+      this.minimumConfirmations,
     );
   }
 
   async settle(
-    request: Request,
+    order: StoredShopOrder,
     signature: string,
-    payload: PaymentPayload,
+    correlation: string,
     approved: ApprovedPayment,
+    cachedReceipt: StoredShopReceipt | undefined,
+    saveReceipt: (receipt: StoredShopReceipt) => Promise<StoredShopReceipt>,
   ): Promise<ShopPaymentResult> {
-    const auth = payload.payload.authorization;
-    const { asset, network } = payload.accepted;
+    const request = this.snapshot(new Request(order.resource, { method: order.method }));
+    const { authorization, signature: tokenSignature } = order.payload.payload;
+    const { asset, network } = order.payload.accepted;
+    const chainOrder: ExpectedTransfer = {
+      asset,
+      network,
+      authorization,
+      signature: tokenSignature,
+    };
     const expected: PayeeReceiptBinding = {
       profile: PAYEE_RECEIPT_PROFILE,
       network,
       asset: asset.toLowerCase(),
-      payer: auth.from.toLowerCase(),
-      payTo: approved.payTo.toLowerCase(),
-      amount: auth.value,
-      nonce: auth.nonce.toLowerCase(),
-      resource: request.url,
-      orderId: approved.orderId,
-      termsDigest: approved.termsDigest,
+      payer: authorization.from.toLowerCase(),
+      payTo: authorization.to.toLowerCase(),
+      amount: authorization.value,
+      nonce: authorization.nonce.toLowerCase(),
+      resource: order.resource,
+      orderId: order.facts.id,
+      agreement: approved.agreement,
+      termsDigest: order.facts.agreement,
     };
-    if (expected.payTo !== auth.to.toLowerCase()) throw new Error("Unbound shop recipient");
+    if (cachedReceipt) return this.confirmReceipt(cachedReceipt, expected, chainOrder, approved);
+
     const rpc = { rpcUrl: this.rpcUrl, fetch: this.rpcFetch };
-    const retryable = () => approved.now() < Number(auth.validBefore);
-    const reconcile = async () => {
-      const result = await reconcileTransferOnChain({
-        ...rpc,
-        expected,
-        validAfter: auth.validAfter,
-        validBefore: auth.validBefore,
-      });
-      if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
+    const retryable = () => {
+      const now = BigInt(approved.now());
+      return BigInt(authorization.validAfter) < now && now < BigInt(authorization.validBefore);
     };
-    if (!retryable()) {
-      await reconcile();
-      throw new Error("Shop authorization expired");
-    }
+    const reconcile = async () => {
+      const result = await reconcileTransferOnChain({ ...rpc, expected: chainOrder });
+      if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
+      if (result.state === "pending") throw new SettlementError("pending");
+    };
     for (const retry of [false, true]) {
-      try {
-        return await this.sendPayment(request, signature, expected, approved);
-      } catch (error) {
+      if (!retryable()) {
         await reconcile();
-        if (retry || !retryable()) throw error;
+        return invalid("authorization-expired");
+      }
+      try {
+        const candidate = await this.sendPayment(request, signature, correlation);
+        const receipt = await this.verifyReceipt(candidate, expected, approved);
+        let stored: StoredShopReceipt;
+        try {
+          stored = await saveReceipt(candidate);
+        } catch {
+          throw new SettlementError("pending");
+        }
+        return await this.confirmReceipt(
+          stored,
+          expected,
+          chainOrder,
+          approved,
+          stored.receiptJws === candidate.receiptJws ? receipt : undefined,
+        );
+      } catch (error) {
+        if (error instanceof SettlementError) throw error;
+        await reconcile();
+        if (retry) throw new SettlementError("pending");
       }
     }
-    throw new Error("Shop receipt unavailable");
+    throw new SettlementError("pending");
   }
 
   private async sendPayment(
     request: Request,
     signature: string,
-    expected: PayeeReceiptBinding,
-    approved: ApprovedPayment,
-  ): Promise<ShopPaymentResult> {
+    correlation: string,
+  ): Promise<StoredShopReceipt> {
     const { body, evidenceHeader } = await boundedFetch(
       this.issueRequest,
       request,
-      { headers: { [X402_HEADERS.signature]: signature } },
+      { headers: { [X402_HEADERS.signature]: signature, [ANSWERABLE_ORDER_HEADER]: correlation } },
       async (response, signal) => {
         if (response.status !== 200) {
           void response.body?.cancel().catch(() => {});
@@ -230,6 +243,8 @@ export class ShopHttpTransport {
       !("receipt" in body) ||
       typeof body.receipt !== "object" ||
       body.receipt === null ||
+      !("type" in body.receipt) ||
+      body.receipt.type !== "receipt" ||
       !("jws" in body.receipt) ||
       typeof body.receipt.jws !== "string" ||
       !("profile" in body.receipt) ||
@@ -237,20 +252,6 @@ export class ShopHttpTransport {
     )
       throw new Error("Missing shop receipt");
 
-    const receiptJws = body.receipt.jws;
-    const receipt = await verifyPayeeReceipt(
-      receiptJws,
-      approved.identity,
-      expected,
-      approved.now(),
-    );
-    const confirmation = await confirmTransferOnChain({
-      rpcUrl: this.rpcUrl,
-      fetch: this.rpcFetch,
-      txHash: receipt.txHash,
-      expected,
-      minimumConfirmations: this.minimumConfirmations,
-    });
     let supportingEvidence: RealSettlementResponse | undefined;
     if (evidenceHeader !== null) {
       try {
@@ -270,10 +271,49 @@ export class ShopHttpTransport {
             : {},
         body,
       },
-      receipt,
-      receiptJws,
-      confirmation,
+      receiptJws: body.receipt.jws,
       supportingEvidence,
     };
+  }
+
+  private async verifyReceipt(
+    candidate: StoredShopReceipt,
+    expected: PayeeReceiptBinding,
+    approved: ApprovedPayment,
+  ): Promise<PayeeReceipt> {
+    try {
+      return await verifyPayeeReceipt(
+        candidate.receiptJws,
+        approved.identity,
+        expected,
+        approved.now(),
+      );
+    } catch {
+      return invalid("receipt-mismatch");
+    }
+  }
+
+  private async confirmReceipt(
+    candidate: StoredShopReceipt,
+    expected: PayeeReceiptBinding,
+    chainOrder: ExpectedTransfer,
+    approved: ApprovedPayment,
+    verified?: PayeeReceipt,
+  ): Promise<ShopPaymentResult> {
+    const receipt = verified ?? (await this.verifyReceipt(candidate, expected, approved));
+    try {
+      const confirmation = await confirmTransferOnChain({
+        rpcUrl: this.rpcUrl,
+        fetch: this.rpcFetch,
+        txHash: receipt.txHash,
+        expected: chainOrder,
+        minimumConfirmations: this.minimumConfirmations,
+      });
+      return { ...candidate, receipt, confirmation };
+    } catch (error) {
+      if (error instanceof OnchainEvidenceError && error.reason === "receipt-mismatch")
+        return invalid("receipt-mismatch");
+      throw new SettlementError("pending");
+    }
   }
 }

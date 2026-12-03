@@ -8,8 +8,11 @@ import {
 import { type FetchFn, transportUrl } from "@jeswr/agent-reference/settlement/x402/network-io";
 import {
   confirmTransferOnChain,
+  OnchainEvidenceError,
   reconcileTransferOnChain,
+  validConfirmationDepth,
 } from "@jeswr/agent-reference/settlement/x402/onchain";
+import { ANSWERABLE_ORDER_HEADER } from "@jeswr/agent-reference/settlement/x402/order-message";
 import {
   BASE_SEPOLIA_USDC,
   X402_HEADERS,
@@ -77,18 +80,25 @@ function shopChainCheck(env: NodeJS.ProcessEnv, fetch?: FetchFn): ConfirmOnChain
   const { ERRAND_SHOP_RPC_URL: url, ERRAND_SHOP_MIN_CONFIRMATIONS: depth } = env;
   if (url === undefined && depth === undefined) return undefined;
   const minimumConfirmations = Number(depth);
-  if (!url || !Number.isSafeInteger(minimumConfirmations) || minimumConfirmations < 1)
-    throw new Error();
+  if (!url || !validConfirmationDepth(minimumConfirmations)) throw new Error();
   const rpcUrl = transportUrl(url).href;
-  return async ({ expected, txHash, validAfter, validBefore }) => {
+  return async ({ expected, txHash }) => {
     const rpc = { rpcUrl, fetch, expected };
-    if (!txHash) {
-      const state = await reconcileTransferOnChain({ ...rpc, validAfter, validBefore });
-      if (state.state === "unused") return undefined;
-      txHash = state.txHash;
+    if (txHash) {
+      try {
+        await confirmTransferOnChain({ ...rpc, txHash, minimumConfirmations });
+        return txHash;
+      } catch (error) {
+        if (!(error instanceof OnchainEvidenceError)) throw error;
+      }
     }
-    await confirmTransferOnChain({ ...rpc, txHash, minimumConfirmations });
-    return txHash;
+    const state = await reconcileTransferOnChain(rpc);
+    if (state.state === "settled") {
+      await confirmTransferOnChain({ ...rpc, txHash: state.txHash, minimumConfirmations });
+      return state.txHash;
+    }
+    if (state.state === "unused" && !txHash) return undefined;
+    throw new OnchainEvidenceError("pending");
   };
 }
 
@@ -152,7 +162,7 @@ export async function createShop(env: NodeJS.ProcessEnv, deps: ShopDependencies 
           {
             headers: {
               "Access-Control-Allow-Methods": method,
-              "Access-Control-Allow-Headers": `Content-Type, ${X402_HEADERS.signature}`,
+              "Access-Control-Allow-Headers": `Content-Type, ${X402_HEADERS.signature}, ${ANSWERABLE_ORDER_HEADER}`,
             },
           },
         );

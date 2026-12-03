@@ -52,7 +52,9 @@ export class SettlementError extends Error {
       | "source-not-authoritative"
       | "terms-digest-mismatch"
       | "unsigned-not-allowed"
-      | "settled-without-receipt",
+      | "settled-without-receipt"
+      | "pending"
+      | "reconciliation-required",
     readonly protocolCode?: string,
     readonly exchange?: HttpExchange,
   ) {
