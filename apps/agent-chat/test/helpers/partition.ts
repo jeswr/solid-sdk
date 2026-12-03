@@ -26,9 +26,9 @@ function mine(): boolean {
   return owner === part;
 }
 
-/** Registrations seen so far, and how many of them this part kept. */
-export function partitionCounts(): { readonly seen: number; readonly kept: number } {
-  return { seen: next, kept: counts.get(part) ?? 0 };
+/** Registrations numbered so far, in every part alike. */
+export function partitionCounts(): { readonly seen: number } {
+  return { seen: next };
 }
 
 type Each = (typeof it)["each"];
@@ -38,7 +38,13 @@ export const partitionedIt = new Proxy(it, {
     return mine() ? Reflect.apply(target, self, args) : undefined;
   },
   get(target, key, receiver) {
-    if (key !== "each") return Reflect.get(target, key, receiver);
+    const value = Reflect.get(target, key, receiver);
+    // `it.only`, `it.skip`, `it.concurrent` and the rest would register in every part.
+    if (key !== "each") {
+      if (typeof value === "function")
+        throw new TypeError(`it.${String(key)} is not supported in a partitioned test module`);
+      return value;
+    }
     const each = (...table: Parameters<Each>) => {
       const register = (target.each as (...cases: Parameters<Each>) => unknown)(...table);
       return (...args: unknown[]) =>
@@ -48,7 +54,11 @@ export const partitionedIt = new Proxy(it, {
   },
 }) as typeof it;
 
-/** Wraps a suite body so that a suite left without tests in this part is not empty. */
+/**
+ * Wraps a suite body so that a suite left without tests in this part is not empty. Suite
+ * bodies must register their tests synchronously; a suite that only nests other suites gets
+ * a placeholder it does not need, which is harmless.
+ */
 function filled(args: unknown[]): unknown[] {
   return args.map((arg) => {
     if (typeof arg !== "function") return arg;

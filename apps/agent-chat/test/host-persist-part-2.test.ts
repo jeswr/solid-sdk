@@ -2,4 +2,5 @@
 import { hostPersistPart } from "./helpers/host-persist-parts.js";
 
 // One of four parts of the engine host persistence tests; see helpers/host-persist-suite.ts.
-await hostPersistPart(1);
+// The file name selects the part.
+await hostPersistPart(import.meta.url);
