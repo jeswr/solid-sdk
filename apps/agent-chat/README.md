@@ -34,8 +34,8 @@ The mandate supports per-purchase and calendar-month limits. Weekly budgets and 
 require a mandate vocabulary change. **What it can do** shows the active mandate rules and the
 engine's spending meters. Setting, raising, or turning off a limit signs a new mandate
 version and its matching representation. **Stop** signs a control instruction immediately
-without a passkey. **Resume** requires a passkey. **Start over** clears both modes' saved
-sessions and keys after a hold.
+without a passkey. **Resume** requires a passkey. **Start over** clears the standard
+and demo saved sessions and keys after a hold.
 
 ## Signing and local storage
 
@@ -92,6 +92,53 @@ register, and Fleet needs a trust decision.
 
 A browser cannot detect when a whole saved session has been rolled back to an older
 version. Detecting a whole-session rollback requires a counter outside browser storage.
+
+## Test-real mode
+
+Build the workspace dependencies first. From this directory, build and preview the
+opt-in shell.
+
+```bash
+VITE_ERRAND_SHOP_ORIGIN=https://shop.example pnpm run build:real
+pnpm run preview --mode real
+```
+
+Open `/?mode=test-real`. The app navigates to `test-real.html` with the query intact so
+the browser can apply its dedicated CSP. Adding `demo=1` selects demo and its original
+policy. The real build writes to `dist-real`. Standard, Pages and standalone artifact
+builds exclude the mode.
+
+The real build accepts these public configuration values. Use HTTPS, or HTTP on
+loopback for local fixtures. Keep credentials and API keys out of Vite environment
+values. The policy uses only the configured origins and covers the page and its blob
+worker.
+
+| Variable | Value |
+| --- | --- |
+| `VITE_ERRAND_SHOP_ORIGIN` | Origin of the test shop |
+| `VITE_ERRAND_MODEL_PROXY` | Public model proxy endpoint |
+| `VITE_ERRAND_MODEL` | Optional model identifier for the proxy adapter |
+| `VITE_ERRAND_RPC_URL` | Public Base Sepolia RPC endpoint for the connection policy |
+| `VITE_ERRAND_POD_ORIGIN` | Origin of the tester's pod for the connection policy |
+
+Serve `test-real.html` at the configured base path. If the host also emits a CSP
+response header, it needs to allow the same test origins and blob worker on that one
+page. The checked-in Vercel policy is for the public build.
+
+`networkedWorld({ origin, fetch })` reads `GET /api/catalogue` and
+`GET /api/products/:id`. The provisional contract is `{ items: [product, ...] }`
+for the catalogue and a single `product` object for the detail endpoint. Each product
+has `id`, `name`, `description` and `price` with a decimal major-unit `amount`
+(number or string, up to two decimal places) and a `currency` of `USDC` or an
+uppercase three-letter code.
+IDs use letters, digits, underscores or hyphens initially, with dots and colons
+also allowed after the first character. The host gates catalogue access and the
+transport makes credential-free reads with redirects disabled.
+
+The shell uses its own local session and platform passkey. Its model integration
+point is `createRealModelSample()`, which loads `createModelProxyAdapter()` when a
+proxy endpoint is configured. The adapter is a stub in this slice. Model turns
+require a live sample. Purchases, mortgage tools and trace export are unavailable.
 
 ## Commands
 

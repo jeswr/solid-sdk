@@ -35,6 +35,7 @@ import {
 } from "@jeswr/agent-reference/host";
 import { base64url, compactVerify, decodeJwt, importJWK } from "jose";
 import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
+import { type AppMode, sessionMode } from "../mode.js";
 import { PRINCIPAL } from "../presentation.js";
 import {
   browserPeers,
@@ -85,6 +86,7 @@ import type {
   ProductQuery,
   PurchaseProgress,
   ShoppingTools,
+  World,
 } from "./tools.js";
 import { compactTrace, stepsForExport, traceForExport } from "./trace.js";
 import {
@@ -95,6 +97,7 @@ import {
   ERRAND,
   encodePayload,
   feesFor,
+  fictionalWorld,
   HOUR,
   hasSessionKeys,
   INVOICE,
@@ -104,7 +107,6 @@ import {
   newUrn,
   operation,
   PaymentHistoryError,
-  PRODUCTS,
   PROTECTION,
   PROTECTION_PLAN,
   PROVIDER,
@@ -118,7 +120,7 @@ import {
   traceParties,
 } from "./world.js";
 
-type World = Awaited<ReturnType<typeof createWorld>>;
+type FictionalRuntime = Awaited<ReturnType<typeof createWorld>>;
 type ApprovalIntent = ReturnType<AgentRuntime["pendingApprovals"]>[number]["intent"];
 type Input = Parameters<NonNullable<OperationHandler["intentForInvoke"]>>[1];
 
@@ -172,7 +174,7 @@ export interface EngineHostOptions extends PrincipalSigner {
 
 export interface MandateDrafts {
   readonly mandate: OwnerMandate;
-  readonly representation: ReturnType<World["representationDraft"]>;
+  readonly representation: ReturnType<FictionalRuntime["representationDraft"]>;
   readonly replacement?: { readonly ask: PrincipalAsk; readonly denial: OwnerApproval };
 }
 
@@ -230,7 +232,9 @@ function controlInstruction(action: PrincipalInstruction["action"], sequence: nu
 export class EngineHost {
   readonly tools: ShoppingTools;
 
-  #active?: World;
+  readonly #mode: AppMode;
+  #active?: FictionalRuntime;
+  #market: World;
   #storage?: EngineStorage;
   #peers?: SessionPeers;
   #options?: EngineOpenOptions;
@@ -273,7 +277,7 @@ export class EngineHost {
   #buying = false;
   #application?: Application;
 
-  get #world(): World {
+  get #world(): FictionalRuntime {
     if (!this.#active) throw new Error(this.#halted ? SAVE_FAILED : READ_ONLY);
     return this.#active;
   }
@@ -301,15 +305,35 @@ export class EngineHost {
     payment?: string;
   };
 
-  private constructor(now: () => Date, commit: string) {
+  private constructor(now: () => Date, commit: string, mode: AppMode) {
+    this.#mode = mode;
     this.#recorder = new TraceRecorder();
     this.#now = now;
     this.#commit = commit;
+    const fictionalLending = {
+      compareLenders: () => this.#compare(),
+      applyForDecision: (id: string) => this.#apply(id),
+    };
+    this.#market = fictionalWorld({
+      buyProduct: (id, variant, chatId) => this.#buy(id, variant, chatId),
+      mortgage: fictionalLending,
+    });
+    const mortgage = () => {
+      if (import.meta.env.MODE !== "real") return fictionalLending;
+      const tools = this.#market.mortgage;
+      if (!tools) throw new Error("Mortgage and lender tools are unavailable in test mode.");
+      return tools;
+    };
     const tools: ShoppingTools = {
       searchProducts: (query, instruction) =>
         this.#tool("Search products", () => this.#search(query), true, instruction),
       buyProduct: (productId, variant, chatId, instruction) =>
-        this.#tool("Buy a product", () => this.#buy(productId, variant, chatId), true, instruction),
+        this.#tool(
+          "Buy a product",
+          () => this.#market.buyProduct(productId, variant, chatId),
+          true,
+          instruction,
+        ),
       explainRules: (instruction) =>
         this.#tool(
           "Explain spending rules",
@@ -321,9 +345,14 @@ export class EngineHost {
           instruction,
         ),
       compareLenders: (instruction) =>
-        this.#tool("Compare lenders", () => this.#compare(), true, instruction),
+        this.#tool("Compare lenders", () => mortgage().compareLenders(), true, instruction),
       applyForDecision: (id, instruction) =>
-        this.#tool("Apply for a decision in principle", () => this.#apply(id), true, instruction),
+        this.#tool(
+          "Apply for a decision in principle",
+          () => mortgage().applyForDecision(id),
+          true,
+          instruction,
+        ),
     };
     // Preserve enumeration for callers using the original shopping-only tools listing.
     Object.defineProperties(tools, {
@@ -334,7 +363,11 @@ export class EngineHost {
   }
 
   static async create(options: EngineHostOptions): Promise<EngineHost> {
-    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    const host = new EngineHost(
+      options.now ?? (() => new Date()),
+      options.commit,
+      sessionMode(options),
+    );
     host.#external = options;
     await host.#install(options);
     await host.#step("Open the shopping session", () => host.#recover());
@@ -342,10 +375,14 @@ export class EngineHost {
   }
 
   static async open(options: EngineOpenOptions): Promise<EngineHost> {
-    const host = new EngineHost(options.now ?? (() => new Date()), options.commit);
+    const mode = sessionMode(options);
+    const host = new EngineHost(options.now ?? (() => new Date()), options.commit, mode);
     host.#options = options;
-    const demo = options.demoMode ?? false;
-    host.#storage = options.storage ?? indexedDbEngineStorage(demo);
+    if (import.meta.env.MODE === "real" && mode === "test-real") {
+      const { networkedWorld } = await import("./networked-world.js");
+      host.#market = networkedWorld({ origin: import.meta.env.VITE_ERRAND_SHOP_ORIGIN });
+    }
+    host.#storage = options.storage ?? indexedDbEngineStorage(mode);
     let saved: StoredEngine;
     try {
       saved = await host.#storage.loadControl();
@@ -357,7 +394,7 @@ export class EngineHost {
       return host;
     }
     host.#observe(saved);
-    host.#peers = options.peers ?? browserPeers(demo);
+    host.#peers = options.peers ?? browserPeers(mode);
     try {
       const restoreOwner = (grant: "initial" | "queued") =>
         host.#serial(async () => {
@@ -398,6 +435,10 @@ export class EngineHost {
     }
   }
 
+  get testReal() {
+    return import.meta.env.MODE === "real" && this.#mode === "test-real";
+  }
+
   get deviceKid(): string | undefined {
     return this.#principal?.kid ?? this.#kid;
   }
@@ -420,7 +461,7 @@ export class EngineHost {
     return this.#receipts;
   }
 
-  async archivedReceipts(candidates: Parameters<World["verifyReceipts"]>[0]) {
+  async archivedReceipts(candidates: Parameters<FictionalRuntime["verifyReceipts"]>[0]) {
     await this.#queue;
     const world = this.#active;
     if (!candidates.length || !world) return [];
@@ -445,7 +486,7 @@ export class EngineHost {
     await this.#queue;
     const principal = this.#principal;
     if (!principal) return undefined;
-    const mode = this.#options?.demoMode || this.#external?.demoMode ? "simulated" : "passkey";
+    const mode = this.#mode === "demo" ? "simulated" : "passkey";
     const publicKey = { ...principal.publicJwk };
     return {
       mode,
@@ -618,7 +659,7 @@ export class EngineHost {
           this.#discard();
           try {
             this.#generation = await storage.clear(undefined, undefined, this.#ownerGeneration);
-            await storage.clearOtherMode();
+            if (!this.testReal) await storage.clearOtherMode();
           } catch (error) {
             this.#kid = undefined;
             this.#halted = this.#stopped = true;
@@ -626,9 +667,10 @@ export class EngineHost {
             throw error;
           }
         };
-        if (this.#peers?.withOtherModeLock) await this.#peers.withOtherModeLock(clear);
+        if (!this.testReal && this.#peers?.withOtherModeLock)
+          await this.#peers.withOtherModeLock(clear);
         else await clear();
-        this.#peers?.publish("reset", true);
+        if (!this.testReal) this.#peers?.publish("reset", true);
       } else this.#discard();
       if (restart) {
         this.#halted = false;
@@ -1339,6 +1381,8 @@ export class EngineHost {
 
   trace(forExport = false): Promise<TraceFile & { readonly droppedEvents: number }> {
     return this.#serial(async () => {
+      if (import.meta.env.MODE === "real" && this.testReal && forExport)
+        throw new Error("Trace export is unavailable in test mode.");
       if (this.#halted) throw new Error(SAVE_FAILED);
       if (!this.#options) await this.#recorder.complete();
       const events = this.#recorder.events();
@@ -1371,7 +1415,7 @@ export class EngineHost {
             replacedBy: "Simulated face check in the wider Errand demo",
           },
           { what: "Payment settlement", replacedBy: "Fictional payment provider ledger" },
-          ...(this.#options?.demoMode || this.#external?.demoMode
+          ...(this.#mode === "demo"
             ? [{ what: "Device verification", replacedBy: "Simulated passkey" }]
             : []),
         ],
@@ -1494,7 +1538,7 @@ export class EngineHost {
       ceremony ??
       this.#options?.authorize ??
       external?.authorize ??
-      (external && !external.demoMode
+      (external && this.#mode !== "demo"
         ? async (_bytes: Uint8Array<ArrayBuffer>, _kind: typeof kind, digest: string) => {
             const result = await verifyUser(digest, PRINCIPAL.name, external.passkeyEnv);
             return result.status === "verified"
@@ -1503,7 +1547,7 @@ export class EngineHost {
           }
         : undefined);
     if (!authorize) {
-      if (this.#options?.demoMode || external?.demoMode) return;
+      if (this.#mode === "demo") return;
       throw new AuthorizationError("This change requires a passkey check.");
     }
     let failure: string | undefined;
@@ -1676,12 +1720,15 @@ export class EngineHost {
     saved?: EngineSnapshot,
     checkShopperStop?: (cursor: RuntimeCursor) => Promise<void>,
   ): Promise<void> {
+    if (import.meta.env.MODE === "real" && this.testReal && (saved?.mortgage || saved?.purchase))
+      throw new Error("A simulated operation cannot be restored in test mode.");
     const kid = this.#principal?.kid;
     const storage = this.#storage;
     const cached = storage && merchantSessions.get(storage);
     const keys = cached?.kid === kid ? cached?.keys : new Map();
     if (storage && kid && keys) merchantSessions.set(storage, { kid, keys });
     const world = await createWorld(signer, this.#recorder, this.#now, saved, keys, {
+      testReal: this.testReal,
       ledger: (id) => {
         const cursor = this.#world.checkpoints.get(id)?.cursor;
         if (!storage || !cursor) throw new Error("The ledger archive is unavailable");
@@ -2239,21 +2286,11 @@ export class EngineHost {
         ? observed.products
         : undefined;
     if (!Array.isArray(ids)) return [];
-    const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/) : [];
-    return PRODUCTS.filter(
-      ({ category, name, id, price }) =>
-        ids.includes(id) &&
-        (typeof query === "string"
-          ? words.every((word) => `${name} ${category}`.toLowerCase().includes(word))
-          : (!query.category || query.category === category) &&
-            (!query.maxPrice || price.minor <= query.maxPrice.minor)),
-    ).map(({ id, name, store, price, variants }) => ({
-      id,
-      name,
-      store,
-      price: { ...price },
-      variants: [...variants],
-    }));
+    if (this.testReal) {
+      if (result.effect?.conclusion !== "completed") return [];
+      await this.#guard();
+    }
+    return this.#market.searchProducts(query, ids);
   }
 
   async #compare(): Promise<readonly LenderProduct[]> {

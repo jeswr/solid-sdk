@@ -19,7 +19,7 @@ export function readHostView(host: EngineHost) {
   const meters = host.meters();
   const parties = new Set([
     ...meters.map(({ store }) => store),
-    ...lenders.flatMap(({ id, party }) => [id, party]),
+    ...(host.testReal ? [] : lenders.flatMap(({ id, party }) => [id, party])),
   ]);
   const items: Record<string, ReturnType<EngineHost["purchaseItem"]>> = {};
   const limits: Record<string, ReturnType<EngineHost["limitOption"]>> = {};
@@ -197,9 +197,9 @@ export function serveEngineHost(
         };
         unsubscribe = host.subscribe(publish);
         publish();
-        const catalogue: Catalogue = Object.fromEntries(
-          PRODUCTS.map(({ id }) => [id, productDetails(id)]),
-        );
+        const catalogue: Catalogue = host.testReal
+          ? {}
+          : Object.fromEntries(PRODUCTS.map(({ id }) => [id, productDetails(id)]));
         send({ type: "result", id, value: catalogue });
         return;
       }

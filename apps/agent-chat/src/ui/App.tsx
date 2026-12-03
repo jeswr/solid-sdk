@@ -31,11 +31,12 @@ export function App({
     (fn) => engine.subscribe(fn),
     () => engine.getState(),
   );
-  const accountsPreview = new URLSearchParams(window.location.search).get("preview") === "accounts";
+  const accountsPreview =
+    !engine.testReal && new URLSearchParams(window.location.search).get("preview") === "accounts";
   const [view, setView] = useState<View>(accountsPreview ? "accounts" : "chat");
   const [record, setRecord] = useState<string>();
   const [hiddenRequest, setHiddenRequest] = useState<string>();
-  const resume = useSigning(engine.demoMode);
+  const resume = useSigning(engine.demoMode, engine.mode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
   const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
@@ -170,6 +171,9 @@ export function App({
         </button>
         <div className="title">{title}</div>
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
+        {import.meta.env.MODE === "real" && engine.testReal && (
+          <span className="demo-label">Test mode: testnet money only</span>
+        )}
         {demoHref && !showSetup && (
           <a className="demo-label" href={demoHref}>
             Try with simulated Face ID

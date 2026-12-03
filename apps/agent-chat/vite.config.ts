@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
@@ -105,15 +105,85 @@ const devHtml: Plugin = {
   },
 };
 
+const realWorkerPrefix = "assets/errand-worker-";
+
+function testRealHtml(env: Record<string, string>): Plugin {
+  let base = "/";
+  const origins = new Set<string>();
+  for (const key of [
+    "VITE_ERRAND_MODEL_PROXY",
+    "VITE_ERRAND_SHOP_ORIGIN",
+    "VITE_ERRAND_RPC_URL",
+    "VITE_ERRAND_POD_ORIGIN",
+  ]) {
+    const value = env[key];
+    if (!value) continue;
+    const url = URL.parse(value);
+    const validOrigin = /^https?:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d+)?$/;
+    const loopback = url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (
+      !url ||
+      (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+      !validOrigin.test(url.origin) ||
+      url.username ||
+      url.password ||
+      value.includes("?") ||
+      value.includes("#") ||
+      (key.endsWith("_ORIGIN") && url.pathname !== "/")
+    )
+      throw new Error(`Invalid ${key}. Use a public HTTPS URL or a local HTTP test URL.`);
+    origins.add(url.origin);
+  }
+  return {
+    name: "errand-test-real-html",
+    configResolved(config) {
+      base = basePath(config.base);
+    },
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        const page = bundle["index.html"];
+        if (
+          page?.type !== "asset" ||
+          typeof page.source !== "string" ||
+          !policyMeta.test(page.source)
+        )
+          this.error("The Errand build emitted no HTML content policy.");
+        const worker = Object.keys(bundle).find(
+          (file) => file.startsWith(realWorkerPrefix) && file.endsWith(".js"),
+        );
+        if (!worker) this.error("The Errand build emitted no engine worker.");
+        const workerUrl = `${base}${worker}`;
+        const source = page.source.replace(policyMeta, (_meta, policy: string) => {
+          const connect = ["connect-src 'self'", ...origins].join(" ");
+          const real = policy
+            .replace("connect-src 'self'", connect)
+            .replace("worker-src 'self'", "worker-src 'self' blob:");
+          return `<meta http-equiv="Content-Security-Policy" content="${real}" />\n    <meta name="errand-worker" content="${workerUrl}" />`;
+        });
+        this.emitFile({ type: "asset", fileName: "test-real.html", source });
+      },
+    },
+  };
+}
+
 export default defineConfig(async ({ mode, command }) => ({
   base:
     mode === "artifact"
       ? "./"
       : basePath(process.env.CLIENT_BASE_PATH || process.env.APP_BASE_PATH),
-  worker: { format: "es" as const },
+  worker: {
+    format: "es" as const,
+    ...(mode === "real"
+      ? { rollupOptions: { output: { entryFileNames: `${realWorkerPrefix}[hash].js` } } }
+      : {}),
+  },
   plugins: [
     react(),
     ...(command === "serve" ? [devHtml] : []),
+    ...(mode === "real" && command === "build"
+      ? [testRealHtml(loadEnv(mode, process.cwd(), "VITE_ERRAND_"))]
+      : []),
     ...(mode === "artifact"
       ? [
           {
@@ -143,5 +213,7 @@ export default defineConfig(async ({ mode, command }) => ({
           modulePreload: false,
           rollupOptions: { output: { inlineDynamicImports: true } },
         }
-      : {},
+      : mode === "real"
+        ? { outDir: "dist-real" }
+        : {},
 }));

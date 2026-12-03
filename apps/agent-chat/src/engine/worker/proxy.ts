@@ -56,13 +56,13 @@ export class WorkerHost {
   }
 
   static async open(endpoint: ClientEndpoint, options: EngineOpenOptions): Promise<WorkerHost> {
-    const { authorize, commit, demoMode, now = () => new Date() } = options;
+    const { authorize, commit, demoMode, mode, now = () => new Date() } = options;
     const host = new WorkerHost(endpoint, now, authorize);
     try {
       host.#catalogue = await host.#request({
         type: "open",
         id: ++host.#id,
-        options: { commit, demoMode },
+        options: { commit, demoMode, ...(mode === undefined ? {} : { mode }) },
       });
       return host;
     } catch (error) {

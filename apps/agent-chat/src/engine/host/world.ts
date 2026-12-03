@@ -89,7 +89,7 @@ import {
 } from "./persist.js";
 import type { ProductDetails, Shipping } from "./product-view.js";
 import { displayableReceipt, sameReceipt } from "./receipt-match.js";
-import type { PurchaseReceipt } from "./tools.js";
+import type { PurchaseReceipt, World } from "./tools.js";
 
 export interface Store {
   readonly id: string;
@@ -463,6 +463,29 @@ export class PaymentHistoryError extends Error {
   }
 }
 
+export function fictionalWorld(purchaseAndLending: Pick<World, "buyProduct" | "mortgage">): World {
+  return {
+    ...purchaseAndLending,
+    async searchProducts(query, admittedIds) {
+      const words = typeof query === "string" ? query.trim().toLowerCase().split(/\s+/) : [];
+      return PRODUCTS.filter(
+        ({ category, name, id, price }) =>
+          admittedIds.includes(id) &&
+          (typeof query === "string"
+            ? words.every((word) => `${name} ${category}`.toLowerCase().includes(word))
+            : (!query.category || query.category === category) &&
+              (!query.maxPrice || price.minor <= query.maxPrice.minor)),
+      ).map(({ id, name, store, price, variants }) => ({
+        id,
+        name,
+        store,
+        price: { ...price },
+        variants: [...variants],
+      }));
+    },
+  };
+}
+
 export async function createWorld(
   principal: PrincipalSigner,
   recorder: TraceRecorder,
@@ -470,11 +493,13 @@ export async function createWorld(
   saved?: EngineSnapshot,
   merchantKeys: MerchantSessionKeys = new Map(),
   history?: {
+    testReal?: boolean;
     ledger(runtime: string): Promise<readonly LedgerEntry[]>;
     payments?(): Promise<readonly unknown[]>;
     checkShopperStop?(cursor: RuntimeCursor): Promise<void>;
   },
 ) {
+  const testReal = import.meta.env.MODE === "real" && history?.testReal;
   if (principal.publicKey.d !== undefined)
     throw new TypeError("The host requires a public principal key");
   const { kty, crv, x, y } = principal.publicKey;
@@ -741,24 +766,28 @@ export async function createWorld(
     permit("use", id, [PURPOSE], [target], `urn:errand:permission:${id}:${target}`);
   const freshMandate = mandateOf(
     "errand-shopping",
-    [
-      allow(CATALOGUE, SAM),
-      ...stores.flatMap(({ id }) => [allow(CHECKOUT, id), allow(INVOICE, id)]),
-      ...forMortgages,
-    ],
-    [
-      permit(
-        "distribute",
-        DISCLOSURE_TARGET,
-        [creditAssessment],
-        lenders.map(({ party }) => party),
-        "#approve-mortgage-evidence",
-      ),
-      paymentRule({
-        ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
-        action: "pay",
-      }),
-    ],
+    testReal
+      ? [allow(CATALOGUE, SAM)]
+      : [
+          allow(CATALOGUE, SAM),
+          ...stores.flatMap(({ id }) => [allow(CHECKOUT, id), allow(INVOICE, id)]),
+          ...forMortgages,
+        ],
+    testReal
+      ? []
+      : [
+          permit(
+            "distribute",
+            DISCLOSURE_TARGET,
+            [creditAssessment],
+            lenders.map(({ party }) => party),
+            "#approve-mortgage-evidence",
+          ),
+          paymentRule({
+            ...permit("use", PAYMENT, [PURPOSE], undefined, "#purchase-approval"),
+            action: "pay",
+          }),
+        ],
   )({ owner: SAM, actor: ERRAND, validFrom, validUntil });
 
   const borrower = people.find(({ id }) => id === SAM);
@@ -772,7 +801,7 @@ export async function createWorld(
     actorKid,
     mandateId: mandate.id,
     mandateVersion: mandate.version,
-    operations: mortgageOperations.filter((operation) =>
+    operations: (testReal ? [CATALOGUE] : mortgageOperations).filter((operation) =>
       mandate.autonomous.permissions?.some(
         ({ action, target }) => action === "use" && target === operation,
       ),
@@ -891,7 +920,20 @@ export async function createWorld(
     ...lenders.map(({ party }) => [party, [lenderHandler(party, source(party), now)]] as const),
   ]);
   const effects = new Map([
-    [SAM, [catalogueEffect, protectionEffect]],
+    [
+      SAM,
+      testReal
+        ? [
+            {
+              // The network world supplies the products after catalogue access is admitted.
+              ...catalogueEffect,
+              async execute() {
+                return { conclusion: "completed" as const, observed: { products: [] } };
+              },
+            },
+          ]
+        : [catalogueEffect, protectionEffect],
+    ],
     [PROVIDER, [settlementEffect]],
     [IDP, [identityProvider]],
   ]);

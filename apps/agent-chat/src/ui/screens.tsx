@@ -22,7 +22,9 @@ export function CanDo({
 }) {
   const [confirming, setConfirming] = useState<string>();
   const [confirmReset, setConfirmReset] = useState(false);
-  const signing = useSigning(session.engine.demoMode);
+  const { engine } = session;
+  const testReal = import.meta.env.MODE === "real" && engine.testReal;
+  const signing = useSigning(engine.demoMode, engine.mode);
   return (
     <div className="scroll">
       <div className="column screen">
@@ -34,8 +36,9 @@ export function CanDo({
         <h2>Spending</h2>
         {state.rules.length === 0 && (
           <div className="card card-pad muted" style={{ fontSize: 15 }}>
-            No spending limits yet, so {AGENT_NAME} asks before every purchase. You can set one from
-            any purchase.
+            {testReal
+              ? "Test shop payments are unavailable."
+              : `No spending limits yet, so ${AGENT_NAME} asks before every purchase. You can set one from any purchase.`}
           </div>
         )}
         {state.rules.map((r) => (
@@ -97,8 +100,9 @@ export function CanDo({
         <h2>Start over</h2>
         <div className="card card-pad">
           <p>
-            Clear chats, limits, activity and signing keys for both standard and demo mode from this
-            browser.
+            {testReal
+              ? "Clear chats, limits, activity and signing keys for test mode from this browser."
+              : "Clear chats, limits, activity and signing keys for both standard and demo mode from this browser."}
           </p>
           {confirmReset ? (
             <div style={{ width: 180 }}>
@@ -123,13 +127,15 @@ export function CanDo({
             </button>
           )}
         </div>
-        <p className="about">
-          About: this is a demo of an Answerable agent. The stores, banks and people are fictional
-          and both sides of every exchange run this code. Approvals and spending rules are signed
-          with a key created on this device (
-          {state.deviceKid ? `key ${state.deviceKid.slice(0, 12)}…` : "creating"}); the gate
-          verifies the signature every time it relies on one.
-        </p>
+        {!testReal && (
+          <p className="about">
+            About: this is a demo of an Answerable agent. The stores, banks and people are fictional
+            and both sides of every exchange run this code. Approvals and spending rules are signed
+            with a key created on this device (
+            {state.deviceKid ? `key ${state.deviceKid.slice(0, 12)}…` : "creating"}); the gate
+            verifies the signature every time it relies on one.
+          </p>
+        )}
       </div>
     </div>
   );
@@ -358,7 +364,7 @@ function SessionTraceControls({ session, state }: { session: Session; state: Eng
     revision: number;
     transfer?: ReturnType<typeof traceTransfer>;
   }>();
-  const live = core === "live" || usedLive;
+  const live = core === "live" || usedLive || session.engine.testReal;
   useEffect(() => {
     if (live || readOnly || resetting || working) return;
     let current = true;
@@ -383,6 +389,8 @@ function SessionTraceControls({ session, state }: { session: Session; state: Eng
       current = false;
     };
   }, [session, live, readOnly, resetting, working, traceRevision]);
+  if (import.meta.env.MODE === "real" && session.engine.testReal)
+    return <p className="muted">Trace export is unavailable in test mode.</p>;
   if (readOnly) return <p className="muted">Open the active tab to export this session.</p>;
   const ready = !resetting && !working && snapshot?.revision === traceRevision;
   return (

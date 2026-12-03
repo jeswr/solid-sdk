@@ -14,10 +14,11 @@ import {
   PRINCIPAL,
   type SpendingLimit,
 } from "../engine/engine.js";
+import type { AppMode } from "../engine/mode.js";
 import { Icon } from "./art.js";
 import { FactRow } from "./chat.js";
 import { captureFocus, restoreFocus, useDialog } from "./dialog.js";
-import { forgetPasskey, verifySigningChallenge } from "./passkey.js";
+import { browserEnv, forgetPasskey, verifySigningChallenge } from "./passkey.js";
 
 export function HoldToConfirm({
   label,
@@ -147,7 +148,7 @@ function SigningPrompt({ returnFocus }: { returnFocus: () => HTMLElement | null 
   );
 }
 
-export function useSigning(simulated: boolean) {
+export function useSigning(simulated: boolean, mode?: AppMode) {
   const [prompt, setPrompt] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -199,7 +200,7 @@ export function useSigning(simulated: boolean) {
             result = await verifySigningChallenge(
               challenge,
               PRINCIPAL.name,
-              undefined,
+              () => browserEnv(mode),
               controller.signal,
             );
           }
@@ -252,13 +253,17 @@ export function useSigning(simulated: boolean) {
   return { sign, locked, error, dialog };
 }
 
-function SigningError({ error }: { error?: string }) {
+function SigningError({ error, mode }: { error?: string; mode?: AppMode }) {
   return (
     error && (
       <div role="alert">
         <p>{error}</p>
         {error.includes("reset it") && (
-          <button type="button" className="btn text" onClick={() => forgetPasskey()}>
+          <button
+            type="button"
+            className="btn text"
+            onClick={() => forgetPasskey(browserEnv(mode))}
+          >
             Reset saved passkey
           </button>
         )}
@@ -302,7 +307,7 @@ export function SetupSheet({ engine, demoHref }: { engine: Engine; demoHref?: st
       mounted = false;
     };
   }, [engine]);
-  const signing = useSigning(engine.demoMode);
+  const signing = useSigning(engine.demoMode, engine.mode);
   const dialog = useDialog<HTMLElement>({
     fallbackFocus: () => document.getElementById("composer"),
   });
@@ -340,7 +345,7 @@ export function SetupSheet({ engine, demoHref }: { engine: Engine; demoHref?: st
           ) : (
             <p role="status">{draftError ?? "Preparing the mandate…"}</p>
           )}
-          <SigningError error={signing.error} />
+          <SigningError error={signing.error} mode={engine.mode} />
           {demoHref && <a href={demoHref}>Try with simulated Face ID</a>}
         </div>
         {signing.dialog}
@@ -452,12 +457,12 @@ export function ApprovalSheet({
   onClose,
 }: {
   request: ApprovalView;
-  engine: Pick<Engine, "demoMode" | "respond">;
+  engine: Pick<Engine, "demoMode" | "respond"> & Partial<Pick<Engine, "mode">>;
   onClose: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [removed, setRemoved] = useState<string[]>([]);
-  const signing = useSigning(engine.demoMode);
+  const signing = useSigning(engine.demoMode, engine.mode);
   const dialog = useDialog<HTMLElement>({
     fallbackFocus: () => document.getElementById("composer"),
     onEscape: () => {
@@ -575,7 +580,7 @@ export function ApprovalSheet({
               </button>
             </fieldset>
           )}
-          <SigningError error={signing.error} />
+          <SigningError error={signing.error} mode={engine.mode} />
         </div>
         {signing.dialog}
       </section>
