@@ -5,6 +5,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06f-d)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
+// AUTHORED-BY Claude Fable 5.2 (moved from test/host-persist.test.ts and split into parts)
+// These tests run the full reference engine and took about 520 s as one file, which one
+// Vitest worker runs alone. The host-persist-part-*.test.ts files each load this module
+// and register one share of its tests (see partition.ts), so the workers run them in parallel.
 import {
   AgentRuntime,
   BALANCE_OP,
@@ -30,15 +34,15 @@ import {
 } from "jose";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { SampleFn } from "../src/engine/core.js";
-import { EngineHost } from "../src/engine/host/host.js";
+import { afterAll, beforeAll, expect, vi } from "vitest";
+import type { SampleFn } from "../../src/engine/core.js";
+import { EngineHost } from "../../src/engine/host/host.js";
 import {
   type AuthorizationResult,
   type EngineSnapshot,
   LEDGER_HEAD_TYP,
   sign,
-} from "../src/engine/host/persist.js";
+} from "../../src/engine/host/persist.js";
 import {
   ERRAND,
   encodePayload,
@@ -47,21 +51,22 @@ import {
   PROVIDER,
   SAM,
   sourceClaim,
-} from "../src/engine/host/world.js";
-import { Session } from "../src/engine/session.js";
+} from "../../src/engine/host/world.js";
+import { Session } from "../../src/engine/session.js";
 import {
   GenerationConflict,
   indexedDbEngineStorage,
   type PeerEvent,
   type SavedChat,
-} from "../src/engine/storage.js";
-import { WorkerHost } from "../src/engine/worker/proxy.js";
-import { type PasskeyEnv, verifySigningChallenge } from "../src/ui/passkey.js";
-import { Activity } from "../src/ui/screens.js";
-import { approval, faceCheck } from "./helpers/host.js";
-import { idbKeyRange, stagedIndexedDb } from "./helpers/staged-indexed-db.js";
-import { waitForTakeover } from "./helpers/takeover.js";
-import { channelWorker } from "./helpers/worker.js";
+} from "../../src/engine/storage.js";
+import { WorkerHost } from "../../src/engine/worker/proxy.js";
+import { type PasskeyEnv, verifySigningChallenge } from "../../src/ui/passkey.js";
+import { Activity } from "../../src/ui/screens.js";
+import { approval, faceCheck } from "./host.js";
+import { partitionedDescribe as describe, partitionedIt as it } from "./partition.js";
+import { idbKeyRange, stagedIndexedDb } from "./staged-indexed-db.js";
+import { waitForTakeover } from "./takeover.js";
+import { channelWorker } from "./worker.js";
 
 type Row = { snapshot?: unknown; seq?: number; record?: { type: string } };
 type MutableCheckpoint = {
