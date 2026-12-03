@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
-import { digestOf } from "../../core/canonical.js";
-import type { PaymentFacts } from "../../model/payment.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { canonicalJson, digestOf } from "../../core/canonical.js";
+import { PaymentFacts } from "../../model/payment.js";
 import {
   type AdapterProfile,
   bundle,
@@ -9,10 +10,14 @@ import {
   checkProvider,
   httpObject,
   invalid,
+  invoiceFacts,
   keyObject,
   LiftStore,
   liftProviderReceipt,
   nonceOf,
+  OnceAssociation,
+  type PayerAdapterProfile,
+  protocolFailure,
   type RequestAssociation,
   rawExchange,
   requireValue,
@@ -23,7 +28,7 @@ import {
   verifySigningHandle,
 } from "../adapter.js";
 import { addressFromKey, signAuthorization } from "../eip3009.js";
-import type { HttpExchange } from "../http.js";
+import { type HttpExchange, header } from "../http.js";
 import type {
   AmountDue,
   CheckedPayment,
@@ -34,7 +39,7 @@ import type {
   SettlementSuite,
 } from "../types.js";
 import { requirementsDomain, X402Facilitator } from "./facilitator.js";
-import { liftOrder, liftReceipt, liftRequest } from "./lift.js";
+import { accountIri, liftOrder, liftReceipt, liftRequest } from "./lift.js";
 import {
   convertX402Amount,
   encodePaymentResponse,
@@ -45,29 +50,81 @@ import {
   paymentRequirementsSchema,
 } from "./objects.js";
 
+import { ShopHttpTransport, type ShopPaymentResult, type X402HttpOptions } from "./payer-http.js";
+import {
+  BASE_SEPOLIA_USDC,
+  ERRAND_RESOURCE_BINDING,
+  type PaymentResource,
+  type PaymentRequirements as RealRequirements,
+  realHeaders,
+  resourceNonce,
+  X402_HEADERS,
+} from "./real-objects.js";
+
+export { type FacilitatorClient, HttpFacilitatorClient } from "./facilitator-http.js";
+export { confirmTransferOnChain } from "./onchain.js";
+export { PAYEE_RECEIPT_PROFILE, shopReceiptIdentity, verifyPayeeReceipt } from "./payee-receipt.js";
+export type { X402HttpOptions } from "./payer-http.js";
+export { BASE_SEPOLIA_USDC } from "./real-objects.js";
+
 export interface X402Profile extends AdapterProfile {
   requirements: PaymentRequirements;
   /** Held by the outbound gate/host, never a core or a protocol object. */
   settlementKey: Uint8Array;
   keyStatement?: string;
+  http?: never;
 }
+export interface X402HttpProfile extends Omit<PayerAdapterProfile, "decimals"> {
+  /** Held by the outbound gate/host. */
+  settlementKey: Uint8Array;
+  keyStatement?: string;
+  http: X402HttpOptions;
+}
+type X402Request = RequestAssociation<PaymentRequirements> & {
+  http?: { request: Request; resource: PaymentResource; requirements: RealRequirements };
+};
+type X402Order = { facts: PaymentFacts; request: X402Request; digest?: string };
+
 export class X402Suite implements SettlementSuite {
   readonly id = "x402";
   private readonly store = new LiftStore(this.id);
-  private readonly requests = new Map<string, RequestAssociation<PaymentRequirements>>();
-  private readonly orders = new Map<
-    string,
-    { facts: PaymentFacts; request: RequestAssociation<PaymentRequirements> }
-  >();
+  private readonly requests = new Map<string, X402Request>();
+  private readonly orders = new Map<string, X402Order>();
+  private readonly once = new OnceAssociation();
   private readonly key: Uint8Array;
-  private readonly template: PaymentRequirements;
-  constructor(private readonly profile: X402Profile) {
+  private readonly demo?: { profile: X402Profile; template: PaymentRequirements };
+  private readonly transport?: ShopHttpTransport;
+  private readonly nonceSeed?: string;
+  private readonly profile: PayerAdapterProfile & { keyStatement?: string };
+
+  constructor(profile: X402Profile | X402HttpProfile) {
     this.key = Uint8Array.from(profile.settlementKey);
-    this.template = paymentRequirementsSchema.parse(profile.requirements);
-    if (this.template.network !== "eip155:84532") invalid();
+    if (profile.http) {
+      if (profile.currency !== "USD" && profile.currency !== "USDC") invalid();
+      this.transport = new ShopHttpTransport(profile.http);
+      this.nonceSeed = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+      // Pin the actor, account and public receipt key for the lifetime of this suite.
+      const { now, admit, currency, keyStatement, merchant, payer } = profile;
+      this.profile = {
+        now,
+        admit,
+        currency,
+        keyStatement,
+        decimals: BASE_SEPOLIA_USDC.decimals,
+        merchant: structuredClone(merchant),
+        payer: structuredClone(payer),
+      };
+    } else {
+      const template = paymentRequirementsSchema.parse(profile.requirements);
+      if (template.network !== "eip155:84532") invalid();
+      this.demo = { profile, template };
+      this.profile = profile;
+    }
     if (addressFromKey(this.key) !== profile.payer.account.toLowerCase()) invalid();
   }
+
   async request(due: AmountDue, payee: PayeeContext): Promise<ProtocolObjects> {
+    const { template } = requireValue(this.demo);
     due = snapshotDue(due);
 
     const amount = convertX402Amount(
@@ -80,7 +137,7 @@ export class X402Suite implements SettlementSuite {
     const required = {
       x402Version: 2 as const,
       resource: { url: "https://valuer.example/valuation-booking" },
-      accepts: [{ ...this.template, amount: amount.units, payTo: this.profile.merchant.account }],
+      accepts: [{ ...template, amount: amount.units, payTo: this.profile.merchant.account }],
     };
     return this.admitRequest(
       paymentRequiredExchange("GET", "/valuation-booking", required),
@@ -88,29 +145,46 @@ export class X402Suite implements SettlementSuite {
       payee,
     );
   }
+  /** Fetch and admit a quote. The host passes the resulting invoice to its payment gates. */
+  async requestResource(
+    request: Request,
+    due: AmountDue,
+    payee: PayeeContext,
+  ): Promise<ProtocolObjects> {
+    const transport = requireValue(this.transport);
+    due = snapshotDue(due);
+    payee = { ...payee };
+    const resource = transport.snapshot(request);
+    return this.admitRequest(await transport.quote(resource), due, payee, resource);
+  }
+
   async admitRequest(
     exchange: HttpExchange,
     due: AmountDue,
     payee: PayeeContext,
+    resourceRequest?: Request,
   ): Promise<ProtocolObjects> {
     due = snapshotDue(due);
+    payee = { ...payee };
     exchange = structuredClone(exchange);
 
+    const resource = this.transport?.snapshot(requireValue(resourceRequest));
     const objects = bundle(this.id, [httpObject("PaymentRequired", exchange, null)]);
     await this.profile.admit(payee.party, "payment-request", objects);
-    const lifted = liftRequest(
-      rawExchange(objects, "PaymentRequired"),
-      due,
-      payee,
-      this.profile,
-      this.template,
-    );
+    const received = rawExchange(objects, "PaymentRequired");
+    const lifted = resource
+      ? this.liftHttpRequest(received, due, payee, resource)
+      : {
+          ...liftRequest(received, due, payee, this.profile, requireValue(this.demo).template),
+          http: undefined,
+        };
     const result = bundle(this.id, [httpObject("PaymentRequired", exchange, lifted.required)]);
     this.requests.set(due.invoice, {
       due,
       objects: bundle(this.id, result.objects),
       facts: lifted.facts.snapshot(),
       request: lifted.request,
+      http: lifted.http,
     });
     return this.store.remember(result, lifted.facts, {
       amount: "PaymentRequired.accepts[0].amount",
@@ -120,11 +194,50 @@ export class X402Suite implements SettlementSuite {
       agreement: "host request-to-agreement association",
     });
   }
+  private liftHttpRequest(
+    exchange: HttpExchange,
+    due: AmountDue,
+    payee: PayeeContext,
+    resource: Request,
+  ) {
+    try {
+      const transport = requireValue(this.transport);
+      const required = realHeaders.parseRequired(
+        requireValue(header(exchange.headers, X402_HEADERS.required)),
+      );
+      const [request] = required.accepts;
+      const account = accountIri(request.payTo, request.network);
+      if (
+        exchange.status !== 402 ||
+        exchange.method !== resource.method ||
+        exchange.path !== transport.path(resource) ||
+        required.resource.url !== resource.url ||
+        required.extensions?.[ERRAND_RESOURCE_BINDING] !== true ||
+        payee.party !== this.profile.merchant.party ||
+        request.payTo.toLowerCase() !== this.profile.merchant.account.toLowerCase() ||
+        account !== due.account
+      )
+        return invalid();
+      const amount = convertX402Amount(
+        { units: request.amount, currency: this.profile.currency },
+        this.profile.decimals,
+      );
+      return {
+        request,
+        required,
+        facts: invoiceFacts(due, payee.party, account, amount.amount, amount.currency),
+        http: { request: resource, resource: required.resource, requirements: request },
+      };
+    } catch (error) {
+      return protocolFailure(error);
+    }
+  }
+
   async order(checked: CheckedPayment, payer: PayerContext): Promise<ProtocolObjects> {
     checked = snapshotChecked(checked);
 
     if (payer.party !== this.profile.payer.party) return invalid();
-    const request = checkedRequest(checked, this.profile, this.requests);
+    const request: X402Request = checkedRequest(checked, this.profile, this.requests);
     await checkProtocolKey(
       this.profile,
       this.id,
@@ -137,41 +250,74 @@ export class X402Suite implements SettlementSuite {
     const before = Math.floor(Date.parse(requireValue(checked.facts.validUntil)) / 1000);
     if (before * 1000 !== Date.parse(requireValue(checked.facts.validUntil))) return invalid();
     if (before <= now || before - now > request.request.maxTimeoutSeconds) return invalid();
+    const onceKey = requireValue(checked.facts.onceKey);
+    const http = request.http;
+    const salt = http
+      ? nonceOf(canonicalJson([requireValue(this.nonceSeed), onceKey]))
+      : nonceOf(onceKey);
+    const binding = http ? { orderId: requireValue(checked.facts.id), salt } : undefined;
     const authorization = {
       from: this.profile.payer.account,
       to: request.request.payTo,
       value: request.request.amount,
-      validAfter: String(now - 1),
+      // Allow for a lagging Base Sepolia block or remote clock. The approved deadline still applies.
+      validAfter: String(http ? Math.max(0, now - 30) : now - 1),
       validBefore: String(before),
-      nonce: nonceOf(requireValue(checked.facts.onceKey)),
+      nonce: http
+        ? resourceNonce(http.request.method, http.request.url, requireValue(binding))
+        : salt,
     };
     const payload: PaymentPayload = {
       x402Version: 2,
       accepted: request.request,
       payload: {
         authorization,
-        signature: signAuthorization(requirementsDomain(request.request), authorization, this.key),
+        signature: signAuthorization(
+          http ? BASE_SEPOLIA_USDC.domain : requirementsDomain(request.request),
+          authorization,
+          this.key,
+        ),
       },
     };
+    const signature = http
+      ? realHeaders.encodeSignature({
+          ...payload,
+          accepted: http.requirements,
+          resource: http.resource,
+          extensions: { [ERRAND_RESOURCE_BINDING]: requireValue(binding) },
+        })
+      : encodePaymentSignature(payload);
     const exchange = {
-      method: "GET",
-      path: "/valuation-booking",
-      headers: { "PAYMENT-SIGNATURE": encodePaymentSignature(payload) },
+      method: http?.request.method ?? "GET",
+      path: http ? requireValue(this.transport).path(http.request) : "/valuation-booking",
+      headers: { [X402_HEADERS.signature]: signature },
       body: null,
     };
     const objects = bundle(this.id, [
       ...request.objects.objects,
       keyObject("payer", this.profile.keyStatement),
-      httpObject("PaymentPayload", exchange, payload),
+      httpObject(
+        "PaymentPayload",
+        exchange,
+        http ? realHeaders.parseSignature(signature) : payload,
+      ),
     ]);
     await this.profile.admit(payer.party, "payment", objects);
-    liftOrder(objects, this.profile, request.request);
-    checkedRequest(checked, this.profile, this.requests);
-    this.orders.set(authorization.nonce, { facts: checked.facts.snapshot(), request });
+    if (!http) liftOrder(objects, requireValue(this.demo).profile, request.request);
+    const currentRequest = checkedRequest(checked, this.profile, this.requests);
+    if (http && currentRequest !== request) return invalid();
+    const digest = http ? digestOf(objects.objects) : undefined;
+    if (http) {
+      // Gate retries may resend only the original signed instruction for this once-key.
+      this.once.claim(onceKey, requireValue(digest));
+    }
+    this.orders.set(authorization.nonce, { facts: checked.facts.snapshot(), request, digest });
     return this.store.remember(objects, checked.facts, {
       amount: "PaymentPayload.payload.authorization.value",
       account: "PaymentPayload.payload.authorization.to",
-      onceKey: "PaymentPayload.payload.authorization.nonce (SHA-256 of awp:onceKey)",
+      onceKey: http
+        ? "PaymentPayload.payload.authorization.nonce (hash of resource, order ID and once-key salt)"
+        : "PaymentPayload.payload.authorization.nonce (SHA-256 of awp:onceKey)",
       validUntil: "PaymentPayload.payload.authorization.validBefore",
       payer: "recovered EIP-712 signer and identity-signed SettlementKey",
       agreement: "host request-to-agreement association",
@@ -179,13 +325,70 @@ export class X402Suite implements SettlementSuite {
       currency: "profile.currency",
     });
   }
+  /** Send only bytes previously minted by order(), normally called by the outbound gate. */
+  async settleResource(
+    order: ProtocolObjects,
+  ): Promise<ShopPaymentResult & { objects: ProtocolObjects }> {
+    try {
+      const transport = requireValue(this.transport);
+      if (order.suite !== this.id) return invalid();
+      order = bundle(this.id, order.objects);
+      const exchange = rawExchange(order, "PaymentPayload");
+      const signature = requireValue(header(exchange.headers, X402_HEADERS.signature));
+      const payload = realHeaders.parseSignature(signature);
+      const authorized = requireValue(this.orders.get(payload.payload.authorization.nonce));
+      if (authorized.digest !== digestOf(order.objects)) return invalid();
+      const http = requireValue(authorized.request.http);
+      if (Number(payload.payload.authorization.validBefore) <= seconds(this.profile))
+        return invalid();
+      const result = await transport.settle(
+        http.request,
+        signature,
+        payload,
+        requireValue(authorized.facts.id),
+        this.profile.merchant.identity,
+      );
+      // Preserve only bound settlement evidence in the gate/trace, and leave resource data untrusted.
+      const settlement = { ...result.exchange, body: null };
+      const objects = bundle(this.id, [
+        httpObject(
+          "SettlementResponse",
+          settlement,
+          realHeaders.parseResponse(
+            requireValue(header(settlement.headers, X402_HEADERS.response)),
+          ),
+        ),
+        {
+          name: "payee-receipt",
+          form: result.receipt.profile,
+          raw: result.receiptJws,
+          shown: result.receipt,
+        },
+      ]);
+      await this.profile.admit(this.profile.merchant.party, "payment-receipt", objects);
+      const facts = PaymentFacts.receipt(
+        authorized.facts,
+        this.profile.merchant.party,
+        result.receipt.txHash,
+      );
+      this.store.remember(objects, facts, {
+        ledgerReference: "Payee-signed receipt transaction hash, confirmed against USDC logs",
+        provider: "Admitted shop identity key (proposed x402 receipt variant)",
+      });
+      return { ...result, objects };
+    } catch (error) {
+      return protocolFailure(error);
+    }
+  }
+
   async settle(objects: ProtocolObjects, provider: ProviderContext): Promise<ProtocolObjects> {
+    const { profile } = requireValue(this.demo);
     if (objects.suite !== this.id) return invalid();
     objects = bundle(this.id, objects.objects);
 
-    checkProvider(this.profile, provider);
-    await verifySigningHandle(this.profile.provider.signingKey, this.profile.provider.identity);
-    await this.profile.admit(this.profile.payer.party, "payment", objects);
+    checkProvider(profile, provider);
+    await verifySigningHandle(profile.provider.signingKey, profile.provider.identity);
+    await profile.admit(profile.payer.party, "payment", objects);
     const requiredObject = rawExchange(objects, "PaymentRequired");
     const request = requireValue(
       [...this.requests.values()].find(
@@ -193,14 +396,14 @@ export class X402Suite implements SettlementSuite {
       ),
     );
     await checkProtocolKey(
-      this.profile,
+      profile,
       this.id,
-      this.profile.payer,
+      profile.payer,
       "secp256k1",
-      this.profile.payer.account.toLowerCase(),
-      this.profile.keyStatement,
+      profile.payer.account.toLowerCase(),
+      profile.keyStatement,
     );
-    const { payload } = liftOrder(objects, this.profile, request.request);
+    const { payload } = liftOrder(objects, profile, request.request);
     const authorized = requireValue(this.orders.get(payload.payload.authorization.nonce));
     if (
       authorized.request !== request ||
@@ -215,12 +418,12 @@ export class X402Suite implements SettlementSuite {
     const facilitator = new X402Facilitator(
       provider.ledger,
       request.request,
-      this.profile.currency,
-      this.profile.decimals,
+      profile.currency,
+      profile.decimals,
     );
     const call = { x402Version: 2, paymentPayload: payload, paymentRequirements: request.request };
-    await this.profile.admit(
-      this.profile.merchant.party,
+    await profile.admit(
+      profile.merchant.party,
       "payment",
       bundle(this.id, [
         httpObject(
@@ -230,9 +433,9 @@ export class X402Suite implements SettlementSuite {
         ),
       ]),
     );
-    const verify = facilitator.verify(payload, seconds(this.profile));
-    await this.profile.admit(
-      this.profile.provider.party,
+    const verify = facilitator.verify(payload, seconds(profile));
+    await profile.admit(
+      profile.provider.party,
       "payment-receipt",
       bundle(this.id, [
         httpObject(
@@ -250,8 +453,8 @@ export class X402Suite implements SettlementSuite {
         headers: {},
         body: verify,
       });
-    await this.profile.admit(
-      this.profile.merchant.party,
+    await profile.admit(
+      profile.merchant.party,
       "payment",
       bundle(this.id, [
         httpObject(
@@ -261,9 +464,9 @@ export class X402Suite implements SettlementSuite {
         ),
       ]),
     );
-    const receipt = facilitator.settle(payload, seconds(this.profile));
-    await this.profile.admit(
-      this.profile.provider.party,
+    const receipt = facilitator.settle(payload, seconds(profile));
+    await profile.admit(
+      profile.provider.party,
       "payment-receipt",
       bundle(this.id, [
         httpObject(
@@ -306,11 +509,11 @@ export class X402Suite implements SettlementSuite {
     ]);
     const result = bundle(this.id, [
       ...protocol.objects,
-      await signProviderReceipt(this.profile, authorized.facts, receipt.transaction, protocol),
+      await signProviderReceipt(profile, authorized.facts, receipt.transaction, protocol),
     ]);
-    liftReceipt(result, this.profile, authorized.facts);
+    liftReceipt(result, profile, authorized.facts);
     const facts = await liftProviderReceipt(
-      this.profile,
+      profile,
       result,
       authorized.facts,
       protocol,

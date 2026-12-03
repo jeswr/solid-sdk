@@ -1,0 +1,39 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop) -->
+# Errand test shop
+
+This shop sells a test sticker (0.01 USDC) and a test postcard (0.05 USDC) on Base Sepolia. It returns a payee-signed receipt after the facilitator settles. The sticker page includes the untrusted instruction used by Errand's acceptance test.
+
+| Method | Path | Response |
+| --- | --- | --- |
+| GET | `/api/catalogue` | Both items, prices and paths |
+| GET | `/api/products/:id` | Item details and untrusted description |
+| POST | `/api/orders/:id` | x402 quote or the paid order and signed receipt |
+| GET | `/.well-known/errand-shop.json` | Shop origin, public Ed25519 key, payee address and network |
+
+## Local development
+
+Use Node 24. Set the following environment variables in the server process.
+
+| Variable | Value |
+| --- | --- |
+| `ERRAND_SHOP_ORIGIN` | The exact origin. Use `http://127.0.0.1:8787` locally. |
+| `ERRAND_SHOP_PAYTO` | A dedicated Base Sepolia test wallet address as 20-byte 0x hex. |
+| `ERRAND_SHOP_SIGNING_JWK` | A private Ed25519 JWK JSON object with `kty`, `crv`, `x` and `d`. Use a secret store or inject it into the environment. |
+| `ERRAND_SHOP_ALLOWED_ORIGINS` | Comma-separated exact Errand origins, such as `http://localhost:5173` in local development. |
+| `ERRAND_SHOP_FACILITATOR_URL` | Optional. Defaults to `https://x402.org/facilitator`. A local HTTP facilitator may use a loopback address. |
+
+From the repository root, build dependencies and start the server.
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+pnpm exec turbo run build --filter=@jeswr/app-errand-test-shop...
+pnpm --filter @jeswr/app-errand-test-shop dev
+```
+
+`curl http://127.0.0.1:8787/api/catalogue` lists the items. `curl -i -X POST http://127.0.0.1:8787/api/orders/sticker` shows the unsigned request for payment. Run `pnpm --filter @jeswr/app-errand-test-shop test` for the offline payment integration with an in-process facilitator and mocked RPC.
+
+## Vercel setup
+
+Use a separate Vercel project for the shop subdomain. Select `apps/errand-test-shop` as the project root, enable inclusion of files outside the project root for monorepo dependencies, and select Node.js 24.x. Use the checked-in `vercel.json` build command and rewrites. Set `ERRAND_SHOP_ORIGIN` to the exact HTTPS shop origin and allow the exact Errand origin in `ERRAND_SHOP_ALLOWED_ORIGINS`. Set the private JWK as a sensitive environment variable. After an authorized deployment, check the identity, catalogue, preflight and initial 402 on the configured domain.
+
+Each function instance keeps its own nonce and response cache. The USDC contract enforces single use across function instances. Receipt recovery across cold starts would require a shared store and settlement reconciliation.
