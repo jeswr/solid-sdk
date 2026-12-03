@@ -243,14 +243,15 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:permit-application:request"
-        },
+        }
+      ],
+      "withApproval": [
         {
           "type": "permission",
           "action": "transfer",
           "target": "urn:op:permit-application:decision"
         }
-      ],
-      "withApproval": []
+      ]
     }
   ],
   "script": [
@@ -373,7 +374,11 @@
         }
       },
       "params": {
-        "decision": "review-design"
+        "decision": "review-design",
+        "originalDigest": "sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6",
+        "support": [
+          "urn:scenario:permit-application:height"
+        ]
       },
       "activityType": "urn:activity:human-decision"
     }
@@ -506,7 +511,13 @@
               }
             },
             "params": {
-              "decision": "review-design"
+              "decision": "review-design",
+              "originalDigest": "sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6",
+              "support": [
+                {
+                  "$ref": "steps.read-original.readings.0.statement.id"
+                }
+              ]
             },
             "activityType": "urn:activity:human-decision"
           }

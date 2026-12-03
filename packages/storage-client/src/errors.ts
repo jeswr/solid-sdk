@@ -40,6 +40,7 @@ export interface StorageErrorInit {
   retryable?: boolean;
   retryAfterMs?: number | null;
   feature?: keyof Features;
+  committedUrl?: string;
   cause?: unknown;
   message?: string;
 }
@@ -57,6 +58,13 @@ export class StorageError extends Error {
   readonly retryAfterMs: number | null;
   /** For 'unsupported'. */
   readonly feature?: keyof Features;
+  /**
+   * Set only when a POST create committed but its verification HEAD could not observe the
+   * new resource (transport failure, 5xx, 429, 401 or 403). The URL is scoped to the storage
+   * and passed the lexical auxiliary screen, but its kind, parent and auxiliary evidence are
+   * unverified: HEAD it before use, and never retry the POST, which would create a duplicate.
+   */
+  readonly committedUrl?: string;
 
   constructor(code: StorageErrorCode, init: StorageErrorInit) {
     super(
@@ -74,6 +82,7 @@ export class StorageError extends Error {
     this.retryable = init.retryable ?? (code === "network" || code === "rate-limited");
     this.retryAfterMs = init.retryAfterMs ?? null;
     if (init.feature !== undefined) this.feature = init.feature;
+    if (init.committedUrl !== undefined) this.committedUrl = init.committedUrl;
   }
 }
 

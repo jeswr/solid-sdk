@@ -24,10 +24,12 @@
  */
 
 export {
+  compareExactDecimals,
   type DatatypeMapper,
   type DecimalMapping,
   EXACT_DECIMAL_MAX_LENGTH,
   exactDecimalMapper,
+  exactDecimalWithinBounds,
   expandDatatype,
   fieldLiteralMapper,
   iriMapper,

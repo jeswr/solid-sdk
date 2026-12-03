@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Avatar,
@@ -97,7 +98,9 @@ export function ContactsList({
   const query = params.get("q") ?? "";
   const clearedParams = new URLSearchParams(params.toString());
   clearedParams.delete("q");
-  const clearSearchHref = path + (clearedParams.size ? `?${clearedParams}` : "");
+  // Not `URLSearchParams.size`: older browsers lack it, and every other filter would be lost.
+  const remainingParams = clearedParams.toString();
+  const clearSearchHref = path + (remainingParams ? `?${remainingParams}` : "");
   const [stickyLetter, setStickyLetter] = useState("");
   let groupUrl: string | undefined;
   try {
@@ -276,7 +279,9 @@ export function ContactsList({
       <div className="con-list-heading">
         <h1 id="con-list-title">{title}</h1>
         <span role="status" aria-live="polite">
-          {items.length} contacts{query ? ` matching “${query}”` : ""}
+          {/* Only a loaded book has a count: "0 contacts" beside a load error would be false. */}
+          {state.status === "ready" &&
+            `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
       </div>
       {state.data.incomplete && (
@@ -310,7 +315,7 @@ export function ContactsList({
             title={
               frequent && !query
                 ? "No frequent contacts yet"
-                : query || group || missingLabel || path === "/contacts/starred"
+                : query || group || missingLabel || imported || path === "/contacts/starred"
                   ? "No matches"
                   : "No contacts yet"
             }
@@ -323,7 +328,9 @@ export function ContactsList({
                     ? "Star a contact to find them here."
                     : frequent
                       ? "People you email, call or visit from their card appear here."
-                      : "Keep contact details together in your pod. Add a contact or import a vCard file."
+                      : imported
+                        ? "These imported contacts aren't here any more."
+                        : "Keep contact details together in your pod. Add a contact or import a vCard file."
             }
             icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={

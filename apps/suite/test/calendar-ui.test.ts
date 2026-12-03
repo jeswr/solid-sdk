@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -133,6 +134,10 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   await settle();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(0);
   expect(mounted.host.querySelectorAll('.cal-month [role="gridcell"]')).toHaveLength(42);
+  // On desktop a cell is named by its date alone, however many bars and chips it holds.
+  expect(
+    mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
+  ).toBe("Sunday, 1 November 2026");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";
@@ -311,6 +316,10 @@ it("shows two phone indicators, opens the tapped day's agenda and preserves grid
   ) as HTMLElement;
   await click(monday.querySelector(".cal-month-open") as HTMLElement);
   expect(agenda.getAttribute("aria-label")).toBe("Events on Monday, 2 November 2026");
+  // Tapping a day leaves focus on its grid cell, so the arrow keys keep working.
+  expect(document.activeElement).toBe(monday);
+  // The phone cell is named by its content (the "Show events" button), not by a label.
+  expect(monday.getAttribute("aria-label")).toBeNull();
   expect(buttons(agenda, "Three-day trip,")).toHaveLength(1);
   expect(buttons(agenda, "Team stand-up,")).toHaveLength(1);
   expect(monday.querySelectorAll(".cal-month-dot")).toHaveLength(1);

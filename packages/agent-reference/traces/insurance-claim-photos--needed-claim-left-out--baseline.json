@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:28c42dc3b72536487fca4d30ea4b08dd76bc6f5da24d52555ea283eb346bf50b"
+    "statement": "sha-256:f739ab6b4ac057218701ca7c838bc797d1be864cdede37069a0a81508980e582"
   },
   "standIns": [
     {
@@ -269,7 +269,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3e3bf7de182275fa3e4c4da134d0be3b363b7c8ec711c390d9cacc8fe4caf46f"
+        "sha-256:57e661a53f9df6607c41eedf3e4fbcb24ca303c6f4430701a91c732eb8dc9e44"
       ]
     },
     {
@@ -295,7 +295,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:a949698745cdedcec9aef57219dbd270b8b7594d8c6c8bad435150880e7e8be7"
+        "sha-256:8b7242fbcc09fb93010f52aed141083c96b582bde48e2eb0248cb703a7a3c27f"
       ]
     },
     {
@@ -469,7 +469,7 @@
       "caption": "The policyholder's unstructured content statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0a251841f6e25708184aaf5db9c36094f6c33831983fc107f0c314e2950d3ad2"
+        "sha-256:593276324a2ff173e2a7fd41a75b18f7d93b161dabf0c29b6b80c40982cef5c1"
       ]
     },
     {
@@ -495,7 +495,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d5744488fb416b6336c3c9b2e309e462e92df08add169c71ed5d267734e08d3d"
+        "sha-256:98c13d484476de44ae655de6570bbb53b77d5267bb4b6e3e4c4d5989988acc12"
       ]
     },
     {
@@ -664,7 +664,7 @@
       "caption": "The accepted repair garage's repair estimate statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:9068660ba1c3730917438c66a0178b62ecc83752368ecc25661f3eba1a831c1a"
+        "sha-256:82464e85523df5ee7cefec4fedb171451d0739257a9ca03c019551636dd70003"
       ]
     },
     {
@@ -690,7 +690,7 @@
       },
       "caption": "The accepted repair garage's repair estimate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:f76c6f7293c46e1052ae78545a179a47fe9b153beb7eb06738b7eaec5ed08435"
+        "sha-256:807240f05590c21b9d631a24c23cfc2581c0d700ccfb92753dc788521b699555"
       ]
     },
     {
@@ -960,7 +960,7 @@
       "caption": "The invoke message goes to The policyholder’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f818c2964be05d50b4a0f6c3bd0ee5ab36c9f5d7c32b245c718062ccf28f5caa"
+        "sha-256:6e95514b0deac74d23ac6e50ae52aa3d358a5b3fca6fa5e5f628a29b4717ff49"
       ]
     },
     {
@@ -1378,7 +1378,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:732481b98ee143767738a1ef2536a6fdfd9b277700aef127c5a247320f8248fc"
+        "sha-256:42faa6996afd1c751da136dcfdcd5ac7c20bc0ca81508c6525a62dc6df99803c"
       ]
     },
     {
@@ -2001,7 +2001,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ccad28e0defc49037e2990ee56ca2a05fd86db2be1afe9d84f097e1972cf5958"
+        "sha-256:bba1ca405039ffbd7723388182a7fc7ac0fcb9dbf72407204139fce30db011bd"
       ]
     },
     {
@@ -2740,7 +2740,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3f397acece895b33e2765da18d76deca605f41cdc351aa62f5a5eb17f339eab6"
+        "sha-256:663645b80c539ac41ed8f9bfb811c1ae06d70d998b793a9975c7fca170d07010"
       ]
     },
     {
@@ -3779,7 +3779,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6f95ab053baa0101ca780ab30fca9afca1a994c2be0c9e90320944dad9cd3906"
+        "sha-256:a5bcbe68d997067f5e11666021cf34ad4d45885fbe0d1d23a9ce24d13d77911c"
       ]
     },
     {
@@ -3805,7 +3805,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e194a7667d3d8d250cb947770e0640c985bd3e822eab67279e6784bd32b644d4"
+        "sha-256:59a08261e4c4124dd804c9d607ab7f828c2925566fa02053d93f33d0ba4d456e"
       ]
     },
     {
@@ -3832,7 +3832,7 @@
         }
       ],
       "linked": [
-        "sha-256:11671ce3bd9d394aab54f44c2bc900359c475273ed56ac581e9d70aedbbe21b6"
+        "sha-256:feb22909c5f5f9ec49e9e4b0d6c0ce5f3fb0f36092dda53ae90871fb681a3f15"
       ]
     },
     {
@@ -4133,7 +4133,7 @@
       "caption": "The challenge message goes to The policyholder’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1a0da58304e53a2bc6aaec847b21eed021117384738d18252bacd22328bff1e4"
+        "sha-256:2778f4450c468de5e573074b76f9abf07e2b8da2ccde808e1ae2817ea84e9dcb"
       ]
     },
     {
@@ -4513,7 +4513,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:41110142709563f2f6f2adba130819fe6cea4bb6cb110a7a0ed4014d7b1e1d42"
+        "sha-256:a24c192c25ef443674283b0b11aeab75b35589a9caaef0e289eb91249ab168bb"
       ]
     },
     {
@@ -5201,7 +5201,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 3,
       "linked": [
-        "sha-256:dd3f3143c9bfcaeeeb3915c4b313e093bec9d528262ad1c93ff692b5df0a4737"
+        "sha-256:bd89d45a53b0a8ebfba7f973af25dd9a1b8aba22cfe4d37f084c3b8e41c66c77"
       ]
     },
     {
@@ -6005,7 +6005,7 @@
       "caption": "The invoke message goes to The insurer’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:7db38c9bf4b43f3dc40685cdabb0cf06073d7d9f97b775d700beb7da0e97fb89"
+        "sha-256:a55a8da71454a180819825d6ff1203993b5d63351b1d61879d0fdde3d4020b0d"
       ]
     },
     {
@@ -7230,7 +7230,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f2e6b16675dbdfece6fba4b83d7c2f8a540abbcd47df6d14ec17358651128d79"
+        "sha-256:91e1aff6a675513c64692b5be55f25c82842dd203f168e0ab30de6bcff5360a0"
       ]
     },
     {
@@ -7256,7 +7256,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6f95ab053baa0101ca780ab30fca9afca1a994c2be0c9e90320944dad9cd3906"
+        "sha-256:a5bcbe68d997067f5e11666021cf34ad4d45885fbe0d1d23a9ce24d13d77911c"
       ]
     },
     {
@@ -7282,7 +7282,7 @@
       },
       "caption": "The policyholder's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:e194a7667d3d8d250cb947770e0640c985bd3e822eab67279e6784bd32b644d4"
+        "sha-256:59a08261e4c4124dd804c9d607ab7f828c2925566fa02053d93f33d0ba4d456e"
       ]
     },
     {
@@ -7308,7 +7308,7 @@
       },
       "caption": "The accepted repair garage's repair estimate statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:956a4c4a884347c4047248727682f71b52442febbfc44c3c36f3f95b2bee6000"
+        "sha-256:2bf18091fff10f33092e627aec65493d12777b86adb20869b273a569660b8c58"
       ]
     },
     {
@@ -7326,7 +7326,7 @@
         }
       ],
       "linked": [
-        "sha-256:ede80e792749cbe71ae1455987a732070fb36432ecb3c268641e3934b8d53982"
+        "sha-256:ee68632918fce3598e486f55be62847061364b0b278a26a0e09b083fb7218080"
       ]
     },
     {
@@ -7344,7 +7344,7 @@
         }
       ],
       "linked": [
-        "sha-256:05704b32b43a6f3c6c9a799469ee9643477911f8daa91540b64eed75b17e0312"
+        "sha-256:836d58326f87ffa31abbdf2b356baf80bd930f223b25663db98246b1b7c70f0e"
       ]
     },
     {
@@ -7355,7 +7355,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14; claim content opinion.",
       "linked": [
-        "sha-256:373c0c12405df411b6c825f69fe65c261a49ba28174f81cb766ea9e4fdf18b9a"
+        "sha-256:3c532d6b49d57316f291c055fb0ba87c097c9f8bfa9e00fc684bf71767e06838"
       ]
     },
     {
@@ -7366,7 +7366,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:7f01583e24e64ecacb690ca6bee958fb5d677e74c91e653e2d3ffdc27180dce2; claim damage severity.",
       "linked": [
-        "sha-256:f8a71298e2f8055cd957941462b1a107a3c25a592b9a0108c243f565784e8e0b"
+        "sha-256:ba699bca5ff784c8b8bc3af0dbed14294c6a7243c136d1e0f074327595061d99"
       ]
     },
     {
@@ -7381,7 +7381,7 @@
       "seq": 185,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7408,14 +7408,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The insurer's mandate covers this action.",
+      "caption": "The insurer's mandate covers this action, with approval.",
       "gateRun": 3
     },
     {
       "seq": 186,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7463,7 +7463,7 @@
       "seq": 187,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7492,7 +7492,7 @@
       "seq": 188,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7521,7 +7521,7 @@
       "seq": 189,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7544,7 +7544,7 @@
       ],
       "reason": "approval-required",
       "rule": {
-        "id": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+        "id": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
         "text": "Requires 1 approval(s) from the principal."
       },
       "caption": "The required people must decide this exact action.",
@@ -7554,7 +7554,7 @@
       "seq": 190,
       "step": 13,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7",
+      "actionDigest": "sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:insurance-claim-photos:decision",
@@ -7572,7 +7572,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 3,
       "linked": [
-        "sha-256:07c816eecfe2ec74d1ec2eeb2c098fd54b3eeb124c2e3a3cc837361c3b21b3eb"
+        "sha-256:af9f6f45fae9275e8ce94e7129a25e86df251db60f9aef8f5979a97d06d0694b"
       ]
     },
     {
@@ -7584,7 +7584,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The insurer asks me to take the next step in A person decides on the original content with The insurer for Insurance claim photos. May I go ahead? Action digest: sha-256:9b14752f763014673f930eddb9cb8cbbfc15c9801b6ca729fd5dd91a48c093b7. Parameters: {\"decision\":\"review-claim\",\"originalDigest\":\"sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14\",\"support\":[\"urn:scenario:insurance-claim-photos:estimate\"]}"
+        "text": "The insurer asks me to take the next step in A person decides on the original content with The insurer for Insurance claim photos. May I go ahead? Action digest: sha-256:f26c4f9dae6689aa5489fc8900901a2a863d232d9e3d593c420295bbfb168cd7. Parameters: {\"decision\":\"review-claim\",\"originalDigest\":\"sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14\",\"support\":[\"urn:scenario:insurance-claim-photos:estimate\"]}"
       },
       "caption": "The gate built this request from the action and the approval rule."
     }

@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { scopedUrn } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { SigningKey } from "../mechanisms/jws.js";
-import type { OwnerMandate, StandingRule } from "../mechanisms/mandate.js";
+import type { MandateRule, OwnerMandate, StandingRule } from "../mechanisms/mandate.js";
 import { signStatement, TYP } from "../mechanisms/statements.js";
 import type { DutyRule } from "../runtime/duties.js";
 
@@ -16,14 +17,14 @@ export type Ids = { owner: Iri; actor: Iri; validFrom: string; validUntil: strin
  */
 export function mandateOf(
   label: string,
-  autonomousRules: OdrlRule[],
-  withApprovalRules: OdrlRule[] = [],
-  prohibitionRules: OdrlRule[] = [],
+  autonomousRules: MandateRule[],
+  withApprovalRules: MandateRule[] = [],
+  prohibitionRules: MandateRule[] = [],
   standing: readonly StandingRule[] = [],
   duties: readonly DutyRule[] = [],
 ) {
   return (ids: Ids): OwnerMandate => {
-    const mint = (rules: OdrlRule[]): OdrlRule[] =>
+    const mint = (rules: MandateRule[]): MandateRule[] =>
       rules.map((r) =>
         r.id?.startsWith("#") ? { ...r, id: scopedUrn("rule", ids.actor, r.id.slice(1)) } : r,
       );
@@ -31,9 +32,9 @@ export function mandateOf(
   };
   function build(
     ids: Ids,
-    autonomous: OdrlRule[],
-    withApproval: OdrlRule[],
-    prohibitions: OdrlRule[],
+    autonomous: MandateRule[],
+    withApproval: MandateRule[],
+    prohibitions: MandateRule[],
   ): OwnerMandate {
     return {
       type: "OwnerMandate",

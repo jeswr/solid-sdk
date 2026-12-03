@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 /**
@@ -41,6 +42,7 @@
 import { digestOf } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import type { WireMessage } from "../store/state.js";
+import type { OutboundMessage } from "./agent.js";
 
 /** Digest identifying one wire unit (compared between the outbox and the send request). */
 export function wireDigest(wire: WireMessage): string {
@@ -87,7 +89,7 @@ export interface TransmissionIo {
    * Perform the provider request. A throw, a timeout (which does not cancel the request) or
    * a result that is not a well-formed `ProviderSendResult` is treated as `uncertain`.
    */
-  send(): Promise<ProviderSendResult>;
+  send(outbound: OutboundMessage): Promise<ProviderSendResult>;
   /** Current binding validation can refuse a new send while permitting recovery by lookup. */
   readonly sendRefusal?: string;
   /** Look up an earlier request. Without it, an uncertain send stays uncertain. */

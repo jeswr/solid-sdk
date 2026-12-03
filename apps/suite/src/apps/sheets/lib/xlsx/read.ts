@@ -15,6 +15,7 @@ import {
   sheetNames,
   XlsxImportError,
 } from "./common";
+import { type CellFormat, copyStyle, readLooks, xfStyle } from "./styles";
 
 const BUILTIN_FORMATS = new Map<number, string>([
   [0, "General"],
@@ -143,7 +144,7 @@ function readSheet(
   id: string,
   name: string,
   strings: string[],
-  formats: (string | undefined)[],
+  formats: (CellFormat | undefined)[],
   countCell: (count?: number) => void,
   countMerges: (count: number) => void,
   countText: (length: number) => void,
@@ -274,13 +275,11 @@ function readSheet(
         if (owner && inside(owner.range, row, column)) cell.si = owner.id;
       }
       const style = numberAttribute(element, "s", 0);
-      const pattern = formats[style];
-      if (pattern && pattern !== "General") cell.s = { n: { pattern } };
+      const format = formats[style];
+      if (format) cell.s = copyStyle(format.style);
       // Each cell carries its own copy of strings and formats in the snapshot, so count them all.
       countText(
-        (typeof cell.v === "string" ? cell.v.length : 0) +
-          formula.length +
-          (cell.s ? (pattern as string).length : 0),
+        (typeof cell.v === "string" ? cell.v.length : 0) + formula.length + (format?.size ?? 0),
       );
       cells[row] ??= {};
       requireXlsx(!Object.hasOwn(cells[row], column), "Duplicate Excel cell reference");
@@ -559,7 +558,7 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
     const strings = stringsPath
       ? children(parseXml(parts.get(stringsPath), "shared strings"), "si").map(richText)
       : [];
-    const formats: (string | undefined)[] = [];
+    const formats: (CellFormat | undefined)[] = [];
     if (stylesPath) {
       const styles = parseXml(parts.get(stylesPath), "styles");
       const codes = new Map(BUILTIN_FORMATS);
@@ -568,8 +567,9 @@ export function readXlsx(data: Uint8Array, options: { title: string }): Snapshot
         requireXlsx(code.length <= 255, "Excel number format is too long");
         codes.set(Number(format.getAttribute("numFmtId")), code);
       }
+      const looks = readLooks(styles);
       for (const xf of children(styles, "cellXfs", "xf"))
-        formats.push(codes.get(numberAttribute(xf, "numFmtId", 0)));
+        formats.push(xfStyle(codes.get(numberAttribute(xf, "numFmtId", 0)), looks, xf));
     }
     const snapshot = {
       id: "new",

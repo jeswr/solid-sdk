@@ -32,7 +32,9 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory as N3DataFactory, Store } from "n3";
 import {
+  compareExactDecimals,
   type DatatypeMapper,
+  exactDecimalWithinBounds,
   fieldLiteralMapper,
   iriMapper,
   readLiteral,
@@ -170,6 +172,18 @@ function assertIriEnumValue(field: ManifestField, value: unknown, allowAbsent = 
     throw new TypeError(`field ${field.name} requires a member of its closed IRI enumeration`);
 }
 
+/**
+ * An exact decimal is supplied as its lexical string. A number (or any other non-string)
+ * already lost the scale the mapping exists to keep, so the write throws instead of
+ * silently clearing the stored value. A malformed STRING keeps the drop policy.
+ */
+function assertExactDecimalInput(field: ManifestField, value: unknown): void {
+  if (field.decimal !== undefined && value != null && typeof value !== "string")
+    throw new TypeError(
+      `field ${field.name} is an exact decimal: supply its lexical string, not a ${typeof value}`,
+    );
+}
+
 /** Enum reads compare RDF identity BEFORE conversion can erase lexical spelling. */
 function enumTermMatches(doc: TermWrapper, plan: FieldPlan, term: Term): boolean {
   const { field, mapper } = plan;
@@ -266,6 +280,13 @@ export function applyScalarGuards(field: ManifestField, value: unknown): unknown
     return undefined;
   const g = field.guards;
   if (g === undefined) return value;
+  // Exact decimal bounds compare lexicals by value; no JS number is involved.
+  if (
+    field.decimal !== undefined &&
+    (g.minInclusive !== undefined || g.maxInclusive !== undefined) &&
+    !exactDecimalWithinBounds(value, g.minInclusive, g.maxInclusive)
+  )
+    return undefined;
   if (typeof value === "number") {
     const hasRange = g.minInclusive !== undefined || g.maxInclusive !== undefined;
     // NaN is unordered — both comparisons are false, so it would slip a range guard;
@@ -395,6 +416,7 @@ function makeGuardedSet(
   const guarded: Set<unknown> = {
     add(value: unknown) {
       assertIriEnumValue(field, value, false);
+      assertExactDecimalInput(field, value);
       const g = guard(value);
       if (g !== undefined) base.add(g);
       return guarded;
@@ -584,6 +606,7 @@ function fieldSet(
   const union: Set<unknown> = {
     add(value) {
       assertIriEnumValue(plan.field, value, false);
+      assertExactDecimalInput(plan.field, value);
       beforeWrite();
       // Only the explicitly supplied API value goes through the JS write path.
       writeFlatField(
@@ -631,6 +654,7 @@ function fieldSet(
 function writeSingle(doc: TermWrapper, plan: FieldPlan, value: unknown): void {
   const { field, mapper } = plan;
   assertIriEnumValue(field, value);
+  assertExactDecimalInput(field, value);
   if (!isSafeAbsoluteIri(field.predicate)) throw new TypeError("unsafe field predicate");
   clearAliases(doc, field);
   let v = value;
@@ -1011,6 +1035,7 @@ function makeWrapperClass(
         },
         set(this: TermWrapper, value: unknown) {
           assertIriEnumValue(field, value);
+          assertExactDecimalInput(field, value);
           if (hasWriteConstraints(context)) {
             stagedWrite(this, context, { owner, iri: this.value, field }, (staged) =>
               writeSingle(staged, plan, value),
@@ -1065,6 +1090,15 @@ function writeFlatField(doc: TermWrapper, plan: FieldPlan, data: EntityData): vo
     v = field.default;
   }
   writeSingle(doc, plan, v);
+}
+
+const compareAsText = (a: unknown, b: unknown): number => String(a).localeCompare(String(b));
+
+/** Exact decimal members sort by VALUE; equal values (`1.0`, `1.00`) by code-unit order. */
+function compareExactMembers(a: unknown, b: unknown): number {
+  const x = a as string;
+  const y = b as string;
+  return compareExactDecimals(x, y) || (x < y ? -1 : x > y ? 1 : 0);
 }
 
 /** Count distinct raw identities, before deduplication of the guarded JS projection. */
@@ -1148,7 +1182,7 @@ function readFlatFieldInto(
     if (!setTermsConform(doc, plan)) return field.guards?.requiredFailClosed ? "reject" : "ok";
     const members = [...fieldSet(doc, plan)];
     const arr = field.guards?.sortOnRead
-      ? members.slice().sort((a, b) => String(a).localeCompare(String(b)))
+      ? members.slice().sort(field.decimal !== undefined ? compareExactMembers : compareAsText)
       : members;
     if (arr.length > 0) data[field.name] = arr;
     return "ok";

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { extractMediaType, fetchRdf, parseRdf } from "@jeswr/fetch-rdf";
+import { readBoundedText } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
@@ -129,6 +131,12 @@ function localJsonLd(body: string): string {
   return JSON.stringify(document);
 }
 
+/**
+ * JSON-LD is read whole to vet its contexts before the parser sees it. The same byte cap as
+ * `fetchRdf` applies to that read, enforced while streaming rather than after buffering.
+ */
+export const JSON_LD_MAX_BYTES = 16 * 1024 * 1024;
+
 /** Port of PM freshRdf: explicit injection and cache revalidation, with redirects disabled. */
 export function readResource(fetch: typeof globalThis.fetch, url: string, signal?: AbortSignal) {
   if (!httpUrl(url)) throw new TypeError("Expected an HTTP(S) resource URL");
@@ -139,11 +147,14 @@ export function readResource(fetch: typeof globalThis.fetch, url: string, signal
         response.ok &&
         extractMediaType(response.headers.get("content-type")) === "application/ld+json"
       )
-        return new Response(localJsonLd(await response.text()), {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        });
+        return new Response(
+          localJsonLd(await readBoundedText(response, JSON_LD_MAX_BYTES, init?.signal ?? signal)),
+          {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          },
+        );
       return response;
     },
     headers: { "cache-control": "no-cache" },

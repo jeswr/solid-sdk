@@ -65,6 +65,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
       scopes: SCOPES,
       tokenExchange: "public",
     },
+    apiOrigins: ["https://api.spotify.com"],
     fixtures: () => SPOTIFY_FIXTURES,
     createSourceAuth(config, token, sourceFetch) {
       return createSpotifySourceAuth({

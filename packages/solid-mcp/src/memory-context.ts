@@ -6,7 +6,7 @@ import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { requirePodScopedUrl, requirePodScopedWriteUrl } from "./auth.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
-import { PodOutput } from "./output.js";
+import { CLIENT_IRI_REQUIRED, POLICY_MISSING, PodOutput } from "./output.js";
 import { personalAclOptions } from "./personal-data.js";
 import type { PodPort } from "./pod-port.js";
 
@@ -57,7 +57,7 @@ export function status(error: unknown): number | undefined {
 /** @internal A fresh projection per call, retaining the decorated port. */
 export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryClientInfo) {
   if (!client || safeIri(client.clientId) !== client.clientId || !client.clientId)
-    throw new Error("Memory requires a configured client IRI");
+    throw new Error(CLIENT_IRI_REQUIRED);
   // Only personal tool handlers receive this internal capability; policy and
   // audit still gate all disclosure. Generic output always uses the default.
   const output = new PodOutput(pod, true);
@@ -97,4 +97,18 @@ export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryCl
   };
   const store = new NanopubStore(port, personalAclOptions(pod));
   return { store, port, reads, output, client };
+}
+
+/**
+ * @internal Read the policy through a read-only context. That context writes only
+ * when the policy document is absent, so its write refusal names the missing policy.
+ */
+export async function existingPolicy(store: NanopubStore) {
+  try {
+    return await store.writeDefaultPolicy();
+  } catch (error) {
+    if ((error as Error).message === "write disabled: server is read-only")
+      throw new Error(POLICY_MISSING);
+    throw error;
+  }
 }

@@ -1,3 +1,5 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # Transport
 
@@ -7,25 +9,25 @@ Draft 0.5, 13 November 2026. Layer: plumbing.
 
 ## What this layer decides
 
-A transport suite says how a verifiable message is carried from one agent to another: how it
+A transport profile says how a verifiable message is carried from one agent to another: how it
 is encoded for the channel, how a reply is matched to its request, and what happens when
 delivery fails. It decides nothing about whether the message is believed. Under CORE-L-8,
-swapping one transport suite for another must leave every verdict the same.
+swapping one transport profile for another must leave every verdict the same.
 
 That rule is the point of this layer. People already reach each other by email, chat and web
 forms, and agents already talk through tool calls and task protocols. If trust depended on
 the channel, every new channel would need its own security story. Here the channel is
 carriage, and everything that matters is inside the signed message.
 
-## What a transport suite must define
+## What a transport profile must define
 
 - **TR-1. Encoding.** How the signed message is placed in the channel, byte for byte, and how
   the receiver gets the same bytes back. If the channel can alter content, such as an email
-  system that rewraps lines, the suite MUST use an encoding that survives it.
+  system that rewraps lines, the profile MUST use an encoding that survives it.
 - **TR-2. One structured copy.** When a channel can carry more than one copy of a message, the
-  suite MUST say which copy is authoritative. Two structured copies that differ MUST be
+  profile MUST say which copy is authoritative. Two structured copies that differ MUST be
   refused (`conflicting-structured-copies`).
-- **TR-3. Readable copy.** When people may read the channel, the suite MUST define a readable
+- **TR-3. Readable copy.** When people may read the channel, the profile MUST define a readable
   copy, MUST say that it is not authoritative, and MUST require the receiver to check that it
   says the same thing as the structured copy (`human-parity-mismatch`). The readable copy
   says the message was sent by an automated agent and for whom (CORE-M-10).
@@ -41,23 +43,23 @@ carriage, and everything that matters is inside the signed message.
   login or an access token for a tool server. These authenticate to the channel only. They
   are not evidence of anything in the message, and a token issued for one server MUST NOT be
   passed on to another.
-- **TR-8. Outcome mapping.** How the core outcomes (admit, ask for more, refuse) and message
-  kinds map to the channel's own states, and which channel states mean nothing.
+- **TR-8. Outcome mapping.** How the outcomes (admit, ask for more, refuse) and message
+  kinds in Answerable Core map to the channel's own states, and which channel states mean nothing.
 
 ## Which checks draw on it
 
-Integrity uses the transport suite only to recover the exact signed bytes. No other check
+Integrity uses the transport profile only to recover the exact signed bytes. No other check
 reads anything from the carriage.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `direct-http` | Direct HTTP | Baseline | HTTP | Standard |
-| `a2a` | A2A | Defined | A2A 1.0 data parts | Industry specification |
-| `mcp` | MCP | Defined | Model Context Protocol tool calls | Industry specification |
-| `email` | Email | Defined | Internet mail, MIME | Standard |
-| `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `direct-http` | Direct HTTP | Baseline | HTTP | Standard | `https://answerableagents.org/ns/profile/transport/direct-http` |
+| `a2a` | A2A | Defined | A2A 1.0 data parts | Industry specification | `https://answerableagents.org/ns/profile/transport/a2a` |
+| `mcp` | MCP | Defined | Model Context Protocol tool calls | Industry specification | `https://answerableagents.org/ns/profile/transport/mcp` |
+| `email` | Email | Defined | Internet mail, MIME | Standard | `https://answerableagents.org/ns/profile/transport/email` |
+| `solid-inbox` | Solid inbox | Sketch | Solid Protocol, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/transport/solid-inbox` |
 
 ### `direct-http`
 
@@ -89,7 +91,7 @@ is covered by the same parity check (BL-12). Receivers MUST refuse mail with no 
 mailbox control and nothing more. Forwarding, shared mailboxes and reassigned addresses are
 ordinary events and MUST NOT change any verdict.
 
-This suite is the bridge for people and organizations that have no agent yet. The baseline
+This profile is the bridge for people and organizations that have no agent yet. The baseline
 document describes the path from plain email upward.
 
 ### `solid-inbox`
@@ -100,13 +102,13 @@ TR-7. Sketch only: no trace yet.
 
 ## Combining with other layers
 
-Any transport suite can be combined with any suite in the other layers, with two limits. A
-data access suite that sends a pointer needs a transport that can carry the pointer intact.
-An identity suite that names a party by email address is usually paired with `email`, but
+Any transport profile can be combined with any profile in the other layers, with two limits. A
+data access profile that sends a pointer needs a transport that can carry the pointer intact.
+An identity profile that names a party by email address is usually paired with `email`, but
 does not have to be.
 
 ## Open questions
 
-- Messaging channels (Signal, Matrix, SMS, Teams) each need a suite. None is drafted.
+- Messaging channels (Signal, Matrix, SMS, Teams) each need a profile. None is drafted.
 - Whether a relay that only forwards should sign a statement of forwarding, so that delivery
   paths can be reconstructed.

@@ -17,6 +17,7 @@ import { DataFactory as df, Store } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_CONTENT_BYTES } from "../src/content.js";
 import type { MemoryClientInfo } from "../src/memory-tools.js";
+import { POLICY_MISSING } from "../src/output.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
 import { createPodToolRegistry } from "../src/tools.js";
@@ -901,8 +902,10 @@ describe("additional memory boundary regressions", () => {
   ])("does not write a missing policy (server readOnly: %s)", async (readOnly) => {
     const pod = podFixture();
     const write = vi.spyOn(pod, "write");
-    expect(text(await registry(pod, readOnly)("memory_recall", recall))).toBe(
-      "write disabled: server is read-only",
+    // Fail closed, naming the missing policy document and the owner's fix.
+    expect(text(await registry(pod, readOnly)("memory_recall", recall))).toBe(POLICY_MISSING);
+    expect(POLICY_MISSING).toMatch(
+      /private\/pkg\/mcp-policy\.ttl.*memory_remember.*readOnly:false/,
     );
     expect(write).not.toHaveBeenCalled();
   });

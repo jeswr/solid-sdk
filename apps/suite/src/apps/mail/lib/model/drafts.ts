@@ -4,11 +4,12 @@ import { mailtos } from "@jeswr/pod-connectors/mail";
 import { DataFactory } from "n3";
 import { Attachment } from "./attachment.js";
 import { attachmentViews } from "./client-support.js";
+import { hasStoredValue } from "./helpers.js";
 import { MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
 import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
-import { SCHEMA } from "./vocab.js";
+import { Predicates, SCHEMA } from "./vocab.js";
 
 /** Plain-text draft fields; addresses are bare email addresses. */
 export interface DraftInput {
@@ -290,7 +291,8 @@ export async function sendDemoDraft(
   const thread = threadDoc.mailbox.createThread(threadIri);
   const sentAt = resuming ? message.dateSent : now;
   if (own || thread.title === undefined) thread.title = fields.subject || "(No subject)";
-  thread.created ??= sentAt;
+  // A creation time the model cannot read (an `xsd:date`, say) is kept, not replaced.
+  if (!hasStoredValue(thread, Predicates.created)) thread.created = sentAt;
   thread.modified = sentAt;
   thread.addMessage(draft.iri);
   if (!resuming) {

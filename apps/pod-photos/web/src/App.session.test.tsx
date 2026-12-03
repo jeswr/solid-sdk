@@ -109,7 +109,7 @@ it("uses the Photos spinner while restoring identity and loading the profile", a
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pod Photos");
   expect(
     view.container.querySelector(
-      "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+      "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
     ),
   ).toContainElement(screen.getByRole("status"));
 
@@ -161,7 +161,8 @@ it("signs in through the configured shared provider before browsing Photos", asy
 
 it("keeps Photos' storage and Type Index fallback notices", async () => {
   const fake = fakePodAuth();
-  fake.auth.restore.mockResolvedValue(identity);
+  // Neither pod-auth nor the profile knows a storage: the WebID origin is the public fallback.
+  fake.auth.restore.mockResolvedValue({ ...identity, storages: [] });
   const rootUrl = "https://alice.example/photos/";
   seams.discover.mockResolvedValue({ rootUrl, isFallback: true });
   mount(fake, []);
@@ -198,7 +199,56 @@ it("still opens the gallery fallback if Photos discovery rejects", async () => {
   await waitFor(() =>
     expect(screen.getByTestId("photo-gallery")).toHaveTextContent(`${POD_ROOT}photos/`),
   );
+  // A failed lookup is not reported as "nothing registered".
   expect(screen.getByRole("note")).toHaveTextContent(
-    "No schema:Photograph container is registered",
+    `Photos could not read your Type Index, so a registered photos container may be missing; browsing the conventional ${POD_ROOT}photos/ container.`,
+  );
+});
+
+it.each([
+  ["unregistered", "No schema:Photograph container is registered in your Type Index;"],
+  ["unreadable", "Photos could not read your Type Index"],
+  ["outside", "registers a schema:Photograph container outside your pod"],
+  [undefined, "No schema:Photograph container is registered in your Type Index;"],
+] as const)("words the fallback notice for reason %s", async (reason, text) => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  seams.discover.mockResolvedValue({ rootUrl: `${POD_ROOT}photos/`, isFallback: true, reason });
+  mount(fake);
+  await screen.findByTestId("photo-gallery");
+  expect(screen.getByRole("note")).toHaveTextContent(text);
+  expect(screen.getByRole("note")).toHaveTextContent(`${POD_ROOT}photos/`);
+});
+
+it("never shows the first account's discovered root to the next account", async () => {
+  const first = deferred<PhotosRoot>();
+  const second = deferred<PhotosRoot>();
+  seams.discover.mockImplementation(({ webId }: { webId: string }) =>
+    webId === WEB_ID ? first.promise : second.promise,
+  );
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  const { emit } = mount(fake);
+  await screen.findByText("Finding your photos…");
+  const bob = "https://bob.example/profile/card#me";
+  await act(async () => emit("logout", null));
+  await act(async () =>
+    emit("login", { ...identity, webId: bob, storages: ["https://storage.example/bob/"] }),
+  );
+  await screen.findByText("Finding your photos…");
+  // Alice's discovery lands while Bob is signed in and his own is still pending.
+  await act(async () => first.resolve({ rootUrl: `${POD_ROOT}private/`, isFallback: false }));
+  expect(screen.queryByTestId("photo-gallery")).toBeNull();
+  expect(seams.gallery).not.toHaveBeenCalled();
+  await act(async () =>
+    second.resolve({ rootUrl: "https://storage.example/bob/photos/", isFallback: false }),
+  );
+  expect(await screen.findByTestId("photo-gallery")).toHaveTextContent(
+    "https://storage.example/bob/photos/",
+  );
+  for (const [props] of seams.gallery.mock.calls)
+    expect(props.rootUrl).toBe("https://storage.example/bob/photos/");
+  expect(seams.discover).toHaveBeenLastCalledWith(
+    expect.objectContaining({ webId: bob, podRoot: "https://storage.example/bob/" }),
   );
 });

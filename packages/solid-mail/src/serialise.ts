@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Codex GPT-6.1-Sol
 // Ported from apps/pod-mail; original author credited below.
 // AUTHORED-BY Claude Opus 4.8
 /**

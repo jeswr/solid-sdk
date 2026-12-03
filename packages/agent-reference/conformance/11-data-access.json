@@ -72,7 +72,7 @@
       "tests": ["test/solid-by-reference.test.ts", "test/solid-access-control.test.ts"],
       "traces": ["mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json"],
       "reasons": [],
-      "note": "The pointer suite specifies how the released terms bound the access grant."
+      "note": "The pointer profile specifies how the released terms bound the access grant."
     },
     {
       "id": "DA-5",
@@ -85,7 +85,7 @@
       "tests": ["test/solid-reference-status.test.ts", "test/references.test.ts"],
       "traces": ["mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"],
       "reasons": [],
-      "note": "The suite states how withdrawal, expiry or deletion ends the route to the content."
+      "note": "The profile states how withdrawal, expiry or deletion ends the route to the content."
     },
     {
       "id": "DA-6",

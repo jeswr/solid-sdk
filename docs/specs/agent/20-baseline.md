@@ -1,3 +1,5 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-c) -->
@@ -21,14 +23,14 @@ It was chosen by four rules.
 1. Everything in it can be built today on published standards.
 2. It has the fewest moving parts that still answer every check.
 3. It needs no service that does not exist, except registers, which need an adapter.
-4. Each suite in it can be swapped for a stronger one without touching the others.
+4. Each profile in it can be swapped for a stronger one without touching the others.
 
 ## The Answerable baseline, `baseline/0.1`
 
-| Layer | Suite | Why this one |
+| Layer | Profile | Why this one |
 |---|---|---|
 | Identity | `pinned-key` | A party is named by the thumbprint of its key. No resolver to trust. |
-| Shared meaning | `fixed-vocabulary` | Terms are agreed before the exchange, in a published profile. |
+| Shared meaning | `fixed-vocabulary` | Terms are agreed before the exchange, in a published domain profile. |
 | Delegated authority | `mandate-signed` | One signed ODRL document. Stronger approval can be asked for when needed. |
 | Authenticity | `jws` | The most widely implemented signature format. |
 | Trust framework | `register-chain` | The principal's own list first, then a root and its registers. Strangers can be checked. |
@@ -39,16 +41,23 @@ It was chosen by four rules.
 | Transport | `direct-http` | Every platform has it. The message is the body of a POST. |
 | Data access | `by-value` | The data travels in the message. Nothing else has to be online. |
 
+The IRI of the baseline is `https://answerableagents.org/ns/config/baseline/0.1`. Its
+description in RDF names version 0.1 of each of these eleven profiles by IRI, `rdf-order`
+for settlement, the versions of the vocabularies it fixes, and one parameter, the signature
+algorithm EdDSA (CORE-L-16). The public read configuration is
+`https://answerableagents.org/ns/config/public-read/0.1` and the entry configuration is
+`https://answerableagents.org/ns/config/entry-email/0.1`.
+
 The baseline supports derived statements with two kinds of assurance: `by-source`, where
 the source answers a question over its own records and signs the answer, and `recomputed`,
 where the inputs travel and the receiver runs the rule again. Neither needs anything beyond
 signed statements.
 
 Lookups against public services use the public read configuration, `public-read/0.1`: the
-same suites, with identity `anonymous` for the asker, data access `by-query`, and no
+same profiles, with identity `anonymous` for the asker, data access `by-query`, and no
 mandate, because the request is made on no one's behalf (CORE-IN-9).
 
-- **BL-1.** An implementation that claims to support the baseline MUST implement every suite
+- **BL-1.** An implementation that claims to support the baseline MUST implement every profile
   in the table and the public read configuration, and MUST pass the conformance scenarios
   listed for `baseline/0.1` in the conformance document.
 - **BL-2.** An implementation that supports other configurations SHOULD also accept the
@@ -62,7 +71,7 @@ mandate, because the request is made on no one's behalf (CORE-IN-9).
   adapter in front of existing registers. For tests and closed groups the principal's own
   list is enough.
 - A domain profile that names the vocabulary, the accepted kinds of source, the freshness
-  limits and the approval levels for the task. The mortgage profile is the worked example.
+  limits and the approval levels for the task. The mortgage domain profile is the worked example.
 
 ## What it does not give
 
@@ -79,10 +88,10 @@ Stated plainly, so that nobody adopts it expecting more.
 - **No proof of independent interoperation yet.** The conformance document says what
   evidence exists.
 
-Alternative suites include `mandate-credential` for authority, `selective-disclosure` and
+Alternative profiles include `mandate-credential` for authority, `selective-disclosure` and
 `zk-query-proof` for authenticity, and `regulator-claim` for accountability. The two
-authenticity suites give derived statements the `proved` assurance. Other data access
-suites are `by-reference-solid`, `by-query` and `aggregate-mpc`.
+authenticity profiles give derived statements the `proved` assurance. Other data access
+profiles are `by-reference-solid`, `by-query` and `aggregate-mpc`.
 
 ## Starting from email
 
@@ -92,7 +101,7 @@ way for two parties to move up from it one layer at a time.
 
 ### The entry configuration, `entry-email/0.1`
 
-| Layer | Suite | Difference from the baseline |
+| Layer | Profile | Difference from the baseline |
 |---|---|---|
 | Identity | `email-endpoint` | A party is named by an address; its key is found from the domain. |
 | Shared meaning | `plain-language-upgrade` | Prose can be read and answered. It cannot be evidence. |
@@ -207,7 +216,7 @@ run the reference agent.
   A refusal based on a remembered floor advertises only accepted configurations that meet
   that floor, excluding the refused offer. An explicitly empty list closes the conversation
   without advertising alternatives.
-- **BL-10.** Moving up changes suites, never the checks. A record made under the entry
+- **BL-10.** Moving up changes profiles, never the checks. A record made under the entry
   configuration and one made under the baseline are read the same way.
 - **BL-11.** The footer supplies no evidence of identity, authority or capability. Readable-copy
   parity checks the footer's exact wording and presence after signature verification. Mail with
@@ -221,8 +230,8 @@ run the reference agent.
   a query, an identifier or a redirect, and the message MUST NOT contain remote images or other content
   fetched when it is opened.
 
-The same path continues above the baseline. A sector adopts a profile, then swaps in the
-suites its risks call for: selective disclosure where data is sensitive, a claim route where
+The same path continues above the baseline. A sector adopts a domain profile, then swaps in the
+profiles its risks call for: selective disclosure where data is sensitive, a claim route where
 there is a regulator, a joint computation where several parties each hold part of the
 answer.
 

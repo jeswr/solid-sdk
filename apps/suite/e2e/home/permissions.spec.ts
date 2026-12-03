@@ -106,10 +106,10 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   ).toBeVisible();
   // Bob's grant is a default on Work only, so its line is scoped to the folder's contents.
   await expect(
-    bob.locator(".hm-permission-lines").getByText("Everything in it", { exact: true }),
+    bob.locator(".hm-permission-lines").getByText("Everything in Work", { exact: true }),
   ).toBeVisible();
   const toggle = bob.getByRole("switch", {
-    name: "Files · Everything in it for bob.demo.pod",
+    name: "Files · Everything in Work for bob.demo.pod",
     exact: true,
   });
   await toggle.focus();

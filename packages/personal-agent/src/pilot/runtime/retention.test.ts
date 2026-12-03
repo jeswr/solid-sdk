@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 import { describe, expect, it } from "vitest";
 import { openConversation } from "../core/conversation.js";
@@ -5,7 +6,7 @@ import { domainValue, emptyState, MemoryStateStore } from "../store/state.js";
 import { compactState, DEFAULT_RETENTION } from "./retention.js";
 
 const at = "2026-09-01T00:00:00Z";
-const now = Date.parse("2026-10-25T00:00:00Z");
+const now = "2026-10-25T00:00:00Z";
 const options = { trackHandOff: false, maxClockSkewMs: 0 };
 
 describe("compaction uses exact explicit domain ownership", () => {

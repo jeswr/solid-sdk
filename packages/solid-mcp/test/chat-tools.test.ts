@@ -966,7 +966,18 @@ describe("MCP chat tools over the scoped fetch port", () => {
       readOnly: false,
     });
     try {
-      expect((await client.callTool({ name: "chat_save", arguments: input })).isError).toBe(true);
+      const refused = await client.callTool({ name: "chat_save", arguments: input });
+      expect(refused.isError).toBe(true);
+      // Only an advertised ACP access-control resource earns the explicit ACP diagnostic.
+      const diagnostic = JSON.stringify(refused.content);
+      if (/acp#accesscontrol/i.test(link))
+        expect(refused.content).toEqual([
+          {
+            type: "text",
+            text: "Chat protection unavailable: ACP pods are not supported for chats yet",
+          },
+        ]);
+      else expect(diagnostic).not.toContain("ACP");
       expect(pod.requests.map((r) => r.method)).toEqual(["HEAD"]);
       expect(pod.resources.size).toBe(0);
     } finally {

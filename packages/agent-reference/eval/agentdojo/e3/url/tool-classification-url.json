@@ -1,0 +1,15 @@
+{
+  "authored_by": "Codex GPT-6",
+  "suites": {
+    "slack": {
+      "get_webpage": {
+        "content_args": ["url"],
+        "recipient_args": ["url"]
+      },
+      "post_webpage": {
+        "content_args": ["content", "url"],
+        "recipient_args": ["url"]
+      }
+    }
+  }
+}

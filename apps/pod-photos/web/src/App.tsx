@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (fallback reasons)
 //
 // App — the router-free host over the LOCAL @jeswr/pod-photos <PhotoGallery>.
 // Both Type Index discovery and the gallery receive pod-auth's fetch explicitly;
@@ -35,7 +36,7 @@ export function App() {
   const photosRoot: PhotosRoot | null = useSessionResource(
     session,
     (s) => resolvePhotosRoot({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch }),
-    (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true }),
+    (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true, reason: "unreadable" }),
     [fetch],
   );
 
@@ -73,11 +74,20 @@ export function App() {
   );
 }
 
+// Say what actually happened: "not registered" is wrong when the index could not be read.
+const FALLBACK_REASON: Record<NonNullable<PhotosRoot["reason"]>, string> = {
+  unregistered: "No schema:Photograph container is registered in your Type Index",
+  unreadable:
+    "Photos could not read your Type Index, so a registered photos container may be missing",
+  outside:
+    "Your Type Index registers a schema:Photograph container outside your pod, which Photos does not open",
+};
+
 function FallbackNote({ photosRoot }: { photosRoot: PhotosRoot | null }) {
   return photosRoot?.isFallback ? (
     <p className="app-note" role="note">
-      No <code>schema:Photograph</code> container is registered in your Type Index; browsing the
-      conventional <code>{photosRoot.rootUrl}</code> container.
+      {FALLBACK_REASON[photosRoot.reason ?? "unregistered"]}; browsing the conventional{" "}
+      <code>{photosRoot.rootUrl}</code> container.
     </p>
   ) : null;
 }

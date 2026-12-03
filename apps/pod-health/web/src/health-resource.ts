@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (public profile read, storage confinement, fallback reasons)
 //
 // health-resource.ts — discover WHICH health resource to show the logged-in user.
 //
@@ -45,6 +46,30 @@ export interface HealthResource {
    * fallback rather than a Type-Index registration — the host surfaces a banner.
    */
   isFallback: boolean;
+  /**
+   * Why the fallback was used: nothing is registered (`unregistered`), the profile or an index
+   * could not be read (`unreadable`), or the only registration points outside the session's
+   * pod root (`outside`). Absent when the record was discovered.
+   */
+  reason?: "unregistered" | "unreadable" | "outside";
+}
+
+/**
+ * Whether `url` is in the pod rooted at `podRoot` (same HTTP(S) origin, path under the root,
+ * no credentials, no percent-encoded dot or separator). Health data is read only from there.
+ */
+export function isInPod(url: string, podRoot: string): boolean {
+  if (!URL.canParse(url) || !URL.canParse(podRoot)) return false;
+  const pod = new URL(asContainer(podRoot));
+  const { origin, pathname, username, password } = new URL(url);
+  return (
+    (pod.protocol === "https:" || pod.protocol === "http:") &&
+    origin === pod.origin &&
+    username === "" &&
+    password === "" &&
+    pathname.startsWith(pod.pathname) &&
+    !/%(2e|2f|5c)/i.test(pathname)
+  );
 }
 
 /** The conventional record-document filename inside a health container. */
@@ -78,62 +103,87 @@ function asContainer(url: string): string {
 }
 
 /**
- * Discover the health RECORD DOCUMENT URL to show. Re-reads the WebID profile
- * through the supplied bounded auth.fetch, then tries Type-Index discovery against
- * every index the profile
+ * Discover the health RECORD DOCUMENT URL to show. Reads the WebID profile with
+ * the PUBLIC fetch (a WebID document is public; the session credential is never
+ * offered to it), then tries Type-Index discovery against every index the profile
  * advertises, preferring a `solid:instance` (a real single record document) over
  * a `solid:instanceContainer` (a container — resolved to `${container}record.ttl`
  * since the data layer reads a document, not a container listing). Falls back to
  * the conventional `${podRoot}health/record.ttl` document when the profile can't
  * be read, nothing usable is registered, or an index document can't be read (a
- * private index may be WAC-gated, or absent — CSS does not seed type indexes).
+ * private index may be WAC-gated, or absent — CSS does not seed type indexes),
+ * and records which in `reason`.
+ *
+ * CONFINEMENT: the profile and its indexes are data other apps (and, for a public
+ * index with a loose ACL, other people) can write, and the result is read with
+ * the session's authenticated fetch and shown as "Your health records". So an
+ * index document is read with the session fetch only when it lies inside
+ * `podRoot` (otherwise with the public fetch), and a registered record is
+ * accepted only inside `podRoot`.
+ *
  * The returned `resourceUrl` is ALWAYS a single document, never a container.
  * Never throws: discovery failure degrades to the convention, never an error
  * screen.
  *
- * @param webId     the authenticated user's WebID.
- * @param podRoot   the derived pod root (always ends in "/").
- * @param fetchImpl optional authenticated fetch; defaults to the public global fetch.
+ * @param webId       the authenticated user's WebID.
+ * @param podRoot     the derived pod root (always ends in "/").
+ * @param fetchImpl   the session's authenticated fetch, for index documents inside the pod.
+ * @param publicFetch credential-free fetch for the profile and for index documents outside
+ *   the pod; defaults to the global fetch.
  */
 export async function discoverHealthResource(
   webId: string,
   podRoot: string,
   fetchImpl?: typeof fetch,
+  publicFetch?: typeof fetch,
 ): Promise<HealthResource> {
   // The conventional fallback is the record DOCUMENT, not the container: the data
   // layer reads a single resource (`readHealth` → `fetchRdf` GET, no trailing
   // slash), so a bare `${podRoot}health/` container would be the wrong shape.
-  const conventional = `${asContainer(podRoot)}health/${RECORD_DOC}`;
+  const conventional = (reason: NonNullable<HealthResource["reason"]>): HealthResource => ({
+    resourceUrl: `${asContainer(podRoot)}health/${RECORD_DOC}`,
+    isFallback: true,
+    reason,
+  });
+  const read = (url: string, fetcher: typeof fetch | undefined) =>
+    fetchRdf(url, fetcher ? { fetch: fetcher } : undefined);
 
   let profileDataset: DatasetCore;
   try {
-    ({ dataset: profileDataset } = await fetchRdf(
-      webId,
-      fetchImpl ? { fetch: fetchImpl } : undefined,
-    ));
+    ({ dataset: profileDataset } = await read(webId, publicFetch));
   } catch {
     // The profile is unreadable here (it was readable at login, so this is a
     // transient/permission edge) — degrade to the convention.
-    return { resourceUrl: conventional, isFallback: true };
+    return conventional("unreadable");
   }
 
   let containerHit: string | undefined;
+  let reason: NonNullable<HealthResource["reason"]> = "unregistered";
 
   for (const indexUrl of typeIndexUrls(webId, profileDataset)) {
     let indexDataset: DatasetCore;
     try {
-      ({ dataset: indexDataset } = await fetchRdf(
+      ({ dataset: indexDataset } = await read(
         indexUrl,
-        fetchImpl ? { fetch: fetchImpl } : undefined,
+        isInPod(indexUrl, podRoot) ? fetchImpl : publicFetch,
       ));
-    } catch {
-      // An unreadable index (403 on a private index, 404, network) is "may exist",
-      // not authoritative — skip it and try the next / fall back.
+    } catch (error) {
+      // An unreadable index (403 on a private index, network) is "may exist", not
+      // authoritative — skip it and try the next / fall back. One that does not exist
+      // registers nothing.
+      const status = (error as { status?: unknown } | null)?.status;
+      if (status !== 404 && status !== 410) reason = "unreadable";
       continue;
     }
     for (const loc of new TypeIndexDataset(indexDataset, DataFactory).locate(
       HealthClass.HealthRecord,
     )) {
+      const target = loc.instance ?? loc.container;
+      if (target && !isInPod(target, podRoot)) {
+        // Never read a registration that points out of the pod; keep looking.
+        reason = "outside";
+        continue;
+      }
       // A `solid:instance` is already a single record DOCUMENT — the ideal match,
       // return it immediately.
       if (loc.instance) return { resourceUrl: loc.instance, isFallback: false };
@@ -148,5 +198,5 @@ export async function discoverHealthResource(
   if (containerHit) {
     return { resourceUrl: `${asContainer(containerHit)}${RECORD_DOC}`, isFallback: false };
   }
-  return { resourceUrl: conventional, isFallback: true };
+  return conventional(reason);
 }

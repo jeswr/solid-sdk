@@ -9,7 +9,7 @@
     "meaning": "An agent that follows these specifications answers for what it does, and answers to the person or organization it acts for.",
     "footer": "Sent by Sam's agent, an automated assistant acting for Sam. It is an Answerable agent: this message is signed, says what the agent is allowed to do, and is recorded. You can reply as normal. If you use an agent of your own, it can check all of this for you."
   },
-  "note": "Canonical words and ids for the explorer site, the runtime's traces and the specs. Layer ids and suite ids here are the LayerId and SuiteId values used in agent-trace files.",
+  "note": "Canonical words and ids for the explorer site, the runtime's traces and the specs. Layer and profile IDs here are the LayerId and SuiteId values used in agent-trace files.",
   "parts": [
     {
       "id": "principal",
@@ -123,7 +123,7 @@
       "name": "Mandate",
       "short": "Allowed and within limits?",
       "question": "Does the principal’s mandate allow this action, for this purpose and party, and is it within the spending, rate and step limits?",
-      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal to approve that exact action. A changed action needs fresh approval.",
+      "detail": "The mandate is a signed policy. An action outside its limits is held for step-up authorization if the mandate allows an exception. The gate asks the principal, or a designated approver the mandate names, to approve that exact action. A changed action needs fresh approval.",
       "traceIds": [
         "mandate",
         "limits-approval"
@@ -171,7 +171,7 @@
     {
       "id": "ask-principal",
       "name": "Step-up authorization",
-      "summary": "The gate asks the principal to approve the exact action."
+      "summary": "The gate asks the approver the mandate authorizes to approve the exact action."
     },
     {
       "id": "stop",
@@ -252,7 +252,7 @@
         {
           "id": "webid",
           "name": "WebID",
-          "summary": "The key is published in the party's own profile document.",
+          "summary": "The key is published in the party's own WebID profile document.",
           "maturity": "community draft",
           "basis": "WebID; W3C Controlled Identifiers 1.0"
         },
@@ -912,7 +912,7 @@
         "id": "ASI04",
         "name": "Agentic supply chain vulnerabilities",
         "risk": "A tool, description, model or register the agent depends on has been tampered with.",
-        "answer": "The configuration names every suite and tool and is signed. Agent descriptions and register entries are signed and checked like any other message.",
+        "answer": "The configuration names every profile and tool and is signed. Agent descriptions and register entries are signed and checked like any other message.",
         "where": [
           "source",
           "trust"
@@ -975,8 +975,8 @@
       {
         "id": "ASI09",
         "name": "Human-agent trust exploitation",
-        "risk": "The agent talks its principal into approving something they should not.",
-        "answer": "The gate builds the approval request from the rule and the facts. High-risk approvals require confirmation that the principal is present.",
+        "risk": "The agent persuades an approver to authorize an action they should refuse.",
+        "answer": "The gate builds the approval request from the rule and the facts. The applicable assurance rule sets the approval level and whether the approver's presence must be confirmed.",
         "where": [
           "limits-approval",
           "human-approval",
@@ -1059,7 +1059,7 @@
       {
         "id": "R-config",
         "name": "Signed configuration",
-        "text": "The set of suites, tools and model an agent runs is written down, signed and named in every record entry.",
+        "text": "The profiles, tools and model an agent runs is written down, signed and named in every record entry.",
         "check": "evidence",
         "from": [
           "ASI04"
@@ -1068,7 +1068,7 @@
       {
         "id": "R-approval",
         "name": "Approval the model cannot write",
-        "text": "What the principal sees when asked to approve is produced by the gate from the rule and the facts.",
+        "text": "The gate builds what the approver sees from the rule and the facts.",
         "check": "limits-approval",
         "from": [
           "ASI09"
@@ -1169,7 +1169,7 @@
       {
         "ours": "Step-up authorization",
         "standard": "Transaction approval",
-        "note": "The outbound gate holds an action until the principal approves that exact action."
+        "note": "The outbound gate holds the exact action until the approver the mandate authorizes approves it."
       },
       {
         "ours": "Agent description",
@@ -1230,7 +1230,7 @@
       "answer": "Accepted, for mortgage applications only."
     }
   },
-  "maturityNote": "Maturity is of the standards a suite builds on, not of the suite. Standard: a published recommendation or RFC. Industry specification: published by an industry group. Draft: a working or community draft. Research: no settled specification. This work: defined here.",
+  "maturityNote": "Maturity describes the standards a profile builds on. Standard: a published recommendation or RFC. Industry specification: published by an industry group. Draft: a working or community draft. Research: no settled specification. This work: defined here.",
   "configurationNote": "A configuration is chosen for the main exchange, between the principal's agent and the parties it deals with. Lookups against public services, such as an index, a register or a trust root, use a public read configuration: no identifier for the asker, by query, signed answers.",
   "derivation": {
     "name": "Derived data",
@@ -1246,7 +1246,7 @@
       {
         "id": "rule",
         "name": "Rule",
-        "summary": "A published, deterministic query, named by its digest. The profile lists which rules answer which question."
+        "summary": "A published, deterministic query, named by its digest. The domain profile lists which rules answer which question."
       },
       {
         "id": "derived",

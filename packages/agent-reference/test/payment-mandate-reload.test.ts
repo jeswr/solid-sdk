@@ -1,3 +1,7 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43g)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
@@ -6,6 +10,7 @@
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import {
@@ -100,6 +105,289 @@ it("releases the payment reservation if a block lands during the final effect fl
   const retried = await f.pay(f.rt, "retry-after-block", 500, "blocked-at-flush");
   expect(retried.effect?.conclusion).toBe("completed");
   expect(f.effects()).toBe(1);
+});
+
+it.each([
+  { signature: "none", namedException: false, completes: false },
+  { signature: "owner", namedException: false, completes: true },
+  { signature: "owner", namedException: true, completes: false },
+  { signature: "designated", namedException: true, completes: true },
+])("applies a lower autonomous cap after the final flush ($signature signature, named exception: $namedException)", async ({
+  signature,
+  namedException,
+  completes,
+}) => {
+  const highFrom = "2026-11-13T09:00:01.000Z";
+  const lowFrom = "2026-11-13T09:00:02.000Z";
+  let duringFinalFlush = () => {};
+  const f = await paymentFixture(
+    "pay",
+    true,
+    {
+      recordMirror: {
+        async flush() {
+          duringFinalFlush();
+          return true;
+        },
+      },
+    },
+    false,
+    namedException ? ["urn:payee", "urn:other-payee"] : [],
+  );
+  const original = decodeMandate(f.payer.mandateJws);
+  const rules = original.autonomous.permissions ?? [];
+  const base = required(rules.find((rule) => rule.target === op));
+  const exception = required(original.withApproval.permissions?.[0]);
+  const reviewer = namedException ? f.cast.get("other-payee") : undefined;
+  const approvals = reviewer && {
+    count: 1,
+    people: [reviewer.identity.party],
+    distinctFromRequester: false,
+  };
+  const cap = (perAction: number) =>
+    ({ perAction, perPeriod: 200, period: "calendar-month", currency: "GBP" }) as const;
+  const time = (operator: "lt" | "gteq", rightOperand: string) =>
+    ({ leftOperand: "dateTime", operator, rightOperand }) as const;
+  const cappedRule = (id: string, amount: number, constraints: ReturnType<typeof time>[]) => ({
+    ...base,
+    id,
+    limit: cap(amount),
+    constraints,
+  });
+  expect(
+    await f.rt.reloadMandate(
+      await signMandate(f.payer.ownerKey, {
+        ...original,
+        version: original.version + 1,
+        autonomous: {
+          ...original.autonomous,
+          permissions: [
+            ...rules.filter((rule) => rule.target !== op),
+            cappedRule("urn:rule:early-cap", 25, [time("lt", highFrom)]),
+            {
+              ...cappedRule("urn:rule:high-cap", 100, [
+                time("gteq", highFrom),
+                time("lt", lowFrom),
+              ]),
+              ...(signature === "designated" ? { approvals } : {}),
+            },
+            cappedRule("urn:rule:late-cap", 25, [time("gteq", lowFrom)]),
+          ],
+        },
+        withApproval: namedException
+          ? {
+              ...original.withApproval,
+              permissions: [
+                { ...exception, constraints: [time("lt", lowFrom)] },
+                {
+                  ...exception,
+                  id: "urn:rule:reviewer-exception",
+                  constraints: [time("gteq", lowFrom)],
+                  approvals,
+                },
+              ],
+            }
+          : original.withApproval,
+      }),
+    ),
+  ).toMatchObject({ ok: true });
+
+  if (signature === "designated") f.advance(highFrom);
+  let submitApproval: (() => Promise<unknown>) | undefined;
+  if (signature !== "none") {
+    const held = await f.pay(f.rt, "cap-drop", 50);
+    const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+    expect(held.pendingApproval).toBe(actionDigest);
+    if (signature === "owner") {
+      const approval = await f.cast.approval(
+        "payer",
+        actionDigest,
+        conversation,
+        "approve",
+        "",
+        required(f.rt.paymentApprovalBinding(actionDigest)),
+      );
+      submitApproval = () => f.rt.submitApproval(approval);
+    } else {
+      const { actorKey, identity } = required(reviewer);
+      const approval = await signStatement(actorKey, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: "urn:approval:cap-drop",
+        signer: identity.party,
+        actor: f.payer.identity.actor,
+        actionDigest,
+        conversation,
+        issuedAt: highFrom,
+        validUntil: "2026-11-13T10:00:00.000Z",
+      });
+      submitApproval = () => f.rt.submitOrganisationApproval(approval);
+    }
+  }
+  f.advance(highFrom);
+  let crossed = false;
+  duringFinalFlush = () => {
+    if (f.ledger.entries().some(({ record }) => record.type === "payment-reserved")) {
+      f.advance(lowFrom);
+      crossed = true;
+    }
+  };
+  if (submitApproval) await submitApproval();
+  else await f.pay(f.rt, "cap-drop", 50);
+  expect(crossed).toBe(true);
+  expect(f.effects()).toBe(completes ? 1 : 0);
+  expect(f.rt.effectStates()).toMatchObject([
+    completes ? { conclusion: "completed" } : { conclusion: "not-executed" },
+  ]);
+  if (!completes)
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+    );
+  expect(f.store.load().paymentTotals).toEqual(
+    completes ? { "urn:rule:late-cap|GBP|2026-11": 5000 } : {},
+  );
+});
+
+it.each([
+  {
+    change: "the autonomous rule expires",
+    lateCap: undefined,
+    exceptionCap: 30,
+    ownerExpires: false,
+  },
+  { change: "the autonomous cap falls", lateCap: 25, exceptionCap: 30, ownerExpires: false },
+  {
+    change: "the owner approval expires",
+    lateCap: 25,
+    exceptionCap: undefined,
+    ownerExpires: true,
+  },
+])("rechecks the current reviewer exception when $change during the final flush", async ({
+  lateCap,
+  exceptionCap,
+  ownerExpires,
+}) => {
+  const at = "2026-11-13T09:00:00.000Z";
+  const highFrom = "2026-11-13T09:00:01.000Z";
+  const changeAt = "2026-11-13T09:00:02.000Z";
+  const validUntil = "2026-11-13T10:00:00.000Z";
+  let crossed = false;
+  const f = await paymentFixture(
+    "pay",
+    true,
+    {
+      recordMirror: {
+        async flush() {
+          if (
+            !crossed &&
+            f.ledger.entries().some(({ record }) => record.type === "payment-reserved")
+          ) {
+            crossed = true;
+            f.advance(changeAt);
+          }
+          return true;
+        },
+      },
+    },
+    false,
+    ["urn:payee", "urn:other-payee"],
+  );
+  const original = decodeMandate(f.payer.mandateJws);
+  const rules = original.autonomous.permissions ?? [];
+  const base = required(rules.find((rule) => rule.target === op));
+  const exception = required(original.withApproval.permissions?.[0]);
+  const reviewer = f.cast.get("other-payee");
+  const approvals = { count: 1, people: [reviewer.identity.party], distinctFromRequester: false };
+  const cap = (perAction: number) =>
+    ({ perAction, perPeriod: 200, period: "calendar-month", currency: "GBP" }) as const;
+  const time = (operator: "lt" | "gteq", rightOperand = changeAt) =>
+    ({ leftOperand: "dateTime", operator, rightOperand }) as const;
+  const cappedRule = (id: string, perAction: number, constraints: ReturnType<typeof time>[]) => ({
+    ...base,
+    id,
+    limit: cap(perAction),
+    constraints,
+  });
+  const mandate = await signMandate(f.payer.ownerKey, {
+    ...original,
+    version: original.version + 1,
+    autonomous: {
+      ...original.autonomous,
+      permissions: [
+        ...rules.filter((rule) => rule.target !== op),
+        ...(ownerExpires
+          ? [{ ...cappedRule("urn:rule:early", 25, [time("lt", highFrom)]), approvals }]
+          : []),
+        {
+          ...cappedRule(
+            "urn:rule:high",
+            100,
+            ownerExpires ? [time("gteq", highFrom), time("lt")] : [time("lt")],
+          ),
+          approvals,
+        },
+        ...(lateCap === undefined ? [] : [cappedRule("urn:rule:late", lateCap, [time("gteq")])]),
+      ],
+    },
+    withApproval: {
+      ...original.withApproval,
+      permissions: [
+        { ...exception, constraints: [time("lt")] },
+        {
+          ...exception,
+          id: "urn:rule:current-exception",
+          approvals,
+          constraints: [time("gteq")],
+          ...(exceptionCap === undefined ? {} : { limit: cap(exceptionCap) }),
+        },
+      ],
+    },
+  });
+  expect(await f.rt.reloadMandate(mandate)).toMatchObject({ ok: true });
+  const held = await f.pay(f.rt, "reviewer-exception", 50);
+  const { actionDigest, conversation } = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(actionDigest);
+  const reviewerApproval = await signStatement(reviewer.actorKey, ORGANISATION_APPROVAL_TYP, {
+    type: "OrganisationApproval",
+    id: "urn:approval:reviewer",
+    signer: reviewer.identity.party,
+    actor: f.payer.identity.actor,
+    actionDigest,
+    conversation,
+    issuedAt: at,
+    validUntil,
+  });
+  if (ownerExpires) {
+    expect(await f.rt.submitOrganisationApproval(reviewerApproval)).toMatchObject({
+      disposition: "pending-approval",
+    });
+    const ownerApproval = await signApproval(f.payer.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:earlier-owner",
+      issuer: f.payer.identity.party,
+      actor: f.payer.identity.actor,
+      actionDigest,
+      conversation,
+      decision: "approve",
+      issuedAt: at,
+      validUntil: changeAt,
+      payment: required(f.rt.paymentApprovalBinding(actionDigest)),
+    });
+    f.advance(highFrom);
+    await f.rt.submitApproval(ownerApproval);
+  } else {
+    await f.rt.submitOrganisationApproval(reviewerApproval);
+  }
+  expect(crossed).toBe(true);
+  expect(f.effects()).toBe(ownerExpires ? 1 : 0);
+  expect(f.rt.effectStates()).toMatchObject([
+    ownerExpires ? { conclusion: "completed" } : { conclusion: "not-executed" },
+  ]);
+  if (!ownerExpires) {
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "limit-exceeded" }),
+    );
+    expect(f.store.load().paymentReservations).toEqual({});
+  }
 });
 
 it("runs the generic outbound checks and preserves the held payment and its exact-order ask", async () => {
@@ -285,13 +573,9 @@ it.each([
   "expired",
   "refused",
 ] as const)("allows only a current, unused owner binding at P6 when the person check passes (%s)", async (status) => {
-  const f = await paymentFixture(
-    "pay",
-    true,
-    { personDecisions: [{ action: "pay", decider: { role: "urn:role:finance" } }] },
-    false,
-    ["urn:payee"],
-  );
+  const f = await paymentFixture("pay", true, { personDecisions: [{ action: "pay" }] }, false, [
+    "urn:payee",
+  ]);
   const held = await f.pay(f.rt, "stored-binding", 600);
   const { actionDigest, conversation, intent } = required(f.rt.pendingApprovals()[0]);
   const stored = {

@@ -12,9 +12,11 @@ import {
   durationLabel,
   failureNotice,
   featureLabel,
+  folderScopeLabel,
   parentNames,
   permissionDate,
   relativePath,
+  resourceScopeLabel,
   revokeCopy,
   sameAgent,
   visibleRows,
@@ -148,6 +150,35 @@ describe("permission copy and navigation", () => {
       ],
     };
     expect(parentNames(inherited)).toEqual(["Work", "your pod", "My Photos", "bad%ZZ"]);
+  });
+  it("names the folder a scoped line covers", () => {
+    expect(folderScopeLabel(line)).toBeUndefined();
+    expect(folderScopeLabel({ ...line, folderScope: "members" })).toBe("Everything in Work");
+    expect(folderScopeLabel({ ...line, folderScope: "resource" })).toBe("The Work folder itself");
+    const top = { ...line, resources: [{ ...resource, url: root }] };
+    expect(folderScopeLabel({ ...top, folderScope: "members" })).toBe("Everything in your pod");
+    expect(folderScopeLabel({ ...top, folderScope: "resource" })).toBe(
+      "Your pod's top folder itself",
+    );
+    expect(folderScopeLabel({ ...line, folderScope: "members", resources: [] })).toBeUndefined();
+  });
+  it("says an inherited default covers a sub-folder itself as well as its contents", () => {
+    const url = `${root}drive/Work/notes/`;
+    expect(resourceScopeLabel({ url, scope: "resource", inherited: false })).toBe("This folder");
+    expect(resourceScopeLabel({ url, scope: "members", inherited: true, inheritedFrom: url })).toBe(
+      "Everything in it",
+    );
+    expect(resourceScopeLabel({ url, scope: "members", inherited: false })).toBe(
+      "Everything in it",
+    );
+    expect(
+      resourceScopeLabel({
+        url,
+        scope: "members",
+        inherited: true,
+        inheritedFrom: `${root}drive/Work/`,
+      }),
+    ).toBe("This folder and everything in it");
   });
   it("counts unchecked items once each, with singular and plural copy", () => {
     const item = (url: string) => ({ url, reason: "unreadable" as const });

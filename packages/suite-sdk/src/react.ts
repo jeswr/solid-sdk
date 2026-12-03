@@ -9,6 +9,7 @@ export { classifyError } from "./errors.js";
 export * from "./index.js";
 export * from "./offline.js";
 export * from "./preferences/index.js";
+export type { DecodeRefOptions } from "./refs.js";
 export {
   decodeIdentifierRef,
   decodeRef,

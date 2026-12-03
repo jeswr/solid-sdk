@@ -113,6 +113,9 @@ export const shortcuts = [
   ["Esc / Esc", "Focus title / top bar"],
   ["/", "Insert a block"],
   ["[", "Toggle outline outside the editor"],
+  ["Mod+Alt+M", "Add comment"],
+  ["Mod+Alt+N / P", "Next / previous comment"],
+  ["]", "Toggle comments outside the editor"],
 ] as const;
 
 /** Intercept app commands without stealing TipTap's formatting shortcuts. */

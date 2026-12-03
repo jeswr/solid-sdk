@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (private thumbnails through the session fetch)
+// AUTHORED-BY Claude Opus 5.5 (thumbnail scope check through guarded-fetch)
 //
 // The Pod Photos gallery VIEW — one photo-grid screen over a Solid container:
 // folder tiles first (click to descend), then a thumbnail grid of the photos in
@@ -8,12 +10,15 @@
 // pragma): it drops straight into a create-solid-app Next.js shell's
 // `components/` or any React app. It renders ONLY — it never touches RDF or
 // fetch directly; all data flows through `usePhotoGallery`, which calls the data
-// layer. Styling is plain class names (`pod-photos-*`) so the host app's CSS
+// layer. The one exception is a thumbnail the browser could not load by itself
+// (a private image binary): it is fetched with the injected session fetch. Styling is plain class names (`pod-photos-*`) so the host app's CSS
 // owns the look; the component ships no styles of its own.
 //
 // AUTH SEAM: the `fetch` prop is the injected authenticated fetch, threaded to
 // `usePhotoGallery` → the data layer. See usePhotoGallery.ts for the full note.
 
+import { createPodScopedFetch, podScopedUrl } from '@jeswr/guarded-fetch';
+import { useEffect, useState } from 'react';
 import { breadcrumbFor } from './breadcrumb.js';
 import { photoAltText, photoDimensions, photoTitle } from './format.js';
 import { usePhotoGallery } from './usePhotoGallery.js';
@@ -35,10 +40,95 @@ export interface PhotoGalleryProps {
 function safeImageSrc(value: string): string | undefined {
   try {
     const { protocol } = new URL(value);
-    return protocol === "http:" || protocol === "https:" ? value : undefined;
+    return protocol === 'http:' || protocol === 'https:' ? value : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Largest private image binary buffered for one thumbnail. */
+export const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Read one image through the session fetch, refusing anything that is not an
+ * image or is larger than {@link MAX_THUMBNAIL_BYTES} (checked against the
+ * declared length first, then while reading, so no oversized body is buffered).
+ */
+async function loadImage(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+): Promise<Blob | undefined> {
+  const response = await fetchImpl(url, { headers: { accept: 'image/*' }, signal });
+  const type = response.headers.get('content-type') ?? '';
+  const declared = Number(response.headers.get('content-length') ?? 0);
+  if (!response.ok || !response.body || !/^image\//i.test(type) || declared > MAX_THUMBNAIL_BYTES) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(chunks, { type });
+    size += value.byteLength;
+    if (size > MAX_THUMBNAIL_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value as Uint8Array<ArrayBuffer>);
+  }
+}
+
+/**
+ * A thumbnail. The browser loads it directly first (public images need nothing
+ * else); an `<img>` request never carries the session's DPoP credential, so if
+ * that fails and the image lies inside the gallery root, it is read once with the
+ * session fetch into an object URL. Images elsewhere (checked on the parsed URL by
+ * guarded-fetch's `podScopedUrl`) are never requested with it.
+ */
+function PhotoThumbnail(props: {
+  src: string;
+  alt: string;
+  rootUrl: string;
+  fetch?: typeof fetch;
+}) {
+  const { src, alt, rootUrl, fetch: sessionFetch } = props;
+  const [failed, setFailed] = useState(false);
+  const [objectUrl, setObjectUrl] = useState<string>();
+  // The parsed, dot-segment-resolved address, or undefined when it leaves the gallery root (other
+  // origin, `../`, `%2e%2e`, an encoded `/` or `\`, userinfo). The checked URL is the one fetched.
+  const scoped = failed && sessionFetch !== undefined ? podScopedUrl(rootUrl, src) : undefined;
+
+  useEffect(() => {
+    if (!scoped || !sessionFetch) return;
+    const controller = new AbortController();
+    let created: string | undefined;
+    // Every redirect hop is checked against the root too, before the session fetch follows it.
+    loadImage(scoped, createPodScopedFetch(rootUrl, { fetch: sessionFetch }), controller.signal)
+      .then((blob) => {
+        if (!blob || controller.signal.aborted) return;
+        created = URL.createObjectURL(blob);
+        setObjectUrl(created);
+      })
+      // A failed private read leaves the browser's broken-image state as it was.
+      .catch(() => undefined);
+    return () => {
+      controller.abort();
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [scoped, sessionFetch, rootUrl]);
+
+  return (
+    <img
+      className="pod-photos-thumb"
+      src={objectUrl ?? src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 /**
@@ -128,11 +218,11 @@ export function PhotoGallery({ rootUrl, fetch, title }: PhotoGalleryProps) {
               <li key={entry.url} className="pod-photos-tile">
                 <figure>
                   {src ? (
-                    <img
-                      className="pod-photos-thumb"
+                    <PhotoThumbnail
                       src={src}
                       alt={photoAltText(entry.url, entry.photo)}
-                      loading="lazy"
+                      rootUrl={rootUrl}
+                      fetch={fetch}
                     />
                   ) : (
                     // A photo description with no image binary — render a

@@ -213,10 +213,10 @@ describe("Inbox", () => {
 
   it("does NOT make a javascript: sender into a link (XSS guard) and shows HTML body literally", async () => {
     // An untrusted message: a sender whose IRI carries a `javascript:` scheme
-    // (valid RDF — a NamedNode), and an HTML-looking subject + body. The sender
-    // must render as TEXT (no link/href, because safeHref rejects the scheme),
-    // and the markup must appear literally (React escapes; no
-    // dangerouslySetInnerHTML).
+    // (valid RDF — a NamedNode), and an HTML-looking subject + body. The mail
+    // model refuses to read a sender outside mailto:/http(s), so the sender is
+    // absent (no link/href, no script URL in the page), and the markup must
+    // appear literally (React escapes; no dangerouslySetInnerHTML).
     const EVIL = `
 @prefix schema: <http://schema.org/> .
 <https://pod.example/mail/messages/evil.ttl#it> a schema:EmailMessage ;
@@ -233,9 +233,10 @@ describe("Inbox", () => {
     });
 
     const article = screen.getByRole("article", { name: "Message" });
-    // No link was created for the unsafe sender; the value is shown as text.
+    // No link was created for the unsafe sender, and its value is not shown.
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    expect(article).toHaveTextContent("javascript:alert(document.cookie)");
+    expect(article).not.toHaveTextContent("javascript:");
+    expect(article).toHaveTextContent("(unknown sender)");
     // The HTML body is rendered literally, not as DOM (no <script> element).
     expect(article).toHaveTextContent("<script>alert('xss')</script>");
     expect(article.querySelector("script")).toBeNull();

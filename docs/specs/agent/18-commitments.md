@@ -1,3 +1,5 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
@@ -14,15 +16,15 @@ Draft 0.6, 13 November 2026. Layer 6 of the paper's seven gaps.
 
 Agents exchange many messages that commit no one: questions, descriptions, product records,
 quotes "subject to checks". At some point one message does commit someone. A commitments
-suite says how that point is marked, what exactly is agreed, who is bound, and what each
+profile says how that point is marked, what exactly is agreed, who is bound, and what each
 side holds afterwards to show it.
 
-The suite does not decide whether a court would enforce the agreement. That depends on the
+The profile does not decide whether a court would enforce the agreement. That depends on the
 law that applies. It does make sure the facts a court or an ombudsman would ask for exist
 and can be checked: the exact terms, who offered, who accepted, on whose authority, and
 when.
 
-## What a commitments suite must define
+## What a commitments profile must define
 
 - **CM-1. What is not a commitment.** Which message kinds never bind. A description, a
   product record and an indicative quote MUST be marked as not binding, and a receiver MUST
@@ -34,8 +36,9 @@ when.
 - **CM-4. The acceptance.** How acceptance refers to the offer, who can accept, and what
   authority the acceptance carries with it. Acceptance of terms that differ from the offer
   in any way is a new offer.
-- **CM-5. Approval.** Which commitments need the principal's own approval, and how that
-  approval is bound to the terms digest (CORE-OUT-7).
+- **CM-5. Approval.** Which commitments need approval and which need the principal's own
+  approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies
+  the authorized approver.
 - **CM-6. When it takes effect.** The moment from which both are bound, and what each side
   must hold at that moment.
 - **CM-7. Change and withdrawal.** How an offer is withdrawn before acceptance, how an
@@ -53,12 +56,12 @@ Outbound mandate, including limits and any need for step-up authorization, for m
 accepting an offer. Inbound mandate, for checking that an acceptance was made with
 authority to commit. Outbound accountability, for the record of what was agreed.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard |
-| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard | `https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance` |
+| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
 
 ### `signed-offer-acceptance`
 
@@ -77,8 +80,9 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
 - An agent MUST NOT send an `accept` for a commitment its mandate marks as needing approval
-  until the principal has approved the terms by digest. The approval request shows the terms
-  themselves, in words the gate builds from them.
+  until the approver the mandate authorizes has approved the terms by digest. Where the
+  principal's own approval is required, the principal must approve. The approval request
+  shows the terms themselves, in words the gate builds from them.
 - The offeror may withdraw its open offer with a signed `refuse` whose `ref` names its
   `propose` and whose body carries the matching terms digest. The offeree MUST refuse an
   invalid withdrawal with `protocol-violation`, including one from anyone other than the
@@ -111,19 +115,19 @@ record the agent admitted earlier.
 The agreement is one document: a verifiable credential whose subject is the terms, carrying
 a proof from each party. It is easier to store, to show and to check than a pair of
 messages, and it can carry a status entry so that either side can see whether it has been
-ended. It needs an authenticity suite that allows more than one proof on a document.
+ended. It needs an authenticity profile that allows more than one proof on a document.
 
 ## Payment
 
 A payment is a contract: money in return for a service. It is the plainest commitment an
 agent makes for a person, and the one most often made today with nothing to show what was
-offered or that the person agreed. Under every suite in this layer:
+offered or that the person agreed. Under every profile in this layer:
 
 > A payment settles an agreement. An agent may pay only what a signed offer, accepted with
 > authority, says is due, to the party that offer names, once.
 
 So a payment is never a message kind of its own. It is a step of performance (CM-8) under
-an agreement made by one of the suites above, and it adds requirements of its own.
+an agreement made by one of the profiles above, and it adds requirements of its own.
 
 - **CM-10. Nothing is paid without an agreement.** The order to pay names an agreement the
   agent holds, with both proofs verified, in effect and not past its time
@@ -154,23 +158,23 @@ an agreement made by one of the suites above, and it adds requirements of its ow
 Refunds, disputes and reversals follow the rules of the payment scheme used. The scheme's
 reference is recorded with the agreement so that the two can be tied together.
 
-### Settlement suites
+### Settlement profiles
 
 How the payment is expressed and carried is a choice of its own, made at the point of
-payment. A configuration names one settlement suite beside its commitments suite. Whatever
-is chosen, the suite lifts its own objects to the same terms, and CM-10 to CM-15 are
+payment. A configuration names one settlement profile beside its commitments profile. Whatever
+is chosen, the profile lifts its own objects to the same terms, and CM-10 to CM-15 are
 checked on those terms. A protocol that cannot supply a fact a check needs is not thereby
-excused: the suite says where that fact comes from instead.
+excused: the profile says where that fact comes from instead.
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard |
-| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification |
-| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft |
-| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification |
-| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard | `https://answerableagents.org/ns/profile/settlement/rdf-order` |
+| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification | `https://answerableagents.org/ns/profile/settlement/x402` |
+| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft | `https://answerableagents.org/ns/profile/settlement/mpp` |
+| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
+| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
 
-The terms every suite lifts to:
+The terms every profile lifts to:
 
 | Fact | Terms |
 |---|---|
@@ -186,7 +190,7 @@ Every object is a document in those terms, carried in ordinary verifiable messag
 payee's agent sends the invoice. The payer's gate checks CM-10 to CM-14, signs the order
 and sends it to the payer's payment provider. The provider moves the money and answers
 with the receipt. The payer's agent admits the receipt and passes it to the payee's agent
-under the agreement. This suite needs nothing but the message format and a payment
+under the agreement. This profile needs nothing but the message format and a payment
 provider that runs an agent.
 
 #### `x402`
@@ -215,7 +219,7 @@ issues two closed mandates in the person's name: one for the checkout, to the me
 and one for the payment, to the credential provider, each bound to the checkout by its
 hash. Without the person present, the person signs open mandates ahead of time, with
 limits and the agent's key, and the gate closes them. An open mandate's limits and this
-layer's mandate rules must say the same, and the suite shows that they do. The closed
+layer's mandate rules must say the same, and the profile shows that they do. The closed
 payment mandate is what meets CM-14.
 
 #### `acp`
@@ -224,7 +228,7 @@ The payer's agent opens a checkout session with the payee's agent, and the sessi
 lifted as the request for payment. The gate asks the payment provider for a delegated
 payment token with an allowance: one use, a maximum amount, this merchant, this session,
 an expiry. The session is completed with that token. The protocol makes message
-signatures optional; this suite requires them. The allowance is what meets CM-14, and
+signatures optional; this profile requires them. The allowance is what meets CM-14, and
 the protocol's idempotency key carries CM-13.
 
 **Example.** The lender's decision in principle says a valuation is needed. Sam's agent

@@ -1,7 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 /** A fictional platform records signed proposals and exact-exchange principal approvals. */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { instantBefore, iso } from "../core/schema.js";
 import { type PublicKeyRecord, type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { signStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -35,7 +37,7 @@ export const termApprovalSchema = z.strictObject({
   exchange: z.string(),
   term: z.string(),
   decision: z.literal("approve"),
-  validUntil: z.iso.datetime(),
+  validUntil: iso,
 });
 
 export class FictionalDeliberationPlatform {
@@ -206,7 +208,7 @@ export class FictionalDeliberationPlatform {
         record.approvals.some(
           (approval) =>
             approval.string("issuer")! === person &&
-            Date.parse(approval.string("validUntil")!) > Date.parse(at),
+            instantBefore(at, approval.string("validUntil")),
         ),
       );
   }

@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -168,6 +169,7 @@ awp:ApprovalRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:approvalDecision; sh:name "approvalDecision"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path vc:issuer; sh:name "issuer"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:approvalProofDigest; sh:name "approvalProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:detail; sh:name "detail"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:approvalJws; sh:name "approvalJws"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:approvalJwsDigest; sh:name "approvalJwsDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:datatype xsd:dateTime ];
