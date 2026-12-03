@@ -260,3 +260,48 @@ it("offline navigation opens the primary imported record even when its sibling s
     connection.mockRestore();
   }
 });
+
+// #551 F7: the Identity and Contact details cards share the profile's URL and subject.
+it("offline, the Identity link opens the identity card, not the contact details that sort first", async () => {
+  const profile = `${root}profile/card`;
+  const pod = createDemoPod({
+    root,
+    seed: [
+      {
+        path: "profile/card",
+        contentType: "text/turtle",
+        body: `@prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix vcard: <${VCARD}>.
+        <#me> a foaf:Person; foaf:name "Zed Example"; vcard:hasEmail <mailto:zed@example.org>.`,
+      },
+    ],
+  });
+  const session: HomeSession = {
+    mode: "demo",
+    fetch: pod.fetch,
+    storageUrl: root,
+    webId: `${profile}#me`,
+    displayName: "Zed",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  current.session = session;
+  await domainStore(session).refresh();
+  const cards = domainStore(session)
+    .getSnapshot()
+    .items.filter((item) => item.url === profile);
+  expect(cards.map((item) => item.dataType?.id)).toEqual(["contact-details", "identity"]);
+  const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const view = await mount(h(ItemPage, { domain: "identity", itemRef: encodeRef(profile) }));
+    try {
+      await settle(view.host);
+      expect(view.host.textContent).toContain("Showing saved copies");
+      expect(view.host.querySelector("h1")?.textContent).not.toBe("Contact details");
+      expect(view.host.querySelector("h1")?.textContent).toBe("Zed Example");
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    connection.mockRestore();
+  }
+});

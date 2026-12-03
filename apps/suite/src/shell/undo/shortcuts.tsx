@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { UNDO_SHORTCUTS } from "../lib/shortcut-settings";
 import { useShortcut } from "../shortcuts/provider";
@@ -6,7 +7,15 @@ import { type UndoActions, useOptionalUndo } from "./provider";
 
 /** Surfaces with their own undo (whiteboard, spreadsheet grid) opt out with this ancestor attribute. */
 export const NATIVE_UNDO_SELECTOR = '[data-undo-scope="native"]';
-const ownsUndo = () => !!document.activeElement?.closest(NATIVE_UNDO_SELECTOR);
+/**
+ * True when the key belongs to an app surface: focus is inside one, or nothing is focused
+ * (the body) on a page that shows one, where the person is still working in that surface.
+ */
+const ownsUndo = () => {
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) return !!focused.closest(NATIVE_UNDO_SELECTOR);
+  return !!document.querySelector(NATIVE_UNDO_SELECTOR);
+};
 
 /** Register inside ShortcutsProvider, alongside the shell's other global commands. */
 export function UndoShortcuts() {

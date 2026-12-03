@@ -304,14 +304,15 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:insurance-claim-photos:request"
-        },
+        }
+      ],
+      "withApproval": [
         {
           "type": "permission",
           "action": "transfer",
           "target": "urn:op:insurance-claim-photos:decision"
         }
-      ],
-      "withApproval": []
+      ]
     }
   ],
   "script": [
@@ -521,7 +522,11 @@
         }
       },
       "params": {
-        "decision": "review-claim"
+        "decision": "review-claim",
+        "originalDigest": "sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14",
+        "support": [
+          "urn:scenario:insurance-claim-photos:estimate"
+        ]
       },
       "activityType": "urn:activity:human-decision"
     }
@@ -1459,7 +1464,11 @@
               }
             },
             "params": {
-              "decision": "review-claim"
+              "decision": "review-claim",
+              "originalDigest": "sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14",
+              "support": [
+                "urn:scenario:insurance-claim-photos:estimate"
+              ]
             },
             "activityType": "urn:activity:human-decision"
           }
@@ -2636,7 +2645,11 @@
               }
             },
             "params": {
-              "decision": "review-claim"
+              "decision": "review-claim",
+              "originalDigest": "sha-256:fed3ce36457a1e922877cb27e5c3f652c386d710e5d620dce2a1362341dbda14",
+              "support": [
+                "urn:scenario:insurance-claim-photos:estimate"
+              ]
             },
             "activityType": "urn:activity:human-decision"
           }

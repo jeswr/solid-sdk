@@ -83,6 +83,12 @@ and scoped to `description.root`; an LWS storage id never authorises a foreign f
   the requested kind and direct parent (single logical `up` on LWS, path on Solid). Auxiliary
   or unverifiable destinations give `invalid-response` after POST. Use the pure root helper
   `isAuxiliaryResource(url, ...observations)` with available Link and metadata evidence.
+  If that HEAD could not observe the resource (transport failure, 5xx, 429, 401, 403), the
+  non-retryable error has `committedUrl`: scoped and lexically screened, otherwise unverified.
+  HEAD it to reconcile and never repeat the POST. A Location contradicted by HEAD (404,
+  redirect, wrong kind/parent, auxiliary evidence) has no `committedUrl`. Solid refuses a
+  server-named create with `bad-request` before I/O when the container path itself fails
+  the auxiliary screen; `name` (exact PUT) remains available there.
 - Fixed Solid URLs use `createAt(client, url, body, options?)` from `./helpers`, returning
   the backend's `WriteResult`. Options omit `name`; set `kind: 'container'` for a trailing-slash
   container. Before calling `create`, it verifies parent + `encodeURIComponent(decodedName)`
@@ -190,6 +196,12 @@ Solid read side (ADR-003 §6):
   Memory measures the same UTF-8 container representation as `read`, including empty listings.
 - `head`/`read` use `Link` (context = the response URL; anchored links ignored) for `type`,
   `describedby` → `metadataUrl`, WAC-Allow `user` → `allow`, and path arithmetic for `parent`.
+  `user` describes whoever sent the request; reactive auth sends credentials only after a 401,
+  so a public resource is answered anonymously (CSS: `user="read",public="read"` even to the
+  owner). `allow` is therefore null unless `user` grants a mode beyond `public` (proof of an
+  identified requester) or grants every mode. A `false` mode is a real denial; null is unknown.
+  Null also withholds proven grants (`user="read write",public="read write"`) and ACP denials
+  where `user` is narrower than `public`; on null, send the request and let the server decide.
   `read` sends Accept, If-None-Match and `Range: bytes=…` (206). Only 200, a requested 206 and a
   conditional 304 succeed; any other 2xx/3xx is `invalid-response`. `body` is the live stream;
   `bytes()/text()/blob()` buffer that same stream once (use one or the other). A body failing

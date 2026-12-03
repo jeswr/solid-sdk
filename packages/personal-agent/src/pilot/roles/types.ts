@@ -3,6 +3,7 @@
  * agent directory hosts. A role composes existing domain code; the runtime (state machine,
  * verification, policy, replay, effects) stays generic and identical for every role.
  */
+import type { OwnListEntry } from "@jeswr/agent-reference/trust/resolver";
 import type { ZodRawShape } from "zod";
 import type { Iri } from "../core/types.js";
 import type { SlotsClient } from "../domains/conventional/adapter.js";
@@ -117,6 +118,8 @@ export interface RoleDefinition {
   /** Owner mandate factory, or undefined to use the CLI's personal mandate. */
   readonly mandate?: () => MandateFactory;
   readonly representationOperations: readonly Iri[];
+  /** Local policy for recipients named by the role's actions, in addition to introduced peers. */
+  readonly ownList?: readonly OwnListEntry[];
   /** Accepted mechanism configurations (default: the signed configuration for the key alg). */
   readonly accepted?: readonly string[];
   /** Role-level inputs `init` accepts (`--role-input key=PATH`), with descriptions. */

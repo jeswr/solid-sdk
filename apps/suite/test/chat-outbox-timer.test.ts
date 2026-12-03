@@ -3,7 +3,17 @@ import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { createOutbox } from "@jeswr/suite-sdk/offline";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatLocalState } from "../src/apps/chat/state/local-state";
-import { box, result, room, storageUrl, stubLocalStorage, webId } from "./chat-outbox-helpers";
+import { ChatOutbox } from "../src/apps/chat/state/outbox";
+import {
+  box,
+  boxes,
+  idb,
+  result,
+  room,
+  storageUrl,
+  stubLocalStorage,
+  webId,
+} from "./chat-outbox-helpers";
 
 afterEach(() => vi.useRealTimers());
 const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -121,4 +131,67 @@ it("resumes a row retried while the session is inactive", async () => {
   await vi.advanceTimersByTimeAsync(2500);
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   await vi.waitFor(() => expect(queue.snapshot()[0]?.status).toBeUndefined());
+});
+
+// AUTHORED-BY Claude Fable 5.2 (the tests below)
+it("arms the resume timer for a direct-delivery row sent or retried on an unusable session", async () => {
+  fakeTimers();
+  let live = false;
+  const send = vi.fn(async (...args: Parameters<typeof result>) => result(...args));
+  // No IndexedDB: every row is delivered directly, never through a queued flush.
+  const { queue, close } = box(send, () => true, webId, {
+    active: () => live,
+    open: () => {
+      throw new Error("No IndexedDB");
+    },
+  });
+  await queue.send(room, "direct");
+  // The fence holds the row without calling the client.
+  expect(send).not.toHaveBeenCalled();
+  expect(queue.snapshot().map((entry) => entry.status)).toEqual(["sending"]);
+  expect(vi.getTimerCount()).toBe(1);
+  close();
+  expect(vi.getTimerCount()).toBe(0);
+  const again = box(send, () => true, webId, {
+    active: () => live,
+    open: () => {
+      throw new Error("No IndexedDB");
+    },
+  });
+  await again.queue.send(room, "second");
+  await vi.advanceTimersByTimeAsync(2000);
+  await again.queue.retry(again.queue.snapshot()[0]?.id as string);
+  expect(vi.getTimerCount()).toBe(1);
+  // The session becomes usable without a new session object: the timer resumes the row.
+  live = true;
+  await vi.advanceTimersByTimeAsync(2000);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await vi.waitFor(() =>
+    expect(again.queue.snapshot().map((entry) => entry.status)).toEqual([undefined]),
+  );
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("stays closed when connect refuses a queue opened for another identity", async () => {
+  fakeTimers();
+  const other = createOutbox({ webId: "https://mallory.example/profile#me", idb });
+  boxes.push(other);
+  const send = vi.fn(async (...args: Parameters<typeof result>) => result(...args));
+  const queue = new ChatOutbox(
+    { webId, send, storageUrl },
+    () => true,
+    () => ({
+      outbox: other,
+      storage: async () => createMemoryStorage({ root: storageUrl, protocol: "solid" }),
+    }),
+    undefined,
+    () => false,
+  );
+  expect(() => queue.connect()).toThrow("Chat outbox identity mismatch");
+  // The caller got no cleanup, so nothing could ever clear a timer: none may be armed.
+  await queue.send(room, "kept");
+  await queue.flush();
+  expect(send).not.toHaveBeenCalled();
+  expect(queue.snapshot().map((entry) => entry.status)).toEqual(["sending"]);
+  expect(vi.getTimerCount()).toBe(0);
 });

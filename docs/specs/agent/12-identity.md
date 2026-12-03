@@ -1,8 +1,12 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-38) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
+<!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Identity
 
 Draft 0.5, 13 November 2026. Layer: plumbing.
@@ -12,15 +16,15 @@ Draft 0.5, 13 November 2026. Layer: plumbing.
 ## What this layer decides
 
 Before a signature can be checked, the receiver needs the signer's key from somewhere other
-than the message (CORE-IN-1). An identity suite says what kind of name a party goes by and
+than the message (CORE-IN-1). An identity profile says what kind of name a party goes by and
 how a key is found for that name. It answers nothing else. Knowing whose key signed a message
 does not say whether to accept the signer (trust framework), whether it may act for anyone
 (delegated authority), or whether what it says is so (reliance).
 
 An exchange has several names in it, and they are kept apart: the agent, the principal it
-acts for, and the operator that runs it. A suite says how each is named.
+acts for, and the operator that runs it. A profile says how each is named.
 
-## What an identity suite must define
+## What an identity profile must define
 
 - **ID-1. Names.** The form of identifier for agents, principals and operators.
 - **ID-2. Key discovery.** How a verifier gets the key for a name, from where, and what it
@@ -38,23 +42,23 @@ acts for, and the operator that runs it. A suite says how each is named.
 ## Which checks draw on it
 
 Inbound integrity (whose key signed it). Outbound recipient (is the other side the party
-named). Inbound authority, to tie the agent's key to the mandate.
+named). Inbound mandate, to tie the agent's key to the mandate.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard |
-| `webid` | WebID | Defined | WebID, Controlled Identifiers 1.0 | Community draft, standard |
-| `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard |
-| `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work |
-| `anonymous` | No identifier | Defined | | This work |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `pinned-key` | Web address with a pinned key | Baseline | JWK thumbprints (RFC 7638) | Standard | `https://answerableagents.org/ns/profile/identity/pinned-key` |
+| `webid` | WebID | Defined | WebID, Controlled Identifiers 1.0 | Community draft, standard | `https://answerableagents.org/ns/profile/identity/webid` |
+| `did` | Decentralized identifier | Defined | Decentralized Identifiers 1.0 | Standard | `https://answerableagents.org/ns/profile/identity/did` |
+| `email-endpoint` | Email address as an endpoint | Defined | `mailto` identifiers | This work | `https://answerableagents.org/ns/profile/identity/email-endpoint` |
+| `anonymous` | No identifier | Defined | | This work | `https://answerableagents.org/ns/profile/identity/anonymous` |
 
 ### `pinned-key`
 
 A party is named by a web address. Its key is identified by its thumbprint and is looked up
 only in what the verifier already holds: its principal's own list, or an answer it obtained
-through the trust framework suite, which carries the key for the party it names. A key
+through the trust framework profile, which carries the key for the party it names. A key
 offered by the message itself, or a link in the message to a key, MUST be refused.
 
 Nothing is fetched at verification time, so a party cannot be impersonated by taking over a
@@ -67,7 +71,7 @@ principal's list. The old entry's end and the new entry's start are the same ins
 start is inclusive and the end exclusive (ID-4). The verifier judges a key against the
 first receipt or recording of the exact item in its own ledger or local record. It uses
 the current time for a new item (ID-5). A signer's `issuedAt` or `createdAt` cannot
-backdate a receipt or make a key valid before the start of its window. Fitness and age
+backdate a receipt or make a key valid before the start of its window. The reliance and age
 checks still apply. The principal records lost or stolen keys in its block list. A
 blocked key MUST fail every verification, including verification of previously admitted
 items and verification with keys fetched from identity documents. A local pin's window
@@ -93,21 +97,21 @@ include the provisioning time.
 
 ### `webid`
 
-A party is named by the address of a profile document it controls, and the key is published
+A party is named by the address of a WebID profile document it controls, and the key is published
 in that document as a verification method. The verifier fetches the document. Control of the
-document is control of the name, so the security of this suite is the security of the web
+document is control of the name, so the security of this profile is the security of the web
 server and of the name's registration. The fetch MUST be made safely: no private addresses,
 bounded size, no redirects to other sites without re-checking.
 
 ### `did`
 
 A party is named by a decentralized identifier and the key is found by resolving it. The
-suite parameter names the methods accepted. Each method has its own answers to ID-3 to ID-5,
+profile parameter names the methods accepted. Each method has its own answers to ID-3 to ID-5,
 and a configuration MUST list the methods it accepts instead of accepting all of them.
 
 ### `email-endpoint`
 
-A party is reached at an email address. The address names a mailbox, not a person. This suite
+A party is reached at an email address. The address names a mailbox, not a person. This profile
 MUST be combined with separate evidence of who controls the mailbox and for what: a prior
 exchange, a challenge sent to the address, or a statement from a register. Control of a
 mailbox shows control of a mailbox. It does not show that the sender may bind an
@@ -133,4 +137,4 @@ agent runs.
 - Per-relationship names, so that two lenders cannot tell they are dealing with the same
   person's agent. Possible with `did` and with pseudonyms in some credential formats. Not
   drafted.
-- A suite for identifiers issued under a national wallet scheme.
+- A profile for identifiers issued under a national wallet scheme.

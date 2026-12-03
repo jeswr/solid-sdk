@@ -307,10 +307,20 @@ it("F2: surfaces with their own undo keep the key, even with shell history", asy
   button.focus();
   expect((await keyboard(button, { ctrlKey: true })).defaultPrevented).toBe(false);
   expect(undo).not.toHaveBeenCalled();
+  // B4: with nothing focused, a page that shows such a surface still keeps the key.
   button.blur();
+  expect((await keyboard(document.body, { ctrlKey: true })).defaultPrevented).toBe(false);
+  expect(undo).not.toHaveBeenCalled();
+  // Focus in shell chrome outside the surface is the shell's.
+  const chrome = document.body.appendChild(document.createElement("button"));
+  chrome.focus();
+  expect((await keyboard(chrome, { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect(undo).toHaveBeenCalledOnce();
+  chrome.remove();
+  actions.push({ label: "Changed again", undo });
   surface.remove();
   expect((await keyboard(document.body, { ctrlKey: true })).defaultPrevented).toBe(true);
-  expect(undo).toHaveBeenCalledOnce();
+  expect(undo).toHaveBeenCalledTimes(2);
 });
 it("F1/F9: shell-scope entries undo from any route, name what was undone, and dismiss their own toast", async () => {
   let shell!: ReturnType<typeof useUndo>;

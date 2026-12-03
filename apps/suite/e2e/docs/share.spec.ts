@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { AclResource } from "@solid/object";
 import { DataFactory } from "n3";
 import { docContainerUrls } from "../../src/apps/docs/lib/model/layout";
@@ -30,6 +30,12 @@ async function companionGrants(page: Page, person: string) {
 }
 
 const BOB = "https://bob.example.org/profile#me";
+const person = (dialog: Locator, webId: string) =>
+  dialog.getByRole("listitem", { name: webId, exact: true });
+async function choose(page: Page, select: Locator, option: string) {
+  await select.click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
 
 test.beforeEach(async ({ page }) => {
   // App routes sit behind the shell session guard; start signed in to the demo account.
@@ -70,15 +76,16 @@ test("shares a saved document from its header and File menu, persisting document
   await expect(share).toBeEnabled();
   const documentUrl = page.url();
   await share.click();
-  let dialog = page.getByRole("dialog", { name: "Share “Shared plan”" });
+  let dialog = page.getByRole("dialog", { name: "Share Shared plan" });
   await expect(dialog.getByRole("note")).toHaveCount(0);
   const bounds = await dialog.boundingBox();
   expect(bounds?.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 1280);
-  await dialog.getByRole("combobox", { name: "Add people" }).fill(BOB);
-  await dialog.getByRole("button", { name: "Add person" }).click();
-  await dialog.getByLabel("Role for added people").selectOption("editor");
-  await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByLabel(`Role for ${BOB}`)).toHaveValue("editor");
+  const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await picker.fill(BOB);
+  await picker.press("Enter");
+  await choose(page, dialog.getByRole("combobox", { name: "New person's role" }), "Editor");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
   const companion = docContainerUrls(
     decodeRef(new URL(page.url()).pathname.split("/").at(-1) as string),
   ).container;
@@ -103,10 +110,14 @@ test("shares a saved document from its header and File menu, persisting document
   const menuShare = page.getByRole("menuitem", { name: "Share…", exact: true });
   await menuShare.focus();
   await menuShare.press("Enter");
-  dialog = page.getByRole("dialog", { name: "Share “Shared plan”" });
-  await expect(dialog.getByLabel(`Role for ${BOB}`)).toHaveValue("editor");
-  await dialog.getByLabel("Who can access").selectOption("anyone");
-  await expect(dialog.getByLabel("Link role")).toHaveValue("viewer");
+  dialog = page.getByRole("dialog", { name: "Share Shared plan" });
+  await expect(person(dialog, BOB).getByRole("combobox")).toContainText("Editor");
+  const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await choose(page, general, "Anyone with the link");
+  await expect(dialog.getByRole("combobox", { name: "General access role" })).toContainText(
+    "Viewer",
+  );
+  await expect(general).toBeEnabled();
   await expect(dialog.getByText("Sharing saved", { exact: true })).toBeVisible();
   expect(await companionGrants(page, "http://xmlns.com/foaf/0.1/Agent")).toEqual([
     {
@@ -115,8 +126,8 @@ test("shares a saved document from its header and File menu, persisting document
       modes: ["http://www.w3.org/ns/auth/acl#Read"],
     },
   ]);
-  await dialog.getByRole("button", { name: `Remove access for ${BOB}` }).click();
-  await expect(dialog.getByLabel(`Role for ${BOB}`)).toHaveCount(0);
+  await choose(page, person(dialog, BOB).getByRole("combobox"), "Remove access");
+  await expect(person(dialog, BOB)).toHaveCount(0);
   expect(await companionGrants(page, BOB)).toEqual([]);
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(file).toBeFocused();
@@ -138,13 +149,14 @@ test("disables header and menu sharing offline and restores them on reconnect", 
   await expect(share).toBeEnabled();
   await share.click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Who can access")).toBeEnabled();
+  const general = dialog.getByRole("combobox", { name: "General access", exact: true });
+  await expect(general).toBeEnabled();
   await page.evaluate(() => {
     sessionStorage.setItem("docs-share-offline", "1");
     dispatchEvent(new Event("offline"));
   });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel("Who can access")).toBeDisabled();
+  await expect(general).toBeDisabled();
   await expect(dialog.getByText("Reconnect to manage sharing.", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(share).toBeDisabled();

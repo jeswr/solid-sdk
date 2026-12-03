@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
+// AUTHORED-BY Claude Sonnet 5.5
 import { expect, it, vi } from "vitest";
 import { ensureEventsSample } from "../../src/apps/events/demo/sample";
 import { EventsProvider, useEvents } from "../../src/apps/events/state/events-context";

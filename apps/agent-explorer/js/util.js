@@ -2,6 +2,8 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-08)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39b)
 // Shared lookups, data indexes and helpers for the agent explorer. Classic script.
 (function () {
   "use strict";
@@ -47,15 +49,21 @@
   (M.parts || []).forEach(function (p) {
     Ax.partById[p.id] = p;
   });
-  Ax.checkById = {};
-  (M.inboundChecks || []).forEach(function (c) {
-    c.gate = "inbound-gate";
-    Ax.checkById[c.id] = c;
-  });
-  (M.outboundChecks || []).forEach(function (c) {
-    c.gate = "outbound-gate";
-    Ax.checkById[c.id] = c;
-  });
+  Ax.checkById = Object.create(null);
+  Object.entries({ "inbound-gate": M.inboundChecks, "outbound-gate": M.outboundChecks }).forEach(
+    function ([gate, checks]) {
+      (checks || []).forEach(function (c) {
+        c.gate = gate;
+        c.traceIds = c.traceIds || [c.id];
+        c.traceIds.forEach(function (id) {
+          Ax.checkById[id] = c;
+        });
+      });
+    },
+  );
+  Ax.displayChecks = function (ids) {
+    return [...new Set(ids.map((id) => Ax.checkById[id] || id))];
+  };
   Ax.layerById = {};
   Ax.suiteIndex = {}; // suite id -> [{layer, suite}]
   (M.layers || []).forEach(function (l) {
@@ -118,17 +126,14 @@
     var segment = t.summary.segments[name];
     return segment ? segment.range : null;
   };
-  // Plumbing layers first, then the numbered ones.
-  Ax.orderedLayers = (M.layers || [])
-    .filter(function (l) {
-      return l.group === "plumbing";
-    })
-    .concat(
-      (M.layers || []).filter(function (l) {
-        return l.group !== "plumbing";
-      }),
-    );
-  // The badge a layer shows: its label from the model ("·" for plumbing, "1".."7", "4b").
+  Ax.orderedLayers = M.layers || [];
+  var layerPositions = new Map(Ax.orderedLayers.map((layer, index) => [layer.id, index]));
+  var paymentPosition = layerPositions.get(Ax.settlement?.partOf);
+  if (paymentPosition !== undefined) layerPositions.set(Ax.settlement.id, paymentPosition + 0.5);
+  Ax.layerRank = function (id) {
+    return layerPositions.get(id) ?? layerPositions.size;
+  };
+  // The badge gives the property's position in the paper, or a dot for a binding layer.
   Ax.layerLabel = function (l) {
     if (!l) return "";
     if (l.label != null) return String(l.label);
@@ -139,13 +144,62 @@
     return (b && b !== "·" ? b + " " : "") + l.name;
   };
 
+  // The provenance document covers a message property shared across configuration layers.
+  var propertySpecs = {
+    identity: "12-identity",
+    meaning: "13-shared-meaning",
+    authority: "14-delegated-authority",
+    provenance: "03-derived-data",
+    authenticity: "15-authenticity",
+    trust: "16-trust-framework",
+    reliance: "16b-reliance",
+    "usage-control": "17-usage-control",
+    commitments: "18-commitments",
+    accountability: "19-accountability",
+  };
+  var specDocs = { ...propertySpecs, transport: "10-transport", "data-access": "11-data-access" };
+  var specOrder = Object.values(specDocs);
+  Ax.propertySpecDocs = Object.values(propertySpecs);
+  Ax.specDocumentRank = function (id) {
+    var index = specOrder.indexOf(id);
+    if (index >= 0) return index;
+    return id.startsWith("0") ? -1 : specOrder.length;
+  };
+  Ax.specDocFor = function (layerId) {
+    var id = specDocs[layerId];
+    return id && (D.specs || []).some(function (s) { return s.id === id; }) ? id : null;
+  };
+
   Ax.verdicts = {
     pass: { label: "Pass", cls: "pass" },
     fail: { label: "Fail", cls: "fail" },
     "ask-more": { label: "Ask for more", cls: "ask" },
-    "ask-principal": { label: "Ask the principal", cls: "askp" },
+    "ask-principal": { label: "Step-up authorization needed", cls: "askp" },
     "not-applicable": { label: "Not applicable", cls: "na" },
     indeterminate: { label: "Indeterminate", cls: "na" },
+  };
+  // A blocking verdict takes precedence over a request for more and over a pass.
+  const verdictSeverity = [
+    "not-applicable",
+    "pass",
+    "ask-more",
+    "ask-principal",
+    "indeterminate",
+    "fail",
+  ];
+  Ax.checkRowResult = function (check, verdicts) {
+    let verdict;
+    for (const id of check.traceIds) {
+      const result = verdicts[id];
+      if (verdictSeverity.indexOf(result) > verdictSeverity.indexOf(verdict)) verdict = result;
+    }
+    const details =
+      verdict && check.traceIds.length > 1
+        ? check.traceIds.map(
+            (id) => id + ": " + (Ax.verdicts[verdicts[id]]?.label || "No verdict recorded"),
+          )
+        : [];
+    return { verdict, details };
   };
   var outcomeNames = {};
   (M.inboundOutcomes || []).concat(M.outboundOutcomes || []).forEach(function (o) {
@@ -175,7 +229,7 @@
     store: "Store",
     recall: "Recall",
     propose: "Proposal",
-    "ask-principal": "Ask the principal",
+    "ask-principal": "Step-up authorization request",
     "principal-reply": "Principal",
     "principal-instruction": "Principal",
     record: "Record",
@@ -1010,8 +1064,9 @@
   var R = M.requirements || {};
   Ax.requirements = R;
   Ax.risksFor = function (id) {
+    const ids = Ax.checkById[id]?.traceIds || [id];
     return (R.owaspAgentic || []).filter(function (r) {
-      return (r.where || []).indexOf(id) >= 0;
+      return (r.where || []).some((where) => ids.includes(where));
     });
   };
   // Resolve an id that may be a part, a check, a message layer, a spec layer or a suite.
@@ -1022,12 +1077,14 @@
         name: Ax.partById[id].name,
         href: Ax.buildHash("architecture", { select: id }),
       };
-    if (Ax.checkById[id]) {
-      const c = Ax.checkById[id];
+    const c = Ax.checkById[id];
+    if (c) {
+      const direction = c.gate === "inbound-gate" ? "inbound" : "outbound";
+      const repeated = c.name === "Mandate" || c.name === "Conditions of use";
       return {
         kind: "check",
-        name: c.name + " check",
-        href: Ax.buildHash("architecture", { select: id }),
+        name: c.name + " check" + (repeated ? " (" + direction + ")" : ""),
+        href: Ax.buildHash("architecture", { select: c.id }),
       };
     }
     if (Ax.messageLayerById[id])

@@ -307,6 +307,29 @@
 .drv-table th.drv-col-size {
   text-align: right;
 }
+.drv-col-shared {
+  color: var(--foreground-muted);
+}
+.drv-table th.drv-group-header {
+  padding-top: var(--space-4);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+h2.drv-group-header {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.drv-chip-date {
+  gap: var(--space-2);
+}
+.drv-chip-date input {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
 .drv-cell-menu {
   width: 1%;
   text-align: right;
@@ -805,6 +828,53 @@ tr:focus .drv-star {
   box-shadow: var(--shadow-3);
   overflow: hidden;
 }
+/* Folder colours (04-drive §1.1): design tokens only. */
+.drv-colour-red,
+.suite-file-icon.drv-colour-red {
+  color: var(--project-red);
+}
+.drv-colour-orange,
+.suite-file-icon.drv-colour-orange {
+  color: var(--project-orange);
+}
+.drv-colour-amber,
+.suite-file-icon.drv-colour-amber {
+  color: var(--project-amber);
+}
+.drv-colour-green,
+.suite-file-icon.drv-colour-green {
+  color: var(--project-green);
+}
+.drv-colour-teal,
+.suite-file-icon.drv-colour-teal {
+  color: var(--project-teal);
+}
+.drv-colour-blue,
+.suite-file-icon.drv-colour-blue {
+  color: var(--project-blue);
+}
+.drv-colour-purple,
+.suite-file-icon.drv-colour-purple {
+  color: var(--project-purple);
+}
+.drv-colour-pink,
+.suite-file-icon.drv-colour-pink {
+  color: var(--project-pink);
+}
+/* Upload and download docks stack in one corner instead of covering each other. */
+.drv-docks {
+  position: fixed;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+.drv-docks .drv-dock {
+  position: static;
+}
 .drv-dock header {
   display: flex;
   align-items: center;
@@ -912,6 +982,7 @@ tr:focus .drv-star {
   .drv-col-modified,
   .drv-col-size,
   .drv-col-location,
+  .drv-col-shared,
   .drv-col-owner {
     display: none;
   }
@@ -938,7 +1009,8 @@ tr:focus .drv-star {
     bottom: calc(64px + var(--space-4));
     z-index: 30;
   }
-  .drv-dock {
+  .drv-dock,
+  .drv-docks {
     right: var(--space-4);
     bottom: calc(64px + var(--space-4) + 64px);
   }
@@ -961,6 +1033,7 @@ tr:focus .drv-star {
   .drv-toolbar,
   .drv-fab-slot,
   .drv-dock,
+  .drv-docks,
   .drv-cell-menu {
     display: none;
   }

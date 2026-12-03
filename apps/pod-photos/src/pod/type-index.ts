@@ -185,10 +185,11 @@ async function createIndexDocument(indexUrl: string, fetchImpl?: typeof fetch): 
 }
 
 /**
- * Ensure every desired registration exists in the user's type index. Prefers
- * the private index; falls back to the public one; bootstraps
- * `settings/privateTypeIndex.ttl` under the pod root (and links it from the
- * profile) when neither exists. Idempotent — existing registrations are left
+ * Ensure every desired registration exists in the user's PRIVATE type index;
+ * bootstraps `settings/privateTypeIndex.ttl` under the pod root (and links it
+ * from the profile) when the profile links none. A public index is never
+ * written: these registrations locate private photo containers, and a public
+ * index would publish where they are. Idempotent — existing registrations are left
  * untouched, so re-running never duplicates entries.
  *
  * @param fetchImpl - authenticated transport; omit for unauthenticated global fetch.
@@ -204,7 +205,8 @@ export async function ensureTypeRegistrations(opts: {
   // Read-modify-write: revalidate so If-Match never carries a stale ETag.
   const { dataset: profileDs, etag: profileEtag } = await freshRdf(webId, fetchImpl);
   const links = typeIndexLinks(webId, profileDs);
-  let indexUrl = links.privateIndex ?? links.publicIndex;
+  // Never `?? links.publicIndex`: that would advertise a private container publicly.
+  let indexUrl = links.privateIndex;
   let bootstrapped = false;
 
   if (!indexUrl) {

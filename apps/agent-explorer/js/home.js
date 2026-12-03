@@ -45,7 +45,7 @@
     h += '</video>';
     h += '<figcaption>A walkthrough of the design and this site. ' +
       (walkthrough.recorded ? 'Recorded ' + esc(walkthrough.recorded) + '. ' : '') +
-      'The voice is a synthetic stand-in.</figcaption>';
+      'The narration is a synthetic copy of Jesse Wright’s voice.</figcaption>';
     h += '</figure>';
     if (walkthrough.chapters && walkthrough.chapters.length) {
       h += '<details class="home-chapters"><summary>Chapters</summary><ol>' + walkthrough.chapters.map(function (c) {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 //
 // Small shared UI bits: the optimistic-mutation saving indicator (suite UX
 // invariant #2 — act immediately, persist async, revert + surface on failure),
@@ -116,12 +117,23 @@ export function AgentLabel({ agent, showHost = false }: { agent: string; showHos
   if (agent === AUTHENTICATED_AGENT) {
     return <span className="agent authenticated-agent">Any logged-in agent</span>;
   }
+  // An agent IRI from an ACL or an inbox message need not be one `URL` accepts.
+  const host = agentHost(agent);
   return (
-    <span className="agent" title={showHost ? new URL(agent).host : agent}>
-      {name ? <span>{name}</span> : showHost ? new URL(agent).host : shortenWebId(agent)}
-      {name ? <span className="agent-host"> ({new URL(agent).host})</span> : null}
+    <span className="agent" title={showHost ? host : agent}>
+      {name ? <span>{name}</span> : showHost ? host : shortenWebId(agent)}
+      {name ? <span className="agent-host"> ({host})</span> : null}
     </span>
   );
+}
+
+/** The agent's host, or the IRI itself when it isn't a URL: rendering must never throw. */
+export function agentHost(agent: string): string {
+  try {
+    return new URL(agent).host || agent;
+  } catch {
+    return agent;
+  }
 }
 
 export function shortenWebId(webId: string): string {

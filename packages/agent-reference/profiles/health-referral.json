@@ -86,10 +86,7 @@
   ],
   "personDecisions": [
     {
-      "action": "use",
-      "decider": {
-        "role": "clinician"
-      }
+      "action": "use"
     }
   ],
   "actionClaims": [

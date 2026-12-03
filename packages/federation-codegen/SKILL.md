@@ -255,9 +255,12 @@ No ordered opt-in means unchanged generation bytes.
 - `"decimal": "exact"` in a field config (flat or composite node field) emits
   `decimal: "exact"` into model.json and types the field `string`: an exact
   `xsd:decimal` lexical, scale preserved. Compilation rejects it on any datatype but
-  exactly `xsd:decimal` (integer subtypes included), on IRI fields, and with `sh:in` or
-  numeric bounds; fidelity rejects a `decimal` key without config provenance. Without the
+  exactly `xsd:decimal` (integer subtypes included), on IRI fields, and with `sh:in`,
+  `sh:hasValue` or a numeric bound that is not a safe integer; fidelity rejects a `decimal` key without config provenance. Without the
   key every output is byte-identical to before.
+- `validateConfig` rejects unknown config keys (top level except `$comment`, entity,
+  subject, composite node, field config). Add a new key to `FIELD_CONFIG_GUARD_KEYS` and
+  its handling together; never read a key the closed list does not name.
 - Config may add guards (defaults, trims, sort, http(s) scheme) but never contradict the
   shape; the fidelity assertion fails if a required guard is missing or disagrees with SHACL.
   Config defaults on Violation `minCount >= 1` fields are rejected.

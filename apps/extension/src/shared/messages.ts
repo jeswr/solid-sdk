@@ -275,6 +275,12 @@ export interface FormFillPreview {
   readonly profiles: readonly { id: string; label: string }[];
   readonly values: readonly FormFillValue[];
   readonly selected: readonly FieldCategory[];
+  /**
+   * Present when no address is offered because the account's knowledge store could not be
+   * fully read ('unreadable') or was too large or slow to check ('over-budget'). A reason
+   * code for the preview's explanation; it carries no profile data.
+   */
+  readonly addressNotice?: 'unreadable' | 'over-budget';
 }
 export interface FormFillResponse {
   readonly origin?: string;

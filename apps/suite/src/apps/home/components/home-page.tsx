@@ -23,6 +23,7 @@ import { SharedCard } from "@/lib/shared/shared-card";
 import { domainItemKey } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
+import { useConnectors } from "../state/connectors";
 import {
   connectedSources,
   connectorsForDomain,
@@ -36,7 +37,7 @@ import { useHomeAccess } from "../state/use-home-access";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
 import { useHomeSession } from "./home-app";
-import { HomeCard } from "./home-card";
+import { HomeCard, HomeConnectionsContext } from "./home-card";
 import { HomeHeader } from "./home-header";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
@@ -49,6 +50,8 @@ export function HomePage({ domain }: { domain: string }) {
   const labels = useHomeLabels();
   const session = useHomeSession();
   const loaded = useDomainItems(session);
+  // One read of the connector records for the whole list, not one per card.
+  const [connections] = useConnectors(session.webId);
   const access = useHomeAccess(session, loaded.updated);
   const { hidden } = useItemActions(session);
   const visibleItems = loaded.items.filter((item) => !hidden.has(item.url));
@@ -270,17 +273,19 @@ export function HomePage({ domain }: { domain: string }) {
                     </div>
                     {/* biome-ignore lint/a11y/noRedundantRoles: preserve list semantics in Safari with list-style none */}
                     <ul className="hm-grid" role="list" aria-label={`${section.label} items`}>
-                      {section.items.map((item) => (
-                        <HomeCard
-                          key={domainItemKey(item)}
-                          item={item}
-                          view={
-                            data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
-                          }
-                          storage={session.storageUrl}
-                          webId={session.webId}
-                        />
-                      ))}
+                      <HomeConnectionsContext.Provider value={connections}>
+                        {section.items.map((item) => (
+                          <HomeCard
+                            key={domainItemKey(item)}
+                            item={item}
+                            view={
+                              data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
+                            }
+                            storage={session.storageUrl}
+                            webId={session.webId}
+                          />
+                        ))}
+                      </HomeConnectionsContext.Provider>
                     </ul>
                   </section>
                 ))

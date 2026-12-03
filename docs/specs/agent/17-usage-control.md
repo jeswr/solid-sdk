@@ -1,4 +1,8 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Usage control
 
 Draft 0.5, 13 November 2026. Layer 5 of the paper's seven gaps.
@@ -12,7 +16,7 @@ that: what the party may do with what it has seen, for how long, and whom it may
 A bank that gives Sam's agent a balance for a mortgage application does not thereby agree to
 the balance being sold to a broker.
 
-A usage control suite says how such terms are written, how they travel with the data, how a
+A usage control profile says how such terms are written, how they travel with the data, how a
 decision is reached from them, and who is in a position to enforce the decision. Terms of use
 are attached in both directions: by the party that supplies data, and by the principal when
 their agent sends data on.
@@ -22,7 +26,7 @@ the layer provides is that the terms are known, that each honest agent enforces 
 at its own gates, and that a breach leaves evidence. Whether a breach has consequences is the
 accountability layer's question.
 
-## What a usage control suite must define
+## What a usage control profile must define
 
 - **UC-1. The language.** The policy language, the subset of it that is supported, and the
   exact meaning of each action and constraint in that subset. A term outside the subset is
@@ -34,7 +38,7 @@ accountability layer's question.
   derived from it (CORE-IN-12). A fact derived from several inputs carries the terms of all
   of them, unless every input's terms grant the derivation lighter terms (DER-22).
 - **UC-4. Decision.** How a decision is reached, with at least three outcomes: permitted,
-  prohibited, and not decided. Not decided is never treated as permitted (CORE-C-3).
+  prohibited, and not decided. Not decided is never treated as permitted (CORE-E-8, CORE-C-3).
 - **UC-5. Who decides.** Which parts of the decision are made by rules in code, which may
   involve a model, and which need a person. Nothing a model says may make the decision more
   permissive than the rules alone.
@@ -48,21 +52,63 @@ accountability layer's question.
 - **UC-9. Conflict.** What happens when the supplier's terms and the receiver's own rules
   disagree. The stricter prevails; if the receiver cannot work under the stricter, it does
   not admit the data.
+- **UC-10. Actions are a taxonomy.** The actions a profile supports form a SKOS concept
+  scheme, mapped to the actions of the policy language. The scheme has a version, and the
+  configuration fixes it (CORE-L-16). Terms are read against that version and no other.
+  - *Prohibitions follow the hierarchy of the policy language.* A prohibition of an action
+    prohibits that action and every action narrower than it. An action with several
+    broader actions is prohibited when any one of them is, at any distance. The hierarchy
+    is ODRL's, in which every action is included in `use`. So a prohibition of `use`
+    prohibits `share`, and a permission that names `share` does not survive it.
+  - *Permissions.* A permission for an action permits the actions narrower than it that
+    the fixed version of the scheme lists, except as the next rule says. An action added
+    to the scheme later is not covered until the terms are issued again under a version
+    that lists it.
+  - *Sharing is never inherited by a permission.* The scheme marks the actions that send
+    data to a party that does not already hold it: `share`, in the collection
+    `https://answerableagents.org/ns/uses/explicit`. Such an action, and anything narrower
+    than it, is permitted only by a permission that names that action itself. A permission
+    for `use`, or for any other broader action, never permits it. This rule limits
+    permissions only. It keeps UC-8 and CORE-E-3: with no terms, and with terms that say
+    only "use", nothing is passed on.
+  - *Adding actions.* A domain profile, or two agents through the shared meaning profile
+    (SM-7), MAY add an action narrower than a supported one.
+  - *Actions the receiver does not know.* A permission that names an action the receiver
+    does not know permits nothing. A prohibition that names one is read as a prohibition
+    of every broader action the receiver knows, not only the nearest. When the receiver
+    cannot establish all the broader actions of an action it does not know, it cannot
+    establish what the prohibition covers: the result is not decided, never permitted. A
+    duty the receiver cannot read is a duty it cannot keep: the terms are not acceptable.
+    An action with no known broader action is `unsupported-term` (UC-1).
+- **UC-11. Purposes are a taxonomy.** Purposes form a SKOS concept scheme. A domain profile
+  adds its purposes in a scheme of its own, each `skos:broader` a purpose in the common
+  scheme or another of its own, and maps each to the Data Privacy Vocabulary where a term
+  there fits. The schemes have versions, and the configuration fixes them.
+  - A prohibition of a purpose covers that purpose and every purpose narrower than it. A
+    purpose with several broader purposes is prohibited when any one of them is, at any
+    distance. A receiver MUST check every broader purpose, not one branch.
+  - A permission for a purpose covers the purposes narrower than it that the fixed
+    versions list.
+  - A permission that names a purpose the receiver does not know covers nothing. A
+    prohibition that names one is read as covering every broader purpose the receiver
+    knows. When the receiver cannot establish all the broader purposes of a purpose, its
+    own or one the terms name, the result is not decided (`missing-context`), never
+    permitted.
 
 ## Which checks draw on it
 
-Inbound terms: can I accept these terms. Outbound mandate: does my principal's own policy
-allow this. Outbound disclosure and data terms: do the terms on each item allow sending it
+Inbound conditions of use: can I accept these terms. Outbound mandate: does my principal's own policy
+allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard |
-| `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research |
-| `human-approval` | Human approval | Defined | ODRL 2.2 plus approvals bound to the exact action | This work |
-| `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `odrl-rules` | ODRL terms, rules only | Baseline | ODRL 2.2, a stated subset, three-valued evaluation | Standard | `https://answerableagents.org/ns/profile/usage-control/odrl-rules` |
+| `odrl-model-tighten` | Rules, and a model that may tighten | Sketch | ODRL 2.2 plus a model that can only narrow | Research | `https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten` |
+| `human-approval` | Human approval | Defined | ODRL 2.2 plus approvals bound to the exact action | This work | `https://answerableagents.org/ns/profile/usage-control/human-approval` |
+| `solid-access-control` | Solid access control | Sketch | Web Access Control or Access Control Policy; Linked Web Storage access grants | Community draft | `https://answerableagents.org/ns/profile/usage-control/solid-access-control` |
 
 ### `odrl-rules`
 
@@ -85,25 +131,67 @@ Evaluation is in code and gives one of three answers.
 Not decided leads to `ask-principal` at the outbound gate when the mandate allows asking, and
 otherwise to stop. At the inbound gate it leads to refusal with `terms-not-acceptable`.
 
+The names in the table are this profile's. On the wire a policy carries the ODRL action.
+The scheme `https://answerableagents.org/ns/uses` holds the mapping (UC-10):
+
+| Name here | ODRL 2.2 term | How close |
+|---|---|---|
+| `use` | `odrl:use` | The same. Every other action is narrower than it, as in ODRL, and a prohibition of it reaches them all. What differs is not the action but this profile's rule for permissions: a permission to `use` does not reach `share` (UC-10) |
+| `read` | `odrl:read` | The same |
+| `store` | `odrl:archive` | Close. Both mean storage that is not transient, and both take a time limit as a constraint. Here the line is drawn at the end of the interaction, which ODRL does not define |
+| `derive` | `odrl:derive` | The same |
+| `share` | `odrl:distribute` | Close. Here the recipient is always a named party or kind of party. It is under `use` for prohibitions, and needs a permission of its own (UC-10) |
+| `aggregate` | `odrl:aggregate` | The same |
+| delete by a date | `odrl:delete`, with a `odrl:dateTime` constraint | The same |
+| inform the assigner on sharing | `odrl:inform` | The same |
+| purpose | `odrl:purpose` | The same |
+| recipient or kind of recipient | `odrl:recipient` | The same |
+| date and time, elapsed time, count | `odrl:dateTime`, `odrl:elapsedTime`, `odrl:count` | The same |
+
+ODRL is reused as it is. No action or constraint is minted here beside an ODRL one (MW-2).
+
 `derive` and `aggregate` are how a source lets less-restricted answers be made from its
 data (DER-22). A permission to `derive` names a rule or a class of rule, and MAY state the
 terms the output carries. A permission to `aggregate` MAY carry a count constraint: the
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
-Purposes are terms from the vocabulary named by the shared meaning suite. A purpose is
+A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`: the
+subject is the assigner, the reader the assignee, the holder's records about the subject
+the target, with the rule, the purpose, a count and an expiry as constraints, and the
+terms the output carries stated in it.
+
+Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
-resemblance.
+resemblance. The narrower-than relation is `skos:broader` (UC-11).
+
+The common purposes are the scheme `https://answerableagents.org/ns/purposes`. Each maps to
+a purpose of the Data Privacy Vocabulary (`dpv:`).
+
+| Purpose | Meaning | DPV term |
+|---|---|---|
+| `service-provision` | Doing what the principal or the other party asked for | `dpv:ServiceProvision`, the same |
+| `current-interaction` | The interaction in which the data arrived, and nothing after it. The default of CORE-E-3. Narrower than `service-provision` | `dpv:RequestedServiceProvision`, broader |
+| `credit-checking` | Assessing whether a party can pay | `dpv-fin:CreditChecking`, the same. The term is in the finance extension of the Data Privacy Vocabulary, `https://w3id.org/dpv/sector/finance#`, not in its core |
+| `marketing` | Promoting products or services | `dpv:Marketing`, the same |
+| `research` | Research, including statistics over many subjects | `dpv:ResearchAndDevelopment`, the same |
+| `legal-compliance` | Doing what a law or a regulator requires | `dpv:LegalCompliance`, the same |
+
+A domain profile adds its own. The mortgage domain profile's `credit-assessment` is narrower
+than its `mortgage-application` and than `credit-checking`. So terms that permit
+`mortgage-application` permit `credit-assessment`. Terms that prohibit `credit-checking`
+prohibit it, and so do terms that prohibit `mortgage-application`: a prohibition on either
+branch applies, and a receiver that looked at one branch only would miss the other. Legal bases are not purposes and are not in this scheme.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
-the receiver. An ODRL Offer becomes an Agreement when the commitments suite records its
+the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its
 acceptance.
 
 **Example.** Harbour Bank's balance statement arrives with terms: permission to `use` for
 the purpose `mortgage-application`, permission to `share` with a regulated lender for that
 purpose, duty to delete within 90 days, prohibition on `share` for marketing. Sam's agent
 admits it. Later the core proposes including the balance in a request for an insurance
-quote. The data terms check finds no permission for that purpose: not decided, so the
+quote. The conditions of use check finds no permission for that purpose: not decided, so the
 action stops, and the record shows which term was missing.
 
 ### `odrl-model-tighten`
@@ -122,7 +210,7 @@ is bound to the exact action: its digest, the recipient, the purpose and an expi
 approval for one action does not carry over to another that looks similar. The request the
 person sees is built by the gate from the action itself (CORE-OUT-7).
 
-This suite is the safest and the slowest, and it wears people down if overused. A profile
+This profile is the safest and the slowest, and it wears people down if overused. A domain profile
 that adopts it should say which decisions are expected to reach a person, and the mandate
 should cover the routine ones.
 
@@ -138,6 +226,7 @@ what the reader may do next. The remainder still travels as terms. Sketch only.
 ## Open questions
 
 - A standard way to evidence that a duty was discharged, such as proof of deletion.
-- Whether purposes need a shared vocabulary across sectors or one per sector profile.
+- Whether the common purposes above are the right set. They are a small start, mapped to
+  the Data Privacy Vocabulary; each domain profile still defines its own beneath them.
 - Enforcement inside the receiver, for instance by confidential computing. Out of scope
-  here; a suite could add it without changing the checks.
+  here; a profile could add it without changing the checks.

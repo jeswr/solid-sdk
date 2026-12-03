@@ -37,7 +37,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
+      "note": "All nine required scenarios pass with published baseline traces and mortgage-core also runs over live direct HTTP, but no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "BL-2",

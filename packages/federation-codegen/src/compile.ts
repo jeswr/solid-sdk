@@ -236,8 +236,14 @@ function compileField(
     if (constraint.in !== undefined) {
       throw new Error(`field ${name} config decimal "exact" cannot project a sh:in enumeration`);
     }
-    if (constraint.minInclusive !== undefined || constraint.maxInclusive !== undefined) {
-      throw new Error(`field ${name} config decimal "exact" cannot project numeric bounds`);
+    // A bound is compared against the exact lexical by value. Only a safe-integer bound
+    // has an exact spelling the runtime projects; any other bound fails closed.
+    for (const bound of [constraint.minInclusive, constraint.maxInclusive]) {
+      if (bound !== undefined && !Number.isSafeInteger(bound)) {
+        throw new Error(
+          `field ${name} config decimal "exact" can only project safe-integer numeric bounds`,
+        );
+      }
     }
     field.decimal = "exact";
     provenance.configGuards.push("decimal");

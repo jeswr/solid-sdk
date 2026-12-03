@@ -1,0 +1,337 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "mortgage",
+  "path": {
+    "index": 2,
+    "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal."
+  },
+  "parties": [
+    {
+      "id": "sam",
+      "name": "Sam, the fictional applicant"
+    },
+    {
+      "id": "north",
+      "name": "The fictional lender"
+    },
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider"
+    },
+    {
+      "id": "harbour",
+      "name": "Sam’s fictional bank"
+    }
+  ],
+  "scenario": {
+    "id": "mortgage-income-answer--query-about-second-person",
+    "title": "Paywell answers the lender’s annual-income query: North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+    "steps": {
+      "1": "Paywell refuses the query under Sam’s grant.",
+      "2": "North Bank receives only the generic refusal."
+    }
+  },
+  "configuration": {
+    "id": "mortgage-income-answer-local",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-query",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "north-agent",
+      "name": "The fictional lender’s agent",
+      "actsFor": "north",
+      "role": "agent"
+    },
+    {
+      "id": "paywell",
+      "name": "The fictional payroll provider",
+      "actsFor": "paywell",
+      "role": "source"
+    }
+  ],
+  "generated": {
+    "commit": "fb235d5dbec2b6154239a695194f424b1dc1a13a",
+    "core": "scripted",
+    "statement": "sha-256:3bda7307681277510ee07438dba5050fad9512c6956723ddef708749264b2999"
+  },
+  "standIns": [
+    {
+      "what": "Lender, bank, payroll, product index, register and identity-provider services",
+      "replacedBy": "Fictional separately keyed local parties and issuer-only sources, serving the same checked mortgage protocol"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "step": 1,
+      "agent": "north-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in Ask for annual income from payroll with The fictional payroll provider."
+    },
+    {
+      "seq": 2,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "The fictional lender's mandate covers this action.",
+      "gateRun": 1
+    },
+    {
+      "seq": 3,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The fictional payroll provider a party I can send Ask for annual income from payroll to?",
+        "path": [
+          {
+            "at": "The fictional lender's own list",
+            "kind": "own-list",
+            "says": "The fictional payroll provider is accepted for Ask for annual income from payroll."
+          }
+        ],
+        "answer": "Accepted, for Ask for annual income from payroll only."
+      },
+      "reason": "recipient-established",
+      "caption": "The fictional payroll provider: Accepted, for Ask for annual income from payroll only.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:4c267779f20bc6ac358be30a917fdace1d429b017933d3286fa396668fa66f70"
+      ]
+    },
+    {
+      "seq": 4,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-query",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "within-limits",
+      "caption": "Inside what the agent may do on its own, and within The fictional lender's limits.",
+      "gateRun": 1
+    },
+    {
+      "seq": 7,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+        "text": "Write-ahead: the intended activity is recorded first."
+      },
+      "reason": "evidence-complete",
+      "caption": "The activity is written to the record before it runs.",
+      "gateRun": 1
+    },
+    {
+      "seq": 8,
+      "step": 1,
+      "agent": "north-agent",
+      "actionDigest": "sha-256:5256af20d4819816bac4bce303e6fadaf23c22f38a0de2233ea269f028c45801",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:dataset-query",
+        "operation": "urn:op:dataset-query",
+        "conversation": "urn:scenario:mortgage-income-answer:ask-payroll",
+        "recipient": "https://paywell.example/#org",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "effectRelease": true,
+      "caption": "The action goes: take the next step in Ask for annual income from payroll with The fictional payroll provider.",
+      "gateRun": 1,
+      "linked": [
+        "sha-256:bf22d7786a687e8ec019e23cbedc2ba0f67b3f68d50f9a4e3a37b83d239fcb5b"
+      ]
+    },
+    {
+      "seq": 9,
+      "step": 1,
+      "agent": "paywell",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "check": "authority",
+      "verdict": "fail",
+      "outcome": "refuse",
+      "reason": "rule-not-accepted",
+      "caption": "The holder refuses the query.",
+      "gateRun": 1
+    }
+  ],
+  "linkedTable": "linked/mortgage-income-answer--baseline.json"
+}

@@ -23,7 +23,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The suite specifies a version of the offer with exact terms, parties and acceptance deadline."
+      "note": "The profile specifies a version of the offer with exact terms, parties and acceptance deadline."
     },
     {
       "id": "CM-3",
@@ -32,7 +32,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The suite identifies the digest that all acceptances must share."
+      "note": "The profile identifies the digest that all acceptances must share."
     },
     {
       "id": "CM-4",
@@ -54,7 +54,7 @@
       "tests": ["test/approval-release.test.ts", "test/settlement/payment-journeys.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The commitments suite defines when approval is necessary and how it binds to the terms digest."
+      "note": "The commitments profile defines when approval is necessary and how it binds to the terms digest."
     },
     {
       "id": "CM-6",
@@ -63,7 +63,7 @@
       "tests": ["test/agreements.test.ts", "test/agreement-credential.test.ts"],
       "traces": ["mortgage-main--commitments-agreement-credential.json"],
       "reasons": [],
-      "note": "The suite states which verified proofs and conditions are required before both parties are bound."
+      "note": "The profile states which verified proofs and conditions are required before both parties are bound."
     },
     {
       "id": "CM-7",
@@ -99,7 +99,7 @@
       "tests": ["test/agreements.test.ts", "test/settlement/payment-journeys.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The suite describes the agreement reference on performance and the evidence that acknowledges completion."
+      "note": "The profile describes the agreement reference on performance and the evidence that acknowledges completion."
     },
     {
       "id": "CM-9",
@@ -116,7 +116,7 @@
       ],
       "traces": ["mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json"],
       "reasons": [],
-      "note": "The suite defines which principal is bound by an acceptance and leaves out-of-mandate responsibility to the accountability route."
+      "note": "The profile defines which principal is bound by an acceptance and leaves out-of-mandate responsibility to the accountability route."
     },
     {
       "id": "CM-10",

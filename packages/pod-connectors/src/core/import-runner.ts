@@ -265,15 +265,16 @@ export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
 /**
  * Live-mode source fetch: injects the bearer token + the adapter's static API
  * headers. Only allowlisted API origins receive credentials; redirects are refused.
- * Defaults to the adapter's static recorded fixture origins. Hosts can provide an
- * explicit origin list for APIs not represented by those routes.
+ * Defaults to the adapter's declared `apiOrigins`, else its static recorded fixture origins.
+ * Hosts can provide an explicit origin list for APIs not represented by either.
  */
 export function createSourceAuth(
   adapterId: string,
   adapter: IntegrationAdapter,
   token: TokenSet | undefined,
   fetchImpl: typeof fetch,
-  allowedOrigins: readonly string[] = adapter.fixtures().map((route) => new URL(route.url).origin),
+  allowedOrigins: readonly string[] = adapter.apiOrigins ??
+    adapter.fixtures().map((route) => new URL(route.url).origin),
 ): SourceAuth {
   if (!token) {
     throw new IntegrationSyncError(adapterId, "Live import requires a token — authorize first.");

@@ -24,8 +24,13 @@ Depend on `"@jeswr/solid-money": "workspace:*"`. `MoneyDocument` exposes `accoun
 `balances()`, `transactions()` and `categories()`. `putAccount`, `putBalance`,
 `putTransaction`, `putCategories` and `createTransfer` validate domain policy before writes.
 `putMoney(document, ownerId, money)` is the low-level amount-node writer shared with Suite
-budget assignments. It isolates shared/self-referencing amount nodes and returns their RDF
-term; the caller validates its record and links that term through `amountNode`.
+budget assignments. It validates the owner IRI, the decimal amount and the three-letter
+currency before writing, isolates shared/self-referencing amount nodes and returns their RDF
+term; the caller validates the rest of its record and links that term through `amountNode`.
+
+Pod data is untrusted. Every resource IRI the snapshots return (record IDs, accounts,
+categories, links and a balance's `account`) is a safe http(s) IRI: a `javascript:`,
+`data:`, `file:` or `urn:` value never projects, and the writers refuse one.
 `MoneyNode` preserves the public partial-edit API using generated property descriptors;
 it implements only the representation gaps below locally. `addAmounts`, `runningBalance`,
 `latestBalance`, category-tree validation, month routing and statement value parsers are
@@ -80,7 +85,13 @@ apart from import paths. The app oracle remains untouched.
 - Generated required labels accept exactly one `xsd:string`; language-tagged, numeric or
   ambiguous labels now reject the snapshot instead of projecting the first literal's text.
 - Malformed or ambiguous optional descriptions drop, using the existing `Transaction`
-  default. A present category parent that cannot be projected rejects the category snapshot.
+  default. The stored terms are not lost on the next save: `putTransaction` keeps them when
+  the snapshot still carries that default, and replaces them only when given another
+  description. The exported `DEFAULT_DESCRIPTION` (`"Transaction"`) is that sentinel: a
+  save carrying exactly that text never replaces an unreadable description, so replacing
+  one needs another text. `document.unreadableDescription(id)` returns those terms; a caller
+  that moves a record to another document must check it, since the copy carries only the
+  default (Suite Money refuses such a move). A present category parent that cannot be projected rejects the category snapshot.
   Ambiguous required account links reject the record.
 - A present optional transaction link (`pm:category`, `fin:hasCounterparty`,
   `prov:wasDerivedFrom`, `fin:debitAccount`, `fin:creditAccount`) that does not project
@@ -101,6 +112,8 @@ apart from import paths. The app oracle remains untouched.
   RDF record" instead of returning whichever quad the store yields first. Writing a record
   whose stored node carries such duplicates also fails, since the write path reads the
   amount link first.
+- A balance whose `pm:ofAccount` is not a safe http(s) IRI rejects the balance snapshot
+  with "Invalid money resource IRI"; the oracle returned the IRI unchecked.
 - A blank-node balance or account root that the oracle projected is rejected even when its
   amount node is valid (pinned with a complete fixture).
 - Canonical `schema:currency` must be one `xsd:string`; language-tagged currencies no longer

@@ -75,7 +75,7 @@ describe("App session gate and account control", () => {
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
     expect(
       view.container.querySelector(
-        "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+        "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
       ),
     ).toContainElement(screen.getByRole("status"));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pod Drive");

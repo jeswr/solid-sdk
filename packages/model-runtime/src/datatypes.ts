@@ -655,6 +655,64 @@ export function isExactDecimalLexical(value: unknown): value is string {
   return i > fractionStart && i === value.length;
 }
 
+/** Sign, integer digits without leading zeros, fraction digits without trailing zeros. */
+function exactDecimalParts(lexical: string): { negative: boolean; int: string; frac: string } {
+  if (!isExactDecimalLexical(lexical)) throw new TypeError("not an exact decimal lexical");
+  const signed = lexical[0] === "+" || lexical[0] === "-";
+  const point = lexical.indexOf(".");
+  let start = signed ? 1 : 0;
+  const intEnd = point === -1 ? lexical.length : point;
+  while (start < intEnd && lexical[start] === "0") start++;
+  let end = lexical.length;
+  if (point !== -1) while (end > point + 1 && lexical[end - 1] === "0") end--;
+  const int = lexical.slice(start, intEnd);
+  const frac = point === -1 ? "" : lexical.slice(point + 1, end);
+  // Zero has no sign: `-0` and `+0.00` compare equal.
+  return { negative: lexical[0] === "-" && (int !== "" || frac !== ""), int, frac };
+}
+
+/**
+ * Compare two exact `xsd:decimal` lexicals by VALUE without a JS number: sign, then
+ * integer digit count, then digits. Returns -1, 0 or 1. `1.0` and `1.00` compare equal.
+ * Throws a TypeError when either argument is outside {@link isExactDecimalLexical}.
+ */
+export function compareExactDecimals(a: string, b: string): -1 | 0 | 1 {
+  const x = exactDecimalParts(a);
+  const y = exactDecimalParts(b);
+  if (x.negative !== y.negative) return x.negative ? -1 : 1;
+  // Digit strings are ASCII, so code-unit order is digit order. A fraction that is a
+  // prefix of the other is the smaller one (trailing zeros were removed).
+  const magnitude =
+    x.int.length !== y.int.length
+      ? x.int.length < y.int.length
+        ? -1
+        : 1
+      : x.int !== y.int
+        ? x.int < y.int
+          ? -1
+          : 1
+        : x.frac === y.frac
+          ? 0
+          : x.frac < y.frac
+            ? -1
+            : 1;
+  return (x.negative ? -magnitude : magnitude) as -1 | 0 | 1;
+}
+
+/**
+ * True when `value` is an exact decimal lexical inside the inclusive bounds. A bound
+ * must be a safe integer (its `String` spelling is then an exact lexical); any other
+ * bound, and any value outside the exact grammar, fails closed.
+ */
+export function exactDecimalWithinBounds(value: unknown, min?: number, max?: number): boolean {
+  if (!isExactDecimalLexical(value)) return false;
+  for (const bound of [min, max])
+    if (bound !== undefined && !Number.isSafeInteger(bound)) return false;
+  if (min !== undefined && compareExactDecimals(value, String(min)) < 0) return false;
+  if (max !== undefined && compareExactDecimals(value, String(max)) > 0) return false;
+  return true;
+}
+
 /**
  * The EXACT mapper for `xsd:decimal`: reads the literal's lexical form as a string
  * (datatype-exact: the term must be a Literal typed exactly `xsd:decimal`), writes

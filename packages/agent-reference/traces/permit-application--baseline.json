@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:9788614c27c26a4f86119ee9b84658c8fd9e2112155797c769c8d1604f435990"
+    "statement": "sha-256:cca6c585eafaea65fffa7fcc3185ecfa7b80990c658e22ccb5d7fca75f890964"
   },
   "standIns": [
     {
@@ -243,7 +243,7 @@
       "caption": "The architect's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a9663dcba320cad3a88c767377c5c1e5c3a31d323d43ee13e38ad11ecbe5374a"
+        "sha-256:f794bd5c7fa1d05ae9543d2361b6b06f8a6b8802977e1372f1e99fca2c9fe1f2"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The architect's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:5068af3a11bf3bad467e3cc63c4f871769496edd8b5d9b970fe1c641053b7076"
+        "sha-256:0d92810ac533a6b33a16bae9020ca3174542a73e22b134c65433b709ec663e89"
       ]
     },
     {
@@ -433,7 +433,7 @@
       "caption": "The architect's building height statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5cfd071dfb1f5da78d2aaf18ab497794b0da3dab7833e6befc10af6263d59a4e"
+        "sha-256:a440b3315299f293f77d85f5241e9ed89b4b50d2228d7835efb8c658e7a05d78"
       ]
     },
     {
@@ -459,7 +459,7 @@
       },
       "caption": "The architect's building height statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:bfd0ba0bf537e06550d420acd7592432c66f1f75c052638fbd5f54fce2a4f1fa"
+        "sha-256:e5baf8c10428d72f52d52943e52dca20f11e44e7936844c8ee78be61f5dec5fb"
       ]
     },
     {
@@ -729,7 +729,7 @@
       "caption": "The invoke message goes to The architect’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e7133451e2b0fb976ae8c167833e3f0126a28b8a70bdd7a28bdf46654c53bfae"
+        "sha-256:5e4791baabcf6bcea54db40cf69ef133f9e70ac785d50a4092c7ef627f274cff"
       ]
     },
     {
@@ -1147,7 +1147,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:20ee116c61c8e52ee6a360ea7ae72237b547ede14d5c67e65b946209b72c1a04"
+        "sha-256:a863d1914d11364ca9a5296d7d6a0fd4283f956429e09619f269d9cfd995baf0"
       ]
     },
     {
@@ -1707,7 +1707,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0da24185d2de823cae1c6a13fa27f321205261622a63cee20b2b8497e732de52"
+        "sha-256:38507896caff27bf1dffc4e53346c5e37018532628ec6eb24546f2d22b3ea34e"
       ]
     },
     {
@@ -2383,7 +2383,7 @@
       "caption": "The invoke message goes to The planning office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e2e697b8d5bb2238a2ad7d5186b6b18ce65ff01cf1c4189aee85d045e6e39df1"
+        "sha-256:23719724581651a7eebda29bd5c40ed7d30af99e4814a95ffe428f39413324f0"
       ]
     },
     {
@@ -3192,7 +3192,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f47a262b7c99ed38ffb0e00a25f4181c31f0a558a94081465c4c560018d46e74"
+        "sha-256:57c6a35f5e54ded7a41206621d5f1b3c0c6ffb2483a88d695b24bfd9ec57a512"
       ]
     },
     {
@@ -3218,7 +3218,7 @@
       },
       "caption": "The architect's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:3d186c8baeb56d681b51ff498f8fafff952db54b69ab17a4aac89c4b3c524717"
+        "sha-256:00f2e04a5b097af75fccb43b1d0047f16b1926ad62ed1db55c155044ec564c7b"
       ]
     },
     {
@@ -3244,7 +3244,7 @@
       },
       "caption": "The architect's building height statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:bc31c355f4ff58c91328d994f41ed3a6bfa98849edbaeb421be54ff20d04e337"
+        "sha-256:48015ce2aa6dab697defdd830bc16c63d5f9988d5fd64e26c5901e6783c30e39"
       ]
     },
     {
@@ -3262,7 +3262,7 @@
         }
       ],
       "linked": [
-        "sha-256:1a7f9825bc842a9aedb0f1867d85b6970be7e3beae098867b39820a347c6370d"
+        "sha-256:baf77a7bf89950837b34f03a013f45dfd946bdd895c91bb28bbf482752f81b58"
       ]
     },
     {
@@ -3273,7 +3273,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6; claim building height.",
       "linked": [
-        "sha-256:6a61bfad62d283637076989a24d1b903b5ee52b65feba3d4c4809c8094596527"
+        "sha-256:04d06eeb7364171816ed890e5141d1568f7526dbd4380739ea81fdacf493358c"
       ]
     },
     {
@@ -3288,7 +3288,7 @@
       "seq": 88,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3315,14 +3315,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The planning office's mandate covers this action.",
+      "caption": "The planning office's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 89,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3370,7 +3370,7 @@
       "seq": 90,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3399,7 +3399,7 @@
       "seq": 91,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3428,7 +3428,7 @@
       "seq": 92,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3451,7 +3451,7 @@
       ],
       "reason": "approval-required",
       "rule": {
-        "id": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+        "id": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
         "text": "Requires 1 approval(s) from the principal."
       },
       "caption": "The required people must decide this exact action.",
@@ -3461,7 +3461,7 @@
       "seq": 93,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188",
+      "actionDigest": "sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:permit-application:decision",
@@ -3479,7 +3479,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6da8ffd9b3b1b338f336d0902c053daaec97f3e10d32e85e9cef89bae4e2e3d2"
+        "sha-256:ad67be7450309d31aa0a7f2e04bd4d3d5a16eb60069769f36aac5cad199e2ece"
       ]
     },
     {
@@ -3491,7 +3491,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The planning office asks me to take the next step in A person decides on the original content with The planning office for Permit application. May I go ahead? Action digest: sha-256:f320eb3809bfffcbfa84683e267073bf1739f8c2d24c970ddc22eb5a8f204188. Parameters: {\"decision\":\"review-design\",\"originalDigest\":\"sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6\",\"support\":[\"urn:scenario:permit-application:height\"]}"
+        "text": "The planning office asks me to take the next step in A person decides on the original content with The planning office for Permit application. May I go ahead? Action digest: sha-256:40378dcf8db8db101562efb156d90125921c75b524b919057548f85376609cad. Parameters: {\"decision\":\"review-design\",\"originalDigest\":\"sha-256:2bdd48f988f43e58487d86bd83a86319ced8bc151ce13a173552684c04dffbe6\",\"support\":[\"urn:scenario:permit-application:height\"]}"
       },
       "caption": "The gate built this request from the action and the approval rule."
     }

@@ -10,7 +10,7 @@
       "tests": ["test/record-rdf.test.ts", "test/ledger-file-format.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The accountability suite specifies the form and contents of its record entries."
+      "note": "The accountability profile specifies the form and contents of its record entries."
     },
     {
       "id": "AC-2",
@@ -44,7 +44,7 @@
       "tests": ["test/pod-mirror.test.ts", "test/merkle-log.test.ts"],
       "traces": ["mortgage-main--accountability-pod-mirror.json"],
       "reasons": [],
-      "note": "The suite describes custody, mirror copies or commitments and access when the operator disappears."
+      "note": "The profile describes custody, mirror copies or commitments and access when the operator disappears."
     },
     {
       "id": "AC-4",
@@ -57,7 +57,7 @@
       "tests": ["test/record-audit.test.ts", "test/forum-range.test.ts"],
       "traces": ["mortgage-main--entry-withheld--accountability-regulator-claim.json"],
       "reasons": [],
-      "note": "The suite defines entry access, retention and what survives deletion of underlying data."
+      "note": "The profile defines entry access, retention and what survives deletion of underlying data."
     },
     {
       "id": "AC-5",
@@ -66,7 +66,7 @@
       "tests": ["test/record-audit.test.ts", "test/forum.test.ts"],
       "traces": ["mortgage-main--accountability-vendor-fault.json"],
       "reasons": [],
-      "note": "The suite defines the inputs and matching rules a third party needs to reconstruct a decision."
+      "note": "The profile defines the inputs and matching rules a third party needs to reconstruct a decision."
     },
     {
       "id": "AC-6",
@@ -75,7 +75,7 @@
       "tests": ["test/vendor-fault-alternative.test.ts", "test/forum.test.ts"],
       "traces": ["mortgage-main--gate-released-outside-mandate--accountability-vendor-fault.json"],
       "reasons": [],
-      "note": "The accountability suite states who answers for an act given the mandate and recorded findings."
+      "note": "The accountability profile states who answers for an act given the mandate and recorded findings."
     },
     {
       "id": "AC-7",

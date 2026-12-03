@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 /**
  * Declared policy module seam: which ODRL evaluator decides ONE policy for ONE request.
@@ -12,7 +13,13 @@
  *                       unsupported term, or the engine itself could not answer.
  * Engines are explicitly selected and never fall back to one another.
  */
-import { evaluate, type OdrlPolicy, type OdrlRule } from "@jeswr/solid-odrl";
+import {
+  evaluate,
+  matchingPermissions,
+  type OdrlPolicy,
+  type OdrlRule,
+  type RequestContext,
+} from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS } from "./mandate.js";
 
@@ -80,6 +87,7 @@ export interface EngineVerdict {
   readonly effect: "permit" | "prohibited" | "not-applicable" | "indeterminate";
   readonly reason: string;
   readonly matchedRule?: string;
+  readonly matchedPermission?: OdrlRule;
   /** Evaluator identity as reported by the engine for this decision (overrides `id`). */
   readonly evaluator?: string;
 }
@@ -164,7 +172,8 @@ export const solidOdrlEngine: PolicyEngine = {
       };
     // The payment extension is an exact mandate action. The ODRL library has compensate,
     // so normalize only explicit pay rules; a generic use/transfer grant never creates it.
-    if (request.action === "pay") {
+    const payment = request.action === "pay";
+    if (payment) {
       policy = {
         ...policy,
         permissions: (policy.permissions ?? [])
@@ -185,13 +194,19 @@ export const solidOdrlEngine: PolicyEngine = {
     const missing = missingContext(policy, request);
     if (missing.length > 0)
       return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };
-    const r = evaluate(policy, requestContext(request), {
-      now: new Date(request.at),
+    const context = requestContext(request);
+    const now = new Date(request.at);
+    const r = evaluate(policy, context, {
+      now,
       requireDuties: true,
     });
     const matchedRule = r.matchedPermissions[0]?.id;
-    if (r.decision === "permit")
-      return { effect: "permit", reason: r.reason, ...(matchedRule ? { matchedRule } : {}) };
+    if (r.decision === "permit") {
+      const permission = matchingPermissions(policy, context as RequestContext, { now })[0];
+      const matchedPermission =
+        payment && permission ? { ...permission, action: "pay" as OdrlRule["action"] } : permission;
+      return { effect: "permit", reason: r.reason, matchedRule, matchedPermission };
+    }
     if (r.decision === "deny") return { effect: "prohibited", reason: r.reason };
     return { effect: "not-applicable", reason: r.reason };
   },

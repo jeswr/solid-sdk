@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
@@ -180,6 +181,12 @@ it("binds a referral's selected action and exact signed grant instead of accepti
   for (const attack of ["action", "digest", "missing-items"]) {
     const { profile, scenario } = loadCase(root, "health-referral");
     profile.personDecisions = [];
+    // These tests isolate the grant and disclosure boundary from clinician approval.
+    const referral = scenario.mandates
+      .find((mandate) => mandate.agent === "practice-agent")
+      ?.autonomous.find((rule) => rule.target === "urn:op:health-referral");
+    if (!referral?.approvals) throw new Error("Missing clinician approval fixture");
+    delete referral.approvals;
     scenario.branches = [];
     scenario.script = scenario.script.slice(0, 2);
     scenario.stress = ["mandate"];

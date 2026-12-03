@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 import { entities } from "./generated/model.js";
+import { guardIriFields, isHttpIri } from "./iri.js";
 import { Classes } from "./vocab.js";
 import { publicWrapper } from "./wrapper.js";
 
@@ -20,3 +21,6 @@ export class Thread extends publicWrapper(entities.Thread.Wrapper) {
     return this.messageIris.size;
   }
 }
+
+// Untrusted pod data: only http(s) member IRIs are read or added.
+guardIriFields(Thread.prototype, entities.Thread.Wrapper.prototype, { messageIris: isHttpIri });

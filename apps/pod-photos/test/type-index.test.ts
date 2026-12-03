@@ -1,9 +1,9 @@
 import { DataFactory, Store } from 'n3';
 import { describe, expect, it } from 'vitest';
 import {
+  ensureTypeRegistrations,
   ProfileTypeIndexAnchor,
   TypeIndexDataset,
-  ensureTypeRegistrations,
   typeIndexLinks,
 } from '../src/pod/type-index.js';
 import { MockPod } from './helpers/mock-pod.js';
@@ -179,21 +179,30 @@ describe('ensureTypeRegistrations', () => {
     ).rejects.toMatchObject({ status: 500 });
   });
 
-  it('falls back to the public index when only that is linked', async () => {
+  it('never registers in the public index: with only that linked it bootstraps a private one', async () => {
     const PUBLIC_INDEX = 'https://alice.example/settings/publicTypeIndex.ttl';
     const pod = new MockPod();
     pod.seed(
       WEBID,
       `@prefix solid: <${SOLID}> .\n<${WEBID}> solid:publicTypeIndex <${PUBLIC_INDEX}> .`,
     );
-    pod.seed(PUBLIC_INDEX, `@prefix solid: <${SOLID}> .\n`);
+    const publicBody = `@prefix solid: <${SOLID}> .\n`;
+    pod.seed(PUBLIC_INDEX, publicBody);
+    const requested: string[] = [];
     const res = await ensureTypeRegistrations({
       webId: WEBID,
       podRoot: POD,
       registrations: [{ forClass: PHOTO_CLASS, container: PHOTOS_CONTAINER }],
-      fetchImpl: pod.fetch,
+      fetchImpl: (input, init) => {
+        requested.push(`${init?.method ?? 'GET'} ${String(input)}`);
+        return pod.fetch(input, init);
+      },
     });
-    expect(res.indexUrl).toBe(PUBLIC_INDEX);
-    expect(res.bootstrapped).toBe(false);
+    expect(res.indexUrl).toBe(`${POD}settings/privateTypeIndex.ttl`);
+    expect(res.bootstrapped).toBe(true);
+    // The public index is neither read nor written, and keeps its content.
+    expect(requested.filter((line) => line.includes(PUBLIC_INDEX))).toEqual([]);
+    expect(pod.resources.get(PUBLIC_INDEX)?.body).toBe(publicBody);
+    expect(pod.resources.get(res.indexUrl)?.body).toContain(PHOTOS_CONTAINER);
   });
 });

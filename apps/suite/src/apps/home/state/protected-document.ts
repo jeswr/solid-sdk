@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { NS } from "@jeswr/suite-vocab";
 import { TermAs } from "@rdfjs/wrapper";
@@ -39,7 +40,10 @@ const WELL_KNOWN = [
 ];
 
 /**
- * Whole-document deletion is never offered for shared records or account infrastructure. The WebID
+ * Whole-document deletion is never offered for a document that holds another card's record, or
+ * another imported record (one a connector stamped with `prov:wasGeneratedBy`) whether or not
+ * Home has a card for its type, or for account infrastructure. Not covered: an unstamped sibling
+ * of a type Home doesn't recognise, and records whose IRI lies outside the document. The WebID
  * profile backs both the Identity and Contact details cards: their fields are
  * removed through the edit form, never by deleting the profile document.
  */
@@ -65,11 +69,14 @@ export function protectedDocument(item: DomainItem, storage: string, webId?: str
     // File cards carry their container's dataset rather than the file's own contents.
     if (
       item.dataType?.id !== "files" &&
-      quad.predicate.value === `${NS.RDF}type` &&
       quad.subject.termType === "NamedNode" &&
       resourceUrl(quad.subject.value) === url &&
       !quad.subject.equals(item.subject) &&
-      classifySubject(subjectOf(item.dataset, quad.subject), webId).dataType
+      // An imported record of a type Home shows no card for is still a record: it has no card
+      // of its own to be deleted from, so this card's delete must not take it along.
+      (quad.predicate.value === `${NS.PROV}wasGeneratedBy` ||
+        (quad.predicate.value === `${NS.RDF}type` &&
+          classifySubject(subjectOf(item.dataset, quad.subject), webId).dataType))
     )
       return true;
   }

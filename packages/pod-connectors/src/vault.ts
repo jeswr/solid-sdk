@@ -389,7 +389,10 @@ export class MemoryVaultStore implements VaultStore {
 }
 
 export {
+  deleteLegacyVaultDatabases,
   IndexedDbVaultStore,
+  LEGACY_VAULT_DATABASE_NAME,
+  type LegacyVaultCleanupOptions,
   VAULT_KEY_PBKDF2_ITERATIONS,
   type VaultKeyOptions,
 } from "./vault-indexeddb.js";

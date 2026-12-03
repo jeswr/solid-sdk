@@ -16,6 +16,7 @@ import {
   agentKey,
   appendAcp,
   detachAcp,
+  dropInertAcp,
   MATERIALIZED_FROM,
   materialize,
   properties,
@@ -26,6 +27,7 @@ import {
   retainWacPrincipals,
   subjectAgent,
 } from "./rdf.js";
+import { hasSecuringMark, markSecuring } from "./seal.js";
 import type {
   AccessModesSnapshot,
   AgentRef,
@@ -286,6 +288,7 @@ async function plan(
   desired: Map<string, Row>,
   options: GrantMutationOptions & Pick<SetGrantsOptions, "ownOnly">,
   agent?: AgentRef,
+  securing = false,
 ): Promise<Write | undefined> {
   const before = options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const keys = new Set([...before.keys(), ...desired.keys()]);
@@ -294,16 +297,30 @@ async function plan(
   );
   // A WAC seal must also drop principal-less or scope-less rules that earlier edits (or other
   // tools) left behind, even when no row changes, or the document never verifies as owner-only.
-  const sealed = options.ownOnly && snapshot.model === "wac" && snapshot.own;
+  // An ACP seal likewise drops allow policies that can match nobody.
+  const sealed = options.ownOnly && snapshot.own;
   const residue =
     sealed &&
-    retainWacPrincipals(
-      new Store([...sealed.dataset]),
-      [...desired.values()].map((row) => row.agent),
-    );
+    (snapshot.model === "wac"
+      ? retainWacPrincipals(
+          new Store([...sealed.dataset]),
+          [...desired.values()].map((row) => row.agent),
+        )
+      : dropInertAcp(
+          new Store([...sealed.dataset]),
+          snapshot.resource,
+          snapshot.ownUrl,
+          options.implementation ?? "css",
+          folderScope(snapshot, options),
+        ));
+  // The securing mark goes into the same write as the policy, so no state has one without the other.
+  const unmarked =
+    securing &&
+    !(snapshot.own && hasSecuringMark(snapshot.own.dataset, snapshot.own.url, options.webId));
   // Moves must also preserve an existing empty own ACR. An empty ACP selection still
   // inherits controls; WAC's empty selection is refused by the lockout check below.
-  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own)) return undefined;
+  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own) && !unmarked)
+    return undefined;
   const me = agentKey({ type: "webid", id: options.webId });
   // Require direct, independently established management; public/group/client access
   // must not be the only safeguard against the caller locking themselves out.
@@ -376,6 +393,15 @@ async function plan(
           folderScope(snapshot, options),
         );
     else detachAcp(dataset, snapshot.resource, snapshot.ownUrl, options.implementation ?? "css");
+    // The folder path edits changed principals only; a seal also drops inert policies.
+    if (options.ownOnly)
+      dropInertAcp(
+        dataset,
+        snapshot.resource,
+        snapshot.ownUrl,
+        options.implementation ?? "css",
+        folderScope(snapshot, options),
+      );
     appendAcp(
       dataset,
       snapshot.resource,
@@ -389,6 +415,7 @@ async function plan(
       folderScope(snapshot, options),
     );
   }
+  if (securing) markSecuring(dataset, snapshot.ownUrl, options.webId);
   // Re-read generated RDF through the same strict role policy boundary before persistence.
   const emitted = readPolicy(
     dataset,
@@ -547,7 +574,13 @@ async function prepare(
     )
       throw roleError("unsupported", url, "Partial permissions need a richer policy model");
   const writes: Write[] = [];
-  const resourceWrite = await plan(snapshot, desired, options);
+  const resourceWrite = await plan(
+    snapshot,
+    desired,
+    options,
+    undefined,
+    options.securing === true,
+  );
   if (resourceWrite) writes.push(resourceWrite);
   if (comments) {
     const next = editableRows(comments);
@@ -586,7 +619,10 @@ async function prepare(
       else row.modes.delete("append");
       next.set(key, row);
     }
-    const commentWrite = await plan(comments, next, options);
+    // A seal covers the selected resource only. In the comments container only the commenter
+    // rows computed above change: a commenter the selection drops loses Append there, and
+    // every principal that held no commenter role on the selected resource is kept.
+    const commentWrite = await plan(comments, next, { ...options, ownOnly: false });
     if (commentWrite) writes.push(commentWrite);
   }
   return writes;
@@ -987,6 +1023,8 @@ export async function setScopedGrants(
   selection: ScopedGrantSelection,
   options: GrantMutationOptions & { expected?: ScopedGrantSnapshot },
 ): Promise<SetGrantsResult> {
+  if ("securing" in options || "ownOnly" in options)
+    throw roleError("unsupported", url, "Scoped edits do not accept securing or ownOnly");
   // Refuse malformed selections before any request, as setGrants does.
   for (const scope of SCOPES) {
     const seen = new Set<string>();

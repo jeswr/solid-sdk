@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
@@ -76,6 +77,7 @@ export {
   evaluateGrantPolicy,
   evaluateIntent,
   loadMandate,
+  type MandateRule,
   type OwnerMandate,
   PILOT_ODRL_SUBSET,
   POLICY_EVALUATOR_ID,
@@ -134,6 +136,7 @@ export {
 export {
   AgentRuntime,
   type AgentRuntimeOptions,
+  type NamedApprovalRequest,
   type OutboundMessage,
   RejectError,
   type StepResult,

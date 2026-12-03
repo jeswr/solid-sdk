@@ -12,6 +12,7 @@ describe("Drive preferences", () => {
       view: "list",
       sort: { key: "name", dir: "asc" },
       columns: {},
+      colours: {},
     });
     expect(drivePreferencesSchema.parse(JSON.parse(JSON.stringify(prefs)))).toEqual(prefs);
     prefs.starred.push("https://other.example/file");
@@ -41,6 +42,7 @@ describe("Drive preferences", () => {
       view: "grid",
       sort: { key, dir: "desc" },
       columns: { name: 300, size: 80 },
+      colours: { "https://pod.example/drive/Projects/": "teal" },
     };
     expect(drivePreferencesSchema.parse(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
   });
@@ -67,6 +69,8 @@ describe("Drive preferences", () => {
     { columns: { name: -1 } },
     { columns: { name: 0 } },
     { columns: { name: Number.POSITIVE_INFINITY } },
+    { colours: { "https://pod.example/drive/Projects/": "crimson" } },
+    { colours: { "relative/folder/": "red" } },
   ])("rejects malformed stored preferences %j", (value) => {
     expect(drivePreferencesSchema.safeParse(value).success).toBe(false);
   });

@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-80h)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtempSync, rmSync } from "fs";
@@ -5,10 +7,11 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
 import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519, CONFIG_EMAIL, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import type { OperationHandler } from "../src/runtime/operations.js";
@@ -16,6 +19,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { reissue } from "../src/setup.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore, type RuntimeState } from "../src/store/state.js";
+import { TrustResolver } from "../src/trust/resolver.js";
 import {
   controlsFixture,
   operation,
@@ -104,6 +108,17 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
     claimTypes: ["assessment"],
     subjects: "any",
   });
+  const trust = await TrustStore.load(f.cast.trust.get(principal.name));
+  const resolver = new TrustResolver({
+    principal: principal.name,
+    trust,
+    name: String,
+    ownList: [
+      { party: sender.party, tasks: [operation.id, erasure.id] },
+      { party: sender.actor, tasks: [operation.id, erasure.id] },
+      { party: mailbox, tasks: ["urn:op:email"] },
+    ],
+  });
   const open = async () => {
     const ledger = new FileLedger(join(directory, "ledger"));
     const runtime = await f.make({
@@ -112,6 +127,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
       accepted: [CONFIG_ED25519, CONFIG_PUBLIC, CONFIG_EMAIL],
       store: new FileStateStore(join(directory, "state")),
       ledger,
+      trust,
       handlers: [
         {
           ...f.handler,
@@ -133,6 +149,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"]) {
         },
       ],
       gates: {
+        resolver,
         taskId: task,
         sink: f.trace.sink(principal.name),
         email: {
@@ -303,6 +320,102 @@ it.each([
     );
   await f.restart();
   expect(f.recall()).toEqual([{ statement: winner }]);
+});
+
+it("keeps one evidence-use instant through terms, precedence and handler delivery", async () => {
+  const f = await controlsFixture();
+  const key = await testKey("awp-admitted-precedence:clock");
+  f.cast.pinIssuer(principal.name, issuer, key);
+  f.cast.rule(principal.name, {
+    id: "urn:test:assessment-sources",
+    version: "1",
+    source: issuer,
+    claimTypes: ["assessment"],
+    subjects: "any",
+  });
+  const termsId = "urn:test:expiring-terms";
+  const sink = f.trace.sink(principal.name);
+  const expiry = new Date(f.now().getTime() + 1_000).toISOString();
+  const onInvoke = vi.fn<NonNullable<OperationHandler["onInvoke"]>>(() => ({ type: "none" }));
+  const runtime = await f.make({
+    handlers: [{ ...f.handler, onInvoke }],
+    gates: {
+      sink: {
+        ...sink,
+        emit(event, observation) {
+          sink.emit(event, observation);
+          if (event.check === "terms" && event.rule?.id === termsId && event.verdict === "pass")
+            f.advance(1_000);
+        },
+      },
+      actionClaims: [{ action: operation.id, claims: ["assessment"] }],
+      reliance: {
+        id: "urn:test:assessment-reliance",
+        rules: [
+          {
+            id: "urn:test:assessment-fitness",
+            claimType: "assessment",
+            methods: ["recorded-by-authority"],
+            maxAgeDays: 30,
+            text: "Use the newer assessment from the accepted source.",
+            precedence: { sources: [issuer], freshness: "newer-first" },
+          },
+        ],
+      },
+    },
+  });
+  onTestFinished(() => runtime.close());
+  const lower = await signClaim(key, statement(weaker, 11, "lower"));
+  const higher = await signClaim(key, {
+    ...statement(stronger, 12, "higher"),
+    terms: {
+      policy: {
+        id: termsId,
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            target: stronger,
+            constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: expiry }],
+          },
+        ],
+      },
+    },
+  });
+  const receive = async (sequence: number, ...claims: string[]) => {
+    const message = f.message(sequence);
+    return runtime.receive(
+      await craftSigned(f.peer, {
+        ...message,
+        body: { ...message.body, purpose },
+        evidence: claims.map((value) => ({ role: "credential", format: "jws-compact", value })),
+      }),
+    );
+  };
+  const handlerEvidence = () =>
+    onInvoke.mock.lastCall?.[2].map((item) => unverifiedEvidenceClaim(item).id);
+
+  // The first request begins before expiry, but the clock reaches expiry during its terms check.
+  expect(await receive(1, lower, higher)).toMatchObject({
+    disposition: "accepted",
+    admitted: true,
+  });
+  expect(f.now().toISOString()).toBe(expiry);
+  expect(handlerEvidence()).toEqual([stronger]);
+
+  // A later request with only the expired assessment cannot cover the required claim.
+  await receive(2, higher);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({ check: "fitness", reason: "evidence-missing" }),
+  );
+  expect(onInvoke).toHaveBeenCalledTimes(1);
+
+  expect(await receive(3, lower, higher)).toMatchObject({
+    disposition: "accepted",
+    admitted: true,
+  });
+  expect(onInvoke).toHaveBeenCalledTimes(2);
+  expect(handlerEvidence()).toEqual([weaker]);
 });
 
 it("does not let a weaker admitted revision confirm a refused winner's precedence", async () => {
