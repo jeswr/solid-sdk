@@ -2,7 +2,12 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it, vi } from "vitest";
 import { project } from "./inbox.js";
-import { MAX_REQUEST_TYPES, request, type SolidAccessRequest } from "./index.js";
+import {
+  MAX_REQUEST_PURPOSE_LENGTH,
+  MAX_REQUEST_TYPES,
+  request,
+  type SolidAccessRequest,
+} from "./index.js";
 
 const OWNER = "https://8.8.8.8/profile#me";
 const INBOX = "https://8.8.4.4/inbox/";
@@ -150,6 +155,49 @@ describe("Solid access request delivery", () => {
   ])("returns a null URL when the inbox answers with %s", async (_name, location) => {
     const { options } = transport(created(location));
     expect(await request(basic, options)).toEqual({ url: null, inbox: INBOX });
+  });
+
+  // Review L3: the inbox chooses Location; only a resource inside that inbox is reported.
+  it.each([
+    ["another origin", "https://evil.example/x"],
+    ["another host on the same scheme", "https://8.8.8.8/inbox/x"],
+    ["the same origin outside the inbox", "https://8.8.4.4/private/x"],
+    ["a sibling whose name starts like the inbox", "https://8.8.4.4/inbox-evil/x"],
+    ["a path that climbs out of the inbox", "../secret"],
+    ["plain HTTP", "http://8.8.4.4/inbox/x"],
+  ])("L3: returns a null URL when Location names %s", async (_name, location) => {
+    const { options } = transport(created(location));
+    expect(await request(basic, options)).toEqual({ url: null, inbox: INBOX });
+  });
+
+  it("L3: scopes Location to a slashless inbox as a container", async () => {
+    const box = "https://8.8.4.4/box";
+    const answers = ["https://8.8.4.4/box/r1", "https://8.8.4.4/boxes/r1", box];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) =>
+      init?.method === "POST"
+        ? created(answers.shift())
+        : new Response(`<${OWNER}> <http://www.w3.org/ns/ldp#inbox> <${box}>.`, {
+            headers: { "content-type": "text/turtle" },
+          }),
+    );
+    const options = { fetch, webId: REQUESTER, clock: () => NOW };
+    expect(await request(basic, options)).toEqual({ url: `${box}/r1`, inbox: box });
+    expect(await request(basic, options)).toEqual({ url: null, inbox: box });
+    expect(await request(basic, options)).toEqual({ url: null, inbox: box });
+  });
+
+  it("L3: bounds the purpose length before any request", async () => {
+    const { fetch, options } = transport(() => created("r"));
+    await expect(
+      request({ ...basic, purpose: "x".repeat(MAX_REQUEST_PURPOSE_LENGTH + 1) }, options),
+    ).rejects.toThrow(RangeError);
+    await expect(request({ ...basic, purpose: "x".repeat(300_000) }, options)).rejects.toThrow(
+      RangeError,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    const longest = "x".repeat(MAX_REQUEST_PURPOSE_LENGTH);
+    expect((await request({ ...basic, purpose: longest }, options)).url).toBe(`${INBOX}r`);
+    expect(posted(fetch).body).toContain(longest);
   });
 
   it("throws when the owner has no inbox or the inbox refuses, without retrying", async () => {

@@ -29,5 +29,5 @@ export type {
 } from "./inbox.js";
 export { listRequests } from "./inbox.js";
 export type { RequestOptions, SolidAccessRequest } from "./request.js";
-export { MAX_REQUEST_TYPES, request } from "./request.js";
+export { MAX_REQUEST_PURPOSE_LENGTH, MAX_REQUEST_TYPES, request } from "./request.js";
 export { ACCM, ACL, DCT, DPV, FOAF, LDP, ODRL, PIM, PROV, RDF, RDFS, SOLID, XSD } from "./vocab.js";

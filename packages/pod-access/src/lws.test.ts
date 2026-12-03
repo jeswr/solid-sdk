@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { type AuthFetch, StorageError } from "@jeswr/storage-client";
 import { createLwsBackend } from "@jeswr/storage-client/lws";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -335,12 +336,17 @@ describe("type values", () => {
       const { client, storage, target, requests, seed, doc, policy } = await setup();
       const access = field === "policy" ? [{ ...policy(), type: value }] : [policy()];
       await seed({ ...doc(access), ...(field === "envelope" && { type: value }) });
-      await seed(
+      const requestId = await seed(
         { ...doc(access, "AccessRequest"), ...(field === "envelope" && { type: value }) },
         requests,
       );
       await expect(client.grants(target)).rejects.toMatchObject({ code });
-      await expect(client.requests()).rejects.toMatchObject({ code });
+      // Requesters write the request service: a record that cannot be decoded is reported as
+      // unreadable instead of failing the listing (grants above still fail closed).
+      expect(await client.requests()).toEqual([]);
+      expect(await client.requestRecords()).toEqual([
+        { id: requestId, etag: expect.any(String), status: "unreadable", requests: [] },
+      ]);
       await expect(client.revoke(target, BOB)).rejects.toMatchObject({ code });
       expect(storage.delete).not.toHaveBeenCalled();
     }
@@ -881,4 +887,95 @@ test.each(["share", "request"] as const)("refuses foreign %s Locations", async (
       ? client.share(target, { agent: BOB, modes: ["read"] }, {})
       : client.request({ target, agent: BOB, modes: ["read"] }),
   ).rejects.toMatchObject({ code: "scope", url: ROOT });
+});
+
+describe("request records that cannot be decoded", () => {
+  // Review M1: one poisoned record must not block listing or dismissal of the others.
+  const poison = (doc: object) => ({ ...doc, injected: true });
+
+  test("lists the readable requests and reports the others as unreadable", async () => {
+    const { client, memory, target, requests, seed, doc, policy } = await setup();
+    const good = await seed(doc([policy()], "AccessRequest"), requests);
+    const unknownField = await seed(poison(doc([policy()], "AccessRequest")), requests);
+    const notJson = await seed("{", requests);
+    const wrongType = await seed(doc([policy()], "AccessRequest"), requests, "text/plain");
+    const outside = await seed(
+      doc([policy(BOB, ["https://elsewhere.example/x"])], "AccessRequest"),
+      requests,
+    );
+    const entry = { id: good, target, agent: BOB, modes: ["read"] };
+    expect(await client.requests()).toEqual([entry]);
+    const listed = await client.requestRecords();
+    expect([...listed].sort((a, b) => a.id.localeCompare(b.id))).toEqual(
+      [
+        { id: good, etag: (await memory.read(good)).etag, status: "pending", requests: [entry] },
+        ...[unknownField, notJson, wrongType, outside].map((id) => ({
+          id,
+          etag: expect.any(String),
+          status: "unreadable",
+          requests: [],
+        })),
+      ].sort((a, b) => a.id.localeCompare(b.id)),
+    );
+  });
+
+  test("dismisses an unreadable record by URL and ETag without decoding it", async () => {
+    const { client, storage, memory, target, requests, seed, doc, policy } = await setup();
+    const good = await seed(doc([policy()], "AccessRequest"), requests);
+    const bad = await seed(poison(doc([policy()], "AccessRequest")), requests);
+    const record = (await client.requestRecords()).find((entry) => entry.id === bad);
+    storage.read.mockClear();
+    expect(await client.dismissRequest(bad, record?.etag as string)).toBe(true);
+    // The listed validator is used as given: the record is not read again.
+    expect(storage.read).not.toHaveBeenCalled();
+    expect(storage.delete).toHaveBeenCalledExactlyOnceWith(bad, { ifMatch: record?.etag });
+    expect(await client.requestRecords()).toEqual([
+      expect.objectContaining({ id: good, status: "pending" }),
+    ]);
+    // A stale validator is the server's conflict, and nothing else is deleted.
+    await expect(client.dismissRequest(good, '"stale"')).rejects.toBeInstanceOf(StorageError);
+    expect((await memory.read(good)).status).toBe(200);
+    // Without a validator the record's current one is read, still without decoding.
+    const other = await seed("not json", requests);
+    expect(await client.dismissRequest(other)).toBe(true);
+    // Only listed records are ever deleted; unusable validators are refused before any request.
+    expect(await client.dismissRequest(target)).toBe(false);
+    expect(await client.dismissRequest(other)).toBe(false);
+    for (const etag of ["", " ", "*"]) {
+      storage.listAll.mockClear();
+      await expect(client.dismissRequest(good, etag)).rejects.toMatchObject({
+        code: "precondition-required",
+      });
+      expect(storage.listAll).not.toHaveBeenCalled();
+    }
+    await expect(client.dismissRequest("https://elsewhere.example/r")).rejects.toMatchObject({
+      code: "scope",
+    });
+    // Two deletions and the one the server refused.
+    expect(storage.delete).toHaveBeenCalledTimes(3);
+  });
+
+  test("still fails closed on a listing it cannot trust and on transport failures", async () => {
+    const { client, storage, requests, seed, doc, policy } = await setup();
+    const id = await seed(doc([policy()], "AccessRequest"), requests);
+    const error = new StorageError("network", { url: id, method: "GET" });
+    storage.read.mockRejectedValueOnce(error);
+    await expect(client.requestRecords()).rejects.toBe(error);
+    const read = await storage.read(id);
+    storage.read.mockResolvedValueOnce({ ...read, text: () => Promise.reject(error) });
+    await expect(client.requests()).rejects.toBe(error);
+    // A listing that names the service itself or a container is the server's fault, not a record's.
+    storage.listAll.mockImplementation(async function* () {
+      yield { url: requests, kind: "resource" } as never;
+    });
+    await expect(client.requestRecords()).rejects.toMatchObject({ code: "invalid-response" });
+    await expect(client.dismissRequest(requests)).rejects.toMatchObject({
+      code: "invalid-response",
+    });
+    storage.listAll.mockImplementation(async function* () {
+      yield { url: id, kind: "container" } as never;
+    });
+    await expect(client.dismissRequest(id)).rejects.toMatchObject({ code: "invalid-response" });
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
 });

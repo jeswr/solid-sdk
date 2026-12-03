@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { StorageError } from "@jeswr/storage-client";
 import { Store } from "n3";
 import { createLwsAccess } from "./lws.js";
@@ -21,11 +22,12 @@ import type {
   AccessClientOptions,
   AccessGrant,
   AccessMode,
+  AccessRequestClient,
   RevocationKey,
 } from "./types.js";
 
 /** Sharing over advertised Solid access documents or LWS access services. */
-export function createAccessClient(options: AccessClientOptions): AccessClient {
+export function createAccessClient(options: AccessClientOptions): AccessRequestClient {
   const { storage } = options;
   const acpDialect = options.acpDialect;
   const lws = createLwsAccess(options);
@@ -133,6 +135,8 @@ export function createAccessClient(options: AccessClientOptions): AccessClient {
   return {
     model,
     requests: lws.requests,
+    requestRecords: lws.requestRecords,
+    dismissRequest: lws.dismiss,
     request: lws.request,
     async effective(url) {
       if (storage.protocol === "lws") return lws.effective(url);

@@ -14,6 +14,7 @@ import type {
   AccessGrant,
   AccessMode,
   AccessRequest,
+  AccessRequestRecord,
   RevocationKey,
 } from "./types.js";
 
@@ -70,6 +71,12 @@ interface RecordEntry {
   id: string;
   etag: string | null;
   grants: AccessRequest[];
+}
+/** A listed record that could not be decoded, with the refusal a strict reader throws. */
+interface UnreadableEntry {
+  id: string;
+  etag: string | null;
+  error: unknown;
 }
 
 export function createLwsAccess({ storage, storageId, identity }: AccessClientOptions) {
@@ -211,32 +218,53 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
       });
     });
   }
-  async function records(kind: "AccessGrant" | "AccessRequest"): Promise<RecordEntry[]> {
+  function parsed(text: string, kind: "AccessGrant" | "AccessRequest", id: string) {
+    try {
+      return decode(JSON.parse(text), kind, id);
+    } catch (error) {
+      if (error instanceof StorageError) throw error;
+      return fail("invalid-response", id);
+    }
+  }
+  /** Listing errors always fail closed; a record that cannot be decoded is returned as such. */
+  async function scan(
+    kind: "AccessGrant" | "AccessRequest",
+  ): Promise<(RecordEntry | UnreadableEntry)[]> {
     const endpoint = service(kind === "AccessGrant" ? "accessGrants" : "accessRequests");
-    const result: RecordEntry[] = [];
+    const result: (RecordEntry | UnreadableEntry)[] = [];
     const seen = new Set<string>();
     for await (const entry of storage.listAll(endpoint)) {
       scoped(entry.url);
       if (entry.kind !== "resource" || entry.url === endpoint || seen.has(entry.url))
         fail("invalid-response", endpoint);
       seen.add(entry.url);
+      // Transport failures (including a failed body read) propagate: they say nothing about the record.
       const read = await storage.read(entry.url, { accept: MEDIA });
-      if (
-        read.status !== 200 ||
-        read.url !== entry.url ||
-        read.contentType?.split(";")[0]?.trim().toLowerCase() !== MEDIA
-      )
-        fail("invalid-response", endpoint);
-      let grants: AccessRequest[];
+      const usable =
+        read.status === 200 &&
+        read.url === entry.url &&
+        read.contentType?.split(";")[0]?.trim().toLowerCase() === MEDIA;
+      const text = usable ? await read.text() : "";
       try {
-        grants = decode(JSON.parse(await read.text()), kind, entry.url);
+        if (!usable) fail("invalid-response", endpoint);
+        result.push({ id: entry.url, etag: read.etag, grants: parsed(text, kind, entry.url) });
       } catch (error) {
-        if (error instanceof StorageError) throw error;
-        return fail("invalid-response", entry.url);
+        result.push({ id: entry.url, etag: read.etag, error });
       }
-      result.push({ id: entry.url, etag: read.etag, grants });
     }
     return result;
+  }
+  /** Strict reading: one undecodable record refuses the whole listing. Used for grants. */
+  async function records(kind: "AccessGrant" | "AccessRequest"): Promise<RecordEntry[]> {
+    return (await scan(kind)).map((record) => {
+      if ("error" in record) throw record.error;
+      return record;
+    });
+  }
+  function validator(etag: string | null, url: string): string {
+    if (etag === null || etag.trim() === "" || etag.trim() === "*")
+      throw new StorageError("precondition-required", { url, method: "DELETE", status: 428 });
+    return etag;
   }
   function encode(
     kind: "AccessGrant" | "AccessRequest",
@@ -356,34 +384,47 @@ export function createLwsAccess({ storage, storageId, identity }: AccessClientOp
       // Validate every deletion before the first write: one envelope may cover other resources/agents.
       for (const record of chosen) {
         if (record.grants.some((g) => g.target !== url || (!byId && !matches(g)))) unsupported();
-        if (record.etag === null || record.etag.trim() === "" || record.etag.trim() === "*")
-          throw new StorageError("precondition-required", {
-            url: record.id,
-            method: "DELETE",
-            status: 428,
-          });
+        validator(record.etag, record.id);
       }
       for (const record of chosen)
         await storage.delete(record.id, { ifMatch: record.etag as string });
     },
+    /**
+     * The decodable requests. The request service is writable by requesters, so a record that
+     * cannot be decoded never blocks the others; `requestRecords` lists it as `unreadable`.
+     */
     async requests(): Promise<readonly AccessRequest[]> {
-      return (await records("AccessRequest")).flatMap((r) => r.grants);
+      return (await scan("AccessRequest")).flatMap((r) => ("error" in r ? [] : r.grants));
+    },
+    /** Every listed request record with its validator, undecodable ones included. */
+    async requestRecords(): Promise<readonly AccessRequestRecord[]> {
+      return (await scan("AccessRequest")).map((r) =>
+        "error" in r
+          ? { id: r.id, etag: r.etag, status: "unreadable" as const, requests: [] }
+          : { id: r.id, etag: r.etag, status: "pending" as const, requests: r.grants },
+      );
     },
     /**
-     * Remove one listed request record with its own ETag. The id is resolved through the
-     * advertised request listing, so an arbitrary URL is never deleted; false when not listed.
+     * Remove one listed request record, conditionally on `etag` (default: the validator it has
+     * now). The record is never decoded, so a malformed one can be removed. The id must be a
+     * member of the advertised request listing: an arbitrary URL is never deleted; false when
+     * it is not listed.
      */
-    async dismiss(id: string): Promise<boolean> {
+    async dismiss(id: string, etag?: string): Promise<boolean> {
       scoped(id);
-      const record = (await records("AccessRequest")).find((r) => r.id === id);
-      if (record === undefined) return false;
-      if (record.etag === null || record.etag.trim() === "" || record.etag.trim() === "*")
-        throw new StorageError("precondition-required", {
-          url: record.id,
-          method: "DELETE",
-          status: 428,
-        });
-      await storage.delete(record.id, { ifMatch: record.etag });
+      const endpoint = service("accessRequests");
+      if (etag !== undefined) validator(etag, id);
+      let listed = false;
+      for await (const entry of storage.listAll(endpoint)) {
+        scoped(entry.url);
+        if (entry.url !== id) continue;
+        if (entry.kind !== "resource" || id === endpoint) fail("invalid-response", endpoint);
+        listed = true;
+        break;
+      }
+      if (!listed) return false;
+      const ifMatch = etag ?? validator((await storage.read(id, { accept: MEDIA })).etag, id);
+      await storage.delete(id, { ifMatch });
       return true;
     },
     async request(value: AccessRequest): Promise<{ url: string }> {

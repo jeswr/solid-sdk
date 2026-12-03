@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 /**
  * `@jeswr/y-solid` — a Yjs persistence provider that stores and loads a Yjs CRDT
@@ -15,6 +16,10 @@
  * Live cross-client sync (Solid notifications / polling) is a documented seam via
  * {@link SolidPersistence.sync} — see the README.
  *
+ * v2 adds the ADR-006 D1 provider on `@jeswr/storage-client`: {@link YSolidProvider} runs
+ * the same log with `JYU1`/`JYS1` headers on Solid and LWS, and switches to live sync with
+ * awareness when the storage advertises a CRDT sync service.
+ *
  * @packageDocumentation
  */
 
@@ -24,14 +29,43 @@ export {
   normalizePodBase,
   PodScopeError,
 } from "@jeswr/guarded-fetch";
+export { applyUntrusted } from "./apply.js";
 export {
+  frame as frameLogResource,
+  HEADER_BYTES,
+  type LogHeader,
+  parseFramed as parseLogResource,
+  SNAPSHOT_MAGIC,
+  UPDATE_MAGIC,
+} from "./header.js";
+export {
+  expandRoomTemplate,
+  type LiveStatus,
+  LiveUnavailableError,
+  validateTicketEndpoint,
+  type WebSocketLike,
+  Y_PROTOCOL_V1,
+} from "./live.js";
+export {
+  type CompactionOptions,
+  type ProviderTimers,
   SolidPersistence,
   type SolidPersistenceEvents,
   type SolidPersistenceOptions,
 } from "./provider.js";
 export {
+  type FetchStoreOptions,
+  IncompleteLogError,
+  type LogRecord,
   SolidUpdateStore,
   type SolidUpdateStoreOptions,
+  type StorageStoreOptions,
   type StoredUpdate,
   UPDATE_CONTENT_TYPE,
 } from "./store.js";
+export {
+  type YSolidEvents,
+  type YSolidOptions,
+  YSolidProvider,
+  type YSolidStatus,
+} from "./ysolid.js";

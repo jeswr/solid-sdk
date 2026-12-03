@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 /**
@@ -46,11 +47,22 @@
  * `@jeswr/ldp-container` membership filtering. The CRDT payload itself is BINARY and is
  * stored as `application/octet-stream` — we do NOT invent an RDF encoding for it.
  * No triples are ever hand-built.
+ *
+ * **Two transports (v2).** Constructed with `{ container, fetch }` the store is the v1 LDP
+ * client described above, unchanged. Constructed with `{ container, storage }` it runs the
+ * ADR-006 D1 log on a `@jeswr/storage-client` `StorageClient` and issues no request of its
+ * own: every resource carries a 16-byte `JYU1`/`JYS1` header holding its ordering key, is
+ * created with a name hint (an LWS server chooses the name), is read back in header order
+ * with snapshots first, and is deleted only with `If-Match`. Both transports read both
+ * layouts, so a container may hold v1 and v2 resources at once.
  */
 
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
+import { assertWithinPodScope, normalizePodBase, PodScopeError } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
+import type { StorageClient, WriteResult } from "@jeswr/storage-client";
+import { readBodyCapped } from "./body.js";
+import { frame, type LogHeader, mintResource, nameTimestamp, parseFramed } from "./header.js";
 
 /** The media type every update resource is stored with. */
 export const UPDATE_CONTENT_TYPE = "application/octet-stream";
@@ -81,12 +93,10 @@ export interface StoredUpdate {
   readonly update: Uint8Array;
 }
 
-/** Options for {@link SolidUpdateStore} construction. */
-export interface SolidUpdateStoreOptions {
+/** Options shared by both transports. */
+interface StoreLimits {
   /** Absolute container URL the store owns (normalised to one trailing slash). */
   container: string;
-  /** The (authenticated) fetch the store issues every request with. */
-  fetch: typeof globalThis.fetch;
   /**
    * Fail-closed cap (bytes) on a single update resource read. Defaults to
    * {@link DEFAULT_MAX_UPDATE_BYTES}. A resource whose body exceeds this is
@@ -94,10 +104,106 @@ export interface SolidUpdateStoreOptions {
    */
   maxUpdateBytes?: number;
   /**
-   * Fail-closed cap (bytes) on the container listing read. Defaults to
-   * {@link DEFAULT_MAX_LISTING_BYTES}.
+   * Fail-closed cap (bytes) on the container listing read (per page on a StorageClient).
+   * Defaults to {@link DEFAULT_MAX_LISTING_BYTES}.
    */
   maxListingBytes?: number;
+}
+
+/** v1 transport: the store issues LDP requests with an injected authenticated fetch. */
+export interface FetchStoreOptions extends StoreLimits {
+  /** The (authenticated) fetch the store issues every request with. */
+  fetch: typeof globalThis.fetch;
+  storage?: undefined;
+}
+
+/** v2 transport: every operation goes through a StorageClient (Solid or LWS). */
+export interface StorageStoreOptions extends StoreLimits {
+  /** The protocol-neutral client; the store never fetches on its own in this form. */
+  storage: StorageClient;
+  fetch?: undefined;
+  /** Clock for the header timestamp. Default `Date.now`. */
+  now?: () => number;
+  /** Source of the five random bytes of a resource name. Default Web Crypto. */
+  randomBytes?: () => Uint8Array;
+}
+
+/** Options for {@link SolidUpdateStore} construction. */
+export type SolidUpdateStoreOptions = FetchStoreOptions | StorageStoreOptions;
+
+/** One resource of the log, as read back. */
+export interface LogRecord {
+  /** Absolute URL of the resource. */
+  readonly url: string;
+  /** The validator observed with these bytes (`null` when the server sent none). */
+  readonly etag: string | null;
+  readonly kind: "update" | "snapshot";
+  /** The v2 header, or `null` for a headerless v1 resource. */
+  readonly header: LogHeader | null;
+  /** The Yjs update: the payload after the header, or the whole body of a v1 resource. */
+  readonly update: Uint8Array;
+  /**
+   * The whole body when a header was recognised. A v1 update could in theory start with the
+   * magic bytes, so a consumer whose payload fails to decode should try this instead.
+   */
+  readonly raw?: Uint8Array;
+}
+
+/** A listed member kept vanishing while the log was being read. */
+export class IncompleteLogError extends Error {
+  constructor(container: string, rounds: number) {
+    super(
+      `[y-solid] the update log at ${container} kept changing: no complete read in ${rounds} rounds`,
+    );
+    this.name = "IncompleteLogError";
+  }
+}
+
+/** How often a load re-lists after a listed member turned out to be gone. */
+const MAX_LOAD_ROUNDS = 5;
+/** Parallel resource reads during a v2 load. */
+const READ_CONCURRENCY = 6;
+
+function hasCode(cause: unknown, code: string): boolean {
+  return (cause as { code?: unknown } | null)?.code === code;
+}
+
+/** A conditional create that lost the race for its name (never a real 409). */
+function nameTaken(cause: unknown): boolean {
+  return (
+    hasCode(cause, "precondition-failed") ||
+    (hasCode(cause, "conflict") && (cause as { status?: unknown }).status === 412)
+  );
+}
+
+function defaultRandomBytes(): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(5));
+}
+
+/** Snapshots first, then by header key; headerless resources by the timestamp in their name. */
+function compareRecords(left: LogRecord, right: LogRecord): number {
+  if (left.kind !== right.kind) return left.kind === "snapshot" ? -1 : 1;
+  const leftMs = left.header?.ms ?? nameTimestamp(left.url) ?? Number.POSITIVE_INFINITY;
+  const rightMs = right.header?.ms ?? nameTimestamp(right.url) ?? Number.POSITIVE_INFINITY;
+  if (leftMs !== rightMs) return leftMs < rightMs ? -1 : 1;
+  const leftRandom = left.header?.random ?? 0;
+  const rightRandom = right.header?.random ?? 0;
+  if (leftRandom !== rightRandom) return leftRandom - rightRandom;
+  return left.url < right.url ? -1 : left.url > right.url ? 1 : 0;
+}
+
+function toRecord(url: string, bytes: Uint8Array, etag: string | null): LogRecord {
+  const framed = parseFramed(bytes);
+  return framed
+    ? {
+        url,
+        etag,
+        kind: framed.header.kind,
+        header: framed.header,
+        update: framed.payload,
+        raw: bytes,
+      }
+    : { url, etag, kind: "update", header: null, update: bytes };
 }
 
 /**
@@ -117,56 +223,6 @@ function assertNotRedirected(res: Response, url: string): void {
       `[y-solid] request to ${url} was redirected (status ${res.status}); refused for credential safety`,
     );
   }
-}
-
-/**
- * Read a response body into bytes with a fail-closed size cap, streaming so an
- * unbounded (content-length-less) body cannot be buffered whole before the cap
- * is hit. Honours a declared `content-length` for a fast-fail, then enforces the
- * cap on the actual bytes streamed (a lying/absent content-length can't bypass
- * it). Throws if the body exceeds `cap`.
- */
-async function readBodyCapped(res: Response, cap: number, url: string): Promise<Uint8Array> {
-  const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > cap) {
-    throw new Error(
-      `[y-solid] resource ${url} exceeds max size (content-length ${declared} > ${cap} bytes); refused`,
-    );
-  }
-  const body = res.body;
-  if (!body) {
-    // No stream available (e.g. an empty body): fall back to a buffered read,
-    // then enforce the cap on the materialised bytes.
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength > cap) {
-      throw new Error(
-        `[y-solid] resource ${url} exceeds max size (${buf.byteLength} > ${cap} bytes); refused`,
-      );
-    }
-    return buf;
-  }
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > cap) {
-      // Stop pulling and refuse — never accumulate past the cap.
-      await reader.cancel().catch(() => {});
-      throw new Error(`[y-solid] resource ${url} exceeds max size (> ${cap} bytes); refused`);
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 /**
@@ -194,14 +250,30 @@ function mintUpdateName(now: number = Date.now()): string {
 export class SolidUpdateStore {
   /** The normalised container URL (one trailing slash). */
   readonly container: string;
+  /** The StorageClient of a v2 store; `undefined` for the v1 fetch transport. */
+  readonly storage: StorageClient | undefined;
   private readonly fetch: typeof globalThis.fetch;
   private readonly maxUpdateBytes: number;
   private readonly maxListingBytes: number;
+  private readonly now: () => number;
+  private readonly randomBytes: () => Uint8Array;
+  /** URLs known to be members of the container (listed, or created by this store). */
+  private readonly members = new Set<string>();
 
   constructor(options: SolidUpdateStoreOptions) {
     // normalizePodBase throws on a non-http(s) / non-absolute container.
     this.container = normalizePodBase(options.container);
-    this.fetch = options.fetch;
+    this.storage = options.storage;
+    if (!options.storage && typeof options.fetch !== "function") {
+      throw new Error("[y-solid] SolidUpdateStore requires either `storage` or `fetch`.");
+    }
+    if (options.storage && !options.storage.isWithinStorage(this.container)) {
+      throw new PodScopeError(`[y-solid] container ${this.container} is outside the storage`);
+    }
+    // Never reached in the storage form: every v2 operation branches on `storage` first.
+    this.fetch = options.fetch as typeof globalThis.fetch;
+    this.now = (options.storage && options.now) || Date.now;
+    this.randomBytes = (options.storage && options.randomBytes) || defaultRandomBytes;
     this.maxUpdateBytes = clampPositive(options.maxUpdateBytes, DEFAULT_MAX_UPDATE_BYTES);
     this.maxListingBytes = clampPositive(options.maxListingBytes, DEFAULT_MAX_LISTING_BYTES);
   }
@@ -214,7 +286,11 @@ export class SolidUpdateStore {
    *
    * @throws if the write is rejected (incl. a 412 collision).
    */
-  async appendUpdate(update: Uint8Array): Promise<{ url: string }> {
+  async appendUpdate(update: Uint8Array): Promise<{ url: string; etag?: string | null }> {
+    if (this.storage) {
+      const { url, etag } = await this.createFramed("update", update);
+      return { url, etag };
+    }
     const minted = `${this.container}${mintUpdateName()}`;
     // Defence in depth: a minted URL is always under the container, but assert
     // it. Write-target semantics: the container root is never a managed
@@ -253,6 +329,7 @@ export class SolidUpdateStore {
    * @throws on any non-ok, non-404/410 response.
    */
   async listUpdateUrls(): Promise<string[]> {
+    if (this.storage) return this.listMembers(this.storage);
     const res = await this.fetch(this.container, {
       method: "GET",
       redirect: "manual",
@@ -288,6 +365,29 @@ export class SolidUpdateStore {
    *   non-404/410 response.
    */
   async readUpdate(url: string): Promise<Uint8Array | null> {
+    const raw = await this.readRaw(url);
+    // A v2 resource is returned without its header, so both layouts read alike.
+    return raw && (parseFramed(raw.bytes)?.payload ?? raw.bytes);
+  }
+
+  /**
+   * Read one resource with its header, kind and validator. Returns `null` for a missing
+   * resource and, on LWS, for a URL that is not a member of the container.
+   *
+   * @throws if the target is outside the container or the read fails.
+   */
+  async readRecord(url: string): Promise<LogRecord | null> {
+    const raw = await this.readRaw(url);
+    return raw && toRecord(raw.url, raw.bytes, raw.etag);
+  }
+
+  private async readRaw(
+    url: string,
+  ): Promise<{ url: string; bytes: Uint8Array; etag: string | null } | null> {
+    if (this.storage) {
+      const member = await this.guardMember(this.storage, url);
+      return member === null ? null : this.readMember(this.storage, member);
+    }
     // Check-then-USE-the-checked-value: assertWithinPodScope returns the
     // CANONICAL (WHATWG-normalised) in-scope URL; fetch THAT, never the raw
     // input, so the URL that was validated is the URL that is dereferenced.
@@ -306,7 +406,8 @@ export class SolidUpdateStore {
     }
     // Size-cap the read: never buffer an unbounded body from a hostile/buggy
     // server into memory.
-    return readBodyCapped(res, this.maxUpdateBytes, scoped);
+    const bytes = await readBodyCapped(res, this.maxUpdateBytes, scoped);
+    return { url: scoped, bytes, etag: res.headers.get("etag") };
   }
 
   /**
@@ -314,8 +415,12 @@ export class SolidUpdateStore {
    * them in deterministic (URL-sorted) order. Members that 404/410 between the
    * listing and the read (e.g. a concurrent {@link compact}) are skipped, not
    * fatal.
+   *
+   * On a StorageClient this is {@link loadLog} reduced to `{ url, update }`: header order,
+   * snapshots first, and a vanished member triggers a re-list instead of being skipped.
    */
   async loadUpdates(): Promise<StoredUpdate[]> {
+    if (this.storage) return (await this.loadLog()).map(({ url, update }) => ({ url, update }));
     const urls = await this.listUpdateUrls();
     const out: StoredUpdate[] = [];
     for (const url of urls) {
@@ -332,7 +437,8 @@ export class SolidUpdateStore {
    * @throws if the target is outside the container, or on any other non-ok
    *   response.
    */
-  async deleteUpdate(url: string): Promise<void> {
+  async deleteUpdate(url: string, options: { ifMatch?: string | null } = {}): Promise<void> {
+    if (this.storage) return this.deleteMember(this.storage, url, options.ifMatch ?? null);
     // Check-then-USE-the-checked-value: DELETE the CANONICAL in-scope URL the
     // guard returned, never the raw input.
     const scoped = assertWithinPodScope(this.container, url, { allowRoot: false });
@@ -364,12 +470,32 @@ export class SolidUpdateStore {
    *
    * @throws if the merged write fails (before any delete) or a delete fails.
    */
-  async compact(merged: Uint8Array, obsoleteUrls: readonly string[]): Promise<{ url: string }> {
+  async compact(
+    merged: Uint8Array,
+    obsoleteUrls: readonly (string | { url: string; etag?: string | null })[],
+  ): Promise<{ url: string; etag?: string | null }> {
+    const targets = obsoleteUrls.map((entry) =>
+      typeof entry === "string" ? { url: entry } : entry,
+    );
+    if (this.storage) {
+      // Refuse an out-of-scope target before anything is written.
+      const scoped: { url: string; etag?: string | null }[] = [];
+      for (const target of targets) {
+        const url = await this.guardMember(this.storage, target.url);
+        if (url !== null) scoped.push({ url, etag: target.etag });
+      }
+      const created = await this.writeSnapshot(merged);
+      for (const target of scoped) {
+        if (target.url === created.url) continue;
+        await this.deleteMember(this.storage, target.url, target.etag ?? null);
+      }
+      return created;
+    }
     // Guard the to-be-deleted URLs up front (fail before writing anything if any
     // is out of scope), capturing the CANONICAL in-scope form the guard returns
     // so the subsequent DELETE + self-write comparison operate on the checked
     // value, not the raw input (check-then-use-the-checked-value).
-    const scopedObsolete = obsoleteUrls.map((url) =>
+    const scopedObsolete = targets.map(({ url }) =>
       assertWithinPodScope(this.container, url, { allowRoot: false }),
     );
     const created = await this.appendUpdate(merged);
@@ -381,6 +507,202 @@ export class SolidUpdateStore {
       await this.deleteUpdate(scoped);
     }
     return created;
+  }
+
+  /**
+   * Write a full document state as a snapshot resource (`JYS1` header, name hint
+   * `snapshot-<ms>-<random>.ysnap`). The write is a conditional create and must be confirmed
+   * (`created: true`) before the caller deletes anything the snapshot replaces. On the v1
+   * fetch transport the state is appended as an ordinary headerless update, which v1 readers
+   * understand.
+   */
+  async writeSnapshot(state: Uint8Array): Promise<{ url: string; etag?: string | null }> {
+    if (!this.storage) return this.appendUpdate(state);
+    const result = await this.createFramed("snapshot", state);
+    if (result.created !== true) {
+      throw new Error(`[y-solid] snapshot ${result.url} was not confirmed as created`);
+    }
+    return { url: result.url, etag: result.etag };
+  }
+
+  /**
+   * Read the whole log as {@link LogRecord}s: snapshots first, then updates, each group in
+   * header order (headerless v1 resources by the timestamp in their name).
+   *
+   * A member that is listed but gone when read was removed by a compactor after its content
+   * was folded into a snapshot. The loader then lists again and reads every member it has not
+   * read yet, until one pass sees no vanished member.
+   *
+   * @param options.skip URLs the caller already holds; they are not read again.
+   * @throws IncompleteLogError after {@link MAX_LOAD_ROUNDS} passes without a clean one.
+   */
+  async loadLog(options: { skip?: ReadonlySet<string> } = {}): Promise<LogRecord[]> {
+    const read = new Map<string, LogRecord>();
+    for (let round = 0; round < MAX_LOAD_ROUNDS; round++) {
+      const wanted = (await this.listUpdateUrls()).filter(
+        (url) => !read.has(url) && !options.skip?.has(url),
+      );
+      let vanished = false;
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        while (next < wanted.length) {
+          const url = wanted[next++] as string;
+          const record = await this.readListed(url);
+          if (record) read.set(url, record);
+          else vanished = true;
+        }
+      };
+      const workers = this.storage ? Math.min(READ_CONCURRENCY, wanted.length) : 1;
+      await Promise.all(Array.from({ length: workers }, worker));
+      if (!vanished) return [...read.values()].sort(compareRecords);
+    }
+    throw new IncompleteLogError(this.container, MAX_LOAD_ROUNDS);
+  }
+
+  private async readListed(url: string): Promise<LogRecord | null> {
+    if (!this.storage) return this.readRecord(url);
+    const raw = await this.readMember(this.storage, url);
+    return raw && toRecord(raw.url, raw.bytes, raw.etag);
+  }
+
+  // ── StorageClient transport ───────────────────────────────────────────────
+
+  /** Whether a URL the server named may be treated as a member of this container. */
+  private inScope(storage: StorageClient, url: string): boolean {
+    if (!storage.isWithinStorage(url)) return false;
+    // LWS containment is logical: a member need not live under the container's path.
+    if (storage.protocol === "lws") return true;
+    try {
+      assertWithinPodScope(this.container, url, { allowRoot: false });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async listMembers(storage: StorageClient): Promise<string[]> {
+    const urls: string[] = [];
+    try {
+      for await (const entry of storage.listAll(this.container, {
+        maxBytes: this.maxListingBytes,
+      })) {
+        if (entry.kind !== "resource" || !this.inScope(storage, entry.url)) continue;
+        urls.push(entry.url);
+        this.members.add(entry.url);
+      }
+    } catch (cause) {
+      if (hasCode(cause, "not-found")) return [];
+      throw cause;
+    }
+    return urls.sort();
+  }
+
+  /**
+   * Scope guard for a caller-supplied URL. On Solid the URL must lie under the container
+   * path. On LWS it must be a known member of the container (listed, or created here); an
+   * unknown URL triggers one fresh listing and is otherwise never dereferenced (`null`).
+   */
+  private async guardMember(storage: StorageClient, url: string): Promise<string | null> {
+    if (storage.protocol !== "lws") {
+      const scoped = assertWithinPodScope(this.container, url, { allowRoot: false });
+      if (!storage.isWithinStorage(scoped)) {
+        throw new PodScopeError(`[y-solid] ${scoped} is outside the storage`);
+      }
+      return scoped;
+    }
+    let canonical: string;
+    try {
+      canonical = new URL(url).href;
+    } catch (cause) {
+      throw new PodScopeError("[y-solid] target is not an absolute URL", { cause });
+    }
+    if (!storage.isWithinStorage(canonical)) {
+      throw new PodScopeError("[y-solid] target is outside the storage");
+    }
+    if (!this.members.has(canonical)) await this.listMembers(storage);
+    return this.members.has(canonical) ? canonical : null;
+  }
+
+  private async readMember(
+    storage: StorageClient,
+    url: string,
+  ): Promise<{ url: string; bytes: Uint8Array; etag: string | null } | null> {
+    try {
+      const result = await storage.read(url, {
+        accept: UPDATE_CONTENT_TYPE,
+        maxBytes: this.maxUpdateBytes,
+      });
+      return { url, bytes: await result.bytes(), etag: result.etag };
+    } catch (cause) {
+      if (hasCode(cause, "not-found")) return null;
+      throw cause;
+    }
+  }
+
+  private async createFramed(kind: LogHeader["kind"], payload: Uint8Array): Promise<WriteResult> {
+    const storage = this.storage as StorageClient;
+    let ensured = false;
+    for (let attempt = 0; ; attempt++) {
+      // A globally unique name and a conditional create: nothing is ever overwritten.
+      const { header, name } = mintResource(kind, this.now(), this.randomBytes());
+      try {
+        const result = await storage.create(this.container, frame(header, payload), {
+          contentType: UPDATE_CONTENT_TYPE,
+          name,
+        });
+        // The server names the resource (always on LWS); only the returned URL is used.
+        if (!this.inScope(storage, result.url)) {
+          throw new PodScopeError("[y-solid] the server created a resource outside the container");
+        }
+        this.members.add(result.url);
+        return result;
+      } catch (cause) {
+        if (attempt < 3 && nameTaken(cause)) continue;
+        if (!ensured && storage.protocol === "solid" && hasCode(cause, "not-found")) {
+          ensured = true;
+          await this.ensureContainer(storage, this.container);
+          continue;
+        }
+        throw cause;
+      }
+    }
+  }
+
+  /** Create a missing Solid container (and its missing ancestors) before the first append. */
+  private async ensureContainer(storage: StorageClient, container: string): Promise<void> {
+    const parent = await storage.parentOf(container);
+    if (parent === null) throw new Error(`[y-solid] storage root ${container} does not exist`);
+    const name = decodeURIComponent(container.slice(parent.length, -1));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await storage.create(parent, null, { kind: "container", name });
+        return;
+      } catch (cause) {
+        // Another writer created it first.
+        if (nameTaken(cause)) return;
+        if (attempt > 0 || !hasCode(cause, "not-found")) throw cause;
+        await this.ensureContainer(storage, parent);
+      }
+    }
+  }
+
+  private async deleteMember(
+    storage: StorageClient,
+    url: string,
+    ifMatch: string | null,
+  ): Promise<void> {
+    const member = await this.guardMember(storage, url);
+    if (member === null) return;
+    try {
+      // Deletes are always conditional, so a resource that changed since it was read (or a
+      // different one that took its URL) is never removed.
+      const etag = ifMatch ?? (await storage.head(member)).etag;
+      if (!etag) throw new Error(`[y-solid] cannot delete ${member}: the server sent no ETag`);
+      await storage.delete(member, { ifMatch: etag });
+    } catch (cause) {
+      if (hasCode(cause, "not-found")) return;
+      throw cause;
+    }
   }
 }
 

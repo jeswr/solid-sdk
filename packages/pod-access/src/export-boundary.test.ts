@@ -90,7 +90,7 @@ describe("public export boundary", () => {
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
         "decide", "deriveGrantId", "listRequests", "previewDecision",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
-        "MAX_REQUEST_TYPES", "request",
+        "MAX_REQUEST_PURPOSE_LENGTH", "MAX_REQUEST_TYPES", "request",
       ].sort());
       for (const entry of entries) {
         assert.equal("RdfNode" in entry, false);

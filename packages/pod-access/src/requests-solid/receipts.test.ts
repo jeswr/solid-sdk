@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Fable 5.2
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildPod,
   OWNER,
@@ -8,8 +8,9 @@ import {
   RECORDS,
   REQUESTER,
 } from "../../test/requests/fixtures.js";
-import { decide, grantsWithRoles, type RoleGrant } from "../roles/index.js";
+import { decide, grantsWithRoles, type RoleGrant, readGrants, setGrants } from "../roles/index.js";
 import { listRequests } from "./index.js";
+import { MAX_RECEIPT_RECORDS, MAX_RECEIPT_SCANNED } from "./receipts.js";
 
 const ALICE = `${POD}contacts/alice.ttl`;
 const PURPOSE = "https://w3id.org/dpv#ServiceProvision";
@@ -296,5 +297,78 @@ describe("receipt purpose and expiry on Solid role rows", () => {
         ? new Response(listing, { headers: { "content-type": "text/turtle" } })
         : undefined;
     expect(requester(await read(pod))).not.toHaveProperty("purpose");
+  });
+
+  // Review M3: a receipt describes one consented role; it never labels other access.
+  it("M3: stops annotating a row whose role no longer matches what the receipt consented to", async () => {
+    const { pod } = await approved();
+    const options = { fetch: pod.fetch, root: POD, webId: OWNER };
+    expect(requester(await read(pod))).toMatchObject({ role: "viewer", purpose: PURPOSE });
+    // The owner later raises the requester to editor by hand: the viewer consent does not cover it.
+    const rows = (await grantsWithRoles(ALICE, options)).filter((row) => !row.inherited);
+    const raised = rows.map((row) => (row === requester(rows) ? { ...row, role: "editor" } : row));
+    const result = await setGrants([ALICE], raised as RoleGrant[], options);
+    expect(result.failed).toEqual([]);
+    const editor = requester(await read(pod));
+    expect(editor).toMatchObject({ role: "editor" });
+    expect(editor).not.toHaveProperty("purpose");
+    expect(editor).not.toHaveProperty("expiresAt");
+    // An editor consent annotates the editor row, and only that role's newest receipt is used.
+    const write = (id: string) =>
+      `${PREFIXES}<${RECORDS}grant-${id}.ttl> a odrl:Agreement ; odrl:uid <${RECORDS}grant-${id}.ttl> ; odrl:assignee <${REQUESTER}> ;
+  odrl:permission [ odrl:action odrl:read ; odrl:target <${ALICE}> ], [ odrl:action odrl:write ; odrl:target <${ALICE}> ] .`;
+    record(pod, hex("a"), {
+      created: "2020-01-01T00:00:00.000Z",
+      purpose: '"edit together"',
+      grantBody: write(hex("a")),
+    });
+    expect(requester(await read(pod))).toMatchObject({ role: "editor", purpose: "edit together" });
+    // Consent to add data only maps to no role and annotates nothing.
+    record(pod, hex("b"), {
+      created: "2031-01-01T00:00:00.000Z",
+      purpose: '"append only"',
+      grantBody: `${PREFIXES}<${RECORDS}grant-${hex("b")}.ttl> a odrl:Agreement ; odrl:uid <${RECORDS}grant-${hex("b")}.ttl> ; odrl:assignee <${REQUESTER}> ;
+  odrl:permission [ odrl:action acl:Append ; odrl:target <${ALICE}> ] .`,
+    });
+    expect(requester(await read(pod))).toMatchObject({ purpose: "edit together" });
+  });
+
+  it("M3: does not spend the record budget on revoked records, and reports truncation", async () => {
+    const other = "https://other.example/#me";
+    const early = (n: number) => `${"0".repeat(60)}${n.toString(16).padStart(4, "0")}`;
+    const revokedBody = (id: string) =>
+      `${PREFIXES}<${RECORDS}grant-${id}.ttl> a odrl:Agreement ; odrl:uid <${RECORDS}grant-${id}.ttl> ; odrl:assignee <${other}> ;
+  accm:revokedAt "2026-11-02T00:00:00Z" ; odrl:permission [ odrl:action odrl:read ; odrl:target <${ALICE}> ] .`;
+    const onTruncated = vi.fn();
+    const snapshot = (pod: ReturnType<typeof buildPod>) =>
+      readGrants(ALICE, { fetch: pod.fetch, root: POD, receipts: { storage: POD, onTruncated } });
+    // More revoked history than the budget, all listed before the live approval.
+    const history = await approved();
+    for (let n = 0; n < MAX_RECEIPT_RECORDS + 5; n += 1)
+      history.pod.seed(`${RECORDS}grant-${early(n)}.ttl`, revokedBody(early(n)));
+    const kept = await snapshot(history.pod);
+    expect(requester(kept.grants)).toMatchObject({ purpose: PURPOSE });
+    expect(kept).not.toHaveProperty("receiptsTruncated");
+    expect(onTruncated).not.toHaveBeenCalled();
+    // More live records than the budget: the cut is reported instead of passing silently.
+    const busy = await approved();
+    for (let n = 0; n < MAX_RECEIPT_RECORDS; n += 1) record(busy.pod, early(n), { agent: other });
+    const cut = await snapshot(busy.pod);
+    expect(cut.receiptsTruncated).toBe(true);
+    expect(onTruncated).toHaveBeenCalledTimes(1);
+    expect(requester(cut.grants)).not.toHaveProperty("purpose");
+    // grantsWithRoles callers get the same signal; without a callback nothing else changes.
+    await grantsWithRoles(ALICE, {
+      fetch: busy.pod.fetch,
+      root: POD,
+      receipts: { storage: POD, onTruncated },
+    });
+    expect(onTruncated).toHaveBeenCalledTimes(2);
+    expect(requester(await read(busy.pod))).toMatchObject({ role: "viewer" });
+    // A listing longer than the scan bound is reported even when every record is revoked.
+    const huge = await approved();
+    for (let n = 0; n < MAX_RECEIPT_SCANNED; n += 1)
+      huge.pod.seed(`${RECORDS}grant-${early(n)}.ttl`, revokedBody(early(n)));
+    expect((await snapshot(huge.pod)).receiptsTruncated).toBe(true);
   });
 });

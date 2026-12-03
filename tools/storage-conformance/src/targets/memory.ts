@@ -5,6 +5,7 @@ import { LWS, SSD } from "@jeswr/storage-capabilities/vocab";
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import type { ConformanceTarget } from "../types.js";
+import { memoryAuthFixture } from "./memory-auth.js";
 import { memoryTransport } from "./memory-transport.js";
 
 /** Reference target with actual in-memory storage semantics, including LWS pagination. */
@@ -69,6 +70,12 @@ export function memoryTarget(
           ...description.services,
           { type: [LWS.StorageRoot], endpoint: root, extra: {} },
           {
+            type: [LWS.AccessRequestService],
+            endpoint: transport.requestsEndpoint as string,
+            conformsTo: [LWS.AccessProfile],
+            extra: {},
+          },
+          {
             type: [LWS.AccessGrantService],
             endpoint: transport.grantsEndpoint as string,
             conformsTo: [LWS.AccessProfile],
@@ -94,12 +101,24 @@ export function memoryTarget(
       Object.assign(storage.features, {
         accessControl: features.accessControl,
         accessGrants: features.accessGrants,
+        accessRequests: features.accessRequests,
         typeIndex: features.typeIndex,
       });
+      // Solid sign-in retries against a real stored resource; LWS uses its authorization server.
+      const guarded =
+        protocol === "solid"
+          ? (
+              await storage.create(root, "signed in", {
+                name: "auth-fixture.txt",
+                contentType: "text/plain",
+              })
+            ).url
+          : root;
       return {
         root,
         webId,
         storage,
+        auth: memoryAuthFixture(protocol, root, transport.fetch, guarded),
         jsonLdWrites: true,
         fetch: transport.fetch,
         accessModel,
@@ -107,6 +126,7 @@ export function memoryTarget(
           trash: `${root}.trash/`,
           versioning: `${root}.versions/?resource={resource}`,
           typeSearch: transport.searchEndpoint,
+          accessRequests: transport.requestsEndpoint,
         },
         paginationWitnessSize: protocol === "lws" ? pageSize + 1 : undefined,
         claims: {
@@ -145,6 +165,15 @@ export function memoryTarget(
             evidence: "target",
             detail: { model: protocol === "lws" ? "odrl-grants" : accessModel },
           },
+          accessRequests:
+            protocol === "lws"
+              ? {
+                  state: "available",
+                  evidence: "target",
+                  detail: { endpoint: transport.requestsEndpoint, profiles: [LWS.AccessProfile] },
+                }
+              : { state: "unknown", evidence: "target", detail: { profiles: [] } },
+          liveUpdates: { state: "unknown", evidence: "target", detail: { channels: [] } },
           typeIndex: {
             state: "available",
             evidence: "target",

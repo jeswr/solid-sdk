@@ -41,8 +41,10 @@ await access.revoke(resourceUrl, grant.id!);
 ```
 
 `model()` reports `features.accessControl.detail.model` when available, otherwise `none`.
-`grants`, `share` and `revoke` support Solid WAC/ACP and LWS ODRL grants. `requests` and
-`request` support LWS access-request services; other protocols return `unsupported`.
+`grants`, `share` and `revoke` support Solid WAC/ACP and LWS ODRL grants. `requests`,
+`requestRecords`, `dismissRequest` and `request` support LWS access-request services; other
+protocols return `unsupported`. `createAccessClient` returns an `AccessRequestClient`
+(`AccessClient` plus `requestRecords` and `dismissRequest`).
 `./testing` remains reserved.
 
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
@@ -256,6 +258,19 @@ entries sharing one `id`. Unrepresentable target matchers, constraints, context 
 unknown policy fields and malformed documents fail closed instead of becoming unconditional
 grants. Only purpose `eq` and expiry `lteq` constraints fit the current API; other constraints
 return `unsupported`. Date strings require a timezone, a four-digit year and at most millisecond precision.
+
+Anyone allowed to POST to the AccessRequestService chooses a request record's content, so the
+request listing is decoded per record (grant records, which the controller writes, still fail
+the whole listing closed). `requests()` returns the entries of the records that decode and skips
+the others. `requestRecords()` returns every listed record as `{ id, etag, status, requests }`:
+`status: "pending"` with its entries, or `status: "unreadable"` with none for a record with an
+unknown field, an unsupported constraint, a target outside the storage, the wrong media type or
+malformed JSON. Behaviour change: `requests()` used to reject when any one record was malformed.
+`dismissRequest(id, etag?)` deletes one listed record conditionally on `etag` (default: its
+current validator) without decoding it, so an unreadable record can be removed; it returns
+`false` when the service does not list `id`, and never deletes a URL the listing does not name.
+Transport failures and an untrustworthy listing (a member outside the storage, a container, the
+service itself, a duplicate) still reject.
 
 Revocation resolves ids/agent selectors against the advertised grant listing; it never deletes
 an arbitrary URL supplied as a key. It requires each record's non-wildcard ETag and uses a
@@ -519,7 +534,8 @@ their documented types (`Role`, `ResourceKind`, `AgentRef`,
 `RoleGrant`, `GrantSnapshot`, `RoleModes`, `RoleContext`, `RoleError`, `RolesOptions`,
 `GrantMutationOptions`, `SetGrantsOptions`, `SetGrantsResult`, `ShareDelivery`, `PrincipalModes`,
 `AccessModesSnapshot`, and for LWS `OdrlRoleContext`, `LwsRolesOptions`, `LwsSetGrantsOptions`,
-`LwsDecision`, `LwsDecideOptions`, `LwsDecisionResult`). It does not change the offline root API.
+`LwsDecision`, `LwsDecideOptions`, `LwsDecisionResult`, `LwsApprovedGrant`, `LwsApprovalError`).
+It does not change the offline root API.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 `readAccessModes(url, options)` returns `{ url, resource, members, governedBy, version }`: every principal's
@@ -749,6 +765,16 @@ By default the notifier is `createNotify({ webId, fetch })` over the same sessio
 transport is reported as `invalid-target`. Behaviour change: `notification.delivered` used to be
 the constant `false` and `deliveries` did not exist.
 
+Security caveat: `notify: true` performs network I/O to hosts the recipient chooses. The notifier
+GETs each recipient's WebID profile and POSTs to the `ldp:inbox` that profile names, and by
+default it does so with the `fetch` you passed for the pod. The notify transport keeps its own
+guards (public HTTPS on port 443, no redirects, bounded bodies), but it cannot remove credentials
+your fetch adds. The injected fetch must therefore attach credentials only to the origins they
+were issued for (a DPoP-bound, per-origin fetch such as pod-auth's does; a wrapper that adds a
+bearer token or cookie to every request must not be used here). Otherwise pass a `notifier` built
+over a separate fetch, or leave `notify` unset. Before delivery existed `notify: true` only
+recorded the request and made no network call.
+
 #### LWS ODRL grants as roles
 
 Pass `{ storage, storageId, kind?, commentsContainer? }` (an LWS `StorageClient` whose
@@ -786,26 +812,70 @@ grant without its replacement, which a repeated call restores. Resources sharing
 container in a batch report `conflict` after the first one changes it; repeat the call for those.
 With `notify`, pass `webId` and `notifier`; without them the attempt is reported `unavailable`.
 
+With a `commentsContainer`, an agent who leaves the selection also loses every grant they hold
+on that container under the same purpose and expiry (not only a commenter's `create`), so no
+access is left behind a row that no longer exists. Comment `modify` is never removed silently:
+that removal is refused with `unsupported` before any write, and the grant has to be revoked
+explicitly. An agent who stays in the selection as viewer or editor keeps a separate comments
+grant untouched. A comments container shared by several resources is affected for all of them.
+
 #### `decide` for both protocols
 
 `decide(request, decision, options)` from `./roles` dispatches on `options.storage`. A storage root
 URL (string) runs the Solid pipeline below, unchanged (`decide` from `./requests-solid`). An LWS
 `StorageClient` (with `storageId`) decides a request from `access.requests()` by its `id`:
 
-- Approve: the request is re-read from the AccessRequestService (the caller's copy is never
-  trusted), every requested resource is checked, then one AccessGrant per resource is POSTed for
-  the requesting agent with the request's purpose and `decision.expiresAt` (default: the expiry
-  the request asked for). The role defaults to the one the requested actions map to; `role:
-  "viewer"` narrows it, a wider role is refused, and only requested actions are granted (a request
-  for `read` and `modify` gets no `create`; `delete` is never granted). Public requests, requests
-  matching no role and vanished requests are refused before any write. A repeated approval finds
-  its earlier grants and writes nothing. The request record is left in place.
-- Deny: the listed request record is deleted with its ETag (`dismissed: true`); a request that is
-  already gone is `dismissed: false`. Nothing is granted.
+```ts
+const requests = await access.requests();
+const reviewed = requests.filter((entry) => entry.id === id); // what the owner is shown
+const result = await decide({ id }, { approve: true, role: "viewer" },
+  { storage, storageId: description.id, expected: reviewed });
+```
 
-The result is `{ status, grants: { target, url, role }[], dismissed, expiresAt? }`. The grant
-restates the request's agent, resource, purpose and expiry; the LWS grant envelope this package
-reads and writes has no field naming the request, so none is invented.
+- Approve needs `options.expected`: the entries of that request exactly as the owner reviewed
+  them (as returned by `requests()`, with `expires` as a `Date`). Without it the call throws a
+  `TypeError` before any request; there is no way to approve without it. The record is re-read
+  from the AccessRequestService and its agent, resources, modes, purpose and expiry are compared
+  with `expected` (order does not matter). Any difference, including an added resource, is
+  refused with a `conflict` RoleError and nothing is written: show the owner the fresh request.
+  This mirrors the Solid pipeline's `previewDecision` / `expected`. The service is untrusted
+  input; whether a requester may rewrite a posted request is server policy.
+- Then every requested resource is checked, and one AccessGrant per resource is POSTed for the
+  requesting agent with the request's purpose and `decision.expiresAt` (default: the expiry the
+  request asked for). The role defaults to the one the requested actions map to; `role:
+  "viewer"` narrows it, a wider role is refused, and only requested actions are granted (a request
+  for `read` and `modify` gets no `create`; `delete` is never granted). An `expiresAt` after the
+  request's own expiry, and an effective expiry that is not in the future (`options.now`,
+  default the system clock), are refused. Public requests, requests matching no role, requests
+  naming more than one agent, unreadable records and vanished requests are refused before any
+  write (`unsupported`, or `conflict` for a vanished one).
+- If a grant fails part-way, the grants this call already wrote are revoked again (newest first)
+  and an `approval-failed` RoleError (`LwsApprovalError`) is thrown with `cause`, `rolledBack` and
+  `grants`: the grants that could **not** be withdrawn and are still in force (empty when
+  `rolledBack` is true), with `rollbackErrors` in the same order. Revoke those before treating
+  the request as undecided. Grants found from an earlier approval are never withdrawn. A denial
+  only deletes the request; it does not revoke grants.
+- After every grant is written the request record is deleted with the ETag that was just
+  compared (`dismissed: true`), so a decided request is no longer listed as pending. If that
+  deletion fails (or the record has no usable ETag) the approval still stands and `dismissed` is
+  `false`; approving again finds the earlier grants, writes nothing and retries the deletion.
+  Behaviour change: the request used to be left in place, so approving a second time now reports
+  `conflict` (the request no longer exists) instead of replaying.
+- Deny: the listed request record is deleted with its ETag, without decoding it (`dismissed:
+  true`), so an unreadable record can be denied; a request that is already gone is `dismissed:
+  false`. Nothing is granted.
+
+The result is `{ status, grants: { target, url, agent, role, expiresAt? }[], dismissed,
+expiresAt? }`. Each grant names its agent and the expiry written on it; the top-level `expiresAt`
+is set when every grant carries the same one.
+
+Deviations from SDK-APP-04, stated plainly: the spec says the LWS grant references the request,
+but the LWS grant envelope this package reads and writes has no field naming a request and the
+strict decoder rejects unknown fields, so none is invented: the grant restates the request's
+agent, resource, purpose and expiry instead. Since nothing links them, the request is deleted
+once it is fully approved, and no decided state is kept in the service. If that deletion failed,
+the request is still listed and still approvable; a grant revoked later does not bring a deleted
+request back.
 
 All requests use the required injected guarded/authenticated fetch, disable redirects and
 caching, and restrict discovery to `root` (default the origin root). Supply the actual pod
@@ -1019,11 +1089,20 @@ when the owner removes the grant. Show the date as "review by", never as a guara
 `grantsWithRoles(url, { ...options, receipts: { storage } })` (and `readGrants`) shows this
 metadata next to the role: each direct WebID row gains the `purpose` and `expiresAt` of the newest
 consent receipt whose `accm:grantRef` grant record targets exactly that resource for that agent,
-provided neither record is revoked or withdrawn and the receipt names the same recipient. It reads
-at most 200 grant records from `<storage>settings/access-records/`, and only when the resource has
-a direct WebID row. It is display metadata: it never proves access, is not part of the version
+provided neither record is revoked or withdrawn, the receipt names the same recipient, and the
+actions the grant record lists for that resource map to the row's current role (`write` →
+editor, otherwise `read` → viewer). A row whose role was changed after the consent (for example
+raised to editor with `setGrants`) is therefore shown without a purpose or end date, as is a
+commenter or manager row. It reads grant records from `<storage>settings/access-records/` only
+when the resource has a direct WebID row, consulting at most 200 records that are not revoked
+(revoked history does not use up that budget) and examining at most 1,000 listed records. When
+records were left unread, `readGrants` sets `receiptsTruncated: true` on its snapshot and
+`receipts.onTruncated()` is called (the signal for `grantsWithRoles`); rows may then lack an
+annotation. It is display metadata: it never proves access, is not part of the version
 token, and an unreadable folder or record (for example for a manager who is not the owner) leaves
-rows unannotated instead of failing the read. `setGrants` still refuses `purpose`/`expiresAt` on
+rows unannotated instead of failing the read. Known limit: access that was removed and then
+shared again by hand with the same role still matches the earlier receipt, because removing a
+grant through `./roles` does not withdraw the consent record. `setGrants` still refuses `purpose`/`expiresAt` on
 Solid, so remove both fields from rows read this way before writing them back.
 
 #### Asking for access
@@ -1047,9 +1126,12 @@ the requester, one permission per data type and mode, `accm:dataClass` per type,
 and the purpose and expiry as ODRL constraints. `listRequests` reads it back as a `pending` entry.
 No `accm:AccessRequest` type is written, because the published `accm:` vocabulary has no such
 class. Requests name 1 to 32 HTTP(S) data types and `read`/`write`/`append` modes; agent classes are
-refused as requester or owner. Everything is validated before the first request. It throws when the
-owner has no usable inbox or the inbox answers with an error, and nothing is retried. `url` is the
-returned `Location` when it is a safe HTTP(S) URL, otherwise `null`. Anyone who may append to the
+refused as requester or owner. A purpose is at most `MAX_REQUEST_PURPOSE_LENGTH` (1,024)
+characters; a longer one is a `RangeError`. Everything is validated before the first request. It
+throws when the owner has no usable inbox or the inbox answers with an error, and nothing is
+retried. `url` is the returned `Location` only when it names a resource inside that inbox (same
+origin, below the inbox path); any other value, which the inbox chooses and which could steer a
+later authenticated read elsewhere, is reported as `null`. Anyone who may append to the
 inbox can post such a request, so the owner's `decide` never trusts its content as state.
 
 After committing, requester inbox discovery and ActivityStreams `Accept`/`Reject` delivery are best

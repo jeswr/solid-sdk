@@ -3,9 +3,12 @@
 import assert from "node:assert/strict";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { StorageError, type WriteResult } from "@jeswr/storage-client";
+import { accessCases } from "./access-cases.js";
 import { appCases } from "./app-cases.js";
+import { authCases } from "./auth-cases.js";
 import { container, entries, etag, text } from "./case-helpers.js";
 import { extendedCases } from "./extended-cases.js";
+import { notifyCases } from "./notify-cases.js";
 import { optionalServiceCases } from "./optional-cases.js";
 import { roleCases } from "./role-cases.js";
 import { assertIsomorphic, expectStorageError } from "./testing.js";
@@ -439,7 +442,7 @@ const errors: ConformanceCase[] = [
   },
 ];
 
-/** Shared T-080/T-081 storage scenarios. */
+/** Shared T-080/T-081/T-082 storage scenarios. */
 export const storageCases: readonly ConformanceCase[] = [
   ...[0, 1, 25, 1500].map(listCase),
   listKinds,
@@ -451,4 +454,7 @@ export const storageCases: readonly ConformanceCase[] = [
   ...roleCases(moveProbe),
   ...optionalServiceCases,
   ...appCases,
+  ...authCases,
+  ...notifyCases,
+  ...accessCases,
 ];

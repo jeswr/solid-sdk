@@ -3,17 +3,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseRdf } from "@jeswr/fetch-rdf";
+import { createPodAuth } from "@jeswr/pod-auth";
 import { forClientCredentials, type PodAuth } from "@jeswr/pod-auth/node";
+import { createMemoryStore } from "@jeswr/pod-auth/testing";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
 import type { AppRunnerInput } from "@solid/community-server";
 import { recordingSession } from "../recording.js";
-import type { ConformanceTarget } from "../types.js";
+import type { AuthFixture, ConformanceTarget } from "../types.js";
+import { cssAuthorizationUi } from "./css-ui.js";
 
 // The pinned dependency graph is process-wide; accounts, credentials and data are per start.
 let moduleStatePromise: ReturnType<typeof moduleState> | undefined;
@@ -113,14 +117,131 @@ export async function seedCssAccount(base: string, transport: typeof fetch = fet
     password: { create: string };
     account: { pod: string; clientCredentials: string };
   };
-  await json(control.password.create, { email: `${name}@example.com`, password: randomUUID() });
+  const email = `${name}@example.com`;
+  const password = randomUUID();
+  await json(control.password.create, { email, password });
   await json(control.account.pod, { name });
   const credentials = await json(control.account.clientCredentials, { name: "conformance", webId });
   assert(
     typeof credentials.id === "string" && typeof credentials.secret === "string",
     "Missing client credentials",
   );
-  return { root, webId, clientId: credentials.id, clientSecret: credentials.secret };
+  return {
+    root,
+    webId,
+    clientId: credentials.id,
+    clientSecret: credentials.secret,
+    email,
+    password,
+  };
+}
+
+/** CSS 7 resolves this context over the network while validating each subscription request. */
+const NOTIFICATIONS_CONTEXT = "https://www.w3.org/ns/solid/notifications-context/v1";
+
+async function reachable(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** A second loopback host that challenges like a pod and counts any credential it is sent. */
+async function foreignHost() {
+  let credentialed = 0;
+  const server = createHttpServer((request, response) => {
+    if (request.headers.authorization !== undefined || request.headers.dpop !== undefined)
+      credentialed++;
+    request.resume();
+    response.writeHead(401, { "WWW-Authenticate": 'DPoP algs="ES256"' }).end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  return {
+    // A different host name and port from the pod's `localhost` origin.
+    url: `http://127.0.0.1:${address.port}/private`,
+    credentialed: () => credentialed,
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+/** Real CSS sign-in: dynamic registration, the account UI, consent and refresh tokens. */
+function cssAuthFixture(
+  base: string,
+  account: Awaited<ReturnType<typeof seedCssAccount>>,
+  foreign: Awaited<ReturnType<typeof foreignHost>>,
+): AuthFixture {
+  const pod = new URL(base).origin;
+  let sent = 0;
+  const pristine = globalThis.fetch;
+  const counting: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    if (
+      new URL(request.url).origin === pod &&
+      (request.headers.has("authorization") || request.headers.has("dpop"))
+    )
+      sent++;
+    return pristine(request);
+  };
+  const callback = new URL("conformance-callback", base).href;
+  return {
+    protectedUrl: account.root,
+    foreignUrl: foreign.url,
+    expected: { webId: account.webId, protocol: "solid-oidc" },
+    install() {
+      globalThis.fetch = counting;
+      return () => {
+        globalThis.fetch = pristine;
+      };
+    },
+    anonymous: (input, init) => pristine(input, { ...init, redirect: "error" }),
+    credentialed: (origin) => (origin === pod ? sent : foreign.credentialed()),
+    profile() {
+      const storage = { sessions: createMemoryStore(), caches: createMemoryStore() };
+      let interactions = 0;
+      // One cookie jar per profile; consent is remembered so CSS issues a refresh token.
+      const ui = cssAuthorizationUi(
+        base,
+        account.email,
+        account.password,
+        account.webId,
+        callback,
+        {
+          remember: true,
+          transport: pristine,
+        },
+      );
+      return {
+        interactions: () => interactions,
+        open: () =>
+          createPodAuth({
+            clientId: { dynamicRegistration: true },
+            redirectUri: callback,
+            allowInsecureLoopback: true,
+            storage,
+            boundary: { roots: [account.root], automatic: false },
+            ui: {
+              getWebId: async () => account.webId,
+              getCode: (url, signal) => {
+                interactions++;
+                return ui.getCode(url, signal);
+              },
+            },
+          }),
+      };
+    },
+  };
 }
 
 /** File-backed CSS in this process, a free loopback port and disposable data directory. */
@@ -132,13 +253,17 @@ export const cssTarget: ConformanceTarget = {
     const directory = await mkdtemp(join(tmpdir(), "storage-conformance-css-"));
     let app: Awaited<ReturnType<InstanceType<typeof AppRunner>["create"]>> | undefined;
     let auth: PodAuth | undefined;
+    let friendAuth: Promise<PodAuth> | undefined;
+    let foreign: Awaited<ReturnType<typeof foreignHost>> | undefined;
     let stopping: Promise<void> | undefined;
     const stop = () => {
       stopping ??= (async () => {
         try {
           await auth?.logout();
+          await (await friendAuth?.catch(() => undefined))?.logout();
         } finally {
           try {
+            await foreign?.stop();
             await app?.stop();
           } finally {
             await rm(directory, { recursive: true, force: true });
@@ -160,7 +285,11 @@ export const cssTarget: ConformanceTarget = {
         shorthand: { port, baseUrl: base, rootFilePath: directory, loggingLevel: "error" },
       });
       await app.start();
-      const { root, webId, clientId, clientSecret } = await seedCssAccount(base);
+      const account = await seedCssAccount(base);
+      const { root, webId, clientId, clientSecret } = account;
+      // A second account on the same server is a genuinely different principal.
+      const friend = await seedCssAccount(base);
+      foreign = await foreignHost();
       auth = await forClientCredentials({
         // Match CSS's configured issuer exactly; HTTP is confined to this local fixture.
         issuer: base,
@@ -200,6 +329,10 @@ export const cssTarget: ConformanceTarget = {
         webId,
         storage,
         ...session,
+        auth: cssAuthFixture(base, account, foreign),
+        secondIdentity: { webId: friend.webId },
+        allowInsecureLoopback: true,
+        outboundNetwork: await reachable(NOTIFICATIONS_CONTEXT),
         serviceEndpoints: {
           trash: `${root}.trash/`,
           versioning: `${root}.versions/?resource={resource}`,
@@ -219,9 +352,28 @@ export const cssTarget: ConformanceTarget = {
           trash: { state: "unknown", evidence: "target", detail: {} },
           versioning: { state: "unknown", evidence: "target", detail: {} },
           typeIndex: { state: "available", evidence: "target", detail: { mode: "client" } },
+          liveUpdates: {
+            state: "available",
+            evidence: "target",
+            detail: {
+              channels: ["websocket"],
+              endpoint: new URL(".notifications/WebSocketChannel2023/", base).href,
+            },
+          },
         },
         async authFetchFor(identity) {
           if (identity === webId) return session.fetch;
+          if (identity === friend.webId) {
+            // The friend's credentials are confined to the owner's pod, where sharing is tested.
+            friendAuth ??= forClientCredentials({
+              issuer: base,
+              clientId: friend.clientId,
+              clientSecret: friend.clientSecret,
+              boundary: [root],
+              allowInsecureLoopback: true,
+            });
+            return (await friendAuth).fetch;
+          }
           throw new StorageError("unsupported", { method: "AUTH", url: root });
         },
         stop,

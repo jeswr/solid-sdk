@@ -52,6 +52,8 @@ export type {
   AccessGrant,
   AccessMode,
   AccessRequest,
+  AccessRequestClient,
+  AccessRequestRecord,
   AccessSystem,
   Denial,
   EffectivePolicy,

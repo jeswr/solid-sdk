@@ -281,10 +281,13 @@ async function plan(
         continue;
       }
       const before = current.get(key);
-      if (!before || !group || roleOf(before, options, group) !== "commenter") continue;
+      if (!before || !group) continue;
+      // An agent leaving the selection keeps no comment access behind a row that is gone.
+      const leaving = wanted === undefined;
+      if (!leaving && roleOf(before, options, group) !== "commenter") continue;
       if (group.modes.has("write"))
         throw roleError("unsupported", container, "Comments Write cannot be revoked as Append");
-      const rest = [...group.modes].filter((mode) => mode !== "append");
+      const rest = leaving ? [] : [...group.modes].filter((mode) => mode !== "append");
       changes.push({
         url: container,
         revoke: whole(container, listed, group, key),

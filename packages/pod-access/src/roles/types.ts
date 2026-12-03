@@ -34,6 +34,8 @@ export interface GrantSnapshot {
   readonly url: string;
   grants: RoleGrant[];
   readonly version: string & { readonly [grantVersion]: true };
+  /** Solid `receipts` only: grant records were left unread, so annotations may be missing. */
+  readonly receiptsTruncated?: true;
 }
 /** One principal's raw, unprojected modes. */
 export interface PrincipalModes {
@@ -105,11 +107,20 @@ export interface RolesOptions extends RoleContext {
   /**
    * Read-only: annotate direct WebID rows with `purpose` and `expiresAt` from the owner's
    * consent receipts under `<storage>settings/access-records/` (written by `./requests-solid`
-   * `decide`, looked up through `accm:grantRef`). WAC and ACP never enforce that expiry.
+   * `decide`, looked up through `accm:grantRef`), when the consented actions map to the row's
+   * current role. WAC and ACP never enforce that expiry.
    * Unreadable or mismatched records leave rows unannotated. Remove both fields before passing
    * rows to `setGrants`, which still refuses them on Solid.
    */
-  receipts?: { storage: string };
+  receipts?: {
+    storage: string;
+    /**
+     * Called when grant records were left unread (more than 200 live or 1,000 listed records),
+     * so some rows may lack an annotation they would otherwise show. `readGrants` also sets
+     * `receiptsTruncated` on its snapshot.
+     */
+    onTruncated?: () => void;
+  };
 }
 /**
  * With `notify`, `setGrants` and `addGrant` announce each new or changed role to its WebID
@@ -189,7 +200,8 @@ export interface RoleError extends Error {
     | "precondition-required"
     | "owner-lockout"
     | "partial-scope"
-    | "inherited-grant";
+    | "inherited-grant"
+    | "approval-failed";
   url: string;
   feature: "accessControl";
 }

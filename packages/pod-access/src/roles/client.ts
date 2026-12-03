@@ -257,12 +257,15 @@ export async function readGrants(
     ? await load(options.commentsContainer, options)
     : undefined;
   const grants = project(snapshot, options, comments);
+  const annotated = options.receipts
+    ? await annotateReceipts(url, grants, options.receipts.storage, options.fetch)
+    : { grants, truncated: false };
+  if (annotated.truncated) options.receipts?.onTruncated?.();
   return {
     url,
-    grants: options.receipts
-      ? await annotateReceipts(url, grants, options.receipts.storage, options.fetch)
-      : grants,
+    grants: annotated.grants,
     version: version(snapshot, options, comments),
+    ...(annotated.truncated && { receiptsTruncated: true as const }),
   };
 }
 function sameModes(a: Set<Mode>, b: Set<Mode>): boolean {

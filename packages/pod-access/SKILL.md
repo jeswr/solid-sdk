@@ -115,7 +115,10 @@ AccessRequest extends AccessGrant with target and optional inbox; server resourc
 Listing can project multiple entries from one envelope. Revoke resolves ids/selectors through
 the grant listing and conditionally deletes each record with its own safe ETag. Validate all
 selected records before any deletion; refuse envelopes spanning other resources, or co-agents
-for agent/public selector revocation. Preserve public/modify/create/delete distinctions and
+for agent/public selector revocation. Grant listings fail closed on any bad record. Request
+records are requester-writable: decode them per record, skip undecodable ones in `requests()`,
+list them as `unreadable` in `requestRecords()`, and let `dismissRequest(id, etag?)` delete a
+listed record without decoding it. Listing-level faults and transport errors still reject. Preserve public/modify/create/delete distinctions and
 snapshot mutable inputs before the first await. No retry or automatic request approval.
 
 This package is security critical. Keep coverage thresholds at 100% and add behavioral and
@@ -222,12 +225,15 @@ Pin each grant to its detected model; refuse changed/mixed/unknown models with
 keeps the roles layer's CSS default; do not infer a dialect from RDF. ESS query-addressed ACRs,
 `acp:*` modes and `access`/`memberAccess` management are unsupported and must refuse before grants.
 WAC/ACP expiry is receipt metadata only: report `expiryEnforced: false`, never imply revocation.
-`RolesOptions.receipts: { storage }` annotates direct WebID rows with the newest live receipt's
-purpose/expiry (matched through `accm:grantRef`, grant target, recipient, not revoked); it is
-display-only, bounded to 200 grant records, never throws and never enters the version token.
+`RolesOptions.receipts: { storage, onTruncated? }` annotates direct WebID rows with the newest
+live receipt's purpose/expiry (matched through `accm:grantRef`, grant target, recipient, not
+revoked, and recorded actions mapping to the row's current role); it is display-only, bounded to
+200 non-revoked grant records (1,000 examined), signals truncation (`receiptsTruncated`,
+`onTruncated`), never throws and never enters the version token.
 `request(req, options)` POSTs a self-describing (`<>`) `odrl:Offer`/`as:Offer` to the owner's
 inbox through `./notify` discovery and transport; validate everything before I/O, mint no new
-`accm:` class, and keep it readable by `listRequests`. Approvals keep using single-agent
+`accm:` class, and keep it readable by `listRequests`. Return the inbox's `Location` only when
+it is inside that inbox, and keep the purpose within `MAX_REQUEST_PURPOSE_LENGTH`. Approvals keep using single-agent
 `addGrant`, never full-set `setGrants` (see README for why).
 Delivery through unauthenticated `publicFetch` is best effort and cannot roll back committed decisions;
 it never falls back to global fetch, and requester URLs must be public HTTPS (a URL check only: in
@@ -396,9 +402,21 @@ With `notify`, `setGrants`/`addGrant` announce each new or changed WebID role th
 the caller, an unchanged selection, a removal or a non-WebID principal. Keep delivery non-fatal:
 record every attempt in `notification.deliveries` (`unavailable` without a notifier), never throw,
 never roll back access. `notifier` overrides the default `createNotify({ webId, fetch })`.
+Caveat: delivery sends that fetch to recipient-chosen hosts (profile GET, inbox POST); it must
+attach credentials only to the origins they were issued for, or a separate `notifier` is needed.
 `decide()` in `./roles` dispatches on `options.storage`: a URL string runs `./requests-solid`
 unchanged; an LWS storage client approves by POSTing one AccessGrant per requested resource and
-denies by deleting the listed request with its ETag.
+denies by deleting the listed request with its ETag (no decoding, so unreadable records can be
+denied). LWS approval is bound to the owner's review: `options.expected` (that request's
+`requests()` entries) is mandatory, the re-read record must equal it (agent, target, modes,
+purpose, expiry) or the call refuses with `conflict` before any write. Never add a bypass.
+Refuse several assignees, an expiry after the request's or not in the future (`options.now`).
+On a part-way failure revoke what the call wrote and throw `approval-failed`
+(`LwsApprovalError`: `grants` still in force, `rolledBack`, `cause`, `rollbackErrors`); never
+withdraw grants found from an earlier run. After full success delete the request with the
+compared ETag (`dismissed`; failure leaves the approval standing). Results name each grant's
+`agent` and `expiresAt`. Deviation from SDK-APP-04: the grant cannot reference the request (no
+such envelope field), so the request is deleted instead of marked decided.
 
 LWS roles (`{ storage, storageId }` options; `src/roles/lws.ts`) cover `readGrants`,
 `grantsWithRoles`, `setGrants` and `decide` only, through `createLwsAccess` share/revoke. Mapping
@@ -406,8 +424,10 @@ uses `{ model: "odrl-grants" }`: manager is `unsupported`, Control/ACR never pro
 to no role. `expiresAt`/`purpose` are supported there (still refused before I/O on WAC/ACP).
 Group by agent+purpose+expiry; no inheritance; validate the whole selection before any request;
 re-read before applying (`conflict`); revoke before share; refuse records holding several grants
-and partial grants rather than rounding or splitting. LWS approvals re-read the request, never
-exceed requested actions or role, refuse public requests, and replay idempotently. Do not add
+and partial grants rather than rounding or splitting. An agent leaving the selection also loses
+their grants on the comments container (comment Write refuses instead). LWS approvals re-read
+the request, never exceed requested actions, role or expiry, refuse public requests, and replay
+idempotently while the request is still listed. Do not add
 fields to the LWS envelope without the spec text: the strict decoder rejects unknown fields.
 `movePreservingAccess` is exported from `./roles` (see README.md). The root remains the migrator's offline API;
 its security and proof semantics must remain unchanged. `@jeswr/fetch-rdf` is an existing

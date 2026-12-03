@@ -15,7 +15,13 @@ export {
   setGrants,
   setScopedGrants,
 } from "./client.js";
-export type { LwsDecideOptions, LwsDecision, LwsDecisionResult } from "./decide.js";
+export type {
+  LwsApprovalError,
+  LwsApprovedGrant,
+  LwsDecideOptions,
+  LwsDecision,
+  LwsDecisionResult,
+} from "./decide.js";
 export { decide } from "./decide.js";
 export { isRoleError } from "./errors.js";
 export { modesToRole, rolesToModes } from "./mapping.js";

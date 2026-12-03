@@ -66,26 +66,58 @@ function isOnline(): boolean {
   return typeof navigator === "undefined" || navigator.onLine !== false;
 }
 
+/** How far `classifyError` follows `error.cause`; wrappers nest only a few levels deep. */
+const CAUSE_DEPTH = 5;
+
+interface ErrorShape {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  status?: unknown;
+  cause?: unknown;
+}
+
+/** The error and its causes, outermost first. */
+function chain(error: unknown): ErrorShape[] {
+  const values: ErrorShape[] = [];
+  let current = error;
+  while (typeof current === "object" && current !== null && values.length < CAUSE_DEPTH) {
+    values.push(current as ErrorShape);
+    current = (current as ErrorShape).cause;
+  }
+  return values;
+}
+
 /**
  * Map a `StorageError`, `CapabilitiesError` or pod-auth error to the category the shell
  * renders. Matching is structural (`code`, then `status`), so errors from another copy of
  * a package and app model errors classify the same way. `online` defaults to
  * `navigator.onLine`.
+ *
+ * A lost session is `reauth` wherever it sits in the `cause` chain: storage-client wraps the
+ * session fetch's "Session expired" as a `network` error. A bare fetch failure (a `TypeError`,
+ * or an `RdfFetchError` with no status) is `offline` while the browser reports no connection.
  */
 export function classifyError(error: unknown, online: boolean = isOnline()): ErrorCategory {
-  const value = (typeof error === "object" && error !== null ? error : {}) as {
-    name?: unknown;
-    message?: unknown;
-    code?: unknown;
-    status?: unknown;
-  };
+  const causes = chain(error);
   if (
-    (typeof value.name === "string" && REAUTH_ERRORS.has(value.name)) ||
-    value.message === "Session expired"
+    causes.some(
+      (cause) =>
+        (typeof cause.name === "string" && REAUTH_ERRORS.has(cause.name)) ||
+        cause.message === "Session expired",
+    )
   )
     return "reauth";
+  const value: ErrorShape = causes[0] ?? {};
   const status = typeof value.status === "number" ? value.status : undefined;
   let code = typeof value.code === "string" ? value.code : undefined;
+  if (
+    !online &&
+    code === undefined &&
+    status === undefined &&
+    (value.name === "RdfFetchError" || causes.some((cause) => cause.name === "TypeError"))
+  )
+    return "offline";
   // A discovery failure carrying an HTTP status is classified by that status.
   if (code === undefined || (value.name === "CapabilitiesError" && status !== undefined)) {
     code =

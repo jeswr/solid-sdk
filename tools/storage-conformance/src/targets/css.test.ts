@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { access } from "node:fs/promises";
+import { request } from "node:http";
 import { createServer } from "node:net";
+import { createPodAuth } from "@jeswr/pod-auth";
 import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { createPodClient } from "@jeswr/storage-client";
 import { afterEach, expect, test, vi } from "vitest";
@@ -15,6 +17,7 @@ vi.mock("@solid/community-server", () => ({
   },
 }));
 vi.mock("@jeswr/pod-auth/node", () => ({ forClientCredentials: vi.fn() }));
+vi.mock("@jeswr/pod-auth", () => ({ createPodAuth: vi.fn() }));
 vi.mock("node:net", () => ({ createServer: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -229,4 +232,138 @@ test.each([
   expect(logout).toHaveBeenCalledOnce();
   expect(mocks.stop).toHaveBeenCalledOnce();
   await expect(access(directory)).rejects.toThrow();
+});
+
+// AUTHORED-BY Claude Fable 5.2
+test("a second account authenticates as a different principal, confined to the owner's pod", async () => {
+  const { logout } = await setup();
+  const running = await cssTarget.start();
+  const friend = running.secondIdentity?.webId as string;
+  expect(friend).toMatch(/^http:\/\/localhost:31337\/conformance-.+\/profile\/card#me$/);
+  expect(friend).not.toBe(running.webId);
+  expect(forClientCredentials).toHaveBeenCalledTimes(1);
+  const friendFetch = vi.fn<typeof fetch>();
+  const friendLogout = vi.fn();
+  vi.mocked(forClientCredentials).mockResolvedValue({
+    fetch: friendFetch,
+    logout: friendLogout,
+  } as never);
+  expect(await running.authFetchFor(friend)).toBe(friendFetch);
+  expect(await running.authFetchFor(friend)).toBe(friendFetch);
+  expect(forClientCredentials).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(forClientCredentials).mock.calls[1]?.[0]).toMatchObject({
+    issuer: "http://localhost:31337/",
+    boundary: [running.root],
+    allowInsecureLoopback: true,
+  });
+  expect(running.allowInsecureLoopback).toBe(true);
+  expect(running.outboundNetwork).toBe(true);
+  expect(running.claims.liveUpdates).toMatchObject({
+    state: "available",
+    detail: { endpoint: "http://localhost:31337/.notifications/WebSocketChannel2023/" },
+  });
+  await running.stop();
+  expect(logout).toHaveBeenCalledOnce();
+  expect(friendLogout).toHaveBeenCalledOnce();
+});
+
+test("a failed second sign-in is reported to the caller and does not block cleanup", async () => {
+  const { logout } = await setup();
+  const running = await cssTarget.start();
+  vi.mocked(forClientCredentials).mockRejectedValue(new Error("invalid_client"));
+  await expect(running.authFetchFor(running.secondIdentity?.webId as string)).rejects.toThrow(
+    "invalid_client",
+  );
+  await running.stop();
+  expect(logout).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["unreachable", async () => Promise.reject(new TypeError("fetch failed"))],
+  ["refused", async () => new Response(null, { status: 403 })],
+] as const)("an %s notifications context marks the target as offline", async (_label, answer) => {
+  await setup();
+  const account = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith("https://www.w3.org/") ? answer() : account(input, init),
+  );
+  const running = await cssTarget.start();
+  expect(running.outboundNetwork).toBe(false);
+  await running.stop();
+});
+
+test("the sign-in fixture counts credentials per host and opens PodAuth over one profile", async () => {
+  await setup();
+  const pristine = globalThis.fetch;
+  const running = await cssTarget.start();
+  const fixture = running.auth;
+  if (!fixture) throw new Error("Missing CSS auth fixture");
+  expect(fixture.protectedUrl).toBe(running.root);
+  expect(fixture.expected).toEqual({ webId: running.webId, protocol: "solid-oidc" });
+  const pod = new URL(running.root).origin;
+  const foreign = new URL(fixture.foreignUrl);
+  expect(foreign.origin).not.toBe(pod);
+
+  // The foreign host challenges like a pod and records any credential it is sent.
+  const knock = (headers: Record<string, string>) =>
+    new Promise<number>((resolve, reject) => {
+      request(foreign, { headers }, (response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      })
+        .on("error", reject)
+        .end();
+    });
+  expect(await knock({})).toBe(401);
+  expect(fixture.credentialed(foreign.origin)).toBe(0);
+  expect(await knock({ Authorization: "DPoP token" })).toBe(401);
+  expect(await knock({ DPoP: "proof" })).toBe(401);
+  expect(fixture.credentialed(foreign.origin)).toBe(2);
+
+  const undo = fixture.install();
+  expect(globalThis.fetch).not.toBe(pristine);
+  await fetch(running.root);
+  await fetch(`${running.root}a`, { headers: { Authorization: "DPoP token" } });
+  await fetch(`${running.root}b`, { headers: { DPoP: "proof" } });
+  await fetch("http://other.example/", { headers: { Authorization: "Bearer x" } });
+  expect(fixture.credentialed(pod)).toBe(2);
+  undo();
+  expect(globalThis.fetch).toBe(pristine);
+  await fixture.anonymous(running.root);
+  expect(vi.mocked(pristine).mock.lastCall?.[1]).toMatchObject({ redirect: "error" });
+
+  const auth = { marker: true };
+  vi.mocked(createPodAuth).mockReturnValue(auth as never);
+  const profile = fixture.profile();
+  expect(profile.open()).toBe(auth);
+  expect(profile.open()).toBe(auth);
+  const [first, second] = vi.mocked(createPodAuth).mock.calls.map(([options]) => options);
+  expect(first).toMatchObject({
+    clientId: { dynamicRegistration: true },
+    redirectUri: "http://localhost:31337/conformance-callback",
+    allowInsecureLoopback: true,
+    boundary: { roots: [running.root], automatic: false },
+  });
+  // Reloads share the profile's session stores; another profile does not.
+  expect(second?.storage).toBe(first?.storage);
+  fixture.profile().open();
+  expect(vi.mocked(createPodAuth).mock.lastCall?.[0].storage).not.toBe(first?.storage);
+  expect(await first?.ui.getWebId()).toBe(running.webId);
+  expect(profile.interactions()).toBe(0);
+  // The UI driver runs on the pristine transport; an already-consented session redirects back.
+  vi.mocked(pristine).mockResolvedValue(
+    new Response(null, {
+      status: 302,
+      headers: { location: "http://localhost:31337/conformance-callback?code=c" },
+    }),
+  );
+  expect(
+    await first?.ui.getCode(
+      new URL("http://localhost:31337/.oidc/auth"),
+      new AbortController().signal,
+    ),
+  ).toBe("http://localhost:31337/conformance-callback?code=c");
+  expect(profile.interactions()).toBe(1);
+  await running.stop();
+  await expect(knock({})).rejects.toThrow();
 });

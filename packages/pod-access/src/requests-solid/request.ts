@@ -14,6 +14,8 @@ const AS = "https://www.w3.org/ns/activitystreams#";
 const MODES: readonly RequestMode[] = Object.freeze(["read", "write", "append"] as const);
 /** The most data types one request may name. */
 export const MAX_REQUEST_TYPES = 32;
+/** The longest purpose (IRI or short text) one request may carry, in UTF-16 code units. */
+export const MAX_REQUEST_PURPOSE_LENGTH = 1024;
 
 /** What a requester asks of an owner. Every data type is asked for with the same modes. */
 export interface SolidAccessRequest {
@@ -40,7 +42,7 @@ export interface RequestOptions extends ClientTransportOptions {
  * the `./notify` inbox discovery (public HTTPS, no redirects, cached). The server assigns the
  * request's URL: the document describes itself as `<>`. Throws when the request is invalid, the
  * owner has no usable inbox or the inbox refuses the request; nothing is retried. `url` is the
- * `Location` the inbox returned, or null when it returned none that is a safe HTTP(S) URL.
+ * `Location` the inbox returned when it names a resource inside that inbox, otherwise null.
  */
 export async function request(
   req: SolidAccessRequest,
@@ -60,6 +62,10 @@ export async function request(
   const purpose = req.purpose;
   if (purpose !== undefined && (typeof purpose !== "string" || purpose.trim() === ""))
     throw new TypeError("A request purpose must be a non-empty string");
+  if (purpose !== undefined && purpose.length > MAX_REQUEST_PURPOSE_LENGTH)
+    throw new RangeError(
+      `A request purpose is at most ${MAX_REQUEST_PURPOSE_LENGTH} characters long`,
+    );
   const expiresAt = req.expiresAt;
   if (
     expiresAt !== undefined &&
@@ -119,11 +125,14 @@ export async function request(
     body,
   });
   if (!response.ok) throw new Error(`The owner's inbox refused the request (${response.status})`);
+  // The inbox chooses this header. Only a resource inside the inbox is reported: any other URL
+  // (another origin, or elsewhere on this one) would steer a later read by the caller.
   let url: string | null = null;
   try {
-    url = httpUrl(new URL(response.headers.get("location") ?? "", inbox).href);
+    const location = httpUrl(new URL(response.headers.get("location") ?? "", inbox).href);
+    const scope = inbox.endsWith("/") ? inbox : `${inbox}/`;
     // An inbox that names itself assigned no resource.
-    if (url === inbox) url = null;
+    if (location.startsWith(scope) && location !== scope) url = location;
   } catch {
     url = null;
   }

@@ -2,6 +2,7 @@
 import { StorageError } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { describe, expect, it, vi } from "vitest";
+import { createAccessClient } from "../index.js";
 import type { Notify } from "../notify.js";
 import type { GrantSnapshot, ResourceKind, Role, RoleGrant } from "./index.js";
 import {
@@ -487,11 +488,46 @@ describe("LWS ODRL role client", () => {
       await setGrants([target], [], options);
     }
   });
+  it("L4: removing an agent also removes their grant on the comments container", async () => {
+    const { options, target, comments, storage, seed, policy, memory, writes } = await setup();
+    const opts = { ...options, commentsContainer: comments };
+    const client = createAccessClient({ storage: memory, storageId: ID });
+    // Bob edits the document and, through a grant written outside this layer, may comment.
+    await seed([policy(BOB, ["read", "modify", "create"])]);
+    const stray = await seed([policy(BOB, ["read", "create"], [comments])]);
+    await seed([policy(CAROL, ["read"])]);
+    const carols = await seed([policy(CAROL, ["create"], [comments])]);
+    expect(roles(await grantsWithRoles(target, opts))).toEqual(
+      roles([row("editor"), row("commenter", { type: "webid", id: CAROL })]),
+    );
+    // While Bob stays an editor his separate comment grant is none of this layer's business.
+    const untouched = writes();
+    const same = [row("editor"), row("commenter", { type: "webid", id: CAROL })];
+    expect((await setGrants([target], same, opts)).applied).toEqual([target]);
+    expect(writes()).toBe(untouched);
+    const result = await setGrants([target], [], opts);
+    expect(result).toMatchObject({ applied: [target], failed: [] });
+    // No row is left, and no access is left behind it.
+    expect(await client.grants(target)).toEqual([]);
+    expect(await client.grants(comments)).toEqual([]);
+    expect(storage.delete.mock.calls.map(([url]) => url)).toEqual(
+      expect.arrayContaining([stray, carols]),
+    );
+    // Comment Write is never silently removed: the removal is refused before any write.
+    await seed([policy(BOB, ["read"])]);
+    await seed([policy(BOB, ["modify"], [comments])]);
+    const before = writes();
+    const refused = await setGrants([target], [], opts);
+    expect(refused.applied).toEqual([]);
+    expect(refused.failed[0]?.error).toMatchObject({ code: "unsupported", url: comments });
+    expect(writes()).toBe(before);
+  });
 });
 
 describe("LWS decide", () => {
   const request = (agent: string, action: string[], constraint?: unknown[]) =>
     ({ agent, action, constraint }) as const;
+  const Now = () => new Date("2026-12-01T00:00:00.000Z");
   async function pending(
     spec: ReturnType<typeof request> = request(BOB, ["read", "modify"]),
     targets?: (target: string, other: string) => string[],
@@ -502,10 +538,21 @@ describe("LWS decide", () => {
       [ctx.policy(spec.agent, spec.action, value, spec.constraint)],
       "AccessRequest",
     );
-    return { ...ctx, id };
+    return reviewing(ctx, id);
   }
+  /** The owner's review: the listed entries of one request become `expected`. */
+  async function reviewing(ctx: Awaited<ReturnType<typeof setup>>, id: string) {
+    const client = createAccessClient({ storage: ctx.memory, storageId: ID });
+    const expected = (await client.requests()).filter((entry) => entry.id === id);
+    return { ...ctx, id, client, expected, options: { ...ctx.options, expected, now: Now } };
+  }
+  const until = (date: Date) => [
+    { leftOperand: "dateTime", operator: "lteq", rightOperand: date.toISOString() },
+  ];
+  const body = (access: unknown[]) =>
+    JSON.stringify({ "@context": [CONTEXT], type: ["AccessRequest"], storage: ID, access });
 
-  it("approves with one grant per requested resource, never beyond the request, and replays idempotently", async () => {
+  it("approves with one grant per requested resource, never beyond the request, then removes the request", async () => {
     const constraint = [
       { leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE },
       { leftOperand: "dateTime", operator: "lteq", rightOperand: EXPIRES.toISOString() },
@@ -514,19 +561,34 @@ describe("LWS decide", () => {
       a,
       b,
     ]);
+    const etag = (await ctx.memory.read(ctx.id)).etag;
     const result = await decide({ id: ctx.id }, { approve: true }, ctx.options);
+    // The effective expiry (here the request's own) and the agent are always reported.
     expect(result).toEqual({
       status: "approved",
-      dismissed: false,
+      dismissed: true,
+      expiresAt: EXPIRES,
       grants: [
-        { target: ctx.target, url: expect.any(String), role: "editor" },
-        { target: ctx.other, url: expect.any(String), role: "editor" },
+        {
+          target: ctx.target,
+          url: expect.any(String),
+          agent: BOB,
+          role: "editor",
+          expiresAt: EXPIRES,
+        },
+        {
+          target: ctx.other,
+          url: expect.any(String),
+          agent: BOB,
+          role: "editor",
+          expiresAt: EXPIRES,
+        },
       ],
     });
-    const body = JSON.parse(ctx.storage.create.mock.calls[0]?.[1] as string);
-    expect(body.type).toEqual(["AccessGrant"]);
+    const posted = JSON.parse(ctx.storage.create.mock.calls[0]?.[1] as string);
+    expect(posted.type).toEqual(["AccessGrant"]);
     // Only requested modes that the role covers: no create, no delete.
-    expect(body.access[0]).toEqual({
+    expect(posted.access[0]).toEqual({
       type: ["AccessPolicy"],
       action: ["read", "modify"],
       assignee: BOB,
@@ -540,9 +602,215 @@ describe("LWS decide", () => {
         source: result.grants[0]?.url,
       }),
     ]);
+    // L6: a decided request is deleted with the reviewed ETag and is no longer listed as pending.
+    expect(ctx.storage.delete).toHaveBeenCalledExactlyOnceWith(ctx.id, { ifMatch: etag });
+    expect(await ctx.client.requests()).toEqual([]);
     const before = ctx.writes();
-    expect(await decide({ id: ctx.id }, { approve: true }, ctx.options)).toEqual(result);
+    await expect(decide({ id: ctx.id }, { approve: true }, ctx.options)).rejects.toMatchObject({
+      code: "conflict",
+    });
     expect(ctx.writes()).toBe(before);
+  });
+
+  it("replays idempotently when the request could not be removed, and removes it then", async () => {
+    const ctx = await pending();
+    ctx.storage.delete.mockRejectedValueOnce(
+      new StorageError("conflict", { url: ctx.id, method: "DELETE", status: 412 }),
+    );
+    const first = await decide({ id: ctx.id }, { approve: true }, ctx.options);
+    // The approval stands; the request is still listed.
+    expect(first).toMatchObject({ status: "approved", dismissed: false });
+    expect(first).not.toHaveProperty("expiresAt");
+    expect(first.grants[0]).not.toHaveProperty("expiresAt");
+    expect(await ctx.client.requests()).toHaveLength(1);
+    const created = ctx.storage.create.mock.calls.length;
+    const again = await decide({ id: ctx.id }, { approve: true }, ctx.options);
+    expect(again).toEqual({ ...first, dismissed: true });
+    expect(ctx.storage.create.mock.calls.length).toBe(created);
+    // A request record without a validator is approved but cannot be removed.
+    const bare = await pending();
+    const read = await bare.memory.read(bare.id);
+    bare.storage.read.mockImplementation(async (url, opts) =>
+      url === bare.id ? { ...read, etag: null } : bare.memory.read(url, opts),
+    );
+    expect(await decide({ id: bare.id }, { approve: true }, bare.options)).toMatchObject({
+      status: "approved",
+      dismissed: false,
+    });
+    expect(bare.storage.delete).not.toHaveBeenCalled();
+  });
+
+  it("H1: refuses, without writing, a request that changed after the owner reviewed it", async () => {
+    const mallory = "https://id.example/mallory";
+    const swaps: [string, (ctx: Awaited<ReturnType<typeof pending>>) => unknown[]][] = [
+      ["agent and target", (ctx) => [ctx.policy(mallory, ["read", "modify"], [ctx.other])]],
+      ["agent", (ctx) => [ctx.policy(mallory, ["read"])]],
+      ["target", (ctx) => [ctx.policy(BOB, ["read"], [ctx.other])]],
+      ["modes", (ctx) => [ctx.policy(BOB, ["read", "modify"])]],
+      ["an added resource", (ctx) => [ctx.policy(BOB, ["read"], [ctx.target, ctx.other])]],
+      [
+        "purpose",
+        (ctx) => [
+          ctx.policy(BOB, ["read"], undefined, [
+            { leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE },
+          ]),
+        ],
+      ],
+      ["expiry", (ctx) => [ctx.policy(BOB, ["read"], undefined, until(EXPIRES))]],
+    ];
+    for (const [name, rewrite] of swaps) {
+      for (const role of [undefined, "viewer"] as const) {
+        const ctx = await pending(request(BOB, ["read"]));
+        // The record is rewritten in place between the review and the click on Approve.
+        await ctx.memory.write(ctx.id, body(rewrite(ctx)), { contentType: MEDIA, ifMatch: "*" });
+        const error = await decide(
+          { id: ctx.id },
+          { approve: true, ...(role && { role }) },
+          ctx.options,
+        ).catch((thrown) => thrown);
+        expect(isRoleError(error), name).toBe(true);
+        expect(error, name).toMatchObject({ code: "conflict", url: ctx.id });
+        expect(ctx.writes(), name).toBe(0);
+        expect(await grantsWithRoles(ctx.other, ctx.options), name).toEqual([]);
+        expect(await grantsWithRoles(ctx.target, ctx.options), name).toEqual([]);
+      }
+    }
+    // The comparison ignores the order of entries and of modes.
+    const ctx = await pending(request(BOB, ["read", "modify"]), (a, b) => [a, b]);
+    const shuffled = [...ctx.expected]
+      .reverse()
+      .map((entry) => ({ ...entry, modes: [...entry.modes].reverse() }));
+    const approved = await decide(
+      { id: ctx.id },
+      { approve: true },
+      { ...ctx.options, expected: shuffled },
+    );
+    expect(approved.grants).toHaveLength(2);
+  });
+
+  it("H1: has no way to approve without the reviewed entries", async () => {
+    const ctx = await pending();
+    const entry = ctx.expected[0] as (typeof ctx.expected)[number];
+    for (const expected of [
+      undefined,
+      [],
+      "all",
+      [null],
+      ["entry"],
+      [{ ...entry, id: `${ROOT}another` }],
+      [{ ...entry, target: 5 }],
+      [{ ...entry, modes: "read" }],
+      [{ ...entry, expires: "2030-01-01T00:00:00Z" }],
+      [{ ...entry, expires: new Date(Number.NaN) }],
+    ])
+      await expect(
+        decide({ id: ctx.id }, { approve: true }, { ...ctx.options, expected: expected as never }),
+      ).rejects.toThrow(TypeError);
+    expect(ctx.storage.listAll).not.toHaveBeenCalled();
+    expect(ctx.writes()).toBe(0);
+    // The reviewed entries are copied before the first request: later mutation changes nothing.
+    const expected = ctx.expected.map((item) => ({ ...item }));
+    const running = decide({ id: ctx.id }, { approve: true }, { ...ctx.options, expected });
+    (expected[0] as { target: string }).target = ctx.other;
+    expect((await running).grants.map((grant) => grant.target)).toEqual([ctx.target]);
+  });
+
+  it("M1: one poisoned record blocks neither decisions on others nor its own dismissal", async () => {
+    const ctx = await pending();
+    const bad = (
+      await ctx.memory.create(
+        ctx.requests,
+        JSON.stringify({ ...JSON.parse(body([ctx.policy(BOB, ["read"])])), injected: true }),
+        { contentType: MEDIA },
+      )
+    ).url;
+    // Approving the poisoned record itself is refused; denying it removes it.
+    await expect(
+      decide(
+        { id: bad },
+        { approve: true },
+        { ...ctx.options, expected: [{ ...(ctx.expected[0] as object), id: bad }] as never },
+      ),
+    ).rejects.toMatchObject({ code: "unsupported", url: bad });
+    expect(ctx.writes()).toBe(0);
+    expect(await decide({ id: ctx.id }, { approve: true }, ctx.options)).toMatchObject({
+      status: "approved",
+      dismissed: true,
+    });
+    const other = await reviewing(
+      ctx,
+      await ctx.seed([ctx.policy(CAROL, ["read"])], "AccessRequest"),
+    );
+    expect(await decide({ id: other.id }, { approve: false }, other.options)).toMatchObject({
+      status: "denied",
+      dismissed: true,
+    });
+    expect(await decide({ id: bad }, { approve: false }, ctx.options)).toEqual({
+      status: "denied",
+      grants: [],
+      dismissed: true,
+    });
+    expect(await ctx.client.requestRecords()).toEqual([]);
+  });
+
+  it("M2: a failure part-way withdraws the grants already written and says so", async () => {
+    const ctx = await pending(request(BOB, ["read"]), (a, b) => [a, b]);
+    const failure = new StorageError("network", { url: ctx.other, method: "POST" });
+    ctx.storage.create.mockImplementationOnce(ctx.memory.create).mockRejectedValueOnce(failure);
+    const error = await decide({ id: ctx.id }, { approve: true }, ctx.options).catch(
+      (thrown) => thrown,
+    );
+    expect(isRoleError(error)).toBe(true);
+    expect(error).toMatchObject({
+      code: "approval-failed",
+      url: ctx.id,
+      rolledBack: true,
+      grants: [],
+      rollbackErrors: [],
+      cause: failure,
+    });
+    // Nothing is left behind, and the request is still there to decide again.
+    expect(await grantsWithRoles(ctx.target, ctx.options)).toEqual([]);
+    expect(await grantsWithRoles(ctx.other, ctx.options)).toEqual([]);
+    expect(await ctx.client.requests()).toHaveLength(2);
+    // A later denial therefore denies everything.
+    expect(await decide({ id: ctx.id }, { approve: false }, ctx.options)).toMatchObject({
+      status: "denied",
+      dismissed: true,
+    });
+  });
+
+  it("M2: names exactly the grants a failed rollback left in force, and never withdraws earlier ones", async () => {
+    const ctx = await pending(request(BOB, ["read"]), (a, b) => [a, b]);
+    // An earlier approval already covers the first resource: it is found, not written.
+    const earlier = await ctx.seed([ctx.policy(BOB, ["read"])]);
+    const wide = await pending(request(BOB, ["read"]), (a, b) => [a, b]);
+    const failure = new StorageError("network", { url: wide.other, method: "POST" });
+    const undo = new StorageError("forbidden", { url: wide.target, method: "DELETE", status: 403 });
+    wide.storage.create.mockImplementationOnce(wide.memory.create).mockRejectedValueOnce(failure);
+    wide.storage.delete.mockRejectedValueOnce(undo);
+    const error = await decide({ id: wide.id }, { approve: true }, wide.options).catch(
+      (thrown) => thrown,
+    );
+    const left = await grantsWithRoles(wide.target, wide.options);
+    expect(left).toHaveLength(1);
+    expect(error).toMatchObject({
+      code: "approval-failed",
+      rolledBack: false,
+      grants: [{ target: wide.target, url: left[0]?.source, agent: BOB, role: "viewer" }],
+      rollbackErrors: [undo],
+      cause: failure,
+    });
+    // The pre-existing grant survives a failed replay untouched.
+    ctx.storage.create.mockRejectedValueOnce(failure);
+    const replay = await decide({ id: ctx.id }, { approve: true }, ctx.options).catch(
+      (thrown) => thrown,
+    );
+    expect(replay).toMatchObject({ code: "approval-failed", rolledBack: true, grants: [] });
+    expect(await grantsWithRoles(ctx.target, ctx.options)).toEqual([
+      expect.objectContaining({ source: earlier }),
+    ]);
+    expect(ctx.storage.delete).not.toHaveBeenCalled();
   });
 
   it("narrows to viewer, applies the owner's expiry and refuses a wider role", async () => {
@@ -552,6 +820,8 @@ describe("LWS decide", () => {
     const result = await decide({ id: ctx.id }, decision, ctx.options);
     expect(result).toMatchObject({ status: "approved", expiresAt });
     expect(result.expiresAt).not.toBe(expiresAt);
+    expect(result.grants[0]?.expiresAt).toEqual(expiresAt);
+    expect(result.grants[0]?.expiresAt).not.toBe(result.expiresAt);
     expect(await grantsWithRoles(ctx.target, ctx.options)).toEqual([
       expect.objectContaining({ role: "viewer", expiresAt }),
     ]);
@@ -570,6 +840,83 @@ describe("LWS decide", () => {
     expect(approved.grants[0]?.role).toBe("editor");
   });
 
+  it("L1: never outlasts the request, never grants an expired approval, and reports the expiry written", async () => {
+    const asked = new Date("2027-01-01T00:00:00.000Z");
+    const late = await pending(request(BOB, ["read"], until(asked)));
+    await expect(
+      decide(
+        { id: late.id },
+        { approve: true, expiresAt: new Date("2099-01-01T00:00:00.000Z") },
+        late.options,
+      ),
+    ).rejects.toMatchObject({ code: "unsupported", url: late.target });
+    // The request's own expiry has passed: with or without an owner expiry it is refused.
+    const lapsed = await pending(request(BOB, ["read"], until(new Date("2026-01-01T00:00:00Z"))));
+    await expect(
+      decide({ id: lapsed.id }, { approve: true }, lapsed.options),
+    ).rejects.toMatchObject({ code: "unsupported" });
+    const open = await pending(request(BOB, ["read"]));
+    for (const expiresAt of [new Date("2020-01-01T00:00:00Z"), Now()])
+      await expect(
+        decide({ id: open.id }, { approve: true, expiresAt }, open.options),
+      ).rejects.toMatchObject({ code: "unsupported" });
+    expect(late.writes() + lapsed.writes() + open.writes()).toBe(0);
+    // An earlier or equal expiry is accepted, and the result states what was written.
+    const sooner = new Date("2026-12-24T00:00:00.000Z");
+    expect(
+      await decide({ id: late.id }, { approve: true, expiresAt: sooner }, late.options),
+    ).toMatchObject({ expiresAt: sooner, grants: [{ expiresAt: sooner }] });
+    const same = await pending(request(BOB, ["read"], until(asked)));
+    expect(
+      await decide({ id: same.id }, { approve: true, expiresAt: asked }, same.options),
+    ).toMatchObject({ expiresAt: asked });
+    // Without `now` the system clock decides.
+    const clock = await pending(request(BOB, ["read"], until(new Date("2020-01-01T00:00:00Z"))));
+    const { now: _now, ...realTime } = clock.options;
+    await expect(decide({ id: clock.id }, { approve: true }, realTime)).rejects.toMatchObject({
+      code: "unsupported",
+    });
+    // Grants of one request with different expiries have no single effective expiry.
+    const ctx = await setup();
+    const mixed = await reviewing(
+      ctx,
+      await ctx.seed(
+        [
+          ctx.policy(BOB, ["read"], [ctx.target], until(asked)),
+          ctx.policy(BOB, ["read"], [ctx.other]),
+        ],
+        "AccessRequest",
+      ),
+    );
+    const split = await decide({ id: mixed.id }, { approve: true }, mixed.options);
+    expect(split).not.toHaveProperty("expiresAt");
+    expect(split.grants.map((grant) => grant.expiresAt)).toEqual([asked, undefined]);
+  });
+
+  it("L2: names the agent of every grant and refuses one approval for several agents", async () => {
+    const ctx = await setup();
+    const both = await reviewing(
+      ctx,
+      await ctx.seed(
+        [
+          ctx.policy(BOB, ["read"]),
+          ctx.policy("https://id.example/mallory", ["read", "modify", "create"], [ctx.other]),
+        ],
+        "AccessRequest",
+      ),
+    );
+    await expect(decide({ id: both.id }, { approve: true }, both.options)).rejects.toMatchObject({
+      code: "unsupported",
+      url: both.id,
+    });
+    expect(both.writes()).toBe(0);
+    const one = await pending();
+    const result = await decide({ id: one.id }, { approve: true }, one.options);
+    expect(result.grants).toEqual([
+      { target: one.target, url: expect.any(String), agent: BOB, role: "editor" },
+    ]);
+  });
+
   it("refuses public, role-less, vanished and malformed decisions before writing", async () => {
     const open = await pending(request("http://xmlns.com/foaf/0.1/Agent", ["read"]));
     await expect(decide({ id: open.id }, { approve: true }, open.options)).rejects.toMatchObject({
@@ -580,8 +927,13 @@ describe("LWS decide", () => {
       code: "unsupported",
     });
     const ctx = await pending();
+    const missing = `${ROOT}missing`;
     await expect(
-      decide({ id: `${ROOT}missing` }, { approve: true }, ctx.options),
+      decide(
+        { id: missing },
+        { approve: true },
+        { ...ctx.options, expected: ctx.expected.map((entry) => ({ ...entry, id: missing })) },
+      ),
     ).rejects.toMatchObject({ code: "conflict" });
     await expect(decide({ id: "nope" }, { approve: true }, ctx.options)).rejects.toThrow(TypeError);
     for (const decision of [

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import type { StorageClient } from "@jeswr/storage-client";
 
 /** Detected access-control model; unknown requires caller handling. */
@@ -116,6 +117,20 @@ export interface AccessRequest extends AccessGrant {
   inbox?: string;
 }
 
+/**
+ * One record of an LWS AccessRequestService. Anyone who may post to the service chooses its
+ * content, so a record this package cannot decode is listed as `unreadable` (with no requests)
+ * instead of failing the listing; dismiss it by `id` and `etag`.
+ */
+export interface AccessRequestRecord {
+  id: string;
+  /** The record's validator when it was read; null when the server gave none. */
+  etag: string | null;
+  status: "pending" | "unreadable";
+  /** The decoded requests of a `pending` record; empty for an `unreadable` one. */
+  requests: readonly AccessRequest[];
+}
+
 /** Sharing operations over a discovered storage client. */
 export interface AccessClient {
   model(): "wac" | "acp" | "odrl-grants" | "none";
@@ -124,8 +139,20 @@ export interface AccessClient {
   grants(url: string): Promise<readonly AccessGrant[]>;
   share(url: string, grant: AccessGrant, opts: { inherit?: boolean }): Promise<AccessGrant>;
   revoke(url: string, key: RevocationKey): Promise<void>;
+  /** LWS: the decodable requests. Undecodable records are skipped here; see `requestRecords`. */
   requests(): Promise<readonly AccessRequest[]>;
   request(req: AccessRequest): Promise<{ url: string }>;
+}
+
+/** The client `createAccessClient` returns: `AccessClient` plus per-record request handling. */
+export interface AccessRequestClient extends AccessClient {
+  /** LWS: every listed request record, including the ones that cannot be decoded. */
+  requestRecords(): Promise<readonly AccessRequestRecord[]>;
+  /**
+   * LWS: delete one listed request record without decoding it, conditionally on `etag` (default:
+   * the record's current validator). False when the service does not list `id`.
+   */
+  dismissRequest(id: string, etag?: string): Promise<boolean>;
 }
 
 /** Use the public storage interface; authentication and transport stay in storage-client. */

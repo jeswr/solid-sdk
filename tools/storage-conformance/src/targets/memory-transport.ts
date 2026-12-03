@@ -17,6 +17,7 @@ export async function memoryTransport(storage: StorageClient, webId: string, mod
   let indexEndpoint: string | undefined;
   let searchEndpoint: string | undefined;
   let grantsEndpoint: string | undefined;
+  let requestsEndpoint: string | undefined;
 
   if (solid) {
     const url = accessUrl(storage.root);
@@ -44,6 +45,7 @@ export async function memoryTransport(storage: StorageClient, webId: string, mod
     );
   } else {
     grantsEndpoint = (await storage.create(storage.root, null, { kind: "container" })).url;
+    requestsEndpoint = (await storage.create(storage.root, null, { kind: "container" })).url;
     indexEndpoint = (
       await storage.create(storage.root, '{"type":"TypeIndex","items":[]}', {
         contentType: "application/lws+json",
@@ -151,5 +153,5 @@ export async function memoryTransport(storage: StorageClient, webId: string, mod
       });
     }
   };
-  return { fetch: transport, grantsEndpoint, indexEndpoint, searchEndpoint };
+  return { fetch: transport, grantsEndpoint, requestsEndpoint, indexEndpoint, searchEndpoint };
 }

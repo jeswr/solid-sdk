@@ -6,6 +6,18 @@
     "reason": null
   },
   {
+    "test": "claims:accessRequests",
+    "status": "pass",
+    "feature": "accessRequests",
+    "reason": null
+  },
+  {
+    "test": "claims:liveUpdates",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
     "test": "claims:move",
     "status": "pass",
     "feature": "move",
@@ -244,5 +256,89 @@
     "status": "pass",
     "feature": null,
     "reason": null
+  },
+  {
+    "test": "SC-AUTH-challenge-login-retry",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-AUTH-restore",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-AUTH-logout",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-AUTH-boundary",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-poll-events",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-poll-depth",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-push-events:absence:liveUpdates",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-push-events",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "target-lacks:liveUpdates"
+  },
+  {
+    "test": "SC-NOTIFY-push-reconnect:absence:liveUpdates",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-push-reconnect",
+    "status": "skip",
+    "feature": "liveUpdates",
+    "reason": "target-lacks:liveUpdates"
+  },
+  {
+    "test": "SC-ACCESS-share-listing-revoke",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-ACCESS-second-identity",
+    "status": "skip",
+    "feature": null,
+    "reason": "target-lacks:fixture:second-identity"
+  },
+  {
+    "test": "SC-ACCESS-request-grant:absence:accessRequests",
+    "status": "pass",
+    "feature": "accessRequests",
+    "reason": null
+  },
+  {
+    "test": "SC-ACCESS-request-grant",
+    "status": "skip",
+    "feature": "accessRequests",
+    "reason": "target-lacks:accessRequests"
   }
 ]

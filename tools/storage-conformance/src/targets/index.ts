@@ -2,6 +2,7 @@
 import type { ConformanceTarget } from "../types.js";
 import { cssTarget } from "./css.js";
 import { memoryTarget } from "./memory.js";
+import { sparqLwsTarget } from "./sparq-lws.js";
 import { sparqSolidTarget } from "./sparq-solid.js";
 
 /** Expand memory to both protocols; reject typos rather than silently running no tests. */
@@ -23,9 +24,11 @@ export function selectTargets(selection = "memory,sparq-solid"): ConformanceTarg
               ? [memoryTarget("solid", { accessModel: "acp" })]
               : name === "sparq-solid"
                 ? [sparqSolidTarget]
-                : name === "css"
-                  ? [cssTarget]
-                  : null;
+                : name === "sparq-lws"
+                  ? [sparqLwsTarget]
+                  : name === "css"
+                    ? [cssTarget]
+                    : null;
     if (!selected) throw new TypeError("Unknown conformance target");
     for (const target of selected) targets.set(target.name, target);
   }

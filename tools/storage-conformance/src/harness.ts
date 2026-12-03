@@ -6,10 +6,19 @@ import type {
   ConformanceCase,
   ConformanceTarget,
   FeatureName,
+  FixtureName,
   ReportRow,
   RunningTarget,
   TargetReport,
 } from "./types.js";
+
+/** A target whose server is not installed here: reported as a skip, never as a pass. */
+export class TargetUnavailableError extends Error {
+  constructor(readonly missing: string) {
+    super("Conformance target unavailable");
+    this.name = "TargetUnavailableError";
+  }
+}
 
 /** Compare independent target claims with discovery; evidence strings are diagnostics only. */
 export function compareClaims(claims: Partial<Features>, features: Features): ReportRow[] {
@@ -37,6 +46,15 @@ export async function evaluateCase(
   target: RunningTarget,
   features: Features,
 ): Promise<ReportRow[]> {
+  if (scenario.pending !== undefined)
+    return [
+      {
+        test: scenario.id,
+        status: "skip",
+        feature: null,
+        reason: `sparq-ask-pending:${scenario.pending}`,
+      },
+    ];
   const missing = [...new Set(scenario.requires)].filter(
     (key) => features[key].state !== "available",
   );
@@ -69,6 +87,23 @@ export async function evaluateCase(
     });
     return rows;
   }
+  // Fixtures are harness facilities, not server capabilities: nothing can be advertised or probed.
+  const present: Record<FixtureName, boolean> = {
+    auth: target.auth !== undefined,
+    "second-identity": target.secondIdentity !== undefined,
+    "outbound-network": target.outboundNetwork !== false,
+    restart: target.restart !== undefined,
+  };
+  const lacking = [...new Set(scenario.needs ?? [])].filter((name) => !present[name]);
+  if (lacking.length)
+    return [
+      {
+        test: scenario.id,
+        status: "skip",
+        feature: null,
+        reason: `target-lacks:fixture:${lacking.join(",")}`,
+      },
+    ];
   try {
     // No skip return value is accepted for an advertised capability.
     const result: unknown = await scenario.run(target);
@@ -98,12 +133,22 @@ export async function runTarget(
   try {
     running = await target.start();
   } catch (error) {
-    report.results.push({
-      test: "start",
-      status: "fail",
-      feature: null,
-      reason: error instanceof CapabilitiesError ? `start-failed:${error.code}` : "start-failed",
-    });
+    report.results.push(
+      error instanceof TargetUnavailableError && /^[A-Z][A-Z0-9_]*$/.test(error.missing)
+        ? {
+            test: "start",
+            status: "skip",
+            feature: null,
+            reason: `target-unavailable:${error.missing}`,
+          }
+        : {
+            test: "start",
+            status: "fail",
+            feature: null,
+            reason:
+              error instanceof CapabilitiesError ? `start-failed:${error.code}` : "start-failed",
+          },
+    );
     return report;
   }
   try {

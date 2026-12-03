@@ -1,10 +1,44 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+
+import type { PodAuth } from "@jeswr/pod-auth";
 import type { Features } from "@jeswr/storage-capabilities";
 import type { AuthFetch, StorageClient } from "@jeswr/storage-client";
 
 /** Capability keys that can gate an operation (`protocol` is not a feature). */
 export type FeatureName = Exclude<keyof Features, "protocol">;
+
+/** Harness fixtures that are not storage features; a target without one skips, visibly. */
+export type FixtureName = "auth" | "second-identity" | "outbound-network" | "restart";
+
+/** One browser profile: persistent session stores shared by every PodAuth it opens. */
+export interface AuthProfile {
+  /** A new signed-out PodAuth over the profile's stores, like a page reload. */
+  open(): PodAuth;
+  /** Interactive authorization round-trips completed in this profile. */
+  interactions(): number;
+}
+
+/** Sign-in fixture for SC-AUTH: a protected resource, its identity and an observed transport. */
+export interface AuthFixture {
+  /** Answers 401 without credentials and 2xx with the fixture account's. */
+  protectedUrl: string;
+  /** Another host, outside the credential boundary; it must answer without credentials. */
+  foreignUrl: string;
+  expected: { webId: string | null; protocol: "solid-oidc" | "lws" };
+  /**
+   * The first request after a restore needs one more authorization round-trip. True for the LWS
+   * ID-token subject when the provider's refresh grant returns no ID token to exchange.
+   */
+  reauthorizesAfterRestore?: boolean;
+  /** Route PodAuth's transport through the fixture for the duration; returns the undo. */
+  install(): () => void;
+  /** Unauthenticated request through the same transport. */
+  anonymous: typeof fetch;
+  profile(): AuthProfile;
+  /** Requests carrying Authorization or DPoP that reached the given origin. */
+  credentialed(origin: string): number;
+}
 
 /** A running, isolated target. Fixed-owner targets must refuse a second identity. */
 export interface RunningTarget {
@@ -26,7 +60,25 @@ export interface RunningTarget {
   /** Count calls at the injected storage transport, for before-request refusals. */
   requestCount?(): number;
   /** Trusted fixture routes used to probe services independently of advertisements. */
-  serviceEndpoints?: { trash: string; versioning: string; typeSearch?: string };
+  serviceEndpoints?: {
+    trash: string;
+    versioning: string;
+    typeSearch?: string;
+    accessRequests?: string;
+  };
+  /** Present when the target can run interactive sign-in against its own challenge. */
+  auth?: AuthFixture;
+  /** A distinct principal that `authFetchFor` really authenticates, never the owner again. */
+  secondIdentity?: { webId: string };
+  /**
+   * False when the server process cannot reach the public network it needs. CSS dereferences
+   * the W3C notifications JSON-LD context for every subscription request.
+   */
+  outboundNetwork?: boolean;
+  /** Stop the server process and start it again over the same data (SQ-1). */
+  restart?(): Promise<void>;
+  /** HTTP/WS is acceptable only for a literal-loopback fixture server. */
+  allowInsecureLoopback?: boolean;
   /** The memory Solid fixture can also exercise ACP without changing network targets. */
   accessModel?: "wac" | "acp";
   stop(): Promise<void>;
@@ -45,6 +97,10 @@ export type SupportProbe = (target: RunningTarget) => Promise<boolean>;
 export interface ConformanceCase {
   id: string;
   requires: readonly FeatureName[];
+  /** Fixtures the scenario cannot run without; a target lacking one skips with a reason. */
+  needs?: readonly FixtureName[];
+  /** A sparq ask (ADR-008 Part B) the scenario waits for; it is reported, never run. */
+  pending?: string;
   run(target: RunningTarget): Promise<void>;
   /** Required for every missing prerequisite; success without advertisement fails. */
   checks?: Partial<Record<FeatureName, SupportProbe>>;
