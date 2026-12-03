@@ -33,15 +33,19 @@ const orderMessage = z.strictObject({
 const signedOrderMessage = z.strictObject({ order: orderMessage, signature: signatureSchema });
 type OrderMessage = z.infer<typeof orderMessage>;
 
-export function signOrderMessage(
-  claims: Omit<OrderMessage, "type" | "version">,
-  key: Uint8Array,
-): string {
-  const order = orderMessage.parse({
+export function validateOrderMessage(claims: Omit<OrderMessage, "type" | "version">) {
+  return orderMessage.parse({
     ...claims,
     type: "x402-onchain-order",
     version: PAYEE_RECEIPT_PROFILE_VERSION,
   });
+}
+
+export function signOrderMessage(
+  claims: Omit<OrderMessage, "type" | "version">,
+  key: Uint8Array,
+): string {
+  const order = validateOrderMessage(claims);
   return encodeJson({ order, signature: signWalletMessage(canonicalJson(order), key) }, "base64");
 }
 

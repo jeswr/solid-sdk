@@ -45,7 +45,14 @@ export function readHostView(host: EngineHost) {
     usedLive: host.usedLive,
     halted: host.halted,
     stopped: host.stopped,
-    ...(import.meta.env.MODE === "real" ? { counterStatus: host.counterStatus } : {}),
+    ...(import.meta.env.MODE === "real"
+      ? {
+          counterStatus: host.counterStatus,
+          wallet: host.wallet,
+          testSpend: host.testSpend,
+          canReconcilePayment: host.canReconcilePayment,
+        }
+      : {}),
     notices: host.notices,
     meters,
     receipts: host.receipts(),
@@ -99,6 +106,8 @@ function commands(
     searchProducts: host.tools.searchProducts,
     buyProduct: host.tools.buyProduct,
     explainRules: host.tools.explainRules,
+    ...(import.meta.env.MODE === "real" ? { reconcilePayment: () => host.reconcilePayment() } : {}),
+
     compareLenders: host.tools.compareLenders,
     applyForDecision: host.tools.applyForDecision,
   };

@@ -107,6 +107,21 @@ async function baseSepoliaRpc({ rpcUrl, fetch: rpcTransport }: RpcOptions) {
   return rpc;
 }
 type ChainRpc = Awaited<ReturnType<typeof baseSepoliaRpc>>;
+/** Fail before signing if the configured RPC does not identify itself as Base Sepolia. */
+export async function verifyBaseSepoliaRpc(options: RpcOptions): Promise<void> {
+  await baseSepoliaRpc(options);
+}
+
+/** Read the configured Base Sepolia token, returning its atomic USDC units. */
+export async function readTestnetUsdcBalance(options: RpcOptions, account: string) {
+  const rpc = await baseSepoliaRpc(options);
+  const data = `0x70a08231${addressTopic(addressSchema.parse(account)).slice(2)}`;
+  const balance = bytes32Schema.parse(
+    await rpc("eth_call", [{ to: BASE_SEPOLIA_USDC.asset, data }, "latest"]),
+  );
+  return BigInt(balance).toString();
+}
+
 const hexQuantity = (value: bigint) => `0x${value.toString(16)}`;
 
 async function blockAt(rpc: ChainRpc, height: bigint | "latest" | "finalized") {
@@ -327,10 +342,12 @@ async function finalizedUnused(
 export async function reconcileTransferOnChain({
   expected,
   checkFinality = false,
+  signedAt,
   ...options
 }: RpcOptions & {
   expected: ExpectedTransfer;
   checkFinality?: boolean;
+  signedAt?: number;
 }): Promise<TransferReconciliation> {
   try {
     const order = expectedSchema.parse(expected);
@@ -356,7 +373,9 @@ export async function reconcileTransferOnChain({
     // block-range caps, including when the missing receipt is discovered after expiry.
     const tip = await blockAt(rpc, "latest");
     const head = BigInt(tip.number);
-    const first = await firstBlockAtOrAfter(rpc, startTime + 1n, head);
+    const searchStart = signedAt === undefined ? startTime + 1n : BigInt(signedAt);
+    if (searchStart <= startTime || searchStart >= endTime) throw new Error();
+    const first = await firstBlockAtOrAfter(rpc, searchStart, head);
     const end =
       endTime > BigInt(tip.timestamp) ? head + 1n : await firstBlockAtOrAfter(rpc, endTime, head);
     const topics = [authorizationUsedTopic, payer, nonce];

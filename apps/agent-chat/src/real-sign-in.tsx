@@ -14,6 +14,15 @@ const callbackPath = "errand-auth-callback.html";
 const signInFailed = "Could not sign in to your pod. Check your WebID and try again.";
 const noStorage = "Your WebID must identify one Solid storage on the configured pod server.";
 
+/** The worker proves a CSP block for these configured origins on startup. */
+export function isTestModeIssuer(issuer: string, podOrigin: string, configuredOrigin?: string) {
+  const origin = URL.parse(issuer)?.origin;
+  return (
+    origin !== undefined &&
+    (origin === podOrigin || origin === URL.parse(configuredOrigin ?? "")?.origin)
+  );
+}
+
 export function waitForCode(popup: Window, authorization: URL, callback: URL, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
     const stop = (result?: string) => {
@@ -104,6 +113,16 @@ export function realPodSignIn(
         identity.storages.length !== 1
       ) {
         setMessage(noStorage);
+        return;
+      }
+      if (
+        !isTestModeIssuer(
+          identity.issuer,
+          allowedPodOrigin,
+          import.meta.env.VITE_ERRAND_OIDC_ORIGIN,
+        )
+      ) {
+        setMessage("The signed-in identity provider must match the configured test mode origin.");
         return;
       }
       const counter = await createRealPodCounter({

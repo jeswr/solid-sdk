@@ -20,6 +20,8 @@ export interface StoredShopOrder {
   method: string;
   resource: string;
   receiptPolicy: string;
+  /** Unix seconds when the authorization was signed. Older records lack this field. */
+  signedAt?: number;
   payload: PaymentPayload;
   objects: ProtocolObjects;
 }
@@ -73,7 +75,7 @@ export interface ShopOrderStore {
   voidCompletion(orderId: string, revision: number, nonceKey: string): MaybePromise<boolean>;
 }
 
-/** Single-process implementation for tests. */
+/** Test-only, single-process store. Production payers require durable storage. */
 export class InMemoryShopOrderStore implements ShopOrderStore {
   private readonly records = new Map<string, ShopOrderRecord>();
   private readonly onceKeys = new Set<string>();

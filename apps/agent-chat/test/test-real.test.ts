@@ -49,19 +49,21 @@ it("reads the configured catalogue and product page with a credential-free, redi
     }),
   ]);
   expect(await world.productPage(item.id)).toEqual(item);
-  expect(fetchShop.mock.calls).toEqual(
+  expect(fetchShop.mock.calls.map(([input, init]) => [new Request(input).url, init])).toEqual(
     ["/api/catalogue", "/api/products/sticker-1"].map((path) => [
-      new URL(path, shop),
-      {
-        method: "GET",
+      new URL(path, shop).href,
+      expect.objectContaining({
         credentials: "omit",
         redirect: "error",
-        headers: { accept: "application/json" },
-      },
+        referrerPolicy: "no-referrer",
+      }),
     ]),
   );
   await expect(world.productPage("..")).rejects.toThrow("Invalid product identifier");
-  await expect(world.buyProduct(item.id)).rejects.toThrow("payment rail not wired yet");
+  await expect(world.buyProduct(item.id)).resolves.toMatchObject({
+    status: "blocked",
+    reason: expect.stringContaining("not configured"),
+  });
   expect(fetchShop).toHaveBeenCalledTimes(2);
 });
 
@@ -242,7 +244,10 @@ it("uses the gated networked world in the worker and keeps simulated purchases, 
     expect(fetchShop).not.toHaveBeenCalled();
     await host.setMandate(await host.mandateDraft(), verified);
     expect(await host.tools.searchProducts("sticker")).toMatchObject([{ id: item.id }]);
-    await expect(host.tools.buyProduct("p:socks")).rejects.toThrow("payment rail not wired yet");
+    await expect(host.tools.buyProduct("p:socks")).resolves.toMatchObject({
+      status: "blocked",
+      reason: expect.stringContaining("not configured"),
+    });
     await expect(host.tools.compareLenders()).rejects.toThrow(/unavailable/i);
     await expect(host.tools.applyForDecision("org:north")).rejects.toThrow(/unavailable/i);
     await expect(host.compactTrace()).rejects.toThrow(/trace export is unavailable/i);
@@ -333,7 +338,8 @@ async function openModelSession(fetch: typeof globalThis.fetch) {
 it("completes a proxy tool-use turn through the worker's networked catalogue", async () => {
   const outbound: Record<string, unknown>[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    if (input.toString() === `${shop}/api/catalogue`) return Response.json({ items: [item] });
+    if ((input instanceof Request ? input.url : String(input)) === `${shop}/api/catalogue`)
+      return Response.json({ items: [item] });
     expect(input.toString()).toBe(modelEndpoint);
     expect(init?.credentials).toBe("omit");
     expect(new Headers(init?.headers).has("authorization")).toBe(false);
@@ -350,11 +356,9 @@ it("completes a proxy tool-use turn through the worker's networked catalogue", a
   const session = await openModelSession(fetch);
   try {
     await session.send("Search for the test sticker");
-    expect(fetch.mock.calls.map(([url]) => url.toString())).toEqual([
-      modelEndpoint,
-      `${shop}/api/catalogue`,
-      modelEndpoint,
-    ]);
+    expect(
+      fetch.mock.calls.map(([url]) => (url instanceof Request ? url.url : String(url))),
+    ).toEqual([modelEndpoint, `${shop}/api/catalogue`, modelEndpoint]);
     expect(outbound[1]).toMatchObject({
       model: "test-model",
       messages: expect.arrayContaining([

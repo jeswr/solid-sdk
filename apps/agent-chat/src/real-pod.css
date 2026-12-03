@@ -11,3 +11,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.test-wallet {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

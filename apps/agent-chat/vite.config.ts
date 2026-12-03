@@ -148,15 +148,23 @@ function testRealHtml(env: Record<string, string>): Plugin {
     const loopback = url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (
       !url ||
-      (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) ||
+      (url.protocol !== "https:" &&
+        !(url.protocol === "http:" && loopback && key !== "VITE_ERRAND_RPC_URL")) ||
       !validOrigin.test(url.origin) ||
       url.username ||
       url.password ||
       value.includes("?") ||
       value.includes("#") ||
-      (key.endsWith("_ORIGIN") && url.pathname !== "/")
+      (key.endsWith("_ORIGIN") && url.pathname !== "/") ||
+      (key === "VITE_ERRAND_SHOP_ORIGIN" && value !== url.origin)
     )
-      throw new Error(`Invalid ${key}. Use a public HTTPS URL or a local HTTP test URL.`);
+      throw new Error(
+        `Invalid ${key}. ${
+          key === "VITE_ERRAND_RPC_URL"
+            ? "Use a Base Sepolia HTTPS RPC endpoint."
+            : "Use a public HTTPS URL or a local HTTP test URL."
+        }`,
+      );
     origins.set(key, url.origin);
   }
   const origin = origins.get("VITE_ERRAND_REAL_ORIGIN");
@@ -164,15 +172,19 @@ function testRealHtml(env: Record<string, string>): Plugin {
   const podOrigin = origins.get("VITE_ERRAND_POD_ORIGIN");
   if (!podOrigin) throw new Error("Set VITE_ERRAND_POD_ORIGIN for the test-real build.");
   const issuerOrigin = origins.get("VITE_ERRAND_OIDC_ORIGIN");
-  const workerOrigins = [
-    origins.get("VITE_ERRAND_SHOP_ORIGIN"),
-    origins.get("VITE_ERRAND_RPC_URL"),
-  ].filter((value): value is string => value !== undefined);
+  const shopOrigin = origins.get("VITE_ERRAND_SHOP_ORIGIN");
+  if (!shopOrigin) throw new Error("Set VITE_ERRAND_SHOP_ORIGIN for the test-real build.");
+  const rpcOrigin = origins.get("VITE_ERRAND_RPC_URL");
+  if (!rpcOrigin) throw new Error("Set VITE_ERRAND_RPC_URL for the test-real build.");
+  const confirmations = env.VITE_ERRAND_MIN_CONFIRMATIONS ?? "1";
+  if (!/^(1|3|6|12|32)$/.test(confirmations))
+    throw new Error("VITE_ERRAND_MIN_CONFIRMATIONS must be 1, 3, 6, 12 or 32.");
+  const workerOrigins = [shopOrigin, rpcOrigin];
   if (workerOrigins.some((value) => value === podOrigin || value === issuerOrigin))
     throw new Error(
       "The test-real worker origins must be separate from the pod and identity provider.",
     );
-  const workerConnect = workerOrigins.length ? [...new Set(workerOrigins)].join(" ") : "'none'";
+  const workerConnect = [...new Set(workerOrigins)].join(" ");
   const workerPolicy = `default-src 'none'; script-src 'self'; worker-src 'none'; connect-src ${workerConnect}`;
   origins.delete("VITE_ERRAND_REAL_ORIGIN");
   return {
@@ -206,6 +218,17 @@ function testRealHtml(env: Record<string, string>): Plugin {
           type: "asset",
           fileName: "_headers",
           source: `${workerUrl}\n  ${cspHeader}: ${workerPolicy}\n`,
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: "vercel.json",
+          source: `${JSON.stringify(
+            {
+              headers: [{ source: workerUrl, headers: [{ key: cspHeader, value: workerPolicy }] }],
+            },
+            null,
+            2,
+          )}\n`,
         });
         const source = page.source.replace(policyMeta, (_meta, policy: string) => {
           const connect = ["connect-src 'self'", ...new Set(origins.values())].join(" ");

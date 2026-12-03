@@ -87,6 +87,8 @@ export type Authorize = (
 ) => Promise<AuthorizationResult>;
 
 export interface EngineOpenOptions {
+  /** Test seam for the worker-owned payment IndexedDB transaction. */
+  readonly testRealTransaction?: import("../storage.js").TestRealTransaction;
   readonly commit: string;
   readonly demoMode?: boolean;
   readonly mode?: AppMode;
@@ -690,6 +692,23 @@ function ledgerEvidence(
           period: record.period,
           amountMinor: record.amountMinor,
         });
+    }
+    if (
+      import.meta.env.MODE === "real" &&
+      record.type === "errand-x402-release" &&
+      text(record.releaseId)
+    ) {
+      const reservation = reservations.get(record.releaseId);
+      if (
+        !reservation ||
+        reservation.period !== record.period ||
+        reservation.amountMinor !== record.amountMinor
+      )
+        corrupt();
+      const remaining = (totals.get(reservation.period) ?? 0) - reservation.amountMinor;
+      if (remaining < 0) corrupt();
+      totals.set(reservation.period, remaining);
+      reservations.delete(record.releaseId);
     }
     if (
       record.type === "mandate-revoked" &&

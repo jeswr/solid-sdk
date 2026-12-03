@@ -38,6 +38,8 @@ pnpm --filter @jeswr/app-errand-test-shop dev
 
 Use a separate Vercel project for the shop subdomain. Select `apps/errand-test-shop` as the project root, enable inclusion of files outside the project root for monorepo dependencies, and select Node.js 24.x. Use the checked-in `vercel.json` build command and rewrites. Set `ERRAND_SHOP_ORIGIN` to the exact HTTPS shop origin and allow the exact Errand origin in `ERRAND_SHOP_ALLOWED_ORIGINS`. Set the private JWK as a sensitive environment variable. After an authorized deployment, check the identity, catalogue, preflight and initial 402 on the configured domain.
 
+Set `ERRAND_SHOP_RPC_URL` and `ERRAND_SHOP_MIN_CONFIRMATIONS` in the deployed shop to recover receipts after an ambiguous settlement.
+
 Each function instance keeps its own nonce and response cache. The USDC contract enforces single use across function instances. Share a durable seller nonce store across instances to retain pending settlement and receipt state through cold starts. The Base Sepolia payer uses its own configured confirmation threshold. The receipt profile remains a sketch pending vocabulary publication.
 
 The payer sends a wallet-signed `ANSWERABLE-ORDER` header alongside the standard `PAYMENT-SIGNATURE` header. The shop returns the Ed25519 Answerable receipt in the JSON body. Any `PAYMENT-RESPONSE` header carries standard facilitator evidence. The payer uses its configured RPC to check the signed receipt's transaction against the stored order.

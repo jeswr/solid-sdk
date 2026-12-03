@@ -86,6 +86,7 @@ export interface ToolGateStop extends GateStop {
 
 export interface PurchaseReceipt {
   readonly orderRef: string;
+  readonly transaction?: string;
   readonly store: string;
   readonly storeId: string;
   readonly items: readonly { name: string; price: ToolMoney }[];
@@ -95,6 +96,7 @@ export interface PurchaseReceipt {
 export interface PurchaseProgress {
   readonly status: "approval" | "trust" | "settled" | "blocked";
   readonly intervention?: GateStop;
+  readonly reason?: string;
   readonly receipt?: PurchaseReceipt;
 }
 

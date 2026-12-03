@@ -69,12 +69,21 @@ it("keeps the core-facing tool surface separate from runtime and host internals"
   walk(core);
 });
 
-it("imports the engine solely through its host entry point", () => {
-  const referenced = ts.sys.readDirectory(dir, [".ts"]).flatMap((file) =>
-    imports(file).filter((specifier) => {
+it("limits engine imports to the host entry and the worker's x402 payer API", () => {
+  const payer = "@jeswr/agent-reference/settlement/x402/browser-payer";
+  const payerFiles = ["networked-world.ts", "real-payment-storage.ts", "real-wallet.ts"].map(
+    (file) => resolve(dir, file),
+  );
+  for (const file of ts.sys.readDirectory(dir, [".ts"])) {
+    const referenced = imports(file).filter((specifier) => {
       const target = ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule;
       return engineSpecifier.test(specifier) || enginePath.test(target?.resolvedFileName ?? "");
-    }),
-  );
-  expect(new Set(referenced)).toEqual(new Set(["@jeswr/agent-reference/host"]));
+    });
+    for (const specifier of referenced) {
+      const allowed = payerFiles.includes(file)
+        ? ["@jeswr/agent-reference/host", payer]
+        : ["@jeswr/agent-reference/host"];
+      expect(allowed, file).toContain(specifier);
+    }
+  }
 });

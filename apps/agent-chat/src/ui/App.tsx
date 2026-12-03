@@ -198,7 +198,20 @@ export function App({
         {engine.demoMode && <span className="demo-label">Demo: Face ID simulated</span>}
         {import.meta.env.MODE === "real" && engine.testReal && (
           <>
-            <span className="demo-label">Test mode: testnet money only</span>
+            <span className="demo-label">Test money only</span>
+            {state.wallet && (
+              <span className="test-wallet">
+                <code title="Base Sepolia wallet address">{state.wallet.address}</code>
+                <span>
+                  {state.wallet.balance === undefined
+                    ? "USDC balance unavailable"
+                    : `${state.wallet.balance} USDC`}
+                </span>
+              </span>
+            )}
+            {state.testSpend !== undefined && state.testSpend > 0 && (
+              <span>Spent {(state.testSpend / 100).toFixed(2)} USDC</span>
+            )}
             {podHeader}
           </>
         )}
@@ -220,6 +233,17 @@ export function App({
       </header>
 
       <main className="main">
+        {import.meta.env.MODE === "real" && state.canReconcilePayment && (
+          <div className="column">
+            <button
+              type="button"
+              onClick={() => void engine.reconcilePayment()}
+              disabled={state.working || state.readOnly || state.stopped}
+            >
+              Reconcile test payment
+            </button>
+          </div>
+        )}
         {import.meta.env.MODE === "real" && ready && state.counterStatus === "unverifiable" && (
           <p className="column muted" role="status">
             {POD_UNVERIFIED}

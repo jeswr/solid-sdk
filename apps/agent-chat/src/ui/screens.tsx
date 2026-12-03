@@ -37,7 +37,7 @@ export function CanDo({
         {state.rules.length === 0 && (
           <div className="card card-pad muted" style={{ fontSize: 15 }}>
             {testReal
-              ? "Test shop payments are unavailable."
+              ? "Errand asks before each test shop purchase until you set a spending limit."
               : `No spending limits yet, so ${AGENT_NAME} asks before every purchase. You can set one from any purchase.`}
           </div>
         )}

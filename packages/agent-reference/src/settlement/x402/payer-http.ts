@@ -152,6 +152,7 @@ export class ShopHttpTransport {
       fetch: this.rpcFetch,
       expected: this.chainOrder(order),
       checkFinality: this.expired(order, now),
+      signedAt: order.signedAt,
     });
   }
 
@@ -189,6 +190,18 @@ export class ShopHttpTransport {
       }
     }
     throw new SettlementError("pending");
+  }
+
+  /** Recover a receipt for an observed transfer using the original signed headers only. */
+  async recoverReceipt(
+    order: StoredShopOrder,
+    signature: string,
+    correlation: string,
+    now: number,
+  ) {
+    if (this.expired(order, now)) throw new SettlementError("expired-pending");
+    const request = this.snapshot(new Request(order.resource, { method: order.method }));
+    return this.sendPayment(request, signature, correlation);
   }
 
   private async sendPayment(

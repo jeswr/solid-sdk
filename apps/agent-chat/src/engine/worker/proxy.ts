@@ -243,6 +243,22 @@ export class WorkerHost {
     return this.#view.halted || !!this.#failure;
   }
 
+  get wallet() {
+    return import.meta.env.MODE === "real" ? this.#view.wallet : undefined;
+  }
+
+  get testSpend() {
+    return import.meta.env.MODE === "real" ? this.#view.testSpend : undefined;
+  }
+
+  get canReconcilePayment() {
+    return import.meta.env.MODE === "real" && this.#view.canReconcilePayment;
+  }
+
+  reconcilePayment() {
+    return import.meta.env.MODE === "real" ? this.#call("reconcilePayment", []) : Promise.resolve();
+  }
+
   get counterStatus() {
     return import.meta.env.MODE === "real" ? this.#view.counterStatus : undefined;
   }

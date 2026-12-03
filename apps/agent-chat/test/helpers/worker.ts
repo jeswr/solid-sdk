@@ -4,11 +4,24 @@ import type { EngineHost } from "../../src/engine/host/host.js";
 import type { ClientEndpoint, FromHost, ToHost } from "../../src/engine/worker/protocol.js";
 import { serveEngineHost } from "../../src/engine/worker/serve.js";
 
-export function channelWorker(open?: typeof EngineHost.open, inspect?: (message: ToHost) => void) {
+export function channelWorker(
+  open?: typeof EngineHost.open,
+  inspect?: (message: ToHost) => void,
+  inspectOutput?: (message: FromHost) => void,
+) {
   const { port1: client, port2: server } = new MessageChannel();
   server.start();
   client.start();
-  serveEngineHost(server, open);
+  serveEngineHost(
+    {
+      addEventListener: server.addEventListener.bind(server),
+      postMessage(message: FromHost) {
+        inspectOutput?.(message);
+        server.postMessage(message);
+      },
+    },
+    open,
+  );
   return {
     postMessage(message) {
       inspect?.(message);
@@ -24,19 +37,29 @@ export function channelWorker(open?: typeof EngineHost.open, inspect?: (message:
   } satisfies ClientEndpoint;
 }
 
-export function bundledWorker(module: string): ClientEndpoint {
+export function bundledWorker(module: string, emulatePolicy = false): ClientEndpoint {
   const worker = new NodeWorker(
     `
       const { parentPort, workerData } = require("node:worker_threads");
+      const events = new EventTarget();
+      if (workerData.emulatePolicy)
+        globalThis.fetch = async (url) => {
+          events.dispatchEvent(Object.assign(new Event("securitypolicyviolation"), {
+            effectiveDirective: "connect-src", blockedURI: new URL(url).origin, disposition: "enforce",
+          }));
+          throw new TypeError("Blocked by CSP");
+        };
       globalThis.self = {
         addEventListener: (type, receive) => {
           if (type === "message") parentPort.on("message", (data) => receive({ data }));
+          else events.addEventListener(type, receive);
         },
+        removeEventListener: events.removeEventListener.bind(events),
         postMessage: (message) => parentPort.postMessage(message),
       };
-      import(workerData).catch((error) => { throw error; });
+      import(workerData.module).catch((error) => { throw error; });
     `,
-    { eval: true, workerData: module },
+    { eval: true, workerData: { module, emulatePolicy } },
   );
   let alive = true;
   return {

@@ -1,6 +1,40 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-flag)
 import { money } from "@jeswr/agent-consent";
-import type { ProductQuery, PurchaseProgress, World } from "./tools.js";
+import { digestOf, type SigningKey } from "@jeswr/agent-reference/host";
+import {
+  accountIri,
+  addressFromKey,
+  addressSchema,
+  BASE_SEPOLIA_USDC,
+  boundedFetch,
+  type HttpExchange,
+  header,
+  type PaymentAgreementNode,
+  type PaymentFacts,
+  paymentDigest,
+  publishProtocolKey,
+  readBoundedJson,
+  realHeaders,
+  SettledWithoutReceiptError,
+  SettlementError,
+  ShopHttpTransport,
+  shopReceiptIdentity,
+  transportUrl,
+  verifyBaseSepoliaRpc,
+  X402_HEADERS,
+  X402Suite,
+  x402HttpInvoiceId,
+} from "@jeswr/agent-reference/settlement/x402/browser-payer";
+import { type TestRealTransaction, testRealTransaction } from "../storage.js";
+import { IndexedDbShopOrderStore } from "./real-payment-storage.js";
+import { testWallet } from "./real-wallet.js";
+import type { ProductQuery, PurchaseProgress } from "./tools.js";
+
+export const TEST_SHOP = "urn:errand:payment-provider";
+export const HARD_CODED_TEST_PRODUCTS = {
+  sticker: "Test sticker",
+  postcard: "Test postcard",
+} as const;
 
 interface TestShopProduct {
   readonly id: string;
@@ -18,8 +52,9 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 function readProduct(value: unknown, expectedId?: string) {
-  const { id, name, price, description } = record(value);
-  const { amount, currency } = record(price);
+  const { id, name, price, description = "", currency: flatCurrency } = record(value);
+  const { amount, currency } =
+    typeof price === "string" ? { amount: price, currency: flatCurrency } : record(price);
   if (
     typeof id !== "string" ||
     !validId.test(id) ||
@@ -33,7 +68,6 @@ function readProduct(value: unknown, expectedId?: string) {
     throw new Error("Invalid test shop product.");
   try {
     const product: TestShopProduct = { id, name, price: { amount, currency }, description };
-    // Catalogue prices are display amounts. Settlement units belong to the future payment adapter.
     const { minor } = money(amount, currency === "USDC" ? "USD" : currency);
     return { product, price: { minor, currency } };
   } catch {
@@ -41,54 +75,318 @@ function readProduct(value: unknown, expectedId?: string) {
   }
 }
 
+interface Quote {
+  readonly nonce: string;
+  readonly request: string;
+  readonly exchange: HttpExchange;
+  readonly productId: keyof typeof HARD_CODED_TEST_PRODUCTS;
+  readonly amount: string;
+  readonly minor: number;
+  readonly maxTimeoutSeconds: number;
+  readonly payTo: string;
+  readonly identity: Awaited<ReturnType<typeof shopReceiptIdentity>>;
+  readonly chatId?: string;
+}
+
+export interface PreparedShopPurchase extends Quote {
+  readonly invoiceSeed: string;
+  readonly reference: string;
+  readonly account: string;
+}
+
+function prepare(quote: Quote): PreparedShopPurchase {
+  const invoiceSeed = `urn:errand:x402:${digestOf(quote)}`;
+  return {
+    ...quote,
+    invoiceSeed,
+    reference: x402HttpInvoiceId(invoiceSeed, { method: "POST", url: quote.request }),
+    account: accountIri(quote.payTo, BASE_SEPOLIA_USDC.network),
+  };
+}
+
+export function paymentFailure(error: unknown): string {
+  if (error instanceof SettledWithoutReceiptError)
+    return `The test transfer ${error.txHash} has no verified shop receipt.`;
+  if (error instanceof SettlementError) {
+    if (error.protocolCode === "receipt-mismatch") return "The shop receipt did not verify.";
+    if (error.reason === "pending") return "The test transfer is awaiting on-chain confirmation.";
+    if (error.reason === "finalized-unused")
+      return "The authorization expired unused on Base Sepolia.";
+  }
+  return "The test payment could not be verified.";
+}
+
 export function networkedWorld({
   origin,
+  rpcUrl,
+  minimumConfirmations = 1,
+  transaction = testRealTransaction(),
+  checkout,
   fetch: fetchShop = (input, init) => globalThis.fetch(input, init),
 }: {
   origin?: string;
+  rpcUrl?: string;
+  minimumConfirmations?: number;
   fetch?: typeof fetch;
+  transaction?: TestRealTransaction;
+  checkout?: (purchase: PreparedShopPurchase) => Promise<PurchaseProgress>;
 }) {
+  const orders = new IndexedDbShopOrderStore(transaction);
+  const wallet = rpcUrl ? testWallet(transaction, rpcUrl, fetchShop) : undefined;
+  const http = () => {
+    if (!origin || !rpcUrl) throw new Error("The test payment rail is not configured.");
+    const url = transportUrl(origin);
+    if (url.origin !== origin) throw new Error("The test shop origin is invalid.");
+    return { origin, rpcUrl, minimumConfirmations, orders, fetch: fetchShop, rpcFetch: fetchShop };
+  };
+
   async function read(path: string): Promise<unknown> {
     if (!origin) throw new Error("The test shop is not configured.");
     try {
-      const response = await fetchShop(new URL(path, origin), {
-        method: "GET",
-        credentials: "omit",
-        redirect: "error",
-        headers: { accept: "application/json" },
-      });
-      if (response.ok) return await response.json();
+      return await boundedFetch(
+        fetchShop,
+        new Request(new URL(path, origin)),
+        {},
+        async (response, signal) => {
+          if (!response.ok) throw new Error();
+          return readBoundedJson(response, 65_536, signal);
+        },
+        10_000,
+      );
     } catch {
-      // Keep transport details and the raw response out of the model and the UI.
+      throw new Error("The test shop could not be read.");
     }
-    throw new Error("The test shop could not be read.");
+  }
+
+  async function readPurchase(reference: string) {
+    const saved = await transaction("readonly", (store) =>
+      store.get<Quote>(`x402:quote:${reference}`),
+    );
+    if (!saved) return;
+    const purchase = prepare(saved);
+    if (
+      purchase.reference !== reference ||
+      new URL(purchase.request).origin !== origin ||
+      !(purchase.productId in HARD_CODED_TEST_PRODUCTS)
+    )
+      return;
+    return purchase;
+  }
+
+  async function suite(
+    purchase: PreparedShopPurchase,
+    payer: string,
+    signer: SigningKey,
+    now: () => Date,
+    signing: boolean,
+  ) {
+    if (!wallet) throw new Error("The test wallet is unavailable.");
+    const settlementKey = await wallet.open();
+    const account = addressFromKey(settlementKey);
+    const options = http();
+    if (signing) await verifyBaseSepoliaRpc({ rpcUrl: options.rpcUrl, fetch: options.rpcFetch });
+    const keyStatement = signing
+      ? await publishProtocolKey(signer, {
+          type: "SettlementKey",
+          party: payer,
+          suite: "x402",
+          algorithm: "secp256k1",
+          publicKey: account,
+          validFrom: now().toISOString(),
+          validUntil: new Date(now().getTime() + 3_600_000).toISOString(),
+        })
+      : undefined;
+    return new X402Suite({
+      currency: "USD",
+      http: options,
+      settlementKey,
+      keyStatement,
+      payer: { party: payer, account, identity: signer },
+      merchant: { party: TEST_SHOP, account: purchase.payTo, identity: purchase.identity },
+      now: () => now().toISOString(),
+      async admit(source, step) {
+        // The host binds the 402 and identity to the AWP reference before it runs the
+        // invoice and payment gates. X402Suite independently checks the signed receipt.
+        if (
+          source !== (step === "payment-request" || step === "payment-receipt" ? TEST_SHOP : payer)
+        )
+          throw new Error("Test payment source did not match.");
+      },
+    });
   }
 
   return {
     async searchProducts(query: string | ProductQuery) {
-      const { items } = record(await read("/api/catalogue"));
-      if (!Array.isArray(items)) throw new Error("Invalid test shop catalogue.");
+      const { items, products = items } = record(await read("/api/catalogue"));
+      if (!Array.isArray(products)) throw new Error("Invalid test shop catalogue.");
       const { text = "", category, maxPrice } = typeof query === "string" ? { text: query } : query;
       const words = text.trim().toLowerCase().split(/\s+/);
-      return items
+      return products
         .map((item) => readProduct(item))
         .flatMap(({ product, price }) => {
-          const { id, name, description } = product;
+          const { id, description } = product;
+          const known = Object.hasOwn(HARD_CODED_TEST_PRODUCTS, id);
+          if (rpcUrl && !known) return [];
+          const name = rpcUrl
+            ? HARD_CODED_TEST_PRODUCTS[id as keyof typeof HARD_CODED_TEST_PRODUCTS]
+            : product.name;
           if (
             category ||
-            !words.every((word) => `${name} ${description}`.toLowerCase().includes(word)) ||
-            (maxPrice && (price.currency !== maxPrice.currency || price.minor > maxPrice.minor))
+            !words.every((word) =>
+              (rpcUrl ? name : `${name} ${description}`).toLowerCase().includes(word),
+            ) ||
+            (maxPrice &&
+              ((maxPrice.currency !== price.currency &&
+                !(rpcUrl && maxPrice.currency === "USD" && price.currency === "USDC")) ||
+                price.minor > maxPrice.minor))
           )
             return [];
-          return [{ id, name, description, store: origin ?? "", price, variants: [] }];
+          return [
+            {
+              id,
+              name,
+              ...(rpcUrl ? {} : { description }),
+              store: origin ?? "",
+              price,
+              variants: [],
+            },
+          ];
         });
     },
     async productPage(id: string) {
       if (!validId.test(id)) throw new Error("Invalid product identifier.");
       return readProduct(await read(`/api/products/${encodeURIComponent(id)}`), id).product;
     },
-    async buyProduct(_productId: string): Promise<PurchaseProgress> {
-      throw new Error("payment rail not wired yet");
+    async buyProduct(id: string, variant?: string, chatId?: string): Promise<PurchaseProgress> {
+      if (!checkout || !origin || !rpcUrl)
+        return { status: "blocked", reason: "The test payment rail is not configured." };
+      if (!Object.hasOwn(HARD_CODED_TEST_PRODUCTS, id) || variant)
+        return { status: "blocked", reason: "This test shop item is unavailable." };
+      const productId = id as keyof typeof HARD_CODED_TEST_PRODUCTS;
+      let purchase: PreparedShopPurchase;
+      try {
+        const { price } = readProduct(await read(`/api/products/${productId}`), productId);
+        if (price.currency !== "USDC" || price.minor <= 0)
+          return { status: "blocked", reason: "The test shop price is invalid." };
+        const transport = new ShopHttpTransport(http());
+        const request = transport.snapshot(
+          new Request(new URL(`/api/orders/${productId}`, origin), { method: "POST" }),
+        );
+        const exchange = await transport.quote(request);
+        let required: ReturnType<typeof realHeaders.parseRequired>;
+        try {
+          required = realHeaders.parseRequired(
+            header(exchange.headers, X402_HEADERS.required) ?? "",
+          );
+        } catch {
+          return {
+            status: "blocked",
+            reason: "The quote must use Base Sepolia USDC with the USDC/2 signing domain.",
+          };
+        }
+        const [terms] = required.accepts;
+        if (
+          required.resource.url !== request.url ||
+          BigInt(terms.amount) !== BigInt(price.minor) * 10_000n
+        )
+          return {
+            status: "blocked",
+            reason: "The quote does not match the test shop item price and route.",
+          };
+        const identityDoc = record(await read("/.well-known/errand-shop.json"));
+        const payTo = addressSchema.parse(identityDoc.payTo);
+        if (
+          identityDoc.origin !== origin ||
+          identityDoc.network !== BASE_SEPOLIA_USDC.network ||
+          payTo.toLowerCase() !== terms.payTo.toLowerCase()
+        )
+          return {
+            status: "blocked",
+            reason: "The shop identity and quoted payment account do not match.",
+          };
+        const identity = await shopReceiptIdentity(identityDoc.publicJwk);
+        const quote: Quote = {
+          nonce: crypto.randomUUID(),
+          request: request.url,
+          exchange,
+          productId,
+          amount: (price.minor / 100).toFixed(2),
+          minor: price.minor,
+          maxTimeoutSeconds: terms.maxTimeoutSeconds,
+          payTo,
+          identity,
+          ...(chatId ? { chatId } : {}),
+        };
+        purchase = prepare(quote);
+        await transaction("readwrite", (store) =>
+          store.put(`x402:quote:${purchase.reference}`, quote),
+        );
+      } catch {
+        return {
+          status: "blocked",
+          reason: "The test shop quote or identity could not be verified.",
+        };
+      }
+      return checkout(purchase);
     },
-  } satisfies World & { productPage(id: string): Promise<TestShopProduct> };
+    readPurchase,
+    walletView: () => wallet?.view(),
+    async authorize(
+      purchase: PreparedShopPurchase,
+      facts: PaymentFacts,
+      agreement: PaymentAgreementNode,
+      payer: string,
+      signer: SigningKey,
+      now: () => Date,
+    ) {
+      const adapter = await suite(purchase, payer, signer, now, true);
+      await adapter.admitRequest(
+        purchase.exchange,
+        {
+          agreement,
+          invoice: purchase.invoiceSeed,
+          dueDate: facts.validUntil ?? "",
+          account: purchase.account,
+        },
+        { party: TEST_SHOP },
+        new Request(purchase.request, { method: "POST" }),
+      );
+      const objects = await adapter.order(
+        { facts, digest: paymentDigest(facts) },
+        { party: payer },
+      );
+      const signed = (await orders.get(facts.id))?.order;
+      if (!signed) throw new Error("The signed test order could not be saved.");
+      return {
+        binding: digestOf(signed),
+        settle: () => adapter.settleResource(objects),
+      };
+    },
+    async reconcile(
+      purchase: PreparedShopPurchase,
+      orderId: string,
+      binding: string,
+      payer: string,
+      signer: SigningKey,
+      now: () => Date,
+    ) {
+      const record = await orders.get(orderId);
+      if (!record?.order || digestOf(record.order) !== binding)
+        return { state: "pending" as const };
+      const adapter = await suite(purchase, payer, signer, now, false);
+      const state = await adapter.recoverResourceReceipt(orderId);
+      if (state.state !== "completed") return state;
+      const receipt = (await orders.get(orderId))?.receipt;
+      if (!receipt) return { state: "pending" as const };
+      const transport = new ShopHttpTransport(http());
+      const statement = await transport.verifyReceipt(record.order, receipt.receiptJws, {
+        agreement: record.reservation.agreement,
+        identity: purchase.identity,
+        now: () => receipt.statement.iat,
+      });
+      if (statement.txHash !== state.txHash) return { state: "pending" as const };
+      await transport.confirmReceipt(record.order, statement);
+      return { ...state, receiptJws: receipt.receiptJws };
+    },
+  };
 }

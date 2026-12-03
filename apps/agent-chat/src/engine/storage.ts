@@ -61,6 +61,53 @@ function connectToDatabase(mode: AppMode | boolean, factory?: Pick<IDBFactory, "
   return connect;
 }
 
+interface TestRealRecords {
+  get<T>(key: string): Promise<T | undefined>;
+  put(key: string, value: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+}
+
+export type TestRealTransaction = <T>(
+  mode: IDBTransactionMode,
+  run: (records: TestRealRecords) => Promise<T>,
+) => Promise<T>;
+
+/** Use one IndexedDB transaction for all keys in a payment mutation. */
+export function testRealTransaction(factory?: Pick<IDBFactory, "open">): TestRealTransaction {
+  const connect = connectToDatabase("test-real", factory);
+  return async <T>(mode: IDBTransactionMode, run: (records: TestRealRecords) => Promise<T>) => {
+    if (import.meta.env.MODE !== "real") throw new Error("Test wallet storage is unavailable.");
+    const tx = (await connect()).transaction(STORE, mode, { durability: "strict" });
+    const store = tx.objectStore(STORE);
+    const request = <R>(operation: IDBRequest<R>) =>
+      new Promise<R>((resolve, reject) => {
+        operation.onsuccess = () => resolve(operation.result);
+        operation.onerror = () => reject(new Error("Test payment storage request failed."));
+      });
+    const done = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(new Error("Test payment storage transaction failed."));
+    });
+    void done.catch(() => {});
+    try {
+      const result = await run({
+        get: (key) => request(store.get(key)),
+        put: (key, value) => request(store.put(value, key)),
+        delete: (key) => request(store.delete(key)),
+      });
+      await done;
+      return result;
+    } catch {
+      try {
+        tx.abort();
+      } catch {
+        // IndexedDB may already have aborted the transaction.
+      }
+      throw new Error("Test payment storage is unavailable.");
+    }
+  };
+}
+
 export type PeerEvent = "stop" | "reset" | "save-failed";
 
 export interface TakeoverRequest {

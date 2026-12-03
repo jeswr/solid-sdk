@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire)
 import { expect, it, vi } from "vitest";
-import { waitForCode } from "../src/real-sign-in.js";
+import { isTestModeIssuer, waitForCode } from "../src/real-sign-in.js";
 
 it("detaches the popup opener before navigating and retrieves the callback with the retained handle", async () => {
   vi.useFakeTimers();
@@ -38,4 +38,13 @@ it("detaches the popup opener before navigating and retrieves the callback with 
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+});
+
+it("allows only issuers whose origins the worker checks", () => {
+  const pod = "https://pod.example";
+  const issuer = "https://issuer.example";
+  expect(isTestModeIssuer(`${pod}/issuer`, pod)).toBe(true);
+  expect(isTestModeIssuer(`${issuer}/oidc`, pod, issuer)).toBe(true);
+  expect(isTestModeIssuer(`${issuer}/oidc`, pod)).toBe(false);
+  expect(isTestModeIssuer("https://shop.example/oidc", pod, issuer)).toBe(false);
 });

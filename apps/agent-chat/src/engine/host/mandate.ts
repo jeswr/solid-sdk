@@ -24,6 +24,21 @@ export function paymentRule(rule: PaymentRule): Rule {
   return rule as unknown as Rule;
 }
 
+export const TEST_SHOP_APPROVAL = "urn:errand:test-shop-approval";
+
+export function testShopApproval(store: string): Rule {
+  return paymentRule({
+    id: TEST_SHOP_APPROVAL,
+    type: "permission",
+    action: "pay",
+    target: PAYMENT,
+    constraints: [
+      { leftOperand: "purpose", operator: "eq", rightOperand: PURPOSE },
+      { leftOperand: "recipient", operator: "eq", rightOperand: store },
+    ],
+  });
+}
+
 export type MandateChange = SpendingLimit | { readonly store: string; readonly kind: "off" };
 
 function ruleId(store: string): string {

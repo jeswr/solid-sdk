@@ -8,9 +8,9 @@ import { expect, it, vi } from "vitest";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { bundledWorker } from "./helpers/worker.js";
 
-const marker = "Test mode: testnet money only";
+const marker = "Test money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|payment rail not wired yet|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
+  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
@@ -71,6 +71,20 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(readFileSync(join(outDir, "_headers"), "utf8")).toBe(
           `${workerPath}\n  Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'none'; connect-src https://shop.example https://rpc.example\n`,
         );
+        const vercel = JSON.parse(readFileSync(join(outDir, "vercel.json"), "utf8"));
+        expect(vercel.headers).toEqual([
+          {
+            source: workerPath,
+            headers: [
+              {
+                key: "Content-Security-Policy",
+                value: expect.stringContaining(
+                  "connect-src https://shop.example https://rpc.example",
+                ),
+              },
+            ],
+          },
+        ]);
         const loaderPath = join(outDir, workerPath.slice(base.length));
         const loader = readFileSync(loaderPath, "utf8");
         const sharedWorker = loader.match(/^import "(\.\/errand-worker-[^"]+\.js)";\n$/)?.[1];
@@ -81,7 +95,7 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(workerSource).not.toMatch(
           /errand-test-real-counter|Sign in with your pod|Sampling was aborted/,
         );
-        const realHost = await WorkerHost.open(bundledWorker(worker.href), {
+        const realHost = await WorkerHost.open(bundledWorker(worker.href, true), {
           commit: "real-bundle-test",
           mode: "test-real",
         });
@@ -133,7 +147,25 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       "The test-real worker origins must be separate from the pod and identity provider.",
     );
+    vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      "Set VITE_ERRAND_SHOP_ORIGIN",
+    );
     vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
+    vi.stubEnv("VITE_ERRAND_RPC_URL", "");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      "Set VITE_ERRAND_RPC_URL",
+    );
+    vi.stubEnv("VITE_ERRAND_RPC_URL", "http://localhost:4193");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      /Base Sepolia HTTPS RPC/,
+    );
+    vi.stubEnv("VITE_ERRAND_RPC_URL", rpc);
+    vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "2");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      "VITE_ERRAND_MIN_CONFIRMATIONS",
+    );
+    vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "1");
     vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "https://user:private-value@model.example");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       /^Invalid VITE_ERRAND_MODEL_PROXY\./,

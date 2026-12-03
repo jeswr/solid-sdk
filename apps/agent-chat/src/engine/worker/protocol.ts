@@ -11,8 +11,8 @@ export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode" | "mode"
 };
 export type HostView = ReturnType<typeof readHostView>;
 export type Command = keyof HostCommands;
-export type CommandArgs<K extends Command> = Parameters<HostCommands[K]>;
-export type CommandResult<K extends Command> = Awaited<ReturnType<HostCommands[K]>>;
+export type CommandArgs<K extends Command> = Parameters<NonNullable<HostCommands[K]>>;
+export type CommandResult<K extends Command> = Awaited<ReturnType<NonNullable<HostCommands[K]>>>;
 
 type Call = {
   [K in Command]: {

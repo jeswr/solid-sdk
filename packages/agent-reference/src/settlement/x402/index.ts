@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 import { digestOf } from "../../core/canonical.js";
 import { PaymentFacts } from "../../model/payment.js";
@@ -54,7 +55,12 @@ import {
   type TransferConfirmation,
   type TransferReconciliation,
 } from "./onchain.js";
-import { ANSWERABLE_ORDER_HEADER, signOrderMessage, verifyOrderMessage } from "./order-message.js";
+import {
+  ANSWERABLE_ORDER_HEADER,
+  signOrderMessage,
+  validateOrderMessage,
+  verifyOrderMessage,
+} from "./order-message.js";
 import type {
   AdmittedShopReceipt,
   ShopOrderAcceptance,
@@ -131,11 +137,14 @@ type SignedShopOrder = ShopOrderRecord & { order: StoredShopOrder };
 type AcceptedShopPayment = ShopPaymentResult & { objects: ProtocolObjects };
 
 export type ShopResourceState =
-  | { state: "unaccepted" | "pending" | "expired-pending" }
+  | { state: "unaccepted" | "reserved-unsigned" | "pending" | "expired-pending" }
   | ShopOrderAcceptance
   | (Omit<ShopOrderAcceptance, "state"> & { state: "reconciliation-required" })
   | Extract<TransferReconciliation, { state: "finalized-unused" }>
   | { state: "settled-without-receipt"; txHash: string };
+
+/** Generate a wallet key for the Base Sepolia payer using the existing secp256k1 provider. */
+export const newTestnetWalletKey = () => secp256k1.utils.randomSecretKey();
 
 /** Use the lifted invoice ID as the checked payment reference. */
 export function x402HttpInvoiceId(
@@ -403,15 +412,14 @@ export class X402Suite implements SettlementSuite {
       ]),
     };
     if (facts.instalment !== request.due.agreement.instalment) return invalid();
-    const status = await store.reserve(reservation);
-    if (status === "conflict") return invalid("order-conflict");
-
+    const existing = await store.get(facts.id);
     let objects: ProtocolObjects;
-    if (status === "existing") {
-      const record = await store.get(facts.id);
-      if (!record?.order) throw new SettlementError("pending");
-      objects = bundle(this.id, record.order.objects.objects);
-    } else if (status === "reserved") {
+    if (existing) {
+      if (digestOf(existing.reservation) !== digestOf(reservation))
+        return invalid("order-conflict");
+      if (!existing.order) throw new SettlementError("pending", "reserved-unsigned");
+      objects = bundle(this.id, existing.order.objects.objects);
+    } else {
       const notBefore =
         Math.floor(Date.parse(requireValue(request.due.agreement.validFrom)) / 1000) - 30;
       const authorization = {
@@ -422,60 +430,84 @@ export class X402Suite implements SettlementSuite {
         validBefore: String(before),
         nonce: `0x${bytesToHex(randomBytes(32))}`,
       };
-      const now = seconds(this.profile);
-      if (!Number.isFinite(notBefore) || Number(authorization.validAfter) >= now || before <= now)
-        return invalid("authorization-window");
-      const payload = {
+      const checkWindow = () => {
+        const now = seconds(this.profile);
+        if (
+          !Number.isFinite(notBefore) ||
+          Number(authorization.validAfter) >= now ||
+          before <= now ||
+          before - now > http.requirements.maxTimeoutSeconds
+        )
+          return invalid("authorization-window");
+        return now;
+      };
+      checkWindow();
+      const claims = {
+        method: method === "GET" ? ("GET" as const) : ("POST" as const),
+        resource,
+        orderId: facts.id,
+        payer: facts.payer,
+        configuration: requireValue(this.receiptPolicy),
+        agreement,
+        termsDigest: facts.agreement,
+        network: http.requirements.network,
+        asset: http.requirements.asset,
+        authorizer: authorization.from,
+        nonce: authorization.nonce,
+      };
+      validateOrderMessage(claims);
+      const unsigned = {
         x402Version: 2 as const,
         accepted: http.requirements,
         resource: http.resource,
+        payload: { authorization },
+      };
+      const exchange = { method, path: transport.path(http.request), body: null };
+      const prefix = [...request.objects.objects, keyObject("payer", this.profile.keyStatement)];
+      await this.profile.admit(
+        this.profile.payer.party,
+        "payment",
+        bundle(this.id, [
+          ...prefix,
+          httpObject("PaymentPayload", { ...exchange, headers: {} }, unsigned),
+        ]),
+      );
+      checkedRequest(checked, this.profile, this.requests);
+      checkWindow();
+      const status = await store.reserve(reservation);
+      if (status === "conflict") return invalid("order-conflict");
+      if (status !== "reserved") throw new SettlementError("pending");
+      const signedAt = checkWindow();
+      const payload = {
+        ...unsigned,
         payload: {
           authorization,
           signature: signAuthorization(BASE_SEPOLIA_USDC.domain, authorization, this.key),
         },
       };
-      const correlation = signOrderMessage(
-        {
-          method: method === "GET" ? "GET" : "POST",
-          resource,
-          orderId: facts.id,
-          payer: facts.payer,
-          configuration: requireValue(this.receiptPolicy),
-          agreement,
-          termsDigest: facts.agreement,
-          network: payload.accepted.network,
-          asset: payload.accepted.asset,
-          authorizer: authorization.from,
-          nonce: authorization.nonce,
-        },
-        this.key,
-      );
-      const exchange = {
-        method,
-        path: transport.path(http.request),
-        headers: {
-          [X402_HEADERS.signature]: realHeaders.encodeSignature(payload),
-          [ANSWERABLE_ORDER_HEADER]: correlation,
-        },
-        body: null,
-      };
       objects = bundle(this.id, [
-        ...request.objects.objects,
-        keyObject("payer", this.profile.keyStatement),
-        httpObject("PaymentPayload", exchange, payload),
+        ...prefix,
+        httpObject(
+          "PaymentPayload",
+          {
+            ...exchange,
+            headers: {
+              [X402_HEADERS.signature]: realHeaders.encodeSignature(payload),
+              [ANSWERABLE_ORDER_HEADER]: signOrderMessage(claims, this.key),
+            },
+          },
+          payload,
+        ),
       ]);
-      await this.profile.admit(this.profile.payer.party, "payment", objects);
-      checkedRequest(checked, this.profile, this.requests);
       await store.saveSigned(facts.id, {
         facts,
         method,
         resource,
         payload,
         objects,
-        receiptPolicy: requireValue(this.receiptPolicy),
+        receiptPolicy: claims.configuration,
+        signedAt,
       });
-    } else {
-      throw new SettlementError("pending");
     }
     checkedRequest(checked, this.profile, this.requests);
     return this.store.remember(objects, checked.facts, {
@@ -507,7 +539,7 @@ export class X402Suite implements SettlementSuite {
     const transport = requireValue(this.transport);
     const stored = await store.get(orderId);
     if (!stored) return { state: "unaccepted" };
-    if (!stored.order) return { state: "pending" };
+    if (!stored.order) return { state: "reserved-unsigned" };
     let record = this.checkedShopOrder(stored);
     if (record.acceptance) {
       const block = await transport.checkRecordedBlock(record.acceptance.confirmation);
@@ -539,10 +571,38 @@ export class X402Suite implements SettlementSuite {
     const now = seconds(this.profile);
     const chain = await transport.reconcile(record.order, now);
     if (chain.state === "finalized-unused") return chain;
-    if (record.orphaned) return { ...record.orphaned, state: "reconciliation-required" };
-    if (chain.state === "settled" && !record.receipt)
+    if (
+      chain.state === "settled" &&
+      !receipts.some(({ statement }) => statement.txHash === chain.txHash)
+    )
       return { state: "settled-without-receipt", txHash: chain.txHash };
+    if (record.orphaned) return { ...record.orphaned, state: "reconciliation-required" };
     return { state: transport.expired(record.order, now) ? "expired-pending" : "pending" };
+  }
+
+  /** Ask the shop for the receipt of an already observed transfer. Never mint a new authorization. */
+  async recoverResourceReceipt(orderId: string) {
+    const state = await this.reconcileResource(orderId);
+    if (state.state !== "settled-without-receipt") return state;
+    const record = this.checkedShopOrder(
+      requireValue(await requireValue(this.httpOrders).get(orderId)),
+    );
+    const exchange = rawExchange(record.order.objects, "PaymentPayload");
+    const transport = requireValue(this.transport);
+    if (transport.expired(record.order, seconds(this.profile))) return state;
+    try {
+      const candidate = await transport.recoverReceipt(
+        record.order,
+        requireValue(header(exchange.headers, X402_HEADERS.signature)),
+        requireValue(header(exchange.headers, ANSWERABLE_ORDER_HEADER)),
+        seconds(this.profile),
+      );
+      await this.receiveShopReceipt(record, candidate);
+    } catch {
+      // Keep reporting the observed transaction if the shop cannot deliver its receipt yet.
+      return state;
+    }
+    return this.reconcileResource(orderId);
   }
 
   /** Receive a separate payee statement without resubmitting the authorization. */
@@ -599,7 +659,9 @@ export class X402Suite implements SettlementSuite {
       if (record.acceptance) {
         const current = await this.reconcileResource(orderId);
         if (current.state !== "completed" && current.state !== "unaccepted")
-          throw new SettlementError(current.state);
+          throw new SettlementError(
+            current.state === "reserved-unsigned" ? "pending" : current.state,
+          );
         return invalid("receipt-replay");
       }
       if (record.receipt) {

@@ -60,6 +60,7 @@ export type ChatMessage = { readonly id: string; readonly at: string } & (
       readonly items: readonly { readonly name: string; readonly price: Money }[];
       readonly total: Money;
       readonly orderRef: string;
+      readonly transaction?: string;
       readonly authority: string;
       readonly recordId: string;
       readonly savedHistory?: boolean;
@@ -172,6 +173,9 @@ export interface EngineState {
   readonly needsSetup: boolean;
   readonly startupError?: string;
   readonly counterStatus?: CounterStatus;
+  readonly wallet?: import("./host/real-wallet.js").TestWalletView;
+  readonly testSpend?: number;
+  readonly canReconcilePayment?: boolean;
   readonly activity: readonly ActivityEntry[];
   readonly stopped: boolean;
   readonly readOnly: boolean;

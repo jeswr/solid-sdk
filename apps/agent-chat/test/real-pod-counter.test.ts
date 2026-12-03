@@ -538,7 +538,7 @@ it("rechecks before a purchase and can verify again after a transient failed pod
     read.mockRejectedValueOnce(new Error("Private pod error"));
     await expect(host.tools.buyProduct("sticker")).rejects.toThrow(POD_UNVERIFIED);
     expect(host.counterStatus).toBe("unverifiable");
-    await expect(host.tools.buyProduct("sticker")).rejects.toThrow("payment rail not wired yet");
+    await expect(host.tools.buyProduct("sticker")).resolves.toMatchObject({ status: "blocked" });
     expect(host.counterStatus).toBe("in-sync");
   } finally {
     await host.close();

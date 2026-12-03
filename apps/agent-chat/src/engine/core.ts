@@ -217,7 +217,7 @@ export function liveCore(sample: SampleFn, testReal = false): Core {
     );
     try {
       const system = shoppingOnly
-        ? `${SYSTEM} This is test mode with testnet money only. Mortgage and lender tools are unavailable. Purchases are unavailable until the test payment rail is wired.`
+        ? `${SYSTEM} This is test mode with testnet money only. Mortgage and lender tools are unavailable. The test shop accepts Base Sepolia USDC. Describe a purchase as settled only after the payment tool confirms it.`
         : SYSTEM;
       const result = await sample(
         [{ role: "user", content: system }, ...context.history, { role: "user", content: text }],

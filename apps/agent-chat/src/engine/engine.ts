@@ -390,7 +390,13 @@ export class Engine {
         const { savedHistory: _history, ...rest } = message;
         const receipt = receipts.get(message.orderRef);
         return receipt && sameReceipt(receipt, message)
-          ? { ...rest, authority: "" }
+          ? {
+              ...rest,
+              authority: "",
+              ...(import.meta.env.MODE === "real" && this.testReal
+                ? { transaction: receipt.transaction }
+                : {}),
+            }
           : { ...rest, savedHistory: true };
       }),
     }));
@@ -638,7 +644,12 @@ export class Engine {
       stopped,
       readOnly,
       ...(import.meta.env.MODE === "real" && this.testReal
-        ? { counterStatus: host.counterStatus }
+        ? {
+            counterStatus: host.counterStatus,
+            wallet: host.wallet,
+            testSpend: host.testSpend,
+            canReconcilePayment: host.canReconcilePayment,
+          }
         : {}),
       usedLive: host.usedLive || this.#state.usedLive,
       deviceKid,
@@ -1122,8 +1133,19 @@ export class Engine {
     );
   }
 
+  async reconcilePayment() {
+    if (import.meta.env.MODE !== "real") return;
+    try {
+      await this.#host?.reconcilePayment();
+    } catch (error) {
+      this.reportError(error);
+    }
+  }
+
   #purchase(chatId: string, progress: PurchaseProgress) {
     if (progress.intervention) this.#blocked(chatId, progress.intervention);
+    else if (import.meta.env.MODE === "real" && this.testReal && progress.reason)
+      this.push(chatId, { type: "text", role: "agent", text: progress.reason });
   }
 
   #projectReceipt({

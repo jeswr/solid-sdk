@@ -371,6 +371,18 @@ function Message({
               <dt className="total">Total</dt>
               <dd className="total">{formatMoney(m.total)}</dd>
             </dl>
+            {import.meta.env.MODE === "real" &&
+              !m.savedHistory &&
+              typeof m.transaction === "string" &&
+              /^0x[0-9a-f]{64}$/i.test(m.transaction) && (
+                <a
+                  href={`https://sepolia.basescan.org/tx/${m.transaction}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View transaction on Base Sepolia
+                </a>
+              )}
             {checks}
             <div className="authority">
               {m.savedHistory ? (
