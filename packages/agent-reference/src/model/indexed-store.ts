@@ -95,6 +95,11 @@ export function objectsAt(dataset: Store, subject: Term, predicate: string): Ter
     ? dataset.objects(subject, predicate)
     : dataset.getQuads(subject, predicate, null, null).map((quad) => quad.object);
 }
+/** Lexical ids of the objects at one subject and predicate, with the id of any other term. */
+export function objectIdsAt(dataset: Store, subject: Term, predicate: string): Set<string> {
+  return new Set(objectsAt(dataset, subject, predicate).map(id));
+}
+export const termId: (term: Term) => string = id;
 export function subjectsAt(dataset: Store, predicate: string, object: Term): Term[] {
   return dataset instanceof IndexedStore
     ? dataset.subjects(predicate, object)

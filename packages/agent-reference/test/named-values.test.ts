@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
-import { DataFactory } from "n3";
+import { DataFactory, type Store } from "n3";
 import { expect, it } from "vitest";
+import { IndexedStore } from "../src/model/indexed-store.js";
 import { NamedValuesNode, readValue, SCHEMA, writeValue } from "../src/model/named-values.js";
 
 it("round-trips named-value objects, arrays, nulls, and scalars", () => {
@@ -45,4 +46,90 @@ it.each([
   const root = NamedValuesNode.from({}, "urn:example:root");
   const term = writeValue(value, root.id + ":other", root.dataset);
   expect(() => readValue(term, root.dataset, root.id)).toThrow(/invalid scoped named value/i);
+});
+
+// AUTHORED-BY Claude Fable 5.2
+// `live` resolves a field by name. Few same-named entries, or fewer than the collection has
+// entries of its own, are checked against the collection one by one; otherwise they are
+// intersected with the collection's own entries. Both paths must agree on both store kinds.
+const stores = [
+  { store: "plain", dataset: (): Store | undefined => undefined },
+  { store: "indexed", dataset: (): Store | undefined => new IndexedStore() },
+];
+const cases = (others: number[]) =>
+  stores.flatMap((entry) => others.map((count) => ({ ...entry, others: count })));
+
+it.each(
+  cases([0, 3, 4, 12]),
+)("reads live fields when $others other collections share the field name ($store store)", ({
+  others,
+  dataset,
+}) => {
+  const root = NamedValuesNode.from({ amount: 1, label: "mine" }, "urn:example:root", dataset());
+  for (let index = 0; index < others; index++)
+    NamedValuesNode.from({ amount: 100 + index }, `urn:example:other:${index}`, root.dataset);
+  for (let read = 0; read < 3; read++) {
+    const live = root.live as Record<string, unknown>;
+    expect(live.amount).toBe(1);
+    expect(live.label).toBe("mine");
+    expect("amount" in live).toBe(true);
+    expect("missing" in live).toBe(false);
+    expect(live.missing).toBeUndefined();
+    expect(Object.keys(live)).toEqual(["amount", "label"]);
+  }
+});
+
+it.each(cases([4, 12]))("finds no field that only $others other collections have ($store store)", ({
+  others,
+  dataset,
+}) => {
+  const root = NamedValuesNode.from({ label: "mine" }, "urn:example:root", dataset());
+  for (let index = 0; index <= others; index++)
+    NamedValuesNode.from({ amount: 100 + index }, `urn:example:other:${index}`, root.dataset);
+  for (let read = 0; read < 3; read++) {
+    const live = root.live as Record<string, unknown>;
+    expect(live.amount).toBeUndefined();
+    expect("amount" in live).toBe(false);
+    expect(Object.keys(live)).toEqual(["label"]);
+  }
+});
+
+it.each(
+  cases([4, 12]),
+)("reads a long list by index when $others other lists exist ($store store)", ({
+  others,
+  dataset,
+}) => {
+  const values = Array.from({ length: 40 }, (_, index) => `item ${index}`);
+  const root = NamedValuesNode.from(values, "urn:example:root", dataset());
+  for (let index = 0; index < others; index++)
+    NamedValuesNode.from(["a", "b", "c"], `urn:example:other:${index}`, root.dataset);
+  for (let read = 0; read < 3; read++) {
+    const live = root.live as unknown[];
+    expect(live.length).toBe(40);
+    expect(live[0]).toBe("item 0");
+    expect(live[2]).toBe("item 2");
+    expect(live[39]).toBe("item 39");
+    expect([...live]).toEqual(values);
+  }
+});
+
+it.each(
+  cases([1, 4, 12]),
+)("refuses a second entry with the same name when $others other collections share it ($store store)", ({
+  others,
+  dataset,
+}) => {
+  const root = NamedValuesNode.from({ amount: 1 }, "urn:example:root", dataset());
+  const predicate = DataFactory.namedNode(SCHEMA + "itemListElement");
+  let borrowed: NamedValuesNode | undefined;
+  for (let index = 0; index < others; index++)
+    borrowed = NamedValuesNode.from(
+      { amount: 100 + index },
+      `urn:example:other:${index}`,
+      root.dataset,
+    );
+  root.dataset.addQuad(root as never, predicate, borrowed?.entries[0] as never);
+  for (let read = 0; read < 3; read++)
+    expect(() => (root.live as Record<string, unknown>).amount).toThrow(/Duplicate parameter name/);
 });
