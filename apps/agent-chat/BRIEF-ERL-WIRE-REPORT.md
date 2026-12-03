@@ -109,3 +109,64 @@ worker over MessageChannel, and the counter against the SDK's in-memory StorageC
   `@jeswr/rdf-engine` and localhost/CLI failures in `@jeswr/solid-mcp`
   and localhost failures in `@jeswr/agent-channels`. The codegen case that
   timed out under that run passed on an isolated retry.
+
+## Fix 1
+
+| Finding | Change | Regression coverage |
+| --- | --- | --- |
+| 1. Switching pods bypassed rollback detection | The window hashes the counter resource URL and signed-in WebID with SHA-256. The worker receives the hash and seals it with the ledger checkpoint. A different hash or an unbound legacy seal pauses spending before any counter request. The bridge also requires a matching remote writer on both reads and conditional advances. | `real-pod-counter.test.ts` restores an older snapshot and seeds a matching counter under a second account on the same server. It also changes the URL and WebID separately, signs a legacy seal, and changes the writer at the original resource. `counter.test.ts` checks that the optional writer check rejects both comparison and advance and that the default still works. |
+| 2. Dispatch preceded the pod write | Spending checks the existing checkpoint, commits a uniquely identified pending intent to the local ledger, then writes its commitment to the pod. Dispatch requires a successful conditional write and matching read-back. The outcome is recorded and advances the pod again. | `real-pod-counter.test.ts` inspects the saved local intent and remote commitment inside the dispatch callback, verifies the second advance, blocks dispatch on a failed or ambiguous PUT, and races cloned checkpoints against one ETag. It also closes the host after the intent write and checks that reopening records the interruption without dispatching. |
+| 3. Worker inherited the window's connection policy | The real worker loads through a same-origin module entry with its own CSP response header. Its `connect-src` permits only the configured shop and RPC origins. The sign-in window retains its separate policy. Vite preview applies the emitted `_headers` rule. | `test-real-build.test.ts` checks both policies, rejects a worker origin shared with the pod or issuer, opens the real worker and the shared demo bundle, and checks public and artifact exclusion. `worker-csp.test.ts` checks direct loading of the real entry. |
+| 4. Authorization popup retained its opener | The window clears `popup.opener` while the initial blank page is still accessible. It polls the retained handle and strips callback parameters from the popup's history entry before closing. | `real-sign-in.test.ts` checks that the opener is already null at provider navigation and that the callback still completes and is cleaned up. |
+| 5. Pod origin could fall back to the app origin | `build:real` requires a valid `VITE_ERRAND_POD_ORIGIN`. Sign-in uses that configured origin. | `test-real-build.test.ts` checks that the real build rejects a missing value. |
+
+If the browser closes after saving the intent and before its pod write, the
+local checkpoint is one step ahead. Recovery can advance the pod after
+checking the signed predecessor. If the browser closes after the pod
+write, both copies already contain the intent. Reload records an interrupted
+outcome and never replays the request. If dispatch may already have reached
+the shop, the UI asks the user to check its status before retrying. The
+test-real transport remains a stub in this worktree, so dispatch tests use
+an injected shop operation.
+
+The first-party worker can still read same-origin IndexedDB, including pod
+session storage. The CSP limits its network connections. A real deployment
+must apply the emitted CSP header to the named worker entry. The local preview
+does this automatically. See [the test-real setup](README.md#test-real-mode)
+for the required build environment and hosting contract.
+
+The app's `createRealPodCounter(options)` now resolves to
+`{ binding, request }`. Only the binding and counter statuses travel from
+the window to the worker. The counter package exposes optional
+`{ expectedWriter }` parameters on `check(local, options)` and
+`advance(expected, next, options)`. Neither API requires a new dependency.
+
+### Fix 1 verification commands
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+VITEST_MAX_WORKERS=1 npx turbo run lint build typecheck test \
+  --filter=@jeswr/app-agent-chat... --filter=@jeswr/pod-monotonic-counter... \
+  --env-mode=loose --concurrency=2 --continue=always
+VITEST_MAX_WORKERS=1 pnpm run lint:root
+VITEST_MAX_WORKERS=1 pnpm --filter @jeswr/app-agent-chat run test --maxWorkers=1
+```
+
+- Both lane projects passed lint, build and typecheck. The counter package
+  passed all 21 tests in three files. All 16 app counter tests passed in the
+  single-worker focused run.
+- The build-exclusion test passed for public and artifact output and exercised
+  the real and demo worker entries. The popup and worker CSP tests also passed.
+- All 404 app tests passed across the initial run and persistence retries.
+  The first app run passed 29 files and exited after a worker died in
+  `host-persist.test.ts`. A fresh worker passed the first 86 persistence cases
+  before it also exited. Two smaller runs passed the remaining 25 cases.
+  The merged coverage reports exceeded all app thresholds with 90.87%
+  statements, 86.45% branches, 95.84% functions and 94.23% lines.
+- Root lint passed, including SDK layers, generated model checks, RDF discipline
+  and app duplication. No root guard was blocked by read-only Git state.
+- The dependency-inclusive run hit localhost `listen EPERM` in
+  `@jeswr/reactive-authentication` and `@jeswr/solid-mcp`. A scenario worker in
+  `@jeswr/agent-reference#traces` was terminated with `SIGKILL`. The
+  dependency-inclusive continuation was stopped after those failures, and the
+  app suite was run separately with one Vitest worker.

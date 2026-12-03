@@ -6,7 +6,9 @@ import type { CounterCheckpoint, CounterOperation, CounterStatus } from "../pod-
 import type { HostCommands, readHostView } from "./serve.js";
 
 export type Catalogue = Readonly<Record<string, ProductDetails>>;
-export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode" | "mode">;
+export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode" | "mode"> & {
+  readonly podBinding?: string;
+};
 export type HostView = ReturnType<typeof readHostView>;
 export type Command = keyof HostCommands;
 export type CommandArgs<K extends Command> = Parameters<HostCommands[K]>;

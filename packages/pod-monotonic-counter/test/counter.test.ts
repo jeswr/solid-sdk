@@ -90,6 +90,27 @@ describe("pod monotonic counter", () => {
     expect((await storage.list(root)).items).toEqual([]);
   });
 
+  it("can require a specific writer on both comparison and advance", async () => {
+    const { counter, write } = await fixture();
+    await counter.probeConditionalWrites();
+    await counter.advance(initial, first, { expectedWriter: writer });
+    const remote = await counter.read();
+    if (!remote) throw new Error("Expected the first checkpoint");
+    expect(await counter.check(first, { expectedWriter: writer })).toMatchObject({
+      status: "in-sync",
+    });
+    expect(await counter.check(first, { expectedWriter: laterWriter })).toEqual({
+      status: "unverifiable",
+    });
+    write.mockClear();
+    await expect(
+      counter.advance(remote, second, { expectedWriter: laterWriter }),
+    ).rejects.toBeInstanceOf(CounterUnverifiableError);
+    expect(write).not.toHaveBeenCalled();
+    await counter.advance(remote, second);
+    expect(await counter.check(second)).toMatchObject({ status: "in-sync" });
+  });
+
   it.each([
     null,
     "",

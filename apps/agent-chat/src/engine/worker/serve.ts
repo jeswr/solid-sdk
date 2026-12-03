@@ -169,8 +169,13 @@ export function serveEngineHost(
       if (message.type === "open") {
         if (opening) throw new Error("The shopping session is already open.");
         opening = open(
-          import.meta.env.MODE === "real" && message.options.mode === "test-real"
-            ? { ...message.options, podCounter }
+          import.meta.env.MODE === "real" &&
+            message.options.mode === "test-real" &&
+            message.options.podBinding
+            ? {
+                ...message.options,
+                podCounter: { binding: message.options.podBinding, request: podCounter },
+              }
             : message.options,
         );
         const host = await opening;

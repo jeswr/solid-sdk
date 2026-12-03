@@ -31,7 +31,11 @@ import {
   type JWK,
 } from "jose";
 import type { AppMode } from "../mode.js";
-import { type CounterCheckpoint, type CounterRequest, isLedgerCommitment } from "../pod-counter.js";
+import {
+  type BoundCounter,
+  isLedgerCommitment,
+  type SealedCounterCheckpoint,
+} from "../pod-counter.js";
 import {
   type EngineStorage,
   LEDGER_CHECKPOINT_INTERVAL,
@@ -89,7 +93,7 @@ export interface EngineOpenOptions {
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;
-  readonly podCounter?: CounterRequest;
+  readonly podCounter?: BoundCounter;
   /** Verify the digest of these draft bytes. Mandate bytes encode the two base64url drafts. */
   readonly authorize?: Authorize;
 }
@@ -313,7 +317,7 @@ export function snapshotLedgerCommitment(snapshot: EngineSnapshot): string {
 
 const POD_COUNTER_TYP = "errand-pod-counter+jws";
 
-export function sealPodCheckpoint(principal: DeviceKey, point: CounterCheckpoint) {
+export function sealPodCheckpoint(principal: DeviceKey, point: SealedCounterCheckpoint) {
   return sign(principal, new TextEncoder().encode(JSON.stringify(point)), POD_COUNTER_TYP);
 }
 
@@ -321,24 +325,29 @@ export async function readPodCheckpoint(
   principal: DeviceKey,
   seal: string | undefined,
   ledgerCommit: string,
-): Promise<CounterCheckpoint | undefined> {
-  if (!seal) return;
+  expectedBinding: string | undefined,
+): Promise<SealedCounterCheckpoint | undefined> {
+  if (!seal || !isLedgerCommitment(expectedBinding)) return;
   try {
     const { payload, protectedHeader } = await compactVerify(
       seal,
       await importJWK(principal.publicJwk, "ES256"),
       { algorithms: ["ES256"] },
     );
-    const { value, commitment, previous } = JSON.parse(new TextDecoder().decode(payload));
+    const { value, commitment, previous, binding, pendingIntent } = JSON.parse(
+      new TextDecoder().decode(payload),
+    );
     if (
       protectedHeader.typ === POD_COUNTER_TYP &&
       protectedHeader.kid === principal.kid &&
       Number.isSafeInteger(value) &&
       value > 0 &&
       commitment === ledgerCommit &&
+      binding === expectedBinding &&
+      (pendingIntent === undefined || typeof pendingIntent === "string") &&
       (value === 1 ? previous === "" : isLedgerCommitment(previous))
     )
-      return { value, commitment, previous };
+      return { value, commitment, previous, binding, pendingIntent };
   } catch {
     return;
   }

@@ -52,6 +52,10 @@ time or an injected `clock` and is advisory.
 - `check(local)` compares the value and commitment from the verified local checkpoint
   with a fresh read. It returns a `status` and includes the `remote` snapshot when the
   comparison succeeded.
+- Pass `{ expectedWriter }` as the last argument to `check` or `advance` to
+  require an existing record's writer to match exactly. A mismatch returns
+  `unverifiable` from `check` and refuses the write in `advance`. Callers
+  that omit the option can work with records written by different writers.
 
 | Status | Meaning |
 | --- | --- |

@@ -29,6 +29,10 @@ export interface CounterSnapshot extends LocalCheckpoint {
   readonly updatedAt: Date;
 }
 
+export interface CounterVerificationOptions {
+  readonly expectedWriter?: string;
+}
+
 export type CounterCheck =
   | {
       readonly status: "in-sync" | "local-behind" | "local-ahead";
@@ -38,9 +42,13 @@ export type CounterCheck =
 
 export interface PodMonotonicCounter {
   read(): Promise<CounterSnapshot | null>;
-  check(local: LocalCheckpoint): Promise<CounterCheck>;
+  check(local: LocalCheckpoint, options?: CounterVerificationOptions): Promise<CounterCheck>;
   probeConditionalWrites(): Promise<void>;
-  advance(expected: ExpectedCounter, next: LocalCheckpoint): Promise<void>;
+  advance(
+    expected: ExpectedCounter,
+    next: LocalCheckpoint,
+    options?: CounterVerificationOptions,
+  ): Promise<void>;
 }
 
 export type PodMonotonicCounterOptions = {
@@ -243,7 +251,7 @@ export async function createPodMonotonicCounter(
 
   return {
     read,
-    async check({ value, commitment }) {
+    async check({ value, commitment }, { expectedWriter } = {}) {
       if (
         !isCounterValue(value) ||
         (!isCommitment(commitment) && !(value === 0 && commitment === ""))
@@ -254,6 +262,8 @@ export async function createPodMonotonicCounter(
         const remote = await read();
         if (verified === false) return { status: "unverifiable" };
         if (remote === null) return { status: value === 0 ? "missing" : "unverifiable" };
+        if (expectedWriter !== undefined && remote.writer !== expectedWriter)
+          return { status: "unverifiable" };
         if (value > remote.value) return { status: "local-ahead", remote };
         if (value < remote.value || commitment !== remote.commitment) {
           return { status: "local-behind", remote };
@@ -281,7 +291,7 @@ export async function createPodMonotonicCounter(
       }
       return activeProbe;
     },
-    async advance({ value: expectedValue, etag }, { value, commitment }) {
+    async advance({ value: expectedValue, etag }, { value, commitment }, { expectedWriter } = {}) {
       if (!isCounterValue(expectedValue) || !isCounterValue(value) || value !== expectedValue + 1) {
         throw new RangeError("A counter advance must be exactly one safe integer step");
       }
@@ -290,6 +300,8 @@ export async function createPodMonotonicCounter(
         throw new CounterUnverifiableError();
       }
       const current = await read();
+      if (expectedWriter !== undefined && current && current.writer !== expectedWriter)
+        throw new CounterUnverifiableError();
       if (
         current === null ? etag !== null : current.value !== expectedValue || current.etag !== etag
       ) {

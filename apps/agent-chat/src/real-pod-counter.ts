@@ -4,19 +4,27 @@ import {
   type PodMonotonicCounterOptions,
 } from "@jeswr/pod-monotonic-counter";
 import {
+  type BoundCounter,
   type CounterRequest,
   type CounterStatus,
   isLedgerCommitment,
 } from "./engine/pod-counter.js";
 
 /** One instance per signed-in pod per page. Never exposes the storage client or remote ETags. */
-export function createRealPodCounter(options: PodMonotonicCounterOptions): CounterRequest {
+export async function createRealPodCounter(
+  options: PodMonotonicCounterOptions,
+): Promise<BoundCounter> {
+  const { url, writer: expectedWriter } = options;
+  const encoded = new TextEncoder().encode(JSON.stringify([new URL(url).href, expectedWriter]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoded));
+  const binding = `sha-256:${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+  const verification = { expectedWriter };
   let ready: ReturnType<typeof createPodMonotonicCounter> | undefined;
   let missingOnFirstLoad = false;
   const attempts = { check: 0, advance: 0 };
   let behind = false;
   let queue = Promise.resolve<CounterStatus>("unverifiable");
-  return (operation, local) => {
+  const request: CounterRequest = (operation, local) => {
     queue = queue.then(async () => {
       if (behind) return "local-behind";
       if (!local || (operation !== "check" && operation !== "advance")) return "unverifiable";
@@ -45,7 +53,7 @@ export function createRealPodCounter(options: PodMonotonicCounterOptions): Count
           },
         );
         const counter = await ready;
-        const result = await counter.check({ value, commitment });
+        const result = await counter.check({ value, commitment }, verification);
         if (result.status === "local-behind") {
           behind = true;
           return "local-behind";
@@ -56,7 +64,7 @@ export function createRealPodCounter(options: PodMonotonicCounterOptions): Count
           missingOnFirstLoad = true;
           return "missing";
         }
-        if (result.status === "in-sync") return "in-sync";
+        if (result.status === "in-sync") return operation === "check" ? "in-sync" : "unverifiable";
 
         const expected =
           result.status === "local-ahead" &&
@@ -73,19 +81,24 @@ export function createRealPodCounter(options: PodMonotonicCounterOptions): Count
         // The signed predecessor must match. Never skip a value or repeat a recovery write.
         if (!expected || attempts[operation] >= value) return "unverifiable";
         attempts[operation] = value;
+        let written = false;
         try {
-          await counter.advance(expected, { value, commitment });
+          await counter.advance(expected, { value, commitment }, verification);
+          written = true;
         } catch {
           // An uncertain or conflicting PUT may have committed. Verify the winning record.
         }
-        const observed = await counter.check({ value, commitment });
+        const observed = await counter.check({ value, commitment }, verification);
         behind = observed.status === "local-behind";
         if (behind) return "local-behind";
-        return observed.status === "in-sync" ? "in-sync" : "unverifiable";
+        return observed.status === "in-sync" && (written || operation === "check")
+          ? "in-sync"
+          : "unverifiable";
       } catch {
         return "unverifiable";
       }
     });
     return queue;
   };
+  return { binding, request };
 }

@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
@@ -107,11 +108,31 @@ const devHtml: Plugin = {
 };
 
 const realWorkerPrefix = "assets/errand-worker-";
+const cspHeader = "Content-Security-Policy";
+
+function previewWorkerPolicy(): Plugin {
+  return {
+    name: "errand-preview-worker-policy",
+    configurePreviewServer({ config, middlewares }) {
+      const [workerUrl, header] = readFileSync(
+        resolve(config.root, config.build.outDir, "_headers"),
+        "utf8",
+      ).split("\n");
+      const prefix = `  ${cspHeader}: `;
+      if (!workerUrl?.startsWith(config.base) || !header?.startsWith(prefix))
+        throw new Error("The test-real preview is missing its worker policy.");
+      middlewares.use((request, response, next) => {
+        if (request.url?.split("?", 1)[0] === workerUrl)
+          response.setHeader(cspHeader, header.slice(prefix.length));
+        next();
+      });
+    },
+  };
+}
 
 function testRealHtml(env: Record<string, string>): Plugin {
   let base = "/";
-  const origins = new Set<string>();
-  let appOrigin: string | undefined;
+  const origins = new Map<string, string>();
   for (const key of [
     "VITE_ERRAND_MODEL_PROXY",
     "VITE_ERRAND_SHOP_ORIGIN",
@@ -136,11 +157,24 @@ function testRealHtml(env: Record<string, string>): Plugin {
       (key.endsWith("_ORIGIN") && url.pathname !== "/")
     )
       throw new Error(`Invalid ${key}. Use a public HTTPS URL or a local HTTP test URL.`);
-    if (key === "VITE_ERRAND_REAL_ORIGIN") appOrigin = url.origin;
-    else origins.add(url.origin);
+    origins.set(key, url.origin);
   }
-  if (!appOrigin) throw new Error("Set VITE_ERRAND_REAL_ORIGIN for the test-real build.");
-  const origin = appOrigin;
+  const origin = origins.get("VITE_ERRAND_REAL_ORIGIN");
+  if (!origin) throw new Error("Set VITE_ERRAND_REAL_ORIGIN for the test-real build.");
+  const podOrigin = origins.get("VITE_ERRAND_POD_ORIGIN");
+  if (!podOrigin) throw new Error("Set VITE_ERRAND_POD_ORIGIN for the test-real build.");
+  const issuerOrigin = origins.get("VITE_ERRAND_OIDC_ORIGIN");
+  const workerOrigins = [
+    origins.get("VITE_ERRAND_SHOP_ORIGIN"),
+    origins.get("VITE_ERRAND_RPC_URL"),
+  ].filter((value): value is string => value !== undefined);
+  if (workerOrigins.some((value) => value === podOrigin || value === issuerOrigin))
+    throw new Error(
+      "The test-real worker origins must be separate from the pod and identity provider.",
+    );
+  const workerConnect = workerOrigins.length ? [...new Set(workerOrigins)].join(" ") : "'none'";
+  const workerPolicy = `default-src 'none'; script-src 'self'; worker-src 'none'; connect-src ${workerConnect}`;
+  origins.delete("VITE_ERRAND_REAL_ORIGIN");
   return {
     name: "errand-test-real-html",
     configResolved(config) {
@@ -160,12 +194,22 @@ function testRealHtml(env: Record<string, string>): Plugin {
           (file) => file.startsWith(realWorkerPrefix) && file.endsWith(".js"),
         );
         if (!worker) this.error("The Errand build emitted no engine worker.");
-        const workerUrl = `${base}${worker}`;
+        // Only the real entry receives the network policy. The demo uses the shared bundle directly.
+        const realEntry = worker.replace(realWorkerPrefix, "assets/errand-real-worker-");
+        const workerUrl = `${base}${realEntry}`;
+        this.emitFile({
+          type: "asset",
+          fileName: realEntry,
+          source: `import ${JSON.stringify(`./${worker.slice("assets/".length)}`)};\n`,
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: "_headers",
+          source: `${workerUrl}\n  ${cspHeader}: ${workerPolicy}\n`,
+        });
         const source = page.source.replace(policyMeta, (_meta, policy: string) => {
-          const connect = ["connect-src 'self'", ...origins].join(" ");
-          const real = policy
-            .replace("connect-src 'self'", connect)
-            .replace("worker-src 'self'", "worker-src 'self' blob:");
+          const connect = ["connect-src 'self'", ...new Set(origins.values())].join(" ");
+          const real = policy.replace("connect-src 'self'", connect);
           return `<meta http-equiv="Content-Security-Policy" content="${real}" />\n    <meta name="errand-worker" content="${workerUrl}" />`;
         });
         this.emitFile({ type: "asset", fileName: "test-real.html", source });
@@ -198,7 +242,7 @@ function testRealHtml(env: Record<string, string>): Plugin {
   };
 }
 
-export default defineConfig(async ({ mode, command }) => ({
+export default defineConfig(async ({ mode, command, isPreview }) => ({
   base:
     mode === "artifact"
       ? "./"
@@ -215,6 +259,7 @@ export default defineConfig(async ({ mode, command }) => ({
     ...(mode === "real" && command === "build"
       ? [testRealHtml(loadEnv(mode, process.cwd(), "VITE_ERRAND_"))]
       : []),
+    ...(mode === "real" && isPreview ? [previewWorkerPolicy()] : []),
     ...(mode === "artifact"
       ? [
           {

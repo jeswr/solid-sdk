@@ -2,7 +2,7 @@
 import { createRoot } from "react-dom/client";
 import type { SampleFn } from "./engine/core.js";
 import type { AppMode } from "./engine/mode.js";
-import type { CounterRequest } from "./engine/pod-counter.js";
+import type { BoundCounter } from "./engine/pod-counter.js";
 import { Session } from "./engine/session.js";
 import type { RealPodIdentity } from "./real-sign-in.js";
 import { App } from "./ui/App.js";
@@ -27,7 +27,7 @@ export function startApp(createWorker: () => Worker) {
     if (realRequested) mode = "test-real";
   }
 
-  const createSession = (podCounter?: CounterRequest) =>
+  const createSession = (podCounter?: BoundCounter) =>
     new Session({
       mode,
       commit: ERRAND_BUILD_COMMIT,

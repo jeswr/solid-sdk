@@ -221,7 +221,7 @@ it("uses the gated networked world in the worker and keeps simulated purchases, 
   vi.stubGlobal("fetch", fetchShop);
   const storage = sessionStorage();
   const root = "https://pod.example/alice/";
-  const podCounter = createRealPodCounter({
+  const podCounter = await createRealPodCounter({
     storage: createMemoryStorage({ root }),
     url: new URL("counter.ttl", root).href,
     writer: `${root}profile/card#me`,

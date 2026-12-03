@@ -62,12 +62,17 @@ export class WorkerHost {
     const { authorize, commit, demoMode, mode, now = () => new Date() } = options;
     const podCounter =
       import.meta.env.MODE === "real" && mode === "test-real" ? options.podCounter : undefined;
-    const host = new WorkerHost(endpoint, now, authorize, podCounter);
+    const host = new WorkerHost(endpoint, now, authorize, podCounter?.request);
     try {
       host.#catalogue = await host.#request({
         type: "open",
         id: ++host.#id,
-        options: { commit, demoMode, ...(mode === undefined ? {} : { mode }) },
+        options: {
+          commit,
+          demoMode,
+          ...(mode === undefined ? {} : { mode }),
+          ...(podCounter ? { podBinding: podCounter.binding } : {}),
+        },
       });
       return host;
     } catch (error) {

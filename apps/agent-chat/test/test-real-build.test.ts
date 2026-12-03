@@ -10,7 +10,7 @@ import { bundledWorker } from "./helpers/worker.js";
 
 const marker = "Test mode: testnet money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|payment rail not wired yet|Sign in with your pod|errand-auth-callback|This device's saved session/;
+  /["']test-real["']|api\/catalogue|payment rail not wired yet|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
@@ -60,21 +60,27 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         const realHtml = readFileSync(join(outDir, "test-real.html"), "utf8");
         const real = realHtml.match(policyMeta)?.[1];
         expect(real).toBe(
-          demo
-            ?.replace("worker-src 'self'", "worker-src 'self' blob:")
-            .replace(
-              "connect-src 'self'",
-              "connect-src 'self' https://model.example https://shop.example https://rpc.example https://pod.example https://issuer.example",
-            ),
+          demo?.replace(
+            "connect-src 'self'",
+            "connect-src 'self' https://model.example https://shop.example https://rpc.example https://pod.example https://issuer.example",
+          ),
         );
         const workerPath = realHtml.match(/<meta name="errand-worker" content="([^"]+)" \/>/)?.[1];
         if (!base || !workerPath?.startsWith(base))
           throw new Error("The real page has no base-aware worker URL.");
-        const workerSource = readFileSync(join(outDir, workerPath.slice(base.length)), "utf8");
+        expect(readFileSync(join(outDir, "_headers"), "utf8")).toBe(
+          `${workerPath}\n  Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'none'; connect-src https://shop.example https://rpc.example\n`,
+        );
+        const loaderPath = join(outDir, workerPath.slice(base.length));
+        const loader = readFileSync(loaderPath, "utf8");
+        const sharedWorker = loader.match(/^import "(\.\/errand-worker-[^"]+\.js)";\n$/)?.[1];
+        if (!sharedWorker) throw new Error("The real worker entry must import the shared bundle.");
+        const worker = pathToFileURL(loaderPath);
+        const demoWorker = new URL(sharedWorker, worker);
+        const workerSource = readFileSync(demoWorker, "utf8");
         expect(workerSource).not.toMatch(
           /errand-test-real-counter|Sign in with your pod|Sampling was aborted/,
         );
-        const worker = pathToFileURL(join(outDir, workerPath.slice(base.length)));
         const realHost = await WorkerHost.open(bundledWorker(worker.href), {
           commit: "real-bundle-test",
           mode: "test-real",
@@ -93,7 +99,7 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         } finally {
           await realHost.close();
         }
-        const demoHost = await WorkerHost.open(bundledWorker(worker.href), {
+        const demoHost = await WorkerHost.open(bundledWorker(demoWorker.href), {
           commit: "real-bundle-test",
           mode: "demo",
         });
@@ -118,6 +124,16 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       /^Invalid VITE_ERRAND_REAL_ORIGIN\./,
     );
     vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", origin);
+    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", "");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      "Set VITE_ERRAND_POD_ORIGIN for the test-real build.",
+    );
+    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", pod);
+    vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", pod);
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      "The test-real worker origins must be separate from the pod and identity provider.",
+    );
+    vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
     vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "https://user:private-value@model.example");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       /^Invalid VITE_ERRAND_MODEL_PROXY\./,

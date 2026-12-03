@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire)
 import { createPodAuth, type Identity } from "@jeswr/pod-auth";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import type { CounterRequest } from "./engine/pod-counter.js";
+import type { BoundCounter } from "./engine/pod-counter.js";
 import { createRealPodCounter } from "./real-pod-counter.js";
 import "./real-pod.css";
 
@@ -14,7 +14,7 @@ const callbackPath = "errand-auth-callback.html";
 const signInFailed = "Could not sign in to your pod. Check your WebID and try again.";
 const noStorage = "Your WebID must identify one Solid storage on the configured pod server.";
 
-function waitForCode(popup: Window, authorization: URL, callback: URL, signal: AbortSignal) {
+export function waitForCode(popup: Window, authorization: URL, callback: URL, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
     const stop = (result?: string) => {
       clearInterval(timer);
@@ -46,6 +46,8 @@ function waitForCode(popup: Window, authorization: URL, callback: URL, signal: A
     }
     signal.addEventListener("abort", abort, { once: true });
     try {
+      // Sever the opener while about:blank is still accessible. Poll using the retained handle.
+      popup.opener = null;
       popup.location.replace(authorization.href);
     } catch {
       stop();
@@ -54,7 +56,7 @@ function waitForCode(popup: Window, authorization: URL, callback: URL, signal: A
 }
 
 export function realPodSignIn(
-  renderSession: (identity: RealPodIdentity, counter: CounterRequest) => ReactNode,
+  renderSession: (identity: RealPodIdentity, counter: BoundCounter) => ReactNode,
 ) {
   const actual = new URL(location.href);
   const configured = URL.parse(import.meta.env.VITE_ERRAND_REAL_ORIGIN ?? "");
@@ -68,7 +70,7 @@ export function realPodSignIn(
       </main>
     );
 
-  const allowedPodOrigin = new URL(import.meta.env.VITE_ERRAND_POD_ORIGIN || actual.origin).origin;
+  const allowedPodOrigin = new URL(import.meta.env.VITE_ERRAND_POD_ORIGIN ?? "").origin;
   const callback = new URL(callbackPath, base);
   let popup: Window | null = null;
   const auth = createPodAuth({
@@ -93,7 +95,7 @@ export function realPodSignIn(
     const [message, setMessage] = useState("");
     const [session, setSession] = useState<ReactNode>();
 
-    const openSession = useCallback((identity: Identity) => {
+    const openSession = useCallback(async (identity: Identity) => {
       const [storage] = identity.storages;
       if (
         !identity.webId ||
@@ -104,7 +106,7 @@ export function realPodSignIn(
         setMessage(noStorage);
         return;
       }
-      const counter = createRealPodCounter({
+      const counter = await createRealPodCounter({
         fetch: auth.nonInteractiveFetch,
         storageRoot: storage,
         url: new URL("errand-test-real-counter.ttl", storage).href,
@@ -117,7 +119,7 @@ export function realPodSignIn(
       void auth
         .restore()
         .then((identity) => {
-          if (identity) openSession(identity);
+          if (identity) return openSession(identity);
         })
         .catch(() => setMessage(signInFailed))
         .finally(() => setBusy(false));
@@ -147,7 +149,7 @@ export function realPodSignIn(
       setBusy(true);
       setMessage("");
       try {
-        openSession(
+        await openSession(
           await auth.login({ webId: address.href }, { signal: AbortSignal.timeout(300_000) }),
         );
       } catch {
