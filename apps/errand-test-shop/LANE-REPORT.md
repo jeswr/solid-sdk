@@ -170,3 +170,32 @@ pnpm --filter @jeswr/agent-reference exec vitest run test/settlement --maxWorker
 Root lint passed, including the SDK-layer, codegen, RDF-discipline and app-duplication guards. The scoped Turbo run passed all 39 tasks, including 110 shop tests and 4 seller tests. All 397 agent-reference settlement tests passed across 22 files.
 
 The requested Turbo run with every dependency test stalled at `@jeswr/guarded-fetch`. Its focused networking tests and a standalone Node probe both reproduced `listen EPERM` on `127.0.0.1` in the sandbox. The additional whole-package agent-reference test attempt reached its 180-second time limit. Live chain and deployment tests remain unverified.
+
+## Shop test update after the payer reorder
+
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shoptest) -->
+
+- While the reservation result is held, neither signer runs and no signed order is saved. A duplicate order receives `pending`, and a conflicting order receives `order-conflict`. The successful order waits for the signed write to finish. The test recovers the payment signer and verifies the order message against the same 32-byte nonce. An independent payer setup produces a different nonce.
+- A payment admission refusal leaves the store empty and makes no settlement call. A rebuilt payer using the same store and allowing admission reserves and saves the order on retry.
+- A reserve call returning `undefined` rejects with `pending`, with neither signer nor `saveSigned` called and no order record in the store.
+
+Mutation checks ran the three tests against a temporary copy of the built payer module. The unmodified copy passed all three. Each of the following changes was tested independently.
+
+| Change in the temporary copy | Observed test failure |
+| --- | --- |
+| Moved `signAuthorization` before `reserve` | The authorization signer had run while the reservation result was held. |
+| Moved `signOrderMessage` before `reserve` | The order-message signer had run while the reservation result was held. |
+| Removed `await` from `saveSigned` | The payer returned before the signed order was in the store. |
+| Moved reservation before payment admission | The reserve spy recorded a call on the refused attempt. |
+| Removed the explicit `reserved` status check | The `pending` assertion received `Cannot persist signed order` from `saveSigned`. |
+
+Verification ran offline with Node 24.
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+export npm_config_offline=true TURBO_TELEMETRY_DISABLED=1
+npx turbo run lint build typecheck test --filter=@jeswr/app-errand-test-shop
+pnpm --filter @jeswr/agent-reference exec vitest run test/settlement/x402.test.ts test/settlement/x402-suite.test.ts
+```
+
+The Turbo gate passed all 16 tasks, including 110 app tests. The two agent-reference x402 suites passed all 46 tests.
