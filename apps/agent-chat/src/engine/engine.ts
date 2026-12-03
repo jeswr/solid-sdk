@@ -19,6 +19,7 @@ import type {
   SpendingMeter,
 } from "./host/tools.js";
 import { traceChecks } from "./host/trace-checks.js";
+import { type AppMode, sessionMode } from "./mode.js";
 import { isSavedActivity, isSavedChat, isSavedMessage } from "./saved-chat.js";
 import {
   CHAT_HANDOVER_FAILED,
@@ -113,7 +114,7 @@ const newChat = (): Chat => ({
   messages: [],
 });
 
-function initialState() {
+function initialState(core: EngineState["core"] = "scripted") {
   const chat = newChat();
   return {
     chats: [chat],
@@ -126,7 +127,7 @@ function initialState() {
     readOnly: true,
     working: false,
     traceRevision: 0,
-    core: "scripted",
+    core,
     liveAvailable: false,
     usedLive: false,
   } satisfies EngineState;
@@ -135,12 +136,13 @@ function initialState() {
 export class Engine {
   readonly ready: Promise<void>;
   readonly demoMode: boolean;
+  readonly mode: AppMode;
   readonly #options: EngineOptions;
   readonly #storage: EngineStorage;
   #host?: EngineHost | WorkerHost;
   #unsubscribe?: () => void;
   #trace?: ReturnType<EngineHost["trace"]>;
-  #state: EngineState = initialState();
+  #state: EngineState;
   #listeners = new Set<() => void>();
   #current?: { ask: PrincipalAsk; chatId: string };
   #questionChat?: string;
@@ -163,9 +165,15 @@ export class Engine {
 
   constructor(options: EngineOptions = {}) {
     this.#options = options;
-    this.demoMode = options.demoMode ?? false;
-    this.#storage = options.storage ?? indexedDbEngineStorage(this.demoMode);
+    this.mode = sessionMode(options);
+    this.demoMode = this.mode === "demo";
+    this.#state = initialState(this.testReal ? "live" : "scripted");
+    this.#storage = options.storage ?? indexedDbEngineStorage(this.mode);
     this.ready = this.#open();
+  }
+
+  get testReal() {
+    return import.meta.env.MODE === "real" && this.mode === "test-real";
   }
 
   async #open() {
@@ -304,7 +312,7 @@ export class Engine {
     this.#update({
       ...(sessionChanged
         ? {
-            ...initialState(),
+            ...initialState(this.testReal ? "live" : "scripted"),
             traceRevision: this.#state.traceRevision + 1,
             liveAvailable: this.#state.liveAvailable,
           }
@@ -930,6 +938,7 @@ export class Engine {
 
   #canExportTrace() {
     return (
+      !this.testReal &&
       !this.#closed &&
       !this.#chatLoad &&
       !this.#state.readOnly &&
@@ -958,6 +967,7 @@ export class Engine {
   }
 
   setCore(core: EngineState["core"]) {
+    if (this.testReal && core !== "live") return;
     this.#update({ core });
   }
   setLiveAvailable(liveAvailable: boolean) {
@@ -1284,6 +1294,7 @@ export class Engine {
           () => host.tools.searchProducts(query, takeInstruction?.()),
           (hits) => {
             const matching = hits.filter(({ id }) => !excludeSocks || id !== "p:socks");
+            if (this.testReal) return matching;
             const items: ProductView[] = matching.map(({ id }) => host.describeProduct(id));
             if (items.length) this.push(chatId, { type: "products", items });
             return matching;

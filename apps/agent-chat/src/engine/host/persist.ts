@@ -30,6 +30,7 @@ import {
   importJWK,
   type JWK,
 } from "jose";
+import type { AppMode } from "../mode.js";
 import {
   type EngineStorage,
   LEDGER_CHECKPOINT_INTERVAL,
@@ -83,6 +84,7 @@ export type Authorize = (
 export interface EngineOpenOptions {
   readonly commit: string;
   readonly demoMode?: boolean;
+  readonly mode?: AppMode;
   readonly now?: () => Date;
   readonly storage?: EngineStorage;
   readonly peers?: SessionPeers;

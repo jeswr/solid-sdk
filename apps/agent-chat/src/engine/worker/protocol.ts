@@ -5,7 +5,7 @@ import type { ProductDetails } from "../host/product-view.js";
 import type { HostCommands, readHostView } from "./serve.js";
 
 export type Catalogue = Readonly<Record<string, ProductDetails>>;
-export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode">;
+export type OpenOptions = Pick<EngineOpenOptions, "commit" | "demoMode" | "mode">;
 export type HostView = ReturnType<typeof readHostView>;
 export type Command = keyof HostCommands;
 export type CommandArgs<K extends Command> = Parameters<HostCommands[K]>;

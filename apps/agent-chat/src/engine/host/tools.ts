@@ -12,6 +12,7 @@ export interface ShoppingProduct {
   readonly store: string;
   readonly price: ToolMoney;
   readonly variants: readonly string[];
+  readonly description?: string;
 }
 
 export type SpendingLimit =
@@ -100,6 +101,20 @@ export interface PurchaseProgress {
 export interface ProductQuery {
   readonly category?: string;
   readonly maxPrice?: ToolMoney;
+  readonly text?: string;
+}
+
+/** Counterparty operations used by the host. The host admits catalogue reads through its gate. */
+export interface World {
+  searchProducts(
+    query: string | ProductQuery,
+    admittedIds: readonly unknown[],
+  ): Promise<readonly ShoppingProduct[]>;
+  buyProduct(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress>;
+  readonly mortgage?: {
+    compareLenders(): Promise<readonly LenderProduct[]>;
+    applyForDecision(lenderId: string): Promise<MortgageProgress>;
+  };
 }
 
 export interface ShoppingTools {
