@@ -105,7 +105,7 @@
     "@jeswr/solid-mcp": "workspace:*",
     "@jeswr/solid-odrl": "workspace:*",
     "@jeswr/solid-vc": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
     "@solid/object": "^0.6.0",
     "canonicalize": "^1.0.8",
     "express": "^5.2.1",
@@ -129,8 +129,8 @@
     "@types/node": "^25.9.2",
     "jsonld-streaming-parser": "^5.0.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
-    "@vitest/coverage-v8": "^4.1.9",
+    "vitest": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.11",
     "@rdfjs/types": "^2.0.1"
   },
   "mirrorPublish": {

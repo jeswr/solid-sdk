@@ -39,7 +39,7 @@
     "test": "pnpm --filter @jeswr/agent-executor run build && pnpm -w exec tsc -p packages/agent-audit/demos/tsconfig.json && pnpm -w exec vitest run --root packages/agent-audit --coverage"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.11",
     "@rdfjs/types": "^2.0.1",
     "@types/n3": "^1.26.1",
     "@solid/community-server": "7.2.0",
