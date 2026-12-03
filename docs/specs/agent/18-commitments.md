@@ -174,12 +174,14 @@ excused: the profile says where that fact comes from instead.
 | `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
 | `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
 
-One further profile is proposed. It is outside conformance until it has been reviewed, it
-has no description in RDF yet, and no configuration may select it.
+One further profile is proposed. It asks for a change to CM-15 and to the receipt row
+below, so it is not a profile of this layer yet. No configuration may select it until
+three things exist: that change, made in a new version of this document; its description
+in RDF, with a version; and a trace that shows it running (CORE-L-5).
 
 | Proposed profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
-| `x402-onchain` | x402 with a payee receipt and chain evidence | Sketch | x402 version 2, scheme `exact` with EIP-3009; JWS (RFC 7515); CAIP-2; Ethereum JSON-RPC | Industry specifications | `https://answerableagents.org/ns/profile/settlement/x402-onchain` |
+| `x402-onchain` | x402 with a payee receipt and chain evidence | Sketch | x402 version 2, scheme `exact` with EIP-3009; a signed `receipt` message; CAIP-2; Ethereum JSON-RPC | Industry specifications | `https://answerableagents.org/ns/profile/settlement/x402-onchain` |
 
 The terms every profile lifts to:
 
@@ -213,71 +215,98 @@ facilitator's own signed statement.
 
 #### `x402-onchain`
 
-Proposed, version 0.1. A sketch: outside conformance until reviewed.
+Proposed, version 0.1. A sketch, and not selectable (see above).
 
-As `x402` up to settlement. It differs in the receipt. Some facilitators answer with a
-settlement response that nobody has signed, so there is no provider's statement to admit
-and `x402` cannot be met. Here the receipt is two things together: the payee's own signed
-statement that it was paid for this agreement, and the payer's own reading of the chain.
-Neither is enough alone. The payee could say it was paid when it was not, or deny it
-later; the chain shows a transfer but not what the transfer was for.
+**Why.** Under `x402` the receipt is a statement the facilitator signs. A facilitator's
+native settlement response is unsigned; `x402` is still met when the facilitator signs a
+separate statement beside it. Some facilitators sign nothing. This profile is for those.
+It proposes that CM-15, and the receipt row of the terms table, also admit a receipt made
+of two parts: the payee's signed statement of which agreement a transfer settles, and
+evidence from the chain that the transfer happened. Neither part is enough alone. The
+payee's word is not proof of payment, and the chain does not say what a transfer was for.
 
-The payee's agent signs the receipt as a JWS with its identity key. The key id must
-resolve to that key through a source the payer accepts for the payee's identity. The
-receipt states:
+**Scope.** Version 0.1 covers one asset on one chain: USDC on Base Sepolia, network
+`eip155:84532`, token contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`. The chain and
+the contract are fixed by this profile, not taken from a message. Another deployment is
+added only by a new version.
 
-- the transaction hash;
-- the network, as a CAIP-2 identifier, such as `eip155:84532`;
-- the asset, the payer's address, the address paid and the amount;
-- the nonce of the transfer authorisation (EIP-3009);
-- the resource paid for;
-- the terms digest of the agreement;
-- the invoice or order it settles;
-- the time it was issued.
+**Before signing.** The payment requirements sent with status 402 are not the request for
+payment by themselves: they carry no agreement and no due date. The gate reads them
+together with its own record of the agreement and of the invoice. CM-10 to CM-14 hold
+before anything is signed:
 
-The payer accepts the receipt only if all of these hold:
+- The agreement is held, verified and in effect (CM-10).
+- The amount in the requirements is exactly the agreed amount in the token's smallest
+  unit. A conversion that is not exact is `amount-differs`. The address to pay is bound to
+  the payee by an accepted source (CM-11).
+- The mandate, its limits and any approval are checked, and an approval is bound to this
+  order (CM-12).
+- The gate reserves the once-only key for this agreement and instalment before it signs,
+  in one step that cannot succeed twice (CM-13). It then picks a random 32-byte nonce, as
+  x402 requires, and stores it with the order. The nonce is not the once-only key. The
+  contract refuses a nonce only for one wallet on one token, so it cannot stop a second
+  order from another wallet.
+- The authorisation the gate signs names this wallet, this address, this value and both
+  time bounds (CM-14). The gate stores it with the order.
 
-- The signature verifies with the payee's identity key. If the key cannot be traced to the
-  payee, the receipt is refused (`source-not-authoritative`).
-- The address paid is the one an accepted source binds to the payee, as CM-11 requires
-  (`source-not-authoritative`).
-- The network, the asset, the amount, the address paid and the nonce equal those of the
-  authorisation the gate signed, and the terms digest and the invoice or order are those
-  of the order (`receipt-mismatch`).
-- The chain agrees. The payer asks a node it accepts for that network, over JSON-RPC, for
-  the receipt of the transaction. The transaction succeeded. Its logs, from the asset's
-  contract, include `AuthorizationUsed` for the payer's address and this nonce, and
-  `Transfer` from the payer to the address paid for this amount. Anything else is
-  `receipt-mismatch`.
-- The transaction has at least the number of confirmations the configuration fixes. Until
-  it has, the receipt is not yet accepted; that is waiting, not a refusal.
-- The nonce has not been accepted in a receipt before (`replay-conflict`).
+**The payee's statement.** The standard `PAYMENT-RESPONSE` stays as x402 defines it. The
+payee's statement is a separate message of kind `receipt`, signed and checked as any
+message is: audience, expiry, configuration, and the sender's authority to act for the
+payee the agreement names. It states the transaction hash, the network (CAIP-2), the
+token contract, the paying wallet, the address paid, the amount, the nonce, the resource,
+the agreement and its terms digest, the order it settles, and the time of issue.
 
-The number of confirmations is a parameter this profile leaves open, `min-confirmations`.
-A configuration that selects the profile fixes exactly one value for it (CORE-L-16). The
-profile sets no default, because the right number depends on the network.
+**Matching the order.** The payer finds the one stored, approved order the statement
+names. Every field above must equal that order and its stored authorisation, the paying
+wallet and the resource included. A difference is `receipt-mismatch`. From here on the
+payer uses the stored order, never the statement, for what to look for on the chain.
 
-The facilitator's settlement response is supporting evidence only. It is recorded, and it
-is where the payer first learns the transaction hash, but nothing is decided on it. A
-receipt is never accepted because a facilitator said the payment succeeded.
+**The chain.** The payer asks a node it accepts as authoritative for this chain, over an
+authenticated connection (`source-not-authoritative` otherwise). It looks the transaction
+up by the hash the payee signed. A hash from the facilitator is a hint and no more. All
+of these must hold:
 
-How the objects lift to the terms above:
+- The receipt the node returns is for that hash and has status `0x1`.
+- The transaction is a call to the pinned token's `transferWithAuthorization` with the
+  stored authorisation: from, to, value, both time bounds and the nonce. Who submitted it
+  does not matter; it may be the facilitator.
+- The pinned contract emitted `AuthorizationUsed` for the order's wallet and nonce, and
+  `Transfer` from that wallet to the address paid for the value, both decoded and both
+  from that call. A transaction that makes the call inside a batch is admitted only with
+  evidence that ties both events to that one call. Without it the receipt is not accepted.
+- The block that holds the transaction is on the canonical chain: its hash is the hash the
+  node gives for that height, in the same view of the chain used to count depth.
+- The depth is at least `min-confirmations`.
 
-| Fact | In this profile |
-|---|---|
-| What is offered and what it costs; that it was agreed | As `x402`: the agreement of this layer is made first, and the payment requirements must say the same |
-| The request for payment | The payment requirements sent with status 402 |
-| The order to pay | The transfer authorisation the gate signs: payer, the address paid, the value, the asset's contract, the time window. Its nonce is the once-only key of CM-13, derived from the terms digest and the instalment, and the contract itself refuses a nonce used before |
-| The receipt | The payee's signed statement together with the chain evidence the payer gathered. "Completed" and the scheme's reference come from the chain: the transaction hash, its status and its logs. The agreement settled comes from the payee's statement. The amount and the payee must be the same in both |
+A reverted transaction, a different call, or events that do not match are
+`receipt-mismatch`. A transaction not yet found, too shallow, or a node that cannot be
+reached is none of these: the payer waits. While it waits, the order is neither complete
+nor free. The gate MUST NOT sign a new authorisation for the same amount due until the
+first order has been reconciled: shown complete, or shown unable to complete because its
+time bound has passed with the nonce unused.
 
-So CM-15 is met in a different way. Its statement is admitted through the inbound checks
-with the payee as its source, not a payment provider, and a payee's word that it was paid
-is not taken for the fact of payment. That fact has the chain as its source, read by the
-payer through a node it accepts. The receipt, the facilitator's response and what the node
-returned are recorded beside the agreement.
+**Depth.** `min-confirmations` is a parameter this profile leaves open. The allowed
+values are 1, 3, 6, 12 and 32, and a configuration fixes exactly one (CORE-L-16). The
+block that holds the transaction counts as one, so the depth is the head's height minus
+that block's height, plus one. The head is the node's latest block. On Base Sepolia that
+is the sequencer's head. Depth there measures how much the sequencer has built on the
+block. It is not finality on the chain beneath, and version 0.1 does not offer that.
 
-Open in this sketch: how a reorganisation after acceptance is handled, and whether one
-node is enough or the payer should ask more than one.
+**Accepting once.** Acceptance is recorded in one step, once for the order and once for
+the chain, token, wallet and nonce together. The record holds the block hash and the head
+observed. The same evidence presented again changes nothing; a different receipt for an
+order already complete is `replay-conflict`. If the block later leaves the canonical
+chain, the completion is void and the order goes back to being reconciled, as above.
+
+**Lifting.** The offer, the agreement and the invoice are the payer's own records, with
+the payment requirements as the payee's request against them. The order to pay is the
+stored order with its authorisation. The receipt is the payee's statement and the chain
+evidence together: that the transfer completed, and its reference, come from the chain;
+which agreement it settles comes from the payee; the amount and the address must agree
+in both and with the order. The facilitator's settlement response is recorded as
+supporting evidence, and nothing is decided on it.
+
+Still open: whether one node is enough, or the payer should ask more than one.
 
 #### `mpp`
 
