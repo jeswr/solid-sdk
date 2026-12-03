@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // HTTP plumbing shared by the network backends: scope-checked requests, network-error mapping,
 // Link / WAC-Allow parsing and ReadResult construction (ADR-003 §2, §6, §7). Not exported.
 import { assertWithinPodScope, redactUserinfo } from "@jeswr/guarded-fetch";
@@ -212,6 +213,42 @@ export function linksOf(
 
 const WAC_MODES = ["read", "write", "append", "control"] as const;
 
+/** The `user` group of a `WAC-Allow` header and whether it proves an identified requester. */
+export interface WacAllowView {
+  /** The modes the `user` group literally grants (a mode it omits is `false`, not unknown). */
+  user: NonNullable<ReadResult["allow"]>;
+  /**
+   * True when `user` grants a mode beyond `public` (an absent `public` group grants nothing), so
+   * the header was answered to an identified requester and a withheld mode is a real denial.
+   * False means `user` may be the anonymous view (CSS: `user="read",public="read"` for the owner).
+   */
+  identified: boolean;
+}
+
+type WacHeaderSource = string | null | undefined | { get(name: string): string | null };
+
+/**
+ * Read a `WAC-Allow` header (a value, or any object with `get`, such as `Headers`) into its
+ * three-state {@link WacAllowView}, or null when the header is absent or unparseable (WAC §6.1
+ * syntax). A header without a `user` group, or with a differently-cased `User` group, parses to
+ * an all-false, non-identified view; `user="",public="read"` likewise.
+ */
+export function wacAllowView(header: WacHeaderSource): WacAllowView | null {
+  const value = typeof header === "string" || !header ? (header ?? null) : header.get("wac-allow");
+  const parsed = value === null ? undefined : parseWacAllow(value);
+  if (!parsed) return null;
+  const has = (mode: (typeof WAC_MODES)[number]) => parsed.user.includes(mode);
+  return {
+    user: {
+      read: has("read"),
+      write: has("write"),
+      append: has("append"),
+      control: has("control"),
+    },
+    identified: parsed.user.some((mode) => !parsed.public.includes(mode)),
+  };
+}
+
 /**
  * The requester's WAC-Allow `user` permissions from a `WAC-Allow` header value, or null when the
  * header is absent, malformed or cannot speak for the signed-in agent.
@@ -223,17 +260,10 @@ const WAC_MODES = ["read", "write", "append", "control"] as const;
  * group grants nothing). Without that proof, withheld modes are unknown rather than denied, so
  * the result is null unless every mode is granted. A `false` mode is a real denial; null is unknown.
  */
-export function wacAllowOf(
-  header: Headers | string | null | undefined,
-): NonNullable<ReadResult["allow"]> | null {
-  const value = header instanceof Headers ? header.get("wac-allow") : header;
-  const parsed = value === null || value === undefined ? undefined : parseWacAllow(value);
-  if (!parsed) return null;
-  const has = (mode: (typeof WAC_MODES)[number]) => parsed.user.includes(mode);
-  const complete = WAC_MODES.every(has);
-  const identified = parsed.user.some((mode) => !parsed.public.includes(mode));
-  if (!complete && !identified) return null;
-  return { read: has("read"), write: has("write"), append: has("append"), control: has("control") };
+export function wacAllowOf(header: WacHeaderSource): NonNullable<ReadResult["allow"]> | null {
+  const view = wacAllowView(header);
+  const complete = view && WAC_MODES.every((mode) => view.user[mode]);
+  return view && (view.identified || complete) ? view.user : null;
 }
 
 /** The response's WAC-Allow as {@link wacAllowOf} reads it. */

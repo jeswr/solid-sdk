@@ -201,6 +201,11 @@ Solid read side (ADR-003 §6):
   where `user` is narrower than `public`; on null, send the request and let the server decide.
   The same rule is exported as `wacAllowOf(headers | string | null)`; use it for any other
   WAC-Allow reading (apps must not hand-parse `user=` and treat missing modes as read-only).
+  `wacAllowView(headers | string | null)` is the three-state form: `{ user: {read,write,append,
+  control}, identified } | null` (null = absent/unparseable; `user` = modes the `user` group
+  literally grants; `identified` = `user` grants a mode beyond `public`). A parseable header
+  without a usable `user` group (`public="read"`, `User="…"`, `user=""`) is all-false and not
+  identified. Both accept any object with `get(name)`, not only the global `Headers`.
   `read` sends Accept, If-None-Match and `Range: bytes=…` (206). Only 200, a requested 206 and a
   conditional 304 succeed; any other 2xx/3xx is `invalid-response`. `body` is the live stream;
   `bytes()/text()/blob()` buffer that same stream once (use one or the other). A body failing

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 import { describe, expect, it, vi } from "vitest";
 import { allowsWrite, discoverIssues, inside } from "../../src/apps/tasks/lib/issues/discovery";
 import { isIssuesProject } from "../../src/apps/tasks/lib/issues/model";
@@ -99,7 +100,7 @@ describe("Issues discovery", () => {
     pod.intercept = (request) =>
       request.url === containerUrl
         ? new Response(`<${containerUrl}> a <${NS.LDP}BasicContainer>.`, {
-            headers: { "Content-Type": "text/turtle", "WAC-Allow": 'user="read", public="read"' },
+            headers: { "Content-Type": "text/turtle", "WAC-Allow": 'user="read", public=""' },
           })
         : undefined;
     await store.listTasks(containerUrl);
@@ -118,6 +119,12 @@ describe("Issues discovery", () => {
     ['public="write"', false, false],
     ['user="read"', false, false],
     ["", false, false],
+    // Anonymous-looking (public resource): unknown, not denied.
+    ['user="read",public="read"', false, true],
+    ['user="read append",public="read append"', true, true],
+    // Identified without write stays denied.
+    ['user="read",public=""', false, false],
+    ['user="read append",public="read"', false, false],
   ] as const)("interprets %s for append=%s", (header, append, expected) =>
     expect(allowsWrite(header, append)).toBe(expected));
   it.each([

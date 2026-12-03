@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Sonnet 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { RdfIO } from "../../src/apps/tasks/lib/model/io";
@@ -63,6 +64,16 @@ describe("comment permission hints", () => {
     ],
   ])("leaves permission unknown for %s", async (_label, http) => {
     expect(await store(http as unknown as typeof fetch).canWrite()).toBeUndefined();
+  });
+  it("treats an anonymous-looking public header as unknown, not denied", async () => {
+    expect(await store(respond(200, 'user="read",public="read"')).canWrite()).toBeUndefined();
+    expect(
+      await store(respond(200, 'user="read write",public="read write"')).canWrite(),
+    ).toBeUndefined();
+  });
+  it("still denies an identified requester without write", async () => {
+    expect(await store(respond(200, 'user="read",public=""')).canWrite()).toBe(false);
+    expect(await store(respond(200, 'user="read append",public="read"')).canWrite()).toBe(false);
   });
   it("reads user modes case-insensitively and without write", async () => {
     expect(await store(respond(200, 'public="", USER="Read"')).canWrite()).toBe(false);

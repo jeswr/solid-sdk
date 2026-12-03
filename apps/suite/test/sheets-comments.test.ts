@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import type { DatasetCore } from "@rdfjs/types";
@@ -389,6 +390,30 @@ it("requires resource Write for a claimed matching creator even when the contain
   await expect(store.create("Deleted", author, { ...anchor, deleted: true })).rejects.toThrow(
     "Cell deleted",
   );
+});
+
+it("offers edit, delete and resolve on an anonymous-looking comment header and surfaces a server 403 unchanged", async () => {
+  const root = await store.create("Mine", author, anchor);
+  const refused: string[] = [];
+  const guarded = new CellCommentStore(container, async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (String(url) === root.url && method !== "GET" && method !== "HEAD") {
+      refused.push(method);
+      return new Response(null, { status: 403 });
+    }
+    const response = await pod.fetch(url, init);
+    if (String(url) === root.url) response.headers.set("wac-allow", 'user="read",public="read"');
+    return response;
+  });
+  const listed = (await guarded.list())[0]?.root as CellComment;
+  expect(listed).toMatchObject({ creator: author, writable: true });
+  await expect(guarded.edit(listed, "Changed", author)).rejects.toMatchObject({ status: 403 });
+  await expect(guarded.resolve(listed, true)).rejects.toMatchObject({ status: 403 });
+  await expect(guarded.delete(listed, author)).rejects.toMatchObject({ status: 403 });
+  expect(refused.length).toBe(3);
+  const after = (await store.list())[0]?.root as CellComment;
+  expect(after.text).toBe("Mine");
+  expect(after.resolved).toBeFalsy();
 });
 
 it("round-trips selector revision provenance and preserves it through text and resolution updates", async () => {

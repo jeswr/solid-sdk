@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
@@ -43,8 +44,9 @@ export function isContainer(item: DomainItem): boolean {
 export function canWrite(url: string, storage: string, wac: string | null): boolean {
   if (wac === null) return inStorage(url, storage);
   const allow = wacUserAllow(wac);
-  // An anonymous-looking `user` group is unknown, not a denial: judge by where the item lives.
-  if (allow.state === "unknown") return inStorage(url, storage);
+  // An anonymous-looking `user` group is unknown, not a denial. `readItem` only reads targets
+  // inside the pod scope, so the server decides on write.
+  if (allow.state === "unknown") return true;
   return allow.state === "known" && allow.write;
 }
 export async function readItem(

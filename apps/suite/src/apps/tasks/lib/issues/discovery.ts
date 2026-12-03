@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 import { Agent } from "@solid/object";
+import { wacUserAllow } from "../../../../lib/wac-allow";
 import type { RdfIO } from "../model/io";
 import { DataFactory, documentUrl, NS, node, requireHttp } from "../model/rdf";
 
@@ -75,7 +77,9 @@ export async function discoverIssues(
 }
 export function allowsWrite(header: string | null, append = false): boolean {
   if (header === null) return true; // Some ACP servers do not expose WAC hints.
-  const modes =
-    /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(header)?.[1]?.toLowerCase().split(/\s+/) ?? [];
-  return modes.includes("write") || (append && modes.includes("append"));
+  // Group names were always read case-insensitively here; the shared rule is case-sensitive.
+  const allow = wacUserAllow(header.toLowerCase());
+  // An anonymous-looking `user` group (public resources) is unknown, not a denial.
+  if (allow.state === "unknown") return true;
+  return allow.state === "known" && (allow.write || (append && allow.append));
 }

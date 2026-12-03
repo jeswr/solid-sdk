@@ -59,6 +59,15 @@ anonymous view (CSS: `user="read",public="read"` for the owner). The result is n
 `user` grants a mode beyond `public` (an identified requester) or every mode. Null means unknown,
 not denied: never hide actions or mark a resource read-only on null; let the server decide.
 
+`wacAllowView(header)` (root export; `header` is a string, null or any object with `get`) is the
+three-state view under it: `{ user: { read, write, append, control }, identified } | null`. `user`
+is what the `user` group literally grants; `identified` is true when `user` grants a mode beyond
+`public`. It is null when the header is absent or unparseable (`user="read" public="read"`,
+`user="read",public=read`); a parseable header with no usable group (`public="read"`, `User="read"`
+(group names are case-sensitive), `user="",public="read"`) is all-false and not identified.
+`wacAllowOf` is `view && (view.identified || every mode) ? view.user : null`. Use the view when
+you need to tell a proven grant from the anonymous view; do not write a second parser.
+
 All mutations except `create` require `ifMatch`. A name is exact on Solid and a hint on LWS.
 Solid `create(container, body, { exactUrl, contentType })` preserves a canonical direct child's
 URL spelling (for example `system:inbox.ttl`), sending `If-None-Match: *`. `exactUrl` is mutually

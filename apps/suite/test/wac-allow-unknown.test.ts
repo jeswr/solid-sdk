@@ -16,6 +16,11 @@ it("classifies a header as known, unknown (anonymous-looking) or absent", () => 
   expect(wacUserAllow(null)).toEqual({ state: "absent" });
   expect(wacUserAllow("malformed")).toEqual({ state: "absent" });
   expect(wacUserAllow('public="read append"')).toEqual({ state: "absent" });
+  // Unparseable or without a usable user group: the shared parser says so, no regex of our own.
+  expect(wacUserAllow('user="read" public="read"')).toEqual({ state: "absent" });
+  expect(wacUserAllow('user="read",public=read')).toEqual({ state: "absent" });
+  expect(wacUserAllow('user="",public="read"')).toEqual({ state: "absent" });
+  expect(wacUserAllow('User="read write",public="read"')).toEqual({ state: "absent" });
   expect(wacUserAllow(ANONYMOUS)).toEqual({ state: "unknown" });
   expect(wacUserAllow(ANONYMOUS_APPEND)).toEqual({ state: "unknown" });
   expect(wacUserAllow(DENIED)).toMatchObject({ state: "known", read: true, write: false });
@@ -67,8 +72,4 @@ it.each([
 ])("home canWrite treats WAC-Allow %s as %s inside the storage", (header, expected) => {
   const root = "https://pod.example/";
   expect(canWrite(`${root}note.ttl`, root, header)).toBe(expected);
-});
-
-it("home canWrite never claims write for an anonymous-looking header outside the storage", () => {
-  expect(canWrite("https://foreign.example/x", "https://pod.example/", ANONYMOUS)).toBe(false);
 });

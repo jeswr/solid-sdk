@@ -20,6 +20,7 @@ test("entry points expose the storage client and testing surface", () => {
     "isAuxiliaryResource",
     "toStorageError",
     "wacAllowOf",
+    "wacAllowView",
   ]);
   expect(Object.keys(errors).sort()).toEqual([
     "MAX_PROBLEM_BYTES",

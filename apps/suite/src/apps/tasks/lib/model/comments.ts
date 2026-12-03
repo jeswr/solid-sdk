@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
+import { wacUserAllow } from "../../../../lib/wac-allow";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { ModelError } from "./errors";
 import { RdfIO, type Resource } from "./io";
@@ -149,8 +150,10 @@ export class TaskCommentStore {
       });
       if (response.status === 401 || response.status === 403) return false;
       if (!response.ok) return undefined;
-      const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(response.headers.get("WAC-Allow") ?? "");
-      return user ? /\bwrite\b/i.test(user[1] as string) : undefined;
+      // Group names were always read case-insensitively here; the shared rule is case-sensitive.
+      const allow = wacUserAllow(response.headers.get("WAC-Allow")?.toLowerCase() ?? null);
+      // An anonymous-looking `user` group (public resources) is unknown, not a denial.
+      return allow.state === "known" ? allow.write : undefined;
     } catch {
       return undefined;
     }

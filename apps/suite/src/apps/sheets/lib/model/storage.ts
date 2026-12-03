@@ -3,7 +3,6 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
-import { wacAllowOf } from "@jeswr/storage-client";
 import {
   httpIri,
   parseDescriptor,
@@ -19,6 +18,7 @@ import {
   type WorkbookMetadata,
   workbookLayout,
 } from "@jeswr/solid-sheets";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { validateCommentSnapshot } from "../comments/anchors";
