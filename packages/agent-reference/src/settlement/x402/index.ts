@@ -49,9 +49,20 @@ import {
   paymentRequiredExchange,
   paymentRequirementsSchema,
 } from "./objects.js";
-
+import {
+  OnchainEvidenceError,
+  type TransferConfirmation,
+  type TransferReconciliation,
+} from "./onchain.js";
 import { ANSWERABLE_ORDER_HEADER, signOrderMessage, verifyOrderMessage } from "./order-message.js";
-import type { ShopOrderAcceptance, ShopOrderStore } from "./order-store.js";
+import type {
+  AdmittedShopReceipt,
+  ShopOrderAcceptance,
+  ShopOrderRecord,
+  ShopOrderStore,
+  StoredShopOrder,
+  StoredShopReceipt,
+} from "./order-store.js";
 import {
   SettledWithoutReceiptError,
   ShopHttpTransport,
@@ -70,11 +81,13 @@ export { type FacilitatorClient, HttpFacilitatorClient } from "./facilitator-htt
 export {
   CONFIRMATION_DEPTHS,
   confirmTransferOnChain,
+  type FinalizedUnusedBlock,
   OnchainEvidenceError,
   reconcileTransferOnChain,
 } from "./onchain.js";
 export { ANSWERABLE_ORDER_HEADER } from "./order-message.js";
 export {
+  type AdmittedShopReceipt,
   InMemoryShopOrderStore,
   type ShopOrderAcceptance,
   type ShopOrderRecord,
@@ -86,6 +99,7 @@ export {
 export {
   PAYEE_RECEIPT_PROFILE,
   PAYEE_RECEIPT_PROFILE_IRI,
+  PAYEE_RECEIPT_PROFILE_VERSION,
   shopReceiptIdentity,
   verifyPayeeReceipt,
 } from "./payee-receipt.js";
@@ -113,6 +127,15 @@ type X402Request = RequestAssociation<PaymentRequirements> & {
   http?: { request: Request; resource: PaymentResource; requirements: RealRequirements };
 };
 type X402Order = { facts: PaymentFacts; request: X402Request };
+type SignedShopOrder = ShopOrderRecord & { order: StoredShopOrder };
+type AcceptedShopPayment = ShopPaymentResult & { objects: ProtocolObjects };
+
+export type ShopResourceState =
+  | { state: "unaccepted" | "pending" | "expired-pending" }
+  | ShopOrderAcceptance
+  | (Omit<ShopOrderAcceptance, "state"> & { state: "reconciliation-required" })
+  | Extract<TransferReconciliation, { state: "finalized-unused" }>
+  | { state: "settled-without-receipt"; txHash: string };
 
 /** Use the lifted invoice ID as the checked payment reference. */
 export function x402HttpInvoiceId(
@@ -265,11 +288,18 @@ export class X402Suite implements SettlementSuite {
         request.payTo.toLowerCase() !== this.profile.merchant.account.toLowerCase() ||
         account !== due.account
       )
-        return invalid();
-      const amount = convertX402Amount(
-        { units: request.amount, currency: this.profile.currency },
-        this.profile.decimals,
-      );
+        return invalid("no-agreement");
+      const currency = this.profile.currency;
+      const decimals = this.profile.decimals;
+      const agreed = due.amount ?? requireValue(due.agreement.duty?.constraint?.amount);
+      let units: string;
+      try {
+        units = convertX402Amount({ amount: agreed, currency }, decimals).units;
+      } catch {
+        return invalid("amount-differs");
+      }
+      if (units !== request.amount) return invalid("amount-differs");
+      const amount = convertX402Amount({ units: request.amount, currency }, decimals);
       return {
         request,
         required,
@@ -283,7 +313,8 @@ export class X402Suite implements SettlementSuite {
         http: { request: resource, resource: required.resource, requirements: request },
       };
     } catch (error) {
-      return protocolFailure(error);
+      if (error instanceof SettlementError && error.protocolCode) throw error;
+      return invalid("no-agreement");
     }
   }
 
@@ -408,8 +439,13 @@ export class X402Suite implements SettlementSuite {
           method: method === "GET" ? "GET" : "POST",
           resource,
           orderId: facts.id,
+          payer: facts.payer,
+          configuration: requireValue(this.receiptPolicy),
           agreement,
           termsDigest: facts.agreement,
+          network: payload.accepted.network,
+          asset: payload.accepted.asset,
+          authorizer: authorization.from,
           nonce: authorization.nonce,
         },
         this.key,
@@ -450,27 +486,95 @@ export class X402Suite implements SettlementSuite {
     });
   }
 
-  /** Recheck an accepted order and persist any invalidation before reporting its state. */
-  async reconcileResource(
-    orderId: string,
-  ): Promise<{ state: "unaccepted" | "pending" } | ShopOrderAcceptance> {
+  private checkedShopOrder(record: ShopOrderRecord): SignedShopOrder {
+    const order = requireValue(record.order);
+    const { from, to } = order.payload.payload.authorization;
+    if (
+      order.receiptPolicy !== this.receiptPolicy ||
+      order.facts.payer !== this.profile.payer.party ||
+      order.facts.payee !== this.profile.merchant.party ||
+      from.toLowerCase() !== this.profile.payer.account.toLowerCase() ||
+      to.toLowerCase() !== this.profile.merchant.account.toLowerCase()
+    )
+      return invalid();
+    requireValue(this.transport).snapshot(new Request(order.resource, { method: order.method }));
+    return { ...record, order };
+  }
+
+  /** Inspect the original order without sending a payment. */
+  async reconcileResource(orderId: string): Promise<ShopResourceState> {
     const store = requireValue(this.httpOrders);
-    const accepted = (await store.get(orderId))?.acceptance;
-    if (!accepted) return { state: "unaccepted" };
-    if (accepted.state === "reconciliation-required") return accepted;
-    const block = await requireValue(this.transport).checkRecordedBlock(accepted.confirmation);
-    if (block === "pending") return { state: "pending" };
-    if (block === "reorged") {
-      await store.voidCompletion(orderId);
-      return { ...accepted, state: "reconciliation-required" };
+    const transport = requireValue(this.transport);
+    const stored = await store.get(orderId);
+    if (!stored) return { state: "unaccepted" };
+    if (!stored.order) return { state: "pending" };
+    let record = this.checkedShopOrder(stored);
+    if (record.acceptance) {
+      const block = await transport.checkRecordedBlock(record.acceptance.confirmation);
+      if (block === "pending") return { state: "pending" };
+      if (block === "canonical") {
+        const latest = await store.get(orderId);
+        return latest?.revision === record.revision ? record.acceptance : { state: "pending" };
+      }
+      if (!(await store.voidCompletion(orderId, record.revision, this.shopNonceKey(record))))
+        return { state: "pending" };
+      record = this.checkedShopOrder(requireValue(await store.get(orderId)));
+      if (record.acceptance) return { state: "pending" };
     }
-    return requireValue((await store.get(orderId))?.acceptance);
+    const receipts = record.receipt ? [record.receipt, ...(record.otherReceipts ?? [])] : [];
+    for (const receipt of receipts) {
+      try {
+        const confirmation = await this.confirmShopReceipt(record, receipt);
+        if (!(await this.completeShopOrder(record, receipt, confirmation)))
+          return { state: "pending" };
+        return { state: "completed", txHash: receipt.statement.txHash, confirmation };
+      } catch (error) {
+        if (
+          !(error instanceof SettlementError) ||
+          (error.reason !== "pending" && error.protocolCode !== "receipt-mismatch")
+        )
+          throw error;
+      }
+    }
+    const now = seconds(this.profile);
+    const chain = await transport.reconcile(record.order, now);
+    if (chain.state === "finalized-unused") return chain;
+    if (record.orphaned) return { ...record.orphaned, state: "reconciliation-required" };
+    if (chain.state === "settled" && !record.receipt)
+      return { state: "settled-without-receipt", txHash: chain.txHash };
+    return { state: transport.expired(record.order, now) ? "expired-pending" : "pending" };
+  }
+
+  /** Receive a separate payee statement without resubmitting the authorization. */
+  async acceptResourceReceipt(
+    orderId: string,
+    receiptJws: string,
+  ): Promise<AcceptedShopPayment | undefined> {
+    try {
+      const store = requireValue(this.httpOrders);
+      let record = this.checkedShopOrder(requireValue(await store.get(orderId)));
+      if (record.acceptance) {
+        const state = await this.reconcileResource(orderId);
+        if (state.state === "pending") throw new SettlementError("pending");
+        record = this.checkedShopOrder(requireValue(await store.get(orderId)));
+      }
+      const { resource, method } = record.order;
+      return await this.receiveShopReceipt(record, {
+        receiptJws,
+        exchange: {
+          method,
+          path: requireValue(this.transport).path(new Request(resource, { method })),
+          headers: {},
+          body: null,
+        },
+      });
+    } catch (error) {
+      return protocolFailure(error);
+    }
   }
 
   /** Send only the stored bytes minted by order(), normally called by the outbound gate. */
-  async settleResource(
-    order: ProtocolObjects,
-  ): Promise<ShopPaymentResult & { objects: ProtocolObjects }> {
+  async settleResource(order: ProtocolObjects): Promise<AcceptedShopPayment> {
     try {
       const transport = requireValue(this.transport);
       const store = requireValue(this.httpOrders);
@@ -484,89 +588,161 @@ export class X402Suite implements SettlementSuite {
       const { orderId } = verifyOrderMessage(correlation, {
         method: exchange.method,
         resource: payload.resource.url,
+        network: payload.accepted.network,
+        asset: payload.accepted.asset,
         nonce: auth.nonce,
         authorizer: auth.from,
       });
-      const record = requireValue(await store.get(orderId));
-      const authorized = requireValue(record.order);
-      if (
-        digestOf(authorized.objects.objects) !== digestOf(order.objects) ||
-        authorized.receiptPolicy !== this.receiptPolicy ||
-        authorized.facts.payer !== this.profile.payer.party ||
-        authorized.facts.payee !== this.profile.merchant.party ||
-        authorized.payload.payload.authorization.from.toLowerCase() !==
-          this.profile.payer.account.toLowerCase() ||
-        authorized.payload.payload.authorization.to.toLowerCase() !==
-          this.profile.merchant.account.toLowerCase()
-      )
-        return invalid();
+      const record = this.checkedShopOrder(requireValue(await store.get(orderId)));
+      if (digestOf(record.order.objects.objects) !== digestOf(order.objects)) return invalid();
 
       if (record.acceptance) {
         const current = await this.reconcileResource(orderId);
-        if (current.state === "reconciliation-required" || current.state === "pending")
+        if (current.state !== "completed" && current.state !== "unaccepted")
           throw new SettlementError(current.state);
         return invalid("receipt-replay");
       }
+      if (record.receipt) {
+        const confirmation = await this.confirmShopReceipt(record, record.receipt);
+        return (
+          (await this.completeShopOrder(record, record.receipt, confirmation)) ??
+          invalid("receipt-replay")
+        );
+      }
 
-      const stored = rawExchange(authorized.objects, "PaymentPayload");
-      const result = await transport.settle(
-        authorized,
-        requireValue(header(stored.headers, X402_HEADERS.signature)),
-        requireValue(header(stored.headers, ANSWERABLE_ORDER_HEADER)),
+      const candidate = await transport.requestReceipt(record.order, signature, correlation, () =>
+        seconds(this.profile),
+      );
+      return (await this.receiveShopReceipt(record, candidate)) ?? invalid("receipt-replay");
+    } catch (error) {
+      return protocolFailure(error);
+    }
+  }
+
+  private shopNonceKey({ order }: SignedShopOrder): string {
+    return authorizationOnceKey(BASE_SEPOLIA_USDC.domain, order.payload.payload.authorization);
+  }
+
+  private async confirmShopReceipt(record: SignedShopOrder, receipt: AdmittedShopReceipt) {
+    try {
+      return await requireValue(this.transport).confirmReceipt(record.order, receipt.statement);
+    } catch (error) {
+      if (error instanceof OnchainEvidenceError) {
+        if (error.reason === "receipt-mismatch") return invalid(error.reason);
+        throw new SettlementError(error.reason);
+      }
+      throw error;
+    }
+  }
+
+  private shopStatement({ statement, receiptJws }: AdmittedShopReceipt): ProtocolObjects {
+    return bundle(this.id, [
+      { name: "payee-receipt", form: statement.profile, raw: receiptJws, shown: statement },
+    ]);
+  }
+
+  private async receiveShopReceipt(record: SignedShopOrder, candidate: StoredShopReceipt) {
+    const store = requireValue(this.httpOrders);
+    const orderId = record.reservation.orderId;
+    let statement: AdmittedShopReceipt["statement"];
+    try {
+      statement = await requireValue(this.transport).verifyReceipt(
+        record.order,
+        candidate.receiptJws,
         {
           agreement: record.reservation.agreement,
           identity: this.profile.merchant.identity,
           now: () => seconds(this.profile),
         },
-        record.receipt,
-        async (receipt) => store.saveReceipt(orderId, receipt),
       );
-      // Keep unsigned facilitator evidence out of host admission, and keep resource data untrusted.
-      const { receipt, receiptJws, supportingEvidence } = result;
-      const admitted = bundle(this.id, [
-        {
-          name: "payee-receipt",
-          form: receipt.profile,
-          raw: receiptJws,
-          shown: receipt,
-        },
-      ]);
-      let unseen: boolean;
-      try {
-        await this.profile.admit(this.profile.merchant.party, "payment-receipt", admitted);
-        unseen = await store.accept(
-          orderId,
-          authorizationOnceKey(BASE_SEPOLIA_USDC.domain, authorized.payload.payload.authorization),
-          { txHash: receipt.txHash, confirmation: result.confirmation },
-        );
-      } catch {
-        throw new SettledWithoutReceiptError(receipt.txHash);
-      }
-      if (!unseen) return invalid("receipt-replay");
-      const objects = supportingEvidence
-        ? bundle(this.id, [
-            ...admitted.objects,
-            httpObject(
-              "SettlementResponse",
-              { ...result.exchange, body: null },
-              supportingEvidence,
-            ),
-          ])
-        : admitted;
-      const facts = PaymentFacts.receipt(
-        PaymentFacts.create(authorized.facts),
-        this.profile.merchant.party,
-        result.receipt.txHash,
-      );
-      this.store.remember(objects, facts, {
-        ledgerReference:
-          "Payee-signed receipt transaction hash, confirmed against the canonical USDC call and logs",
-        provider: "Admitted shop identity key (x402-onchain sketch)",
-      });
-      return { ...result, objects };
-    } catch (error) {
-      return protocolFailure(error);
+    } catch {
+      return invalid("receipt-mismatch");
     }
+    const receipt = { ...candidate, statement };
+    let confirmation: TransferConfirmation | undefined;
+    if (!record.acceptance) {
+      try {
+        confirmation = await this.confirmShopReceipt(record, receipt);
+      } catch (error) {
+        if (!(error instanceof SettlementError) || error.reason !== "pending") throw error;
+      }
+    }
+
+    try {
+      await this.profile.admit(
+        this.profile.merchant.party,
+        "payment-receipt",
+        this.shopStatement(receipt),
+      );
+    } catch {
+      if (confirmation) throw new SettledWithoutReceiptError(statement.txHash);
+      return invalid();
+    }
+    if (record.acceptance) {
+      if (record.receipt?.receiptJws === receipt.receiptJws) return undefined;
+      return invalid("replay-conflict");
+    }
+    if (!confirmation) {
+      try {
+        await store.saveReceipt(orderId, receipt);
+      } catch {
+        throw new SettlementError("pending");
+      }
+      throw new SettlementError("pending");
+    }
+    const accepted = await this.completeShopOrder(record, receipt, confirmation);
+    if (!accepted) {
+      const current = await store.get(orderId);
+      if (!current?.acceptance) throw new SettlementError("pending");
+      if (current.receipt?.receiptJws !== receipt.receiptJws) return invalid("replay-conflict");
+    }
+    return accepted;
+  }
+
+  private async completeShopOrder(
+    record: SignedShopOrder,
+    candidate: AdmittedShopReceipt,
+    confirmation: TransferConfirmation,
+  ): Promise<AcceptedShopPayment | undefined> {
+    const { statement: receipt, supportingEvidence, ...delivery } = candidate;
+    const { txHash } = receipt;
+    try {
+      if (
+        !(await requireValue(this.httpOrders).accept(
+          record.reservation.orderId,
+          record.revision,
+          this.shopNonceKey(record),
+          { txHash, confirmation },
+          candidate,
+        ))
+      )
+        return undefined;
+    } catch {
+      throw new SettledWithoutReceiptError(txHash);
+    }
+
+    const admitted = this.shopStatement(candidate);
+    const objects = supportingEvidence
+      ? bundle(this.id, [
+          ...admitted.objects,
+          httpObject(
+            "SettlementResponse",
+            { ...delivery.exchange, body: null },
+            supportingEvidence,
+          ),
+        ])
+      : admitted;
+    const facts = PaymentFacts.receipt(
+      PaymentFacts.create(record.order.facts),
+      this.profile.merchant.party,
+      txHash,
+    );
+    this.store.remember(objects, facts, {
+      ledgerReference:
+        "Payee-signed receipt transaction hash, confirmed against the canonical USDC call and logs",
+      provider: "Admitted shop identity key (x402-onchain sketch)",
+    });
+    return { ...delivery, receipt, supportingEvidence, confirmation, objects };
   }
 
   async settle(objects: ProtocolObjects, provider: ProviderContext): Promise<ProtocolObjects> {

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
 import type { PublicKeyRecord } from "../../mechanisms/jws.js";
-import { invalid, SettlementError } from "../adapter.js";
+import { SettlementError } from "../adapter.js";
 import type { HttpExchange } from "../http.js";
 import {
   boundedFetch,
@@ -13,19 +13,13 @@ import {
   checkRecordedBlock,
   confirmTransferOnChain,
   type ExpectedTransfer,
-  OnchainEvidenceError,
   reconcileTransferOnChain,
   type TransferConfirmation,
   validConfirmationDepth,
 } from "./onchain.js";
 import { ANSWERABLE_ORDER_HEADER } from "./order-message.js";
 import type { ShopOrderStore, StoredShopOrder, StoredShopReceipt } from "./order-store.js";
-import {
-  PAYEE_RECEIPT_PROFILE,
-  type PayeeReceipt,
-  type PayeeReceiptBinding,
-  verifyPayeeReceipt,
-} from "./payee-receipt.js";
+import { PAYEE_RECEIPT_PROFILE, type PayeeReceipt, verifyPayeeReceipt } from "./payee-receipt.js";
 import { type RealSettlementResponse, realHeaders, X402_HEADERS } from "./real-objects.js";
 
 export interface X402HttpOptions {
@@ -144,73 +138,54 @@ export class ShopHttpTransport {
     );
   }
 
-  async settle(
+  private chainOrder(order: StoredShopOrder): ExpectedTransfer {
+    return {
+      ...order.payload.payload,
+      asset: order.payload.accepted.asset,
+      network: order.payload.accepted.network,
+    };
+  }
+
+  reconcile(order: StoredShopOrder, now: number) {
+    return reconcileTransferOnChain({
+      rpcUrl: this.rpcUrl,
+      fetch: this.rpcFetch,
+      expected: this.chainOrder(order),
+      checkFinality: this.expired(order, now),
+    });
+  }
+
+  expired(order: StoredShopOrder, now: number): boolean {
+    return BigInt(now) >= BigInt(order.payload.payload.authorization.validBefore);
+  }
+
+  async requestReceipt(
     order: StoredShopOrder,
     signature: string,
     correlation: string,
-    approved: ApprovedPayment,
-    cachedReceipt: StoredShopReceipt | undefined,
-    saveReceipt: (receipt: StoredShopReceipt) => Promise<StoredShopReceipt>,
-  ): Promise<ShopPaymentResult> {
+    now: () => number,
+  ): Promise<StoredShopReceipt> {
     const request = this.snapshot(new Request(order.resource, { method: order.method }));
-    const { authorization, signature: tokenSignature } = order.payload.payload;
-    const { asset, network } = order.payload.accepted;
-    const chainOrder: ExpectedTransfer = {
-      asset,
-      network,
-      authorization,
-      signature: tokenSignature,
-    };
-    const expected: PayeeReceiptBinding = {
-      profile: PAYEE_RECEIPT_PROFILE,
-      network,
-      asset: asset.toLowerCase(),
-      payer: authorization.from.toLowerCase(),
-      payTo: authorization.to.toLowerCase(),
-      amount: authorization.value,
-      nonce: authorization.nonce.toLowerCase(),
-      resource: order.resource,
-      orderId: order.facts.id,
-      agreement: approved.agreement,
-      termsDigest: order.facts.agreement,
-    };
-    if (cachedReceipt) return this.confirmReceipt(cachedReceipt, expected, chainOrder, approved);
-
-    const rpc = { rpcUrl: this.rpcUrl, fetch: this.rpcFetch };
-    const retryable = () => {
-      const now = BigInt(approved.now());
-      return BigInt(authorization.validAfter) < now && now < BigInt(authorization.validBefore);
-    };
-    const reconcile = async () => {
-      const result = await reconcileTransferOnChain({ ...rpc, expected: chainOrder });
-      if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
-      if (result.state === "pending") throw new SettlementError("pending");
-    };
+    const { validAfter } = order.payload.payload.authorization;
     for (const retry of [false, true]) {
-      if (!retryable()) {
-        await reconcile();
-        return invalid("authorization-expired");
-      }
-      try {
-        const candidate = await this.sendPayment(request, signature, correlation);
-        const receipt = await this.verifyReceipt(candidate, expected, approved);
-        let stored: StoredShopReceipt;
-        try {
-          stored = await saveReceipt(candidate);
-        } catch {
-          throw new SettlementError("pending");
-        }
-        return await this.confirmReceipt(
-          stored,
-          expected,
-          chainOrder,
-          approved,
-          stored.receiptJws === candidate.receiptJws ? receipt : undefined,
+      const time = now();
+      if (this.expired(order, time)) {
+        const result = await this.reconcile(order, time);
+        if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
+        throw new SettlementError(
+          result.state === "finalized-unused" ? result.state : "expired-pending",
         );
-      } catch (error) {
-        if (error instanceof SettlementError) throw error;
-        await reconcile();
-        if (retry) throw new SettlementError("pending");
+      }
+      if (BigInt(time) <= BigInt(validAfter)) throw new SettlementError("pending");
+      try {
+        return await this.sendPayment(request, signature, correlation);
+      } catch {
+        if (this.expired(order, now()) && !retry) continue;
+        const result = await this.reconcile(order, now());
+        if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
+        if (result.state === "finalized-unused") throw new SettlementError(result.state);
+        if (this.expired(order, now())) throw new SettlementError("expired-pending");
+        if (result.state === "pending" || retry) throw new SettlementError("pending");
       }
     }
     throw new SettlementError("pending");
@@ -276,44 +251,36 @@ export class ShopHttpTransport {
     };
   }
 
-  private async verifyReceipt(
-    candidate: StoredShopReceipt,
-    expected: PayeeReceiptBinding,
-    approved: ApprovedPayment,
-  ): Promise<PayeeReceipt> {
-    try {
-      return await verifyPayeeReceipt(
-        candidate.receiptJws,
-        approved.identity,
-        expected,
-        approved.now(),
-      );
-    } catch {
-      return invalid("receipt-mismatch");
-    }
+  verifyReceipt(order: StoredShopOrder, receiptJws: string, approved: ApprovedPayment) {
+    const { authorization, network, asset } = this.chainOrder(order);
+    return verifyPayeeReceipt(
+      receiptJws,
+      approved.identity,
+      {
+        audience: order.facts.payer,
+        configuration: order.receiptPolicy,
+        network,
+        asset: asset.toLowerCase(),
+        payer: authorization.from.toLowerCase(),
+        payTo: authorization.to.toLowerCase(),
+        amount: authorization.value,
+        nonce: authorization.nonce.toLowerCase(),
+        resource: order.resource,
+        orderId: order.facts.id,
+        agreement: approved.agreement,
+        termsDigest: order.facts.agreement,
+      },
+      approved.now(),
+    );
   }
 
-  private async confirmReceipt(
-    candidate: StoredShopReceipt,
-    expected: PayeeReceiptBinding,
-    chainOrder: ExpectedTransfer,
-    approved: ApprovedPayment,
-    verified?: PayeeReceipt,
-  ): Promise<ShopPaymentResult> {
-    const receipt = verified ?? (await this.verifyReceipt(candidate, expected, approved));
-    try {
-      const confirmation = await confirmTransferOnChain({
-        rpcUrl: this.rpcUrl,
-        fetch: this.rpcFetch,
-        txHash: receipt.txHash,
-        expected: chainOrder,
-        minimumConfirmations: this.minimumConfirmations,
-      });
-      return { ...candidate, receipt, confirmation };
-    } catch (error) {
-      if (error instanceof OnchainEvidenceError && error.reason === "receipt-mismatch")
-        return invalid("receipt-mismatch");
-      throw new SettlementError("pending");
-    }
+  confirmReceipt(order: StoredShopOrder, receipt: PayeeReceipt) {
+    return confirmTransferOnChain({
+      rpcUrl: this.rpcUrl,
+      fetch: this.rpcFetch,
+      txHash: receipt.txHash,
+      expected: this.chainOrder(order),
+      minimumConfirmations: this.minimumConfirmations,
+    });
   }
 }

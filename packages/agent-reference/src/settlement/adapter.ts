@@ -54,6 +54,8 @@ export class SettlementError extends Error {
       | "unsigned-not-allowed"
       | "settled-without-receipt"
       | "pending"
+      | "expired-pending"
+      | "finalized-unused"
       | "reconciliation-required",
     readonly protocolCode?: string,
     readonly exchange?: HttpExchange,

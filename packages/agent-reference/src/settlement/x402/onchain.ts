@@ -64,7 +64,7 @@ export function validConfirmationDepth(value: number): boolean {
 }
 
 export class OnchainEvidenceError extends Error {
-  constructor(readonly reason: "pending" | "receipt-mismatch") {
+  constructor(readonly reason: "pending" | "receipt-mismatch" | "source-not-authoritative") {
     super(reason);
   }
 }
@@ -75,7 +75,13 @@ interface RpcOptions {
 }
 
 async function baseSepoliaRpc({ rpcUrl, fetch: rpcTransport }: RpcOptions) {
-  const url = transportUrl(rpcUrl);
+  let url: URL;
+  try {
+    url = transportUrl(rpcUrl);
+    if (url.protocol !== "https:") throw new Error();
+  } catch {
+    throw new OnchainEvidenceError("source-not-authoritative");
+  }
   const issueRequest = rpcTransport ?? x402Transport(url, 10_000, 262_144);
   let nextId = 0;
   async function rpc(method: string, params: unknown[] = []) {
@@ -97,17 +103,20 @@ async function baseSepoliaRpc({ rpcUrl, fetch: rpcTransport }: RpcOptions) {
   }
   const chain = BigInt(quantity.parse(await rpc("eth_chainId")));
   if (chain !== BigInt(BASE_SEPOLIA_USDC.chainId))
-    throw new OnchainEvidenceError("receipt-mismatch");
+    throw new OnchainEvidenceError("source-not-authoritative");
   return rpc;
 }
 type ChainRpc = Awaited<ReturnType<typeof baseSepoliaRpc>>;
 const hexQuantity = (value: bigint) => `0x${value.toString(16)}`;
 
-async function blockAt(rpc: ChainRpc, height: bigint | "latest") {
+async function blockAt(rpc: ChainRpc, height: bigint | "latest" | "finalized") {
   const block = blockSchema.parse(
-    await rpc("eth_getBlockByNumber", [height === "latest" ? height : hexQuantity(height), false]),
+    await rpc("eth_getBlockByNumber", [
+      typeof height === "bigint" ? hexQuantity(height) : height,
+      false,
+    ]),
   );
-  if (height !== "latest" && BigInt(block.number) !== height) throw new Error();
+  if (typeof height === "bigint" && BigInt(block.number) !== height) throw new Error();
   return block;
 }
 
@@ -166,7 +175,7 @@ async function observeChain(rpc: ChainRpc, blockNumber: bigint) {
   // Ensure the observed head still anchors the height lookup. An advancing tip is fine.
   if ((await blockAt(rpc, head.blockNumber)).hash.toLowerCase() !== head.blockHash)
     throw new OnchainEvidenceError("pending");
-  return { head, canonicalHash: canonical?.hash.toLowerCase() };
+  return { head, canonical };
 }
 
 async function confirm(
@@ -181,9 +190,13 @@ async function confirm(
 
   const blockNumber = BigInt(receipt.blockNumber);
   const blockHash = receipt.blockHash.toLowerCase();
-  const { head, canonicalHash } = await observeChain(rpc, blockNumber);
-  if (blockHash !== canonicalHash) throw new OnchainEvidenceError("pending");
+  const { head, canonical } = await observeChain(rpc, blockNumber);
+  if (blockHash !== canonical?.hash.toLowerCase()) throw new OnchainEvidenceError("pending");
   if (receipt.status !== "0x1") throw new OnchainEvidenceError("receipt-mismatch");
+  const includedAt = BigInt(canonical.timestamp);
+  const { validAfter, validBefore } = order.authorization;
+  if (includedAt <= BigInt(validAfter) || includedAt >= BigInt(validBefore))
+    throw new OnchainEvidenceError("receipt-mismatch");
 
   const transaction = transactionSchema.parse(await rpc("eth_getTransactionByHash", [tx]));
   if (transaction.hash.toLowerCase() !== tx) throw new OnchainEvidenceError("receipt-mismatch");
@@ -251,8 +264,9 @@ export async function checkRecordedBlock(
   minimumConfirmations: number,
 ): Promise<"canonical" | "reorged" | "pending"> {
   try {
-    const { head, canonicalHash } = await observeChain(await baseSepoliaRpc(options), blockNumber);
-    if (canonicalHash !== blockHash.toLowerCase()) return "reorged";
+    const { head, canonical } = await observeChain(await baseSepoliaRpc(options), blockNumber);
+    if (!canonical) return "pending";
+    if (canonical.hash.toLowerCase() !== blockHash.toLowerCase()) return "reorged";
     return head.blockNumber - blockNumber + 1n < BigInt(minimumConfirmations)
       ? "pending"
       : "canonical";
@@ -275,14 +289,48 @@ async function firstBlockAtOrAfter(rpc: ChainRpc, timestamp: bigint, tip: bigint
 
 export type TransferReconciliation =
   | { state: "unused" | "pending" }
+  | { state: "finalized-unused"; finalizedBlock: FinalizedUnusedBlock }
   | { state: "settled"; txHash: string };
+
+export interface FinalizedUnusedBlock {
+  blockHash: string;
+  blockNumber: bigint;
+  timestamp: bigint;
+}
+
+async function finalizedUnused(
+  rpc: ChainRpc,
+  call: { to: string; data: string },
+  validBefore: bigint,
+): Promise<FinalizedUnusedBlock | undefined> {
+  try {
+    const finalized = await blockAt(rpc, "finalized");
+    const timestamp = BigInt(finalized.timestamp);
+    if (timestamp < validBefore) return undefined;
+    const blockNumber = BigInt(finalized.number);
+    const blockHash = finalized.hash.toLowerCase();
+    const state = bytes32Schema.parse(
+      await rpc("eth_call", [call, { blockHash, requireCanonical: true }]),
+    );
+    if (BigInt(state) !== 0n) return undefined;
+    const canonical = await blockAt(rpc, blockNumber);
+    if (canonical.hash.toLowerCase() !== blockHash || BigInt(canonical.timestamp) !== timestamp)
+      return undefined;
+    return { blockNumber, blockHash, timestamp };
+  } catch {
+    // An unavailable finalized view cannot authorize another settlement.
+    return undefined;
+  }
+}
 
 /** A failed lookup is indeterminate. Only an explicit unused state permits an unexpired retry. */
 export async function reconcileTransferOnChain({
   expected,
+  checkFinality = false,
   ...options
 }: RpcOptions & {
   expected: ExpectedTransfer;
+  checkFinality?: boolean;
 }): Promise<TransferReconciliation> {
   try {
     const order = expectedSchema.parse(expected);
@@ -296,6 +344,10 @@ export async function reconcileTransferOnChain({
       to: BASE_SEPOLIA_USDC.asset,
       data: authorizationStateSelector + payer.slice(2) + nonce.slice(2),
     };
+    if (checkFinality) {
+      const finalizedBlock = await finalizedUnused(rpc, call, endTime);
+      if (finalizedBlock) return { state: "finalized-unused", finalizedBlock };
+    }
     const state = bytes32Schema.parse(await rpc("eth_call", [call, "latest"]));
     if (BigInt(state) === 0n) return { state: "unused" };
     if (BigInt(state) !== 1n) throw new Error();

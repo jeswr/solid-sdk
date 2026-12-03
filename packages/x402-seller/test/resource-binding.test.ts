@@ -18,7 +18,7 @@ import { createX402Seller, pricedResource } from "../src/index.js";
 
 it("binds a real signature to one method, URL and order ID even when another resource has the same price", async () => {
   const now = 1_800_000_000;
-  const { domain, network } = BASE_SEPOLIA_USDC;
+  const { domain, network, asset } = BASE_SEPOLIA_USDC;
   const payTo = `0x${"22".repeat(20)}`;
   const txHash = `0x${"33".repeat(32)}`;
   const secret = new Uint8Array(32).fill(9);
@@ -40,10 +40,15 @@ it("binds a real signature to one method, URL and order ID even when another res
   });
   const binding = {
     orderId: "urn:order:one",
+    payer: "urn:payer:one",
+    configuration: "sha-256:config",
     agreement: "urn:agreement:one",
     termsDigest: "sha-256:test-terms",
     method: item.method,
     resource: item.resource.url,
+    network,
+    asset,
+    authorizer: from,
     nonce: txHash,
   };
   const correlation = signOrderMessage(binding, secret);
@@ -53,6 +58,7 @@ it("binds a real signature to one method, URL and order ID even when another res
   };
   const tamper = (field: string, value: string) =>
     base64(JSON.stringify({ ...decoded, order: { ...decoded.order, [field]: value } }));
+  expect(decoded.order).toMatchObject({ authorizer: from, network, asset });
   const auth = {
     nonce: binding.nonce,
     from,
@@ -74,7 +80,15 @@ it("binds a real signature to one method, URL and order ID even when another res
     [item, payload, tamper("agreement", "urn:agreement:two")],
     [item, payload, tamper("termsDigest", "sha-256:other")],
     [item, payload, signOrderMessage({ ...binding, nonce: `0x${"44".repeat(32)}` }, secret)],
+    [item, payload, signOrderMessage({ ...binding, authorizer: payTo }, secret)],
+    [item, payload, signOrderMessage({ ...binding, network: "eip155:8453" }, secret)],
+    [item, payload, signOrderMessage({ ...binding, asset: payTo }, secret)],
     [item, payload, signOrderMessage(binding, new Uint8Array(32).fill(3))],
+    [
+      item,
+      payload,
+      `${correlation}, ${signOrderMessage({ ...binding, orderId: "urn:order:two" }, secret)}`,
+    ],
     [{ ...item, method: "GET" as const }, payload, correlation],
     [item, payload, ""],
   ] as const) {
@@ -123,6 +137,12 @@ it("binds a real signature to one method, URL and order ID even when another res
     },
   });
   expect((await seller.handle(edited, item, fulfill)).status).toBe(409);
+  const alternateOrder = new Request(request);
+  alternateOrder.headers.set(
+    ANSWERABLE_ORDER_HEADER,
+    signOrderMessage({ ...binding, orderId: "urn:order:two" }, secret),
+  );
+  expect((await seller.handle(alternateOrder, item, fulfill)).status).toBe(409);
   expect((await seller.handle(request, item, fulfill)).status).toBe(502);
   const success = await seller.handle(request, item, fulfill);
   expect(success.status).toBe(200);
@@ -130,4 +150,27 @@ it("binds a real signature to one method, URL and order ID even when another res
   expect(fulfill).toHaveBeenCalledExactlyOnceWith(binding.orderId);
   expect(settle.mock.calls[1]?.[0]).toEqual(settle.mock.calls[0]?.[0]);
   expect(settle.mock.calls[2]?.[0]).toEqual(settle.mock.calls[0]?.[0]);
+
+  const otherKey = new Uint8Array(32).fill(3);
+  const otherWallet = addressFromKey(otherKey);
+  const otherAuth = { ...auth, from: otherWallet };
+  const otherWalletRequest = new Request(request);
+  otherWalletRequest.headers.set(
+    X402_HEADERS.signature,
+    realHeaders.encodeSignature({
+      ...payload,
+      payload: {
+        authorization: otherAuth,
+        signature: signAuthorization(domain, otherAuth, otherKey),
+      },
+    }),
+  );
+  expect((await seller.handle(otherWalletRequest, item, fulfill)).status).toBe(400);
+  otherWalletRequest.headers.set(
+    ANSWERABLE_ORDER_HEADER,
+    signOrderMessage({ ...binding, authorizer: otherWallet, orderId: "urn:order:three" }, otherKey),
+  );
+  verify.mockReturnValueOnce({ isValid: true, payer: otherWallet });
+  expect((await seller.handle(otherWalletRequest, item, fulfill)).status).toBe(200);
+  expect(fulfill).toHaveBeenLastCalledWith("urn:order:three");
 });

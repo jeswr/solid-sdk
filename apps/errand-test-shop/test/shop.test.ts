@@ -39,6 +39,7 @@ import { verifyOrderMessage } from "@jeswr/agent-reference/settlement/x402/order
 import {
   PAYEE_RECEIPT_PROFILE,
   PAYEE_RECEIPT_PROFILE_IRI,
+  PAYEE_RECEIPT_PROFILE_VERSION,
   shopReceiptIdentity,
 } from "@jeswr/agent-reference/settlement/x402/payee-receipt";
 import {
@@ -83,6 +84,7 @@ type Failure =
   | "hash"
   | "reorg"
   | "short confirmations"
+  | "behind inclusion"
   | "split logs"
   | "removed"
   | "wrong response id"
@@ -102,11 +104,15 @@ type Failure =
   | "call signature"
   | "unstable head"
   | "used authorizer"
-  | "authorization contract";
+  | "authorization contract"
+  | "at expiry"
+  | "before validity";
+type Finality = "missing" | "early" | "unused" | "used" | "state unavailable" | "noncanonical";
 function rpcFixture(
   getPayment: () => { payload: PaymentPayload; txHash: string } | undefined,
   getFailure: () => Failure | undefined,
   bytesOverload = false,
+  getFinality: () => Finality = () => "missing",
 ) {
   return vi.fn<typeof globalThis.fetch>(async (_url, init) => {
     const failure = getFailure();
@@ -119,16 +125,35 @@ function rpcFixture(
       });
     if (method === "eth_chainId") return reply(failure === "chain" ? "0x2105" : "0x14a34");
     const payment = getPayment();
+    const finality = getFinality();
+    const finalHash = `0x${"dd".repeat(32)}`;
     if (method === "eth_getBlockByNumber") {
-      const number =
-        params[0] === "latest" ? (failure === "short confirmations" ? "0x20" : "0x22") : params[0];
+      if (params[0] === "finalized")
+        return reply(
+          finality === "missing"
+            ? null
+            : {
+                number: "0x22",
+                hash: finality === "noncanonical" ? finalHash : headBlockHash,
+                timestamp: `0x${(now + (finality === "early" ? 54 : 55)).toString(16)}`,
+              },
+        );
+      let number = params[0];
+      if (number === "latest") {
+        number = "0x22";
+        if (failure === "short confirmations") number = "0x20";
+        if (failure === "behind inclusion") number = "0x1f";
+      }
       const replaced =
         (failure === "reorg" && number === "0x20") ||
         (failure === "unstable head" && params[0] === "0x22");
+      let blockTime = BigInt(number) >= 32n ? now : 0;
+      if ((number === "0x22" && finality !== "missing") || failure === "at expiry") blockTime += 55;
+      if (failure === "before validity") blockTime -= 40;
       return reply({
         number,
         hash: replaced ? `0x${"bb".repeat(32)}` : number === "0x22" ? headBlockHash : blockHash,
-        timestamp: BigInt(number) >= 32n ? "0x6b49d200" : "0x0",
+        timestamp: `0x${blockTime.toString(16)}`,
       });
     }
     if (method === "eth_call") {
@@ -141,10 +166,23 @@ function rpcFixture(
               new RegExp(`^0xe94a0102${indexedAddress(payer).slice(2)}[0-9a-f]{64}$`),
             ),
       });
+      if (typeof params[1] === "object") {
+        expect(params[1]).toEqual({
+          blockHash: finality === "noncanonical" ? finalHash : headBlockHash,
+          requireCanonical: true,
+        });
+        if (finality === "state unavailable") throw new Error("Historical state unavailable");
+        return reply(`0x${(finality === "used" ? "1" : "0").padStart(64, "0")}`);
+      }
       expect(params[1]).toBe("latest");
       return reply(`0x${payment ? "1".padStart(64, "0") : "0".repeat(64)}`);
     }
     if (!payment) throw new Error("Unexpected fixture RPC");
+    if (
+      (method === "eth_getTransactionByHash" || method === "eth_getTransactionReceipt") &&
+      params[0] !== payment.txHash
+    )
+      return reply(null);
     const { authorization, signature } = payment.payload.payload;
     if (method === "eth_getTransactionByHash") {
       expect(params).toEqual([payment.txHash]);
@@ -244,6 +282,11 @@ async function setup(
       | "nonce"
       | "missing iat"
       | "future iat"
+      | "expired"
+      | "audience"
+      | "configuration"
+      | "kind"
+      | "version"
       | "kid";
     failDelivery?: "timeout" | "502" | "pending" | "unused" | "expired";
     untrustedEvidence?: "absent" | "contradictory" | "malformed";
@@ -260,6 +303,7 @@ async function setup(
       | "method"
       | "domain name"
       | "domain version";
+    agreementAmount?: string;
     orders?: InMemoryShopOrderStore;
     terms?: string;
     refusePaymentAdmission?: boolean;
@@ -276,10 +320,12 @@ async function setup(
   let time = now;
   let paidRequests = 0;
   let rpcFailure = options.rpcFailure;
+  let finality: Finality = "missing";
   const rpcFetch = rpcFixture(
     () => payment,
     () => rpcFailure,
     options.bytesOverload,
+    () => finality,
   );
   const standIn = (requirements: PaymentRequirements) =>
     new X402Facilitator(ledger, requirements, "USD", decimals);
@@ -423,11 +469,19 @@ async function setup(
         amount: "10001",
         asset: payTo,
         nonce: blockHash,
+        exp: now,
+        audience: shopParty,
+        configuration: "sha-256:other-config",
+        kind: "deliver",
+        version: "0.2",
       };
       const field = options.badReceipt;
       if (field === "missing iat") delete decoded.iat;
       else if (field === "future iat") decoded.iat = now + 31;
-      else if (field && field !== "kid") decoded[field] = changes[field];
+      else if (field === "expired") {
+        decoded.iat = now - 10;
+        decoded.exp = changes.exp;
+      } else if (field && field !== "kid") decoded[field] = changes[field];
       const signer = field === "kid" ? { ...shopKey.key, kid: "unpinned" } : shopKey.key;
       body.receipt.jws = await signCompact(signer, "errand-x402-payee-receipt+jws", decoded);
     }
@@ -480,7 +534,7 @@ async function setup(
     service: "Test sticker",
     payer: payerParty,
     payee: shopParty,
-    amount: "0.01",
+    amount: options.agreementAmount ?? "0.01",
     currency: "USD",
     validFrom: at(-10),
     validUntil: at(300),
@@ -547,6 +601,13 @@ async function setup(
     setRpcFailure: (failure?: Failure) => {
       rpcFailure = failure;
     },
+    setFinality: (value: Finality) => {
+      finality = value;
+    },
+    setTransactionHash: (txHash: string) => {
+      if (!payment) throw new Error("Missing fixture payment");
+      payment.txHash = txHash;
+    },
     setTime: (value: number) => {
       time = value;
     },
@@ -558,6 +619,8 @@ async function setup(
     fetch,
     admission,
     identity,
+    signReceipt: (claims: unknown) =>
+      signCompact(shopKey.key, "errand-x402-payee-receipt+jws", claims),
     privateKey: shopKey.privateJwk.d,
   };
 }
@@ -644,6 +707,7 @@ it("admits, signs, verifies, settles and checks the signed shop receipt and conf
   expect(PAYEE_RECEIPT_PROFILE_IRI).toBe(
     "https://answerableagents.org/ns/profile/settlement/x402-onchain",
   );
+  expect(PAYEE_RECEIPT_PROFILE_VERSION).toBe("0.1");
   expect(paid.exchange.body).toMatchObject({
     notice: NOTICE,
     order: { id: orderId, product: { id: "sticker" } },
@@ -759,9 +823,90 @@ it("resends only identical signed bytes if the authorization is unused and unexp
 it("does not resend an expired authorization even if it is unused", async () => {
   const f = await setup({ failDelivery: "expired" });
   const { order } = await f.approvedOrder();
-  await expect(f.suite.settleResource(order)).rejects.toMatchObject({ reason: "evidence-invalid" });
+  await expect(f.suite.settleResource(order)).rejects.toMatchObject({ reason: "expired-pending" });
   expect(f.fetch).toHaveBeenCalledTimes(2);
   expect(f.settle).not.toHaveBeenCalled();
+});
+
+it.each([
+  "missing",
+  "early",
+  "used",
+  "state unavailable",
+  "noncanonical",
+] as const)("keeps an expired order reserved when finalized non-use is unproven: %s", async (finality) => {
+  const f = await setup();
+  await f.approvedOrder();
+  f.setTime(now + 55);
+  f.setFinality(finality);
+  await expect(f.makeSuite().reconcileResource(orderId)).resolves.toEqual({
+    state: "expired-pending",
+  });
+  expect(f.fetch).toHaveBeenCalledOnce();
+  expect(f.orders.get(orderId)?.reservation.orderId).toBe(orderId);
+});
+
+it("allows another means of settlement only after finalized unused state at the expiry bound", async () => {
+  const f = await setup();
+  const { order, payload } = await f.approvedOrder();
+  f.setFinality("unused");
+  f.setTime(now + 55);
+  await expect(f.makeSuite().reconcileResource(orderId)).resolves.toEqual({
+    state: "finalized-unused",
+    finalizedBlock: { blockNumber: 34n, blockHash: headBlockHash, timestamp: BigInt(now + 55) },
+  });
+  await expect(f.makeSuite().settleResource(order)).rejects.toMatchObject({
+    reason: "finalized-unused",
+  });
+  expect(f.rpcFetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toContainEqual(
+    expect.objectContaining({
+      method: "eth_call",
+      params: [
+        {
+          to: asset,
+          data: `0xe94a0102${indexedAddress(payer).slice(2)}${payload.payload.authorization.nonce.slice(2)}`,
+        },
+        { blockHash: headBlockHash, requireCanonical: true },
+      ],
+    }),
+  );
+  expect(f.fetch).toHaveBeenCalledOnce();
+  expect(f.orders.get(orderId)?.reservation.orderId).toBe(orderId);
+  f.setTime(now);
+  await expect(
+    f.approvedOrder(f.makeSuite(), resource, "urn:errand:replacement"),
+  ).rejects.toMatchObject({
+    protocolCode: "order-conflict",
+  });
+});
+
+it("admits a newly delivered receipt after authorization expiry without submitting a payment", async () => {
+  const f = await setup();
+  const { signature, correlation } = await f.approvedOrder();
+  const delivery = await post(f.shop, signature, correlation);
+  expect(delivery.status).toBe(200);
+  const { receipt } = await delivery.json();
+  f.setTime(now + 60);
+  const rebuilt = f.makeSuite();
+  await expect(rebuilt.reconcileResource(orderId)).resolves.toMatchObject({
+    state: "settled-without-receipt",
+  });
+  const paid = await rebuilt.acceptResourceReceipt(orderId, receipt.jws);
+  expect(paid?.receipt.orderId).toBe(orderId);
+  expect(paid?.exchange.status).toBeUndefined();
+  const completed = f.orders.get(orderId);
+  await expect(rebuilt.acceptResourceReceipt(orderId, receipt.jws)).resolves.toBeUndefined();
+  expect(f.orders.get(orderId)).toEqual(completed);
+  expect(f.admission.mock.calls.filter(([, step]) => step === "payment-receipt")).toHaveLength(2);
+  const different = await f.signReceipt({ ...paid?.receipt, txHash: blockHash });
+  await expect(rebuilt.acceptResourceReceipt(orderId, different)).rejects.toMatchObject({
+    protocolCode: "replay-conflict",
+  });
+  expect(f.orders.get(orderId)).toEqual(completed);
+  f.admission.mockRejectedValueOnce(new Error("Message expired"));
+  await expect(rebuilt.acceptResourceReceipt(orderId, receipt.jws)).rejects.toBeDefined();
+  expect(f.fetch).toHaveBeenCalledOnce();
+  expect(f.settle).toHaveBeenCalledOnce();
 });
 
 it("rebuilds the payer with the same authorization and refuses a receipt already seen by its host", async () => {
@@ -824,7 +969,6 @@ it.each([
   "from",
   "to",
   "asset",
-  "chain",
   "nonce",
   "status",
   "hash",
@@ -842,6 +986,8 @@ it.each([
   "wrong transaction hash",
   "used authorizer",
   "authorization contract",
+  "at expiry",
+  "before validity",
 ] as const)("refuses to admit a signed receipt for mismatching RPC evidence: %s", async (rpcFailure) => {
   const f = await setup({ rpcFailure });
   const { order } = await f.approvedOrder();
@@ -851,6 +997,40 @@ it.each([
   });
   expect(f.rpcFetch).toHaveBeenCalled();
   expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
+});
+
+it("refuses a node that answers for a different chain", async () => {
+  const f = await setup({ rpcFailure: "chain" });
+  const { order } = await f.approvedOrder();
+  await expect(f.suite.settleResource(order)).rejects.toMatchObject({
+    reason: "source-not-authoritative",
+  });
+  expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
+});
+
+it("requires an authenticated connection to the configured chain node", async () => {
+  const f = await setup();
+  const approved = await f.approvedOrder();
+  await expect(
+    confirmTransferOnChain({
+      rpcUrl: "http://localhost:8545",
+      fetch: f.rpcFetch,
+      txHash: blockHash,
+      expected: { ...approved.payload.payload, network, asset },
+      minimumConfirmations: 3,
+    }),
+  ).rejects.toMatchObject({ reason: "source-not-authoritative" });
+  expect(f.rpcFetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  "0.02",
+  "0.0100001",
+])("refuses to lift a quote when the agreed amount is %s", async (agreementAmount) => {
+  const f = await setup({ agreementAmount });
+  await expect(f.quote()).rejects.toMatchObject({ protocolCode: "amount-differs" });
+  expect(f.fetch).toHaveBeenCalledOnce();
+  expect(f.orders.get(orderId)).toBeUndefined();
 });
 
 it.each([
@@ -864,7 +1044,10 @@ it.each([
   "domain version",
 ] as const)("refuses the 402 before signing if it changes the approved %s", async (badQuote) => {
   const f = await setup({ badQuote });
-  await expect(f.quote()).rejects.toMatchObject({ reason: "evidence-invalid" });
+  await expect(f.quote()).rejects.toMatchObject({
+    reason: "evidence-invalid",
+    protocolCode: "no-agreement",
+  });
   expect(f.fetch).toHaveBeenCalledOnce();
   expect(f.verify).not.toHaveBeenCalled();
 });
@@ -895,7 +1078,7 @@ it.each([
   const { order } = await f.approvedOrder();
   await expect(f.suite.settleResource(order)).rejects.toMatchObject({ reason: "pending" });
   expect(f.orders.get(orderId)?.acceptance).toBeUndefined();
-  expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
+  expect(f.admission.mock.calls.map(([, step]) => step)).toContain("payment-receipt");
 });
 
 it.each([
@@ -911,6 +1094,11 @@ it.each([
   "nonce",
   "missing iat",
   "future iat",
+  "expired",
+  "audience",
+  "configuration",
+  "kind",
+  "version",
   "kid",
 ] as const)("refuses a real shop signature with an invalid %s receipt claim", async (badReceipt) => {
   const f = await setup({ badReceipt });
@@ -1032,6 +1220,8 @@ it("reserves before generating a random nonce and persists the release before re
       verifyOrderMessage(approved.correlation, {
         method: "POST",
         resource,
+        asset,
+        network,
         nonce: auth.nonce,
         authorizer: payer,
       }),
@@ -1083,8 +1273,9 @@ it("retains a verified pending receipt and confirms it after authorization expir
   const f = await setup({ rpcFailure: "short confirmations" });
   const { order } = await f.approvedOrder();
   await expect(f.suite.settleResource(order)).rejects.toMatchObject({ reason: "pending" });
-  expect(f.orders.get(orderId)?.receipt?.receiptJws).toBeTruthy();
-  f.setTime(now + 60);
+  const receipt = f.orders.get(orderId)?.receipt;
+  if (!receipt) throw new Error("Missing admitted receipt");
+  f.setTime(receipt.statement.exp + 1);
   f.setRpcFailure();
   await expect(f.makeSuite().settleResource(order)).resolves.toMatchObject({
     receipt: { orderId },
@@ -1107,21 +1298,64 @@ it("persists reorg invalidation and refuses a fresh authorization for the same i
   expect(f.orders.get(orderId)?.acceptance?.state).toBe("completed");
   f.setRpcFailure("short confirmations");
   await expect(f.suite.reconcileResource(orderId)).resolves.toEqual({ state: "pending" });
+  f.setRpcFailure("behind inclusion");
+  await expect(f.suite.reconcileResource(orderId)).resolves.toEqual({ state: "pending" });
+  expect(f.orders.get(orderId)?.acceptance?.state).toBe("completed");
   f.setRpcFailure("reorg");
   const rebuilt = f.makeSuite();
   await expect(rebuilt.reconcileResource(orderId)).resolves.toMatchObject({
     state: "reconciliation-required",
   });
-  f.setRpcFailure();
-  await expect(f.makeSuite().settleResource(order)).rejects.toMatchObject({
-    reason: "reconciliation-required",
+  expect(f.orders.get(orderId)?.acceptance).toBeUndefined();
+  expect(f.orders.get(orderId)?.receipt?.receiptJws).toBe(paid.receiptJws);
+  f.setTime(paid.receipt.exp + 1);
+  f.admission.mockRejectedValue(new Error("Original message would now be rejected"));
+  f.setRpcFailure("short confirmations");
+  await expect(rebuilt.reconcileResource(orderId)).resolves.toMatchObject({
+    state: "reconciliation-required",
   });
+  f.setRpcFailure();
+  await expect(f.makeSuite().reconcileResource(orderId)).resolves.toMatchObject({
+    state: "completed",
+    txHash: paid.receipt.txHash,
+  });
+  expect(f.admission.mock.calls.filter(([, step]) => step === "payment-receipt")).toHaveLength(1);
+  expect(f.fetch).toHaveBeenCalledTimes(2);
+  f.admission.mockResolvedValue(undefined);
+  f.setTime(now);
   await expect(
     f.approvedOrder(f.makeSuite(), resource, "urn:errand:replacement"),
   ).rejects.toMatchObject({
     protocolCode: "order-conflict",
   });
   expect(f.fetch).toHaveBeenCalledTimes(3);
+  expect(f.settle).toHaveBeenCalledOnce();
+});
+
+it("keeps a newly admitted shallow transaction alongside the orphaned receipt", async () => {
+  const f = await setup();
+  const { order } = await f.approvedOrder();
+  const paid = await f.suite.settleResource(order);
+  f.setRpcFailure("reorg");
+  await expect(f.suite.reconcileResource(orderId)).resolves.toMatchObject({
+    state: "reconciliation-required",
+  });
+  const txHash = `0x${"ee".repeat(32)}`;
+  f.setTransactionHash(txHash);
+  f.setRpcFailure("short confirmations");
+  f.setTime(now + 60);
+  const replacement = await f.signReceipt({ ...paid.receipt, txHash });
+  await expect(f.makeSuite().acceptResourceReceipt(orderId, replacement)).rejects.toMatchObject({
+    reason: "pending",
+  });
+  expect(f.orders.get(orderId)?.receipt?.receiptJws).toBe(paid.receiptJws);
+  f.setRpcFailure();
+  f.setTime(paid.receipt.exp + 1);
+  await expect(f.makeSuite().reconcileResource(orderId)).resolves.toMatchObject({
+    state: "completed",
+    txHash,
+  });
+  expect(f.fetch).toHaveBeenCalledTimes(2);
   expect(f.settle).toHaveBeenCalledOnce();
 });
 
@@ -1152,26 +1386,33 @@ it("atomically accepts only once across concurrent receipt checks", async () => 
   expect(f.ledger.entries).toHaveLength(1);
 });
 
-it("keeps the network, token, authorizer and nonce acceptance key across a reorg", async () => {
+it("clears both active acceptance keys together without letting a stale invalidation clear a later completion", async () => {
   const first = await setup();
   const approved = await first.approvedOrder();
   const paid = await first.suite.settleResource(approved.order);
+  const active = first.orders.get(orderId);
+  const secondId = "urn:errand:separate-instalment";
+  const second = await setup({ orders: first.orders, terms: "sha-256:different-agreement" });
+  const { order } = await second.approvedOrder(second.suite, resource, secondId);
+  expect(order).toBeDefined();
+  const auth = approved.payload.payload.authorization;
+  const usedKey = authorizationOnceKey(domain, auth);
+  const evidence = { txHash: paid.receipt.txHash, confirmation: paid.confirmation };
+  const receipt = { ...paid, statement: paid.receipt };
+  expect(first.orders.accept(secondId, 0, usedKey, evidence, receipt)).toBe(false);
   first.setRpcFailure("reorg");
   await expect(first.suite.reconcileResource(orderId)).resolves.toMatchObject({
     state: "reconciliation-required",
   });
-
-  const secondId = "urn:errand:separate-instalment";
-  const second = await setup({ orders: first.orders, terms: "sha-256:different-agreement" });
-  await second.approvedOrder(second.suite, resource, secondId);
-  const auth = approved.payload.payload.authorization;
-  const usedKey = authorizationOnceKey(domain, auth);
-  const evidence = { txHash: paid.receipt.txHash, confirmation: paid.confirmation };
-  expect(first.orders.accept(secondId, usedKey, evidence)).toBe(false);
-  expect(first.orders.get(secondId)?.acceptance).toBeUndefined();
-  const otherAuthorizer = authorizationOnceKey(domain, { ...auth, from: payTo });
-  expect(first.orders.accept(secondId, otherAuthorizer, evidence)).toBe(true);
-  expect(first.orders.accept(orderId, otherAuthorizer, evidence)).toBe(false);
+  expect(first.orders.accept(secondId, 0, usedKey, evidence, receipt)).toBe(true);
+  const secondActive = first.orders.get(secondId);
+  expect(first.orders.voidCompletion(secondId, secondActive?.revision ?? -1, usedKey)).toBe(true);
+  first.setRpcFailure();
+  await expect(first.makeSuite().reconcileResource(orderId)).resolves.toMatchObject({
+    state: "completed",
+  });
+  expect(first.orders.voidCompletion(orderId, active?.revision ?? -1, usedKey)).toBe(false);
+  expect(first.orders.get(orderId)?.acceptance?.state).toBe("completed");
 });
 
 it.each([

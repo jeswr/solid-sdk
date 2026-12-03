@@ -4,6 +4,7 @@ import type { PaymentData } from "../../model/payment.js";
 import type { HttpExchange } from "../http.js";
 import type { ProtocolObjects } from "../types.js";
 import type { TransferConfirmation } from "./onchain.js";
+import type { PayeeReceipt } from "./payee-receipt.js";
 import type { PaymentPayload, RealSettlementResponse } from "./real-objects.js";
 
 export interface ShopOrderReservation {
@@ -29,17 +30,24 @@ export interface StoredShopReceipt {
   supportingEvidence?: RealSettlementResponse;
 }
 
+export interface AdmittedShopReceipt extends StoredShopReceipt {
+  statement: PayeeReceipt;
+}
+
 export interface ShopOrderAcceptance {
   txHash: string;
   confirmation: TransferConfirmation;
-  state: "completed" | "reconciliation-required";
+  state: "completed";
 }
 
 export interface ShopOrderRecord {
   reservation: ShopOrderReservation;
+  revision: number;
   order?: StoredShopOrder;
-  receipt?: StoredShopReceipt;
+  receipt?: AdmittedShopReceipt;
+  otherReceipts?: AdmittedShopReceipt[];
   acceptance?: ShopOrderAcceptance;
+  orphaned?: ShopOrderAcceptance;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -51,16 +59,18 @@ export interface ShopOrderStore {
   get(orderId: string): MaybePromise<ShopOrderRecord | undefined>;
   /** Write a reserved order exactly once, before any signed bytes can be dispatched. */
   saveSigned(orderId: string, order: StoredShopOrder): MaybePromise<void>;
-  /** Retain an authenticated receipt while its chain evidence is pending. */
-  saveReceipt(orderId: string, receipt: StoredShopReceipt): MaybePromise<StoredShopReceipt>;
+  /** Retain admitted statements for distinct transactions while the order is waiting. */
+  saveReceipt(orderId: string, receipt: AdmittedShopReceipt): MaybePromise<void>;
   /** Atomically allow one acceptance per order and per chain/token/authorizer/nonce. */
   accept(
     orderId: string,
+    revision: number,
     nonceKey: string,
     confirmation: Omit<ShopOrderAcceptance, "state">,
+    receipt: AdmittedShopReceipt,
   ): MaybePromise<boolean>;
-  /** Void completion, preserving the reservation and both acceptance uniqueness keys. */
-  voidCompletion(orderId: string): MaybePromise<void>;
+  /** Clear both active acceptance keys in one step, keeping the reservation and statement. */
+  voidCompletion(orderId: string, revision: number, nonceKey: string): MaybePromise<boolean>;
 }
 
 /** Single-process implementation for tests. */
@@ -68,7 +78,7 @@ export class InMemoryShopOrderStore implements ShopOrderStore {
   private readonly records = new Map<string, ShopOrderRecord>();
   private readonly onceKeys = new Set<string>();
   private readonly instalments = new Set<string>();
-  private readonly acceptedNonces = new Set<string>();
+  private readonly acceptedNonces = new Map<string, string>();
 
   reserve(reservation: ShopOrderReservation): "reserved" | "existing" | "conflict" {
     const { orderId, onceKey, agreement, instalment } = reservation;
@@ -81,7 +91,7 @@ export class InMemoryShopOrderStore implements ShopOrderStore {
     if (this.onceKeys.has(onceKey) || this.instalments.has(due)) return "conflict";
     this.onceKeys.add(onceKey);
     this.instalments.add(due);
-    this.records.set(orderId, { reservation: structuredClone(reservation) });
+    this.records.set(orderId, { reservation: structuredClone(reservation), revision: 0 });
     return "reserved";
   }
 
@@ -96,28 +106,65 @@ export class InMemoryShopOrderStore implements ShopOrderStore {
     record.order = structuredClone(order);
   }
 
-  saveReceipt(orderId: string, receipt: StoredShopReceipt): StoredShopReceipt {
+  saveReceipt(orderId: string, receipt: AdmittedShopReceipt): void {
     const record = this.records.get(orderId);
     if (!record?.order) throw new Error("Missing signed order");
-    record.receipt ??= structuredClone(receipt);
-    return structuredClone(record.receipt);
+    if (record.acceptance) return;
+    if (!record.receipt) {
+      record.receipt = structuredClone(receipt);
+    } else if (
+      record.receipt.statement.txHash !== receipt.statement.txHash &&
+      !record.otherReceipts?.some(({ statement }) => statement.txHash === receipt.statement.txHash)
+    ) {
+      record.otherReceipts ??= [];
+      record.otherReceipts.push(structuredClone(receipt));
+    }
   }
 
   accept(
     orderId: string,
+    revision: number,
     nonceKey: string,
     confirmation: Omit<ShopOrderAcceptance, "state">,
+    receipt: AdmittedShopReceipt,
   ): boolean {
     const record = this.records.get(orderId);
-    if (!record?.order || record.acceptance || this.acceptedNonces.has(nonceKey)) return false;
+    if (
+      !record?.order ||
+      record.revision !== revision ||
+      record.acceptance ||
+      this.acceptedNonces.has(nonceKey)
+    )
+      return false;
+    if (record.receipt && record.receipt.statement.txHash !== receipt.statement.txHash) {
+      const previous = record.receipt;
+      record.otherReceipts = [
+        previous,
+        ...(record.otherReceipts ?? []).filter(
+          ({ statement }) => statement.txHash !== receipt.statement.txHash,
+        ),
+      ];
+    }
+    record.receipt = structuredClone(receipt);
     record.acceptance = { ...structuredClone(confirmation), state: "completed" };
-    this.acceptedNonces.add(nonceKey);
+    record.orphaned = undefined;
+    record.revision++;
+    this.acceptedNonces.set(nonceKey, orderId);
     return true;
   }
 
-  voidCompletion(orderId: string): void {
-    const acceptance = this.records.get(orderId)?.acceptance;
-    if (!acceptance) throw new Error("Missing accepted order");
-    acceptance.state = "reconciliation-required";
+  voidCompletion(orderId: string, revision: number, nonceKey: string): boolean {
+    const record = this.records.get(orderId);
+    if (
+      !record?.acceptance ||
+      record.revision !== revision ||
+      this.acceptedNonces.get(nonceKey) !== orderId
+    )
+      return false;
+    record.orphaned = record.acceptance;
+    record.acceptance = undefined;
+    record.revision++;
+    this.acceptedNonces.delete(nonceKey);
+    return true;
   }
 }

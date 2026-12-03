@@ -305,7 +305,8 @@ export async function createX402Seller({
             payTo: auth.to.toLowerCase(),
             amount: auth.value,
             nonce: auth.nonce.toLowerCase(),
-            profile: PAYEE_RECEIPT_PROFILE,
+            audience: binding.payer,
+            configuration: binding.configuration,
             txHash,
             resource: resource.url,
             orderId,
@@ -373,6 +374,8 @@ function validatePayment(header: string, correlation: string, priced: PricedReso
     const binding = verifyOrderMessage(correlation, {
       method: priced.method,
       resource: priced.resource.url,
+      network: requirements.network,
+      asset: requirements.asset,
       nonce: auth.nonce,
       authorizer: auth.from,
     });

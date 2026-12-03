@@ -116,3 +116,57 @@ pnpm run lint:root
 The dependency-inclusive Turbo command with all test tasks stalled in the guarded-fetch loopback tests. A focused run of `test/node.test.ts` reproduced `listen EPERM` on `127.0.0.1`, and a direct Node listener probe reproduced the same sandbox restriction. The command above runs the dependency-inclusive lint, build and typecheck tasks and the lane's offline tests.
 
 The scoped Turbo gate passed all 39 tasks, including 92 shop tests and 4 seller tests. The agent-reference settlement suite passed 397 tests across 22 files. The standalone root lint passed, including the SDK layer, codegen, RDF discipline and app duplication guards.
+
+## Fix 3
+
+Implemented the merged [x402-onchain 0.1 sketch](https://github.com/jeswr/solid-sdk/blob/1ad04db61a438067feb01de0bc73560748071479/docs/specs/agent/18-commitments.md#x402-onchain). The merge object was absent from the local Git store. The audit used the exact file at that commit from the GitHub connector and the round-three through round-six reviews.
+
+### Clause audit
+
+| Clause | Status | Implementation |
+| --- | --- | --- |
+| Status and scope | Conforms | The exported IRI is `https://answerableagents.org/ns/profile/settlement/x402-onchain` and the version is `0.1`. The test-mode adapter pins Base Sepolia USDC and its EIP-712 domain. The sketch stays outside configuration selection. |
+| Why and CM-15 | Conforms | A signed payee statement and independently verified chain evidence are both required to complete an order. |
+| Agreement, invoice and approval (CM-10, CM-12) | Conforms | The host supplies the held agreement and invoice. The existing gates check proofs, applicability, mandate and approval against the route-bound order. |
+| Selected requirement, agreed amount and bound recipient (CM-11) | Changed | The payer rejects incompatible quotes with `no-agreement` and rejects a mismatching or inexact amount with `amount-differs`. The checked requirement must name the approved resource and bound account on the pinned exact EIP-3009 deployment. |
+| Reservation and authorization (CM-13, CM-14) | Conforms | The store atomically reserves the order, once-key and agreement instalment before signing. The gate mints one random 32-byte nonce and persists the authorization and exact request headers. The signature covers the wallet, recipient, value and validity bounds under the pinned domain. |
+| Telling the payee which order | Changed | `ANSWERABLE-ORDER` carries the order ID, agreement, terms digest, resource, authorizer, nonce, network and token in its wallet-signed payload. The seller verifies all five correlation fields against the verified payment. It refuses a missing or ambiguous header and conflicting reuse of the nonce scope. |
+| Payee statement and transport | Changed | `PAYMENT-RESPONSE` stays in standard x402 form. The separate Ed25519 `receipt` JWS signs the ten bound fields, transaction hash, issue and expiry times, audience, configuration and sketch version. New deliveries pass pinned-key, envelope and host inbound checks. The Errand JWS expires 300 seconds after issue. The host admission callback still supplies the enclosing Answerable message and its Core checks. |
+| Matching the order | Conforms | The payer matches the ten order-bound fields against the one persisted approved order. The signed transaction hash supplies the lookup key, and the signed issue time is verified independently. Chain expectations come from the stored authorization. |
+| Authoritative chain source and transaction | Changed | The verifier uses the host-pinned HTTPS RPC endpoint and reports `source-not-authoritative` for non-HTTPS or wrong-chain RPC. It checks the returned hash, successful status, pinned token target, exact call arguments and signature, matching token events, and an inclusion timestamp strictly within the signed validity window. |
+| Batched invocations | Not applicable (why) | The test rail supports direct USDC calls, including both direct ABI overloads. It refuses batch or forwarder transactions because it has no invocation-level proof. |
+| Canonical view, depth and failures | Conforms | The verifier anchors the inclusion hash to the observed canonical head, records both hashes and heights, and counts the inclusion block as one. The configured depth must be 1, 3, 6, 12 or 32. Absent, shallow and unavailable evidence waits. A canonical revert, different call or mismatching event is `receipt-mismatch`. Sequencer depth is used for receipt acceptance. |
+| Retry and expiry | Changed | The payer sends the saved authorization only within its original bounds. After expiry it reconciles the original order and can admit a late statement for a valid pre-expiry transfer. It exposes `finalized-unused` only when a finalized block at or beyond `validBefore` returns false for the order's wallet and nonce on the pinned token. The read is pinned to that canonical block hash. Latest state, depth, missing or inconsistent finality, and a finalized used bit cannot authorize other settlement. |
+| A second authorization in this profile | Conforms | The reservation stays permanent through expiry, acceptance, reorg and finalized non-use. A new agreement or another means of settlement is a host decision gated on `finalized-unused`. |
+| Accepting once and after reorganization | Changed | The store sets both active acceptance keys atomically and clears both on a proven reorg using the record revision. It keeps the reservation and admitted statements, and rechecks them without a fresh delivery, including after message expiry. Same-evidence redelivery is idempotent after inbound checks. A different receipt while a canonical completion is active fails with `replay-conflict`. |
+| Lifting and facilitator response | Conforms | Local agreement and invoice facts govern the approved order. The payee statement identifies the obligation and the chain proves the matching transfer and reference. A parseable facilitator response may be preserved as supporting evidence. |
+| Multiple authoritative nodes | Not applicable (why) | The merged sketch leaves the quorum question open. This lane uses one host-configured authority. |
+
+### Public API
+
+- Use `X402Suite.settleResource(order)` for the original approved order and `reconcileResource(orderId)` for read-only polling across restarts. The latter can report `pending`, `expired-pending`, `settled-without-receipt`, `completed`, `reconciliation-required`, or `finalized-unused` with its block evidence. An unknown order returns `unaccepted`.
+- Use `acceptResourceReceipt(orderId, receiptJws)` for a newly delivered, separate payee receipt. It returns the admitted payment on completion, returns `undefined` for repeat delivery of the same active statement, and uses the settlement errors for evidence that is pending or refused.
+- `ShopOrderStore` uses a shared revision for atomic acceptance and invalidation. A durable host implementation must persist the reservation, signed bytes and admitted statements and update both acceptance keys in one transaction. `InMemoryShopOrderStore` supplies the single-process implementation used by the fixtures.
+
+### Open questions and deployment limits
+
+The shop and payer use the sketch's test-mode JWS binding. Application wiring owns the enclosing Core message, durable storage, reconciliation scheduling, and delivery of receipts that arrive outside the paid HTTP response. Fix 2 wire messages predate the required receipt envelope and correlation claims. No migration of in-flight Fix 2 messages is provided. Live Base Sepolia historical state reads using EIP-1898 and public-facilitator call shapes remain unverified.
+
+### Verification
+
+Run the shop with the Node 24 environment and settings in [README.md](README.md). The verification commands were:
+
+```sh
+export PATH=/opt/node24/bin:$PATH
+export VITEST_MAX_WORKERS=2 VITEST_MAX_THREADS=2 VITEST_MAX_FORKS=2
+pnpm run lint:root
+npx --no-install turbo run lint build typecheck \
+  @jeswr/app-errand-test-shop#test @jeswr/x402-seller#test \
+  --filter=@jeswr/app-errand-test-shop... --concurrency=1 --env-mode=loose \
+  --cache-dir=/tmp/erl-shop-fix3-turbo
+pnpm --filter @jeswr/agent-reference exec vitest run test/settlement --maxWorkers=2
+```
+
+Root lint passed, including the SDK-layer, codegen, RDF-discipline and app-duplication guards. The scoped Turbo run passed all 39 tasks, including 110 shop tests and 4 seller tests. All 397 agent-reference settlement tests passed across 22 files.
+
+The requested Turbo run with every dependency test stalled at `@jeswr/guarded-fetch`. Its focused networking tests and a standalone Node probe both reproduced `listen EPERM` on `127.0.0.1` in the sandbox. The additional whole-package agent-reference test attempt reached its 180-second time limit. Live chain and deployment tests remain unverified.
