@@ -365,7 +365,12 @@ it("treats missing permission headers as no comment access", async () => {
 it("requires resource Write for a claimed matching creator even when the container grants Write", async () => {
   const root = await store.create("Claimed owner", author, anchor);
   // A third-party appender can supply this creator claim. It never substitutes for WAC.
-  for (const hint of [null, 'user="read append"', 'public="read write",user="read"']) {
+  for (const hint of [
+    null,
+    'user="read append"',
+    'user="read",public=""',
+    'user="read append",public="read write"',
+  ]) {
     const limited = new CellCommentStore(container, async (url, init) => {
       const response = await pod.fetch(url, init);
       if (String(url) === root.url) {
@@ -384,6 +389,27 @@ it("requires resource Write for a claimed matching creator even when the contain
   await expect(store.create("Deleted", author, { ...anchor, deleted: true })).rejects.toThrow(
     "Cell deleted",
   );
+});
+
+it("offers an anonymous-looking comment to its owner and lets the server refuse the write", async () => {
+  const root = await store.create("Public comment", author, anchor);
+  const writes: string[] = [];
+  const anonymous = new CellCommentStore(container, async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (String(url) === root.url && !["GET", "HEAD"].includes(method)) {
+      writes.push(method);
+      return new Response(null, { status: 403 });
+    }
+    const response = await pod.fetch(url, init);
+    if (String(url) === root.url) response.headers.set("wac-allow", 'user="read",public="read"');
+    return response;
+  });
+  expect((await anonymous.list())[0]?.root).toMatchObject({ creator: author, writable: true });
+  await expect(anonymous.edit(root, "Changed", author)).rejects.toMatchObject({ status: 403 });
+  await expect(anonymous.delete(root, author)).rejects.toMatchObject({ status: 403 });
+  await expect(anonymous.resolve(root, true)).rejects.toMatchObject({ status: 403 });
+  expect(writes.length).toBeGreaterThanOrEqual(3);
+  expect((await store.list())[0]?.root).toMatchObject({ text: "Public comment", resolved: false });
 });
 
 it("round-trips selector revision provenance and preserves it through text and resolution updates", async () => {

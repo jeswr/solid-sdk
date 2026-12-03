@@ -243,8 +243,8 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
 
     ...solidWrites({ ...options, root }, () => client, listAll, list),
 
-    async metadata(url): Promise<Metadata> {
-      const described = await client.head(url);
+    async metadata(url, opts = {}): Promise<Metadata> {
+      const described = await client.head(url, { signal: opts.signal });
       if (described.metadataUrl === null) {
         throw new StorageError("unsupported", {
           method: "GET",
@@ -253,8 +253,8 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
         });
       }
       // Keep metadata's HTTP errors on the shared mapping, separate from readRdf negotiation.
-      const document = await get(described.metadataUrl, { Accept: RDF_ACCEPT }, undefined);
-      const { dataset } = await rdfBody(document, "not-rdf");
+      const document = await get(described.metadataUrl, { Accept: RDF_ACCEPT }, opts.signal);
+      const { dataset } = await rdfBody(document, "not-rdf", undefined, opts.signal);
       const links = new Map<string, Map<string, MetadataLink[]>>();
       for (const quad of dataset.match()) {
         if (quad.subject.termType !== "NamedNode" || quad.object.termType !== "NamedNode") continue;

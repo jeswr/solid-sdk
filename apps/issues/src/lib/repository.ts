@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { canonicalizeTaskDataset } from "./canonical-vocab";
 import { Store, DataFactory, Writer } from "n3";
 import type { DatasetCore } from "@rdfjs/types";
@@ -194,19 +195,8 @@ function dirOf(url: string): string {
  * which proves an identified requester; otherwise the server decides when we save.
  */
 function wacAllowsWrite(response: Response): boolean {
-  const header = response.headers.get("wac-allow");
-  if (!header) return true;
-  const group = (name: string) =>
-    new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*"([^"]*)"`, "i")
-      .exec(header)?.[1]
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((mode) => ["read", "write", "append", "control"].includes(mode));
-  const modes = group("user");
-  if (!modes) return true;
-  if (modes.includes("write") || modes.includes("append")) return true;
-  const open = group("public") ?? [];
-  return !modes.some((mode) => !open.includes(mode));
+  const allow = wacAllowOf(response.headers);
+  return allow === null || allow.write || allow.append;
 }
 
 function serialize(dataset: DatasetCore): Promise<string> {
