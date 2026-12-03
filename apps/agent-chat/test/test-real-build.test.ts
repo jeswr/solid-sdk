@@ -20,6 +20,8 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
   const rpc = "https://rpc.example/base-sepolia";
   const pod = "https://pod.example";
   const origin = "https://errand.example";
+  const pinnedPayTo = `0x${"ef".repeat(20)}`;
+  const pinnedKid = "b".repeat(43);
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("GITHUB_SHA", "real-bundle-test");
   vi.stubEnv("APP_BASE_PATH", "/");
@@ -29,6 +31,8 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
   vi.stubEnv("VITE_ERRAND_MODEL_PROXY", model);
   vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
   vi.stubEnv("VITE_ERRAND_RPC_URL", rpc);
+  vi.stubEnv("VITE_ERRAND_SHOP_PAYTO", pinnedPayTo);
+  vi.stubEnv("VITE_ERRAND_SHOP_RECEIPT_KID", pinnedKid);
   vi.stubEnv("VITE_ERRAND_POD_ORIGIN", pod);
   vi.stubEnv("VITE_ERRAND_OIDC_ORIGIN", "https://issuer.example");
   try {
@@ -46,6 +50,8 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       if (mode === "real") {
         expect(assets).toContain(marker);
         expect(assets).toMatch(testRealCode);
+        expect(assets).toContain(pinnedPayTo);
+        expect(assets).toContain(pinnedKid);
         const document = JSON.parse(readFileSync(join(outDir, "clientid.jsonld"), "utf8"));
         expect(document).toMatchObject({
           client_id: `${origin}${base}clientid.jsonld`,
@@ -71,22 +77,29 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(readFileSync(join(outDir, "_headers"), "utf8")).toBe(
           `${workerPath}\n  Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'none'; connect-src https://shop.example https://rpc.example\n`,
         );
-        const vercel = JSON.parse(readFileSync(join(outDir, "vercel.json"), "utf8"));
-        expect(vercel.headers).toEqual([
+        expect(readdirSync(outDir)).not.toContain("vercel.json");
+        const output = join(root, ".vercel/output");
+        const vercel = JSON.parse(readFileSync(join(output, "config.json"), "utf8"));
+        expect(vercel).toMatchObject({ version: 3 });
+        expect(JSON.parse(readFileSync(join(output, "builds.json"), "utf8"))).toEqual({
+          target: "production",
+          builds: [],
+        });
+        expect(vercel.routes).toMatchObject([
           {
-            source: workerPath,
-            headers: [
-              {
-                key: "Content-Security-Policy",
-                value: expect.stringContaining(
-                  "connect-src https://shop.example https://rpc.example",
-                ),
-              },
-            ],
+            src: `^${workerPath.replaceAll(".", "\\.")}$`,
+            headers: {
+              "Content-Security-Policy":
+                "default-src 'none'; script-src 'self'; worker-src 'none'; connect-src https://shop.example https://rpc.example",
+            },
+            continue: true,
           },
+          { src: `^${base}clientid\\.jsonld$`, headers: { "Content-Type": "application/ld+json" } },
+          { handle: "filesystem" },
         ]);
         const loaderPath = join(outDir, workerPath.slice(base.length));
         const loader = readFileSync(loaderPath, "utf8");
+        expect(readFileSync(join(output, "static", workerPath), "utf8")).toBe(loader);
         const sharedWorker = loader.match(/^import "(\.\/errand-worker-[^"]+\.js)";\n$/)?.[1];
         if (!sharedWorker) throw new Error("The real worker entry must import the shared bundle.");
         const worker = pathToFileURL(loaderPath);
@@ -131,6 +144,9 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(readdirSync(outDir)).not.toContain("clientid.jsonld");
         expect(readdirSync(outDir)).not.toContain("errand-auth-callback.html");
         expect(assets).not.toContain(origin);
+        expect(assets).not.toContain(pinnedPayTo);
+        expect(assets).not.toContain(pinnedKid);
+        expect(readdirSync(root)).not.toContain(".vercel");
       }
     }
     vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", "https://errand.example/wrong-path");
@@ -166,6 +182,16 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       "VITE_ERRAND_MIN_CONFIRMATIONS",
     );
     vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "1");
+    vi.stubEnv("VITE_ERRAND_SHOP_PAYTO", "invalid");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      /^Invalid VITE_ERRAND_SHOP_PAYTO\./,
+    );
+    vi.stubEnv("VITE_ERRAND_SHOP_PAYTO", "");
+    vi.stubEnv("VITE_ERRAND_SHOP_RECEIPT_KID", "invalid");
+    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+      /^Invalid VITE_ERRAND_SHOP_RECEIPT_KID\./,
+    );
+    vi.stubEnv("VITE_ERRAND_SHOP_RECEIPT_KID", "");
     vi.stubEnv("VITE_ERRAND_MODEL_PROXY", "https://user:private-value@model.example");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       /^Invalid VITE_ERRAND_MODEL_PROXY\./,

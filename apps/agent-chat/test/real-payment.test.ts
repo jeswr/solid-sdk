@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-pay)
+
+import { AgentRuntime } from "@jeswr/agent-reference/host";
 import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
 import { recoverAuthorization } from "@jeswr/agent-reference/settlement/eip3009";
 import { base64 } from "@jeswr/agent-reference/settlement/http";
@@ -16,8 +18,9 @@ import {
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
+import { RuntimeCursor } from "../src/engine/host/persist.js";
 import { PROVIDER } from "../src/engine/host/world.js";
-import type { TestRealTransaction } from "../src/engine/storage.js";
+import { GenerationConflict, type TestRealTransaction } from "../src/engine/storage.js";
 import type { FromHost } from "../src/engine/worker/protocol.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
 import { readHostView } from "../src/engine/worker/serve.js";
@@ -35,6 +38,7 @@ const verify = async (_bytes: Uint8Array, _kind: string, challenge: string) =>
   ({ status: "verified", challenge }) as const;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -47,13 +51,14 @@ async function fixture(
     confirmations?: number;
     missing?: boolean;
     expiresUnused?: boolean;
+    clockSkew?: number;
   } = {},
 ) {
   vi.stubEnv("MODE", "real");
   vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", shop);
   vi.stubEnv("VITE_ERRAND_RPC_URL", rpc);
   vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "3");
-  let now = epoch;
+  let now = epoch + (options.clockSkew ?? 0);
   let payload: PaymentPayload | undefined;
   const signingKey = async () => {
     const { key } = await generateSigningKey();
@@ -68,6 +73,11 @@ async function fixture(
       async get<T>(id: string) {
         return structuredClone(table.get(id)) as T | undefined;
       },
+      async list<T>(prefix: string) {
+        return [...table.entries()].flatMap(([id, row]) =>
+          id.startsWith(prefix) ? [structuredClone(row) as T] : [],
+        );
+      },
       async put(id, value) {
         table.set(id, structuredClone(value));
       },
@@ -78,6 +88,7 @@ async function fixture(
   const storage = sessionStorage();
   const peers = { acquire: async () => true, listen: () => {}, publish: () => {} };
   let counter = { value: 0, commitment: "" };
+  let podReachable = true;
   const ledger = new Ledger();
   ledger.createAccount(payTo);
   const admittedTransfers = new Set<string>();
@@ -138,15 +149,6 @@ async function fixture(
             ),
           },
         });
-      const onDisk = await storage.load();
-      const snapshot = onDisk.snapshot as {
-        runtimes: Record<string, { entries: { record: { type: string } }[] }>;
-      };
-      expect(
-        Object.values(snapshot.runtimes)
-          .flatMap(({ entries }) => entries)
-          .some(({ record }) => record.type === "errand-spend-intent"),
-      ).toBe(true);
       const next = realHeaders.parseSignature(signature);
       expect(next.accepted).toEqual(accepts[0]);
       const { authorization, signature: walletSignature } = next.payload;
@@ -159,6 +161,18 @@ async function fixture(
         authorizer: authorization.from,
         nonce: authorization.nonce,
       });
+      const onDisk = await storage.load();
+      const snapshot = onDisk.snapshot as {
+        runtimes: Record<string, { entries: { record: { type: string; orderId?: string } }[] }>;
+      };
+      expect(
+        Object.values(snapshot.runtimes)
+          .flatMap(({ entries }) => entries)
+          .some(
+            ({ record }) =>
+              record.type === "errand-spend-intent" && record.orderId === binding.orderId,
+          ),
+      ).toBe(true);
       if (!payload) ledger.createAccount(authorization.from, { USD: "1.25" });
       if (!options.expiresUnused && !admittedTransfers.has(authorization.nonce)) {
         const facilitator = new X402Facilitator(ledger, next.accepted, "USD", 6);
@@ -243,7 +257,11 @@ async function fixture(
     };
     if (method === "eth_getLogs") {
       searched(params[0]);
-      return reply(options.missing ? [] : [{ ...used, transactionHash: txHash }]);
+      return reply(
+        options.missing || Number(params[0].fromBlock) > 32 || Number(params[0].toBlock) < 32
+          ? []
+          : [{ ...used, transactionHash: txHash }],
+      );
     }
     if (options.missing || params[0] !== txHash) return reply(null);
     if (method === "eth_getTransactionReceipt")
@@ -302,6 +320,7 @@ async function fixture(
       podCounter: {
         binding: `sha-256:${"a".repeat(64)}`,
         async request(operation, point) {
+          if (!podReachable) return "unverifiable";
           if (operation === "advance") counter = point;
           return counter.value === 0
             ? "missing"
@@ -323,6 +342,10 @@ async function fixture(
     searched,
     fetch,
     storage,
+    receiptKid: key.kid,
+    setPodReachable(value: boolean) {
+      podReachable = value;
+    },
     expire: () => {
       now += 62;
     },
@@ -476,12 +499,12 @@ it("surfaces a canonical transfer that differs from every stored receipt", async
 });
 
 it("recovers a missing receipt on reload using the same signed request and records it once", async () => {
-  const f = await fixture({ receipt: "absent" });
+  const f = await fixture({ receipt: "absent", clockSkew: 10 });
   try {
     expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
     expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
     expect(f.host.notices.join(" ")).toContain(txHash);
-    expect(f.searched).toHaveBeenCalledWith(expect.objectContaining({ fromBlock: "0x20" }));
+    expect(f.searched).toHaveBeenCalledWith(expect.objectContaining({ fromBlock: "0x1e" }));
   } finally {
     await f.host.close();
   }
@@ -494,6 +517,189 @@ it("recovers a missing receipt on reload using the same signed request and recor
     await restored.reconcilePayment();
     expect(restored.receipts()).toHaveLength(1);
     expect(restored.canReconcilePayment).toBe(false);
+  } finally {
+    await restored.close();
+  }
+});
+
+it("restores an unconfirmed hold before spending after an unverifiable reload", async () => {
+  const f = await fixture({ receipt: "absent" });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await f.host.close();
+  }
+  f.setPodReachable(false);
+  const restored = await f.open();
+  try {
+    expect(restored.counterStatus).toBe("unverifiable");
+    f.setPodReachable(true);
+    await expect(restored.tools.buyProduct("postcard")).rejects.toThrow(/Reconcile/);
+    expect(restored.counterStatus).toBe("in-sync");
+    expect(restored.canReconcilePayment).toBe(true);
+    expect(f.paid).toHaveBeenCalledOnce();
+  } finally {
+    await restored.close();
+  }
+});
+
+it("keeps an earlier order held when the second order gets a verified receipt", async () => {
+  const f = await fixture({ receipt: "absent" });
+  const prepare = RuntimeCursor.prototype.prepareCheckpoint;
+  const prior = {
+    type: "errand-spend-intent",
+    id: "urn:test:earlier-intent",
+    orderId: "urn:test:earlier-order",
+    reference: "urn:test:earlier-reference",
+    binding: "sha-256:earlier",
+    minor: 2,
+    agreement: "urn:test:earlier-agreement",
+  };
+  let inserted = false;
+  const checkpoint = vi
+    .spyOn(RuntimeCursor.prototype, "prepareCheckpoint")
+    .mockImplementation(function (this: RuntimeCursor, ...args) {
+      if (
+        !inserted &&
+        Object.values(this.state.load().pending).some(({ intent }) => intent.action === "pay")
+      ) {
+        // Model the authenticated ledger a previous version could leave with an older unresolved order.
+        this.ledger.append(prior, args[0]);
+        inserted = true;
+      }
+      return prepare.apply(this, args);
+    });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(inserted).toBe(true);
+    checkpoint.mockRestore();
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+    expect(f.host.receipts()).toEqual([]);
+  } finally {
+    await f.host.close();
+  }
+  f.options.receipt = undefined;
+  const restored = await f.open();
+  try {
+    expect(restored.receipts()).toMatchObject([{ receipt: { transaction: txHash } }]);
+    expect(restored.notices.join(" ")).toContain("0.02 USDC");
+    expect(restored.canReconcilePayment).toBe(true);
+    await expect(restored.tools.buyProduct("postcard")).rejects.toThrow(/Reconcile/);
+    expect(f.paid.mock.calls).toHaveLength(2);
+    expect(f.paid.mock.calls[0]).toEqual(f.paid.mock.calls[1]);
+  } finally {
+    await restored.close();
+  }
+});
+
+it("holds a signed order even when its intent checkpoint never committed", async () => {
+  const f = await fixture();
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    vi.spyOn(f.storage, "commit").mockRejectedValueOnce(new GenerationConflict());
+    await expect(approve(f.host)).rejects.toThrow();
+    const snapshot = (await f.storage.load()).snapshot as {
+      runtimes: Record<string, { entries: { record: { type: string } }[] }>;
+    };
+    expect(Object.values(snapshot.runtimes).flatMap(({ entries }) => entries)).not.toContainEqual(
+      expect.objectContaining({ record: expect.objectContaining({ type: "errand-spend-intent" }) }),
+    );
+    expect([...f.table.entries()]).toContainEqual([
+      expect.stringMatching(/^x402:order:/),
+      expect.objectContaining({ order: expect.any(Object) }),
+    ]);
+    expect(f.paid).not.toHaveBeenCalled();
+  } finally {
+    await f.host.close();
+  }
+  const restored = await f.open();
+  try {
+    expect(restored.counterStatus).toBe("in-sync");
+    expect(restored.canReconcilePayment).toBe(true);
+    await expect(restored.tools.buyProduct("postcard")).rejects.toThrow(/Reconcile/);
+    expect(f.paid).not.toHaveBeenCalled();
+  } finally {
+    await restored.close();
+  }
+});
+
+it("dispatches through the spending intent after an admitting payment trust answer", async () => {
+  const f = await fixture();
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    const approval = f.host.pending()[0];
+    if (approval?.kind !== "approval") throw new Error("Expected the pending payment.");
+    const jws = await f.host.signApproval(approval, "approve", verify);
+    // Inject the runtime's admitting trust result through the real gate and bus. The
+    // configured bridge is already trusted, so it normally asks directly for approval.
+    const trust = vi
+      .spyOn(AgentRuntime.prototype, "submitTrustDecision")
+      .mockImplementation(async function (this: AgentRuntime, _requestId, answer) {
+        return { ...(await this.submitApproval(answer)), admitted: true };
+      });
+    const result = await f.host.answer(
+      {
+        ...approval,
+        kind: "trust",
+        requestId: "urn:test:trust-question",
+        intent: { party: PROVIDER, purpose: "test", message: "invoke" },
+      },
+      jws,
+    );
+    expect(trust).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ signedDecision: "approve", purchase: { status: "settled" } });
+    expect(f.paid).toHaveBeenCalledOnce();
+  } finally {
+    await f.host.close();
+  }
+});
+
+it.each(["PAYTO", "RECEIPT_KID"] as const)("enforces the configured shop %s pin", async (pin) => {
+  const f = await fixture();
+  try {
+    const env = `VITE_ERRAND_SHOP_${pin}`;
+    vi.stubEnv(env, pin === "PAYTO" ? `0x${"13".repeat(20)}` : "a".repeat(43));
+    // The pins are worker configuration, so reopen to apply a new build's values.
+    await f.host.close();
+    const pinned = await f.open();
+    try {
+      expect(await pinned.tools.buyProduct("sticker")).toMatchObject({
+        status: "blocked",
+        reason: expect.stringContaining("configured shop identity"),
+      });
+      expect(pinned.pending()).toEqual([]);
+      expect([...f.table.keys()].filter((id) => id.startsWith("x402:order:"))).toEqual([]);
+      expect(f.paid).not.toHaveBeenCalled();
+    } finally {
+      await pinned.close();
+    }
+    vi.stubEnv(env, pin === "PAYTO" ? payTo.toUpperCase().replace("0X", "0x") : f.receiptKid);
+    const matching = await f.open();
+    try {
+      expect(await matching.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+      expect(await approve(matching)).toMatchObject({ purchase: { status: "settled" } });
+    } finally {
+      await matching.close();
+    }
+  } finally {
+    await f.host.close();
+  }
+});
+
+it("checks the pins again before signing a previously saved approval", async () => {
+  const f = await fixture();
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+  } finally {
+    await f.host.close();
+  }
+  vi.stubEnv("VITE_ERRAND_SHOP_RECEIPT_KID", "a".repeat(43));
+  const restored = await f.open();
+  try {
+    expect(await approve(restored)).toMatchObject({ purchase: { status: "blocked" } });
+    expect([...f.table.keys()].filter((id) => id.startsWith("x402:order:"))).toEqual([]);
+    expect(f.paid).not.toHaveBeenCalled();
   } finally {
     await restored.close();
   }
@@ -541,6 +747,14 @@ it("holds a dispatched purchase across a crash and releases its amount only with
     expect(restored.meters()[0]?.used.minor).toBe(0);
     expect(restored.receipts()).toEqual([]);
     expect((await f.storage.load()).generation).toBeGreaterThan(terminal.generation);
+    const reload = vi.spyOn(f.storage, "load");
+    await restored.tools.explainRules();
+    expect(reload).not.toHaveBeenCalled();
+    reload.mockRestore();
+    await restored.close();
+    restored = await f.open();
+    expect(restored.canReconcilePayment).toBe(false);
+    expect(restored.meters()[0]?.used.minor).toBe(0);
   } finally {
     dropped();
     await pending;

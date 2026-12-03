@@ -6,6 +6,7 @@ import { addressSchema, authorizationSchema, bytes32Schema, signatureSchema } fr
 import { type FetchFn, fetchJson, transportUrl, x402Transport } from "./network-io.js";
 import { BASE_SEPOLIA_USDC } from "./real-objects.js";
 
+const SIGNING_CLOCK_SKEW_SECONDS = 120n;
 const topicOf = (event: string) => `0x${bytesToHex(keccak_256(new TextEncoder().encode(event)))}`;
 const transferTopic = topicOf("Transfer(address,address,uint256)");
 const authorizationUsedTopic = topicOf("AuthorizationUsed(address,bytes32)");
@@ -373,8 +374,11 @@ export async function reconcileTransferOnChain({
     // block-range caps, including when the missing receipt is discovered after expiry.
     const tip = await blockAt(rpc, "latest");
     const head = BigInt(tip.number);
-    const searchStart = signedAt === undefined ? startTime + 1n : BigInt(signedAt);
-    if (searchStart <= startTime || searchStart >= endTime) throw new Error();
+    const earliestValid = startTime + 1n;
+    const earliestSigned =
+      signedAt === undefined ? earliestValid : BigInt(signedAt) - SIGNING_CLOCK_SKEW_SECONDS;
+    const searchStart = earliestSigned > earliestValid ? earliestSigned : earliestValid;
+    if (searchStart >= endTime) throw new Error();
     const first = await firstBlockAtOrAfter(rpc, searchStart, head);
     const end =
       endTime > BigInt(tip.timestamp) ? head + 1n : await firstBlockAtOrAfter(rpc, endTime, head);

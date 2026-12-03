@@ -10,11 +10,20 @@ import type {
 } from "@jeswr/agent-reference/settlement/x402/browser-payer";
 import { type TestRealTransaction, testRealTransaction } from "../storage.js";
 
+const orderPrefix = "x402:order:";
+
 export class IndexedDbShopOrderStore implements ShopOrderStore {
   constructor(private readonly transaction: TestRealTransaction = testRealTransaction()) {}
 
   get(orderId: string): Promise<ShopOrderRecord | undefined> {
     return this.transaction("readonly", (store) => store.get(this.key(orderId)));
+  }
+
+  async signedOrders(): Promise<StoredShopOrder[]> {
+    const rows = await this.transaction("readonly", (store) =>
+      store.list<ShopOrderRecord>(orderPrefix),
+    );
+    return rows.flatMap(({ order }) => (order ? [order] : []));
   }
 
   reserve(reservation: ShopOrderReservation) {
@@ -124,7 +133,7 @@ export class IndexedDbShopOrderStore implements ShopOrderStore {
   }
 
   private key(id: string) {
-    return `x402:order:${id}`;
+    return `${orderPrefix}${id}`;
   }
 
   private nonce(id: string) {

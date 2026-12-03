@@ -119,6 +119,8 @@ export function paymentFailure(error: unknown): string {
 export function networkedWorld({
   origin,
   rpcUrl,
+  pinnedPayTo,
+  pinnedReceiptKid,
   minimumConfirmations = 1,
   transaction = testRealTransaction(),
   checkout,
@@ -126,6 +128,8 @@ export function networkedWorld({
 }: {
   origin?: string;
   rpcUrl?: string;
+  pinnedPayTo?: string;
+  pinnedReceiptKid?: string;
   minimumConfirmations?: number;
   fetch?: typeof fetch;
   transaction?: TestRealTransaction;
@@ -133,6 +137,9 @@ export function networkedWorld({
 }) {
   const orders = new IndexedDbShopOrderStore(transaction);
   const wallet = rpcUrl ? testWallet(transaction, rpcUrl, fetchShop) : undefined;
+  const matchesPins = (payTo: string, receiptKid: string) =>
+    (!pinnedPayTo || pinnedPayTo.toLowerCase() === payTo.toLowerCase()) &&
+    (!pinnedReceiptKid || pinnedReceiptKid === receiptKid);
   const http = () => {
     if (!origin || !rpcUrl) throw new Error("The test payment rail is not configured.");
     const url = transportUrl(origin);
@@ -305,6 +312,11 @@ export function networkedWorld({
             reason: "The shop identity and quoted payment account do not match.",
           };
         const identity = await shopReceiptIdentity(identityDoc.publicJwk);
+        if (!matchesPins(payTo, identity.kid))
+          return {
+            status: "blocked",
+            reason: "The quote does not match the configured shop identity pins.",
+          };
         const quote: Quote = {
           nonce: crypto.randomUUID(),
           request: request.url,
@@ -330,6 +342,15 @@ export function networkedWorld({
       return checkout(purchase);
     },
     readPurchase,
+    async signedPayments() {
+      return (await orders.signedOrders()).map((order) => ({
+        reference: order.facts.invoice,
+        orderId: order.facts.id,
+        binding: digestOf(order),
+        minor: Number(BigInt(order.payload.payload.authorization.value) / 10_000n),
+        agreement: order.facts.agreement,
+      }));
+    },
     walletView: () => wallet?.view(),
     async authorize(
       purchase: PreparedShopPurchase,
@@ -339,6 +360,8 @@ export function networkedWorld({
       signer: SigningKey,
       now: () => Date,
     ) {
+      if (!matchesPins(purchase.payTo, purchase.identity.kid))
+        throw new Error("The quote does not match the configured shop identity pins.");
       const adapter = await suite(purchase, payer, signer, now, true);
       await adapter.admitRequest(
         purchase.exchange,

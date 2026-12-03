@@ -271,7 +271,8 @@ export class EngineHost {
   #counterSeal?: string;
   #pendingSpend?: string;
   #realMarket?: ReturnType<typeof networkedWorld>;
-  #realHold?: HeldRealPayment;
+  #realHolds = new Map<string, HeldRealPayment>();
+  #realPaymentsRestored = false;
   #wallet?: TestWalletView;
   #realPaymentNotice?: string;
   #refreshAfterRelease = false;
@@ -337,7 +338,7 @@ export class EngineHost {
   }
   #draft?: MandateDrafts;
   #receipts: readonly SettledPurchase[] = [];
-  #newReceipt?: SettledPurchase;
+  #newReceipts: SettledPurchase[] = [];
   #purchase?: {
     readonly product: ReturnType<typeof productById>;
     readonly variant?: string;
@@ -437,6 +438,8 @@ export class EngineHost {
       const market = networkedWorld({
         origin: import.meta.env.VITE_ERRAND_SHOP_ORIGIN,
         rpcUrl,
+        pinnedPayTo: import.meta.env.VITE_ERRAND_SHOP_PAYTO,
+        pinnedReceiptKid: import.meta.env.VITE_ERRAND_SHOP_RECEIPT_KID,
         minimumConfirmations: Number(import.meta.env.VITE_ERRAND_MIN_CONFIRMATIONS ?? "1"),
         transaction: options.testRealTransaction,
         checkout: (purchase) => host.#beginRealPurchase(purchase),
@@ -542,7 +545,14 @@ export class EngineHost {
   }
 
   get canReconcilePayment() {
-    return import.meta.env.MODE === "real" && this.testReal && !!this.#realHold;
+    return (
+      import.meta.env.MODE === "real" &&
+      this.testReal &&
+      !!this.#realMarket &&
+      (this.#realHolds.size > 0 ||
+        !!this.#pendingSpend ||
+        (!this.#realPaymentsRestored && !!this.#counterSeal))
+    );
   }
 
   meters() {
@@ -659,8 +669,9 @@ export class EngineHost {
   }
 
   get notices(): readonly string[] {
-    if (import.meta.env.MODE === "real" && this.#realHold) {
-      const amount = (this.#realHold.minor / 100).toFixed(2);
+    if (import.meta.env.MODE === "real" && this.#realHolds.size) {
+      const minor = [...this.#realHolds.values()].reduce((total, hold) => total + hold.minor, 0);
+      const amount = (minor / 100).toFixed(2);
       return [
         ...this.#notices,
         `A test payment of ${amount} USDC is unconfirmed. Reconcile it before spending again.`,
@@ -1085,19 +1096,19 @@ export class EngineHost {
         const realPurchase =
           import.meta.env.MODE === "real" &&
           this.#realMarket &&
-          ask.kind === "approval" &&
-          ask.intent.action === "pay";
+          ((ask.kind === "approval" && ask.intent.action === "pay") ||
+            (ask.kind === "trust" && ask.intent.party === PROVIDER));
         this.#buying = this.#matchesPurchase(ask) || !!realPurchase;
         if (ask.kind === "face-check" && !this.#answersAsk(ask, jws, "deny"))
           return rejected("assurance-insufficient");
         const spendApproval =
           import.meta.env.MODE === "real" &&
           this.testReal &&
-          this.#livePending().some((pending) => this.#answersAsk(pending, jws, "approve"));
+          ((realPurchase && this.#answersAsk(ask, jws, "approve")) ||
+            this.#livePending().some((pending) => this.#answersAsk(pending, jws, "approve")));
         if (spendApproval) await this.#verifySpending();
         if (
-          ask.kind === "approval" &&
-          ask.intent.action === "pay" &&
+          (realPurchase || (ask.kind === "approval" && ask.intent.action === "pay")) &&
           this.#answersAsk(ask, jws, "approve")
         ) {
           await this.#world.checkPaymentLedger();
@@ -1168,14 +1179,22 @@ export class EngineHost {
             );
           if (!this.#waiting() && this.#application === application) this.#application = undefined;
         }
-        if (import.meta.env.MODE === "real" && realPurchase && decision === "approve" && recorded)
+        if (import.meta.env.MODE === "real" && realPurchase && decision === "approve" && recorded) {
+          const payment = result.outbound.find(
+            ({ message }) =>
+              message.kind === "invoke" &&
+              message.to?.party === PROVIDER &&
+              message.body.operation.id === PAYMENT,
+          );
+          if (ask.kind === "trust" && !payment) return answered;
           return {
             ...answered,
-            purchase: await this.#completeRealPurchase(deliveries, {
-              digest: ask.actionDigest,
-              jws,
-            }),
+            purchase: await this.#completeRealPurchase(
+              deliveries.filter(({ messageId }) => messageId === payment?.id),
+              ask.kind === "approval" ? { digest: ask.actionDigest, jws } : undefined,
+            ),
           };
+        }
         if (this.#purchase && this.#matchesPurchase(ask)) {
           if (this.#purchase.payment) {
             const consent =
@@ -1694,6 +1713,7 @@ export class EngineHost {
         if (current) this.#publish();
         return result;
       } finally {
+        if (import.meta.env.MODE === "real") this.#refreshAfterRelease = false;
         this.#busy = false;
         this.#buying = false;
       }
@@ -1720,6 +1740,7 @@ export class EngineHost {
             .request(operation, { value, commitment, previous })
             .catch(() => "unverifiable" as const)
         : "unverifiable";
+    if (this.#counterStatus !== "in-sync") this.#realPaymentsRestored = false;
     if (this.#counterStatus === "local-behind") {
       this.#stopped = true;
       this.#voidWork();
@@ -1727,20 +1748,34 @@ export class EngineHost {
     }
   }
 
-  async #verifySpending(): Promise<void> {
+  async #verifyPaymentState(): Promise<void> {
     if (import.meta.env.MODE !== "real") return;
     if (this.#counterPoint && this.#counterSeal)
       await this.#checkCounter("check", this.#counterPoint);
-    if (this.#counterSeal && this.#counterStatus === "in-sync" && !this.#pendingSpend) {
-      if (!this.#realHold) return;
+    if (!this.#counterSeal || this.#counterStatus !== "in-sync") {
+      this.#publish();
+      throw new PodSpendRefusal(
+        this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
+      );
+    }
+    if (this.#realMarket && !this.#realPaymentsRestored) {
+      try {
+        await this.#restoreRealPayments();
+      } catch {
+        throw new PodSpendRefusal("The saved test payment holds could not be verified.");
+      }
+    }
+  }
+
+  async #verifySpending(): Promise<void> {
+    if (import.meta.env.MODE !== "real") return;
+    await this.#verifyPaymentState();
+    if (this.#realHolds.size || this.#pendingSpend) {
+      this.#publish();
       throw new PodSpendRefusal(
         "A test payment is unconfirmed. Reconcile it before spending again.",
       );
     }
-    this.#publish();
-    throw new PodSpendRefusal(
-      this.#counterStatus === "local-behind" ? POD_ROLLBACK : POD_UNVERIFIED,
-    );
   }
 
   #spendLedger() {
@@ -1901,9 +1936,9 @@ export class EngineHost {
       this.#counterPoint = undefined;
       this.#counterSeal = undefined;
       this.#pendingSpend = undefined;
-      this.#realHold = undefined;
+      this.#realHolds.clear();
+      this.#realPaymentsRestored = false;
       this.#realPaymentNotice = undefined;
-      this.#refreshAfterRelease = false;
       this.#testSpend = 0;
       if (this.#counterStatus !== "local-behind") this.#counterStatus = undefined;
     }
@@ -1924,7 +1959,7 @@ export class EngineHost {
     this.#savedStepThrough = 0;
     this.#usedLive = false;
     this.#receipts = [];
-    this.#newReceipt = undefined;
+    this.#newReceipts = [];
     this.#recorder = new TraceRecorder();
   }
 
@@ -2136,7 +2171,7 @@ export class EngineHost {
         ? await this.#world.restoreReceipts(snapshot.receipts.slice(-RECENT_RECEIPTS))
         : [];
     if (import.meta.env.MODE === "real" && this.#realMarket && this.#counterStatus === "in-sync")
-      await this.#restoreRealPayments();
+      await this.#restoreRealPayments().catch(() => undefined);
     const step = this.#archive.step + 1;
     this.#recorder.step(step);
     if (snapshot) for (const jws of saved?.stops ?? []) await this.#applyStop(jws);
@@ -2153,17 +2188,8 @@ export class EngineHost {
     this.#stepEpoch = this.#epoch;
     const cursors = [...this.#world.checkpoints.values()].map(({ cursor }) => cursor);
     const heads = cursors.map(({ ledger }) => ledger.head().hash);
-    if (
-      import.meta.env.MODE === "real" &&
-      this.testReal &&
-      this.#pendingSpend &&
-      this.#counterStatus === "in-sync"
-    ) {
-      this.#recordSpendOutcome(this.#pendingSpend, "interrupted");
-      this.#notices.add(
-        "An interrupted purchase could have reached the test shop. Check its status before trying again.",
-      );
-    }
+    if (import.meta.env.MODE === "real" && this.testReal && this.#counterStatus === "in-sync")
+      this.#recordInterruptedSpend();
     let released = false;
     if (
       import.meta.env.MODE === "real" &&
@@ -2171,7 +2197,7 @@ export class EngineHost {
       this.#counterStatus === "in-sync" &&
       !this.#isStopped()
     ) {
-      released = await this.#reconcileRealPayment();
+      released = await this.#reconcileRealPayments();
     }
     if (import.meta.env.MODE !== "real" || !this.testReal || this.#counterStatus === "in-sync")
       await this.#recover();
@@ -2270,8 +2296,8 @@ export class EngineHost {
       ]),
     );
     const stopped = this.#isStopped();
-    const receipts = this.#newReceipt
-      ? [...this.#receipts, this.#newReceipt].slice(-RECENT_RECEIPTS)
+    const receipts = this.#newReceipts.length
+      ? [...this.#receipts, ...this.#newReceipts].slice(-RECENT_RECEIPTS)
       : this.#receipts;
     if (this.#storage) {
       const { checkpoints, checkpointPayments } = this.#world;
@@ -2281,6 +2307,14 @@ export class EngineHost {
       const seal = (bytes: Uint8Array<ArrayBuffer>, typ: Parameters<typeof sign>[2]) =>
         sign(principal, bytes, typ);
       const purchase = pending.length ? this.#purchase : undefined;
+      const activePurchases = purchase
+        ? [purchase]
+        : import.meta.env.MODE === "real"
+          ? [...this.#realHolds.values()].map(({ reference, orderId }) => ({
+              invoice: reference,
+              payment: orderId,
+            }))
+          : [];
       const ready = await Promise.all(
         [...checkpoints].map(async ([id, data]) => {
           const { runtime, cursor, mandateJws, representationJws } = data;
@@ -2292,12 +2326,11 @@ export class EngineHost {
             id === SAM ? representation : undefined,
             seal,
             id === SAM ? receipts : [],
-            id === SAM
-              ? (purchase ??
-                  (import.meta.env.MODE === "real" && this.#realHold
-                    ? { invoice: this.#realHold.reference, payment: this.#realHold.orderId }
-                    : undefined))
-              : undefined,
+            id === SAM ? activePurchases : [],
+            import.meta.env.MODE === "real" &&
+              id === SAM &&
+              !!this.#realMarket &&
+              !this.#realPaymentsRestored,
           );
           if (cursor.needsCheckpoint) await runtime.checkpoint();
           return { id, data, mandate, representation };
@@ -2428,9 +2461,16 @@ export class EngineHost {
     this.#stopped = stopped;
     this.#archive = trace;
     this.#receipts = receipts;
-    this.#newReceipt = undefined;
+    this.#newReceipts = [];
     this.#published = pending;
     this.#questionWords = questions;
+    if (
+      import.meta.env.MODE === "real" &&
+      this.#realMarket &&
+      this.#counterStatus === "in-sync" &&
+      !this.#realPaymentsRestored
+    )
+      await this.#restoreRealPayments().catch(() => undefined);
     this.#ready = true;
     return true;
   }
@@ -3133,7 +3173,7 @@ export class EngineHost {
       await this.#guard();
       authorized = await market.authorize(purchase, facts, agreement, SAM, actorKey, this.#now);
     } catch (error) {
-      this.#releaseRealReservation(facts.id);
+      this.#refreshAfterRelease = this.#releaseRealReservation(facts.id);
       return { status: "blocked", reason: paymentFailure(error) };
     }
     const hold = {
@@ -3144,17 +3184,22 @@ export class EngineHost {
       agreement: facts.agreement,
       ...(consent ? { consent } : {}),
     };
-    this.#realHold = hold;
+    this.#realHolds.set(hold.orderId, hold);
     return this.#withSpendIntent(
       hold,
       async () => {
         try {
           const settled = await authorized.settle();
           if (this.#closed) throw new Error("The shopping session is closed.");
-          this.#recordRealReceipt(purchase, hold, settled.receipt.txHash, settled.receiptJws);
-          this.#realHold = undefined;
+          const receipt = this.#recordRealReceipt(
+            purchase,
+            hold,
+            settled.receipt.txHash,
+            settled.receiptJws,
+          );
+          this.#realHolds.delete(hold.orderId);
           this.#refreshWallet();
-          return { status: "settled", receipt: this.#newReceipt?.receipt };
+          return { status: "settled", receipt };
         } catch (error) {
           this.#realPaymentNotice = paymentFailure(error);
           return { status: "blocked", reason: this.#realPaymentNotice };
@@ -3190,45 +3235,65 @@ export class EngineHost {
       chatId: purchase.chatId,
       at: this.#now().toISOString(),
     };
-    this.#spendLedger().append({ type: "errand-x402-receipt", settled }, settled.at);
-    this.#newReceipt = settled;
+    this.#spendLedger().append(
+      { type: "errand-x402-receipt", orderId: hold.orderId, settled },
+      settled.at,
+    );
+    this.#newReceipts.push(settled);
     this.#testSpend += purchase.minor;
+    return settled.receipt;
   }
 
   async #restoreRealPayments() {
     if (import.meta.env.MODE !== "real") return;
     const storage = this.#storage;
     const cursor = this.#world.checkpoints.get(SAM)?.cursor;
-    if (!cursor || !storage) return;
+    const market = this.#realMarket;
+    if (!cursor || !storage || !market || this.#counterStatus !== "in-sync")
+      throw new Error("Test payment restoration is unavailable.");
     const entries = cursor.hasBoundary
       ? await cursor.archive(() => storage.load())
       : cursor.ledger.entries();
     const purchases = new Map<string, SettledPurchase>();
-    let hold: HeldRealPayment | undefined;
+    const holds = new Map<string, HeldRealPayment>();
+    const resolved = new Set<string>();
     for (const { record } of entries) {
-      if (record.type === "errand-spend-intent" && "orderId" in record)
-        hold = record as typeof record & HeldRealPayment;
+      if (record.type === "errand-spend-intent" && typeof record.orderId === "string")
+        holds.set(record.orderId, record as typeof record & HeldRealPayment);
       if (record.type === "errand-x402-receipt" && "settled" in record) {
         const settled = record.settled as SettledPurchase;
-        purchases.set(settled.receipt.orderRef, { ...settled, restored: true });
-        if (hold?.reference === settled.receipt.orderRef) hold = undefined;
+        // The authenticated ledger also contains receipts written before orderId was indexed.
+        const orderId = record.orderId ?? decodeJwt(settled.receiptJws).orderId;
+        if (typeof orderId !== "string") throw new Error("The saved test receipt has no order ID.");
+        purchases.set(orderId, { ...settled, restored: true });
+        resolved.add(orderId);
       }
-      if (
-        record.type === "errand-x402-unused" &&
-        "orderId" in record &&
-        hold?.orderId === record.orderId
-      )
-        hold = undefined;
+      if (record.type === "errand-x402-unused" && typeof record.orderId === "string")
+        resolved.add(record.orderId);
     }
+    // Signing is durable before the ledger commit. Recover that gap, including an accepted
+    // order whose receipt has yet to reach the shopper ledger and spending meter.
+    for (const hold of await market.signedPayments())
+      if (!holds.has(hold.orderId)) holds.set(hold.orderId, hold);
+    for (const orderId of resolved) holds.delete(orderId);
     const receipts = [...purchases.values()];
     this.#testSpend = receipts.reduce((spent, { receipt }) => spent + receipt.total.minor, 0);
     this.#receipts = receipts.slice(-RECENT_RECEIPTS);
-    this.#realHold = hold;
+    this.#realHolds = holds;
+    this.#realPaymentsRestored = true;
+  }
+
+  #recordInterruptedSpend() {
+    if (import.meta.env.MODE !== "real" || !this.#pendingSpend) return;
+    this.#recordSpendOutcome(this.#pendingSpend, "interrupted");
+    this.#notices.add(
+      "An interrupted purchase could have reached the test shop. Check its status before trying again.",
+    );
   }
 
   #releaseRealReservation(orderId: string) {
     if (import.meta.env.MODE !== "real") return false;
-    const { paymentOrders, paymentReservations, paymentTotals } = this.#world.shopperState.load();
+    const { paymentOrders, paymentReservations } = this.#world.shopperState.load();
     const approval = paymentOrders[orderId]?.intentDigest;
     const reservation =
       approval && Object.entries(paymentReservations).find(([, item]) => item.digest === approval);
@@ -3240,65 +3305,64 @@ export class EngineHost {
         releaseId,
         period,
         amountMinor,
-        totalMinor: (paymentTotals[period] ?? 0) - amountMinor,
         reason: "execution-failed",
       },
       this.#now().toISOString(),
     );
-    this.#refreshAfterRelease = true;
     return true;
   }
 
-  async #reconcileRealPayment() {
+  async #reconcileRealPayments() {
     if (import.meta.env.MODE !== "real") return false;
-    const hold = this.#realHold;
     const market = this.#realMarket;
-    if (!market || !hold) return false;
-    try {
-      const purchase = await market.readPurchase(hold.reference);
-      if (!purchase) return false;
-      const result = await market.reconcile(
-        purchase,
-        hold.orderId,
-        hold.binding,
-        SAM,
-        this.#world.party(SAM).actorKey,
-        this.#now,
-      );
-      if (result.state === "completed" && "receiptJws" in result && result.receiptJws) {
-        this.#recordRealReceipt(purchase, hold, result.txHash, result.receiptJws);
-      } else if (result.state === "finalized-unused") {
-        const { blockHash, blockNumber, timestamp } = result.finalizedBlock;
-        this.#spendLedger().append(
-          {
-            type: "errand-x402-unused",
-            orderId: hold.orderId,
-            block: { blockHash, blockNumber: String(blockNumber), timestamp: String(timestamp) },
-          },
-          this.#now().toISOString(),
+    if (!market) return false;
+    let released = false;
+    for (const hold of this.#realHolds.values()) {
+      try {
+        const purchase = await market.readPurchase(hold.reference);
+        if (!purchase) continue;
+        const result = await market.reconcile(
+          purchase,
+          hold.orderId,
+          hold.binding,
+          SAM,
+          this.#world.party(SAM).actorKey,
+          this.#now,
         );
-        this.#releaseRealReservation(hold.orderId);
-      } else {
-        if (result.state === "settled-without-receipt")
-          this.#realPaymentNotice = `The test transfer ${result.txHash} has no verified shop receipt.`;
-        return false;
+        if (result.state === "completed" && "receiptJws" in result && result.receiptJws) {
+          this.#recordRealReceipt(purchase, hold, result.txHash, result.receiptJws);
+        } else if (result.state === "finalized-unused") {
+          const { blockHash, blockNumber, timestamp } = result.finalizedBlock;
+          this.#spendLedger().append(
+            {
+              type: "errand-x402-unused",
+              orderId: hold.orderId,
+              block: { blockHash, blockNumber: String(blockNumber), timestamp: String(timestamp) },
+            },
+            this.#now().toISOString(),
+          );
+          released = this.#releaseRealReservation(hold.orderId) || released;
+        } else {
+          if (result.state === "settled-without-receipt")
+            this.#realPaymentNotice = `The test transfer ${result.txHash} has no verified shop receipt.`;
+          continue;
+        }
+        this.#realHolds.delete(hold.orderId);
+      } catch {
+        // Keep this hold while continuing to reconcile any other orders.
       }
-      this.#realHold = undefined;
-      this.#realPaymentNotice = undefined;
-      return result.state === "finalized-unused";
-    } catch {
-      return false;
     }
+    if (!this.#realHolds.size) this.#realPaymentNotice = undefined;
+    return released;
   }
 
   async reconcilePayment() {
-    if (import.meta.env.MODE !== "real" || !this.testReal || !this.#realHold) return;
+    if (import.meta.env.MODE !== "real" || !this.canReconcilePayment) return;
     await this.#step("Reconcile the test payment", async () => {
-      if (this.#counterPoint && this.#counterSeal)
-        await this.#checkCounter("check", this.#counterPoint);
-      if (this.#counterStatus !== "in-sync") throw new PodSpendRefusal(POD_UNVERIFIED);
+      await this.#verifyPaymentState();
       await this.#guard();
-      return this.#reconcileRealPayment();
+      this.#recordInterruptedSpend();
+      this.#refreshAfterRelease = await this.#reconcileRealPayments();
     });
     this.#refreshWallet();
   }
@@ -3475,12 +3539,12 @@ export class EngineHost {
     ]);
     await this.#guard();
     if (!verified) return undefined;
-    this.#newReceipt = {
+    this.#newReceipts.push({
       ...verified,
       ...(consent ? { consent } : {}),
       chatId: purchase.chatId,
       at: this.#now().toISOString(),
-    };
+    });
     return verified.receipt;
   }
 }

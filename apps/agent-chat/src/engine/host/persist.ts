@@ -933,14 +933,15 @@ export class RuntimeCursor {
     representation: string | undefined,
     seal: SignLedger,
     recent: readonly SettledPurchase[],
-    activePurchase?: { readonly invoice: string; readonly payment?: string },
+    activePurchases: readonly { readonly invoice: string; readonly payment?: string }[],
+    preserveReservations: boolean,
   ): Promise<void> {
     const head = this.ledger.head();
     if (head.seq - this.#base.seq < LEDGER_CHECKPOINT_INTERVAL) return;
     const retained = this.ledger.entriesSince(this.#base);
     const boundaryEvidence = this.#ledgerEvidence();
     const invoices = new Set(recent.map(({ receipt }) => receipt.orderRef));
-    if (activePurchase) invoices.add(activePurchase.invoice);
+    for (const { invoice } of activePurchases) invoices.add(invoice);
     const agreements = Object.fromEntries(
       Object.entries(boundaryEvidence.agreements ?? {}).filter(([, terms]) =>
         invoices.has(terms.invoice),
@@ -951,21 +952,26 @@ export class RuntimeCursor {
         typeof receiptJws === "string" ? [digestContent(receiptJws)] : [],
       ),
     );
-    const state = activePurchase?.payment ? this.state.load() : undefined;
+    const activeInvoices = new Set(
+      activePurchases.flatMap(({ invoice, payment }) => (payment ? [invoice] : [])),
+    );
+    const state = activeInvoices.size ? this.state.load() : undefined;
     const activeDigests = new Set(
       Object.values(state?.paymentOrders ?? {}).flatMap(({ data, intentDigest }) =>
-        data.invoice === activePurchase?.invoice ? [intentDigest] : [],
+        activeInvoices.has(data.invoice) ? [intentDigest] : [],
       ),
     );
     const evidence: CheckpointEvidence = {
       totals: boundaryEvidence.totals,
       revocations: boundaryEvidence.revocations,
       paymentTip: this.paymentTip,
-      reservations: Object.fromEntries(
-        Object.entries(boundaryEvidence.reservations).filter(([id]) =>
-          activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
-        ),
-      ),
+      reservations: preserveReservations
+        ? boundaryEvidence.reservations
+        : Object.fromEntries(
+            Object.entries(boundaryEvidence.reservations).filter(([id]) =>
+              activeDigests.has(state?.paymentReservations[id]?.digest ?? ""),
+            ),
+          ),
       ...(this.#options.receiptIssuer
         ? {
             stopped: this.#ledgerStopped(),

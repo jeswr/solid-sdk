@@ -1,3 +1,4 @@
 e2e/results/
 dist-artifact/
 dist-real/
+.vercel/

@@ -63,6 +63,7 @@ function connectToDatabase(mode: AppMode | boolean, factory?: Pick<IDBFactory, "
 
 interface TestRealRecords {
   get<T>(key: string): Promise<T | undefined>;
+  list<T>(prefix: string): Promise<T[]>;
   put(key: string, value: unknown): Promise<unknown>;
   delete(key: string): Promise<unknown>;
 }
@@ -92,6 +93,7 @@ export function testRealTransaction(factory?: Pick<IDBFactory, "open">): TestRea
     try {
       const result = await run({
         get: (key) => request(store.get(key)),
+        list: (prefix) => request(store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`))),
         put: (key, value) => request(store.put(value, key)),
         delete: (key) => request(store.delete(key)),
       });

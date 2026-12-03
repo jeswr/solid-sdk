@@ -32,6 +32,11 @@ function transactionalRecords(): TestRealTransaction {
         async get<T>(id: string) {
           return structuredClone(staged.get(id)) as T | undefined;
         },
+        async list<T>(prefix: string) {
+          return [...staged.entries()].flatMap(([id, row]) =>
+            id.startsWith(prefix) ? [structuredClone(row) as T] : [],
+          );
+        },
         async put(id, value) {
           staged.set(id, structuredClone(value));
         },

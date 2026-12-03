@@ -3,8 +3,8 @@
 // AUTHORED-BY Claude Opus 5.5 (smoke fix)
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
@@ -176,6 +176,12 @@ function testRealHtml(env: Record<string, string>): Plugin {
   if (!shopOrigin) throw new Error("Set VITE_ERRAND_SHOP_ORIGIN for the test-real build.");
   const rpcOrigin = origins.get("VITE_ERRAND_RPC_URL");
   if (!rpcOrigin) throw new Error("Set VITE_ERRAND_RPC_URL for the test-real build.");
+  const pinnedPayTo = env.VITE_ERRAND_SHOP_PAYTO;
+  if (pinnedPayTo && !/^0x[0-9a-fA-F]{40}$/.test(pinnedPayTo))
+    throw new Error("Invalid VITE_ERRAND_SHOP_PAYTO. Use a 20-byte hex address.");
+  const pinnedReceiptKid = env.VITE_ERRAND_SHOP_RECEIPT_KID;
+  if (pinnedReceiptKid && !/^[A-Za-z0-9_-]{43}$/.test(pinnedReceiptKid))
+    throw new Error("Invalid VITE_ERRAND_SHOP_RECEIPT_KID. Use a SHA-256 JWK thumbprint.");
   const confirmations = env.VITE_ERRAND_MIN_CONFIRMATIONS ?? "1";
   if (!/^(1|3|6|12|32)$/.test(confirmations))
     throw new Error("VITE_ERRAND_MIN_CONFIRMATIONS must be 1, 3, 6, 12 or 32.");
@@ -187,6 +193,7 @@ function testRealHtml(env: Record<string, string>): Plugin {
   const workerConnect = [...new Set(workerOrigins)].join(" ");
   const workerPolicy = `default-src 'none'; script-src 'self'; worker-src 'none'; connect-src ${workerConnect}`;
   origins.delete("VITE_ERRAND_REAL_ORIGIN");
+  let workerUrl: string;
   return {
     name: "errand-test-real-html",
     configResolved(config) {
@@ -208,7 +215,7 @@ function testRealHtml(env: Record<string, string>): Plugin {
         if (!worker) this.error("The Errand build emitted no engine worker.");
         // Only the real entry receives the network policy. The demo uses the shared bundle directly.
         const realEntry = worker.replace(realWorkerPrefix, "assets/errand-real-worker-");
-        const workerUrl = `${base}${realEntry}`;
+        workerUrl = `${base}${realEntry}`;
         this.emitFile({
           type: "asset",
           fileName: realEntry,
@@ -218,17 +225,6 @@ function testRealHtml(env: Record<string, string>): Plugin {
           type: "asset",
           fileName: "_headers",
           source: `${workerUrl}\n  ${cspHeader}: ${workerPolicy}\n`,
-        });
-        this.emitFile({
-          type: "asset",
-          fileName: "vercel.json",
-          source: `${JSON.stringify(
-            {
-              headers: [{ source: workerUrl, headers: [{ key: cspHeader, value: workerPolicy }] }],
-            },
-            null,
-            2,
-          )}\n`,
         });
         const source = page.source.replace(policyMeta, (_meta, policy: string) => {
           const connect = ["connect-src 'self'", ...new Set(origins.values())].join(" ");
@@ -261,6 +257,34 @@ function testRealHtml(env: Record<string, string>): Plugin {
 `,
         });
       },
+    },
+    writeBundle({ dir }) {
+      if (!dir || !workerUrl) this.error("The test-real Vercel output is missing its worker.");
+      const output = resolve(dirname(dir), ".vercel/output");
+      const config = {
+        version: 3,
+        routes: [
+          {
+            src: `^${workerUrl.replaceAll(".", "\\.")}$`,
+            headers: { [cspHeader]: workerPolicy },
+            continue: true,
+          },
+          {
+            src: `^${base}clientid\\.jsonld$`,
+            headers: {
+              "Content-Type": "application/ld+json",
+              "Access-Control-Allow-Origin": "*",
+            },
+            continue: true,
+          },
+          { handle: "filesystem" },
+        ],
+      };
+      rmSync(output, { recursive: true, force: true });
+      mkdirSync(output, { recursive: true });
+      cpSync(dir, resolve(output, "static", `.${base}`), { recursive: true });
+      writeFileSync(resolve(output, "config.json"), `${JSON.stringify(config, null, 2)}\n`);
+      writeFileSync(resolve(output, "builds.json"), '{"target":"production","builds":[]}\n');
     },
   };
 }

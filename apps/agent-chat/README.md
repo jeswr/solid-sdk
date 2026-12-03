@@ -125,6 +125,8 @@ identity provider. The model proxy runs in the window.
 | --- | --- |
 | `VITE_ERRAND_REAL_ORIGIN` | Required origin serving the test-real build and its Solid Client Identifier Document |
 | `VITE_ERRAND_SHOP_ORIGIN` | Required exact origin of the test shop, without a trailing slash |
+| `VITE_ERRAND_SHOP_PAYTO` | Optional 20-byte hex address for the expected test shop payee |
+| `VITE_ERRAND_SHOP_RECEIPT_KID` | Optional RFC 7638 SHA-256 JWK thumbprint of the shop's Ed25519 receipt key, encoded as unpadded base64url |
 | `VITE_ERRAND_MODEL_PROXY` | Public model proxy endpoint |
 | `VITE_ERRAND_MODEL` | Optional model identifier for the proxy adapter |
 | `VITE_ERRAND_RPC_URL` | Required Base Sepolia JSON-RPC endpoint over HTTPS |
@@ -132,14 +134,20 @@ identity provider. The model proxy runs in the window.
 | `VITE_ERRAND_POD_ORIGIN` | Required origin allowed for the tester’s pod storage |
 | `VITE_ERRAND_OIDC_ORIGIN` | Additional connection origin for a separate identity provider or WebID host |
 
+Set both shop identity pins for a shared deployment. Obtain the payee address and receipt
+key thumbprint from the shop operator. Errand checks both configured pins before signing.
+
 Serve `dist-real` at the exact configured origin and Vite base path. The build emits
 `clientid.jsonld` with its absolute Client ID and exact `errand-auth-callback.html`
 redirect. Serve the document as `application/ld+json`, publicly reachable by the
 Solid identity provider, and serve the callback without forwarding it to the main app.
 The loopback HTTP build uses dynamic client registration with the local provider.
 Apply the build's `_headers` rule to the named worker script. Vite preview applies
-it automatically. For the separate real Vercel project, use the generated
-`dist-real/vercel.json` headers configuration as the project's deployment configuration.
+it automatically. For Vercel, link `apps/agent-chat` to the separate test-real project and
+run `pnpm run build:real` with that project's settings. The build writes Vercel Build Output
+API v3 files under `.vercel/output`, including the worker CSP route in `config.json` and
+the site under `static/`. Deploy that output from `apps/agent-chat` with
+`vercel deploy --prebuilt --prod`.
 The worker checks for an enforced `connect-src` block on the pod and identity
 provider before opening the session. Set `VITE_ERRAND_OIDC_ORIGIN` when the
 provider has a separate origin. The signed-in issuer must match the pod or the
@@ -149,15 +157,17 @@ window share access to same-origin IndexedDB.
 
 Test mode signs in with a WebID and uses a separate device passkey. The worker
 creates a Base Sepolia test wallet in IndexedDB and shows only its address and
-USDC balance in the header. Fund that address with Base Sepolia USDC from the
+USDC balance in the header. Code running on the app origin can read the wallet key,
+so use this wallet only on testnet. Fund that address with Base Sepolia USDC from the
 [CDP faucet](https://portal.cdp.coinbase.com/products/faucet). Reload to refresh the balance after funding. Errand signs only
 for Base Sepolia (`eip155:84532`) USDC at `0x036CbD53842c5426634e7929541eC2318f3dCF7e` with EIP-712 domain `USDC` / `2`.
 The test shop must set `ERRAND_SHOP_RPC_URL` and `ERRAND_SHOP_MIN_CONFIRMATIONS`
 to recover receipts after an ambiguous settlement.
 
 Errand admits catalogue reads and checkout through its existing gates. The approval
-covers the quoted amount and the exact order reference. After the shop returns its
-signed receipt, Errand checks the canonical USDC call and logs at the configured
+covers the quoted amount and the exact order reference. As in the demo, purchases
+within the test-shop spending limit you set can proceed without a passkey prompt.
+After the shop returns its signed receipt, Errand checks the canonical USDC call and logs at the configured
 confirmation depth. The receipt links to Base Sepolia on Basescan. The model sampler
 calls the configured proxy from the window. Mortgage tools and trace export are
 unavailable in test mode.
@@ -178,8 +188,10 @@ only after successful write and read-back. The verified outcome advances the pod
 again. The counter defends against restoration of older browser storage. Code
 running on the app origin can use the stored pod session to rewrite the counter.
 
-Errand holds the approved amount after an interrupted or unconfirmed purchase.
-Reload or choose **Reconcile test payment** to check the original authorization.
+Errand holds the approved amount for each interrupted or unconfirmed purchase.
+Errand restores these holds when it can verify the pod counter, including for signed
+orders that were saved before the ledger intent committed. Reload or choose
+**Reconcile test payment** to check the original authorizations.
 Errand can recover a receipt for a transfer it sees on-chain by presenting the
 same authorization within its original window. A verified receipt records the
 purchase once. A finalized unused authorization releases the hold. If the chain
