@@ -182,15 +182,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # suite-native may be skipped only when the plan said the native export is unaffected.
-      - name: Require the plan, every planned shard and the native export check to pass
+      # suite-coverage and suite-native may be skipped only when the plan said the Suite or
+      # its native export is unaffected. Each check sets `failed` explicitly: bash's errexit
+      # does not stop on a failing test inside an `||` list, which once let a red
+      # suite-coverage through as a green gate.
+      - name: Require the plan, every planned shard and the Suite checks to pass
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SHARD: ${{ needs.shard.result }}
+          COVERAGE: ${{ needs.suite-coverage.result }}
+          NATIVE: ${{ needs.suite-native.result }}
+          PLANNED_SUITE: ${{ needs.plan.outputs.suite }}
+          PLANNED_NATIVE: ${{ needs.plan.outputs.native }}
         run: |
-          test "${{ needs.plan.result }}" = "success"
-          test "${{ needs.shard.result }}" = "success"
-          test "${{ needs.suite-coverage.result }}" = "success" \
-            || { test "${{ needs.suite-coverage.result }}" = "skipped" && test "${{ needs.plan.outputs.suite }}" = "false"; }
-          test "${{ needs.suite-native.result }}" = "success" \
-            || { test "${{ needs.suite-native.result }}" = "skipped" && test "${{ needs.plan.outputs.native }}" = "false"; }
+          failed=0
+          require() { if [ "$2" != success ]; then echo "::error::$1 is $2"; failed=1; fi; }
+          optional() {
+            if [ "$2" = skipped ] && [ "$3" = false ]; then return; fi
+            require "$1" "$2"
+          }
+          require plan "$PLAN"
+          require shard "$SHARD"
+          optional suite-coverage "$COVERAGE" "$PLANNED_SUITE"
+          optional suite-native "$NATIVE" "$PLANNED_NATIVE"
+          exit "$failed"
 
   # AUTHORED-BY Codex GPT-6
   suite-native:
