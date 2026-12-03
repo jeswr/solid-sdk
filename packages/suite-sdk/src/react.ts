@@ -5,10 +5,44 @@
 // modules re-exported below carry their own directive.
 
 export type { ErrorCategory } from "./errors.js";
-export { classifyError } from "./errors.js";
+export { classifyError, SessionEndedError, SessionExpiredError } from "./errors.js";
 export * from "./index.js";
 export * from "./offline.js";
 export * from "./preferences/index.js";
+export type { SuiteAdapters } from "./react/connection.js";
+export type {
+  Account,
+  ClientIdInfo,
+  Session,
+  SessionStatus,
+} from "./react/context.js";
+export type {
+  FoundRegistration,
+  Listing,
+  ReadState,
+  SuiteChangeEvent,
+  SuiteQueueOptions,
+  SuiteStorage,
+  SuiteTypeIndex,
+  UseCapabilitiesResult,
+  UseProfileResult,
+  UseSubscriptionOptions,
+} from "./react/hooks.js";
+export {
+  SubscriptionClosedError,
+  useCapabilities,
+  useClientId,
+  useContainer,
+  useProfile,
+  useResource,
+  useSession,
+  useStorage,
+  useSubscription,
+  useTypeIndex,
+} from "./react/hooks.js";
+export type { ProfileData } from "./react/profile.js";
+export type { SuiteSdkProviderProps } from "./react/provider.js";
+export { SuiteSdkProvider } from "./react/provider.js";
 export type { DecodeRefOptions } from "./refs.js";
 export {
   decodeIdentifierRef,

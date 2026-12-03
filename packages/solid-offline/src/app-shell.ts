@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 /**
  * App-shell precache (P4 — the missing half of "works COMPLETELY offline").
@@ -457,6 +458,8 @@ export interface ShellDeps {
  * the offline path it is NOT read from the cache — it goes straight to the fallback.
  */
 function canonicalShellUrl(requestUrl: string, config: ResolvedAppShellConfig): string | undefined {
+  // An opaque request URL (for example `foo:`) has an empty pathname, as does a configured
+  // entry that does not parse: never let the two match (the Cache API would reject the key).
   const reqPath = pathOf(requestUrl);
   if (!reqPath) return undefined;
   if (config.fallback && pathOf(config.fallback) === reqPath) return config.fallback;
@@ -494,8 +497,9 @@ function pathAndSearchOf(url: string): string | null {
  * it and is served live only.
  */
 function isExactConfiguredShellUrl(requestUrl: string, config: ResolvedAppShellConfig): boolean {
+  // `requestUrl` is a Request's absolute URL, so it always parses: `reqPS` is never null,
+  // and an unparseable configured entry (null) can never equal it.
   const reqPS = pathAndSearchOf(requestUrl);
-  if (reqPS === null) return false;
   if (config.fallback && pathAndSearchOf(config.fallback) === reqPS) return true;
   for (const url of config.precache) {
     if (pathAndSearchOf(url) === reqPS) return true;

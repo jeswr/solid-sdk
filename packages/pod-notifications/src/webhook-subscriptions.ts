@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { createPodClient } from "@jeswr/storage-client";
@@ -19,7 +20,11 @@ const NOTIFY = "http://www.w3.org/ns/solid/notifications#";
 const LWS = "https://www.w3.org/ns/lws#";
 const SSD = "https://jeswr.org/ns/solid-sd#";
 const TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const CONTEXT = "https://www.w3.org/ns/solid/notifications-context/v1";
+/** Solid Notifications Protocol context, plus the older draft name some servers still send. */
+const CONTEXTS = new Set([
+  "https://www.w3.org/ns/solid/notification/v1",
+  "https://www.w3.org/ns/solid/notifications-context/v1",
+]);
 
 /** The channel fields used here from the bundled W3C notifications context, never fetched. */
 const context = {
@@ -216,7 +221,7 @@ export function createWebhookSubscriptions(
               signal,
               documentLoader: {
                 async load(url) {
-                  if (url !== CONTEXT) throw new Error("Untrusted notification context");
+                  if (!CONTEXTS.has(url)) throw new Error("Untrusted notification context");
                   return structuredClone(context);
                 },
               },

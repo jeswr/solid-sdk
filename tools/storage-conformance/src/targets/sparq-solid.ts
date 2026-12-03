@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
 import { createSolidPod, type SolidPod } from "@sparq-org/solid-server";
@@ -65,6 +66,8 @@ export const sparqSolidTarget: ConformanceTarget = {
         root,
         webId,
         fetch: transport,
+        // oidc:false has no credentials to omit; every request is the owner's.
+        anonymousFetch: transport,
         storage,
         serviceEndpoints: {
           trash: `${root}.trash/`,

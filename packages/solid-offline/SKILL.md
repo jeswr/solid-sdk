@@ -5,6 +5,7 @@ description: Use when implementing or changing the solid-offline service-worker 
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Work with `@jeswr/solid-offline`
 
@@ -88,6 +89,11 @@ stores too; never serve their abandoned bytes. The new namespace starts empty.
 - Treat notification `state`/ETag equality as a fast no-op, not a universal correctness assumption. Reconcile after disconnects.
 - Bound warming by resource count, bytes, depth, and concurrency. Acknowledge the worker budget session before intercepted StorageClient reads, retain HEAD size evidence, and validate streams before Cache.put; never retry guarded failures outside the budget. Prune unreadable subtrees and avoid eager caching of large binary bodies.
 - Keep app-shell caches versioned and separate from pod-data caches. Cache only explicitly declared public shell URLs.
+- `vitest.config.ts` requires 100% statement, branch, function and line coverage for `src/`
+  (`worker.ts`, `index.ts` and `types.ts` excluded). Cover new branches with real tests; delete
+  provably unreachable defensive code instead of ignoring it. A `v8 ignore` is allowed only where
+  removal would weaken a guard, with a one-line reason (two exist: n3's writer error callback and
+  the React hook's window guard).
 
 ## Status and React integration
 

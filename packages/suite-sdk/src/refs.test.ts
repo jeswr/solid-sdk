@@ -120,7 +120,10 @@ describe("encodeIdentifierRef / decodeIdentifierRef", () => {
     const iriLetters = alphabet.filter((letter) => letter !== " ");
     for (let i = 0; i < 200; i++) {
       const iri = randomUrl(next, iriLetters);
-      expect(decodeIdentifierRef(encodeIdentifierRef(iri))).toBe(iri);
+      const path = iri.replace(/^[a-z]+:\/\/[^/?#]*/i, "").split(/[?#]/, 1)[0] as string;
+      if (path.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
+        expect(() => encodeIdentifierRef(iri)).toThrow(TypeError);
+      else expect(decodeIdentifierRef(encodeIdentifierRef(iri))).toBe(iri);
     }
   });
 
@@ -152,6 +155,44 @@ describe("encodeIdentifierRef / decodeIdentifierRef", () => {
     for (const byte of new TextEncoder().encode(iri)) binary += String.fromCharCode(byte);
     const ref = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     expect(() => decodeIdentifierRef(ref)).toThrow(RefError);
+  });
+
+  // Review L6: userinfo and dot segments never decode.
+  const raw = (text: string) => {
+    let binary = "";
+    for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+
+  it.each([
+    "https://user:pw@evil.example/x",
+    "https://user@evil.example/x",
+    "https://:pw@evil.example/x",
+  ])("rejects userinfo in %s on every codec", (url) => {
+    expect(() => encodeRef(url)).toThrow(TypeError);
+    expect(() => encodeIdentifierRef(url)).toThrow(TypeError);
+    expect(() => decodeRef(raw(url))).toThrow(RefError);
+    expect(() => decodeIdentifierRef(raw(url))).toThrow(RefError);
+  });
+
+  it.each([
+    "https://pod.example/alice/../../bob/x",
+    "https://pod.example/alice/./x",
+    "https://pod.example/alice/..",
+    "https://pod.example/alice/%2e%2E/x",
+    "https://pod.example/.%2e/x?q#f",
+  ])("rejects the dot-segment identifier %s", (iri) => {
+    expect(() => encodeIdentifierRef(iri)).toThrow(TypeError);
+    expect(() => decodeIdentifierRef(raw(iri))).toThrow(RefError);
+  });
+
+  it("keeps dots that are not whole segments, and dots in the query or fragment", () => {
+    for (const iri of [
+      "https://pod.example/a.b/...x/..y",
+      "https://pod.example/a?x=/../",
+      "https://pod.example/a#/./",
+    ])
+      expect(decodeIdentifierRef(encodeIdentifierRef(iri))).toBe(iri);
   });
 });
 
@@ -203,15 +244,24 @@ describe("decodeRef(ref, { within })", () => {
     ["a fully encoded slash escape", "https://pod.example/alice/%2e%2e%2fbob"],
     ["an encoded backslash", "https://pod.example/alice/..%5Cbob"],
     ["a lower-case encoded backslash", "https://pod.example/alice/a%5cb"],
-    ["a username", "https://alice@pod.example/alice/x"],
-    ["a username and password", "https://u:p@pod.example/alice/x"],
-    ["userinfo naming the pod host", "https://pod.example@evil.example/alice/x"],
     ["a suffix host", "https://pod.example.evil.example/alice/x"],
     ["a trailing-dot host", "https://pod.example./alice/x"],
     ["an IP host", "https://127.0.0.1/alice/x"],
   ])("refuses %s with RefError", (_label, url) => {
     const ref = encodeRef(url);
     expect(() => decodeRef(ref)).not.toThrow();
+    expect(() => decodeRef(ref, { within })).toThrow(RefError);
+  });
+
+  it.each([
+    ["a username", "https://alice@pod.example/alice/x"],
+    ["a username and password", "https://u:p@pod.example/alice/x"],
+    ["userinfo naming the pod host", "https://pod.example@evil.example/alice/x"],
+  ])("refuses %s with RefError, with or without within", (_label, url) => {
+    // encodeRef refuses userinfo, so build the hostile ref by hand.
+    const ref = Buffer.from(url).toString("base64url");
+    expect(() => encodeRef(url)).toThrow(TypeError);
+    expect(() => decodeRef(ref)).toThrow(RefError);
     expect(() => decodeRef(ref, { within })).toThrow(RefError);
   });
 

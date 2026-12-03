@@ -538,3 +538,28 @@ describe('#2 conditional revalidation preserves the ORIGINAL request options', (
     expect(condRequest?.headers.get('if-none-match')).toBe('"e1"');
   });
 });
+
+// AUTHORED-BY Claude Opus 5.5
+describe('negative and uncacheable edges', () => {
+  it('synthesizes the bare status for a negative entry whose bytes were evicted', async () => {
+    const h = await harness([() => turtleResponse('gone', { status: 404 })], { now: 1000 });
+    await handleFetch(makeGet('https://pod/gone'), h.deps);
+    await h.cache.delete(keyRequest('https://pod/gone', 'accept=text/turtle'));
+    const second = await handleFetch(makeGet('https://pod/gone'), h.deps);
+    expect(second.source).toBe('cache-hit-negative');
+    expect(second.response.status).toBe(404);
+    expect(await second.response.text()).toBe('');
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it('reports no ETag when a revalidation 200 without one becomes uncacheable', async () => {
+    const h = await harness([
+      () => turtleResponse('original', { etag: '"e1"' }),
+      () => turtleResponse('now-private', { cacheControl: 'no-store' }),
+    ]);
+    await handleFetch(makeGet('https://pod/a'), h.deps);
+    const hit = await handleFetch(makeGet('https://pod/a'), h.deps);
+    expect(await hit.revalidation).toEqual({ kind: '200-replaced', etag: undefined });
+    expect(await h.meta.get('https://pod/a accept=text/turtle')).toBeUndefined();
+  });
+});

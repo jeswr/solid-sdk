@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6.1-Sol
 /**
@@ -99,7 +100,8 @@ function defaultIsOnline(): boolean {
 
 function defaultConnectivity(): ConnectivityTarget | undefined {
   if (typeof window !== 'undefined') return window as unknown as ConnectivityTarget;
-  if (typeof globalThis !== 'undefined' && 'addEventListener' in globalThis) {
+  // globalThis always exists (ES2020); a worker or Node scope may lack addEventListener.
+  if ('addEventListener' in globalThis) {
     return globalThis as unknown as ConnectivityTarget;
   }
   return undefined;

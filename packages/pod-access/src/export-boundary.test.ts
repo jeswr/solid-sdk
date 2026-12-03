@@ -81,7 +81,9 @@ describe("public export boundary", () => {
           "isRoleError", "isSealed", "isSecuring", "modesToRole", "movePreservingAccess",
           "readAccessModes", "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant",
           "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants", "unsealAccess",
-          "verifyPrivateDemoAccess",
+          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests", "readLwsRequest",
+          "MAX_LWS_REQUESTS",
+          "readLwsGrants", "setLwsGrants",
         ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");
       const requests = await load("@jeswr/pod-access/requests-solid");
@@ -91,6 +93,8 @@ describe("public export boundary", () => {
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
         "decide", "deriveGrantId", "listRequests", "previewDecision",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
+        "MAX_PURPOSE_LENGTH", "MAX_RECEIPT_RECORDS", "MAX_RECORD_READS", "MAX_REQUEST_TARGETS",
+        "readGrantsWithReceipts", "request", "requestTurtle",
       ].sort());
       for (const entry of entries) {
         assert.equal("RdfNode" in entry, false);
