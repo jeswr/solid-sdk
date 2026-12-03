@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { quoteAndroidShell } from "../e2e/checks.ts";
 import {
@@ -7,6 +8,9 @@ import {
   type LoginEvidence,
   redactLogcat,
   reportStatus,
+  SHARE_SENDER,
+  SHARE_SENDER_AUTHORITY,
+  senderIntent,
   sendIntent,
 } from "../e2e/real-suite-checks.ts";
 
@@ -62,31 +66,38 @@ describe("real Android share intents and DOM observations", () => {
     expect(args).toContain("android.intent.action.SEND");
     expect(args).not.toContain("--eu");
   });
-  test.each([
-    "content://media/external/file/123",
-    "content://media/external/downloads/123",
-  ])("sends a typed external MediaStore URI %s with a read grant", (uri) => {
-    const args = sendIntent(undefined, uri);
-    expect(args).toContain("--grant-read-uri-permission");
-    // The read grant covers the intent's data URI, not its extras.
-    expect(args.slice(args.indexOf("-d"), args.indexOf("-d") + 2)).toEqual(["-d", uri]);
-    expect(args.slice(args.indexOf("--eu"), args.indexOf("--eu") + 3)).toEqual([
-      "--eu",
-      "android.intent.extra.STREAM",
-      uri,
+  test("asks the sender app to share a named PDF and never names a URI itself", () => {
+    const bytes = Buffer.from("%PDF-1.4\nfile\n");
+    const args = senderIntent("mob07-a1.pdf", bytes);
+    expect(args.slice(0, 4)).toEqual(["am", "start", "-n", `${SHARE_SENDER}/.SendActivity`]);
+    expect(args.slice(args.indexOf("name") - 1, args.indexOf("name") + 2)).toEqual([
+      "--es",
+      "name",
+      "mob07-a1.pdf",
     ]);
-    expect(args).not.toContain("android.intent.extra.TEXT");
-    expect(args).toContain("application/pdf");
+    expect(Buffer.from(args.at(-1) as string, "base64").equals(bytes)).toBe(true);
+    // The grant must come from the sender's own startActivity, not from the shell.
+    expect(args).not.toContain("--grant-read-uri-permission");
+    expect(args.join(" ")).not.toContain("content://");
+    expect(args.join(" ")).not.toContain("org.jeswr.suite/.ShareReceiverActivity");
   });
   test.each([
-    "file:///data/private",
-    "content://org.jeswr.suite.fileprovider/file",
-    "https://example.com",
-    "content://media/external/file/1;evil",
-  ])("rejects %s", (uri) => {
-    expect(() => sendIntent(undefined, uri)).toThrow();
+    "../escape.pdf",
+    "a/b.pdf",
+    "name.txt",
+    ".hidden.pdf",
+    "a..b.pdf",
+    "spaced name.pdf",
+    "quote'.pdf",
+    "",
+  ])("rejects the file name %j", (name) => {
+    expect(() => senderIntent(name, Buffer.from("x"))).toThrow();
   });
-  test("requires a share item", () => expect(() => sendIntent(undefined)).toThrow());
+  test("rejects an empty or oversized file", () => {
+    expect(() => senderIntent("a.pdf", new Uint8Array(0))).toThrow();
+    expect(() => senderIntent("a.pdf", new Uint8Array(64 * 1024 + 1))).toThrow();
+    expect(() => senderIntent("a.pdf", new Uint8Array(64 * 1024))).not.toThrow();
+  });
   test("requires one exact item on the signed-in share route", () => {
     const observed = {
       path: "/share/",
@@ -126,4 +137,38 @@ test("diagnostics drop credentials, protocol URLs, callback codes and token line
   expect(redacted.split("\n").slice(1)).toEqual(
     privateLines.map(() => "[redacted sensitive log line]"),
   );
+});
+
+describe("test-only share sender project", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const sender = "../e2e/share-sender";
+  const manifest = read(`${sender}/src/main/AndroidManifest.xml`);
+  test("uses the Android Gradle plugin version of the shipped project", () => {
+    const shipped = /com\.android\.tools\.build:gradle:([\d.]+)/.exec(
+      read("../android/build.gradle"),
+    );
+    const test = /id 'com\.android\.application' version '([\d.]+)'/.exec(
+      read(`${sender}/build.gradle`),
+    );
+    expect(shipped?.[1]).toBeTruthy();
+    expect(test?.[1]).toBe(shipped?.[1]);
+  });
+  test("has the package and authority the driver names", () => {
+    expect(read(`${sender}/build.gradle`)).toContain(`applicationId "${SHARE_SENDER}"`);
+    expect(manifest).toContain(`android:authorities="${SHARE_SENDER_AUTHORITY}"`);
+    expect(
+      read(`${sender}/src/main/java/org/jeswr/suite/e2e/sharesender/SharedFiles.java`),
+    ).toContain(`AUTHORITY = "${SHARE_SENDER_AUTHORITY}"`);
+  });
+  test("keeps its provider private, so only the intent's grant lets the suite read", () => {
+    const provider = /<provider[^>]*>/.exec(manifest)?.[0] ?? "";
+    expect(provider).toContain('android:exported="false"');
+    expect(provider).toContain('android:grantUriPermissions="true"');
+    expect(manifest).not.toContain("uses-permission");
+  });
+  test("is not part of the shipped Android project", () => {
+    for (const file of ["../android/settings.gradle", "../android/app/build.gradle"])
+      expect(read(file)).not.toContain("share-sender");
+    expect(read("../android/app/src/main/AndroidManifest.xml")).not.toContain("sharesender");
+  });
 });

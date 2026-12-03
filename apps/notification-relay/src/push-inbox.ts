@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { randomBytes } from "node:crypto";
 import { matchesHash, sha256 } from "./device-proof.js";
 import { activityPayload, type PushSink } from "./push-payload.js";
@@ -109,6 +110,7 @@ export function createPushInbox(options: {
     );
     if (!topic) return 202;
     let unauthenticated = false;
+    let replayKey: { key: string; ttlMs: number } | undefined;
     if (registration.protocol === "solid") {
       if (topic.sender) {
         try {
@@ -120,24 +122,22 @@ export function createPushInbox(options: {
       } else unauthenticated = true;
     } else {
       if (envelope.storage !== registration.storage || envelope.type !== "Notification") return 202;
+      let signed: Awaited<ReturnType<typeof options.verifyWebhook>>;
       try {
-        const signed = await options.verifyWebhook({
+        signed = await options.verifyWebhook({
           url,
           method: request.method,
           headers: Object.fromEntries(request.headers),
           body,
           storage: registration.storage,
         });
-        if (
-          !(await options.store.insertIfAbsent(
-            `push-webhook:${id}:${signed.fingerprint}`,
-            Math.max(1, signed.expires - options.now() + 1),
-          ))
-        )
-          return 202;
       } catch {
         return 202;
       }
+      replayKey = {
+        key: `push-webhook:${id}:${signed.fingerprint}`,
+        ttlMs: Math.max(1, signed.expires - options.now() + 1),
+      };
     }
     // Store transactions may be replayed; choose entropy outside their pure callback.
     const payloadId = randomBytes(16).toString("hex");
@@ -150,6 +150,13 @@ export function createPushInbox(options: {
       const payload = activityPayload(id, topic.index, topic.kind, at, payloadId);
       return { installation, payload };
     });
+    // Reserve the LWS replay key only after the transaction succeeded: a store failure in the
+    // transaction then reaches the route's 503 with nothing reserved, so the storage's
+    // byte-identical retry is processed rather than answered 202 and dropped. A reservation
+    // failure also reaches the 503 (outside the verification catch on purpose). The LWS
+    // callback writes nothing beyond the idempotent expiry sweeps, so running it first is safe.
+    if (replayKey && !(await options.store.insertIfAbsent(replayKey.key, replayKey.ttlMs)))
+      return 202;
     if (delivery) {
       try {
         await options.pushSink?.send(delivery.installation, delivery.payload);

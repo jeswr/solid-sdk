@@ -86,6 +86,10 @@ jobs:
       - name: Gradle lint, unit tests, debug APK
         working-directory: apps/mobile/android
         run: ./gradlew --no-daemon --stacktrace lint testDebugUnitTest assembleDebug
+      # Test-only app for the real-suite emulator run; compiled here so a break shows on every PR.
+      - name: Build the e2e share sender
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon --stacktrace -p ../e2e/share-sender assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: solid-suite-debug-apk

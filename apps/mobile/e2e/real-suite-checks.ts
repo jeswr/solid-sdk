@@ -30,10 +30,7 @@ export function checkPrivateRead(
   return failures;
 }
 
-export function sendIntent(text: string | undefined, stream?: string): string[] {
-  if (stream && !/^content:\/\/media\/external\/(?:file|downloads)\/\d+$/.test(stream))
-    throw new Error("Expected an external MediaStore content URI");
-  if (text === undefined && !stream) throw new Error("Share needs an item");
+export function sendIntent(text: string): string[] {
   return [
     "am",
     "start",
@@ -41,15 +38,39 @@ export function sendIntent(text: string | undefined, stream?: string): string[] 
     "-a",
     "android.intent.action.SEND",
     "-t",
-    stream ? "application/pdf" : "text/plain",
-    ...(stream
-      ? // `am start` neither copies EXTRA_STREAM into ClipData (as an app's startActivity does)
-        // nor extends the read grant to extras, so the grant must name the URI as the data too.
-        ["--grant-read-uri-permission", "-d", stream, "--eu", "android.intent.extra.STREAM", stream]
-      : []),
-    ...(text === undefined ? [] : ["--es", "android.intent.extra.TEXT", text]),
+    "text/plain",
+    "--es",
+    "android.intent.extra.TEXT",
+    text,
     "-n",
     "org.jeswr.suite/.ShareReceiverActivity",
+  ];
+}
+
+/** The test-only sender app (e2e/share-sender). adb cannot hand another app a readable file. */
+export const SHARE_SENDER = "org.jeswr.suite.e2e.sharesender";
+export const SHARE_SENDER_AUTHORITY = `${SHARE_SENDER}.files`;
+
+/**
+ * Asks the sender app to share one PDF with the suite from its own provider. `am start` cannot
+ * do this itself: a read grant it attaches comes from the shell, which holds no grantable access
+ * to a MediaStore row, so the suite's read is refused.
+ */
+export function senderIntent(name: string, bytes: Uint8Array): string[] {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.pdf$/.test(name) || name.includes(".."))
+    throw new Error("Expected a plain PDF file name");
+  if (bytes.length === 0 || bytes.length > 64 * 1024) throw new Error("Expected 1 to 65536 bytes");
+  return [
+    "am",
+    "start",
+    "-n",
+    `${SHARE_SENDER}/.SendActivity`,
+    "--es",
+    "name",
+    name,
+    "--es",
+    "base64",
+    Buffer.from(bytes).toString("base64"),
   ];
 }
 
