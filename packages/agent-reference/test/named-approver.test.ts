@@ -1,0 +1,1222 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { readFileSync } from "fs";
+import { expect, it, vi } from "vitest";
+import { DirectBus } from "../src/bindings/direct.js";
+import { digestOf } from "../src/core/canonical.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import { validateMessage } from "../src/core/schema.js";
+import type { JsonObject } from "../src/core/types.js";
+import {
+  buildMeetingTerms,
+  CalendarHoldAdapter,
+  MEETING_MODEL,
+  SCHEDULE_OP,
+  SchedulingHandler,
+  SyntheticCalendar,
+} from "../src/domains/scheduling.js";
+import { loadCase } from "../src/engine/load.js";
+import { runScenario } from "../src/engine/run.js";
+import {
+  approvalsRuleSchema,
+  ORGANISATION_APPROVAL_TYP,
+  organisationApprovalSchema,
+} from "../src/gates/approvals.js";
+import type { GateContext } from "../src/gates/common.js";
+import { claimSchema } from "../src/gates/inbound.js";
+import { schedulingMandate } from "../src/mandates.js";
+import {
+  evaluateIntent,
+  loadMandate,
+  type MandateRule,
+  mandateSchema,
+  signMandate,
+} from "../src/mechanisms/mandate.js";
+import { signStatement } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
+import { ActionIntentNode } from "../src/model/message-nodes.js";
+import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
+import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
+import { testKey } from "../src/reference/keys.js";
+import { AgentRuntime, type NamedApprovalRequest } from "../src/runtime/agent.js";
+import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
+import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { FictionalWebIdDirectory } from "../src/standins/webid.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
+import { TrustResolver } from "../src/trust/resolver.js";
+import { readDocument, writeDocument } from "../src/wire/document.js";
+import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+
+const at = "2026-11-13T09:00:00.000Z";
+const end = "2026-11-13T10:00:00.000Z";
+const person = "https://reviewer.example/profile#me";
+const reviewerActor = "urn:reviewer:agent";
+const org = "urn:publisher";
+const roleHolder = "urn:role-holder";
+const directory = "urn:directory";
+const operation = "urn:op:publish-note";
+const conversation = "urn:task:publish-note";
+const adapter = "urn:adapter:publish-note";
+const namedRule = { count: 1, people: [person], distinctFromRequester: true };
+const permission = {
+  id: "urn:rule:publish-note",
+  action: "use",
+  type: "permission",
+  target: operation,
+} satisfies MandateRule;
+
+async function fixture({
+  peopleRule = namedRule,
+  actorOnly = false,
+  rules,
+  autonomousRules = [],
+  routeUntil,
+  personDecisions,
+  endpoint = true,
+  block,
+  requester = "urn:requester",
+  role = false,
+  roleSigner = roleHolder,
+  roleFrom = at,
+  roleUntil = end,
+  recordMirror,
+  uncertain = false,
+  support,
+  adapterInput,
+  webId = false,
+  invoke = false,
+}: {
+  peopleRule?: MandateRule["approvals"];
+  actorOnly?: boolean;
+  rules?: MandateRule[];
+  autonomousRules?: MandateRule[];
+  routeUntil?: string;
+  personDecisions?: GateContext["personDecisions"];
+  endpoint?: boolean;
+  block?: "party" | "key" | "actor";
+  requester?: string;
+  role?: boolean;
+  roleSigner?: string;
+  roleFrom?: string;
+  roleUntil?: string;
+  recordMirror?: GateContext["recordMirror"];
+  uncertain?: boolean;
+  support?: readonly string[];
+  adapterInput?: JsonObject;
+  webId?: boolean;
+  invoke?: boolean;
+} = {}) {
+  let now = at;
+  const cast = new Cast(() => new Date(now));
+  const publisher = await cast.add(
+    { name: "publisher", party: org, actor: "urn:publisher:agent" },
+    mandateOf(
+      "named-approver",
+      autonomousRules,
+      rules ?? [personDecisions ? permission : { ...permission, approvals: peopleRule }],
+    ),
+    [operation],
+  );
+  const reviewer = await cast.add(
+    {
+      name: "reviewer",
+      party: person,
+      actor: webId ? "https://reviewer.example/agent#id" : reviewerActor,
+      ...(endpoint ? { email: "agent@reviewer.example" } : {}),
+    },
+    mandateOf("reviewer", [], []),
+    [],
+  );
+  const other = await cast.add(
+    {
+      name: "other",
+      party: webId ? "https://other.example/profile#me" : "urn:other",
+      actor: webId ? "https://other.example/agent#id" : "urn:other:agent",
+    },
+    mandateOf("other", [], []),
+    [],
+  );
+  cast.pin("publisher", "reviewer");
+  cast.pin("reviewer", "publisher");
+  cast.pin("publisher", "other");
+  const roleKey = await testKey("named-approver-role");
+  const directoryKey = await testKey("named-approver-directory");
+  cast.pinIssuer("publisher", roleSigner, roleKey);
+  cast.pinIssuer("publisher", directory, directoryKey);
+  cast.rule("publisher", {
+    id: "urn:directory:rule",
+    version: "1",
+    source: directory,
+    claimTypes: ["organization.role"],
+    subjects: "any",
+  });
+
+  const trust = cast.trust.get("publisher")!;
+  cast.trust.set("publisher", {
+    ...trust,
+    keys: trust.keys
+      .filter(
+        ({ subject, role }) => roleSigner !== person || subject !== person || role !== "party",
+      )
+      .map((key) => {
+        if (key.kid !== reviewer.actorKey.kid) return key;
+        return {
+          ...key,
+          ...(routeUntil ? { validUntil: routeUntil } : {}),
+          ...(actorOnly ? { party: undefined } : {}),
+        };
+      }),
+    ...(block === "key" ? { blockedKeys: [{ kid: reviewer.actorKey.kid, from: at }] } : {}),
+  });
+  const resolver = new TrustResolver({
+    principal: org,
+    name: (id) => id ?? "unknown",
+    trust: await TrustStore.load(cast.trust.get("publisher")),
+    ownList: [
+      { party: org, tasks: [operation] },
+      { party: other.identity.party, tasks: [operation] },
+      ...(block === "party" || block === "actor"
+        ? [{ party: block === "party" ? person : reviewer.identity.actor, tasks: [], block: true }]
+        : []),
+    ],
+  });
+  const profiles = webId
+    ? new FictionalWebIdDirectory(
+        {
+          identity: "https://issuer.example/#provider",
+          key: await testKey("approver-webid-provider"),
+        },
+        { identity: "https://issuer.example/#register", key: directoryKey },
+        [reviewer, other].map(({ identity, actorKey, ownerKey }) => ({
+          actor: identity.actor,
+          party: identity.party,
+          actorKey,
+          partyKey: ownerKey,
+        })),
+        () => now,
+        { from: at, until: end },
+      )
+    : undefined;
+  await profiles?.setup();
+  let released = 0;
+  const ledger = new MemoryLedger();
+  const handlers: OperationHandler[] = invoke
+    ? [
+        {
+          description: {
+            id: operation,
+            version: "0.1",
+            label: "Publish a note",
+            pattern: "invoke",
+            access: "public",
+            roles: ["initiator"],
+            models: [],
+            effects: [],
+            outcomes: [],
+          },
+          requiresRepresentation: false,
+          intentForInvoke: ({ conversation, peer }, input) => ({
+            action: "use",
+            operation,
+            target: operation,
+            conversation: conversation.id,
+            recipient: peer.party,
+            parameters: input,
+          }),
+        },
+      ]
+    : [];
+  const effects: EffectAdapter[] = [
+    {
+      id: adapter,
+      async execute() {
+        released++;
+        return uncertain
+          ? { conclusion: "uncertain", reason: "response lost" }
+          : { conclusion: "completed", observed: {} };
+      },
+      async reconcile() {
+        return { conclusion: "not-executed", reason: "nothing submitted" };
+      },
+    },
+  ];
+  const store = new MemoryStateStore();
+  const open = async (state = store) =>
+    AgentRuntime.create({
+      identity: publisher.identity,
+      actorKeys: [publisher.actorKey],
+      trust: await TrustStore.load(cast.trust.get("publisher")),
+      mandateJws: publisher.mandateJws,
+      representationJws: publisher.representationJws,
+      accepted: [webId ? CONFIG_WEBID : CONFIG_ED25519],
+      handlers,
+      effects,
+      ledger,
+      store: state,
+      now: () => new Date(now),
+      gates: {
+        webId: profiles,
+        recordMirror,
+        personDecisions,
+        requester,
+        resolver,
+        reliance: {
+          id: "urn:profile:review",
+          rules: [
+            {
+              id: "urn:profile:review:role",
+              claimType: "organization.role",
+              methods: ["recorded-by-authority"],
+              maxAgeDays: 1,
+              text: "Use current directory role statements.",
+            },
+          ],
+        },
+      },
+    });
+  const runtime = await open();
+  if (role) {
+    const jws = await signClaim(directoryKey, {
+      id: "urn:directory:role",
+      issuer: directory,
+      subject: roleSigner,
+      claimType: "organization.role",
+      method: "recorded-by-authority",
+      asOf: at,
+      organization: org,
+      role: "controller",
+      subjectKey: roleKey.kid,
+      status: "active",
+      validFrom: roleFrom,
+      validUntil: roleUntil,
+    });
+    const admission = await runtime.admitStatements([{ jws }], {
+      task: conversation,
+      taskId: conversation,
+      operation,
+    });
+    expect(admission, JSON.stringify(ledger.entries().slice(-12))).toMatchObject({ admitted: 1 });
+  }
+  const parameters = { language: "en", text: "private text from the core" };
+  const propose = (task = conversation, on = runtime, params = adapterInput ?? parameters) =>
+    on.runTask({
+      taskId: task,
+      kind: "publish-note",
+      plan: {
+        key: `${task}:effect`,
+        adapter,
+        activityType: "urn:activity:publish-note",
+        intent: {
+          action: "use",
+          operation,
+          target: operation,
+          recipient: org,
+          conversation,
+          parameters: { ...parameters, ...(support ? { support: [...support] } : {}) },
+        },
+        params,
+      },
+    });
+  const held = await (invoke
+    ? runtime.startInvocation({
+        peer: other.identity,
+        operation: { id: operation, version: "0.1" },
+        conversation,
+        configuration: CONFIG_WEBID,
+        discover: false,
+        input: {},
+        basis: { kind: "public" },
+        models: [],
+      })
+    : propose());
+  const pending = runtime.pendingApprovals()[0]!;
+  if (!autonomousRules.length) expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
+  const payload = {
+    type: "OrganisationApproval",
+    id: "urn:approval:note",
+    signer: person,
+    actor: publisher.identity.actor,
+    actionDigest: pending?.actionDigest ?? "",
+    conversation: pending?.conversation ?? conversation,
+    issuedAt: at,
+    validUntil: end,
+  };
+  const sign = (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
+    signStatement(key, ORGANISATION_APPROVAL_TYP, { ...payload, ...change });
+  const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
+    runtime.submitOrganisationApproval(await sign(change, key));
+  return {
+    runtime,
+    ledger,
+    pending,
+    reviewer,
+    openReviewer: async () => (await cast.runtime("reviewer", [])).runtime,
+    other,
+    roleKey,
+    profiles,
+    sign,
+    submit,
+    propose,
+    store,
+    open,
+    advance: (at: string) => {
+      now = at;
+    },
+    ownerApproval: () => cast.approval("publisher", pending.actionDigest, pending.conversation),
+    released: () => released,
+  };
+}
+
+async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest) {
+  const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(async () => ({
+    outcome: "accepted",
+    providerRef: "named-approval-test",
+  }));
+  const result = await runtime.transmit(request, { send });
+  return { result, send };
+}
+
+it("delivers a typed approval request to the named person's runtime and releases once", async () => {
+  const f = await fixture();
+  const reviewer = await f.openReviewer();
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([]);
+  const requests = await f.runtime.pendingNamedApprovalRequests();
+  expect(requests).toEqual([
+    expect.objectContaining({
+      party: person,
+      toActor: f.reviewer.identity.actor,
+      conversation,
+      actionDigest: f.pending.actionDigest,
+    }),
+  ]);
+  const [request] = requests;
+  expect(f.store.load().outbox[request!.messageId]).toBeDefined();
+  const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(
+    async ({ wire, endpoints, message }) => {
+      expect(endpoints).toEqual(["mailto:agent@reviewer.example"]);
+      expect(message.to).toEqual({ actor: f.reviewer.identity.actor, party: person });
+      expect(await reviewer.receive(wire)).toMatchObject({
+        disposition: "accepted",
+        admitted: true,
+        outbound: [],
+      });
+      expect(await reviewer.receive(wire)).toMatchObject({ disposition: "duplicate" });
+      return { outcome: "accepted", providerRef: "named-approval-test" };
+    },
+  );
+  expect((await f.runtime.transmit(request!, { send })).status).toBe("sent");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([
+    {
+      requestId: request!.messageId,
+      requester: "urn:publisher:agent",
+      conversation,
+      expiresAt: expect.any(String),
+      action: "use",
+      actionDigest: f.pending.actionDigest,
+      count: 1,
+    },
+  ]);
+  expect(f.released()).toBe(0);
+  const jws = await reviewer.approveNamedApproval(request!.messageId);
+  expect(jws).toEqual(expect.any(String));
+  expect(reviewer.pendingIncomingNamedApprovals()).toEqual([]);
+  expect(await reviewer.approveNamedApproval(request!.messageId)).toBe(jws);
+  expect((await f.runtime.submitOrganisationApproval(jws!)).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  // Re-park the same intent on a different local task. The valid digest alone cannot
+  // make an already consumed approval usable again.
+  expect((await f.propose("urn:task:retry-note")).pendingApproval).toBe(f.pending.actionDigest);
+  expect(await f.runtime.submitOrganisationApproval(jws!)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.released()).toBe(1);
+});
+
+it.each([
+  { person },
+  { role: "controller" },
+])("refuses a profile-appointed approver %j", async (decider) => {
+  // Legacy or untyped host configuration can still carry an obsolete field at runtime.
+  const personDecisions = [{ action: "use", decider }];
+  const f = await fixture({ personDecisions, role: true });
+  const isPerson = "person" in decider;
+  expect(
+    await f.submit(
+      isPerson ? {} : { signer: roleHolder },
+      isPerson ? f.reviewer.ownerKey : f.roleKey,
+    ),
+  ).toMatchObject({ disposition: "rejected" });
+  expect(f.released()).toBe(0);
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect((await f.runtime.submitApproval(await f.ownerApproval())).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("does not expose free text or action parameters when handing off the prompt", async () => {
+  const f = await fixture();
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const { send } = await sendRequest(f.runtime, request!);
+  const outbound = send.mock.calls[0]?.[0];
+  expect(validateMessage(outbound?.message).ok).toBe(true);
+  expect(outbound?.message.kind).toBe("invoke");
+  expect(outbound?.message.body).toEqual({
+    operation: { id: "urn:op:awp:named-approval", version: "0.1" },
+    basis: { kind: "public" },
+    input: { action: "use", actionDigest: f.pending.actionDigest, count: 1 },
+  });
+  expect(JSON.stringify(outbound)).not.toContain("private text from the core");
+});
+
+it("uses the current identity suite when handing off a named request", async () => {
+  const f = await fixture({ webId: true });
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request).toBeDefined();
+  await f.profiles!.swapProfile(f.reviewer.identity.actor, await testKey("stale-route"));
+  const { result, send } = await sendRequest(f.runtime, request!);
+  expect(result.status).toBe("refused");
+  expect(send).not.toHaveBeenCalled();
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-handoff-held",
+      detail: expect.stringContaining(person),
+    }),
+  );
+});
+
+it("holds and records an outbox request when the recipient route expires during lookup", async () => {
+  const routeUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({ webId: true, routeUntil });
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const recipient = f.profiles!.recipient.bind(f.profiles);
+  vi.spyOn(f.profiles!, "recipient").mockImplementation(async (...args) => {
+    const result = await recipient(...args);
+    f.advance(routeUntil);
+    return result;
+  });
+
+  const { result, send } = await sendRequest(f.runtime, request!);
+  expect(result).toMatchObject({
+    status: "refused",
+    detail: `No current actor route to named approver: ${person}.`,
+  });
+  expect(send).not.toHaveBeenCalled();
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.runtime.transmissions()).toContainEqual(
+    expect.objectContaining({ messageId: request!.messageId, status: "not-sent" }),
+  );
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-handoff-held",
+      actionDigest: f.pending.actionDigest,
+    }),
+  );
+});
+
+it("asks a named person again when their role approval no longer qualifies", async () => {
+  const roleUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({
+    peopleRule: { ...namedRule, people: [person, "urn:other"], roles: ["controller"], count: 2 },
+    role: true,
+    roleSigner: person,
+    roleUntil,
+  });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  expect((await sendRequest(f.runtime, first!)).result.status).toBe("sent");
+  expect((await f.submit({}, f.roleKey)).disposition).toBe("pending-approval");
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  f.advance(roleUntil);
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request?.party).toBe(person);
+  expect(request?.messageId).not.toBe(first?.messageId);
+  expect((await sendRequest(f.runtime, request!)).result.status).toBe("sent");
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:now-named" })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("can request a fresh answer after a previously requested approval expires", async () => {
+  const validUntil = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({
+    peopleRule: { ...namedRule, people: [person, "urn:other"], count: 2 },
+  });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  expect((await sendRequest(f.runtime, first!)).result.status).toBe("sent");
+  expect((await f.submit({ validUntil })).disposition).toBe("pending-approval");
+  f.advance(validUntil);
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("pending-approval");
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  expect(request?.party).toBe(person);
+  expect(request?.messageId).not.toBe(first?.messageId);
+  expect((await sendRequest(f.runtime, request!)).result.status).toBe("sent");
+});
+
+it("counts one person once across named and role signatures with different keys", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, people: [person, "urn:other"], roles: ["controller"], count: 2 },
+    role: true,
+    roleSigner: person,
+  });
+  expect(f.roleKey.kid).not.toBe(f.reviewer.actorKey.kid);
+  expect((await f.submit({}, f.roleKey)).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:also-named" })).disposition).toBe("pending-approval");
+  expect(f.released()).toBe(0);
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("refuses a replay after reopening the persisted runtime state", async () => {
+  const f = await fixture();
+  const signed = await f.sign();
+  expect((await f.runtime.submitOrganisationApproval(signed)).disposition).toBe("accepted");
+  const reopened = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  expect((await f.propose("urn:task:reopened", reopened)).pendingApproval).toBe(
+    f.pending.actionDigest,
+  );
+  expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+  });
+  expect(f.released()).toBe(1);
+});
+
+it.each([
+  "params",
+  "adapter",
+] as const)("refuses changed %s in a persisted effect plan", async (field) => {
+  const f = await fixture();
+  const snapshot = f.store.load();
+  const hold = snapshot.pending[f.pending.actionDigest]!;
+  const stored = snapshot.effects[`${conversation}:effect`]!;
+  const changed =
+    field === "params" ? { params: { language: "fr" } } : { adapter: "urn:adapter:other" };
+  const continuation = hold.continuation as { plan: JsonObject };
+  snapshot.pending[f.pending.actionDigest] = {
+    ...hold,
+    continuation: {
+      ...continuation,
+      plan:
+        field === "params"
+          ? { ...continuation.plan, params: { language: "fr" } }
+          : { ...continuation.plan, adapter: "urn:adapter:other" },
+    },
+  };
+  snapshot.effects[stored.key] = { ...stored, ...changed };
+  const reopened = await f.open(MemoryStateStore.from(snapshot));
+  expect(f.pending.intent.effectAdapter).toBe(adapter);
+  expect(f.pending.actionDigest).toBe(digestOf(f.pending.intent));
+  expect(await reopened.submitOrganisationApproval(await f.sign())).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-mismatch",
+  });
+  expect(f.released()).toBe(0);
+});
+
+it("binds the adapter input separately when the gate holds support references", async () => {
+  const support = ["urn:directory:role"];
+  const f = await fixture({ support, role: true });
+  const { parameters, effectParametersDigest } = f.pending.intent;
+  const { support: heldSupport, ...adapterParams } = parameters;
+  expect(heldSupport).toEqual(support);
+  expect(effectParametersDigest).toBe(digestOf(adapterParams));
+  const document = await writeDocument(ActionIntentNode.toNode(f.pending.intent));
+  const read = await readDocument(JSON.stringify(document), "application/ld+json");
+  expect(read.ok).toBe(true);
+  if (!read.ok) throw new Error(read.reason);
+  expect(new ActionIntentNode(read.root, read.dataset).toObject()).toEqual(f.pending.intent);
+
+  expect((await f.submit()).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("holds a local use for approval of its exact adapter arguments", async () => {
+  const adapterInput = { language: "en", destination: "notes" };
+  const f = await fixture({ rules: [permission], adapterInput });
+  expect(f.pending.intent).toMatchObject({
+    effectAdapter: adapter,
+    effectParametersDigest: digestOf({ key: `${conversation}:effect`, params: adapterInput }),
+  });
+  expect(f.pending.actionDigest).toBe(digestOf(f.pending.intent));
+  const approval = await f.ownerApproval();
+  const snapshot = f.store.load();
+  const hold = snapshot.pending[f.pending.actionDigest]!;
+  const stored = snapshot.effects[`${conversation}:effect`]!;
+  const continuation = hold.continuation as { plan: JsonObject };
+  const changed = { ...adapterInput, destination: "other-notes" };
+  snapshot.pending[hold.actionDigest] = {
+    ...hold,
+    continuation: { ...continuation, plan: { ...continuation.plan, params: changed } },
+  };
+  snapshot.effects[stored.key] = { ...stored, params: changed };
+  const reopened = await f.open(MemoryStateStore.from(snapshot));
+  expect(await reopened.submitApproval(approval)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-mismatch",
+  });
+  expect(f.released()).toBe(0);
+  expect(await f.runtime.submitApproval(approval)).toMatchObject({ disposition: "accepted" });
+  expect(f.released()).toBe(1);
+});
+
+it("refuses a calendar effect for a different offered slot than the one accepted", async () => {
+  const cast = new Cast(() => new Date(at));
+  const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
+  const bob = { name: "bob", party: "https://bob.example/#me", actor: "urn:bob:agent" };
+  await cast.add(alice, schedulingMandate([]), [SCHEDULE_OP.id]);
+  await cast.add(bob, schedulingMandate([alice.party]), [SCHEDULE_OP.id]);
+  cast.introduce("alice", "bob");
+  const calendar = () =>
+    new SyntheticCalendar({
+      timeZone: "UTC",
+      workingHours: { start: "09:00", end: "17:00", days: [5] },
+      busy: [],
+      holds: {},
+    });
+  const aliceCalendar = calendar();
+  const bobCalendar = calendar();
+  const terms = buildMeetingTerms({
+    title: "meeting",
+    calendar: aliceCalendar,
+    durationMinutes: 30,
+    window: { start: end, end: "2026-11-13T12:00:00.000Z" },
+    now: at,
+  });
+  const alternate = terms.candidates[1]!;
+  const handler = new SchedulingHandler(aliceCalendar);
+  const planAgreement = handler.onAgreement.bind(handler);
+  vi.spyOn(handler, "onAgreement").mockImplementation((context, agreement, role) => {
+    const plan = planAgreement(context, agreement, role);
+    return {
+      ...plan,
+      effects: plan.effects?.map((effect) => ({
+        ...effect,
+        params: { ...effect.params, ...alternate },
+      })),
+    };
+  });
+  const local = await cast.runtime("alice", [handler], [new CalendarHoldAdapter(aliceCalendar)]);
+  const remote = await cast.runtime(
+    "bob",
+    [new SchedulingHandler(bobCalendar)],
+    [new CalendarHoldAdapter(bobCalendar)],
+  );
+  const start = await local.runtime.startNegotiation({
+    peer: { actor: bob.actor, party: bob.party },
+    operation: SCHEDULE_OP,
+    terms: terms as unknown as JsonObject,
+    models: [MEETING_MODEL],
+  });
+  const bus = new DirectBus().register(local.runtime, remote.runtime).send(local.runtime, start);
+  await bus.run();
+  const [pending] = local.runtime.pendingApprovals();
+  const approval = await cast.approval("alice", pending!.actionDigest, pending!.conversation);
+  bus.send(local.runtime, await local.runtime.submitApproval(approval));
+  await bus.run();
+  expect(remote.runtime.effectStates()).toMatchObject([{ conclusion: "completed" }]);
+  expect(local.runtime.effectStates()).toMatchObject([{ conclusion: "not-executed" }]);
+  expect(aliceCalendar.data.holds).toEqual({});
+});
+
+it.each(["params", "adapter"] as const)("refuses changed %s on reconciliation", async (field) => {
+  const f = await fixture({ uncertain: true });
+  await f.submit();
+  expect(f.released()).toBe(1);
+  const snapshot = f.store.load();
+  const saved = snapshot.effects[`${conversation}:effect`]!;
+  expect(saved.status).toBe("attempting");
+  snapshot.effects[saved.key] =
+    field === "params"
+      ? { ...saved, params: { language: "fr" } }
+      : { ...saved, adapter: "urn:adapter:other" };
+  const reopened = await f.open(MemoryStateStore.from(snapshot));
+  await reopened.recover();
+  expect(f.released()).toBe(1);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-mismatch" }),
+  );
+});
+
+it("rechecks a consumed approval before an idempotent retry", async () => {
+  const f = await fixture({ uncertain: true });
+  await f.submit();
+  expect(f.released()).toBe(1);
+  await f.runtime.recover();
+  expect(f.released()).toBe(1);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", conclusion: "not-executed" }),
+  );
+});
+
+it("uses the mandate in force after the final flush", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:second-review",
+        approvals: { ...namedRule, count: 2, people: [person, "urn:other"] },
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+      },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit();
+  expect(flushes).toBe(2);
+  expect(f.released()).toBe(0);
+  expect(f.store.load().usedApprovals["urn:approval:note"]).toBeUndefined();
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+  );
+});
+
+it("reevaluates an originally autonomous effect before retrying after the record flush", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    uncertain: true,
+    autonomousRules: [
+      {
+        ...permission,
+        id: "urn:rule:autonomous-before-review",
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+    ],
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+      },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect(f.released()).toBe(1);
+  onFlush = () => f.advance(changeAt);
+  await f.runtime.recover();
+  expect(f.released()).toBe(1);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+  );
+});
+
+it("counts a current quorum when a surplus approval expires during the final flush", async () => {
+  const expiresAt = "2026-11-13T09:00:00.000000500Z";
+  let onFlush = () => {};
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect((await f.submit({ validUntil: expiresAt })).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:current" })).disposition).toBe("pending-approval");
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance("2026-11-13T09:00:00.001Z");
+  };
+  expect(
+    (await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey))
+      .disposition,
+  ).toBe("accepted");
+  expect(flushes).toBe(2);
+  expect(f.released()).toBe(1);
+});
+
+it("does not execute or consume an approval that expires during the final record flush", async () => {
+  let onFlush = () => {};
+  const f = await fixture({
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(end);
+  };
+  await f.submit();
+  expect(flushes).toBe(2);
+  expect(f.released()).toBe(0);
+  expect(f.store.load().usedApprovals["urn:approval:note"]).toBeUndefined();
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+  );
+});
+
+it("honors nanosecond issuance and expiry boundaries for role validity", async () => {
+  const from = "2026-11-13T09:00:00.000000001Z";
+  const until = "2026-11-13T09:00:00.001000001Z";
+  const f = await fixture({
+    peopleRule: { ...namedRule, roles: ["controller"] },
+    role: true,
+    roleFrom: from,
+    roleUntil: until,
+  });
+  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("rejected");
+  f.advance("2026-11-13T09:00:00.001Z");
+  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("rejects a signed mandate with duplicate rule ids in one policy", async () => {
+  const cast = new Cast(() => new Date(at));
+  const actor = "urn:publisher:agent";
+  const publisher = await cast.add(
+    { name: "publisher", party: org, actor },
+    mandateOf("duplicate", [], []),
+    [],
+  );
+  const mandate = mandateOf(
+    "duplicate",
+    [],
+    [
+      { ...permission, target: "urn:op:other", approvals: { ...namedRule, people: ["urn:other"] } },
+      { ...permission, approvals: namedRule },
+    ],
+  )({ owner: org, actor, validFrom: at, validUntil: end });
+  const trust = await TrustStore.load(cast.trust.get("publisher"));
+  expect(mandateSchema.safeParse(mandate).success).toBe(false);
+  expect(
+    await loadMandate(await signMandate(publisher.ownerKey, mandate), {
+      trust,
+      actor,
+      at,
+      limits: DEFAULT_LIMITS,
+    }),
+  ).toMatchObject({ ok: false });
+});
+
+it("uses the exact matched mandate permission for a profile decision", () => {
+  const actor = "urn:publisher:agent";
+  const other = { ...permission, approvals: { ...namedRule, people: ["urn:other"] } };
+  const match = { ...permission, approvals: namedRule };
+  const intent = { action: "use", operation, target: operation, conversation, parameters: {} };
+  const ids = { owner: org, actor, validFrom: at, validUntil: end };
+  const evaluate = (autonomous: MandateRule[], withApproval: MandateRule[]) => {
+    const mandate = mandateOf("matched-rule", autonomous, withApproval)(ids);
+    const rules: MandateRule[] = [];
+    const decision = evaluateIntent({
+      loaded: { mandate, digest: digestOf(mandate) },
+      intent,
+      at,
+      decider: actor,
+      requiresPerson: true,
+      onMatchedPermission: ({ rule }) => rules.push(rule),
+    });
+    return { decision, rules };
+  };
+  expect(evaluate([permission], []).decision.outcome).toBe("deny");
+  expect(evaluate([other], [match]).rules).toMatchObject([other]);
+  const selected = evaluate(
+    [permission],
+    [{ ...other, id: "urn:rule:other", target: "urn:op:other" }, match],
+  );
+  expect(selected.decision.outcome).toBe("approval-required");
+  expect(selected.rules).toMatchObject([match]);
+});
+
+it("limits approval timestamps to nine fractional digits at schema admission", () => {
+  const approval = {
+    type: "OrganisationApproval",
+    id: "urn:approval:test",
+    signer: person,
+    actor: org,
+    conversation,
+    actionDigest: "digest",
+    issuedAt: "2026-11-13T09:00:00.000000001Z",
+    validUntil: end,
+  };
+  expect(organisationApprovalSchema.safeParse(approval).success).toBe(true);
+  const tooPrecise = "2026-11-13T09:00:00.0000000001Z";
+  expect(organisationApprovalSchema.safeParse({ ...approval, issuedAt: tooPrecise }).success).toBe(
+    false,
+  );
+  const role = {
+    issuer: directory,
+    claimType: "organization.role",
+    validFrom: approval.issuedAt,
+    validUntil: end,
+  };
+  expect(claimSchema.safeParse(role).success).toBe(true);
+  expect(claimSchema.safeParse({ ...role, validUntil: tooPrecise }).success).toBe(false);
+});
+
+it("checks the current WebID actor binding when that identity suite is selected", async () => {
+  const valid = await fixture({ webId: true });
+  expect((await valid.submit()).disposition).toBe("accepted");
+  expect(valid.released()).toBe(1);
+
+  const changed = await fixture({ webId: true });
+  await changed.profiles!.swapProfile(
+    changed.reviewer.identity.actor,
+    await testKey("changed-approver-profile"),
+  );
+  expect(await changed.submit()).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(changed.released()).toBe(0);
+});
+
+it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
+  const f = await fixture({ webId: true, invoke: true });
+  const approval = await f.submit();
+  expect(approval.outbound, JSON.stringify(approval)).toHaveLength(1);
+  const [outbound] = approval.outbound;
+  const request = {
+    messageId: outbound!.id,
+    binding: "fictional-provider",
+    externalId: "fictional-delivery",
+    wireDigest: wireDigest(outbound!.wire),
+  };
+  expect(await f.runtime.checkTransmission(request)).toEqual({ ok: true });
+  await f.profiles!.swapProfile(f.reviewer.identity.actor, await testKey("changed-before-send"));
+  const sent: string[] = [];
+  expect(
+    await f.runtime.transmit(request, {
+      async send() {
+        sent.push(outbound!.id);
+        return { outcome: "accepted", providerRef: "fictional" };
+      },
+    }),
+  ).toMatchObject({ status: "refused", reason: "not-authorised" });
+  expect(sent).toEqual([]);
+});
+
+it("refuses a trusted signer who is not named, and keeps the hold usable", async () => {
+  const f = await fixture();
+  expect(await f.submit({ signer: f.other.identity.party }, f.other.actorKey)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.released()).toBe(0);
+  expect((await f.submit()).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("refuses a named identity signed with another party's key", async () => {
+  const f = await fixture();
+  expect(await f.submit({}, f.other.actorKey)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(await f.submit({}, await testKey("unbound-named-approval"))).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.released()).toBe(0);
+});
+
+it.each([
+  ["expired", { validUntil: at }, "approval-denied"],
+  ["not yet issued", { issuedAt: "2026-11-13T09:00:30.000Z" }, "approval-denied"],
+  [
+    "issued one nanosecond ahead",
+    { issuedAt: "2026-11-13T09:00:00.000000001Z" },
+    "approval-denied",
+  ],
+  [
+    "issued outside supported precision",
+    { issuedAt: "2026-11-13T09:00:00.0000000001Z" },
+    "approval-denied",
+  ],
+  ["wrong digest", { actionDigest: "sha-256:wrong" }, "approval-mismatch"],
+  ["wrong conversation", { conversation: "urn:wrong" }, "approval-mismatch"],
+  ["wrong audience", { actor: "urn:wrong" }, "approval-mismatch"],
+] as const)("refuses an approval that is %s", async (_, change, reason) => {
+  const f = await fixture();
+  expect(await f.submit(change)).toMatchObject({ disposition: "rejected", reason, outbound: [] });
+  expect(f.released()).toBe(0);
+});
+
+it.each([
+  person,
+  "urn:reviewer:agent",
+])("refuses the named approver when the requester is %s", async (requester) => {
+  const f = await fixture({ requester });
+  expect(await f.submit()).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.released()).toBe(0);
+});
+
+it.each([
+  "party",
+  "key",
+  "actor",
+] as const)("refuses an approver under a current %s block", async (block) => {
+  const f = await fixture({ block });
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(await f.submit()).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.released()).toBe(0);
+});
+
+it("leaves an unroutable request held and records the party and reason", async () => {
+  const f = await fixture({ endpoint: false });
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.ledger.entries().map((entry) => entry.record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-requested",
+      detail: `No current actor route to named approver: ${person}.`,
+    }),
+  );
+  expect(f.released()).toBe(0);
+});
+
+it("holds a named approval for an actor with no party binding and queues no request", async () => {
+  const f = await fixture({
+    actorOnly: true,
+    peopleRule: { ...namedRule, people: [reviewerActor] },
+  });
+  expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.store.load().outbox).toEqual({});
+  expect(f.runtime.transmissions()).toEqual([]);
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "approval-requested",
+      detail: `No current actor route to named approver: ${reviewerActor}.`,
+    }),
+  );
+  expect(f.released()).toBe(0);
+});
+
+it.each([
+  "role",
+  "person",
+] as const)("requires both distinct signatures when the %s approves first", async (first) => {
+  const rule = { ...namedRule, roles: ["controller"], count: 2 };
+  const f = await fixture({ peopleRule: rule, role: true });
+  const roleApproval = (id: string) => f.submit({ signer: roleHolder, id }, f.roleKey);
+  const personApproval = (id: string) => f.submit({ id });
+  const [one, two] =
+    first === "role" ? [roleApproval, personApproval] : [personApproval, roleApproval];
+  expect((await one("urn:approval:first")).disposition).toBe("pending-approval");
+  expect((await one("urn:approval:duplicate-signer")).disposition).toBe("pending-approval");
+  expect(f.released()).toBe(0);
+  expect((await two("urn:approval:second")).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("validates approval rules and preserves both kinds of designation through RDF", () => {
+  expect(
+    approvalsRuleSchema.safeParse({ count: 1, people: [], roles: [], distinctFromRequester: false })
+      .success,
+  ).toBe(false);
+  expect(
+    approvalsRuleSchema.safeParse({ ...namedRule, people: ["not-an-identifier"] }).success,
+  ).toBe(false);
+  const policy = {
+    id: "urn:policy:named",
+    permissions: [{ ...permission, approvals: { ...namedRule, roles: ["controller"] } }],
+  };
+  const mandate = mandateOf(
+    "named",
+    [],
+    policy.permissions,
+  )({
+    owner: org,
+    actor: "urn:publisher:agent",
+    validFrom: at,
+    validUntil: end,
+  });
+  expect(mandateSchema.safeParse(mandate).success).toBe(true);
+  expect(policyFromStore(readNQuads(writeNQuads(policyDataset(policy))), policy.id)).toEqual(
+    policy,
+  );
+});
+
+it("runs the published approval and refusal paths", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "named-approver",
+  );
+  const paths = await runScenario(profile, scenario);
+  expect(paths).toHaveLength(2);
+  const index = JSON.parse(readFileSync(new URL("../traces/index.json", import.meta.url), "utf8"));
+  expect(index).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        file: "named-approver--baseline.json",
+        scenario: expect.objectContaining({ id: "named-approver" }),
+      }),
+      expect.objectContaining({
+        file: "named-approver--unnamed--baseline.json",
+        scenario: expect.objectContaining({ id: "named-approver--unnamed" }),
+      }),
+    ]),
+  );
+  expect(paths[0]?.trace?.events).toContainEqual(
+    expect.objectContaining({ outcome: "go", effectRelease: true }),
+  );
+  expect(paths[1]?.trace?.events.some((event) => event.effectRelease)).toBe(false);
+  expect(paths.map(({ path, actual, disagrees }) => ({ path, actual, disagrees }))).toEqual([
+    {
+      path: "main",
+      actual: expect.objectContaining({ outcome: "ask-principal" }),
+      disagrees: false,
+    },
+    {
+      path: "unnamed",
+      actual: expect.objectContaining({ outcome: "stop", reason: "approval-denied" }),
+      disagrees: false,
+    },
+  ]);
+});

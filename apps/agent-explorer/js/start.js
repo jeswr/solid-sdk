@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
+// AUTHORED-BY Claude Fable 5.2 (Brief 60-45)
 // The page behind the link in an agent's email footer (baseline BL-3 to BL-9): what the footer
 // means, what a reader can do, and the routes to an agent of one's own. Classic script.
 (function () {
@@ -76,7 +77,7 @@
 
     h += '<h2>If you build agents</h2><div class="cards">';
     h += '<div class="card"><h3>Starting from email</h3><p>The entry configuration, the footer rules and how two parties move up.</p><p><a href="' + AX.buildHash('specs', { doc: '20-baseline' }) + '">Read the baseline</a></p></div>';
-    h += '<div class="card"><h3>The message and the checks</h3><p>What a verifiable message carries and what each gate decides.</p><p><a href="' + AX.buildHash('specs', { doc: '01-core' }) + '">Read the core specification</a></p></div>';
+    h += '<div class="card"><h3>The message and the checks</h3><p>What a verifiable message carries, what an agent must establish before it acts, and a standard engine that decides it.</p><p><a href="' + AX.buildHash('specs', { doc: '01-core' }) + '">Read Answerable Core</a> · <a href="' + AX.buildHash('specs', { doc: '06-decision-semantics' }) + '">Read the decision semantics</a></p></div>';
     h += '<div class="card"><h3>Claiming the name</h3><p>What an agent must show before it may call itself Answerable.</p><p><a href="' + AX.buildHash('specs', { doc: '40-conformance' }) + '">Read conformance</a></p></div>';
     h += '</div>';
     h += '</div>';

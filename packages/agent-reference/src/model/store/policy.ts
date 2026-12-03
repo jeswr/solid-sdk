@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 import type { Term } from "@jeswr/fetch-rdf";
@@ -16,6 +17,7 @@ import {
 import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf } from "../../core/canonical.js";
 import type { Json, JsonObject } from "../../core/types.js";
+import { approvalsRuleSchema } from "../../gates/approvals.js";
 import type { LoadedMandate, OwnerMandate } from "../../mechanisms/mandate.js";
 import { AWP, ODRL } from "../../profile/vocabulary.js";
 import { writeNQuads } from "../../wire/store-quads.js";
@@ -63,7 +65,7 @@ type NativeAction = OdrlAction | "pay";
 type NativeRule = Omit<OdrlRule, "action" | "duties"> & {
   readonly action: NativeAction;
   readonly duties?: readonly NativeDuty[];
-  readonly approvals?: Json;
+  readonly approvals?: import("../../gates/approvals.js").ApprovalsRule;
   readonly limit?: Json;
 };
 type NativeDuty = Omit<OdrlDuty, "action"> & { readonly action: NativeAction };
@@ -219,7 +221,8 @@ function augmentRule(
     writeIdentifier(node, ODRL + "assigner", rule.assigner ?? policy.assigner);
     writeIdentifier(node, ODRL + "assignee", rule.assignee ?? policy.assignee);
     node.put(RULE_KIND, literal(rule.type));
-    if (rule.approvals !== undefined) node.putValue(APPROVALS, rule.approvals);
+    if (rule.approvals !== undefined)
+      node.putValue(APPROVALS, approvalsRuleSchema.parse(rule.approvals));
     if (rule.limit !== undefined) node.putValue(LIMIT, rule.limit);
   }
   const constraints = children(node, ODRL_CONSTRAINT);
@@ -324,7 +327,7 @@ function decodeRule(node: StoreNode, projected: OdrlRule | OdrlDuty): NativeRule
     type: node.term(RULE_KIND)?.value,
     constraints,
     duties,
-    approvals: node.valueAt(APPROVALS),
+    approvals: approvalsRuleSchema.optional().parse(node.valueAt(APPROVALS)),
     limit: node.valueAt(LIMIT),
   }) as unknown as NativeRule | NativeDuty;
 }

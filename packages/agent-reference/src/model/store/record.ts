@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
@@ -143,6 +145,7 @@ const approval: PayloadSpec = {
     ),
     issuer: iri(VC + "issuer", true),
     proofDigest: text("approvalProofDigest", true),
+    detail: text("detail", true),
     jws: text(APPROVAL_JWS, true),
     at: field("time", "at", true),
   },
@@ -400,6 +403,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: subjectQueryFields,
   },
   "approval-requested": approval,
+  "approval-handoff-held": approval,
   approval,
   ...formerlyUntypedPayloads,
   "ledger-checkpoint": {

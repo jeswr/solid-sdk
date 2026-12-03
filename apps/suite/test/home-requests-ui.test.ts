@@ -1111,10 +1111,15 @@ it("after a changed preview shows the old and new targets and asks again before 
   };
   mocks.decide.mockRejectedValueOnce(new DecisionPreviewConflictError());
   mocks.preview.mockResolvedValueOnce(fresh);
+  const liveRegion = dialog().querySelector('.hm-request-preview > [role="status"]');
+  expect(liveRegion?.textContent).toBe("");
   await click(button(dialog(), "Share"));
   expect(onDone).not.toHaveBeenCalled();
   const sheet = dialog();
   expect(sheet.textContent).toContain(PREVIEW_CHANGED);
+  // #610b B9: the same live region that was there before is filled, and it takes focus.
+  expect(sheet.querySelector(".hm-request-changed")).toBe(liveRegion);
+  expect(document.activeElement).toBe(liveRegion);
   expect(sheet.querySelector('[aria-label="Before"]')?.textContent).not.toContain(
     "health/new-sleep/",
   );

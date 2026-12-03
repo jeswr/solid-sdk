@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Button,
@@ -10,6 +11,7 @@ import {
   IconButton,
   LoadingSkeleton,
   renderAsync,
+  toast,
 } from "@jeswr/suite-ui";
 import { MessageSquare, Plus, X } from "lucide-react";
 import Link from "next/link";
@@ -181,14 +183,14 @@ function Details({ url }: { url: string }) {
   const files = useAsync(useCallback(() => client.files(url), [client, url]));
   return (
     <div className="chat-details">
-      <div className="chat-details-heading">
-        {!inShell && <h2>Conversation details</h2>}
-        {!inShell && (
+      {!inShell && (
+        <div className="chat-details-heading">
+          <h2>Conversation details</h2>
           <IconButton label="Close details" variant="ghost" onClick={() => setDetails(false)}>
             <X size={18} aria-hidden="true" />
           </IconButton>
-        )}
-      </div>
+        </div>
+      )}
       <h3>Members</h3>
       {room.status === "error" ? (
         <ChatFailure error={room.error} retry={room.retry} />
@@ -227,9 +229,20 @@ function Details({ url }: { url: string }) {
     </div>
   );
 }
+/** The pod account whose Chat last mounted in this tab: toasts are global and outlive a remount. */
+let toastAccount: string | undefined;
+/** A toast raised for one pod account must not stay on screen under the next. */
+export function useAccountToasts(webId: string, storageUrl: string) {
+  useEffect(() => {
+    const identity = JSON.stringify([webId, storageUrl]);
+    if (toastAccount !== undefined && toastAccount !== identity) toast.dismiss();
+    toastAccount = identity;
+  }, [webId, storageUrl]);
+}
 function Chrome({ children }: { children: ReactNode }) {
-  const { details, setDetails, currentRoom } = useChat();
+  const { details, setDetails, currentRoom, session } = useChat();
   const inShell = useAppShell();
+  useAccountToasts(session.webId, session.storageUrl);
   return (
     <AppFrame
       app="chat"

@@ -5,11 +5,12 @@ import { DataFactory, Store } from "n3";
 import PostalMime, { decodeWords } from "postal-mime";
 import { Attachment } from "./attachment.js";
 import { MailContact } from "./client-support.js";
+import { hasStoredValue } from "./helpers.js";
 import { mailBodyText } from "./htmlText.js";
 import type { MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
 import { attachmentUrl, mailDocument, mailRoot, systemFolderDocument } from "./paths.js";
-import { SCHEMA } from "./vocab.js";
+import { Predicates, SCHEMA } from "./vocab.js";
 
 /** One message at a time; the enclosing mailbox is never buffered. Input is RFC 4155 mboxrd. */
 export async function* splitMbox(
@@ -299,7 +300,8 @@ export async function persistImportedMail(store: MailStore, item: ImportedMail):
   });
   const threadDoc = await store.load(item.thread.split("#")[0] as string, true);
   const thread = threadDoc.mailbox.createThread(item.thread);
-  if (thread.title === undefined) thread.title = message.subjectLine;
+  // A title the model cannot read (tagged, duplicated) is still a title: leave it alone.
+  if (!hasStoredValue(thread, Predicates.title)) thread.title = message.subjectLine;
   thread.addMessage(item.message);
   const mergedDocuments = [];
   for (const previous of item.mergedThreads ?? []) {

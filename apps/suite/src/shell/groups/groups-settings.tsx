@@ -5,7 +5,6 @@ import {
   type DeletionReview,
   GROUP_PRIVACY,
   type GroupDirectory,
-  type GroupFolder,
   type SharedGroup,
   type UnverifiedFolder,
 } from "@jeswr/suite-groups";
@@ -113,13 +112,16 @@ function GroupsPanel({
   useEffect(() => {
     if (outcome) (alertRef.current ?? statusRef.current)?.focus();
   }, [outcome]);
-  /** The owner's decision on an unverified folder; focus then moves to what happened. */
-  async function resolve(folder: GroupFolder, decision: "keep" | "discard") {
+  /**
+   * The owner's decision on an unverified folder; focus then moves to what happened. Keep is bound
+   * to the documents the owner was shown, so a folder that changed since is not kept.
+   */
+  async function resolve(folder: UnverifiedFolder, decision: "keep" | "discard") {
     setResolved("");
     // Announced only when the decision and the refresh after it both succeeded: a failed refresh
     // shows its error alone, never next to the outcome.
-    if (await act((directory) => directory.verifyFolder(folder, decision)))
-      setResolved(RESOLVED[folder][decision]);
+    if (await act((directory) => directory.verifyFolder(folder.folder, decision, folder.documents)))
+      setResolved(RESOLVED[folder.folder][decision]);
     setOutcome((count) => count + 1);
   }
   /** A Family group's name when it is a listed (trusted) group, otherwise its address. */
@@ -181,7 +183,7 @@ function GroupsPanel({
           folder={folder}
           busy={busy || connection.disabled}
           family={familyName}
-          resolve={(decision) => void resolve(folder.folder, decision)}
+          resolve={(decision) => void resolve(folder, decision)}
         />
       ))}
       <section aria-label="Create group">

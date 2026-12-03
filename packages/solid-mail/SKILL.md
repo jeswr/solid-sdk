@@ -18,15 +18,21 @@ wrappers. Their constructors retain `(term, dataset, factory)` and fields are li
 `src/wrapper.ts` adapts optional declaration types so explicit `undefined` clears
 scalar fields even for consumers using `exactOptionalPropertyTypes`.
 Mailboxes contain sibling subjects: `MailboxDataset` enumerates exact explicit
-types through `DatasetWrapper.instancesOf`, without requiring complete records.
+types by matching their `rdf:type` quads, without requiring complete records, and
+skips a subject the generated wrapper refuses.
 SIOC Thread is an extra write type, never a read alias. Attachment wrapping adds
 no type; its subject is the binary IRI.
 
 Keep standard IRIs byte-identical to `pod-connectors/mail/constants`, especially
 `http://schema.org/`. The parity test imports only that sibling's plain constants;
 there is no runtime dependency on pod-connectors. No mail sector profile exists.
-The shapes header records the narrower datatype/cardinality constraints. Do not
-add HTTP-only guards to mail address fields: `mailto:` recipients must survive.
+The shapes header records the narrower datatype/cardinality constraints.
+`src/iri.ts` applies the scheme policy on top of the generated accessors: address
+fields (`sender`, `to`, `cc`, `bcc`) admit `mailto:` and http(s) IRIs, every other
+IRI field http(s) only, never with credentials. Other schemes (`javascript:`,
+`data:`, `file:`, `urn:`) read as absent and throw `TypeError` on write. Do not
+narrow address fields to HTTP only: `mailto:` recipients must survive. Subject IRIs
+are not scheme-checked.
 Config disables text sanitization explicitly to preserve decoded text and inert
 HTML, including control characters. Rendering/sanitization stays with consumers.
 

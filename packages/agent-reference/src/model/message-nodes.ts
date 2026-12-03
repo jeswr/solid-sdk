@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
@@ -412,6 +413,8 @@ export const actionIntentSpec: ModelSpec = {
       kind: "iri",
       optional: true,
     },
+    effectAdapter: { term: AWP + "effectAdapter", kind: "text", optional: true },
+    effectParametersDigest: { term: AWP + "effectParametersDigest", kind: "text", optional: true },
     parameters: {
       term: "https://w3id.org/jeswr/awp#parameters",
       kind: "open",
@@ -1217,6 +1220,18 @@ export class ActionIntentNode extends CoreNode<ActionIntent> {
   }
   set recipient(value: ActionIntent["recipient"]) {
     this.setField("recipient", value);
+  }
+  get effectAdapter(): ActionIntent["effectAdapter"] {
+    return this.getField("effectAdapter") as ActionIntent["effectAdapter"];
+  }
+  set effectAdapter(value: ActionIntent["effectAdapter"]) {
+    this.setField("effectAdapter", value);
+  }
+  get effectParametersDigest(): ActionIntent["effectParametersDigest"] {
+    return this.getField("effectParametersDigest") as ActionIntent["effectParametersDigest"];
+  }
+  set effectParametersDigest(value: ActionIntent["effectParametersDigest"]) {
+    this.setField("effectParametersDigest", value);
   }
   get parameters(): NamedValuesNode {
     return this.getField("parameters") as NamedValuesNode;

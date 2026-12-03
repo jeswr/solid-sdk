@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
 # AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
@@ -713,7 +714,7 @@ awp:policyRuleKind a rdf:Property; rdfs:label "policy rule kind";
     rdfs:comment "The native rule discriminator before projection into an ODRL relation."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
 
 awp:policyApprovals a rdf:Property; rdfs:label "policy approvals";
-    rdfs:comment "The pilot approval requirements supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
+    rdfs:comment "The approval threshold, organization roles and named party identifiers supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
 
 awp:policyLimit a rdf:Property; rdfs:label "policy limit";
     rdfs:comment "The pilot accounting limit supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .

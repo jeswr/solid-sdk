@@ -154,3 +154,111 @@ describe("encodeIdentifierRef / decodeIdentifierRef", () => {
     expect(() => decodeIdentifierRef(ref)).toThrow(RefError);
   });
 });
+
+describe("decodeRef(ref, { within })", () => {
+  const within = "https://pod.example/alice/";
+  const scoped = (url: string, root = within) => decodeRef(encodeRef(url), { within: root });
+
+  it.each([
+    ["the root itself", "https://pod.example/alice/", "https://pod.example/alice/"],
+    ["a nested resource", "https://pod.example/alice/notes/a.ttl", undefined],
+    ["a query and fragment", "https://pod.example/alice/card?x=1#me", undefined],
+    ["a default port", "https://pod.example:443/alice/a", "https://pod.example/alice/a"],
+    ["an upper-case host", "https://POD.example/alice/a", "https://pod.example/alice/a"],
+    [
+      "dot segments that stay inside",
+      "https://pod.example/alice/x/../y",
+      "https://pod.example/alice/y",
+    ],
+    [
+      "encoded dots that stay inside",
+      "https://pod.example/alice/x/%2e%2E/y",
+      "https://pod.example/alice/y",
+    ],
+    ["dots inside a segment name", "https://pod.example/alice/a%2e/.../b..c", undefined],
+    ["an encoded non-ASCII name", "https://pod.example/alice/caf%C3%A9", undefined],
+    [
+      "a double-encoded dot segment (one decode is still literal)",
+      "https://pod.example/alice/%252e%252e/x",
+      undefined,
+    ],
+  ])("accepts %s", (_label, url, expected) => {
+    expect(scoped(url)).toBe(expected ?? url);
+  });
+
+  it.each([
+    ["another origin", "https://evil.example/alice/x"],
+    ["a scheme downgrade", "http://pod.example/alice/x"],
+    ["another port", "https://pod.example:8443/alice/x"],
+    ["a sibling sharing the prefix without a slash", "https://pod.example/alice-evil/x"],
+    ["a sibling sharing the bare prefix", "https://pod.example/alicex"],
+    ["the root without its trailing slash", "https://pod.example/alice"],
+    ["another pod on the same origin", "https://pod.example/bob/x"],
+    ["the origin root", "https://pod.example/"],
+    ["a dot-segment escape", "https://pod.example/alice/../bob/x"],
+    ["an encoded dot-segment escape", "https://pod.example/alice/%2e%2e/bob/x"],
+    ["a mixed-case encoded escape", "https://pod.example/alice/.%2E/bob"],
+    ["a backslash escape", "https://pod.example/alice\\..\\bob"],
+    ["an encoded slash after dots", "https://pod.example/alice/..%2Fbob/x"],
+    ["a fully encoded slash escape", "https://pod.example/alice/%2e%2e%2fbob"],
+    ["an encoded backslash", "https://pod.example/alice/..%5Cbob"],
+    ["a lower-case encoded backslash", "https://pod.example/alice/a%5cb"],
+    ["a username", "https://alice@pod.example/alice/x"],
+    ["a username and password", "https://u:p@pod.example/alice/x"],
+    ["userinfo naming the pod host", "https://pod.example@evil.example/alice/x"],
+    ["a suffix host", "https://pod.example.evil.example/alice/x"],
+    ["a trailing-dot host", "https://pod.example./alice/x"],
+    ["an IP host", "https://127.0.0.1/alice/x"],
+  ])("refuses %s with RefError", (_label, url) => {
+    const ref = encodeRef(url);
+    expect(() => decodeRef(ref)).not.toThrow();
+    expect(() => decodeRef(ref, { within })).toThrow(RefError);
+  });
+
+  it("adds a missing trailing slash to the root, so the prefix stops at a segment boundary", () => {
+    const root = "https://pod.example/alice";
+    expect(scoped("https://pod.example/alice/x", root)).toBe("https://pod.example/alice/x");
+    expect(() => scoped("https://pod.example/alice-evil/x", root)).toThrow(RefError);
+    expect(() => scoped("https://pod.example/alice", root)).toThrow(RefError);
+  });
+
+  it("normalises the root before comparing", () => {
+    expect(scoped("https://pod.example/alice/x", "https://POD.example:443/a/../alice/")).toBe(
+      "https://pod.example/alice/x",
+    );
+    expect(scoped("https://pod.example/alice/x", "https://pod.example")).toBe(
+      "https://pod.example/alice/x",
+    );
+    expect(scoped("http://pod.example:8080/a", "http://pod.example:8080/")).toBe(
+      "http://pod.example:8080/a",
+    );
+  });
+
+  it("still refuses non-canonical and malformed refs", () => {
+    const ref = encodeRef("https://pod.example/alice/x");
+    for (const alias of aliases(ref)) expect(() => decodeRef(alias, { within })).toThrow(RefError);
+    expect(() => decodeRef("not a ref!", { within })).toThrow(RefError);
+    expect(() => decodeRef("", { within })).toThrow(RefError);
+  });
+
+  it.each([
+    "not a url",
+    "/alice/",
+    "ftp://pod.example/alice/",
+    "https://u@pod.example/alice/",
+    "https://u:p@pod.example/alice/",
+    "https://pod.example/alice/?q=1",
+    "https://pod.example/alice/#x",
+  ])("throws TypeError for the invalid root %s", (root) => {
+    expect(() => decodeRef(encodeRef("https://pod.example/alice/x"), { within: root })).toThrow(
+      TypeError,
+    );
+    expect(() => decodeRef("garbage!", { within: root })).toThrow(TypeError);
+  });
+
+  it("treats an omitted within like no option", () => {
+    const ref = encodeRef("https://evil.example/x");
+    expect(decodeRef(ref, {})).toBe("https://evil.example/x");
+    expect(decodeRef(ref, { within: undefined })).toBe("https://evil.example/x");
+  });
+});

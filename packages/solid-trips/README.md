@@ -1,4 +1,6 @@
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 # @jeswr/solid-trips
 
 Generated schema.org travel records and shared trip planning for Solid Suite. Browser-safe ESM;
@@ -33,7 +35,12 @@ the record is read as `"unverified"` with no `origin`, whatever trust it states,
 with Write or Append there could have planted it. A document in a sub-folder of `reservations/`
 is judged by its own container and is never `origin: "manual"`; the `trips/` folder, which holds
 trips, never confers trust on a booking. A later successful verification restores trust and
-clears the folder from `store.sharedFolders`.
+clears the folder from `store.sharedFolders`. `load()` verifies `reservations/` once whether or
+not it holds a document, so `sharedFolders` follows a folder shared (or made private) after
+opening even while it is empty. `scan()` reads and verifies up to four documents at a time
+inside its 30 s budget, making the same requests as a serial pass (each container is still
+verified once). A document read in time whose check did not finish is returned `"unverified"`
+with `notice.capped` set; a document not read in time is counted in `notice.skipped`.
 Providers can also be on reservationFor → airline/provider. Sender keys and opaque
 resource slugs never determine booking identity or trust. Missing dateModified stays absent.
 

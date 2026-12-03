@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 /**
@@ -22,7 +23,9 @@
  *
  * The evidence ledger is bounded separately (segment rotation; see store/ledger.ts).
  */
+
 import { isTerminal } from "../core/conversation.js";
+import { instantBefore } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { domainOwner, type RuntimeState } from "../store/state.js";
 
@@ -89,7 +92,8 @@ export function protectedConversations(
       keep.add(s.conversation);
   }
   if (opts.trackHandOff) {
-    for (const o of Object.values(state.outbox)) if (!o.handedOff) keep.add(o.conversation);
+    for (const o of Object.values(state.outbox))
+      if (!o.handedOff && !o.namedApproval) keep.add(o.conversation);
   }
   // A provider send that is attempting or uncertain must stay resolvable.
   for (const t of Object.values(state.transmissions)) {
@@ -104,10 +108,11 @@ export function protectedConversations(
 /** Compact `state` in place according to `policy`. Pure apart from the mutation. */
 export function compactState(
   state: RuntimeState,
-  now: number,
+  at: string,
   policy: RetentionPolicy,
   opts: { trackHandOff: boolean; maxClockSkewMs: number },
 ): CompactionReport {
+  const now = Date.parse(at);
   const keep = protectedConversations(state, now, opts);
   const closed = Object.values(state.conversations)
     .filter((c) => isTerminal(c.phase) && !keep.has(c.id))
@@ -132,11 +137,17 @@ export function compactState(
     delete state.conversations[id];
   }
   for (const [id, o] of Object.entries(state.outbox)) {
-    if (remove.has(o.conversation)) {
+    const t = state.transmissions[id];
+    const expiredApprovalRequest =
+      o.namedApproval &&
+      o.message &&
+      !instantBefore(at, o.message.expiresAt) &&
+      t?.status !== "attempting" &&
+      t?.status !== "uncertain";
+    if (remove.has(o.conversation) || expiredApprovalRequest) {
       delete state.outbox[id];
       removedOutbox++;
       // Settled transmission records go with their message (unresolved ones protected it).
-      const t = state.transmissions[id];
       if (t && (t.status === "sent" || t.status === "not-sent")) delete state.transmissions[id];
     }
   }
@@ -191,7 +202,7 @@ export function compactState(
 
   let removedApprovals = 0;
   for (const [digest, a] of Object.entries(state.approvals)) {
-    if (Date.parse(a.validUntil) <= now) {
+    if (!instantBefore(at, a.validUntil)) {
       delete state.approvals[digest];
       removedApprovals++;
     }

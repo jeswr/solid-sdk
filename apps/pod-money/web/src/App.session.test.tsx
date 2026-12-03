@@ -112,7 +112,7 @@ it("keeps the host spinner and loading labels until both identity and profile ar
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pod Money");
   expect(
     view.container.querySelector(
-      "main.login-screen[aria-busy=true] > section.login-card > h1 + p.login-sub",
+      "main.login-screen[data-loading=true] > section.login-card > h1 + p.login-sub",
     ),
   ).toContainElement(screen.getByRole("status"));
   expect(screen.queryByRole("group", { name: "Pod Money sign-in" })).toBeNull();
@@ -190,4 +190,39 @@ it("discards a previous account's ledger discovery after the shared session chan
   await screen.findByRole("group", { name: "Pod Money sign-in" });
   await act(async () => oldDiscovery.resolve([{ instance: `${POD_ROOT}old-ledger.ttl` }]));
   expect(seams.view).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ instance: "https://evil.example/finance/ledger.ttl" }],
+  [{ container: "https://evil.example/finance/" }],
+  [{ instance: "https://storage.example/bob/finance/ledger.ttl" }],
+  [{ instance: "https://storage.example/alice-evil/ledger.ttl" }],
+  [{ instance: "http://storage.example/alice/finance/ledger.ttl" }],
+  [{ instance: "https://u:p@storage.example/alice/finance/ledger.ttl" }],
+  [{ instance: "https://storage.example/alice/%2e%2e/bob/ledger.ttl" }],
+  [{ instance: "not a url" }],
+  [{}],
+])("never opens a registered ledger outside the pod root: %j", async (registration) => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  seams.discover.mockResolvedValue([registration]);
+  mountSession(fake);
+  await screen.findByRole("heading", { name: "Your accounts" });
+  for (const [props] of seams.view.mock.calls)
+    expect(props.ledgerUrl).toBe(`${POD_ROOT}finance/ledger.ttl`);
+  expect(seams.view).toHaveBeenCalled();
+});
+
+it("opens a registered ledger inside the pod root, skipping an earlier one outside it", async () => {
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  seams.discover.mockResolvedValue([
+    { instance: "https://evil.example/finance/ledger.ttl" },
+    { container: `${POD_ROOT}books` },
+  ]);
+  mountSession(fake);
+  await screen.findByRole("heading", { name: "Your accounts" });
+  expect(seams.view).toHaveBeenLastCalledWith(
+    expect.objectContaining({ ledgerUrl: `${POD_ROOT}ledger.ttl` }),
+  );
 });

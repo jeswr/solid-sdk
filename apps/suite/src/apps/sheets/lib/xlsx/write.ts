@@ -13,6 +13,7 @@ import {
   toExcelFormula,
   xml,
 } from "./common";
+import { StyleSheetWriter } from "./styles";
 
 interface SharedFormula {
   readonly index: number;
@@ -109,23 +110,15 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
     return sheet;
   });
   const names = sheetNames(sheets.map((sheet) => sheet.name ?? "Sheet"));
-  const patterns = new Map<string, number>();
+  const styles = new StyleSheetWriter();
   const parts: Record<string, Uint8Array> = {};
   const put = (name: string, body: string) => {
     parts[name] = strToU8(documentXml(body));
   };
-  function styleId(cell: ICellData): number {
-    const style = typeof cell.s === "string" ? workbook.styles?.[cell.s] : cell.s;
-    const pattern = (style as IStyleData | undefined)?.n?.pattern;
-    // Excel rejects number formats longer than 255 characters.
-    if (!pattern || pattern.length > 255) return 0;
-    let id = patterns.get(pattern);
-    if (id === undefined) {
-      id = patterns.size + 1;
-      patterns.set(pattern, id);
-    }
-    return id;
-  }
+  const styleId = (cell: ICellData) =>
+    styles.id(
+      (typeof cell.s === "string" ? workbook.styles?.[cell.s] : cell.s) as IStyleData | undefined,
+    );
   function cellXml(
     cell: ICellData,
     row: number,
@@ -201,10 +194,7 @@ export function writeXlsx(snapshot: Snapshot): Uint8Array {
       `<worksheet xmlns="${MAIN}"><sheetViews>${view}</sheetViews>${columns ? `<cols>${columns}</cols>` : ""}<sheetData>${rows}</sheetData>${merges ? `<mergeCells>${merges}</mergeCells>` : ""}</worksheet>`,
     );
   }
-  put(
-    "xl/styles.xml",
-    `<styleSheet xmlns="${MAIN}"><numFmts count="${patterns.size}">${[...patterns].map(([pattern, id]) => `<numFmt numFmtId="${163 + id}" formatCode="${xml(pattern)}"/>`).join("")}</numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${patterns.size + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...patterns.values()].map((id) => `<xf numFmtId="${163 + id}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
-  );
+  put("xl/styles.xml", styles.xml(MAIN, xml));
   put(
     "xl/workbook.xml",
     `<workbook xmlns="${MAIN}" xmlns:r="${REL}"><sheets>${names.map((name, i) => `<sheet name="${xml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`,

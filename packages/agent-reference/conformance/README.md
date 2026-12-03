@@ -1,10 +1,18 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Reference engine conformance matrix
 
 Each JSON file follows one document in [the agent specification](../../../docs/specs/agent/).
-Rows are in spec order. The matrix covers the core, the prose reply clauses UNS-1 and
+Rows are in spec order. The matrix covers Answerable Core, Answerable Decision Semantics,
+the two recommendations in the reference architecture, the prose reply clauses UNS-1 and
 UNS-13a, the eleven layer documents, the baseline and conformance. The test reads their
 numbered definitions directly from Markdown.
+
+A clause is listed in the file for the document that defines it. `01-core.json` holds the
+clauses of Answerable Core, including its outcome obligations (`CORE-E`).
+`06-decision-semantics.json` holds the check clauses (`CORE-C-1` to `CORE-C-5`, `CORE-IN`,
+`CORE-OUT`). `02-reference-architecture.json` holds `CORE-C-6` and `CORE-K-5`, which are
+recommendations and not requirements. Identifiers did not change when the clauses moved.
 
 The file has an `x-authored-by` marker, the schema `agent-conformance/0.1`, the spec
 `document` filename including `.md`, and a `requirements` array.

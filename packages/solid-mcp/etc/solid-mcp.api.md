@@ -22,10 +22,14 @@ export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & {
 };
 
 // @public
+export function cliClientIri(config: Pick<CliConfig, "clientIri">): string | undefined;
+
+// @public
 export interface CliConfig {
     account?: string;
     // (undocumented)
     clientId?: string;
+    clientIri?: unknown;
     // (undocumented)
     clientSecret?: string;
     // (undocumented)

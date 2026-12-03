@@ -75,9 +75,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:8891a715d10374297e9d9770f17aaaf3ef9b7a6944b2eb93e8f7de6fdfddcda3"
+    "statement": "sha-256:c9e334e516fb7b162b8d6aac1b1809c34563236358d739abfe184cfe681da31e"
   },
   "standIns": [
     {
@@ -247,7 +247,7 @@
       "caption": "The former employer's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8d5c3bee953ecf95175f6c3909f3f18d0eccc52d074fba873e9f5cd3b973d6f6"
+        "sha-256:723f99f7e632fdb59fa6a49bce333e8b8a0225e8d8a7a8885499cceda6396374"
       ]
     },
     {
@@ -273,7 +273,7 @@
       },
       "caption": "The former employer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:6a6b75b2bfa603ab932f21b5c3c2b7a9231ea01f96ce1a795a564550ae8e5c60"
+        "sha-256:bdcbb162fdb9aa7ce669b9a955e0a8dd36652d2dbaa56e726a5b6f8edd1253e2"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The former employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:93c3e430120471874b7c697161fee26172e4f37ef4b78c6880948a3fbd2f7532"
+        "sha-256:f37bb2f64437923194de4e47a3ecbdeb1fc2fad34b645f2093e4f2137098d9c8"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:23538dca47ae5fa33e77aa251d47c54e66056aea78d32056039a25b356adfe32"
+        "sha-256:1864999cddf96bc61121c036a661cec903c064a727196cc724164926bb5861a3"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:03cbc09c962bc3d1f312d378c4a2d7c4e272f1f521ef3501d6582b31e1773562"
+        "sha-256:4a0cad0f6ecad7987d8ad2a6e39e6f9dbf7fec8aab2f0a6f95af838745d25c75"
       ]
     },
     {
@@ -1941,7 +1941,7 @@
       "caption": "The invoke message goes to The new employer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7f12d5df78ee30c703b1480e0d547ce3e81017112729c63f95868fc94bd639f6"
+        "sha-256:4cadb3b7490ed6b6fd03029a27281bad41f8941a127827672585fb06e7dc4c4c"
       ]
     },
     {
@@ -2544,7 +2544,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1bb6abc5aa9815eea452bfddebcbf3f9ba63cb0815d1ade6fa5ef3fc13e637bd"
+        "sha-256:9eb421c8e11af6c8466313756084d8868cb75b6139c2ae57baad424c6f5b2c10"
       ]
     },
     {
@@ -2570,7 +2570,7 @@
       },
       "caption": "The former employer's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:883b53d76c7a894c94078aa123f72392c814a43d039ce7dbdb3ebe17151113f0"
+        "sha-256:8475884248e3ebc42cc62b9978ca653d6d7aef2acd60dabae2b2b78e4b5babce"
       ]
     },
     {
@@ -2588,7 +2588,7 @@
         }
       ],
       "linked": [
-        "sha-256:4dc198eae1d67b3e76c6a55a31c5de1c5da48f434db8a77cb2de84c09f036398"
+        "sha-256:30dd10e0bad8fc500003affaf57787f38c607a6f83590d372574cbc8780bb803"
       ]
     },
     {
@@ -2599,7 +2599,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84; claim content opinion.",
       "linked": [
-        "sha-256:837d02b76c29624b38504add1820f5f3d191876d91d2b35c6819b3540c47bed6"
+        "sha-256:55b28f07a3428b7b91aeed995d70a080c3396c4b33f8e81e5ce139fd06686fe3"
       ]
     },
     {
@@ -2610,7 +2610,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84; claim reference score.",
       "linked": [
-        "sha-256:1c29e64d06572fe578ddea27cc0dcbfa758ab4cc0a15b33fb393b4d084ed0795"
+        "sha-256:db273a94bcac628b4fd1015d047833c796da73b9082f1758602bc9d23e71dd2e"
       ]
     },
     {
@@ -2625,7 +2625,7 @@
       "seq": 70,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:e5e0e3c4e7833e346341022da51bb3009be6e1bc807bf4222dc57d562d86eda6",
+      "actionDigest": "sha-256:399fb2e0a3bfe121eda4e090609974c39dbbbbc21d70393edc50b89f1dcd67a6",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:employment-reference:decision",
@@ -2652,14 +2652,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The new employer's mandate covers this action.",
+      "caption": "The new employer's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 71,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:e5e0e3c4e7833e346341022da51bb3009be6e1bc807bf4222dc57d562d86eda6",
+      "actionDigest": "sha-256:399fb2e0a3bfe121eda4e090609974c39dbbbbc21d70393edc50b89f1dcd67a6",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:employment-reference:decision",
@@ -2688,7 +2688,7 @@
       "seq": 72,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:e5e0e3c4e7833e346341022da51bb3009be6e1bc807bf4222dc57d562d86eda6",
+      "actionDigest": "sha-256:399fb2e0a3bfe121eda4e090609974c39dbbbbc21d70393edc50b89f1dcd67a6",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:employment-reference:decision",
@@ -2706,7 +2706,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:18b84efc1d77cd9a538ee0e001f33b66545722cbe02c103b994f789a3db3a47b"
+        "sha-256:68fbf0d4cc5bf7d54c0f5f8eab527bd1035a04b8729a5958e1ee625df412b0c6"
       ]
     }
   ],

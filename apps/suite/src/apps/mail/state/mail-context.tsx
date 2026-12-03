@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -41,6 +42,10 @@ interface MailContextValue {
   mutate: (thread: string, fields: Patch["fields"], work: () => Promise<void>) => Promise<boolean>;
 }
 const Context = createContext<MailContextValue | null>(null);
+/** The chosen mail account is remembered per pod account, never across them. */
+export const mailAccountKey = (webId: string) => `suite.mail.account:${JSON.stringify([webId])}`;
+/** The pod account whose Mail last mounted in this tab: toasts are global and outlive a remount. */
+let toastAccount: string | undefined;
 export function MailProvider({ session, children }: { session: PodSession; children: ReactNode }) {
   const client = useMemo(
     () => new MailClient(session.fetch, session.storageUrl, session.webId, session.mode),
@@ -57,15 +62,25 @@ export function MailProvider({ session, children }: { session: PodSession; child
     versionRef.current++;
     setVersion(versionRef.current);
   }, []);
-  const setAccount = useCallback((value: string) => {
-    accountChoice.current++;
-    choose(value);
-    try {
-      localStorage.setItem("suite.mail.account", value);
-    } catch {
-      /* Private browsing may disable storage. */
-    }
-  }, []);
+  const accountKey = mailAccountKey(session.webId);
+  const setAccount = useCallback(
+    (value: string) => {
+      accountChoice.current++;
+      choose(value);
+      try {
+        localStorage.setItem(accountKey, value);
+      } catch {
+        /* Private browsing may disable storage. */
+      }
+    },
+    [accountKey],
+  );
+  useEffect(() => {
+    // An Undo or View toast raised for one pod account must not stay on screen under the next.
+    const identity = JSON.stringify([session.webId, session.storageUrl]);
+    if (toastAccount !== undefined && toastAccount !== identity) toast.dismiss();
+    toastAccount = identity;
+  }, [session.webId, session.storageUrl]);
   useEffect(() => {
     let live = true;
     const choice = accountChoice.current;
@@ -74,7 +89,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
         if (!live || accountChoice.current !== choice) return;
         let saved: string | null = null;
         try {
-          saved = localStorage.getItem("suite.mail.account");
+          saved = localStorage.getItem(accountKey);
         } catch {
           /* Use the first account. */
         }
@@ -87,7 +102,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, accountKey]);
   useEffect(() => {
     const root = new URL("mail/", session.storageUrl).href;
     let timer: ReturnType<typeof setTimeout>;

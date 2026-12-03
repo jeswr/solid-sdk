@@ -51,7 +51,7 @@
 
   function scenarioTables(markdown) {
     var baseline = tableRows(markdown, '| Scenario | What it shows |');
-    var otherSuites = tableRows(markdown, '| Suite | Scenario |');
+    var otherSuites = tableRows(markdown, '| Profile | Scenario |');
     if (!baseline.length || !otherSuites.length) return '<p>The scenario tables are unavailable.</p>';
     var h = '<h2>Required scenarios for <code>baseline/0.1</code></h2>';
     h += '<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Scenario</th><th scope="col">What it shows</th><th scope="col">Trace</th></tr></thead><tbody>';
@@ -59,8 +59,8 @@
       var scenario = codeSpans(row[0])[0];
       h += '<tr><th scope="row">' + code(scenario) + '</th><td>' + AX.markdown(row[1]).html + '</td><td>' + coverage(scenario) + '</td></tr>';
     });
-    h += '</tbody></table></div><h2>Scenarios for other suites</h2>';
-    h += '<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Suite</th><th scope="col">Scenario</th><th scope="col">Trace</th></tr></thead><tbody>';
+    h += '</tbody></table></div><h2>Scenarios for other profiles</h2>';
+    h += '<div class="table-wrap"><table class="data"><thead><tr><th scope="col">Profile</th><th scope="col">Scenario</th><th scope="col">Trace</th></tr></thead><tbody>';
     otherSuites.forEach(function (row) {
       var suites = codeSpans(row[0]);
       // The first code span names the scenario. Additional cases follow "; and".

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
 import {
@@ -60,9 +61,14 @@ export async function loadThreads(store: MailStore, folderIri: string, offset = 
     [...messages.messages].flatMap((m) => (m.partOfThread ? [documentOf(m.partOfThread)] : [])),
     true,
   );
+  // A document loaded twice can differ between the loads (an autosave in between); the merged
+  // copies then hold two values per field, which the model reads as none. Load each once.
+  const loaded = new Set([...messages.messages].map((message) => documentOf(message.value)));
   const members = await snapshotPresent(
     store,
-    [...threads.threads].flatMap((t) => [...t.messageIris].map(documentOf)),
+    [...threads.threads]
+      .flatMap((t) => [...t.messageIris].map(documentOf))
+      .filter((url) => !loaded.has(url)),
   );
   return pageThreads(
     combine([folder.mailbox, messages, threads, members]),

@@ -3,7 +3,7 @@
 import { DataFactory, Writer } from "n3";
 import { afterEach, expect, test, vi } from "vitest";
 import { createBoundary } from "./boundary.js";
-import { createPodAuth } from "./index.js";
+import { createPodAuth, InjectedFetchError } from "./index.js";
 import { createMemoryStore, createMockOp } from "./testing.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -592,4 +592,78 @@ test("a claimed origin root is not confirmed by a 401 past the document's unread
   await boundary.learn(`${root}card#me`, new AbortController().signal);
   expect(boundary.storages()).toEqual([]);
   expect(boundary.discovery()).toEqual({ source: "none", reason: "no-storage-declared" });
+});
+
+// A host gate (`PodAuthOptions.fetch`) that refuses a discovery request fails discovery typed: the
+// refusal is never read as "transient" or "no answer", and the WebID is not marked learned.
+class OriginNotApproved extends Error {}
+const serverDescription = "https://pod.example/.well-known/solid";
+const refusedDescription = (request: Request) => request.url === serverDescription;
+const refusedAncestorHead = (request: Request) => request.method === "HEAD" && request.url === root;
+
+test.each([
+  ["description GET", refusedDescription],
+  ["ancestor HEAD", refusedAncestorHead],
+])("a host refusal of the %s rejects learn() typed and learns nothing", async (_name, refuse) => {
+  let refusing = true;
+  const s = server(cssDefault);
+  const boundary = createBoundary(
+    {},
+    {
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        if (refusing && refuse(request))
+          throw new InjectedFetchError(new OriginNotApproved("refused"));
+        return await s.fetch(request);
+      },
+    },
+  );
+  const failure = await boundary
+    .learn(webId, new AbortController().signal)
+    .catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(InjectedFetchError);
+  expect(boundary.discovery()).toBeUndefined();
+  expect(boundary.storages()).toEqual([]);
+  // Not marked learned: the same WebID is discovered again once the host allows the request.
+  refusing = false;
+  await boundary.learn(webId, new AbortController().signal);
+  expect(boundary.discovery()).toEqual({ source: "storage-type", root });
+});
+
+test.each([
+  ["description GET", refusedDescription],
+  ["ancestor HEAD", refusedAncestorHead],
+])("end to end: a refused %s fails login with InjectedFetchError, and login succeeds once allowed", async (_name, refuse) => {
+  const op = createMockOp({ webId, storages: [] });
+  const route = async (request: Request) => (await cssDefault(request)) ?? op.fetch(request);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    route(new Request(input, init)),
+  );
+  let refusing = true;
+  const gated: string[] = [];
+  const auth = createPodAuth({
+    clientId: op.clientId,
+    redirectUri: op.redirectUri,
+    storage: { sessions: createMemoryStore(), caches: createMemoryStore() },
+    ui: { getWebId: async () => webId, getCode: op.getCode },
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      gated.push(`${request.method} ${request.url}`);
+      if (refusing && refuse(request)) throw new OriginNotApproved("refused");
+      const response = await route(request);
+      // The platform fetch reports the final URL; these fixtures are built without one.
+      return Object.defineProperty(response, "url", { value: request.url });
+    },
+  });
+  const failure = await auth.login({ webId }).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(InjectedFetchError);
+  expect((failure as InjectedFetchError).cause).toBeInstanceOf(OriginNotApproved);
+  expect(await auth.identity()).toBeNull();
+  expect(gated.some((entry) => entry.endsWith(serverDescription) || entry === `HEAD ${root}`)).toBe(
+    true,
+  );
+  refusing = false;
+  const identity = await auth.login({ webId });
+  expect(identity.storageDiscovery).toEqual({ source: "storage-type", root });
+  expect(identity.storages).toEqual([root]);
 });
