@@ -288,12 +288,21 @@ export class ShopHttpTransport {
   }
 
   confirmReceipt(order: StoredShopOrder, receipt: PayeeReceipt) {
+    return this.confirmTransfer(order, receipt.txHash);
+  }
+
+  confirmExpiredTransfer(order: StoredShopOrder, txHash: string) {
+    return this.confirmTransfer(order, txHash, true);
+  }
+
+  private confirmTransfer(order: StoredShopOrder, txHash: string, requireExpired = false) {
     return confirmTransferOnChain({
       rpcUrl: this.rpcUrl,
       fetch: this.rpcFetch,
-      txHash: receipt.txHash,
+      txHash,
       expected: this.chainOrder(order),
       minimumConfirmations: this.minimumConfirmations,
+      requireExpired,
     });
   }
 }

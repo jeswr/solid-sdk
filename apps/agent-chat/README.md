@@ -111,7 +111,7 @@ pnpm run preview --mode real --host localhost --port 4173 --strictPort
 
 Open `/?mode=test-real`. The app navigates to `test-real.html` with the query intact so
 the browser can apply its dedicated CSP. Adding `demo=1` selects demo and its original
-policy. The real build writes to `dist-real`. Standard, Pages and standalone artifact
+policy. The real build writes to `.real-deploy/dist`. Standard, Pages and standalone artifact
 builds exclude the mode.
 
 The real build accepts these public configuration values. Use HTTPS, or HTTP on
@@ -137,23 +137,40 @@ identity provider. The model proxy runs in the window.
 Set both shop identity pins for a shared deployment. Obtain the payee address and receipt
 key thumbprint from the shop operator. Errand checks both configured pins before signing.
 
-Serve `dist-real` at the exact configured origin and Vite base path. The build emits
+Serve `.real-deploy/dist` at the exact configured origin and Vite base path. The build emits
 `clientid.jsonld` with its absolute Client ID and exact `errand-auth-callback.html`
 redirect. Serve the document as `application/ld+json`, publicly reachable by the
 Solid identity provider, and serve the callback without forwarding it to the main app.
 The loopback HTTP build uses dynamic client registration with the local provider.
 Apply the build's `_headers` rule to the named worker script. Vite preview applies
-it automatically. For Vercel, link `apps/agent-chat` to the separate test-real project and
-run `pnpm run build:real` with that project's settings. The build writes Vercel Build Output
-API v3 files under `.vercel/output`, including the worker CSP route in `config.json` and
-the site under `static/`. Deploy that output from `apps/agent-chat` with
-`vercel deploy --prebuilt --prod`.
+it automatically.
+
+Vercel deployment requires Jesse's approval. Build with the approved test-real
+project's settings. The build stages Vercel Build Output API v3 files, including
+the worker CSP route and static site, under `.real-deploy/.vercel/output`. From
+`apps/agent-chat`, deploy a preview with the project name and team slug supplied
+explicitly.
+
+```bash
+node scripts/deploy-real.mjs --project errand-test-real --scope team-slug
+```
+
+The script links the isolated staging directory and rejects a link to the public
+app's project ID when the public link is present. Add `--prod` only for an
+approved production deployment on the test-real project.
+
 The worker checks for an enforced `connect-src` block on the pod and identity
 provider before opening the session. Set `VITE_ERRAND_OIDC_ORIGIN` when the
 provider has a separate origin. The signed-in issuer must match the pod or the
 configured identity-provider origin. If your host sets a CSP header on `test-real.html`,
 allow the configured service origins and same-origin workers. The worker and
 window share access to same-origin IndexedDB.
+
+Reconcile a held payment using its original quote, shop identity and confirmation
+depth. If a configuration change prevents recovery, Errand lists the held order IDs.
+After the authorization window ends, a confirmed transfer with no verified receipt
+offers **Abandon this hold**. A passkey check records the transfer as paid without
+a receipt and clears the hold. The amount stays counted as spent.
 
 Test mode signs in with a WebID and uses a separate device passkey. The worker
 creates a Base Sepolia test wallet in IndexedDB and shows only its address and

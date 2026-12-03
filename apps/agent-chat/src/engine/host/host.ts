@@ -272,6 +272,7 @@ export class EngineHost {
   #pendingSpend?: string;
   #realMarket?: ReturnType<typeof networkedWorld>;
   #realHolds = new Map<string, HeldRealPayment>();
+  #abandonablePayments = new Map<string, string>();
   #realPaymentsRestored = false;
   #wallet?: TestWalletView;
   #realPaymentNotice?: string;
@@ -553,6 +554,12 @@ export class EngineHost {
         !!this.#pendingSpend ||
         (!this.#realPaymentsRestored && !!this.#counterSeal))
     );
+  }
+
+  get abandonablePayments() {
+    return import.meta.env.MODE === "real"
+      ? [...this.#abandonablePayments].map(([orderId, txHash]) => ({ orderId, txHash }))
+      : [];
   }
 
   meters() {
@@ -1843,7 +1850,7 @@ export class EngineHost {
 
   async #authorize(
     bytes: Uint8Array<ArrayBuffer>,
-    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+    kind: Parameters<Authorize>[1],
     challenge: string,
     ceremony?: Authorize,
   ): Promise<void> {
@@ -1907,7 +1914,7 @@ export class EngineHost {
 
   async #authorizedSign(
     value: object,
-    kind: Parameters<NonNullable<EngineOpenOptions["authorize"]>>[1],
+    kind: Parameters<typeof sign>[2] & Parameters<Authorize>[1],
     authorize?: Authorize,
     recheck?: () => void,
   ): Promise<string> {
@@ -1937,6 +1944,7 @@ export class EngineHost {
       this.#counterSeal = undefined;
       this.#pendingSpend = undefined;
       this.#realHolds.clear();
+      this.#abandonablePayments.clear();
       this.#realPaymentsRestored = false;
       this.#realPaymentNotice = undefined;
       this.#testSpend = 0;
@@ -3255,6 +3263,7 @@ export class EngineHost {
       ? await cursor.archive(() => storage.load())
       : cursor.ledger.entries();
     const purchases = new Map<string, SettledPurchase>();
+    const paidWithoutReceipt = new Map<string, number>();
     const holds = new Map<string, HeldRealPayment>();
     const resolved = new Set<string>();
     for (const { record } of entries) {
@@ -3270,16 +3279,30 @@ export class EngineHost {
       }
       if (record.type === "errand-x402-unused" && typeof record.orderId === "string")
         resolved.add(record.orderId);
+      if (
+        record.type === "errand-x402-paid-without-receipt" &&
+        typeof record.orderId === "string" &&
+        typeof record.minor === "number"
+      ) {
+        paidWithoutReceipt.set(record.orderId, record.minor);
+        resolved.add(record.orderId);
+      }
     }
     // Signing is durable before the ledger commit. Recover that gap, including an accepted
     // order whose receipt has yet to reach the shopper ledger and spending meter.
     for (const hold of await market.signedPayments())
       if (!holds.has(hold.orderId)) holds.set(hold.orderId, hold);
-    for (const orderId of resolved) holds.delete(orderId);
+    for (const orderId of resolved) {
+      holds.delete(orderId);
+      this.#abandonablePayments.delete(orderId);
+    }
     const receipts = [...purchases.values()];
-    this.#testSpend = receipts.reduce((spent, { receipt }) => spent + receipt.total.minor, 0);
+    this.#testSpend =
+      receipts.reduce((spent, { receipt }) => spent + receipt.total.minor, 0) +
+      [...paidWithoutReceipt.values()].reduce((spent, minor) => spent + minor, 0);
     this.#receipts = receipts.slice(-RECENT_RECEIPTS);
     this.#realHolds = holds;
+    if (!holds.size) this.#realPaymentNotice = undefined;
     this.#realPaymentsRestored = true;
   }
 
@@ -3317,20 +3340,19 @@ export class EngineHost {
     const market = this.#realMarket;
     if (!market) return false;
     let released = false;
+    const configurationChanges: string[] = [];
+    const notices: string[] = [];
+    this.#abandonablePayments.clear();
     for (const hold of this.#realHolds.values()) {
       try {
-        const purchase = await market.readPurchase(hold.reference);
-        if (!purchase) continue;
         const result = await market.reconcile(
-          purchase,
-          hold.orderId,
-          hold.binding,
+          hold,
           SAM,
           this.#world.party(SAM).actorKey,
           this.#now,
         );
         if (result.state === "completed" && "receiptJws" in result && result.receiptJws) {
-          this.#recordRealReceipt(purchase, hold, result.txHash, result.receiptJws);
+          this.#recordRealReceipt(result.purchase, hold, result.txHash, result.receiptJws);
         } else if (result.state === "finalized-unused") {
           const { blockHash, blockNumber, timestamp } = result.finalizedBlock;
           this.#spendLedger().append(
@@ -3343,8 +3365,16 @@ export class EngineHost {
           );
           released = this.#releaseRealReservation(hold.orderId) || released;
         } else {
-          if (result.state === "settled-without-receipt")
-            this.#realPaymentNotice = `The test transfer ${result.txHash} has no verified shop receipt.`;
+          if (
+            result.state === "configuration-changed" ||
+            ("configurationChanged" in result && result.configurationChanged)
+          )
+            configurationChanges.push(hold.orderId);
+          if (result.state === "settled-without-receipt") {
+            notices.push(`The test transfer ${result.txHash} has no verified shop receipt.`);
+            if ("confirmation" in result && result.confirmation)
+              this.#abandonablePayments.set(hold.orderId, result.txHash);
+          }
           continue;
         }
         this.#realHolds.delete(hold.orderId);
@@ -3352,7 +3382,11 @@ export class EngineHost {
         // Keep this hold while continuing to reconcile any other orders.
       }
     }
-    if (!this.#realHolds.size) this.#realPaymentNotice = undefined;
+    if (configurationChanges.length)
+      notices.push(
+        `Cannot reconcile: configuration changed for orders ${configurationChanges.join(", ")}.`,
+      );
+    this.#realPaymentNotice = notices.join(" ") || undefined;
     return released;
   }
 
@@ -3365,6 +3399,53 @@ export class EngineHost {
       this.#refreshAfterRelease = await this.#reconcileRealPayments();
     });
     this.#refreshWallet();
+  }
+
+  async abandonPaymentHold(orderId: string, authorize?: Authorize) {
+    if (import.meta.env.MODE !== "real" || !this.#realMarket) return;
+    const market = this.#realMarket;
+    await this.#step("Record a test payment without a shop receipt", async () => {
+      await this.#verifyPaymentState();
+      const hold = this.#realHolds.get(orderId);
+      const transaction = this.#abandonablePayments.get(orderId);
+      if (!hold || !transaction) throw new Error("This test payment hold cannot be abandoned.");
+      const type = "errand-x402-paid-without-receipt";
+      const bytes = encodePayload({
+        type,
+        orderId,
+        binding: hold.binding,
+        transaction,
+        minor: hold.minor,
+        nonce: newUrn(),
+      });
+      await this.#authorize(bytes, type, await signingChallenge(bytes), authorize);
+      await this.#guard();
+      await this.#verifyPaymentState();
+      const result = await market.reconcile(hold, SAM, this.#world.party(SAM).actorKey, this.#now);
+      if (
+        result.state !== "settled-without-receipt" ||
+        result.txHash !== transaction ||
+        !("confirmation" in result) ||
+        !result.confirmation
+      )
+        throw new Error("The confirmed test payment without a receipt could not be verified.");
+      await this.#guard();
+      if (this.#closed) throw new Error("The shopping session is closed.");
+      const { blockHash, blockNumber } = result.confirmation;
+      this.#spendLedger().append(
+        {
+          type,
+          orderId,
+          transaction,
+          minor: hold.minor,
+          blockHash,
+          blockNumber: String(blockNumber),
+        },
+        this.#now().toISOString(),
+      );
+      // Rebuild the held and spent amounts from the new ledger entry after the checkpoint.
+      this.#realPaymentsRestored = false;
+    });
   }
 
   async #buy(productId: string, variant?: string, chatId?: string): Promise<PurchaseProgress> {

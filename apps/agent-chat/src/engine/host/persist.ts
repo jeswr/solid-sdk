@@ -82,7 +82,7 @@ export async function signingChallenge(bytes: Uint8Array<ArrayBuffer>): Promise<
 
 export type Authorize = (
   bytes: Uint8Array<ArrayBuffer>,
-  kind: SignedKind,
+  kind: SignedKind | "errand-x402-paid-without-receipt",
   challenge: string,
 ) => Promise<AuthorizationResult>;
 

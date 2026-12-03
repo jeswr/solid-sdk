@@ -2,6 +2,7 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils.js";
 import { digestOf } from "../../core/canonical.js";
+import type { PublicKeyRecord } from "../../mechanisms/jws.js";
 import { PaymentFacts } from "../../model/payment.js";
 import {
   type AdapterProfile,
@@ -51,6 +52,7 @@ import {
   paymentRequirementsSchema,
 } from "./objects.js";
 import {
+  CONFIRMATION_DEPTHS,
   OnchainEvidenceError,
   type TransferConfirmation,
   type TransferReconciliation,
@@ -146,6 +148,15 @@ export type ShopResourceState =
 /** Generate a wallet key for the Base Sepolia payer using the existing secp256k1 provider. */
 export const newTestnetWalletKey = () => secp256k1.utils.randomSecretKey();
 
+function shopReceiptPolicy(minimumConfirmations: number, { alg, kid, publicJwk }: PublicKeyRecord) {
+  return digestOf([minimumConfirmations, alg, kid, publicJwk]);
+}
+
+/** Recover an older order's confirmation depth from its policy commitment and shop identity. */
+export function storedShopConfirmationDepth(policy: string, identity: PublicKeyRecord) {
+  return CONFIRMATION_DEPTHS.find((depth) => shopReceiptPolicy(depth, identity) === policy);
+}
+
 /** Use the lifted invoice ID as the checked payment reference. */
 export function x402HttpInvoiceId(
   invoice: string,
@@ -173,8 +184,10 @@ export class X402Suite implements SettlementSuite {
       if (profile.currency !== "USD" && profile.currency !== "USDC") invalid();
       this.transport = new ShopHttpTransport(profile.http);
       this.httpOrders = profile.http.orders;
-      const { alg, kid, publicJwk } = profile.merchant.identity;
-      this.receiptPolicy = digestOf([profile.http.minimumConfirmations, alg, kid, publicJwk]);
+      this.receiptPolicy = shopReceiptPolicy(
+        profile.http.minimumConfirmations,
+        profile.merchant.identity,
+      );
       // Pin the actor, account and public receipt key for the lifetime of this suite.
       const { now, admit, currency, keyStatement, merchant, payer } = profile;
       this.profile = {

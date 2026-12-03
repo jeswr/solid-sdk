@@ -51,6 +51,7 @@ export function readHostView(host: EngineHost) {
           wallet: host.wallet,
           testSpend: host.testSpend,
           canReconcilePayment: host.canReconcilePayment,
+          abandonablePayments: host.abandonablePayments,
         }
       : {}),
     notices: host.notices,
@@ -106,7 +107,12 @@ function commands(
     searchProducts: host.tools.searchProducts,
     buyProduct: host.tools.buyProduct,
     explainRules: host.tools.explainRules,
-    ...(import.meta.env.MODE === "real" ? { reconcilePayment: () => host.reconcilePayment() } : {}),
+    ...(import.meta.env.MODE === "real"
+      ? {
+          reconcilePayment: () => host.reconcilePayment(),
+          abandonPaymentHold: (orderId: string) => host.abandonPaymentHold(orderId, authorize),
+        }
+      : {}),
 
     compareLenders: host.tools.compareLenders,
     applyForDecision: host.tools.applyForDecision,

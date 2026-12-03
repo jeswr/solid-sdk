@@ -1,8 +1,17 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-flag)
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "vite";
 import { expect, it, vi } from "vitest";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
@@ -10,7 +19,7 @@ import { bundledWorker } from "./helpers/worker.js";
 
 const marker = "Test money only";
 const testRealCode =
-  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
+  /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
@@ -22,6 +31,7 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
   const origin = "https://errand.example";
   const pinnedPayTo = `0x${"ef".repeat(20)}`;
   const pinnedKid = "b".repeat(43);
+  const configFile = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("GITHUB_SHA", "real-bundle-test");
   vi.stubEnv("APP_BASE_PATH", "/");
@@ -37,9 +47,27 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
   vi.stubEnv("VITE_ERRAND_OIDC_ORIGIN", "https://issuer.example");
   try {
     for (const mode of ["production", "artifact", "real"]) {
-      const outDir = join(root, mode);
+      const outDir = join(root, mode === "real" ? ".real-deploy/dist" : mode);
+      if (mode === "real") {
+        mkdirSync(join(root, ".vercel/output"), { recursive: true });
+        mkdirSync(join(root, "dist"));
+        writeFileSync(join(root, ".vercel/project.json"), "public app link");
+        writeFileSync(join(root, ".vercel/output/config.json"), "public app output");
+        writeFileSync(join(root, "dist/index.html"), "public app bundle");
+        copyFileSync(new URL("../index.html", import.meta.url), join(root, "index.html"));
+        symlinkSync(
+          fileURLToPath(new URL("../src", import.meta.url)),
+          join(root, "src"),
+          "junction",
+        );
+      }
       const base = mode === "real" ? "/test-app/" : undefined;
-      await build({ mode, base, logLevel: "error", build: { outDir } });
+      await build({
+        mode,
+        base,
+        logLevel: "error",
+        ...(mode === "real" ? { root, configFile } : { build: { outDir } }),
+      });
       const assets = readdirSync(outDir, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile())
         .map(({ name, parentPath }) => readFileSync(join(parentPath, name), "utf8"))
@@ -78,11 +106,16 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
           `${workerPath}\n  Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'none'; connect-src https://shop.example https://rpc.example\n`,
         );
         expect(readdirSync(outDir)).not.toContain("vercel.json");
-        const output = join(root, ".vercel/output");
+        const output = join(root, ".real-deploy/.vercel/output");
+        expect(readFileSync(join(root, ".vercel/project.json"), "utf8")).toBe("public app link");
+        expect(readFileSync(join(root, "dist/index.html"), "utf8")).toBe("public app bundle");
+        expect(readFileSync(join(root, ".vercel/output/config.json"), "utf8")).toBe(
+          "public app output",
+        );
         const vercel = JSON.parse(readFileSync(join(output, "config.json"), "utf8"));
         expect(vercel).toMatchObject({ version: 3 });
         expect(JSON.parse(readFileSync(join(output, "builds.json"), "utf8"))).toEqual({
-          target: "production",
+          target: "preview",
           builds: [],
         });
         expect(vercel.routes).toMatchObject([
@@ -149,6 +182,18 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(readdirSync(root)).not.toContain(".vercel");
       }
     }
+    await expect(
+      build({ mode: "real", logLevel: "silent", build: { outDir: join(root, "production") } }),
+    ).rejects.toThrow(/dedicated \.real-deploy\/dist/);
+    const realVercel = join(root, ".real-deploy/.vercel");
+    rmSync(realVercel, { recursive: true });
+    symlinkSync(join(root, ".vercel"), realVercel, "junction");
+    await expect(build({ mode: "real", root, configFile, logLevel: "silent" })).rejects.toThrow(
+      /dedicated \.real-deploy\/dist/,
+    );
+    expect(readFileSync(join(root, ".vercel/output/config.json"), "utf8")).toBe(
+      "public app output",
+    );
     vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", "https://errand.example/wrong-path");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       /^Invalid VITE_ERRAND_REAL_ORIGIN\./,

@@ -259,6 +259,16 @@ export class WorkerHost {
     return import.meta.env.MODE === "real" ? this.#call("reconcilePayment", []) : Promise.resolve();
   }
 
+  get abandonablePayments() {
+    return import.meta.env.MODE === "real" ? (this.#view.abandonablePayments ?? []) : [];
+  }
+
+  abandonPaymentHold(orderId: string, authorize = this.authorize) {
+    return import.meta.env.MODE === "real"
+      ? this.#call("abandonPaymentHold", [orderId], authorize)
+      : Promise.resolve();
+  }
+
   get counterStatus() {
     return import.meta.env.MODE === "real" ? this.#view.counterStatus : undefined;
   }

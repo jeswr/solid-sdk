@@ -18,7 +18,6 @@ import {
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
 import { afterEach, expect, it, vi } from "vitest";
 import { EngineHost } from "../src/engine/host/host.js";
-import { RuntimeCursor } from "../src/engine/host/persist.js";
 import { PROVIDER } from "../src/engine/host/world.js";
 import { GenerationConflict, type TestRealTransaction } from "../src/engine/storage.js";
 import type { FromHost } from "../src/engine/worker/protocol.js";
@@ -52,6 +51,8 @@ async function fixture(
     missing?: boolean;
     expiresUnused?: boolean;
     clockSkew?: number;
+    chainExpired?: boolean;
+    walletKey?: unknown;
   } = {},
 ) {
   vi.stubEnv("MODE", "real");
@@ -68,6 +69,7 @@ async function fixture(
   const key = await signingKey();
   const wrongKey = await signingKey();
   const table = new Map<string, unknown>();
+  if (options.walletKey) table.set("x402:wallet", options.walletKey);
   const transaction: TestRealTransaction = async (_mode, run) =>
     run({
       async get<T>(id: string) {
@@ -237,7 +239,13 @@ async function fixture(
         number: quantity(height),
         hash: blockHash,
         timestamp: quantity(
-          height >= 35 ? epoch + 62 : height >= 32 ? epoch : height >= 30 ? epoch - 2 : epoch - 35,
+          height >= 35 || (height > 32 && options.chainExpired)
+            ? epoch + 62
+            : height >= 32
+              ? epoch
+              : height >= 30
+                ? epoch - 2
+                : epoch - 35,
         ),
       });
     }
@@ -544,50 +552,233 @@ it("restores an unconfirmed hold before spending after an unverifiable reload", 
   }
 });
 
-it("keeps an earlier order held when the second order gets a verified receipt", async () => {
+it("uses the order's original receipt policy and identity pins on reload", async () => {
   const f = await fixture({ receipt: "absent" });
-  const prepare = RuntimeCursor.prototype.prepareCheckpoint;
-  const prior = {
-    type: "errand-spend-intent",
-    id: "urn:test:earlier-intent",
-    orderId: "urn:test:earlier-order",
-    reference: "urn:test:earlier-reference",
-    binding: "sha-256:earlier",
-    minor: 2,
-    agreement: "urn:test:earlier-agreement",
-  };
-  let inserted = false;
-  const checkpoint = vi
-    .spyOn(RuntimeCursor.prototype, "prepareCheckpoint")
-    .mockImplementation(function (this: RuntimeCursor, ...args) {
-      if (
-        !inserted &&
-        Object.values(this.state.load().pending).some(({ intent }) => intent.action === "pay")
-      ) {
-        // Model the authenticated ledger a previous version could leave with an older unresolved order.
-        this.ledger.append(prior, args[0]);
-        inserted = true;
-      }
-      return prepare.apply(this, args);
-    });
   try {
     expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
-    expect(inserted).toBe(true);
-    checkpoint.mockRestore();
     expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
-    expect(f.host.receipts()).toEqual([]);
   } finally {
     await f.host.close();
+  }
+  vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "32");
+  vi.stubEnv("VITE_ERRAND_SHOP_PAYTO", `0x${"ab".repeat(20)}`);
+  vi.stubEnv("VITE_ERRAND_SHOP_RECEIPT_KID", "a".repeat(43));
+  f.options.receipt = undefined;
+  const restored = await f.open();
+  try {
+    expect(restored.receipts()).toMatchObject([{ receipt: { transaction: txHash } }]);
+    expect(restored.canReconcilePayment).toBe(false);
+    expect(f.paid.mock.calls).toHaveLength(2);
+    expect(f.paid.mock.calls[0]).toEqual(f.paid.mock.calls[1]);
+  } finally {
+    await restored.close();
+  }
+});
+
+it("checks the original confirmation depth against a saved receipt after a shop-origin change", async () => {
+  const f = await fixture({ confirmations: 1 });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await f.host.close();
+  }
+  vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "https://replacement-shop.example");
+  vi.stubEnv("VITE_ERRAND_MIN_CONFIRMATIONS", "1");
+  const restored = await f.open();
+  try {
+    expect(restored.receipts()).toEqual([]);
+    expect(restored.canReconcilePayment).toBe(true);
+    f.options.confirmations = 3;
+    await restored.reconcilePayment();
+    expect(restored.receipts()).toMatchObject([{ receipt: { transaction: txHash } }]);
+    expect(restored.canReconcilePayment).toBe(false);
+    expect(f.paid).toHaveBeenCalledOnce();
+  } finally {
+    await restored.close();
+  }
+});
+
+it("lists the original order if the new shop origin prevents receipt recovery", async () => {
+  const f = await fixture({ receipt: "absent" });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await f.host.close();
+  }
+  const [orderKey] = [...f.table.keys()].filter((id) => id.startsWith("x402:order:"));
+  if (!orderKey) throw new Error("Expected a signed order.");
+  vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "https://replacement-shop.example");
+  f.options.missing = true;
+  const restored = await f.open();
+  try {
+    const notice = restored.notices.join(" ");
+    expect(notice).toMatch(/cannot reconcile: configuration changed/i);
+    expect(notice).toContain(orderKey.slice("x402:order:".length));
+    expect(restored.canReconcilePayment).toBe(true);
+    f.options.missing = false;
+    await restored.reconcilePayment();
+    expect(restored.notices.join(" ")).toContain(txHash);
+    expect(f.paid).toHaveBeenCalledOnce();
+  } finally {
+    await restored.close();
+  }
+});
+
+it("keeps an earlier signed order held when the second order gets a verified receipt", async () => {
+  const earlier = await fixture({ receipt: "absent" });
+  try {
+    expect(await earlier.host.tools.buyProduct("postcard")).toMatchObject({ status: "approval" });
+    expect(await approve(earlier.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await earlier.host.close();
+  }
+  const f = await fixture({ receipt: "absent", walletKey: earlier.table.get("x402:wallet") });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await f.host.close();
+  }
+  // Model an additional unresolved order alongside the authenticated ledger's active order.
+  for (const [id, row] of earlier.table) {
+    if (id !== "x402:wallet") f.table.set(id, row);
   }
   f.options.receipt = undefined;
   const restored = await f.open();
   try {
     expect(restored.receipts()).toMatchObject([{ receipt: { transaction: txHash } }]);
-    expect(restored.notices.join(" ")).toContain("0.02 USDC");
+    expect(restored.notices.join(" ")).toContain("0.05 USDC");
+    expect(restored.notices.join(" ")).not.toMatch(/configuration changed/i);
     expect(restored.canReconcilePayment).toBe(true);
     await expect(restored.tools.buyProduct("postcard")).rejects.toThrow(/Reconcile/);
     expect(f.paid.mock.calls).toHaveLength(2);
     expect(f.paid.mock.calls[0]).toEqual(f.paid.mock.calls[1]);
+  } finally {
+    await restored.close();
+  }
+});
+
+it("keeps and identifies a hold whose saved quote format is unreadable", async () => {
+  const f = await fixture({ receipt: "absent" });
+  try {
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "approval" });
+    expect(await approve(f.host)).toMatchObject({ purchase: { status: "blocked" } });
+  } finally {
+    await f.host.close();
+  }
+  const [orderKey] = [...f.table.keys()].filter((id) => id.startsWith("x402:order:"));
+  const [quoteKey] = [...f.table.keys()].filter((id) => id.startsWith("x402:quote:"));
+  if (!orderKey || !quoteKey) throw new Error("Expected a signed order and quote.");
+  f.table.set(quoteKey, { format: "unrecognized" });
+  const restored = await f.open();
+  try {
+    const notice = restored.notices.find((notice) =>
+      /cannot reconcile: configuration changed/i.test(notice),
+    );
+    expect(notice).toContain(orderKey.slice("x402:order:".length));
+    expect(restored.canReconcilePayment).toBe(true);
+    expect(f.paid).toHaveBeenCalledOnce();
+  } finally {
+    await restored.close();
+  }
+});
+
+it("abandons an expired, confirmed hold through the worker only with a verified passkey", async () => {
+  const f = await fixture({ receipt: "absent" });
+  const worker = await WorkerHost.open(
+    channelWorker(async () => f.host),
+    {
+      mode: "test-real",
+      commit: "abandon-hold",
+    },
+  );
+  try {
+    await f.host.setMandate(
+      f.host.mandateDraft({
+        store: PROVIDER,
+        kind: "monthly",
+        limit: { minor: 10, currency: "USD" },
+      }),
+      verify,
+    );
+    expect(await f.host.tools.buyProduct("sticker")).toMatchObject({ status: "blocked" });
+    const [orderKey] = [...f.table.keys()].filter((id) => id.startsWith("x402:order:"));
+    if (!orderKey) throw new Error("Expected a signed order.");
+    const orderId = orderKey.slice("x402:order:".length);
+    const ceremony = vi.fn(verify);
+
+    f.options.chainExpired = true;
+    await worker.reconcilePayment();
+    expect(worker.abandonablePayments).toEqual([]);
+    await expect(worker.abandonPaymentHold(orderId, ceremony)).rejects.toThrow(
+      /cannot be abandoned/i,
+    );
+    expect(ceremony).not.toHaveBeenCalled();
+    f.options.chainExpired = false;
+    f.expire();
+    await worker.reconcilePayment();
+    expect(worker.abandonablePayments).toEqual([]);
+    f.options.chainExpired = true;
+    f.options.confirmations = 2;
+    await worker.reconcilePayment();
+    expect(worker.abandonablePayments).toEqual([]);
+    f.options.confirmations = 3;
+    await worker.reconcilePayment();
+    expect(worker.abandonablePayments).toEqual([{ orderId, txHash }]);
+
+    await expect(worker.abandonPaymentHold(orderId)).rejects.toThrow(/passkey/i);
+    await expect(
+      worker.abandonPaymentHold(orderId, async () => ({ status: "cancelled" })),
+    ).rejects.toThrow(/passkey/i);
+    await expect(
+      worker.abandonPaymentHold(orderId, async () => ({
+        status: "verified",
+        challenge: "unbound",
+      })),
+    ).rejects.toThrow(/passkey/i);
+    expect(worker.canReconcilePayment).toBe(true);
+    expect(worker.testSpend).toBe(0);
+    const dispatches = f.paid.mock.calls.length;
+    await expect(
+      worker.abandonPaymentHold(orderId, async (...args) => {
+        f.options.confirmations = 2;
+        return verify(...args);
+      }),
+    ).rejects.toThrow(/could not be verified/i);
+    expect(worker.canReconcilePayment).toBe(true);
+    expect(worker.testSpend).toBe(0);
+    f.options.confirmations = 3;
+    await worker.reconcilePayment();
+    const commit = f.storage.commit.bind(f.storage);
+    const saving = vi.spyOn(f.storage, "commit").mockImplementation((...args) => {
+      expect(f.host.canReconcilePayment).toBe(true);
+      expect(f.host.testSpend).toBe(0);
+      return commit(...args);
+    });
+    await worker.abandonPaymentHold(orderId, ceremony);
+    expect(saving).toHaveBeenCalledOnce();
+    saving.mockRestore();
+    expect(ceremony).toHaveBeenCalledOnce();
+    expect(worker.abandonablePayments).toEqual([]);
+    expect(worker.canReconcilePayment).toBe(false);
+    expect(worker.testSpend).toBe(1);
+    expect(worker.meters()[0]?.used.minor).toBe(1);
+    expect(worker.receipts()).toEqual([]);
+    expect(f.paid).toHaveBeenCalledTimes(dispatches);
+    const { snapshot } = await f.storage.load();
+    expect(JSON.stringify(snapshot)).toContain("errand-x402-paid-without-receipt");
+    expect(JSON.stringify(snapshot)).not.toContain("errand-x402-unused");
+  } finally {
+    await worker.close();
+  }
+  const restored = await f.open();
+  try {
+    expect(restored.canReconcilePayment).toBe(false);
+    expect(restored.testSpend).toBe(1);
+    expect(restored.meters()[0]?.used.minor).toBe(1);
+    expect(restored.receipts()).toEqual([]);
   } finally {
     await restored.close();
   }

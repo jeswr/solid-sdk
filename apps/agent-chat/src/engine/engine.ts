@@ -649,6 +649,7 @@ export class Engine {
             wallet: host.wallet,
             testSpend: host.testSpend,
             canReconcilePayment: host.canReconcilePayment,
+            abandonablePayments: host.abandonablePayments,
           }
         : {}),
       usedLive: host.usedLive || this.#state.usedLive,
@@ -1140,6 +1141,11 @@ export class Engine {
     } catch (error) {
       this.reportError(error);
     }
+  }
+
+  async abandonPaymentHold(orderId: string, authorize: Authorize) {
+    if (import.meta.env.MODE === "real")
+      await this.#project(() => this.#getHost().abandonPaymentHold(orderId, authorize));
   }
 
   #purchase(chatId: string, progress: PurchaseProgress) {

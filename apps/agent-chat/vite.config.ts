@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5 (smoke fix)
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import react from "@vitejs/plugin-react";
@@ -108,6 +108,7 @@ const devHtml: Plugin = {
 };
 
 const realWorkerPrefix = "assets/errand-worker-";
+const realOutDir = ".real-deploy/dist";
 const cspHeader = "Content-Security-Policy";
 
 function previewWorkerPolicy(): Plugin {
@@ -197,6 +198,15 @@ function testRealHtml(env: Record<string, string>): Plugin {
   return {
     name: "errand-test-real-html",
     configResolved(config) {
+      const dir = resolve(config.root, config.build.outDir);
+      const staging = dirname(dir);
+      if (
+        dir !== resolve(config.root, realOutDir) ||
+        [staging, dir, resolve(staging, ".vercel")].some((path) =>
+          lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink(),
+        )
+      )
+        throw new Error("Build test-real into a dedicated .real-deploy/dist directory.");
       base = basePath(config.base);
     },
     generateBundle: {
@@ -284,7 +294,7 @@ function testRealHtml(env: Record<string, string>): Plugin {
       mkdirSync(output, { recursive: true });
       cpSync(dir, resolve(output, "static", `.${base}`), { recursive: true });
       writeFileSync(resolve(output, "config.json"), `${JSON.stringify(config, null, 2)}\n`);
-      writeFileSync(resolve(output, "builds.json"), '{"target":"production","builds":[]}\n');
+      writeFileSync(resolve(output, "builds.json"), '{"target":"preview","builds":[]}\n');
     },
   };
 }
@@ -337,6 +347,6 @@ export default defineConfig(async ({ mode, command, isPreview }) => ({
           rollupOptions: { output: { inlineDynamicImports: true } },
         }
       : mode === "real"
-        ? { outDir: "dist-real" }
+        ? { outDir: realOutDir }
         : {},
 }));

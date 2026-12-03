@@ -41,6 +41,7 @@ export function App({
   const [record, setRecord] = useState<string>();
   const [hiddenRequest, setHiddenRequest] = useState<string>();
   const resume = useSigning(engine.demoMode, engine.mode);
+  const abandon = useSigning(false, engine.mode);
   const [resuming, setResuming] = useState(false);
   const [opened, setOpened] = useState(false);
   const pendingTakeover = useRef<boolean | undefined>(restoring ? true : undefined);
@@ -80,7 +81,12 @@ export function App({
   const starting = !opened && !state.startupError;
   const ready = opened && !state.startupError;
   const verificationOpen = Boolean(
-    showSheet || showSetup || resume.locked || state.working || state.resetting,
+    showSheet ||
+      showSetup ||
+      resume.locked ||
+      (import.meta.env.MODE === "real" && abandon.locked) ||
+      state.working ||
+      state.resetting,
   );
 
   useLayoutEffect(() => {
@@ -238,10 +244,28 @@ export function App({
             <button
               type="button"
               onClick={() => void engine.reconcilePayment()}
-              disabled={state.working || state.readOnly || state.stopped}
+              disabled={state.working || state.readOnly || state.stopped || abandon.locked}
             >
               Reconcile test payment
             </button>
+            {state.abandonablePayments?.map(({ orderId, txHash }) => (
+              <div key={orderId}>
+                <p>
+                  Transfer <code>{txHash}</code> is confirmed. Abandoning the hold records it as
+                  spent without a shop receipt.
+                </p>
+                <button
+                  type="button"
+                  disabled={state.working || !canVerify || state.stopped || abandon.locked}
+                  onClick={() =>
+                    void abandon.sign((authorize) => engine.abandonPaymentHold(orderId, authorize))
+                  }
+                >
+                  Abandon this hold
+                </button>
+              </div>
+            ))}
+            {abandon.error && <p role="alert">{abandon.error}</p>}
           </div>
         )}
         {import.meta.env.MODE === "real" && ready && state.counterStatus === "unverifiable" && (
@@ -355,6 +379,7 @@ export function App({
       </nav>
 
       {!state.handoverPending && resume.dialog}
+      {import.meta.env.MODE === "real" && !state.handoverPending && abandon.dialog}
       {showSetup && <SetupSheet engine={engine} demoHref={demoHref} />}
       {showSheet && pending && (
         <ApprovalSheet

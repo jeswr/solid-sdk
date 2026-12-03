@@ -6,7 +6,12 @@ export type { PaymentAgreementNode, PaymentFacts } from "../../model/payment.js"
 export { publishProtocolKey, SettlementError } from "../adapter.js";
 export { addressFromKey, addressSchema } from "../eip3009.js";
 export { type HttpExchange, header } from "../http.js";
-export { newTestnetWalletKey, X402Suite, x402HttpInvoiceId } from "./index.js";
+export {
+  newTestnetWalletKey,
+  storedShopConfirmationDepth,
+  X402Suite,
+  x402HttpInvoiceId,
+} from "./index.js";
 export { accountIri } from "./lift.js";
 export { boundedFetch, readBoundedJson, transportUrl } from "./network-io.js";
 export { readTestnetUsdcBalance, verifyBaseSepoliaRpc } from "./onchain.js";

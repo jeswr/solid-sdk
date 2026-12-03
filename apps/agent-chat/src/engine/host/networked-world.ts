@@ -19,6 +19,7 @@ import {
   SettlementError,
   ShopHttpTransport,
   shopReceiptIdentity,
+  storedShopConfirmationDepth,
   transportUrl,
   verifyBaseSepoliaRpc,
   X402_HEADERS,
@@ -140,11 +141,18 @@ export function networkedWorld({
   const matchesPins = (payTo: string, receiptKid: string) =>
     (!pinnedPayTo || pinnedPayTo.toLowerCase() === payTo.toLowerCase()) &&
     (!pinnedReceiptKid || pinnedReceiptKid === receiptKid);
-  const http = () => {
-    if (!origin || !rpcUrl) throw new Error("The test payment rail is not configured.");
-    const url = transportUrl(origin);
-    if (url.origin !== origin) throw new Error("The test shop origin is invalid.");
-    return { origin, rpcUrl, minimumConfirmations, orders, fetch: fetchShop, rpcFetch: fetchShop };
+  const http = (shopOrigin = origin, depth = minimumConfirmations) => {
+    if (!shopOrigin || !rpcUrl) throw new Error("The test payment rail is not configured.");
+    const url = transportUrl(shopOrigin);
+    if (url.origin !== shopOrigin) throw new Error("The test shop origin is invalid.");
+    return {
+      origin: shopOrigin,
+      rpcUrl,
+      minimumConfirmations: depth,
+      orders,
+      fetch: fetchShop,
+      rpcFetch: fetchShop,
+    };
   };
 
   async function read(path: string): Promise<unknown> {
@@ -165,19 +173,29 @@ export function networkedWorld({
     }
   }
 
-  async function readPurchase(reference: string) {
+  async function readSavedPurchase(reference: string) {
     const saved = await transaction("readonly", (store) =>
       store.get<Quote>(`x402:quote:${reference}`),
     );
     if (!saved) return;
-    const purchase = prepare(saved);
-    if (
-      purchase.reference !== reference ||
-      new URL(purchase.request).origin !== origin ||
-      !(purchase.productId in HARD_CODED_TEST_PRODUCTS)
-    )
+    try {
+      const purchase = prepare(saved);
+      if (
+        purchase.reference !== reference ||
+        !Object.hasOwn(HARD_CODED_TEST_PRODUCTS, purchase.productId)
+      )
+        return;
+      transportUrl(purchase.request);
+      return purchase;
+    } catch {
+      // An unreadable saved quote cannot supply the original recovery configuration.
       return;
-    return purchase;
+    }
+  }
+
+  async function readPurchase(reference: string) {
+    const purchase = await readSavedPurchase(reference);
+    if (purchase && new URL(purchase.request).origin === origin) return purchase;
   }
 
   async function suite(
@@ -185,12 +203,12 @@ export function networkedWorld({
     payer: string,
     signer: SigningKey,
     now: () => Date,
-    signing: boolean,
+    options: ReturnType<typeof http>,
+    signing = false,
   ) {
     if (!wallet) throw new Error("The test wallet is unavailable.");
     const settlementKey = await wallet.open();
     const account = addressFromKey(settlementKey);
-    const options = http();
     if (signing) await verifyBaseSepoliaRpc({ rpcUrl: options.rpcUrl, fetch: options.rpcFetch });
     const keyStatement = signing
       ? await publishProtocolKey(signer, {
@@ -362,7 +380,7 @@ export function networkedWorld({
     ) {
       if (!matchesPins(purchase.payTo, purchase.identity.kid))
         throw new Error("The quote does not match the configured shop identity pins.");
-      const adapter = await suite(purchase, payer, signer, now, true);
+      const adapter = await suite(purchase, payer, signer, now, http(), true);
       await adapter.admitRequest(
         purchase.exchange,
         {
@@ -386,22 +404,45 @@ export function networkedWorld({
       };
     },
     async reconcile(
-      purchase: PreparedShopPurchase,
-      orderId: string,
-      binding: string,
+      { reference, orderId, binding }: { reference: string; orderId: string; binding: string },
       payer: string,
       signer: SigningKey,
       now: () => Date,
     ) {
       const record = await orders.get(orderId);
-      if (!record?.order || digestOf(record.order) !== binding)
-        return { state: "pending" as const };
-      const adapter = await suite(purchase, payer, signer, now, false);
-      const state = await adapter.recoverResourceReceipt(orderId);
+      const purchase = await readSavedPurchase(reference);
+      if (
+        !record?.order ||
+        !purchase ||
+        record.order.facts.invoice !== reference ||
+        record.order.resource !== purchase.request ||
+        digestOf(record.order) !== binding
+      )
+        return { state: "configuration-changed" as const };
+      const depth = storedShopConfirmationDepth(record.order.receiptPolicy, purchase.identity);
+      if (depth === undefined) return { state: "configuration-changed" as const };
+      const shopOrigin = transportUrl(purchase.request).origin;
+      const options = http(shopOrigin, depth);
+      const adapter = await suite(purchase, payer, signer, now, options);
+      // The worker CSP permits receipt retries only at the currently configured shop.
+      const state =
+        shopOrigin === origin
+          ? await adapter.recoverResourceReceipt(orderId)
+          : await adapter.reconcileResource(orderId);
+      const transport = new ShopHttpTransport(options);
+      if (state.state === "settled-without-receipt") {
+        if (!transport.expired(record.order, Math.floor(now().getTime() / 1000)))
+          return { ...state, configurationChanged: shopOrigin !== origin };
+        const confirmation = await transport
+          .confirmExpiredTransfer(record.order, state.txHash)
+          .catch(() => undefined);
+        return { ...state, confirmation };
+      }
+      if (shopOrigin !== origin && !record.receipt && state.state !== "finalized-unused")
+        return { state: "configuration-changed" as const };
       if (state.state !== "completed") return state;
       const receipt = (await orders.get(orderId))?.receipt;
       if (!receipt) return { state: "pending" as const };
-      const transport = new ShopHttpTransport(http());
       const statement = await transport.verifyReceipt(record.order, receipt.receiptJws, {
         agreement: record.reservation.agreement,
         identity: purchase.identity,
@@ -409,7 +450,7 @@ export function networkedWorld({
       });
       if (statement.txHash !== state.txHash) return { state: "pending" as const };
       await transport.confirmReceipt(record.order, statement);
-      return { ...state, receiptJws: receipt.receiptJws };
+      return { ...state, purchase, receiptJws: receipt.receiptJws };
     },
   };
 }

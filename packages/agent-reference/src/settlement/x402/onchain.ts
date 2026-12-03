@@ -191,7 +191,7 @@ async function observeChain(rpc: ChainRpc, blockNumber: bigint) {
   // Ensure the observed head still anchors the height lookup. An advancing tip is fine.
   if ((await blockAt(rpc, head.blockNumber)).hash.toLowerCase() !== head.blockHash)
     throw new OnchainEvidenceError("pending");
-  return { head, canonical };
+  return { head, canonical, headTimestamp: BigInt(latest.timestamp) };
 }
 
 async function confirm(
@@ -199,6 +199,7 @@ async function confirm(
   tx: string,
   order: ExpectedTransfer,
   minimumConfirmations: number,
+  requireExpired = false,
 ): Promise<TransferConfirmation> {
   const receipt = receiptSchema.parse(await rpc("eth_getTransactionReceipt", [tx]));
   if (receipt.transactionHash.toLowerCase() !== tx)
@@ -206,11 +207,13 @@ async function confirm(
 
   const blockNumber = BigInt(receipt.blockNumber);
   const blockHash = receipt.blockHash.toLowerCase();
-  const { head, canonical } = await observeChain(rpc, blockNumber);
+  const { head, canonical, headTimestamp } = await observeChain(rpc, blockNumber);
   if (blockHash !== canonical?.hash.toLowerCase()) throw new OnchainEvidenceError("pending");
   if (receipt.status !== "0x1") throw new OnchainEvidenceError("receipt-mismatch");
   const includedAt = BigInt(canonical.timestamp);
   const { validAfter, validBefore } = order.authorization;
+  if (requireExpired && headTimestamp < BigInt(validBefore))
+    throw new OnchainEvidenceError("pending");
   if (includedAt <= BigInt(validAfter) || includedAt >= BigInt(validBefore))
     throw new OnchainEvidenceError("receipt-mismatch");
 
@@ -257,17 +260,25 @@ export async function confirmTransferOnChain({
   txHash,
   expected,
   minimumConfirmations,
+  requireExpired,
   ...options
 }: RpcOptions & {
   txHash: string;
   expected: ExpectedTransfer;
   minimumConfirmations: number;
+  requireExpired?: boolean;
 }): Promise<TransferConfirmation> {
   if (!validConfirmationDepth(minimumConfirmations)) throw new Error("Invalid confirmation depth");
   try {
     const tx = bytes32Schema.parse(txHash).toLowerCase();
     const order = expectedSchema.parse(expected);
-    return await confirm(await baseSepoliaRpc(options), tx, order, minimumConfirmations);
+    return await confirm(
+      await baseSepoliaRpc(options),
+      tx,
+      order,
+      minimumConfirmations,
+      requireExpired,
+    );
   } catch (error) {
     if (error instanceof OnchainEvidenceError) throw error;
     throw new OnchainEvidenceError("pending");

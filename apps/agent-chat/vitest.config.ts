@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ["test/**/*.test.{ts,mjs}"],
     environment: "node",
     // The host tests run the full reference engine (several signed agents per flow). In CI
     // they share the runner with the whole engine suite: the slowest took 98 s on one gate run

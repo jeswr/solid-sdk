@@ -12,7 +12,7 @@
     "build:artifact": "vite build --mode artifact",
     "build:real": "vite build --mode real",
     "preview": "vite preview",
-    "lint": "biome check src test e2e vite.config.ts vitest.config.ts playwright.config.ts playwright.production.config.ts",
+    "lint": "biome check src test e2e scripts vite.config.ts vitest.config.ts playwright.config.ts playwright.production.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "test:e2e": "playwright test",
