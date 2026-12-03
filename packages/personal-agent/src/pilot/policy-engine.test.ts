@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 /**
  * The declared policy-module seam and the SPARQ engine's protocol handling.
@@ -193,16 +194,29 @@ describe("SPARQ engine process boundary (stand-in executables, not the evaluator
 
   it("passes the exact typed request on stdin and maps the reply", async (ctx) => {
     await needs("spawn")(ctx);
+    // The stand-in names a rule the evaluated policy holds; a rule it does not hold is refused.
+    const ruleId = (m.autonomous.permissions ?? [])[0]?.id as string;
     const [path, record] = canned({
+      api: SPARQ_DECIDE_API,
+      evaluator: identity,
+      effect: "permit",
+      matchedRules: [ruleId],
+      reasons: [],
+      unresolved: [],
+    }).split("\u0000") as [string, string];
+    const v = sparqPolicyEngine({ binary: path }).evaluate(m.autonomous, request);
+    expect(v).toMatchObject({ effect: "permit", matchedRule: ruleId });
+    const unknown = canned({
       api: SPARQ_DECIDE_API,
       evaluator: identity,
       effect: "permit",
       matchedRules: ["urn:x"],
       reasons: [],
       unresolved: [],
-    }).split("\u0000") as [string, string];
-    const v = sparqPolicyEngine({ binary: path }).evaluate(m.autonomous, request);
-    expect(v).toMatchObject({ effect: "permit", matchedRule: "urn:x" });
+    }).split("\u0000")[0] as string;
+    expect(sparqPolicyEngine({ binary: unknown }).evaluate(m.autonomous, request).effect).toBe(
+      "indeterminate",
+    );
     const sent = JSON.parse(readFileSync(record, "utf8"));
     expect(sent.policy.format).toBe("turtle");
     expect(sent.request.context.map((c: { leftOperand: string }) => c.leftOperand)).toEqual([

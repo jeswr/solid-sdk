@@ -9,7 +9,7 @@
  */
 
 import { ACCM, DCT, DPV as DPV_TERMS, requireStrongEtag } from "@jeswr/pod-access/requests-solid";
-import { grantsWithRoles, removeGrant } from "@jeswr/pod-access/roles";
+import { grantsWithRoles, removeCopiedGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { LiteralFrom, NamedNodeFrom, RequiredAs } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -166,11 +166,67 @@ export function historyFrom(dataset: DatasetCore): HistoryEntry[] {
   );
 }
 
+/** The owner's records folder: the only place a receipt or a grant record is trusted from. */
+export function recordsFolder(storage: string): string {
+  return new URL("settings/access-records/", storage).href;
+}
+
+/**
+ * The records folder isn't proven to be the owner's alone, so nothing in it is evidence of what
+ * the owner answered: anyone who can write there could have listed a real share as an approval.
+ */
+export class HistoryUntrustedError extends Error {
+  override name = "HistoryUntrustedError";
+  constructor() {
+    super("The access records folder couldn't be confirmed as private");
+  }
+}
+
+/** Says whether a folder is readable and writable by the owner alone. Fails closed. */
+export type OwnerOnlyCheck = (folder: string) => Promise<boolean>;
+
+async function requireOwnerOnly(storage: string, ownerOnly: OwnerOnlyCheck): Promise<void> {
+  let confirmed = false;
+  try {
+    confirmed = await ownerOnly(recordsFolder(storage));
+  } catch {
+    // A check that couldn't run proves nothing.
+  }
+  if (!confirmed) throw new HistoryUntrustedError();
+}
+
+/**
+ * Before an entry's records are changed: both the receipt and the grant must be documents directly
+ * inside the records folder, and the folder must pass the owner-only check.
+ */
+export async function assertTrustedRecords(
+  entry: Pick<ActiveHistoryEntry, "receipt" | "grant">,
+  storage: string,
+  ownerOnly: OwnerOnlyCheck,
+): Promise<void> {
+  const folder = recordsFolder(storage);
+  for (const url of [entry.receipt, entry.grant.url]) {
+    const name = url.startsWith(folder) ? url.slice(folder.length).split("#")[0] : "";
+    // `.`/`..` (or their encodings) would resolve to the folder or above it, and an encoded
+    // separator to somewhere a decoding server reads as another path.
+    if (!name || /[/?\\]|%(2e|2f|5c)/i.test(name) || name === "." || name === "..")
+      throw new HistoryUntrustedError();
+  }
+  await requireOwnerOnly(storage, ownerOnly);
+}
+
+/**
+ * The answered requests in the owner's records. With `ownerOnly`, records are believed only when
+ * the folder holding them passes that check; an absent or empty folder has nothing to believe.
+ */
 export async function readAccessHistory(
   fetch: typeof globalThis.fetch,
   storage: string,
+  options: { ownerOnly?: OwnerOnlyCheck } = {},
 ): Promise<HistoryEntry[]> {
-  return historyFrom(await readRecordsDataset(fetch, storage));
+  const entries = historyFrom(await readRecordsDataset(fetch, storage));
+  if (entries.length && options.ownerOnly) await requireOwnerOnly(storage, options.ownerOnly);
+  return entries;
 }
 
 export function isActiveGrant(entry: HistoryEntry): entry is ActiveHistoryEntry {
@@ -220,6 +276,25 @@ export interface RevokeOutcome {
   removed: readonly string[];
   /** Places that no longer exist (deleted), so there was nothing to remove. */
   alreadyGone: readonly string[];
+  /**
+   * Places inside a shared folder that had their own copy of the approval's access (WAC copies a
+   * folder's rules into an item when the item is first shared on its own); the copies are removed.
+   */
+  copiesRemoved: readonly string[];
+  /**
+   * Places inside a shared folder where the recipient still has access of their own, not from
+   * this approval (shared with them directly, say). The approval counts as revoked; this access is
+   * left for the owner to change in Permissions.
+   */
+  stillHeld: readonly string[];
+}
+
+/** A folder could not be checked all the way down, so copies of its access may be left. */
+export class IncompleteFolderCheckError extends Error {
+  override name = "IncompleteFolderCheckError";
+  constructor(cause?: unknown) {
+    super("Not everything inside this folder could be checked", { cause });
+  }
 }
 
 export interface RevokeHistoryOptions {
@@ -305,7 +380,11 @@ async function holdsDirectAccess(
  * no direct role any more has nothing to remove, and one that was deleted (404/410) counts as
  * already revoked. A place that can't be read is reported and left, while the others are still
  * removed. Then `removeGrant` takes the recipient's direct
- * role off the remaining places, and only once every place succeeded are the grant and receipt
+ * role off the remaining places, and for each shared folder `removeCopiedGrants` takes off the
+ * copies of that role kept in the access documents of items inside it (a WAC folder's rules are
+ * copied into an item when the item is first shared on its own). Access the recipient holds
+ * inside a folder in their own right is left and returned as `stillHeld`; a folder that could not
+ * be checked all the way down counts as a failure. Only once every place succeeded are the grant and receipt
  * marked. A partial failure (some place unreadable or not removable) leaves the grant active so
  * revoking can be tried again; the error names which places were removed, gone and not removed.
  */
@@ -331,6 +410,8 @@ export async function revokeHistoryGrant(
     throw new UnsupportedAccessError();
   const removed: string[] = [];
   const gone: string[] = [];
+  const copiesRemoved: string[] = [];
+  const stillHeld: string[] = [];
   if (current.revokedAt === undefined) {
     const records = await readRecordsDataset(options.fetch, storage);
     const unfinished = approvingGrantIds(records);
@@ -386,6 +467,36 @@ export async function revokeHistoryGrant(
       removed.push(...result.applied);
       failed.push(...result.failed);
     }
+    // On WAC, sharing an item inside a shared folder copies the folder's rules into the item's
+    // own access document, recipient included. Removing the folder's rule leaves those copies, so
+    // take them off every folder whose own rule is now gone. A folder whose removal failed keeps
+    // its rule, so its copies stay consistent and are left until revoking is tried again.
+    const unresolved = new Set(failed.map(({ url }) => url));
+    for (const url of current.targets) {
+      if (!url.endsWith("/") || gone.includes(url) || unresolved.has(url)) continue;
+      try {
+        const result = await removeCopiedGrants(
+          url,
+          { type: "webid", id: recipient },
+          { fetch: scoped, webId: options.webId, root: storage },
+        );
+        copiesRemoved.push(...result.removed);
+        stillHeld.push(...result.remaining);
+        // The folder's own rule was handled above: a failure at the folder itself (its listing)
+        // means the look inside it did not finish.
+        failed.push(
+          ...result.failed.map((failure) =>
+            failure.url === url
+              ? { url, error: new IncompleteFolderCheckError(failure.error) }
+              : failure,
+          ),
+        );
+        if (result.incomplete) failed.push({ url, error: new IncompleteFolderCheckError() });
+      } catch (error) {
+        // The folder's own rule was handled above; what failed is the look inside it.
+        failed.push({ url, error: new IncompleteFolderCheckError(error) });
+      }
+    }
     if (failed.length) throw new HistoryRevokeError(removed, failed, gone);
     await updateRecord(scoped, grant.url, (dataset) => {
       const node = subjectOf(dataset, grant.url);
@@ -406,7 +517,7 @@ export async function revokeHistoryGrant(
     RequiredAs.object(node, ACCM.revokedAt, when, LiteralFrom.dateTime);
     return true;
   });
-  return { removed, alreadyGone: gone };
+  return { removed, alreadyGone: gone, copiesRemoved, stillHeld };
 }
 
 const STATUS_TEXT: Readonly<Record<HistoryStatus, string>> = {

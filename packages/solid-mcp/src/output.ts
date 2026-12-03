@@ -419,9 +419,19 @@ export class PodOutput {
   }
 }
 
+/** Fixed setup diagnostics. They name configuration and fixed pod paths, never values. */
+export const CLIENT_IRI_REQUIRED =
+  "Personal tools require a configured client IRI: set SOLID_MCP_CLIENT_IRI (or config clientIri) for the stdio CLI, or clientInfo.clientId when embedding the server";
+export const POLICY_MISSING =
+  "Personal data policy missing: private/pkg/mcp-policy.ttl does not exist and this call cannot create it. Call memory_remember once on a writable server (readOnly:false) to create the default policy";
+export const CHAT_ACP_UNSUPPORTED =
+  "Chat protection unavailable: ACP pods are not supported for chats yet";
+
 /** Public diagnostics are fixed strings: backend errors may contain rejected values. */
 export function podOutputError(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
+  if ([CLIENT_IRI_REQUIRED, POLICY_MISSING, CHAT_ACP_UNSUPPORTED].includes(message))
+    return new Error(message);
   if (message === PERSONAL_DATA_DENIED) return new Error(message);
   if (message === "Audit protection unavailable") return new Error(message);
   if (message === "Memory protection unavailable") return new Error(message);

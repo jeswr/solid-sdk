@@ -389,12 +389,17 @@ shapes:9a251c98b7418c80a1e73c5b513ea327dd57babbd25d229ffae73677acbf24f6-HowToSte
     "trim",
     "dropBlank",
     "defaultNow",
-    "unknown",
   ])("rejects ignored ordered config policy %s", (key) => {
     const cfg = structuredClone(config);
     const fields = present(present(entityConfigFor(cfg, `${S}Recipe`)).fields);
     Object.assign(present(fields.instructions), { [key]: false });
     expect(() => generate(profile, cfg)).toThrow(AdmissionError);
+  });
+  it("rejects an unknown ordered field config key before admission", () => {
+    const cfg = structuredClone(config);
+    const fields = present(present(entityConfigFor(cfg, `${S}Recipe`)).fields);
+    Object.assign(present(fields.instructions), { unknown: false });
+    expect(() => generate(profile, cfg)).toThrow(/field instructions has unknown key "unknown"/);
   });
   it("is byte deterministic under shuffled triples", () => {
     const shuffled = serializeCanonicalTurtle(

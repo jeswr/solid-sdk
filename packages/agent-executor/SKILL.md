@@ -11,14 +11,18 @@ Read agent DESIGN §2 / §4.1 and README.md before changing behavior. The root e
 createExecutor, proposalTermsDigest, durable filesystem adapters and the three-attempt
 bound. Contracts are in src/types.ts; explicit synthetic fakes live only in ./testing.
 
-Proposers must derive the approval preview from the wire before sealing action terms:
+Proposers must derive the approval preview from the gate summary and the wire before
+sealing action terms. Use `createOutboxProjector`, which does exactly this and whose
+entries the executor accepts (a bare `binding.send.preview(wire)` or a gate summary
+alone is refused as preview-mismatch):
 ```ts
-const wire = await binding.send.render(renderable, binding.carriage);
-proposal.renderedPreview = await binding.send.preview(wire);
+const wire = await binding.send.render(renderable, binding.carriage, expected);
+proposal.renderedPreview = await approvalPreview(summarize(renderable), binding, wire, renderable);
 const entry = { proposal, renderable, account, wire, wireDigest: wire.digest };
 proposal.intent.termsDigest = proposalTermsDigest(entry);
 ```
-The executor compares that preview byte for byte after wire validation and before
+The projector refuses a binding without a `send.preview` function as
+unsupported-binding before the gate signs. The executor compares that preview byte for byte after wire validation and before
 mandate/approval work on every attempt, retry, resend and pre-dispatch re-evaluation.
 Mismatch or parser exception means refused(preview-mismatch), with the same
 tamper-suspected and decision audit handling as wire-mismatch. Never substitute a

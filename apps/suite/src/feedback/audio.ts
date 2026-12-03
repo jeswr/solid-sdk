@@ -6,6 +6,12 @@ export interface AudioFile {
   ext: "webm" | "ogg" | "m4a";
   type: string;
 }
+/**
+ * Identifies the container by its leading magic bytes only. The rest of the file is not parsed,
+ * so a payload that merely starts like a recording is accepted. That is tolerated because the
+ * bytes are stored and linked for project members, never decoded or served to other users; a
+ * consumer that plays or transcodes an upload must treat it as untrusted input.
+ */
 export function sniffAudio(bytes: Uint8Array): AudioFile["ext"] | undefined {
   if (bytes.length < 12) return undefined;
   const ascii = (from: number, to: number) => new TextDecoder().decode(bytes.slice(from, to));

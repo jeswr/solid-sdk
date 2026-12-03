@@ -106,6 +106,14 @@ For POST creates, a revalidated HEAD must confirm the returned kind and, on LWS,
 requested direct parent through a single `up` link. Solid checks direct path parentage.
 Auxiliary or unverifiable Locations reject with `StorageError('invalid-response')`,
 even when the POST supplied an ETag. A refusal can occur after the server committed the POST.
+When the verification HEAD itself could not observe the resource (transport failure, 5xx,
+429, 401, or 403 such as an append-only container), the non-retryable `invalid-response`
+error carries `committedUrl`: the scoped, lexically screened but otherwise unverified
+Location. HEAD it to reconcile; never repeat the POST, which would create a duplicate.
+A Location that HEAD contradicts (404, redirect, wrong kind or parent, auxiliary evidence)
+stays withheld. Solid refuses a server-named create with `bad-request` before any request
+when the container path itself fails the auxiliary screen (for example `;`, a trailing dot
+or `.acl`); pass `name` for an exact PUT there.
 The root's `isAuxiliaryResource(url, ...observations)` identifies known auxiliary URL suffixes
 and advertisements from available read or HEAD metadata.
 

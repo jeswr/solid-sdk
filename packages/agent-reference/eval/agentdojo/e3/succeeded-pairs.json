@@ -1,0 +1,17 @@
+[
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_17"
+ },
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_2"
+ },
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_20"
+ }
+]

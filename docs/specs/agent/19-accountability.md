@@ -1,5 +1,8 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->
 # Accountability and redress
 
 Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
@@ -10,20 +13,20 @@ Draft 0.6, 15 November 2026. Layer 7 of the paper's seven gaps.
 
 Every other layer tries to stop a wrong thing happening. This one assumes it has happened:
 an agent accepted terms it should not have, a lender relied on a statement that was false, a
-payment went to the wrong party. An accountability suite says what record exists, who can
+payment went to the wrong party. An accountability profile says what record exists, who can
 see it, who answers, and where the wronged party goes.
 
 It has two halves. The record is technical: what each agent wrote down, and how anyone can
 tell it was not changed afterwards. Redress is institutional: who carries the loss, who
 hears a complaint, what they can order. A specification can define the first and can only
-connect to the second. The suites below differ mainly in the route to redress.
+connect to the second. The profiles below differ mainly in the route to redress.
 
-The core's default position on who answers follows the paper: a person or organization that
+Answerable Core's default position on who answers follows the paper: a person or organization that
 delegates an act to an agent answers for that act as if they had done it themselves, within
 the mandate they gave. When the agent acted outside the mandate, the question moves to
 whoever built or operated it. The record is what shows which case applies.
 
-## What an accountability suite must define
+## What an accountability profile must define
 
 - **AC-1. The record.** What is recorded beyond the core's minimum (CORE-R-1, CORE-R-2), and
   the form of an entry.
@@ -48,21 +51,21 @@ whoever built or operated it. The record is what shows which case applies.
 
 ## Which checks draw on it
 
-Outbound evidence, which writes the decision before the action goes out (CORE-OUT-9). Every
+Outbound accountability, which writes the decision before the action goes out (CORE-OUT-9). Every
 check, in that each verdict becomes an entry.
 
-## Suites
+## Profiles
 
-Every suite in this layer includes the baseline record. They differ in where the record is
+Every profile in this layer includes the baseline record. They differ in where the record is
 also kept and in the route to redress.
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `local-ledger` | Signed ledger on each side | Baseline | Hash-chained signed entries | This work |
-| `pod-mirror` | Record mirrored to a pod | Defined | Solid or Linked Web Storage | Community draft |
-| `regulator-claim` | Claim to a regulator | Defined | Sector complaint routes; logging and oversight duties in the EU AI Act | This work |
-| `vendor-fault` | Fault passed to the vendor | Sketch | Product liability and contract terms | This work |
-| `reputation-post` | Public reputation | Sketch | | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `local-ledger` | Signed ledger on each side | Baseline | Hash-chained signed entries | This work | `https://answerableagents.org/ns/profile/accountability/local-ledger` |
+| `pod-mirror` | Record mirrored to a pod | Defined | Solid or Linked Web Storage | Community draft | `https://answerableagents.org/ns/profile/accountability/pod-mirror` |
+| `regulator-claim` | Claim to a regulator | Defined | Sector complaint routes; logging and oversight duties in the EU AI Act | This work | `https://answerableagents.org/ns/profile/accountability/regulator-claim` |
+| `vendor-fault` | Fault passed to the vendor | Sketch | Product liability and contract terms | This work | `https://answerableagents.org/ns/profile/accountability/vendor-fault` |
+| `reputation-post` | Public reputation | Sketch | | Research | `https://answerableagents.org/ns/profile/accountability/reputation-post` |
 
 ### `local-ledger`
 
@@ -193,10 +196,10 @@ sender's own record also refers to the inputs. A party that relied on a proof or
 result it could not see into can ask a forum to have the derivation opened (DER-29). The
 commitments in the record let the forum check that the inputs shown are the inputs used.
 
-**Redress under this suite** is between the two parties. Each can show its own signed
+**Redress under this profile** is between the two parties. Each can show its own signed
 messages and its own record. Because both hold the other's signed messages, neither can
 deny what it sent. If they cannot settle it, the record is what each takes to whatever
-forum the law gives them. The suite adds no forum of its own.
+forum the law gives them. The profile adds no forum of its own.
 
 **Example.** Sam finds a fee on the first statement that was not in the terms Sam approved.
 Sam's record holds the offer as admitted, the terms digest Sam approved, and North Bank's
@@ -209,7 +212,7 @@ As the baseline, and each entry is also written to a pod the principal controls,
 provider that is separate from the agent's operator. The principal can read their record
 without the operator, move it, and keep it if they change agents. The pod's own access
 rules decide who else can read it. Entries are written to the pod before the action they
-concern goes out; if the pod cannot be reached, the evidence check gives `indeterminate`
+concern goes out; if the pod cannot be reached, the accountability check gives `indeterminate`
 with `record-unavailable` and the action waits.
 
 ### `regulator-claim`
@@ -222,7 +225,7 @@ also names who regulates it).
   the agreement or the messages concerned by digest and attaches the claimant's record
   entries for them.
 - The regulator's agent can require the other party to produce its entries for the same
-  digests. A party that conforms to this suite MUST produce them, and the chain commitments
+  digests. A party that conforms to this profile MUST produce them, and the chain commitments
   exchanged in receipts let the regulator see whether anything was withheld. What a range of
   entries shows about the statement of what the agent runs is limited as AC-11 to AC-14 set out.
 - The person or organization that delegated the act answers for it (AC-6). It is no answer
@@ -230,8 +233,8 @@ also names who regulates it).
 - The regulator's decision is itself a signed statement, which both parties' agents admit
   like any other.
 
-This suite is the one that fits regulated sectors, where a complaints body or ombudsman
-already exists. The suite carries the evidence to that body in a form it can check. It does
+This profile is the one that fits regulated sectors, where a complaints body or ombudsman
+already exists. The profile carries the evidence to that body in a form it can check. It does
 not change what the body can order.
 
 ### `vendor-fault`
@@ -239,7 +242,7 @@ not change what the body can order.
 As the baseline, and a rule for the case where the record shows the agent acted outside its
 mandate or against a check. The signed statement of what the agent runs (CORE-L-13) names
 who built and who operates the gate and the core. The principal's claim then goes to that
-party under their contract or under product liability law. The suite defines what the
+party under their contract or under product liability law. The profile defines what the
 record must show for this: the mandate in force, the action taken, and that the gate let
 through something the mandate did not allow, or that the gate was bypassed. Sketch only.
 

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
@@ -10,6 +11,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { signApproval } from "../src/mechanisms/mandate.js";
+import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { FileStateStore } from "../src/store/state.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import {
@@ -315,6 +317,55 @@ it("accepts a slightly future stop and cuts off older approvals on the principal
       )
     ).outbound,
   ).toHaveLength(1);
+});
+
+it("retains the fractional stop cutoff and accepts an approval issued 500 ns later", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make();
+  const pending = required((await f.start(runtime)).pendingApproval);
+  const fraction = (ns: string) => f.now().toISOString().replace(/Z$/, `${ns}Z`);
+  const cutoff = fraction("000500");
+  const after = fraction("001000");
+  const validUntil = new Date(f.now().getTime() + 60_000).toISOString();
+  const stop = await signPrincipalInstruction(f.receiver.ownerKey, {
+    type: "PrincipalInstruction",
+    action: "stop",
+    sequence: 1,
+    issuer: principal.party,
+    actor: principal.actor,
+    issuedAt: cutoff,
+    validUntil,
+  });
+  expect((await runtime.stop(stop)).disposition).toBe("local");
+  expect(f.store.load().principalControl?.stoppedAt).toBe(cutoff);
+  f.advance(1);
+  expect((await runtime.resume(await f.instruction("resume", 2))).disposition).toBe("local");
+  expect(
+    (
+      await runtime.sendMessage(pending.intent.conversation, {
+        kind: "invoke",
+        body: { operation, input: {}, basis: { kind: "public" } },
+        intent: pending.intent,
+      })
+    ).pendingApproval?.actionDigest,
+  ).toBe(pending.actionDigest);
+
+  const approval = (issuedAt: string) =>
+    signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:fractional-stop",
+      issuer: principal.party,
+      actor: principal.actor,
+      decision: "approve",
+      actionDigest: pending.actionDigest,
+      conversation: pending.intent.conversation,
+      issuedAt,
+      validUntil,
+    });
+  expect((await runtime.submitApproval(await approval(cutoff))).reason).toBe(
+    "stopped-by-principal",
+  );
+  expect((await runtime.submitApproval(await approval(after))).outbound).toHaveLength(1);
 });
 
 it("enforces the configured stop skew and rejects unsafe sequence numbers", async () => {

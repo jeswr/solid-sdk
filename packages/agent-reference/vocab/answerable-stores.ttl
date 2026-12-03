@@ -1,3 +1,7 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 # AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
@@ -710,7 +714,7 @@ awp:policyRuleKind a rdf:Property; rdfs:label "policy rule kind";
     rdfs:comment "The native rule discriminator before projection into an ODRL relation."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
 
 awp:policyApprovals a rdf:Property; rdfs:label "policy approvals";
-    rdfs:comment "The pilot approval requirements supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
+    rdfs:comment "The approval threshold, organization roles and named party identifiers supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
 
 awp:policyLimit a rdf:Property; rdfs:label "policy limit";
     rdfs:comment "The pilot accounting limit supplementing an ODRL rule."; rdfs:domain odrl:Rule; rdfs:range rdfs:Resource .
@@ -926,6 +930,14 @@ awp:memoryItem a rdf:Property; rdfs:label "memory item";
 awp:compactProofDigest a rdf:Property; rdfs:label "compact proof digest";
     rdfs:comment "Records the compact proof digest in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:string .
+
+awp:supportingAuthorities a rdf:Property; rdfs:label "supporting authorities";
+    rdfs:comment "Records the authorities that supported admission of the memory item alongside its source.";
+    rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
+
+awp:provenanceVersion a rdf:Property; rdfs:label "fact provenance version";
+    rdfs:comment "Records the admission provenance version required for retained reliance.";
+    rdfs:domain awp:MemoryItem; rdfs:range xsd:integer .
 
 awp:identifiers a rdf:Property; rdfs:label "identifiers";
     rdfs:comment "Records the identifiers in a durable store projection.";
@@ -1208,3 +1220,22 @@ awp:configurationHoldMessage a rdf:Property;
     rdfs:label "Held message identifier";
     rdfs:comment "Identifies the exact inbound message awaiting the principal's decision.";
     rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
+
+awp:SubjectQueryRecord a owl:Class;
+    rdfs:label "Subject query record";
+    rdfs:comment "The holder's private record of checking the subject's consent to a query grant." .
+
+awp:queryGrantDigest a rdf:Property;
+    rdfs:label "Query grant digest";
+    rdfs:comment "Identifies the signed subject query grant whose consent the holder checked.";
+    rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .
+
+awp:subjectConsentDigest a rdf:Property;
+    rdfs:label "Subject consent digest";
+    rdfs:comment "Identifies the compact signed consent embedded in the subject query grant.";
+    rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .
+
+awp:subjectConsentApprovalLevel a rdf:Property;
+    rdfs:label "Subject consent approval level";
+    rdfs:comment "The level stated in the subject's signed consent.";
+    rdfs:domain awp:SubjectQueryRecord; rdfs:range xsd:string .

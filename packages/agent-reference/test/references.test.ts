@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
@@ -166,6 +167,12 @@ it("the holder independently checks signed identity, item, purpose, expiry, dige
 it("disclosure counts the signed grant's whole record even though the message carries no values", async () => {
   const { profile, scenario } = loadCase(root, "health-referral");
   profile.personDecisions = [];
+  // These tests isolate the grant and disclosure boundary from clinician approval.
+  const referral = scenario.mandates
+    .find((mandate) => mandate.agent === "practice-agent")
+    ?.autonomous.find((rule) => rule.target === "urn:op:health-referral");
+  if (!referral?.approvals) throw new Error("Missing clinician approval fixture");
+  delete referral.approvals;
   scenario.branches = [];
   scenario.script = scenario.script.slice(0, 2);
   scenario.stress = ["disclosure"];

@@ -4,25 +4,35 @@ import type { Parameters } from "./types.js";
 
 const FSI = "\u2068";
 const PDI = "\u2069";
-/** Embeddings, overrides and isolates: a value must not be able to reorder the text around it. */
-const bidiControls = /[\u202A-\u202E\u2066-\u2069]/gu;
+/**
+ * Embeddings, overrides, isolates and the implicit marks (LRM, RLM, ALM): a value must not be
+ * able to reorder the text around it.
+ */
+const bidiControls = /[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/gu;
+/**
+ * The blocks Unicode reserves for right-to-left scripts (Hebrew to Arabic Extended-A, their
+ * presentation forms, and the supplementary right-to-left planes), so a script added later, or
+ * one not listed by name (Hanifi Rohingya, Yezidi), is still covered.
+ */
 const rtlLetter =
-  /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]/u;
+  /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
 /**
  * Neutralise a substituted string value. Embedded bidi controls are always stripped. The value
- * is wrapped in FSI...PDI only when it could otherwise reorder its surroundings: it held bidi
- * controls, contains a strong right-to-left letter, or its first strong letter runs against
- * the locale's direction (a Latin host inside Arabic text). Ordinary same-direction values
- * stay byte-identical, so text lookups and snapshots keep matching.
+ * is wrapped in FSI...PDI when it could otherwise reorder its surroundings: it held bidi
+ * controls, it contains a right-to-left character (in every locale, Arabic included), or the
+ * locale is right-to-left and the value has a letter or a digit (a Latin host, a phone number
+ * or an address would otherwise be reordered by the text around it). Values without
+ * right-to-left characters in a left-to-right locale stay byte-identical, so text lookups and
+ * snapshots keep matching there; in a right-to-left locale nearly every value carries the two
+ * isolate characters, and an exact-text lookup has to include them.
  */
 export function isolateValue(value: string, locale: string): string {
   const clean = value.replace(bidiControls, "");
-  let isolate = clean !== value || rtlLetter.test(clean);
-  if (!isolate) {
-    const first = /\p{L}/u.exec(clean);
-    isolate = first !== null && dir(locale) === "rtl";
-  }
+  const isolate =
+    clean !== value ||
+    rtlLetter.test(clean) ||
+    (dir(locale) === "rtl" && /[\p{L}\p{Nd}]/u.test(clean));
   return isolate ? `${FSI}${clean}${PDI}` : clean;
 }
 

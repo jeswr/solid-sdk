@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 /** Fictional WebID hosting and issuer-only key commitments. Discovery never conveys authority. */
 
@@ -11,6 +12,7 @@ import {
 } from "jose";
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import { type SigningKey, signCompact, verifyCompact } from "../mechanisms/jws.js";
 import type { PinnedKey } from "../mechanisms/trust.js";
 import { Buffer } from "../platform/index.js";
@@ -27,8 +29,8 @@ const commitmentSchema = z.strictObject({
   partyThumbprint: z.string().min(1),
   actorMethod: z.string().url(),
   partyMethod: z.string().url(),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: iso,
+  validUntil: iso,
 });
 export interface WebIdParty {
   actor: string;
@@ -125,8 +127,8 @@ export class FictionalWebIdDirectory {
       return { ok: false, reason: "lookup-failed" };
     const claim = parsed.data;
     if (
-      Date.parse(claim.validFrom) > Date.parse(this.now()) ||
-      Date.parse(claim.validUntil) <= Date.parse(this.now())
+      !instantAtOrBefore(claim.validFrom, this.now()) ||
+      !instantBefore(this.now(), claim.validUntil)
     )
       return { ok: false, reason: "expired" };
     const actor = await resolveWebIdKey(claim.subject, claim.actorMethod, { fetch: this.fetch });
@@ -148,6 +150,8 @@ export class FictionalWebIdDirectory {
         role: "actor",
         subject: claim.subject,
         party: claim.party,
+        validFrom: claim.validFrom,
+        validUntil: claim.validUntil,
         note: "Fetched Controlled Identifier keys, bound to a signed register commitment",
       },
     };

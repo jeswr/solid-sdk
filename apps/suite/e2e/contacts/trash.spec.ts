@@ -34,7 +34,7 @@ async function deleteContact(page: Page, name: string, remaining: number) {
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("It moves to Trash, where you can restore it for 30 days.");
   await dialog.getByRole("button", { name: "Delete contact", exact: true }).click();
-  await expect(count(page)).toHaveText(`${remaining} contacts`);
+  await expect(count(page)).toHaveText(remaining === 1 ? "1 contact" : `${remaining} contacts`);
   await expect(page.locator(".con-save")).toHaveText("");
 }
 async function openTrash(page: Page) {

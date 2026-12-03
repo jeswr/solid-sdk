@@ -34,7 +34,7 @@
         <section class="card">
           <h2>Route 2. Use a hosted agent.</h2>
           <p class="route-status"><span class="status later">Demo only</span></p>
-          <p>Someone runs the agent for you. You say what it may do on its own, set spending limits, and approve the rest on your own device. Any provider could offer this, because the specifications are open. None does yet.</p>
+          <p>Someone runs the agent for you. You say what it may do on its own and set spending limits. When the mandate calls for your approval, you give it on your own device. The mandate can also name a designated approver. Any provider could offer this, because the specifications are open. None does yet.</p>
           <p>What you can try today is Errand, a demo of what a hosted agent could feel like. It runs in your browser. The shops, the people and the money are made up. Nothing is bought, nothing is sent, and no account is created.</p>
           <div class="start-links" id="get-an-agent-demo">${demo}</div>
           <p class="small muted">You will need: nothing. There is nothing to sign up to.</p>
@@ -58,7 +58,7 @@ node scripts/run-scenarios.mjs --scenario=mortgage-core --configuration=baseline
         <ol class="plain">
           <li><strong>Say who the agent acts for.</strong> You, with a key only you control.</li>
           <li><strong>Say what it may do alone.</strong> For example: ask for quotes, but never pay more than a limit you choose.</li>
-          <li><strong>Approve the rest.</strong> Anything outside those rules comes to you, with what is asked, by whom and on what terms.</li>
+          <li><strong>Set who can approve.</strong> For actions the mandate allows someone to approve, the gate sends the request to that approver. It shows what is asked, by whom and on what terms.</li>
         </ol>
         <p>Errand shows all three with made-up data.</p>
       </div>

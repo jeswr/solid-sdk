@@ -62,10 +62,11 @@
     "eval/e0/e0-compact.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs && node scripts/export-schemas.mjs --check && node scripts/generate-traces.mjs && node scripts/run-scenarios.mjs",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs && node scripts/export-schemas.mjs --check",
+    "traces": "node scripts/generate-traces.mjs && node scripts/run-scenarios.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check src test scripts eval/e0/run.mjs eval/e0/vitest.config.ts && pnpm run check:rdf-pipeline",
-    "test": "vitest run --exclude test/platform/scenarios.browser.test.ts && vitest run --config eval/e0/vitest.config.ts && vitest run --config vitest.browser-platform.config.ts",
+    "test": "vitest run --exclude test/platform/scenarios.browser.test.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD} && vitest run --config eval/e0/vitest.config.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD --passWithNoTests} && vitest run --config vitest.browser-platform.config.ts ${AGENT_REFERENCE_SHARD:+--shard=$AGENT_REFERENCE_SHARD --passWithNoTests}",
     "embed": "node scripts/embed-package-files.mjs",
     "scenarios": "node scripts/run-scenarios.mjs",
     "schemas": "node scripts/export-schemas.mjs",

@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
@@ -291,8 +294,59 @@ export function validateReferences(
     "mandate for agent",
   );
   for (const mandate of scenario.mandates) requireParty(mandate.agent);
+  const subjectConsents = scenario.subjectConsents ?? [];
+  unique(
+    subjectConsents.map((consent) => consent.id),
+    "subject consent",
+  );
+  unique(
+    scenario.datasets.map((dataset) => JSON.stringify([dataset.holder, dataset.id])),
+    "holder dataset",
+  );
+  unique(
+    scenario.queryGrants.map((grant) => grant.id),
+    "query grant",
+  );
+  for (const consent of subjectConsents) requireParty(consent.signer);
+  for (const dataset of scenario.datasets) {
+    requireParty(dataset.holder);
+    for (const subject of dataset.subjectPins ?? []) requireParty(subject);
+  }
+  for (const grant of scenario.queryGrants) {
+    requireParty(grant.holder);
+    requireParty(grant.value.reader);
+    if (!scenario.datasets.some((d) => d.holder === grant.holder && d.id === grant.value.dataset))
+      throw new Error(`unknown dataset ${grant.value.dataset} for holder ${grant.holder}`);
+    if ("consent" in grant.value) {
+      const consent = grant.value.consent;
+      if (!subjectConsents.some((entry) => entry.id === consent))
+        throw new Error(`unknown subject consent ${consent}`);
+    }
+  }
+  const datasetSteps = new Set<string>();
   for (const step of scenario.script) {
     requireParty(step.agent);
+    if (step.type === "dataset-query") {
+      datasetSteps.add(step.id);
+      for (const id of step.coConsents ?? []) {
+        if (!subjectConsents.some((consent) => consent.id === id))
+          throw new Error(`unknown subject consent ${id} in dataset query ${step.id}`);
+      }
+    }
+    if (step.type === "admit-derived" && step.queryStep && !datasetSteps.has(step.queryStep))
+      throw new Error(`unknown earlier dataset query step ${step.queryStep}`);
+    if (step.type === "withdraw-subject-consent") {
+      const consent = subjectConsents.find((entry) => entry.id === step.consent);
+      const holder = scenario.parties.find((party) => party.id === step.holder);
+      if (
+        !consent ||
+        consent.value.holder !== holder?.identity ||
+        !scenario.datasets.some(
+          (d) => d.holder === step.holder && d.subjectPins?.includes(consent.signer),
+        )
+      )
+        throw new Error(`unknown subject consent ${step.consent} for holder ${step.holder}`);
+    }
     if (step.type === "start") {
       requireParty(step.peer);
       if (!profile.operations.some((o) => o.id === step.operation))

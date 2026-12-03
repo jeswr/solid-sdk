@@ -223,8 +223,10 @@ export function CellComments({
         : {}),
     });
   };
-  // The shortcut acts on the committed selection and permission. A layout effect updates it in
-  // the same commit as the DOM, so a key pressed as soon as the panel shows a change sees it too.
+  // The shortcut must see the same state as the Comment button. Refreshing the
+  // handler in a passive effect left a window after the commit that enabled the
+  // button in which Ctrl+Alt+M still ran a stale `start` and did nothing, so the
+  // latest `start` is published in the layout phase of that same commit.
   const startLatest = useRef(start);
   useLayoutEffect(() => {
     startLatest.current = start;

@@ -4,6 +4,7 @@ description: Use when compiling a runtime SHACL form, designing form descriptors
 ---
 <!-- AUTHORED-BY Codex (GPT-6.1 Sol) -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Runtime SHACL forms
 
@@ -25,11 +26,22 @@ shapes again. Import all six from `@jeswr/shacl-forms`.
 - `sh:maxLength` is rejected for generator parity; multiline comes only from
   `dash:singleLine false`; `dash:singleLine true` forbids CR/LF in values. No other
   `dash:*`, `owl:imports` or unreviewed non-SHACL predicate is admitted on shape nodes.
-  Labels are plain `xsd:string` (no language tags); keys cannot contain `.`, `[`, `]`.
+  Display text (`rdfs:label`, `sh:name`, `sh:description`, `sh:message`) may have one
+  value per language; plain wins, then `en`, then the lowest tag. Keys cannot contain
+  `.`, `[`, `]`; colliding keys are suffixed by `sh:order`, then predicate IRI.
+- A shape targeting a class the form writes on a node it does not validate (a foreign shape
+  or another of the form's own) is rejected (`competing class target`); slice it out first.
 - Date fields accept valid `Date`s, numeric fields numbers, boolean fields booleans.
   `maxCount: 1` parses as a scalar; all other cardinalities parse as arrays.
 - `validate().valid` ignores advisory issues; build throws on violations. Parse
   drops malformed values and never throws. Nested children must fully conform.
+  Build omits advisory-failing scalars and any nested child with an issue; its output
+  is merged for the form's predicates, never used to replace a resource.
+- Values are copied once before validation; parsed values are null-prototype objects
+  (use `Object.hasOwn`). Parse reads only the default graph unless `options.graph`
+  names another. Nested issue keys carry the caller's array index.
+- `xsd:anyURI` values are untrusted text with any scheme: never render one as an
+  `href` without a scheme check.
 - Response subjects and IRI values are HTTP(S) only. Preserve IRI enum identities;
   other IRI values use the shared runtime normalization. Class constraints use
   actual data types/subclasses; no remote graph fetches.

@@ -1300,7 +1300,8 @@ describe("CLI import", () => {
     ).toBe(1);
     expect(JSON.parse(pod.get(url)!)).toEqual({ ...last, lastOutcome: "error" });
     expect(JSON.stringify(options.stderr.mock.calls)).not.toContain("synthetic-private-error");
-  });
+    // Several full CLI imports; shared CI runners have exceeded the 5 s default under load.
+  }, 60_000);
   it("resumes partial WHOOP file batches and prints their warning on ordinary reruns", async () => {
     const bounded = createWhoopFileAdapter(2);
     vi.spyOn(whoopFileAdapter, "importFile").mockImplementation(bounded.importFile);
@@ -1968,6 +1969,49 @@ describe("VeSync CLI", () => {
     ).toBe(3);
     const errors = JSON.stringify(stderr.mock.calls);
     for (const secret of [...secrets, passwordHash]) expect(errors).not.toContain(secret);
+  });
+  it("checks the private destination before the failure checkpoint write", async () => {
+    // int15 N5: the VeSync failure path wrote state.json without the destination gate.
+    const { hashVeSyncPassword } = await import("./vesync-auth.js");
+    const { transport: podTransport, requests } = fixturePod();
+    let failed = false;
+    const checkedAfterFailure: string[] = [];
+    const stderr = vi.fn();
+    const run = async (exposed: boolean) => {
+      failed = false;
+      checkedAfterFailure.length = 0;
+      requests.length = 0;
+      return runCli(["import", "vesync"], {
+        configPath: await configPath(),
+        podTransport,
+        sourceTransport: async () => {
+          failed = true;
+          throw new Error("synthetic network fault");
+        },
+        vesyncCredentials: async () => ({
+          email: "synthetic@example.invalid",
+          passwordHash: hashVeSyncPassword("synthetic"),
+        }),
+        stdout: vi.fn(),
+        stderr,
+        verifyPrivateDestination: async ({ url }) => {
+          if (!failed) return true;
+          checkedAfterFailure.push(url);
+          return !exposed;
+        },
+        confirmPrivateWrite: async () => true,
+      });
+    };
+    const statePuts = () =>
+      requests.filter(({ method, url }) => method === "PUT" && url.endsWith("/state.json")).length;
+    // A private destination: the failure checkpoint is written after the gate passes.
+    expect(await run(false)).toBe(1);
+    expect(checkedAfterFailure.some((url) => url.endsWith("/state.json"))).toBe(true);
+    expect(statePuts()).toBe(1);
+    // An exposed destination: the checkpoint is refused and nothing is sent.
+    expect(await run(true)).toBe(1);
+    expect(checkedAfterFailure.some((url) => url.endsWith("/state.json"))).toBe(true);
+    expect(statePuts()).toBe(0);
   });
   it("polls with protected checkpoint rereads and exits 130 on SIGINT's abort signal", async () => {
     const { VESYNC_FIXTURES } = await import("../vesync/fixtures.js");

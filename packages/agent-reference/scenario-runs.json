@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)",
+  "x-authored-by": "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "schema": "agent-scenario-runs/0.1",
   "paths": [
     {
@@ -17573,6 +17573,25 @@
       }
     },
     {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "query-about-second-person",
+      "settlement": "rdf-order",
+      "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--query-about-second-person--baseline.json"
+    },
+    {
       "scenario": "mortgage-envelope-refusals",
       "useCase": "mortgage-in-principle",
       "path": "main",
@@ -18706,6 +18725,45 @@
       },
       "consequences": [],
       "trace": "mortgage-task-budget--task-budget--baseline.json"
+    },
+    {
+      "scenario": "named-approver",
+      "useCase": "named-approver",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 21,
+          "agent": "publisher-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "named-approver--baseline.json"
+    },
+    {
+      "scenario": "named-approver",
+      "useCase": "named-approver",
+      "path": "unnamed",
+      "settlement": "rdf-order",
+      "what": "Another reviewer signs instead of the named reviewer.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied",
+        "check": "limits-approval"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [],
+      "trace": "named-approver--unnamed--baseline.json"
     }
   ]
 }

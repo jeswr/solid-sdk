@@ -91,7 +91,13 @@ function pod(model: "wac" | "acp", docs: Record<string, string> = {}) {
       ];
       if (url === root) link.push(`<${PIM_STORAGE}>; rel="type"`);
       return new Response(method === "HEAD" ? null : "", {
-        headers: { link: link.join(", "), etag: '"c"', "content-type": "text/turtle" },
+        headers: {
+          link: link.join(", "),
+          etag: '"c"',
+          "content-type": "text/turtle",
+          // A WAC server (CSS) always reports the requester's permissions.
+          ...(model === "wac" ? { "wac-allow": 'user="read write append control"' } : {}),
+        },
       });
     }
     if (method === "PUT") {

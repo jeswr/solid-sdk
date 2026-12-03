@@ -107,23 +107,51 @@ export function relativePath(url: string, storage: string): string {
   }
 }
 
+/** A folder's own name: its last path segment, or "your pod" for the storage root. */
+function folderName(value: string): string {
+  const part = new URL(value).pathname.split("/").filter(Boolean).at(-1);
+  if (!part) return "your pod";
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 export function parentNames(line: PermissionLine): string[] {
   return [
     ...new Set(
-      line.resources
-        .filter((r) => r.inherited)
-        .map((r) => {
-          const url = new URL(r.inheritedFrom || r.url);
-          const part = url.pathname.split("/").filter(Boolean).at(-1);
-          if (!part) return "your pod";
-          try {
-            return decodeURIComponent(part);
-          } catch {
-            return part;
-          }
-        }),
+      line.resources.filter((r) => r.inherited).map((r) => folderName(r.inheritedFrom || r.url)),
     ),
   ];
+}
+
+/**
+ * Which part of a folder a scoped line covers, naming the folder: a bare "everything in it" under
+ * a data type heading reads as everything of that type.
+ */
+export function folderScopeLabel(line: PermissionLine): string | undefined {
+  const [own] = line.resources;
+  if (!line.folderScope || !own) return undefined;
+  const name = folderName(own.url);
+  if (line.folderScope === "members") return `Everything in ${name}`;
+  return name === "your pod" ? "Your pod's top folder itself" : `The ${name} folder itself`;
+}
+
+/**
+ * The scope of one container grant in the advanced view. A default inherited from a folder
+ * higher up covers a sub-folder itself as well as its contents.
+ */
+export function resourceScopeLabel(
+  resource: Pick<
+    PermissionLine["resources"][number],
+    "scope" | "inherited" | "inheritedFrom" | "url"
+  >,
+): string {
+  if (resource.scope !== "members") return "This folder";
+  return resource.inherited && resource.inheritedFrom !== resource.url
+    ? "This folder and everything in it"
+    : "Everything in it";
 }
 
 export function agentHref(row: AgentRow): string {
