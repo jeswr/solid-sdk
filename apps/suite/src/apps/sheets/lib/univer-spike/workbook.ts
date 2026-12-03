@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { CellValueType, type ICellData, type IWorkbookData, LocaleType } from "@univerjs/core";
 import { getCellValue } from "@univerjs/sheets";
-import { cellLinkUrls, linkPlainText } from "../hyperlinks";
+import { linkedCellCsvText, linkPlainText } from "../hyperlinks";
 import { parseCsv, serializeCsv } from "./csv";
 
 export interface CsvSheet {
@@ -114,8 +114,8 @@ export function workbookToCsv(
     Array.from({ length: height }, (_, r) =>
       Array.from({ length: width }, (_, c) => {
         const cell = cells[r]?.[c];
-        const urls = cell ? cellLinkUrls(cell) : [];
-        if (urls.length) return urls.join(" ");
+        const linked = cell ? linkedCellCsvText(cell) : undefined;
+        if (linked !== undefined) return linked;
         const richText = cell?.p?.body?.dataStream;
         if (richText) return text(linkPlainText(richText));
         if (cell?.v != null) {

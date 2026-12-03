@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { expect, it } from "vitest";
 import {
   clearTasksCache,
@@ -143,4 +144,31 @@ it("refuses to queue a tracker change to nesting that replay cannot merge", asyn
     }),
   ).rejects.toMatchObject({ cause: { message: expect.stringContaining("Reconnect to change") } });
   expect(f.outbox.pending()).toEqual([]);
+});
+
+it("sends the confirmed pod ETag, not a replayed synthetic validator, on a direct write (int10 591-F13)", async () => {
+  const url = `${storage}tasks/direct.ttl`;
+  const sent: (string | null)[] = [];
+  const offline = new TasksOffline({
+    webId,
+    storageUrl: storage,
+    online: () => true,
+    // Nothing is queued, so the write goes straight to the pod.
+    outbox: () => ({ pending: () => [] }) as never,
+    fetch: async (_input, init) => {
+      sent.push(new Headers(init?.headers).get("If-Match"));
+      return new Response(null, { status: 205, headers: { ETag: '"remote-2"' } });
+    },
+  });
+  offline.confirm(url, '"tasks-offline-1"', '"remote-1"');
+  const body = `<${url}#it> a <http://www.w3.org/2005/01/wf/flow#Task> ; <http://purl.org/dc/terms/title> "T" .`;
+  const put = (etag: string) =>
+    offline.fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "text/turtle", "If-Match": etag },
+      body,
+    });
+  await put('"tasks-offline-1"');
+  await put('"remote-2"');
+  expect(sent).toEqual(['"remote-1"', '"remote-2"']);
 });

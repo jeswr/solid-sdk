@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 import { must } from "./money/helpers";
 
@@ -26,7 +27,7 @@ import { saveBudgetAssignments } from "../src/apps/money/lib/data/budget";
 import { provision, storeOf } from "../src/apps/money/lib/data/container";
 import { addTransaction } from "../src/apps/money/lib/data/ledger";
 import { loadRules, RulesFileError } from "../src/apps/money/lib/data/rules";
-import { MoneyDocument, putBalance } from "../src/apps/money/lib/model";
+import { MoneyDocument, parseMoney, putBalance, V } from "../src/apps/money/lib/model";
 import { MoneyProvider, useMoney } from "../src/apps/money/state/money-context";
 import { readMoneySnapshot } from "../src/apps/money/state/read-snapshot";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -327,6 +328,200 @@ describe("partial transaction reads (F1)", () => {
     await budget.fail();
     expect(budget.app.host.textContent).toContain("budget figures may be wrong");
   });
+});
+
+describe("partial reads, Integration 14 follow-ups", () => {
+  it("withholds the ledger's running balance in both layouts (F1 remainder)", async () => {
+    // "This month" is the ledger's default range: pin it to the seeded October.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-20T12:00:00Z") });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const f = fixture();
+    const account = await seed(f);
+    const app = await render(f.session, h(LedgerScreen, { accountId: account.id }));
+    await settled();
+    const cards = () =>
+      Array.from(app.host.querySelectorAll(".mon-card-balance")).map((n) => n.textContent);
+    expect(cards()).toEqual(["Balance £90.00"]);
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("transactions/2026-10.ttl")
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    await act(() => money.refresh());
+    // The retained October row is still listed, but no running balance is shown for any row.
+    expect(cards()).toEqual(["Balance Unavailable (incomplete data)"]);
+    expect(app.host.textContent).not.toContain("£90.00");
+  });
+
+  it("withholds amounts available to budget while budget figures are partial (M-C)", async () => {
+    const f = fixture();
+    await seed(f);
+    navigation.path = "/money/budget";
+    const app = await render(f.session, h(BudgetScreen));
+    await settled();
+    const ready = () => must(app.host.querySelector(".mon-budget-ready")).textContent;
+    expect(ready()).toContain("£");
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("transactions/2026-10.ttl")
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    await act(() => money.refresh());
+    expect(ready()).toContain("Unavailable (incomplete data)");
+    expect(ready()).not.toContain("£");
+    expect(app.host.textContent).toContain("amounts available to spend are not shown");
+  });
+
+  it("marks reports and budgets incomplete when categories are unreadable on first load (M-A)", async () => {
+    const f = fixture();
+    await seed(f);
+    await storeOf(f.session).put("categories.ttl", "", "text/turtle", { create: true });
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("categories.ttl")
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    const snapshot = await readMoneySnapshot(f.session, today);
+    expect(snapshot.incomplete.categories).toBe(true);
+    navigation.path = "/money/reports";
+    const app = await render(f.session, h(ReportsScreen));
+    await settled();
+    expect(app.host.textContent).toContain("report figures may be wrong");
+    expect(app.host.querySelector('[aria-label="Dismiss read problems"]')).toBeNull();
+  });
+
+  it("names spending on the overview and counts unreadable accounts for budgets (M-B)", async () => {
+    const f = fixture();
+    await seed(f);
+    await createAccount(f.session, "savings", {
+      name: "Savings",
+      type: "savings",
+      currency: "EUR",
+      openingBalance: "10",
+      date: "2026-08-01",
+    });
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("accounts/savings.ttl")
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    const app = await render(f.session, h(AccountsScreen, { overviewPage: true }));
+    await settled();
+    expect(money.incomplete?.accounts).toBe(true);
+    expect(app.host.textContent).toContain(
+      "balances are not shown and spending totals may be wrong",
+    );
+    // The overview's budget summary withholds its figure too: a currency may be missing.
+    const summary = must(app.host.querySelector('[aria-label="Budget this month"]'));
+    expect(summary.textContent).toContain("budget figures may be wrong");
+  });
+
+  it("derives status from the retained accounts on refresh, as mutate does (F8)", async () => {
+    const f = fixture();
+    await seed(f);
+    await render(f.session, h(SearchScreen));
+    await settled();
+    expect(money.status).toBe("ready");
+    f.intercept(
+      vi.fn(async (input, init) =>
+        /\/accounts\/[^/]+\.ttl$/.test(String(input))
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    await act(() => money.refresh());
+    expect(money.accounts).toHaveLength(1);
+    expect(money.status).toBe("ready");
+  });
+
+  it("keeps a dismissed notice dismissed across refreshes while the same problem persists (F11)", async () => {
+    const f = fixture();
+    await seed(f);
+    await storeOf(f.session).put("rules.json", JSON.stringify({ rules: [] }), "application/json", {
+      create: true,
+    });
+    let failing = "rules.json";
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith(failing)
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    const app = await render(f.session, h(SearchScreen));
+    await settled();
+    await click(must(app.host.querySelector('[aria-label="Dismiss read problems"]')));
+    await act(() => money.refresh());
+    expect(money.problems).toHaveLength(1);
+    expect(app.host.querySelector('[aria-label="Money read problems"]')).toBeNull();
+    // A different problem brings the notice back.
+    await storeOf(f.session).put("categories.ttl", "", "text/turtle", { create: true });
+    failing = "categories.ttl";
+    await act(() => money.refresh());
+    expect(app.host.querySelector('[aria-label="Money read problems"]')).not.toBeNull();
+  });
+
+  it("warns on Import that rules are not applied while they are unreadable (M-D)", async () => {
+    const f = fixture();
+    await seed(f);
+    await storeOf(f.session).put("rules.json", JSON.stringify({ rules: [] }), "application/json", {
+      create: true,
+    });
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("rules.json")
+          ? new Response(null, { status: 500 })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    navigation.path = "/money/import";
+    const app = await render(f.session, h(ImportScreen));
+    await settled();
+    expect(app.host.textContent).toContain(
+      "Your rules couldn't be loaded, so this import files transactions by category name",
+    );
+  });
+});
+
+it("shows records with unreadable links as read-only and warns before deleting them (int6 money F3)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-20T12:00:00Z") });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const f = fixture();
+  const account = await seed(f);
+  const store = storeOf(f.session);
+  const shard = await store.read("transactions/2026-10.ttl");
+  const id = must(shard.document.transactions()[0]).id;
+  const extra = await parseMoney(`<${id}> <${V.derivedFrom}> <#stmtA>, <#stmtB> .`, shard.url);
+  for (const quad of extra.dataset) shard.document.dataset.add(quad);
+  await store.write(shard.url, shard.document, shard.condition);
+  const app = await render(f.session, h(LedgerScreen, { accountId: account.id }));
+  await settled();
+  const card = must(
+    Array.from(app.host.querySelectorAll(".mon-ledger-card")).find((node) =>
+      node.textContent?.includes("Purchase 10"),
+    ),
+  );
+  const open = must(card.querySelector<HTMLButtonElement>(".mon-row-open"));
+  expect(open.disabled).toBe(true);
+  expect(open.textContent).toContain("Read-only");
+  await click(must(card.querySelector<HTMLInputElement>('input[type="checkbox"]')));
+  expect(app.host.textContent).toContain("Deselect read-only transactions");
+  await click(button(app.host, "Delete selected"));
+  expect(document.body.textContent).toContain(
+    "Some selected transactions hold links Money can't show; deleting removes them too.",
+  );
 });
 
 it("a listed document's 404 is a read problem, while an absent app is empty", async () => {

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, ErrorState, IconButton, Input } from "@jeswr/suite-ui";
 import { ChevronLeft, ChevronRight, PiggyBank, TriangleAlert } from "lucide-react";
@@ -14,9 +15,9 @@ import {
   saveBudgetAssignments,
 } from "../lib/data/budget";
 import { type Category, type CategoryNode, categoryTree } from "../lib/model";
-import { useMoney } from "../state/money-context";
+import { useIncompleteFigures, useMoney } from "../state/money-context";
 import { Amount } from "./money-forms";
-import { focusMoneyHeading, IncompleteNotice } from "./money-states";
+import { focusMoneyHeading, IncompleteNotice, WithheldBalance } from "./money-states";
 
 const validMonth = (value: string) => /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
 function adjacent(month: string, offset: number) {
@@ -178,6 +179,8 @@ function flatten(node: CategoryNode, depth = 0): { category: Category; depth: nu
 
 export function BudgetScreen() {
   const state = useMoney();
+  // Amounts available to spend are balance-like: withhold them, as balances are, while partial.
+  const withheld = useIncompleteFigures().budgets;
   const params = useSearchParams();
   const router = useRouter();
   const selected = params.get("m");
@@ -365,17 +368,21 @@ export function BudgetScreen() {
                 aria-label={`Budget in ${budget.currency}`}
               >
                 <div
-                  className={`mon-worth mon-budget-ready ${budget.availableToBudget < 0 ? "mon-budget-warning" : ""}`}
+                  className={`mon-worth mon-budget-ready ${!withheld && budget.availableToBudget < 0 ? "mon-budget-warning" : ""}`}
                   aria-live="polite"
                 >
                   <p className="mon-eyebrow">Ready to assign · {budget.currency}</p>
                   <h2>
-                    <Amount
-                      amount={decimal(budget.currency, budget.availableToBudget)}
-                      currency={budget.currency}
-                    />
+                    {withheld ? (
+                      <WithheldBalance />
+                    ) : (
+                      <Amount
+                        amount={decimal(budget.currency, budget.availableToBudget)}
+                        currency={budget.currency}
+                      />
+                    )}
                   </h2>
-                  {budget.availableToBudget < 0 && (
+                  {!withheld && budget.availableToBudget < 0 && (
                     <p>
                       <TriangleAlert size={16} aria-hidden="true" /> Over-assigned — reduce
                       assignments to cover the shortfall.
@@ -405,6 +412,7 @@ export function BudgetScreen() {
                             (row) => row.categoryId === category.id,
                           );
                           const available = row?.available ?? 0;
+                          const overspent = !withheld && available < 0;
                           return (
                             <tr key={category.id}>
                               <th scope="row">
@@ -432,13 +440,17 @@ export function BudgetScreen() {
                               </td>
                               <td
                                 data-label="Available"
-                                className={available < 0 ? "mon-budget-overspent" : ""}
+                                className={overspent ? "mon-budget-overspent" : ""}
                               >
-                                <Amount
-                                  amount={decimal(budget.currency, available)}
-                                  currency={budget.currency}
-                                />
-                                {available < 0 && (
+                                {withheld ? (
+                                  <WithheldBalance />
+                                ) : (
+                                  <Amount
+                                    amount={decimal(budget.currency, available)}
+                                    currency={budget.currency}
+                                  />
+                                )}
+                                {overspent && (
                                   <span className="mon-budget-flag">
                                     <TriangleAlert size={14} aria-hidden="true" />
                                     Overspent
@@ -464,6 +476,7 @@ export function BudgetScreen() {
 
 export function BudgetSummary() {
   const state = useMoney();
+  const withheld = useIncompleteFigures().budgets;
   const { data, problem } = useBudget(state.today.slice(0, 7));
   return (
     <section className="mon-panel mon-budget-summary" aria-label="Budget this month">
@@ -490,14 +503,20 @@ export function BudgetSummary() {
           {data.current.currencies.map((budget) => (
             <li key={budget.currency}>
               <span>Ready to assign · {budget.currency}</span>
-              <Amount
-                currency={budget.currency}
-                amount={decimal(budget.currency, budget.availableToBudget)}
-              />
-              <span>
-                {budget.availableToBudget < 0 ? "Over-assigned · " : ""}
-                {budget.envelopes.filter((row) => row.available < 0).length} overspent envelopes
-              </span>
+              {withheld ? (
+                <WithheldBalance />
+              ) : (
+                <>
+                  <Amount
+                    currency={budget.currency}
+                    amount={decimal(budget.currency, budget.availableToBudget)}
+                  />
+                  <span>
+                    {budget.availableToBudget < 0 ? "Over-assigned · " : ""}
+                    {budget.envelopes.filter((row) => row.available < 0).length} overspent envelopes
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>

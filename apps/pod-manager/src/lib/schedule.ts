@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Scheduling / RSVP (Feature 3) — propose an event poll with several time
  * OPTIONS, invite agents (cross-pod, via the SSRF-hardened `sendNotification`),
@@ -45,7 +46,7 @@ import { DataFactory, Store } from "n3";
 import { noFollowFetch } from "./agent-target.js";
 import { sendNotification } from "./notify-send.js";
 import { writeResource } from "./pod-data.js";
-import { isInOwnPods } from "./pod-scope.js";
+import { isInOwnPods, isWithinPod } from "./pod-scope.js";
 import {
   createStore,
   type ProductivityStore,
@@ -491,8 +492,8 @@ function sameOrigin(a: string, b: string): boolean {
  * safely follow it client-side without DNS-pinning (unavailable in `fetch`).
  * Therefore an actor whose WebID document 303-redirects, OR who advertises
  * storage only in an extended profile doc, will not have storage resolved here —
- * such a response is then accepted ONLY if it is same-origin with the actor's
- * WebID (see {@link contentBelongsToActor}). This can drop a legitimate
+ * such a response is then accepted ONLY if it is in the pod the actor's WebID
+ * lives in (see {@link contentBelongsToActor}). This can drop a legitimate
  * split-origin+redirecting vote, which we accept as the safe tradeoff over the
  * SSRF that hop-following on an attacker-influenced URL would introduce. Returns
  * `[]` on any non-200 / failure.
@@ -513,18 +514,23 @@ async function actorStorages(webId: string, fetchImpl?: typeof fetch): Promise<s
 }
 
 /**
- * True iff `content` legitimately belongs to `actor`: it is same-origin with the
- * actor's WebID OR within one of the actor's advertised `pim:storage` roots.
- * Covers both the WebID==pod-origin case and the common Solid case where the
- * WebID host differs from the pod host.
+ * True iff `content` legitimately belongs to `actor`. When the actor advertises
+ * `pim:storage`, the content must be within one of those roots (this covers the
+ * split-origin case). Without readable storage, the content must be in the pod the
+ * WebID itself lives in: same origin, and on a path-based server (`/<pod>/profile/card`)
+ * under `/<pod>/`, so a co-tenant on the same host cannot vote as the actor (int10 615-F9).
  */
 function contentBelongsToActor(
   content: string,
   actor: string,
   storages: readonly string[],
 ): boolean {
-  if (sameOrigin(content, actor)) return true;
-  return isInOwnPods(content, storages);
+  if (storages.length > 0) return isInOwnPods(content, storages);
+  if (!sameOrigin(content, actor)) return false;
+  const actorUrl = new URL(actor);
+  const [pod, ...rest] = actorUrl.pathname.split("/").filter(Boolean);
+  if (!pod || rest.length === 0 || pod === "profile") return true;
+  return isWithinPod(content, `${actorUrl.origin}/${pod}/`);
 }
 
 /** An inbox Offer relevant to aggregation: its sender (actor), object, content. */

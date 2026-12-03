@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import {
   buildTask,
   parseTask,
@@ -11,6 +12,7 @@ import type { DatasetCore } from "@rdfjs/types";
 import {
   aliases,
   DataFactory,
+  type Node,
   NS,
   node,
   requireDate,
@@ -18,7 +20,7 @@ import {
   requireTitle,
   SCHED,
   SCHEMA,
-  type Store,
+  Store,
 } from "./rdf";
 import {
   nextOccurrence,
@@ -48,9 +50,34 @@ export interface TaskDetails extends Omit<TaskData, "rank" | "priority"> {
   /** Original calendar UID, retained for project-local re-import deduplication. */
   calendarUid?: string | undefined;
 }
+const DC11_TITLE = "http://purl.org/dc/elements/1.1/title";
+/**
+ * A lone literal title that the shared model's strict parse rejects: language-tagged
+ * `dct:title`, or only the Dublin Core elements 1.1 `dc:title` that older clients write.
+ * Tasks shows and edits such a task instead of hiding it (int6 pr502 F4). Absent, blank
+ * or repeated titles stay unreadable.
+ */
+function lenientTitle(subject: Node): string | undefined {
+  for (const predicate of [`${NS.DCT}title`, DC11_TITLE]) {
+    const values = [...subject.nodes(predicate)];
+    if (values.length === 0) continue;
+    const [only] = values;
+    return values.length === 1 && only?.termType === "Literal" && only.value.trim()
+      ? only.value
+      : undefined;
+  }
+  return undefined;
+}
 export class TaskItem extends Task {
   private get extra() {
     return node(this.id, this.dataset);
+  }
+  override get title(): string {
+    // The generated type is required, but a non-conforming document reads as undefined.
+    return super.title ?? (lenientTitle(this.extra) as string);
+  }
+  override set title(value: string) {
+    super.title = value;
   }
   get calendarUid(): string | undefined {
     return this.extra.text(`${NS.DCT}identifier`);
@@ -195,7 +222,7 @@ export function createTask(url: string, data: TaskDetails): Store {
 }
 /** Project shared fields through the existing model, then read app extensions. */
 export function taskDetails(url: string, dataset: DatasetCore): TaskDetails | undefined {
-  const data = parseTask(url, dataset);
+  const data = parseTask(url, dataset) ?? parseWithLenientTitle(url, dataset);
   if (!data) return undefined;
   const task = new TaskItem(`${url}#it`, dataset, DataFactory);
   return {
@@ -212,6 +239,18 @@ export function taskDetails(url: string, dataset: DatasetCore): TaskDetails | un
     completionOperations: [...task.completionOperations],
     calendarUid: task.calendarUid,
   };
+}
+/**
+ * Re-read a task whose only non-conformance is its title, from a scratch copy with the
+ * title rewritten as a plain `dct:title`. The stored document is untouched; a copy or move
+ * writes the plain title (the language tag or `dc:title` spelling is not carried).
+ */
+function parseWithLenientTitle(url: string, dataset: DatasetCore): TaskData | undefined {
+  const title = lenientTitle(node(`${url}#it`, dataset));
+  if (title === undefined) return undefined;
+  const scratch = new Store([...dataset]);
+  new TaskItem(`${url}#it`, scratch, DataFactory).title = title;
+  return parseTask(url, scratch);
 }
 /** Pure §5.5 plan. The store/hook applies both conditional writes and retains its undo snapshot. */
 export function planCompletion(

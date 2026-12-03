@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import { assert, describe, expect, it, vi } from "vitest";
 import { WorkbookConflictError } from "../src/apps/sheets/lib/contract";
@@ -20,6 +21,14 @@ async function fixture() {
     author: h.options.webId,
   });
   return { ...h, book, history, root: `${book.container}versions/` };
+}
+
+/** Wait for the background prune a save starts after it returns. */
+async function settlePrune(h: { calls: { method: string; url: string }[]; root: string }) {
+  await vi.waitFor(() =>
+    expect(h.calls.some((c) => c.method === "GET" && c.url === h.root)).toBe(true),
+  );
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 describe("JSON spreadsheet versions", () => {
@@ -288,6 +297,8 @@ describe("workbook save hooks", () => {
     h.setHook(() => undefined);
     const first = await h.service.save(h.book.container, snapshot("Retry"), h.book.version);
     expect(h.calls.some((c) => c.method === "PUT" && c.url.startsWith(h.root))).toBe(false);
+    // Pruning runs after the save has returned (pr564 F8), never between its writes.
+    await settlePrune(h);
     expect(h.calls.filter((c) => c.method === "GET" && c.url === h.root)).toHaveLength(1);
 
     h.calls.length = 0;
@@ -298,7 +309,25 @@ describe("workbook save hooks", () => {
     h.setDate(new Date(NOW.getTime() + 30 * 60 * 1000));
     await h.service.save(h.book.container, snapshot("Next capture"), second.version);
     expect(h.calls.filter((c) => c.method === "PUT" && c.url.startsWith(h.root))).toHaveLength(2);
+    await settlePrune(h);
     expect(h.calls.filter((c) => c.method === "GET" && c.url === h.root)).toHaveLength(1);
+  });
+
+  it("never prunes the copy it just captured, even when a skewed clock makes it the oldest (pr564 F6)", async () => {
+    const h = await fixture();
+    for (let i = 0; i < 50; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    // A device whose clock is a day behind captures a restore safety copy.
+    h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000));
+    (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    await h.history.prune();
+    const versions = await h.history.list();
+    expect(versions).toHaveLength(50);
+    expect(versions.at(-1)?.created).toBe(new Date(NOW.getTime() - 86_400_000).toISOString());
+    // The newest regular version survives; the oldest regular one went instead.
+    expect(versions.some((v) => v.created === new Date(NOW.getTime()).toISOString())).toBe(false);
   });
 
   it("preserves the session baseline and throttles, restarts sessions, and captures restore's current state", async () => {
