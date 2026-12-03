@@ -41,6 +41,30 @@ describe("fetch PodPort", () => {
     await expect(pod.head?.(FILE)).rejects.toThrow();
   });
 
+  it("retains raw WAC-Allow evidence on HEAD and read without weakening link discovery", async () => {
+    const wacAllow = 'user="read write",public="read"';
+    const pod = createFetchPodPort({
+      fetch: responding(200, { link: '<permissions>; rel="acl"', "wac-allow": wacAllow }),
+      podRoot: ROOT,
+    });
+    expect(await pod.head?.(FILE)).toEqual({
+      wacAllow,
+      acl: `${ROOT}permissions`,
+      auxiliaryResources: [`${ROOT}permissions`],
+      exists: true,
+    });
+    expect((await pod.read(FILE)).wacAllow).toBe(wacAllow);
+    const silent = createFetchPodPort({ fetch: responding(200, {}), podRoot: ROOT });
+    expect(await silent.head?.(FILE)).not.toHaveProperty("wacAllow");
+    expect(await silent.read(FILE)).not.toHaveProperty("wacAllow");
+    // Malformed access-control metadata still rejects; evidence never downgrades it.
+    const malformed = createFetchPodPort({
+      fetch: responding(200, { link: '<a>; rel="acl", malformed', "wac-allow": wacAllow }),
+      podRoot: ROOT,
+    });
+    await expect(malformed.head?.(FILE)).rejects.toThrow();
+  });
+
   it.each([200, 404])("returns complete ACP associations on HEAD HTTP %s", async (status) => {
     const pod = createFetchPodPort({
       fetch: responding(status, {

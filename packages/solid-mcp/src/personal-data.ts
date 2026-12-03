@@ -91,7 +91,10 @@ function auxiliaryGovernsPrefix(path: string, prefix: string): boolean {
 }
 
 /** Per-mutation discovery, including absent areas and shared inheritance ancestors. */
-export async function governingAuxiliaries(pod: PodPort): Promise<ReadonlySet<string>> {
+export async function governingAuxiliaries(
+  pod: PodPort,
+  extraAreas: readonly string[] = [],
+): Promise<ReadonlySet<string>> {
   try {
     const head = pod.head;
     if (!head) throw new Error();
@@ -101,6 +104,8 @@ export async function governingAuxiliaries(pod: PodPort): Promise<ReadonlySet<st
       personalDataRoot(pod),
       ...INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS.map((path) => new URL(path, root).href),
       ...(profile ? [profile] : []),
+      // The discovered shared context and the private pointers that select it.
+      ...extraAreas,
     ];
     const targets = new Set([root.href]);
     for (const area of areas) {
@@ -193,6 +198,32 @@ export function requireGenericPodAccess(
             (mutation && prefix.startsWith(`${path}/`)) ||
             // An ancestor's ACL/ACR/metadata governs the protected subtree by inheritance.
             (mutation && auxiliaryGovernsPrefix(path, prefix)),
+        )
+      )
+        throw new Error();
+    }
+  } catch {
+    throw new Error(PERSONAL_DATA_DENIED);
+  }
+}
+
+/** Current private discovery controls generic mutations too: models cannot replace the
+ * context, its ACL, an ancestor, or the pointers that select it. Values never enter errors.
+ */
+export function requireContextMutationAccess(
+  pod: PodPort,
+  url: string,
+  protectedUrls: readonly string[],
+): void {
+  try {
+    const target = new URL(url, pod.root);
+    for (const protectedUrl of protectedUrls) {
+      const protectedTarget = new URL(protectedUrl);
+      if (target.origin !== protectedTarget.origin) continue;
+      const prefixes = pathAliases(protectedTarget);
+      if (
+        pathAliases(target).some((path) =>
+          prefixes.some((prefix) => within(path, prefix) || prefix.startsWith(`${path}/`)),
         )
       )
         throw new Error();

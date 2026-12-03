@@ -13,6 +13,9 @@ import type { z } from 'zod';
 // @public
 export const AUDITED_READ_HINTS: ToolHints;
 
+// @public (undocumented)
+export const CARD_REDACTION = "[card number removed]";
+
 // @public
 export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & {
     fetch?: typeof fetch;
@@ -117,6 +120,7 @@ export interface PodHeadResult {
     auxiliaryResources?: readonly string[];
     describedby?: string[];
     exists?: boolean;
+    wacAllow?: string;
 }
 
 // @public
@@ -145,6 +149,7 @@ export interface PodReadResult {
     etag?: string;
     isContainer?: boolean;
     url?: string;
+    wacAllow?: string;
 }
 
 // @public
@@ -226,6 +231,12 @@ export interface SearchOptions {
 }
 
 // @public
+export function setupSharedContext(pod: PodPort, options: {
+    webId: string;
+    initialText?: string;
+}): Promise<SharedContextSetupResult>;
+
+// @public
 export const SHARED_CONTEXT_PATH = "agent/context/shared-context.md";
 
 // @public
@@ -236,10 +247,29 @@ export type SharedContextResult = {
     etag?: string;
     text: string;
     redactedCardNumbers: number;
+    aclVerified: boolean;
 } | {
     status: "not_found";
     url: string;
     setup: string;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason;
+} | {
+    status: "untrusted";
+    url: string;
+    reason: "public_write" | "acl_unverifiable";
+};
+
+// @public
+export type SharedContextSetupResult = {
+    status: "created" | "already_exists";
+    url: string;
+    registered: boolean;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason | "foreign_registration" | "setup_failed";
+    setup?: string;
 };
 
 // @public
@@ -287,5 +317,9 @@ export function writeResource(source: PodSource, url: string, content: string, c
 
 // @public
 export function writesEnabled(config: Pick<SolidMcpConfig, "readOnly">): boolean;
+
+// Warnings were encountered during analysis:
+//
+// src/context-tools.ts:53:24 - (ae-forgotten-export) The symbol "ContextDiscoveryReason" needs to be exported by the entry point index.d.ts
 
 ```

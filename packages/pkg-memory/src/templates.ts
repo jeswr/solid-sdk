@@ -200,6 +200,8 @@ function safeBillingAddress(value: unknown): boolean {
     text = decoded;
   }
   if (/[%?#]/.test(text)) return false;
+  // Share complete-PAN refusal with context redaction; retain the stricter partial-number budget.
+  if (containsCardNumber(text)) return false;
   return (text.normalize("NFKC").match(/\p{N}/gu)?.length ?? 0) <= 4;
 }
 

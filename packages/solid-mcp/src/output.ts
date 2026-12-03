@@ -12,10 +12,12 @@ import {
 } from "@rdfjs/wrapper";
 import { ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
+import { SHARED_CONTEXT_PATH } from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl, requirePodScopedWriteUrl } from "./auth.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
 import { requireContainerCreationBody } from "./container-mutation.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
+import { contextTypeIndex } from "./context-discovery.js";
 import {
   AUXILIARY_MUTATION_DENIED,
   MUTATION_DISCOVERY_UNAVAILABLE,
@@ -29,6 +31,7 @@ import {
   governingAuxiliaries,
   PERSONAL_DATA_DENIED,
   requireAuxiliaryMutationAccess,
+  requireContextMutationAccess,
   requireGenericPodAccess,
 } from "./personal-data.js";
 import type { PodChild, SearchMatch } from "./pod.js";
@@ -93,6 +96,8 @@ export class PodOutput {
   constructor(
     private readonly pod: PodPort,
     private readonly personal = false,
+    // Structured writers own their target layout; generic model mutations must discover context.
+    private readonly contextGuard = true,
   ) {}
 
   private target(url: string, mutation = false): string {
@@ -243,6 +248,26 @@ export class PodOutput {
     return children;
   }
 
+  /**
+   * The current shared context and the private pointers that select it. Generic mutations
+   * may not replace them, an ancestor or anything below them; failed discovery denies.
+   */
+  private async contextMutation(url: string): Promise<readonly string[]> {
+    if (!this.contextGuard || !this.pod.webId) return [];
+    try {
+      return await withPodReadLimits(async () => {
+        const index = contextTypeIndex(this.pod);
+        const context =
+          (await index.discover()) ?? new URL(SHARED_CONTEXT_PATH, this.pod.root).href;
+        const protectedUrls = [...index.protectedUrls(), context];
+        requireContextMutationAccess(this.pod, url, protectedUrls);
+        return protectedUrls;
+      });
+    } catch {
+      throw new Error(PERSONAL_DATA_DENIED);
+    }
+  }
+
   async write(url: string, body: Uint8Array, contentType: string, cond: PodConditions) {
     return this.mutate(url, async (target) => {
       if (!this.personal) {
@@ -266,11 +291,14 @@ export class PodOutput {
   private async mutate<T>(url: string, operation: (target: string) => Promise<T>): Promise<T> {
     const target = this.target(url, true);
     if (this.personal) return this.operation(() => operation(target));
+    // The discovered context and its pointers join the areas whose own and ancestor
+    // ACL, ACP and description associations are discovered for this mutation.
+    const context = await this.contextMutation(target);
     let auxiliaries: ReadonlySet<string>;
     try {
       // Discovery inspects protected metadata internally, without disclosing its contents.
       auxiliaries = await withPodReadLimits(() =>
-        withPodDataAccess(this.pod, true, () => governingAuxiliaries(this.pod)),
+        withPodDataAccess(this.pod, true, () => governingAuxiliaries(this.pod, context)),
       );
     } catch {
       throw new Error(PERSONAL_DATA_DENIED);
