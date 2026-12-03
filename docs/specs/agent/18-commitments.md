@@ -329,10 +329,13 @@ before it accepts a receipt. The finalized block is used only for the rule above
 
 **Accepting once.** Acceptance is recorded in one step, once for the order and once for
 the chain, token, wallet and nonce together. The record holds the block hash and the head
-observed. The same evidence presented again changes nothing; a different receipt for an
-order already complete is `replay-conflict`. If the block later leaves the canonical
-chain, the completion is void and the payer is waiting again, under the same reservation
-and the same authorisation.
+observed. While that completion stands, the same evidence presented again changes
+nothing, and a different receipt for the order is `replay-conflict`. If the block later
+leaves the canonical chain, the completion is void and the payer is waiting again, under
+the same reservation and the same authorisation. Both records are cleared together in
+one step. Evidence seen before is then checked afresh against the canonical chain and
+the depth, like any new evidence, so a transfer whose block returns can still complete
+the order.
 
 **Lifting.** The offer, the agreement and the invoice are the payer's own records, with
 the payment requirements as the payee's request against them. The order to pay is the
