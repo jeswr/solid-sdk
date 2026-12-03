@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
+import type { RealSettlementResponse } from "@jeswr/agent-reference/settlement/x402/real-objects";
+
 export interface StoredReply {
   body: string;
-  paymentResponse: string;
+  paymentResponse?: string;
 }
 
 export interface NonceClaim {
@@ -11,8 +13,13 @@ export interface NonceClaim {
   now: number;
 }
 
+export interface SettlementRetry {
+  order: string;
+  settlement?: RealSettlementResponse;
+}
+
 export type ClaimResult =
-  | { state: "claimed"; token: string }
+  | { state: "claimed"; token: string; retry?: SettlementRetry }
   | { state: "complete"; reply: StoredReply }
   | { state: "conflict" | "pending" | "full" };
 
@@ -22,6 +29,8 @@ type Operation<T> = T | Promise<T>;
 export interface NonceStore {
   claim(claim: NonceClaim): Operation<ClaimResult>;
   complete(key: string, token: string, reply: StoredReply): Operation<void>;
+  /** Preserve the payment binding and release the lease after a settlement attempt. */
+  retry(key: string, token: string, state: SettlementRetry): Operation<void>;
   /** Call only before any attempt to settle. */
   release(key: string, token: string): Operation<void>;
 }
@@ -29,8 +38,9 @@ export interface NonceStore {
 interface NonceEntry {
   fingerprint: string;
   expiresAt: number;
-  token: string;
+  token?: string;
   reply?: StoredReply;
+  retry?: SettlementRetry;
 }
 
 /** Single process only. An expired EIP-3009 authorization cannot be resubmitted. */
@@ -51,9 +61,10 @@ export class InMemoryNonceStore implements NonceStore {
     const previous = this.entries.get(key);
     if (previous) {
       if (previous.fingerprint !== fingerprint) return { state: "conflict" };
-      return previous.reply
-        ? { state: "complete", reply: { ...previous.reply } }
-        : { state: "pending" };
+      if (previous.reply) return { state: "complete", reply: { ...previous.reply } };
+      if (previous.token) return { state: "pending" };
+      previous.token = crypto.randomUUID();
+      return { state: "claimed", token: previous.token, retry: structuredClone(previous.retry) };
     }
     if (this.entries.size >= this.capacity) return { state: "full" };
     const token = crypto.randomUUID();
@@ -67,8 +78,15 @@ export class InMemoryNonceStore implements NonceStore {
     entry.reply = { ...reply };
   }
 
+  retry(key: string, token: string, state: SettlementRetry): void {
+    const entry = this.entries.get(key);
+    if (entry?.token !== token || entry.reply) throw new Error("Nonce reservation lost");
+    entry.retry = structuredClone(state);
+    entry.token = undefined;
+  }
+
   release(key: string, token: string): void {
     const entry = this.entries.get(key);
-    if (entry?.token === token && !entry.reply) this.entries.delete(key);
+    if (entry?.token === token && !entry.reply && !entry.retry) this.entries.delete(key);
   }
 }

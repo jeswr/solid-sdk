@@ -5,12 +5,21 @@ import {
   type FacilitatorClient,
   HttpFacilitatorClient,
 } from "@jeswr/agent-reference/settlement/x402/facilitator-http";
-import { transportUrl } from "@jeswr/agent-reference/settlement/x402/network-io";
+import { type FetchFn, transportUrl } from "@jeswr/agent-reference/settlement/x402/network-io";
+import {
+  confirmTransferOnChain,
+  reconcileTransferOnChain,
+} from "@jeswr/agent-reference/settlement/x402/onchain";
 import {
   BASE_SEPOLIA_USDC,
   X402_HEADERS,
 } from "@jeswr/agent-reference/settlement/x402/real-objects";
-import { createX402Seller, type NonceStore, pricedResource } from "@jeswr/x402-seller";
+import {
+  type ConfirmOnChain,
+  createX402Seller,
+  type NonceStore,
+  pricedResource,
+} from "@jeswr/x402-seller";
 
 export const NOTICE = "Test shop: testnet money only";
 const name = "Errand Test Shop";
@@ -61,6 +70,26 @@ export interface ShopDependencies {
   facilitator?: FacilitatorClient;
   nonces?: NonceStore;
   now?: () => number;
+  rpcFetch?: FetchFn;
+}
+
+function shopChainCheck(env: NodeJS.ProcessEnv, fetch?: FetchFn): ConfirmOnChain | undefined {
+  const { ERRAND_SHOP_RPC_URL: url, ERRAND_SHOP_MIN_CONFIRMATIONS: depth } = env;
+  if (url === undefined && depth === undefined) return undefined;
+  const minimumConfirmations = Number(depth);
+  if (!url || !Number.isSafeInteger(minimumConfirmations) || minimumConfirmations < 1)
+    throw new Error();
+  const rpcUrl = transportUrl(url).href;
+  return async ({ expected, txHash, validAfter, validBefore }) => {
+    const rpc = { rpcUrl, fetch, expected };
+    if (!txHash) {
+      const state = await reconcileTransferOnChain({ ...rpc, validAfter, validBefore });
+      if (state.state === "unused") return undefined;
+      txHash = state.txHash;
+    }
+    await confirmTransferOnChain({ ...rpc, txHash, minimumConfirmations });
+    return txHash;
+  };
 }
 
 export async function createShop(env: NodeJS.ProcessEnv, deps: ShopDependencies = {}) {
@@ -83,6 +112,7 @@ export async function createShop(env: NodeJS.ProcessEnv, deps: ShopDependencies 
       facilitator,
       signingJwk: JSON.parse(env.ERRAND_SHOP_SIGNING_JWK ?? "null"),
       nonces: deps.nonces,
+      confirmOnChain: shopChainCheck(env, deps.rpcFetch),
       now: deps.now,
     });
     const identity = {

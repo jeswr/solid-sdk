@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop)
 import type { PublicKeyRecord } from "../../mechanisms/jws.js";
+import { SettlementError } from "../adapter.js";
+import { authorizationOnceKey } from "../eip3009.js";
 import type { HttpExchange } from "../http.js";
 import {
   boundedFetch,
@@ -8,11 +10,21 @@ import {
   transportUrl,
   x402Transport,
 } from "./network-io.js";
-import { confirmTransferOnChain, type TransferConfirmation } from "./onchain.js";
-import { PAYEE_RECEIPT_PROFILE, type PayeeReceipt, verifyPayeeReceipt } from "./payee-receipt.js";
 import {
-  matchesSettlement,
+  confirmTransferOnChain,
+  reconcileTransferOnChain,
+  type TransferConfirmation,
+} from "./onchain.js";
+import {
+  PAYEE_RECEIPT_PROFILE,
+  type PayeeReceipt,
+  type PayeeReceiptBinding,
+  verifyPayeeReceipt,
+} from "./payee-receipt.js";
+import {
+  BASE_SEPOLIA_USDC,
   type PaymentPayload,
+  type RealSettlementResponse,
   realHeaders,
   X402_HEADERS,
 } from "./real-objects.js";
@@ -23,7 +35,9 @@ export interface X402HttpOptions {
   rpcUrl: string;
   fetch?: FetchFn;
   rpcFetch?: FetchFn;
-  minimumConfirmations?: number;
+  minimumConfirmations: number;
+  /** Share a durable, atomically updated store across payer instances to reject receipt replay. */
+  seenNonces: SeenNonceStore;
 }
 
 export interface ShopPaymentResult {
@@ -31,6 +45,37 @@ export interface ShopPaymentResult {
   receipt: PayeeReceipt;
   receiptJws: string;
   confirmation: TransferConfirmation;
+  supportingEvidence?: RealSettlementResponse;
+}
+
+/** Atomically record a new rail/asset/payer/nonce key and return false if it already exists. */
+export interface SeenNonceStore {
+  claim(key: string): boolean | Promise<boolean>;
+}
+
+/** Suitable for tests and a single process. */
+export class InMemorySeenNonceStore implements SeenNonceStore {
+  private readonly keys = new Set<string>();
+
+  claim(key: string): boolean {
+    if (this.keys.has(key)) return false;
+    this.keys.add(key);
+    return true;
+  }
+}
+
+export class SettledWithoutReceiptError extends SettlementError {
+  constructor(readonly txHash: string) {
+    super("settled-without-receipt");
+  }
+}
+
+interface ApprovedPayment {
+  orderId: string;
+  termsDigest: string;
+  payTo: string;
+  identity: PublicKeyRecord;
+  now: () => number;
 }
 
 const timeoutMs = 50_000;
@@ -41,6 +86,7 @@ export class ShopHttpTransport {
   private readonly rpcFetch?: FetchFn;
   private readonly rpcUrl: string;
   private readonly minimumConfirmations: number;
+  private readonly seenNonces: SeenNonceStore;
 
   constructor(options: X402HttpOptions) {
     try {
@@ -50,7 +96,9 @@ export class ShopHttpTransport {
       this.rpcUrl = transportUrl(options.rpcUrl).href;
       this.issueRequest = options.fetch ?? x402Transport(origin, timeoutMs, 65_536);
       this.rpcFetch = options.rpcFetch;
-      this.minimumConfirmations = options.minimumConfirmations ?? 1;
+      this.minimumConfirmations = options.minimumConfirmations;
+      this.seenNonces = options.seenNonces;
+      if (typeof this.seenNonces?.claim !== "function") throw new Error();
       if (!Number.isSafeInteger(this.minimumConfirmations) || this.minimumConfirmations < 1)
         throw new Error();
     } catch {
@@ -101,30 +149,78 @@ export class ShopHttpTransport {
     }
   }
 
+  claimReceipt(payload: PaymentPayload): boolean | Promise<boolean> {
+    return this.seenNonces.claim(
+      authorizationOnceKey(BASE_SEPOLIA_USDC.domain, payload.payload.authorization),
+    );
+  }
+
   async settle(
     request: Request,
     signature: string,
     payload: PaymentPayload,
-    orderId: string,
-    identity: PublicKeyRecord,
+    approved: ApprovedPayment,
   ): Promise<ShopPaymentResult> {
-    const { authorization: auth } = payload.payload;
+    const auth = payload.payload.authorization;
     const { asset, network } = payload.accepted;
-    const { body, header, settlement } = await boundedFetch(
+    const expected: PayeeReceiptBinding = {
+      profile: PAYEE_RECEIPT_PROFILE,
+      network,
+      asset: asset.toLowerCase(),
+      payer: auth.from.toLowerCase(),
+      payTo: approved.payTo.toLowerCase(),
+      amount: auth.value,
+      nonce: auth.nonce.toLowerCase(),
+      resource: request.url,
+      orderId: approved.orderId,
+      termsDigest: approved.termsDigest,
+    };
+    if (expected.payTo !== auth.to.toLowerCase()) throw new Error("Unbound shop recipient");
+    const rpc = { rpcUrl: this.rpcUrl, fetch: this.rpcFetch };
+    const retryable = () => approved.now() < Number(auth.validBefore);
+    const reconcile = async () => {
+      const result = await reconcileTransferOnChain({
+        ...rpc,
+        expected,
+        validAfter: auth.validAfter,
+        validBefore: auth.validBefore,
+      });
+      if (result.state === "settled") throw new SettledWithoutReceiptError(result.txHash);
+    };
+    if (!retryable()) {
+      await reconcile();
+      throw new Error("Shop authorization expired");
+    }
+    for (const retry of [false, true]) {
+      try {
+        return await this.sendPayment(request, signature, expected, approved);
+      } catch (error) {
+        await reconcile();
+        if (retry || !retryable()) throw error;
+      }
+    }
+    throw new Error("Shop receipt unavailable");
+  }
+
+  private async sendPayment(
+    request: Request,
+    signature: string,
+    expected: PayeeReceiptBinding,
+    approved: ApprovedPayment,
+  ): Promise<ShopPaymentResult> {
+    const { body, evidenceHeader } = await boundedFetch(
       this.issueRequest,
       request,
-      {
-        headers: { [X402_HEADERS.signature]: signature },
-      },
+      { headers: { [X402_HEADERS.signature]: signature } },
       async (response, signal) => {
-        const header = response.headers.get(X402_HEADERS.response);
-        if (response.status !== 200 || header === null) {
+        if (response.status !== 200) {
           void response.body?.cancel().catch(() => {});
           throw new Error("Shop did not return a settlement");
         }
-        const settlement = realHeaders.parseResponse(header);
-        if (!settlement.success || !matchesSettlement(settlement, payload)) throw new Error();
-        return { header, settlement, body: await readBoundedJson(response, 65_536, signal) };
+        return {
+          evidenceHeader: response.headers.get(X402_HEADERS.response),
+          body: await readBoundedJson(response, 65_536, signal),
+        };
       },
       timeoutMs,
     );
@@ -140,20 +236,14 @@ export class ShopHttpTransport {
       body.receipt.profile !== PAYEE_RECEIPT_PROFILE
     )
       throw new Error("Missing shop receipt");
-    const expected: PayeeReceipt = {
-      profile: PAYEE_RECEIPT_PROFILE,
-      txHash: settlement.transaction.toLowerCase(),
-      network,
-      asset: asset.toLowerCase(),
-      payer: auth.from.toLowerCase(),
-      payTo: auth.to.toLowerCase(),
-      amount: auth.value,
-      nonce: auth.nonce.toLowerCase(),
-      resource: request.url,
-      orderId,
-    };
+
     const receiptJws = body.receipt.jws;
-    const receipt = await verifyPayeeReceipt(receiptJws, identity, expected);
+    const receipt = await verifyPayeeReceipt(
+      receiptJws,
+      approved.identity,
+      expected,
+      approved.now(),
+    );
     const confirmation = await confirmTransferOnChain({
       rpcUrl: this.rpcUrl,
       fetch: this.rpcFetch,
@@ -161,17 +251,29 @@ export class ShopHttpTransport {
       expected,
       minimumConfirmations: this.minimumConfirmations,
     });
+    let supportingEvidence: RealSettlementResponse | undefined;
+    if (evidenceHeader !== null) {
+      try {
+        supportingEvidence = realHeaders.parseResponse(evidenceHeader);
+      } catch {
+        // An unusable facilitator header cannot invalidate independently verified facts.
+      }
+    }
     return {
       exchange: {
         method: request.method,
         path: this.path(request),
         status: 200,
-        headers: { [X402_HEADERS.response]: header },
+        headers:
+          supportingEvidence && evidenceHeader !== null
+            ? { [X402_HEADERS.response]: evidenceHeader }
+            : {},
         body,
       },
       receipt,
       receiptJws,
       confirmation,
+      supportingEvidence,
     };
   }
 }

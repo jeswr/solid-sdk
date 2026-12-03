@@ -35,7 +35,7 @@ it("binds a real signature to one method, URL and order ID even when another res
     now: () => now,
     facilitator: { verify, settle, supported: () => ({ kinds: [], extensions: [], signers: {} }) },
   });
-  const binding = { orderId: "urn:order:one", salt: txHash };
+  const binding = { orderId: "urn:order:one", termsDigest: "sha-256:test-terms", salt: txHash };
   const auth = {
     nonce: resourceNonce(item.method, item.resource.url, binding),
     from,
@@ -59,6 +59,13 @@ it("binds a real signature to one method, URL and order ID even when another res
       {
         ...payload,
         extensions: { [ERRAND_RESOURCE_BINDING]: { ...binding, orderId: "urn:order:two" } },
+      },
+    ],
+    [
+      item,
+      {
+        ...payload,
+        extensions: { [ERRAND_RESOURCE_BINDING]: { ...binding, termsDigest: "sha-256:other" } },
       },
     ],
     [{ ...item, method: "GET" as const }, payload],
@@ -86,8 +93,30 @@ it("binds a real signature to one method, URL and order ID even when another res
   expect(refusal.status).toBe(402);
   expect(settle).not.toHaveBeenCalled();
   expect(fulfill).not.toHaveBeenCalled();
+  settle.mockReturnValueOnce({
+    success: false,
+    transaction: txHash,
+    network,
+    errorReason: "settlement_pending",
+  });
+  settle.mockImplementationOnce(() => {
+    throw new Error("Lost response");
+  });
+  expect((await seller.handle(request, item, fulfill)).status).toBe(402);
+  const edited = new Request(request, {
+    headers: {
+      [X402_HEADERS.signature]: realHeaders.encodeSignature({
+        ...payload,
+        extensions: { ...payload.extensions, altered: true },
+      }),
+    },
+  });
+  expect((await seller.handle(edited, item, fulfill)).status).toBe(409);
+  expect((await seller.handle(request, item, fulfill)).status).toBe(502);
   const success = await seller.handle(request, item, fulfill);
   expect(success.status).toBe(200);
-  expect(settle).toHaveBeenCalledOnce();
+  expect(settle).toHaveBeenCalledTimes(3);
   expect(fulfill).toHaveBeenCalledExactlyOnceWith(binding.orderId);
+  expect(settle.mock.calls[1]?.[0]).toEqual(settle.mock.calls[0]?.[0]);
+  expect(settle.mock.calls[2]?.[0]).toEqual(settle.mock.calls[0]?.[0]);
 });

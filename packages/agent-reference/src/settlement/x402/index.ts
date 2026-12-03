@@ -1,6 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import { bytesToHex } from "@noble/hashes/utils.js";
-import { canonicalJson, digestOf } from "../../core/canonical.js";
+import { digestOf } from "../../core/canonical.js";
 import { PaymentFacts } from "../../model/payment.js";
 import {
   type AdapterProfile,
@@ -50,7 +49,12 @@ import {
   paymentRequirementsSchema,
 } from "./objects.js";
 
-import { ShopHttpTransport, type ShopPaymentResult, type X402HttpOptions } from "./payer-http.js";
+import {
+  SettledWithoutReceiptError,
+  ShopHttpTransport,
+  type ShopPaymentResult,
+  type X402HttpOptions,
+} from "./payer-http.js";
 import {
   BASE_SEPOLIA_USDC,
   ERRAND_RESOURCE_BINDING,
@@ -62,9 +66,19 @@ import {
 } from "./real-objects.js";
 
 export { type FacilitatorClient, HttpFacilitatorClient } from "./facilitator-http.js";
-export { confirmTransferOnChain } from "./onchain.js";
-export { PAYEE_RECEIPT_PROFILE, shopReceiptIdentity, verifyPayeeReceipt } from "./payee-receipt.js";
-export type { X402HttpOptions } from "./payer-http.js";
+export { confirmTransferOnChain, reconcileTransferOnChain } from "./onchain.js";
+export {
+  PAYEE_RECEIPT_PROFILE,
+  PAYEE_RECEIPT_PROFILE_IRI,
+  shopReceiptIdentity,
+  verifyPayeeReceipt,
+} from "./payee-receipt.js";
+export {
+  InMemorySeenNonceStore,
+  type SeenNonceStore,
+  SettledWithoutReceiptError,
+  type X402HttpOptions,
+} from "./payer-http.js";
 export { BASE_SEPOLIA_USDC } from "./real-objects.js";
 
 export interface X402Profile extends AdapterProfile {
@@ -85,6 +99,14 @@ type X402Request = RequestAssociation<PaymentRequirements> & {
 };
 type X402Order = { facts: PaymentFacts; request: X402Request; digest?: string };
 
+/** Use the lifted invoice ID as the checked payment reference. */
+export function x402HttpInvoiceId(
+  invoice: string,
+  request: Pick<Request, "method" | "url">,
+): string {
+  return `urn:awp:x402-invoice:${digestOf([invoice, request.method, request.url])}`;
+}
+
 export class X402Suite implements SettlementSuite {
   readonly id = "x402";
   private readonly store = new LiftStore(this.id);
@@ -94,7 +116,7 @@ export class X402Suite implements SettlementSuite {
   private readonly key: Uint8Array;
   private readonly demo?: { profile: X402Profile; template: PaymentRequirements };
   private readonly transport?: ShopHttpTransport;
-  private readonly nonceSeed?: string;
+  private readonly httpInvoices = new Set<string>();
   private readonly profile: PayerAdapterProfile & { keyStatement?: string };
 
   constructor(profile: X402Profile | X402HttpProfile) {
@@ -102,7 +124,6 @@ export class X402Suite implements SettlementSuite {
     if (profile.http) {
       if (profile.currency !== "USD" && profile.currency !== "USDC") invalid();
       this.transport = new ShopHttpTransport(profile.http);
-      this.nonceSeed = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
       // Pin the actor, account and public receipt key for the lifetime of this suite.
       const { now, admit, currency, keyStatement, merchant, payer } = profile;
       this.profile = {
@@ -169,6 +190,7 @@ export class X402Suite implements SettlementSuite {
     exchange = structuredClone(exchange);
 
     const resource = this.transport?.snapshot(requireValue(resourceRequest));
+    if (resource && this.httpInvoices.has(due.invoice)) return invalid();
     const objects = bundle(this.id, [httpObject("PaymentRequired", exchange, null)]);
     await this.profile.admit(payee.party, "payment-request", objects);
     const received = rawExchange(objects, "PaymentRequired");
@@ -179,7 +201,14 @@ export class X402Suite implements SettlementSuite {
           http: undefined,
         };
     const result = bundle(this.id, [httpObject("PaymentRequired", exchange, lifted.required)]);
-    this.requests.set(due.invoice, {
+    // The gate's approval digest includes the lifted invoice ID. Bind it to the actual
+    // request so the original approval cannot select a different route after restart.
+    if (resource) {
+      if (this.httpInvoices.has(due.invoice) || this.requests.has(lifted.facts.id))
+        return invalid();
+      this.httpInvoices.add(due.invoice);
+    }
+    this.requests.set(lifted.facts.id, {
       due,
       objects: bundle(this.id, result.objects),
       facts: lifted.facts.snapshot(),
@@ -192,6 +221,7 @@ export class X402Suite implements SettlementSuite {
       account: "PaymentRequired.accepts[0].payTo",
       payee: "authenticated resource server; P4 account binding",
       agreement: "host request-to-agreement association",
+      ...(resource ? { id: "Hash of host invoice ID, request method and URL" } : {}),
     });
   }
   private liftHttpRequest(
@@ -225,7 +255,13 @@ export class X402Suite implements SettlementSuite {
       return {
         request,
         required,
-        facts: invoiceFacts(due, payee.party, account, amount.amount, amount.currency),
+        facts: invoiceFacts(
+          { ...due, invoice: x402HttpInvoiceId(due.invoice, resource) },
+          payee.party,
+          account,
+          amount.amount,
+          amount.currency,
+        ),
         http: { request: resource, resource: required.resource, requirements: request },
       };
     } catch (error) {
@@ -252,16 +288,23 @@ export class X402Suite implements SettlementSuite {
     if (before <= now || before - now > request.request.maxTimeoutSeconds) return invalid();
     const onceKey = requireValue(checked.facts.onceKey);
     const http = request.http;
-    const salt = http
-      ? nonceOf(canonicalJson([requireValue(this.nonceSeed), onceKey]))
-      : nonceOf(onceKey);
-    const binding = http ? { orderId: requireValue(checked.facts.id), salt } : undefined;
+    const salt = nonceOf(onceKey);
+    const binding = http
+      ? { orderId: checked.facts.id, termsDigest: requireValue(checked.facts.agreement), salt }
+      : undefined;
     const authorization = {
       from: this.profile.payer.account,
       to: request.request.payTo,
       value: request.request.amount,
-      // Allow for a lagging Base Sepolia block or remote clock. The approved deadline still applies.
-      validAfter: String(http ? Math.max(0, now - 30) : now - 1),
+      // The agreement start is stable across retries. Allow for a lagging block or remote clock.
+      validAfter: String(
+        http
+          ? Math.max(
+              0,
+              Math.floor(Date.parse(requireValue(request.due.agreement.validFrom)) / 1000) - 30,
+            )
+          : now - 1,
+      ),
       validBefore: String(before),
       nonce: http
         ? resourceNonce(http.request.method, http.request.url, requireValue(binding))
@@ -339,33 +382,41 @@ export class X402Suite implements SettlementSuite {
       const authorized = requireValue(this.orders.get(payload.payload.authorization.nonce));
       if (authorized.digest !== digestOf(order.objects)) return invalid();
       const http = requireValue(authorized.request.http);
-      if (Number(payload.payload.authorization.validBefore) <= seconds(this.profile))
-        return invalid();
-      const result = await transport.settle(
-        http.request,
-        signature,
-        payload,
-        requireValue(authorized.facts.id),
-        this.profile.merchant.identity,
-      );
-      // Preserve only bound settlement evidence in the gate/trace, and leave resource data untrusted.
-      const settlement = { ...result.exchange, body: null };
-      const objects = bundle(this.id, [
-        httpObject(
-          "SettlementResponse",
-          settlement,
-          realHeaders.parseResponse(
-            requireValue(header(settlement.headers, X402_HEADERS.response)),
-          ),
-        ),
+      const result = await transport.settle(http.request, signature, payload, {
+        orderId: authorized.facts.id,
+        termsDigest: requireValue(authorized.facts.agreement),
+        payTo: this.profile.merchant.account,
+        identity: this.profile.merchant.identity,
+        now: () => seconds(this.profile),
+      });
+      // Keep unsigned facilitator evidence out of host admission, and keep resource data untrusted.
+      const { receipt, receiptJws, supportingEvidence } = result;
+      const admitted = bundle(this.id, [
         {
           name: "payee-receipt",
-          form: result.receipt.profile,
-          raw: result.receiptJws,
-          shown: result.receipt,
+          form: receipt.profile,
+          raw: receiptJws,
+          shown: receipt,
         },
       ]);
-      await this.profile.admit(this.profile.merchant.party, "payment-receipt", objects);
+      let unseen: boolean;
+      try {
+        await this.profile.admit(this.profile.merchant.party, "payment-receipt", admitted);
+        unseen = await transport.claimReceipt(payload);
+      } catch {
+        throw new SettledWithoutReceiptError(receipt.txHash);
+      }
+      if (!unseen) return invalid("receipt-replay");
+      const objects = supportingEvidence
+        ? bundle(this.id, [
+            ...admitted.objects,
+            httpObject(
+              "SettlementResponse",
+              { ...result.exchange, body: null },
+              supportingEvidence,
+            ),
+          ])
+        : admitted;
       const facts = PaymentFacts.receipt(
         authorized.facts,
         this.profile.merchant.party,
@@ -373,7 +424,7 @@ export class X402Suite implements SettlementSuite {
       );
       this.store.remember(objects, facts, {
         ledgerReference: "Payee-signed receipt transaction hash, confirmed against USDC logs",
-        provider: "Admitted shop identity key (proposed x402 receipt variant)",
+        provider: "Admitted shop identity key (x402-onchain sketch)",
       });
       return { ...result, objects };
     } catch (error) {

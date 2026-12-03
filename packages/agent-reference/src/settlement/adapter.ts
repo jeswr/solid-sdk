@@ -51,7 +51,8 @@ export class SettlementError extends Error {
       | "evidence-invalid"
       | "source-not-authoritative"
       | "terms-digest-mismatch"
-      | "unsigned-not-allowed",
+      | "unsigned-not-allowed"
+      | "settled-without-receipt",
     readonly protocolCode?: string,
     readonly exchange?: HttpExchange,
   ) {

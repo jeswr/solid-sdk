@@ -4,7 +4,7 @@ import {
   checkReceipt,
   type PaymentRecord,
 } from "@jeswr/agent-reference/gates/payment";
-import { generateSigningKey } from "@jeswr/agent-reference/mechanisms/jws";
+import { generateSigningKey, signCompact } from "@jeswr/agent-reference/mechanisms/jws";
 import {
   PaymentAccountNode,
   PaymentAgreementNode,
@@ -18,7 +18,7 @@ import {
 } from "@jeswr/agent-reference/settlement/adapter";
 import { carry, readCarried } from "@jeswr/agent-reference/settlement/carried";
 import { addressFromKey, signAuthorization } from "@jeswr/agent-reference/settlement/eip3009";
-import { base64 } from "@jeswr/agent-reference/settlement/http";
+import { base64, decodeBase64url } from "@jeswr/agent-reference/settlement/http";
 import { Ledger } from "@jeswr/agent-reference/settlement/ledger";
 import { X402Facilitator } from "@jeswr/agent-reference/settlement/x402/facilitator";
 import type { FacilitatorClient } from "@jeswr/agent-reference/settlement/x402/facilitator-http";
@@ -26,6 +26,7 @@ import { X402Suite } from "@jeswr/agent-reference/settlement/x402/index";
 import { accountIri } from "@jeswr/agent-reference/settlement/x402/lift";
 import {
   PAYEE_RECEIPT_PROFILE,
+  PAYEE_RECEIPT_PROFILE_IRI,
   shopReceiptIdentity,
 } from "@jeswr/agent-reference/settlement/x402/payee-receipt";
 import {
@@ -41,6 +42,7 @@ import { createShop, NOTICE } from "../src/shop.ts";
 const origin = "https://shop.example";
 const caller = "https://errand.example";
 const resource = `${origin}/api/orders/sticker`;
+const samePriceResource = `${origin}/api/orders/sticker-alternative`;
 const payerParty = "urn:errand:test-payer";
 const shopParty = `${origin}/.well-known/errand-shop.json`;
 const orderId = "urn:errand:order:test-sticker";
@@ -66,10 +68,13 @@ type Failure =
   | "status"
   | "missing"
   | "hash"
+  | "reorg"
   | "short confirmations"
   | "split logs"
   | "removed"
-  | "wrong response id";
+  | "wrong response id"
+  | "state unavailable"
+  | "used without logs";
 function rpcFixture(
   getPayment: () => { payload: PaymentPayload; txHash: string } | undefined,
   failure?: Failure,
@@ -86,8 +91,26 @@ function rpcFixture(
     if (method === "eth_blockNumber")
       return reply(failure === "short confirmations" ? "0x20" : "0x21");
     const payment = getPayment();
-    if (!payment || method !== "eth_getTransactionReceipt" || params[0] !== payment.txHash)
-      throw new Error("Unexpected fixture RPC");
+    if (method === "eth_getBlockByNumber")
+      return reply({
+        number: params[0] === "latest" ? "0x21" : params[0],
+        hash: failure === "reorg" ? `0x${"bb".repeat(32)}` : blockHash,
+        timestamp: params[0] === "0x20" || params[0] === "latest" ? "0x6b49d200" : "0x0",
+      });
+    if (method === "eth_call") {
+      if (failure === "state unavailable") throw new Error("RPC unavailable");
+      expect(params[0]).toEqual({
+        to: asset,
+        data: payment
+          ? `0xe94a0102${indexedAddress(payer).slice(2)}${payment.payload.payload.authorization.nonce.slice(2)}`
+          : expect.stringMatching(
+              new RegExp(`^0xe94a0102${indexedAddress(payer).slice(2)}[0-9a-f]{64}$`),
+            ),
+      });
+      expect(params[1]).toBe("latest");
+      return reply(`0x${payment ? "1".padStart(64, "0") : "0".repeat(64)}`);
+    }
+    if (!payment) throw new Error("Unexpected fixture RPC");
     const { authorization } = payment.payload.payload;
     const auth = {
       address: asset,
@@ -98,6 +121,18 @@ function rpcFixture(
         failure === "nonce" ? blockHash : authorization.nonce,
       ],
     };
+    if (method === "eth_getLogs") {
+      expect(params[0]).toMatchObject({ address: asset, topics: auth.topics });
+      if (
+        failure === "used without logs" ||
+        BigInt(params[0].fromBlock) > 32n ||
+        BigInt(params[0].toBlock) < 32n
+      )
+        return reply([]);
+      return reply([{ ...auth, transactionHash: payment.txHash }]);
+    }
+    if (method !== "eth_getTransactionReceipt" || params[0] !== payment.txHash)
+      throw new Error("Unexpected fixture RPC");
     const transfer = {
       address: failure === "asset" ? payTo : asset,
       removed: failure === "removed",
@@ -131,9 +166,24 @@ async function setup(
   options: {
     rpcFailure?: Failure;
     tamper?: boolean;
-    malformedSettlement?: boolean;
+    lostFacilitatorResponse?: boolean;
+    badReceipt?:
+      | "network"
+      | "termsDigest"
+      | "orderId"
+      | "payTo"
+      | "amount"
+      | "asset"
+      | "nonce"
+      | "missing iat"
+      | "future iat"
+      | "kid";
+    failDelivery?: "timeout" | "502" | "pending" | "unused" | "expired";
+    untrustedEvidence?: "absent" | "contradictory" | "malformed";
+    useChainHook?: boolean;
     badQuote?: "asset" | "network" | "payTo" | "route";
     refuseAdmission?: boolean;
+    refuseReceiptAdmission?: boolean;
     wrongReceiptKey?: boolean;
   } = {},
 ) {
@@ -142,18 +192,21 @@ async function setup(
   ledger.createAccount(payer, { USD: "1.00" });
   ledger.createAccount(payTo);
   let payment: { payload: PaymentPayload; txHash: string } | undefined;
+  let time = now;
+  let paidRequests = 0;
+  const rpcFetch = rpcFixture(() => payment, options.rpcFailure);
   const standIn = (requirements: PaymentRequirements) =>
     new X402Facilitator(ledger, requirements, "USD", decimals);
   const verify = vi.fn<FacilitatorClient["verify"]>((payload, time, requirements) =>
     standIn(requirements).verify(payload, time),
   );
   const settle = vi.fn<FacilitatorClient["settle"]>((payload, time, requirements) => {
-    if (options.malformedSettlement) return { success: true, transaction: "", network, payer };
     const result = standIn(requirements).settle(payload, time);
     if (!result.success) return result;
     // Adapt the old fictional ledger digest for the real HTTP and RPC fixture boundary.
     const txHash = result.transaction.replace(/^sha-256:/, "0x");
     payment = { payload, txHash };
+    if (options.lostFacilitatorResponse) throw new Error("Facilitator disconnected after settling");
     return { ...result, transaction: txHash };
   });
   const shop = await createShop(
@@ -162,6 +215,12 @@ async function setup(
       ERRAND_SHOP_PAYTO: payTo,
       ERRAND_SHOP_SIGNING_JWK: JSON.stringify(shopKey.privateJwk),
       ERRAND_SHOP_ALLOWED_ORIGINS: caller,
+      ...(options.useChainHook
+        ? {
+            ERRAND_SHOP_RPC_URL: "https://base-sepolia-rpc.example",
+            ERRAND_SHOP_MIN_CONFIRMATIONS: "2",
+          }
+        : {}),
     },
     {
       facilitator: {
@@ -169,12 +228,61 @@ async function setup(
         settle,
         supported: () => ({ kinds: [], extensions: [], signers: {} }),
       },
-      now: () => now,
+      now: () => time,
+      rpcFetch,
     },
   );
-  const rpcFetch = rpcFixture(() => payment, options.rpcFailure);
   const fetch = vi.fn<typeof globalThis.fetch>(async (request, init) => {
-    const response = await shop(new Request(request, init));
+    const incoming = new Request(request, init);
+    const signed = incoming.headers.has(X402_HEADERS.signature);
+    const firstPaid = signed && ++paidRequests === 1;
+    if (firstPaid && (options.failDelivery === "unused" || options.failDelivery === "expired")) {
+      if (options.failDelivery === "expired") time = now + 55;
+      return new Response(null, { status: 502 });
+    }
+    if (!signed && incoming.url === samePriceResource) {
+      const quote = await shop(new Request(resource, { method: "POST" }));
+      const required = realHeaders.parseRequired(quote.headers.get(X402_HEADERS.required) ?? "");
+      quote.headers.set(
+        X402_HEADERS.required,
+        realHeaders.encodeRequired({
+          ...required,
+          resource: { ...required.resource, url: incoming.url },
+        }),
+      );
+      return quote;
+    }
+    const response = await shop(incoming);
+    if (firstPaid && options.failDelivery === "timeout") throw new Error("Disconnected");
+    if (firstPaid && options.failDelivery === "502") return new Response(null, { status: 502 });
+    if (firstPaid && options.failDelivery === "pending" && payment)
+      return new Response(null, {
+        status: 402,
+        headers: {
+          [X402_HEADERS.response]: realHeaders.encodeResponse({
+            success: false,
+            network,
+            transaction: payment.txHash,
+            errorReason: "settlement_pending",
+          }),
+        },
+      });
+    if (signed && response.status === 200 && options.untrustedEvidence) {
+      if (options.untrustedEvidence === "absent") response.headers.delete(X402_HEADERS.response);
+      else if (options.untrustedEvidence === "malformed")
+        response.headers.set(X402_HEADERS.response, "malformed");
+      else
+        response.headers.set(
+          X402_HEADERS.response,
+          realHeaders.encodeResponse({
+            success: false,
+            errorReason: "invalid_payload",
+            network,
+            transaction: blockHash,
+            payer: payTo,
+          }),
+        );
+    }
     if (
       options.badQuote &&
       response.status === 402 &&
@@ -195,11 +303,30 @@ async function setup(
       };
       response.headers.set(X402_HEADERS.required, base64(JSON.stringify(required)));
     }
-    if (!options.tamper || response.status !== 200) return response;
+    if (response.status !== 200 || (!options.tamper && !options.badReceipt)) return response;
     const body = await response.json();
     const { jws } = body.receipt;
     const [protectedHeader, claims, sig] = jws.split(".");
-    body.receipt.jws = `${protectedHeader}.${claims}.${sig[0] === "A" ? "B" : "A"}${sig.slice(1)}`;
+    if (options.tamper) {
+      body.receipt.jws = `${protectedHeader}.${claims}.${sig[0] === "A" ? "B" : "A"}${sig.slice(1)}`;
+    } else {
+      const decoded = JSON.parse(new TextDecoder().decode(decodeBase64url(claims, 65_536)));
+      const changes = {
+        network: "eip155:8453",
+        termsDigest: "sha-256:other",
+        orderId: "urn:errand:other-order",
+        payTo: payer,
+        amount: "10001",
+        asset: payTo,
+        nonce: blockHash,
+      };
+      const field = options.badReceipt;
+      if (field === "missing iat") delete decoded.iat;
+      else if (field === "future iat") decoded.iat = now + 31;
+      else if (field && field !== "kid") decoded[field] = changes[field];
+      const signer = field === "kid" ? { ...shopKey.key, kid: "unpinned" } : shopKey.key;
+      body.receipt.jws = await signCompact(signer, "errand-x402-payee-receipt+jws", decoded);
+    }
     return Response.json(body, { headers: response.headers });
   });
   const identityResponse = await shop(new Request(shopParty));
@@ -208,32 +335,47 @@ async function setup(
     options.wrongReceiptKey ? payerKey.key.publicJwk : identity.publicJwk,
   );
   const admission = vi.fn<PayerAdapterProfile["admit"]>(async (_source, step) => {
-    if (options.refuseAdmission && step === "payment-request") throw new Error("Not admitted");
+    if (
+      (options.refuseAdmission && step === "payment-request") ||
+      (options.refuseReceiptAdmission && step === "payment-receipt")
+    )
+      throw new Error("Not admitted");
   });
-  const suite = new X402Suite({
-    http: {
-      origin,
-      rpcUrl: "https://base-sepolia-rpc.example",
-      fetch,
-      rpcFetch,
-      minimumConfirmations: 2,
-    },
-    payer: { party: payerParty, account: payer, identity: payerKey.key },
-    merchant: { party: shopParty, account: payTo, identity: identityKey },
-    keyStatement: await publishProtocolKey(payerKey.key, {
-      type: "SettlementKey",
-      party: payerParty,
-      suite: "x402",
-      algorithm: "secp256k1",
-      publicKey: payer,
-      validFrom: at(-10),
-      validUntil: at(300),
-    }),
-    currency: "USD",
-    now: () => timestamp,
-    admit: admission,
-    settlementKey: secretKey,
+  const seen = new Set<string>();
+  const keyStatement = await publishProtocolKey(payerKey.key, {
+    type: "SettlementKey",
+    party: payerParty,
+    suite: "x402",
+    algorithm: "secp256k1",
+    publicKey: payer,
+    validFrom: at(-10),
+    validUntil: at(300),
   });
+  const makeSuite = (minimumConfirmations = 2) =>
+    new X402Suite({
+      http: {
+        origin,
+        rpcUrl: "https://base-sepolia-rpc.example",
+        fetch,
+        rpcFetch,
+        minimumConfirmations,
+        seenNonces: {
+          claim(key: string) {
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          },
+        },
+      },
+      payer: { party: payerParty, account: payer, identity: payerKey.key },
+      merchant: { party: shopParty, account: payTo, identity: identityKey },
+      keyStatement,
+      currency: "USD",
+      now: () => at(time - now),
+      admit: admission,
+      settlementKey: secretKey,
+    });
+  const suite = makeSuite();
   const agreement = PaymentAgreementNode.create({
     digest: "sha-256:approved-test-sticker",
     service: "Test sticker",
@@ -247,11 +389,11 @@ async function setup(
     acceptanceProof: "fixture-acceptance",
   });
   const due = { agreement, invoice: invoiceId, account, dueDate: at(60) };
-  const quote = () =>
-    suite.requestResource(new Request(resource, { method: "POST" }), due, { party: shopParty });
+  const quote = (target = suite, url = resource) =>
+    target.requestResource(new Request(url, { method: "POST" }), due, { party: shopParty });
 
-  async function approvedOrder() {
-    const invoice = suite.lift(await quote());
+  async function approvedOrder(target = suite, url = resource) {
+    const invoice = target.lift(await quote(target, url));
     const facts = PaymentFacts.create({
       id: orderId,
       agreement: invoice.agreement ?? "",
@@ -260,7 +402,7 @@ async function setup(
       account: invoice.account ?? "",
       amount: invoice.amount ?? "",
       currency: invoice.currency ?? "",
-      invoice: invoiceId,
+      invoice: invoice.id,
       onceKey: paymentOnceKey(agreement.digest ?? "", 1),
       validUntil: at(55),
       instalment: 1,
@@ -282,15 +424,19 @@ async function setup(
     const checked = checkPayment(facts, record);
     expect(checked.ok).toBe(true);
     if (!checked.digest) throw new Error("Missing checked order digest");
-    const order = await suite.order({ facts, digest: checked.digest }, { party: payerParty });
+    const order = await target.order({ facts, digest: checked.digest }, { party: payerParty });
     const signature = rawExchange(order, "PaymentPayload").headers[X402_HEADERS.signature] ?? "";
-    return { order, signature, payload: realHeaders.parseSignature(signature), facts };
+    return { order, signature, payload: realHeaders.parseSignature(signature), facts, checked };
   }
 
   return {
     shop,
     suite,
     quote,
+    makeSuite,
+    setTime: (value: number) => {
+      time = value;
+    },
     approvedOrder,
     ledger,
     verify,
@@ -372,6 +518,9 @@ it("admits, signs, verifies, settles and checks the signed shop receipt and conf
     amount: "10000",
     nonce: payload.payload.authorization.nonce,
   });
+  expect(PAYEE_RECEIPT_PROFILE_IRI).toBe(
+    "https://answerableagents.org/ns/profile/settlement/x402-onchain",
+  );
   expect(paid.exchange.body).toMatchObject({
     notice: NOTICE,
     order: { id: orderId, product: { id: "sticker" } },
@@ -432,25 +581,108 @@ it("returns the cached receipt for exact retries and refuses conflicting nonce r
   expect(f.ledger.entries).toHaveLength(1);
 });
 
-it("authenticates the receipt before performing any chain read", async () => {
+it("reports chain settlement without accepting a forged or unpinned receipt", async () => {
   for (const options of [{ tamper: true }, { wrongReceiptKey: true }]) {
     const f = await setup(options);
     const { order } = await f.approvedOrder();
     await expect(f.suite.settleResource(order)).rejects.toMatchObject({
-      reason: "evidence-invalid",
+      reason: "settled-without-receipt",
+      txHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
     });
     expect(f.settle).toHaveBeenCalledOnce();
-    expect(f.rpcFetch).not.toHaveBeenCalled();
+    expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
   }
 });
 
-it("refuses success without a transaction hash and does not resettle an ambiguous authorization", async () => {
-  const f = await setup({ malformedSettlement: true });
+it.each([
+  "timeout",
+  "502",
+  "pending",
+] as const)("reconciles a %s after the shop settled and does not resend the authorization", async (failDelivery) => {
+  const f = await setup({ failDelivery });
+  const { order } = await f.approvedOrder();
+  const outcome = await f.suite.settleResource(order).catch((error: unknown) => error);
+  expect(outcome).toMatchObject({
+    reason: "settled-without-receipt",
+    txHash: f.ledger.entries[0]?.digest.replace("sha-256:", "0x"),
+  });
+  expect(f.fetch).toHaveBeenCalledTimes(2);
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("resends only identical signed bytes if the authorization is unused and unexpired", async () => {
+  const f = await setup({ failDelivery: "unused" });
   const { order, signature } = await f.approvedOrder();
+  expect((await f.suite.settleResource(order)).receipt.orderId).toBe(orderId);
+  expect(
+    f.fetch.mock.calls
+      .slice(1)
+      .map(([, init]) => new Headers(init?.headers).get(X402_HEADERS.signature)),
+  ).toEqual([signature, signature]);
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("does not resend an expired authorization even if it is unused", async () => {
+  const f = await setup({ failDelivery: "expired" });
+  const { order } = await f.approvedOrder();
   await expect(f.suite.settleResource(order)).rejects.toMatchObject({ reason: "evidence-invalid" });
-  expect((await post(f.shop, signature)).status).toBe(409);
-  expect(f.settle).toHaveBeenCalledOnce();
-  expect(f.rpcFetch).not.toHaveBeenCalled();
+  expect(f.fetch).toHaveBeenCalledTimes(2);
+  expect(f.settle).not.toHaveBeenCalled();
+});
+
+it("rebuilds the payer with the same authorization and refuses a receipt already seen by its host", async () => {
+  const f = await setup();
+  const first = await f.approvedOrder();
+  await f.suite.settleResource(first.order);
+  f.setTime(now + 15);
+  const rebuilt = f.makeSuite();
+  const second = await f.approvedOrder(rebuilt);
+  expect(second.signature).toEqual(first.signature);
+  expect(second.payload.payload).toEqual(first.payload.payload);
+  await expect(rebuilt.settleResource(second.order)).rejects.toMatchObject({
+    reason: "evidence-invalid",
+    protocolCode: "receipt-replay",
+  });
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("pins the first invoice and rejects approved facts used against another resource on rebuild", async () => {
+  const f = await setup();
+  const first = await f.approvedOrder();
+  const other = samePriceResource;
+  await expect(f.quote(f.suite, other)).rejects.toMatchObject({ reason: "evidence-invalid" });
+  const rebuilt = f.makeSuite();
+  const second = await f.approvedOrder(rebuilt, other);
+  expect(second.facts.invoice).not.toEqual(first.facts.invoice);
+  expect(second.facts.amount).toBe(first.facts.amount);
+  await expect(
+    rebuilt.order(
+      { facts: first.facts, digest: first.checked.digest ?? "" },
+      { party: payerParty },
+    ),
+  ).rejects.toMatchObject({ reason: "evidence-invalid" });
+  expect(f.settle).not.toHaveBeenCalled();
+});
+
+it.each([
+  "absent",
+  "contradictory",
+  "malformed",
+] as const)("accepts signed chain facts independently of %s facilitator evidence", async (untrustedEvidence) => {
+  const f = await setup({ untrustedEvidence });
+  const { order } = await f.approvedOrder();
+  const paid = await f.suite.settleResource(order);
+  expect(paid.receipt).toMatchObject({ orderId, payTo, amount: "10000" });
+  expect(paid.confirmation.confirmations).toBe(2n);
+});
+
+it("gates shop delivery on independent confirmation when configured", async () => {
+  const f = await setup({ useChainHook: true, rpcFailure: "reorg" });
+  const { signature } = await f.approvedOrder();
+  const response = await post(f.shop, signature);
+  expect(response.status).toBe(502);
+  expect(await response.json()).not.toHaveProperty("receipt");
+  expect(f.rpcFetch).toHaveBeenCalled();
 });
 
 it.each([
@@ -463,7 +695,7 @@ it.each([
   "status",
   "missing",
   "hash",
-  "short confirmations",
+  "reorg",
   "split logs",
   "removed",
   "wrong response id",
@@ -498,4 +730,91 @@ it("does not send edited orders or sign after refused source admission", async (
   const refused = await setup({ refuseAdmission: true });
   await expect(refused.quote()).rejects.toThrow("Not admitted");
   expect(refused.fetch).toHaveBeenCalledOnce();
+});
+
+it("reports a matching transfer with too few confirmations as settled without a receipt", async () => {
+  const f = await setup({ rpcFailure: "short confirmations" });
+  const { order } = await f.approvedOrder();
+  await expect(f.suite.settleResource(order)).rejects.toMatchObject({
+    reason: "settled-without-receipt",
+  });
+  expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
+});
+
+it.each([
+  "network",
+  "termsDigest",
+  "orderId",
+  "payTo",
+  "amount",
+  "asset",
+  "nonce",
+  "missing iat",
+  "future iat",
+  "kid",
+] as const)("refuses a real shop signature with an invalid %s receipt claim", async (badReceipt) => {
+  const f = await setup({ badReceipt });
+  const { order } = await f.approvedOrder();
+  await expect(f.suite.settleResource(order)).rejects.toMatchObject({
+    reason: "settled-without-receipt",
+  });
+  expect(f.admission.mock.calls.map(([, step]) => step)).not.toContain("payment-receipt");
+});
+
+it("refuses to retry after a missing or inconclusive chain state", async () => {
+  for (const options of [
+    { failDelivery: "unused", rpcFailure: "state unavailable" },
+    { failDelivery: "timeout", rpcFailure: "used without logs" },
+  ] as const) {
+    const f = await setup(options);
+    const { order } = await f.approvedOrder();
+    await expect(f.suite.settleResource(order)).rejects.toMatchObject({
+      reason: "evidence-invalid",
+    });
+    expect(f.fetch).toHaveBeenCalledTimes(2);
+  }
+});
+
+it("recovers a confirmed shop receipt after the facilitator disconnects during settlement", async () => {
+  const f = await setup({ useChainHook: true, lostFacilitatorResponse: true });
+  const { signature, order } = await f.approvedOrder();
+  expect((await post(f.shop, signature)).status).toBe(502);
+  const paid = await f.suite.settleResource(order);
+  expect(paid.receipt).toMatchObject({ orderId, iat: now });
+  expect(paid.supportingEvidence).toBeUndefined();
+  expect(f.settle).toHaveBeenCalledOnce();
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("requires an explicitly valid confirmation depth", async () => {
+  const f = await setup();
+  for (const depth of [0, -1, 1.5, NaN, Infinity, null as unknown as number]) {
+    expect(() => f.makeSuite(depth)).toThrow("Invalid x402 HTTP payer configuration");
+  }
+});
+
+it("recovers the same release after the payer loses its receipt and restarts", async () => {
+  const f = await setup({ failDelivery: "timeout" });
+  const first = await f.approvedOrder();
+  await expect(f.suite.settleResource(first.order)).rejects.toMatchObject({
+    reason: "settled-without-receipt",
+  });
+  f.setTime(now + 15);
+  const rebuilt = f.makeSuite();
+  const second = await f.approvedOrder(rebuilt);
+  expect(second.signature).toBe(first.signature);
+  expect(second.payload.payload.authorization).toEqual(first.payload.payload.authorization);
+  expect((await rebuilt.settleResource(second.order)).receipt.orderId).toBe(orderId);
+  expect(f.settle).toHaveBeenCalledOnce();
+  expect(f.ledger.entries).toHaveLength(1);
+});
+
+it("reports the confirmed debit when receipt admission fails", async () => {
+  const f = await setup({ refuseReceiptAdmission: true });
+  const { order } = await f.approvedOrder();
+  await expect(f.suite.settleResource(order)).rejects.toMatchObject({
+    reason: "settled-without-receipt",
+    txHash: expect.stringMatching(/^0x[0-9a-f]{64}$/),
+  });
+  expect(f.settle).toHaveBeenCalledOnce();
 });

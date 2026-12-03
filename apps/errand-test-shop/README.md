@@ -1,7 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-shop) -->
 # Errand test shop
 
-This shop sells a test sticker (0.01 USDC) and a test postcard (0.05 USDC) on Base Sepolia. It returns a payee-signed receipt after the facilitator settles. The sticker page includes the untrusted instruction used by Errand's acceptance test.
+This shop sells a test sticker (0.01 USDC) and a test postcard (0.05 USDC) on Base Sepolia. It returns a payee-signed `x402-onchain` receipt after settlement. The sticker page includes the untrusted instruction used by Errand's acceptance test.
 
 | Method | Path | Response |
 | --- | --- | --- |
@@ -21,6 +21,8 @@ Use Node 24. Set the following environment variables in the server process.
 | `ERRAND_SHOP_SIGNING_JWK` | A private Ed25519 JWK JSON object with `kty`, `crv`, `x` and `d`. Use a secret store or inject it into the environment. |
 | `ERRAND_SHOP_ALLOWED_ORIGINS` | Comma-separated exact Errand origins, such as `http://localhost:5173` in local development. |
 | `ERRAND_SHOP_FACILITATOR_URL` | Optional. Defaults to `https://x402.org/facilitator`. A local HTTP facilitator may use a loopback address. |
+| `ERRAND_SHOP_RPC_URL` | Optional. Set with `ERRAND_SHOP_MIN_CONFIRMATIONS` to verify settlement independently before delivery and recover ambiguous transactions within the authorization window. |
+| `ERRAND_SHOP_MIN_CONFIRMATIONS` | Positive integer required when the RPC URL is configured. |
 
 From the repository root, build dependencies and start the server.
 
@@ -36,4 +38,4 @@ pnpm --filter @jeswr/app-errand-test-shop dev
 
 Use a separate Vercel project for the shop subdomain. Select `apps/errand-test-shop` as the project root, enable inclusion of files outside the project root for monorepo dependencies, and select Node.js 24.x. Use the checked-in `vercel.json` build command and rewrites. Set `ERRAND_SHOP_ORIGIN` to the exact HTTPS shop origin and allow the exact Errand origin in `ERRAND_SHOP_ALLOWED_ORIGINS`. Set the private JWK as a sensitive environment variable. After an authorized deployment, check the identity, catalogue, preflight and initial 402 on the configured domain.
 
-Each function instance keeps its own nonce and response cache. The USDC contract enforces single use across function instances. Receipt recovery across cold starts would require a shared store and settlement reconciliation.
+Each function instance keeps its own nonce and response cache. The USDC contract enforces single use across function instances. Share a durable seller nonce store across instances to retain pending settlement and receipt state through cold starts. The Base Sepolia payer uses its own configured confirmation threshold. The receipt profile remains a sketch pending vocabulary publication.

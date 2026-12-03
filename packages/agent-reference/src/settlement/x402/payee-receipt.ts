@@ -11,10 +11,12 @@ import {
 import { verifyIdentity, verifySigningHandle } from "../adapter.js";
 import { addressSchema, bytes32Schema } from "../eip3009.js";
 import { decodeBase64url } from "../http.js";
-import { BASE_SEPOLIA_USDC, realRequirementsSchema } from "./real-objects.js";
+import { BASE_SEPOLIA_USDC, realRequirementsSchema, termsDigestSchema } from "./real-objects.js";
 
-export const PAYEE_RECEIPT_PROFILE =
-  "x402-payee-signed-onchain (proposed, outside conformance profile)";
+/** x402-onchain v0.1 sketch. */
+export const PAYEE_RECEIPT_PROFILE = "x402-onchain";
+export const PAYEE_RECEIPT_PROFILE_IRI =
+  "https://answerableagents.org/ns/profile/settlement/x402-onchain";
 const receiptType = "errand-x402-payee-receipt+jws";
 
 const keyBytes = z
@@ -73,8 +75,11 @@ const receiptSchema = z.strictObject({
   nonce: bytes32Schema,
   resource: z.url(),
   orderId: z.string().min(1).max(1024),
+  termsDigest: termsDigestSchema,
+  iat: z.number().int().nonnegative(),
 });
 export type PayeeReceipt = z.infer<typeof receiptSchema>;
+export type PayeeReceiptBinding = Omit<PayeeReceipt, "iat" | "txHash">;
 
 export async function signPayeeReceipt(key: SigningKey, claims: PayeeReceipt): Promise<string> {
   try {
@@ -90,13 +95,20 @@ export async function signPayeeReceipt(key: SigningKey, claims: PayeeReceipt): P
 export async function verifyPayeeReceipt(
   jws: string,
   identity: PublicKeyRecord,
-  expected: PayeeReceipt,
+  expected: PayeeReceiptBinding,
+  now: number,
 ): Promise<PayeeReceipt> {
   try {
     const pinned = await shopReceiptIdentity(identity.publicJwk);
     if (pinned.kid !== identity.kid || identity.alg !== pinned.alg) throw new Error();
     const claims = receiptSchema.parse(await verifyIdentity(jws, pinned, receiptType));
-    if (canonicalJson(claims) !== canonicalJson(receiptSchema.parse(expected))) throw new Error();
+    const { iat, txHash: _txHash, ...bound } = claims;
+    if (
+      !Number.isSafeInteger(now) ||
+      iat > now + 30 ||
+      canonicalJson(bound) !== canonicalJson(expected)
+    )
+      throw new Error();
     return claims;
   } catch {
     throw new Error("Invalid shop receipt");

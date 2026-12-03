@@ -28,3 +28,21 @@ it("does not let a stale owner delete a replacement reservation", async () => {
   await store.release(input.key, old.token);
   expect((await store.claim({ ...input, now: 161, expiresAt: 200 })).state).toBe("pending");
 });
+
+it("reclaims an ambiguous settlement exclusively and only for the same exact payload", async () => {
+  const store = new InMemoryNonceStore();
+  const input = { key: "payer/nonce", fingerprint: "payment", now: 100, expiresAt: 160 };
+  const first = await store.claim(input);
+  if (first.state !== "claimed") throw new Error("Expected claim");
+  const retry = { order: '{"order":1}' };
+  await store.retry(input.key, first.token, retry);
+  expect((await store.claim({ ...input, fingerprint: "edited" })).state).toBe("conflict");
+  const [next, concurrent] = await Promise.all([store.claim(input), store.claim(input)]);
+  expect(next).toMatchObject({ state: "claimed", retry });
+  expect(concurrent.state).toBe("pending");
+  if (next.state !== "claimed") throw new Error("Expected retry claim");
+  expect(next.token).not.toBe(first.token);
+  expect(() => store.retry(input.key, first.token, retry)).toThrow("Nonce reservation lost");
+  await store.release(input.key, next.token);
+  expect((await store.claim(input)).state).toBe("pending");
+});

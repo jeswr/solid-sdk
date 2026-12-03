@@ -87,8 +87,10 @@ const headers = {
 export { headers as X402_HEADERS };
 
 export const ERRAND_RESOURCE_BINDING = "errand-resource-binding";
+export const termsDigestSchema = z.string().min(1).max(1024);
 export const errandBindingSchema = z.strictObject({
   orderId: z.string().min(1).max(1024),
+  termsDigest: termsDigestSchema,
   salt: bytes32Schema,
 });
 export type ErrandResourceBinding = z.infer<typeof errandBindingSchema>;
