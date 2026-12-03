@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 /** biome-ignore-all lint/style/noNonNullAssertion: fixtures guarantee nanopubs and enumerated targets. */
 import { parseRdf } from "@jeswr/fetch-rdf";
@@ -11,7 +12,7 @@ import {
   NanopubStore,
   type PodPort,
 } from "../src/index.js";
-import { NS, RdfNode } from "../src/rdf.js";
+import { NS, putGraph, RdfNode } from "../src/rdf.js";
 import { createMemoryPodPort, exampleBuildOptions } from "../src/testing.js";
 
 const options = exampleBuildOptions();
@@ -279,5 +280,106 @@ it.each([
   await memory.write(policy(store.container), await aclBody(store.container), "text/turtle", {});
   pod.read = async (url) => ({ ...(await memory.read(url)), etag });
   await expect(store.put(await medicalFact())).rejects.toThrow("strong ETag");
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("builds and verifies owner-only ACLs with explicit inherited scope", async () => {
+  const { ownerOnlyWacAcl, validateOwnerOnlyWacAcl } = await import("../src/index.js");
+  const target = `${ROOT}context/`;
+  const dataset = ownerOnlyWacAcl(target, options.owner, policy(target), true);
+  expect(() => validateOwnerOnlyWacAcl(dataset, target, options.owner)).not.toThrow();
+  expect(() => validateOwnerOnlyWacAcl(dataset, target, options.owner, true)).not.toThrow();
+  const node = new RdfNode(`${policy(target)}#owner`, dataset);
+  node.terms(`${ACL}default`).clear();
+  expect(() => validateOwnerOnlyWacAcl(dataset, target, options.owner, true)).toThrow(
+    "WAC protection unavailable",
+  );
+  node.link(`${ACL}defaultForNew`, target);
+  expect(() => validateOwnerOnlyWacAcl(dataset, target, options.owner, true)).not.toThrow();
+});
+
+it.each([
+  "stranger",
+  "public",
+  "authenticated",
+  "group",
+  "origin",
+  "no owner",
+  "read only",
+  "access only",
+  "default only",
+])("checks effective %s mutation authority without reading external audiences", async (kind) => {
+  const { ownerOnlyWacAcl, validateOwnerOnlyWacAcl } = await import("../src/index.js");
+  const target = `${ROOT}context/`;
+  const dataset = ownerOnlyWacAcl(target, options.owner, policy(target), true);
+  const node = new RdfNode(`${policy(target)}#owner`, dataset);
+  if (kind === "stranger") node.link(`${ACL}agent`, "https://outside.example/PRIVATE");
+  if (kind === "public") node.link(`${ACL}agentClass`, "http://xmlns.com/foaf/0.1/Agent");
+  if (kind === "authenticated") node.link(`${ACL}agentClass`, `${ACL}AuthenticatedAgent`);
+  if (kind === "group") node.link(`${ACL}agentGroup`, `${ROOT}group`);
+  if (kind === "origin") node.link(`${ACL}origin`, "https://outside.example/PRIVATE");
+  if (kind === "no owner") node.terms(`${ACL}agent`).clear();
+  if (kind === "read only") {
+    node.terms(`${ACL}mode`).clear();
+    node.link(`${ACL}mode`, `${ACL}Read`);
+    node.link(`${ACL}agent`, "https://outside.example/PRIVATE");
+  }
+  if (kind === "access only") node.terms(`${ACL}default`).clear();
+  if (kind === "default only") node.terms(`${ACL}accessTo`).clear();
+  const check = () =>
+    validateOwnerOnlyWacAcl(dataset, target, kind === "no owner" ? "" : options.owner);
+  if (["read only", "access only"].includes(kind)) expect(check).not.toThrow();
+  else expect(check).toThrow("WAC protection unavailable");
+});
+
+it("rejects named-graph ACL evidence", async () => {
+  const { ownerOnlyWacAcl, validateOwnerOnlyWacAcl } = await import("../src/index.js");
+  const dataset = new Store();
+  const target = `${ROOT}context/`;
+  putGraph(dataset, "urn:example:graph", ownerOnlyWacAcl(target, options.owner, policy(target)));
+  expect(() => validateOwnerOnlyWacAcl(dataset, target, options.owner)).toThrow(
+    "WAC protection unavailable",
+  );
+});
+
+it("direct owner-only helper protects a dedicated connection container without changing shared ancestors", async () => {
+  const { ensureOwnerOnlyContainer } = await import("../src/index.js");
+  const { pod, memory, write } = fixture();
+  await seedAncestors(memory);
+  const target = `${ROOT}private/pkg/clients/`;
+  await ensureOwnerOnlyContainer(pod, target, boundary);
+  const rules = await parseRdf(decode((await pod.read(policy(target))).body), "text/turtle");
+  const rule = new RdfNode(`${policy(target)}#owner`, rules);
+  expect(rule.oneIri(`${ACL}agent`)).toBe(options.owner);
+  expect(rule.oneIri(`${ACL}default`)).toBe(target);
+  expect([...rule.terms(`${ACL}mode`)].map((term) => term.value).sort()).toEqual(
+    ["Control", "Read", "Write"].map((mode) => ACL + mode),
+  );
+  expect(write.mock.calls.some(([url]) => url === FIRST)).toBe(false);
+  await ensureOwnerOnlyContainer(pod, target, boundary);
+  expect(write.mock.calls.some(([url, , , cond]) => url === policy(target) && !!cond.ifMatch)).toBe(
+    true,
+  );
+});
+it("direct owner-only helper rejects unsafe targets and absent WAC before private writes", async () => {
+  const { ensureOwnerOnlyContainer } = await import("../src/index.js");
+  for (const target of [
+    ROOT,
+    "https://foreign.example/clients/",
+    `${ROOT}private/pkg/clients`,
+    `${ROOT}private/pkg/clients/?q=x`,
+    `${ROOT}private/pkg/clients/#f`,
+    `${ROOT}private/pkg/a%2fb/`,
+  ]) {
+    const { pod, write } = fixture();
+    await expect(ensureOwnerOnlyContainer(pod, target)).rejects.toThrow(
+      "WAC protection unavailable",
+    );
+    expect(write).not.toHaveBeenCalled();
+  }
+  const { memory, write } = fixture();
+  await expect(ensureOwnerOnlyContainer(memory, `${ROOT}private/pkg/clients/`)).rejects.toThrow(
+    "WAC protection unavailable",
+  );
   expect(write).not.toHaveBeenCalled();
 });

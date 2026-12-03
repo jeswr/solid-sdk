@@ -48,7 +48,8 @@ describe("demo seed and binary fixtures", () => {
     // The named demo app and folder grants (#521) add four more.
     // Shared with me (#504) seeds four share notifications; the shared resources themselves live
     // in the friends' pod (seed-friends), outside this storage.
-    expect(nonAgentPaths).toHaveLength(111);
+    // Per-connection records (#595) add one record for each of the two demo assistants.
+    expect(nonAgentPaths).toHaveLength(113);
     expect(nonAgentPaths).toEqual(
       expect.arrayContaining([
         "groups/.acl",

@@ -744,9 +744,15 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../../packages/guarded-fetch
+      '@jeswr/mcp-connections':
+        specifier: workspace:*
+        version: link:../../packages/mcp-connections
       '@jeswr/mcp-oauth':
         specifier: workspace:*
         version: link:../../packages/mcp-oauth
+      '@jeswr/pkg-memory':
+        specifier: workspace:*
+        version: link:../../packages/pkg-memory
       '@jeswr/pod-auth':
         specifier: workspace:*
         version: link:../../packages/pod-auth
@@ -3972,6 +3978,9 @@ importers:
       '@jeswr/ldp-container':
         specifier: workspace:*
         version: link:../ldp-container
+      '@jeswr/model-runtime':
+        specifier: workspace:*
+        version: link:../model-runtime
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
@@ -3985,6 +3994,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/federation-codegen':
+        specifier: workspace:*
+        version: link:../federation-codegen
       '@types/n3':
         specifier: ^1.26.1
         version: 1.26.1
@@ -6030,6 +6042,9 @@ importers:
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
+      '@jeswr/pod-type-index':
+        specifier: workspace:*
+        version: link:../pod-type-index
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../rdf-serialize
@@ -6048,6 +6063,9 @@ importers:
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../storage-client
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../suite-vocab
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.4.3)
