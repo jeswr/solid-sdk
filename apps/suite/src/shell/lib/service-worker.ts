@@ -36,6 +36,10 @@ export const SHELL_ROUTES = [
   // Where the Mail, Calendar and Tasks launch routes redirect, so the installed app opens offline.
   "/mail/inbox",
   "/calendar/week",
+  // Calendar opens the default view chosen in its settings (client-side), so each view is kept.
+  "/calendar/month",
+  "/calendar/day",
+  "/calendar/agenda",
   "/tasks/inbox",
   "/search",
   "/notifications",

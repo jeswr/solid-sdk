@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { IssuesTaskStore } from "../../src/apps/tasks/lib/issues/store";
@@ -190,7 +191,7 @@ it("lists a tracker once in the labelled Issues sidebar section", async () => {
   const { host } = await mount(h(TasksSidebar));
   const links = host.querySelectorAll(`a[href="/tasks/issues/${encodeRef(trackerUrl)}"]`);
   expect(links).toHaveLength(1);
-  expect(links[0]?.closest('section[aria-label="Issues"]')).not.toBeNull();
+  expect(links[0]?.closest('section[aria-label="Team"]')).not.toBeNull();
   expect(host.querySelector(`a[href="/tasks/p/${encodeRef(trackerUrl)}"]`)).toBeNull();
 });
 it("keeps the Issues section hidden when no trackers were found", async () => {
@@ -198,7 +199,7 @@ it("keeps the Issues section hidden when no trackers were found", async () => {
   pod.files.delete(trackerUrl);
   await cache.refreshProjects();
   const { host } = await mount(h(TasksSidebar));
-  expect(host.querySelector('section[aria-label="Issues"]')).toBeNull();
+  expect(host.querySelector('section[aria-label="Team"]')).toBeNull();
 });
 it("opens issue detail links and offers a keyboard-operable state board", async () => {
   const { project } = await ready();

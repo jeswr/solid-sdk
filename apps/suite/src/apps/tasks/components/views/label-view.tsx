@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -19,6 +20,7 @@ import { useId, useRef, useState } from "react";
 import { labelUnion, labelViewGroups } from "../../lib/views/labels";
 import { useTasks } from "../../state/tasks-context";
 import { deleteLabel, labelTargets, renameLabel } from "../../state/view-actions";
+import { useSearchedViews } from "../../state/view-search";
 import { LabelColourPicker } from "../label-colour-picker";
 import { CrossProjectView } from "./cross-project-view";
 import { GroupedTasks } from "./grouped-tasks";
@@ -27,6 +29,7 @@ import { ViewGroup } from "./view-group";
 export function LabelView({ label }: { label: string }) {
   const tasks = useTasks();
   const router = useRouter();
+  const searched = useSearchedViews();
   const projects = tasks.projects.map((project) => ({
     url: project.url,
     title: project.tracker.title ?? "Project",
@@ -36,7 +39,7 @@ export function LabelView({ label }: { label: string }) {
     (entry) => entry.key === label.toLowerCase(),
   );
   const name = union?.name ?? label;
-  const groups = labelViewGroups(label, tasks.views, projects);
+  const groups = labelViewGroups(label, searched, projects);
   const rows = groups.flatMap((group) => group.tasks);
   const targets = labelTargets(label, tasks.projects);
   const [action, setAction] = useState<"rename" | "delete">();

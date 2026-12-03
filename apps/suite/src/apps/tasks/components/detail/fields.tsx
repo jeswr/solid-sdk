@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -33,6 +34,7 @@ import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { labelColour } from "../../lib/views/label-colours";
 import { memberName } from "../../lib/views/member-name";
 import { type PriorityLevel, priorityValue, type TaskView } from "../../lib/views/types";
+import { announceAssignment, canAnnounce } from "../../state/assignment-announce";
 import { offerNotificationPermission } from "../../state/reminders";
 import { useTasks } from "../../state/tasks-context";
 import { LabelDot } from "../label-chip";
@@ -301,6 +303,8 @@ function AssigneeField({
   const tasks = useTasks();
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  // The assignee a notice could not reach: they still see the task in the project.
+  const [undelivered, setUndelivered] = useState<string>();
   const members = project.tracker.groupMembers;
   if (!members.some((member) => member !== tasks.webId)) return null;
   return (
@@ -320,16 +324,31 @@ function AssigneeField({
               return;
             }
             setError("");
-            void tasks.updateTask(stored, (task) => {
-              task.assignee = assignee;
-            });
+            const previous = view.assignee;
+            void tasks
+              .updateTask(stored, (task) => {
+                task.assignee = assignee;
+              })
+              .then(async (saved) => {
+                // Re-picking the current assignee is not a new assignment.
+                if (!saved || !tasks.groupSession || !assignee || assignee === previous) return;
+                const delivered = await announceAssignment(tasks.groupSession, {
+                  assignee,
+                  task: saved.task.id,
+                  tracker: project.tracker.id,
+                  title: saved.task.title ?? view.title,
+                });
+                setUndelivered(delivered ? undefined : assignee);
+              });
           }}
         />
-        {view.assignee && view.assignee !== tasks.webId && (
-          <p className="su-muted">
-            {memberName(view.assignee)} will see this when they open the project
-          </p>
-        )}
+        {view.assignee &&
+          view.assignee !== tasks.webId &&
+          (!canAnnounce(tasks.groupSession) || undelivered === view.assignee) && (
+            <p className="su-muted">
+              {memberName(view.assignee)} will see this when they open the project
+            </p>
+          )}
         {error && <p role="alert">{error}</p>}
         {members.includes(tasks.webId) && (
           <Button

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { mailtos as addresses, SYSTEM_FOLDERS } from "@jeswr/pod-connectors/mail";
 import { DataFactory, Store } from "n3";
 import PostalMime, { decodeWords } from "postal-mime";
@@ -134,6 +135,8 @@ export interface ImportedMail {
   /** The stored HTML-derived body is capped; full HTML and raw source remain available. */
   bodyTruncated?: true;
   attachments: { url: string; name: string; contentType: string; content: ArrayBuffer }[];
+  /** Bare addresses from Delivered-To headers: the mailbox owner's own addresses. */
+  deliveredTo: string[];
 }
 /** MIME decoding is delegated to the browser-safe postal-mime parser. HTML remains inert data. */
 export async function parseEmail(
@@ -230,6 +233,10 @@ export async function parseEmail(
     raw,
     ...(body.truncated ? { bodyTruncated: true as const } : {}),
     attachments,
+    deliveredTo: email.headers
+      .filter((h) => h.key === "delivered-to")
+      .map((h) => h.value.trim().replace(/^<(.*)>$/, "$1"))
+      .filter((value) => /^[^\s@<>]+@[^\s@<>]+$/.test(value)),
   };
 }
 /** Takeout's extracted .mbox uses the same streaming path, including X-Gmail-Labels. */

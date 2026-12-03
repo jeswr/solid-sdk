@@ -14,6 +14,7 @@ it.each([
   ["../src/app/(suite)/docs/d/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/drive/p/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/chat/r/[ref]/page.tsx", "ref"],
+  ["../src/app/(suite)/chat/r/[ref]/t/[msgRef]/page.tsx", ["ref", "msgRef"]],
   ["../src/app/(suite)/mail/[folder]/page.tsx", "folder"],
   ["../src/app/(suite)/mail/t/[ref]/page.tsx", "ref"],
   ["../src/app/(suite)/money/a/[ref]/page.tsx", "ref"],

@@ -1,12 +1,15 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mailtos } from "@jeswr/pod-connectors/mail";
+import { DataFactory } from "n3";
+import { Attachment } from "./attachment.js";
+import { attachmentViews } from "./client-support.js";
 import { hasStoredValue } from "./helpers.js";
 import { MailError, type MailStore } from "./io.js";
 import type { Message } from "./message.js";
 import { documentOf } from "./operations.js";
-import { mailDocument, systemFolderDocument } from "./paths.js";
-import { Predicates } from "./vocab.js";
+import { attachmentUrl, mailDocument, systemFolderDocument } from "./paths.js";
+import { Predicates, SCHEMA } from "./vocab.js";
 
 /** Plain-text draft fields; addresses are bare email addresses. */
 export interface DraftInput {
@@ -14,9 +17,22 @@ export interface DraftInput {
   cc: readonly string[];
   subject: string;
   text: string;
+  /**
+   * The message this draft answers, in the same account. Set when the draft is created; the
+   * draft then joins that message's conversation. Later saves keep it.
+   */
+  inReplyTo?: string;
+}
+export interface DraftAttachment {
+  url: string;
+  name: string;
+  contentType: string;
+  size: number;
 }
 export interface Draft extends DraftInput {
   iri: string;
+  /** Files attached to the draft, stored beside imported attachments in the pod. */
+  attachments: DraftAttachment[];
   thread: string;
   updated: Date;
   /** The validator of the version read; pass it back so a save never overwrites newer edits. */
@@ -52,7 +68,9 @@ export function draftFields(input: DraftInput): DraftInput {
   const text = String(input.text);
   if (subject.length > MAX_SUBJECT) throw new TypeError("Subject is too long");
   if (text.length > MAX_TEXT) throw new TypeError("Message is too long");
-  return { to: list(input.to), cc: list(input.cc), subject, text };
+  const fields: DraftInput = { to: list(input.to), cc: list(input.cc), subject, text };
+  if (input.inReplyTo !== undefined) fields.inReplyTo = String(input.inReplyTo);
+  return fields;
 }
 const DRAFT_ID = "draft-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** True only for drafts this app created: a UUID draft document under the account's messages. */
@@ -67,6 +85,36 @@ function draftsFolder(root: string): string {
 }
 function address(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, ""));
+}
+function inThreads(root: string, iri: string): boolean {
+  return iri.startsWith(`${root}threads/`) && iri.endsWith("#it");
+}
+
+/** Adds or removes a draft in a shared conversation, re-reading after a concurrent change. */
+async function joinThread(store: MailStore, thread: string, iri: string, on: boolean) {
+  for (let attempt = 0; ; attempt++) {
+    const loaded = await store.load(documentOf(thread), true);
+    const found = loaded.mailbox.findThread(thread);
+    if (on === Boolean(found?.messageIris.has(iri))) return;
+    if (on) (found ?? loaded.mailbox.createThread(thread)).addMessage(iri);
+    else found?.removeMessage(iri);
+    try {
+      await store.save(loaded);
+      return;
+    } catch (error) {
+      if (!(error instanceof MailError && error.code === "conflict") || attempt === 2) throw error;
+    }
+  }
+}
+/** The conversation a reply joins: the answered message's thread, when it is in this account. */
+async function answeredThread(store: MailStore, root: string, original: string) {
+  if (!original.startsWith(`${root}messages/`) || !original.endsWith("#it"))
+    throw new TypeError("Replies must answer a message in the same account");
+  const loaded = await store.load(documentOf(original));
+  const message = loaded.mailbox.findMessage(original);
+  if (!message) throw new MailError("not-found", 404);
+  const thread = message.partOfThread;
+  return thread !== undefined && inThreads(root, thread) ? thread : undefined;
 }
 
 /** Re-reads and retries shared folder membership when another tab changed the folder. */
@@ -113,8 +161,12 @@ export async function createDraft(
   const url = mailDocument(root, "messages", `draft-${id}`);
   const threadUrl = mailDocument(root, "threads", `draft-${id}`);
   const iri = `${url}#it`;
-  const thread = `${threadUrl}#it`;
   if (!isAppDraft(root, iri)) throw new TypeError("Invalid draft identifier");
+  const joined =
+    fields.inReplyTo === undefined
+      ? undefined
+      : await answeredThread(store, root, fields.inReplyTo);
+  const thread = joined ?? `${threadUrl}#it`;
   const loaded = await store.load(url, true);
   if (loaded.exists) throw new MailError("conflict", 412);
   const message = loaded.mailbox.createMessage(iri);
@@ -123,14 +175,18 @@ export async function createDraft(
   message.partOfThread = thread;
   message.dateRead = at;
   message.folderIris.add(draftsFolder(root));
+  if (fields.inReplyTo !== undefined) message.inReplyTo = fields.inReplyTo;
   write(message, fields, at);
   await store.save(loaded);
-  const threadDoc = await store.load(threadUrl, true);
-  if (threadDoc.exists) throw new MailError("conflict", 412);
-  const created = threadDoc.mailbox.createThread(thread);
-  created.title = fields.subject || "(No subject)";
-  created.addMessage(iri);
-  await store.save(threadDoc);
+  if (joined) await joinThread(store, joined, iri, true);
+  else {
+    const threadDoc = await store.load(threadUrl, true);
+    if (threadDoc.exists) throw new MailError("conflict", 412);
+    const created = threadDoc.mailbox.createThread(thread);
+    created.title = fields.subject || "(No subject)";
+    created.addMessage(iri);
+    await store.save(threadDoc);
+  }
   await fileUnderFolder(store, root, "drafts", iri, true);
   return { iri, etag: loaded.etag };
 }
@@ -169,6 +225,8 @@ export async function readDraft(store: MailStore, root: string, iri: string): Pr
     cc: [...message.cc].map(address),
     subject: message.subjectLine ?? "",
     text: message.body ?? "",
+    ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
+    attachments: attachmentViews(message),
     updated: message.dateSent ?? new Date(0),
     etag: loaded.etag,
   };
@@ -225,11 +283,14 @@ export async function sendDemoDraft(
   if (fields.to.length + fields.cc.length === 0) throw new TypeError("Add at least one recipient");
   const threadIri =
     message.partOfThread ?? `${root}threads/${draft.iri.slice(`${root}messages/`.length)}`;
-  if (!isAppDraft(root, threadIri, "threads")) throw new TypeError("Invalid draft thread");
+  const own = isAppDraft(root, threadIri, "threads");
+  // A reply joined the answered conversation, which keeps its own title.
+  if (!own && !(message.inReplyTo !== undefined && inThreads(root, threadIri)))
+    throw new TypeError("Invalid draft thread");
   const threadDoc = await store.load(documentOf(threadIri), true);
   const thread = threadDoc.mailbox.createThread(threadIri);
   const sentAt = resuming ? message.dateSent : now;
-  thread.title = fields.subject || "(No subject)";
+  if (own || thread.title === undefined) thread.title = fields.subject || "(No subject)";
   // A creation time the model cannot read (an `xsd:date`, say) is kept, not replaced.
   if (!hasStoredValue(thread, Predicates.created)) thread.created = sentAt;
   thread.modified = sentAt;
@@ -260,7 +321,123 @@ export async function discardDraft(
 ): Promise<void> {
   const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
   await fileUnderFolder(store, root, "drafts", draft.iri, false);
-  await remove(documentOf(draft.iri), loaded.etag);
   const thread = message.partOfThread;
+  // A reply leaves the shared conversation before its document goes.
+  if (thread && !isAppDraft(root, thread, "threads") && inThreads(root, thread))
+    await joinThread(store, thread, draft.iri, false);
+  // Only files stored for this draft are deleted; any other listed URL is left alone.
+  const prefix = draftAttachmentPrefix(root, draft.iri);
+  const files = [...message.attachments].filter((url) => url.startsWith(prefix));
+  await remove(documentOf(draft.iri), loaded.etag);
+  for (const url of files) await remove(url, null);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
+}
+
+/**
+ * Where a draft's files are stored: `mail/attachments/<account>/<draft id>-<n>`, beside the
+ * account root `mail/<account>/` (the same layout as `attachmentUrl`).
+ */
+export function draftAttachmentPrefix(root: string, draftIri: string): string {
+  const account = new URL(root).pathname.split("/").at(-2) as string;
+  const id = draftIri.slice(`${root}messages/`.length, -".ttl#it".length);
+  return new URL(`../attachments/${account}/${id}-`, root).href;
+}
+export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_DRAFT_ATTACHMENTS = 20;
+export interface DraftAttachmentInput {
+  name: string;
+  contentType: string;
+  data: Blob;
+}
+/**
+ * Stores a file and lists it on the draft, under the caller's ETag. The binary is written first
+ * (If-None-Match); if the draft changed meanwhile, the binary is removed again and the save fails
+ * with `conflict`, so a draft never lists a file that isn't there.
+ */
+export async function attachToDraft(
+  store: MailStore,
+  root: string,
+  storage: string,
+  account: string,
+  draft: SavedDraft,
+  file: DraftAttachmentInput,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<SavedDraft & { url: string }> {
+  if (file.data.size > MAX_DRAFT_ATTACHMENT_BYTES)
+    throw new TypeError("Attachments must be 25 MB or smaller");
+  const name =
+    String(file.name)
+      .replace(/[\p{Cc}/\\]+/gu, " ")
+      .trim() || "attachment";
+  const contentType = /^[\w.+-]+\/[\w.+-]+$/.test(file.contentType)
+    ? file.contentType
+    : "application/octet-stream";
+  const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
+  const existing = new Set(message.attachments);
+  if (existing.size >= MAX_DRAFT_ATTACHMENTS)
+    throw new TypeError(`A draft can have at most ${MAX_DRAFT_ATTACHMENTS} attachments`);
+  const id = draft.iri.slice(`${root}messages/`.length, -".ttl#it".length);
+  let url = "";
+  for (let index = 0; ; index++) {
+    url = attachmentUrl(storage, account, id, index);
+    if (existing.has(url)) continue;
+    try {
+      await store.write(url, file.data, contentType, null, false);
+      break;
+    } catch (error) {
+      // An earlier failed attach can leave a file behind; use the next free name.
+      if (
+        !(error instanceof MailError && error.code === "conflict") ||
+        index > 2 * MAX_DRAFT_ATTACHMENTS
+      )
+        throw error;
+    }
+  }
+  message.attachments.add(url);
+  const metadata = new Attachment(url, loaded.mailbox, DataFactory);
+  metadata.types.add(`${SCHEMA}MediaObject`);
+  metadata.name = name;
+  metadata.contentType = contentType;
+  metadata.size = file.data.size;
+  try {
+    await store.save(loaded);
+  } catch (error) {
+    await remove(url, null).catch(() => undefined);
+    throw error;
+  }
+  return { iri: draft.iri, etag: loaded.etag, url };
+}
+/**
+ * Takes a file off the draft (under the caller's ETag), then deletes the stored file, trying
+ * twice. Once the draft is saved the file is no longer part of it: a failed delete only leaves
+ * the file behind (`leftover`), and the new version is still returned. A later attach skips a
+ * leftover name.
+ */
+export async function detachFromDraft(
+  store: MailStore,
+  root: string,
+  draft: SavedDraft,
+  url: string,
+  remove: (url: string, etag: string | null) => Promise<void>,
+): Promise<SavedDraft & { leftover: boolean }> {
+  const { loaded, message } = await loadDraft(store, root, draft.iri, draft.etag);
+  if (!message.attachments.has(url)) throw new MailError("not-found", 404);
+  message.attachments.delete(url);
+  const metadata = new Attachment(url, loaded.mailbox, DataFactory);
+  metadata.types.delete(`${SCHEMA}MediaObject`);
+  metadata.name = undefined;
+  metadata.contentType = undefined;
+  metadata.size = undefined;
+  await store.save(loaded);
+  const saved = { iri: draft.iri, etag: loaded.etag };
+  if (!url.startsWith(draftAttachmentPrefix(root, draft.iri))) return { ...saved, leftover: false };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await remove(url, null);
+      return { ...saved, leftover: false };
+    } catch {
+      // Try once more; the draft itself is already saved without the file.
+    }
+  }
+  return { ...saved, leftover: true };
 }
