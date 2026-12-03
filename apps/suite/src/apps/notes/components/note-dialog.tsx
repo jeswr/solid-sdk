@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import {
@@ -685,6 +686,7 @@ export function NoteDialog({ note }: { note: StoredNote }) {
           menu={moreButton}
           http={session.fetch}
           podRoot={session.storageUrl}
+          session={session}
         />
       )}
       {sharing && (

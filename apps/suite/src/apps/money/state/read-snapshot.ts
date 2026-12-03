@@ -1,20 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import type { AccountSummary } from "../lib/data/accounts";
+import { type AccountSummary, currentBalanceOf } from "../lib/data/accounts";
 import type { BudgetFile } from "../lib/data/budget";
 import { loadCategories } from "../lib/data/categories";
 import { type MoneyClient, moneyRoot, storeOf } from "../lib/data/container";
 import { loadRules, RulesFileError } from "../lib/data/rules";
-import {
-  addAmounts,
-  categoryTree,
-  latestBalance,
-  MoneyIoError,
-  type Transaction,
-} from "../lib/model";
+import { categoryTree, latestBalance, MoneyIoError, type Transaction } from "../lib/model";
 import { readBudget } from "../lib/model/budget";
 
 export interface ReadProblem {
@@ -97,18 +92,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
       const rows = document.accounts().map((account): AccountSummary => {
         const balance = latestBalance(balances, account.id);
         if (!balance) throw new Error("This account has no opening balance");
-        const asOf = balance.asOf ?? "0001-01-01";
-        const currentBalance = transactions
-          .filter(
-            (row) =>
-              row.account === account.id &&
-              Date.parse(row.postingTime) > Date.parse(asOf) &&
-              row.postingTime.slice(0, 10) <= today,
-          )
-          .reduce((amount, row) => {
-            if (row.currency !== balance.currency) throw new Error("Account currency mismatch");
-            return addAmounts(amount, row.amount);
-          }, balance.amount);
+        const { asOf, currentBalance } = currentBalanceOf(account.id, balance, transactions, today);
         return {
           ...account,
           balance,
@@ -166,6 +150,7 @@ export async function readMoneySnapshot(client: MoneyClient, today: string) {
       transactions: has("transactions"),
       accounts: has("accounts"),
       budgets: has("budgets") || budgetProblem !== undefined,
+      categories: has("categories"),
     },
     ...categories,
     rules,

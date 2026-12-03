@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -253,6 +254,37 @@ it.each([
   ).rejects.toThrow("Upload failed");
 });
 
+it("reads an occupied image target no further than the upload's own size (D3)", async () => {
+  const file = new Blob(["image"], { type: "image/png" });
+  const upload = (existing: Response) =>
+    uploadPodImage(
+      file,
+      `${ROOT}docs/a/assets/`,
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 412 }))
+        .mockResolvedValueOnce(existing),
+      crypto.randomUUID(),
+    );
+  const declared = new Response("x".repeat(64), { headers: { "content-length": "999999999" } });
+  const buffered = vi.spyOn(declared, "arrayBuffer");
+  await expect(upload(declared)).rejects.toThrow("Upload failed");
+  expect(buffered).not.toHaveBeenCalled();
+  let pulls = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  await expect(upload(new Response(endless))).rejects.toThrow("Upload failed");
+  expect(pulls).toBeLessThan(4);
+  const unreadable = new Response("image");
+  Object.defineProperty(unreadable, "body", { value: null });
+  await expect(upload(unreadable)).rejects.toThrow("can't be read");
+  await expect(upload(new Response("image"))).resolves.toContain(`${ROOT}docs/a/assets/`);
+});
+
 it("updates recovered Docs to include note edits made after a lost publication response", async () => {
   const f = await fixture();
   let lost = false;
@@ -314,6 +346,28 @@ it("refuses when the note's own exposure cannot be verified, but allows an alrea
   f.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
   await f.convert(note, "copy", f.dependencies);
   expect(f.documents()).toHaveLength(1);
+});
+
+it("refuses a public note whose own images are private for a Docs folder that is not owner-only (E2)", async () => {
+  const f = await fixture();
+  f.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+  f.dependencies.noteTreatedAsPrivate.mockImplementation(async (url) => url === SECOND);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(writes(f)).toEqual([]);
+  // Each embedded Notes image was checked once; foreign and Docs images are not copied.
+  expect(f.dependencies.noteTreatedAsPrivate.mock.calls.map(([url]) => url)).toEqual([
+    note.url,
+    SOURCE,
+    SECOND,
+  ]);
+  f.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
+  const fresh = await fixture();
+  fresh.dependencies.destinationIsOwnerOnly.mockResolvedValue(false);
+  fresh.dependencies.noteTreatedAsPrivate.mockResolvedValue(false);
+  await fresh.convert(note, "copy", fresh.dependencies);
+  expect(fresh.documents()).toHaveLength(1);
 });
 
 it("never writes ACLs to make a destination pass (D1)", async () => {

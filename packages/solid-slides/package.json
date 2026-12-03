@@ -41,7 +41,7 @@
     "@types/sanitize-html": "2.16.2",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.11",
     "@rdfjs/types": "^2.0.1",
     "@biomejs/biome": "^2.5.1"
   },

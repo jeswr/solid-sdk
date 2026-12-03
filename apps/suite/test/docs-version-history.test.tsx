@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { Editor, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON, yUndoPluginKey } from "@tiptap/y-tiptap";
@@ -120,6 +121,8 @@ afterEach(() => {
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 async function select() {
   await waitFor(() => expect(button(/First draft/)).toBeTruthy());
+  // The label and the date stay separate words in the entry's accessible name.
+  expect(button(/First draft/).textContent).toMatch(/^First draft \S/);
   fireEvent.click(button(/First draft/));
   await screen.findByRole("textbox", { name: "Version preview" });
 }

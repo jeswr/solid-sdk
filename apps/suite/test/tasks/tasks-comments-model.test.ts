@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -150,6 +151,22 @@ describe("task annotations", () => {
     ).toBe(false);
   });
 
+  it("deletes an own reply whose root resource is gone, but never edits it (int10 590-F11)", async () => {
+    const { comments, pod } = await setup();
+    const root = await comments.create("Parent");
+    const reply = await comments.reply(root, "Orphan");
+    pod.files.delete(root.url);
+    await expect(comments.edit(reply, "Changed")).rejects.toMatchObject({ status: 404 });
+    await comments.delete(reply);
+    expect(pod.files.has(reply.url)).toBe(false);
+    // Other parent failures still refuse the delete.
+    const other = await comments.create("Other parent");
+    const kept = await comments.reply(other, "Kept");
+    pod.intercept = (request) =>
+      request.url === other.url ? new Response(null, { status: 500 }) : undefined;
+    await expect(comments.delete(kept)).rejects.toMatchObject({ status: 500 });
+    expect(pod.files.has(kept.url)).toBe(true);
+  });
   it("enforces session creators and ownership before mutations", async () => {
     const { comments, inbox, task, pod } = await setup();
     const other = new TaskCommentStore(inbox, task, bob, pod.fetch);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 
 import { ensurePrivateContainerAccess, verifyPrivateDemoAccess } from "@jeswr/pod-access/roles";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
@@ -30,5 +31,39 @@ export function destinationGuard(session: PodSession): (container: string) => Pr
     } catch {
       return false;
     }
+  };
+}
+
+/** How long a positive owner-only result is reused across the upload panel's per-file batches. */
+export const VERIFIED_DESTINATION_TTL_MS = 30_000;
+
+/**
+ * Reuse a positive owner-only result for a short window. The upload panel uploads each file as
+ * its own batch, so without this every file repeats the three-container walk (N12). Only a
+ * positive result is cached and only briefly, so a policy change is seen within the window;
+ * a refusal or a throw is never remembered.
+ */
+export function rememberVerifiedDestinations(
+  verify: (container: string) => Promise<boolean>,
+  ttl = VERIFIED_DESTINATION_TTL_MS,
+  now: () => number = Date.now,
+): (container: string) => Promise<boolean> {
+  const verified = new Map<string, { at: number; result: Promise<boolean> }>();
+  return (container) => {
+    const known = verified.get(container);
+    if (known && now() - known.at < ttl) return known.result;
+    const result = verify(container).then(
+      // Forgetting a refusal at worst forgets a newer entry too, which only costs a re-check.
+      (ok) => {
+        if (!ok) verified.delete(container);
+        return ok;
+      },
+      (error: unknown) => {
+        verified.delete(container);
+        throw error;
+      },
+    );
+    verified.set(container, { at: now(), result });
+    return result;
   };
 }

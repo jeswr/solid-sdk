@@ -388,14 +388,15 @@ export function VersionHistory({
                       aria-current={selected?.url === version.url ? "true" : undefined}
                       onClick={() => void choose(version)}
                     >
-                      <span>{version.name ?? "Autosaved"}</span>
+                      {/* A space after each part keeps the accessible name from running together. */}
+                      <span>{version.name ?? "Autosaved"}</span>{" "}
                       <time dateTime={version.created}>
                         {group.key === "named"
                           ? new Date(version.created).toLocaleString()
                           : new Date(version.created).toLocaleTimeString([], {
                               timeStyle: "short",
                             })}
-                      </time>
+                      </time>{" "}
                       <small title={version.creator} aria-description={version.creator}>
                         {displayName(version.creator)}
                       </small>

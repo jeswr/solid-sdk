@@ -71,7 +71,7 @@
     "@jeswr/solid-memory": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
     "@rdfjs/types": "^2.0.1",
     "@rdfjs/wrapper": "^0.34.0",
     "@solid/object": "^0.6.0",
@@ -88,13 +88,13 @@
     "@microsoft/api-extractor": "7.58.9",
     "@types/n3": "^1.16.0",
     "@types/node": "^26.1.1",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.11",
     "ajv": "^8.18.0",
     "ajv-formats": "3.0.1",
     "esbuild": "^0.28.1",
     "fflate": "0.8.3",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.11"
   },
   "engines": {
     "node": ">=24"
