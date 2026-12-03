@@ -244,15 +244,24 @@ describe("decodeRef(ref, { within })", () => {
     ["a fully encoded slash escape", "https://pod.example/alice/%2e%2e%2fbob"],
     ["an encoded backslash", "https://pod.example/alice/..%5Cbob"],
     ["a lower-case encoded backslash", "https://pod.example/alice/a%5cb"],
-    ["a username", "https://alice@pod.example/alice/x"],
-    ["a username and password", "https://u:p@pod.example/alice/x"],
-    ["userinfo naming the pod host", "https://pod.example@evil.example/alice/x"],
     ["a suffix host", "https://pod.example.evil.example/alice/x"],
     ["a trailing-dot host", "https://pod.example./alice/x"],
     ["an IP host", "https://127.0.0.1/alice/x"],
   ])("refuses %s with RefError", (_label, url) => {
     const ref = encodeRef(url);
     expect(() => decodeRef(ref)).not.toThrow();
+    expect(() => decodeRef(ref, { within })).toThrow(RefError);
+  });
+
+  it.each([
+    ["a username", "https://alice@pod.example/alice/x"],
+    ["a username and password", "https://u:p@pod.example/alice/x"],
+    ["userinfo naming the pod host", "https://pod.example@evil.example/alice/x"],
+  ])("refuses %s with RefError, with or without within", (_label, url) => {
+    // encodeRef refuses userinfo, so build the hostile ref by hand.
+    const ref = Buffer.from(url).toString("base64url");
+    expect(() => encodeRef(url)).toThrow(TypeError);
+    expect(() => decodeRef(ref)).toThrow(RefError);
     expect(() => decodeRef(ref, { within })).toThrow(RefError);
   });
 
