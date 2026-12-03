@@ -15,6 +15,8 @@ const TARGETS = [
   `${ROOT}private/pkg/`,
   `${ROOT}agent/`,
   `${ROOT}agent/context/`,
+  // The shared-context document itself: its own advertised associations are protected too.
+  `${ROOT}agent/context/shared-context.md`,
   `${ROOT}agent/memory/`,
   `${ROOT}agent/accounts/`,
   `${ROOT}profile/`,
@@ -53,13 +55,21 @@ function fixture(adapter: string, root = ROOT, webId = `${root}profile/card#me`)
       await remove();
       return new Response(null, { status: 204 });
     }
+    // Context discovery reads the owner's profile on every generic mutation; an unreadable
+    // profile denies the mutation. This one carries no private pointers.
+    if (request.url.split("#")[0] === webId.split("#")[0])
+      return new Response("", { headers: { "content-type": "text/turtle" } });
     return new Response(BODY, { headers: { "content-type": "text/plain" } });
   });
   const portable: PodPort = {
     root,
     webId,
     head,
-    read: vi.fn(async () => ({ body: BODY, contentType: "text/plain" })),
+    read: vi.fn(async (url: string) =>
+      url.split("#")[0] === webId.split("#")[0]
+        ? { body: new Uint8Array(), contentType: "text/turtle" }
+        : { body: BODY, contentType: "text/plain" },
+    ),
     list: vi.fn(async () => []),
     write,
     delete: remove,

@@ -117,7 +117,9 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
         const protectedWrite = await aclAccess.write(target, body, contentType, cond);
         if (protectedWrite) return protectedWrite;
         try {
-          return await new PodOutput(currentPod).write(url, body, contentType, cond);
+          // ChatWriter owns these conversation targets; it never accepts a model-supplied
+          // resource URL. Every other generic safeguard stays; only context discovery is skipped.
+          return await new PodOutput(currentPod, false, false).write(url, body, contentType, cond);
         } catch (error) {
           // Discovery already established that the create-only target exists.
           // Preserve ChatWriter's 412 replay handling without a redundant mutation.
@@ -145,7 +147,7 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
       if (!isChatMessageUrl(new URL("private/chats/", currentPod.root).href, target))
         throw new Error("Chat deletes are limited to chat message resources");
       return portOperation(() =>
-        new PodOutput(currentPod).delete(target, { ifMatch: cond.ifMatch }),
+        new PodOutput(currentPod, false, false).delete(target, { ifMatch: cond.ifMatch }),
       );
     },
   };

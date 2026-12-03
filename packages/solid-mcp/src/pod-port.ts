@@ -40,6 +40,8 @@ export interface PodReadOptions {
 
 /** Server metadata for an exact resource, including a not-yet-created resource. */
 export interface PodHeadResult {
+  /** Raw effective WAC-Allow evidence, including public permissions. */
+  wacAllow?: string;
   /** Absolute WAC ACL URL from a unique, unanchored server Link relation, absent on ACP. */
   acl?: string;
   /** Absolute targets of unanchored ACP access-control Links. */
@@ -54,6 +56,8 @@ export interface PodHeadResult {
 
 /** Raw resource bytes, media type and optional ETag. */
 export interface PodReadResult {
+  /** Raw effective WAC-Allow evidence, including public permissions. */
+  wacAllow?: string;
   /** Unmodified response bytes. */
   body: Uint8Array;
   /** Bare media type; an empty string means the server omitted it. */
@@ -176,6 +180,9 @@ export function createFetchPodPortWithHead(
       // Preserve strict governing-association discovery as well as the complete link set.
       // Never turn malformed, ambiguous or unsupported metadata into an empty success.
       return {
+        ...(response.headers.has("wac-allow")
+          ? { wacAllow: response.headers.get("wac-allow") as string }
+          : {}),
         ...auxiliaryLinks(header, target),
         exists: response.status !== 404,
       };
@@ -228,6 +235,9 @@ export function createFetchPodPortWithHead(
         throw new Error(`failed to read ${target}: HTTP ${response.status} ${response.statusText}`);
       }
       return {
+        ...(response.headers.has("wac-allow")
+          ? { wacAllow: response.headers.get("wac-allow") as string }
+          : {}),
         body: new Uint8Array(await response.arrayBuffer()),
         contentType: ((response.headers.get("content-type") ?? "").split(";").shift() ?? "")
           .trim()

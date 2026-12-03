@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { ownerOnlyWacAcl } from "@jeswr/pkg-memory";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -136,7 +137,12 @@ async function fixture(adapter: string) {
       }
     });
   }
-  resources[PROFILE.split("#")[0] as string] = rdf((dataset) => {
+  // context_read returns text only when the advertised ACL proves owner-only mutation.
+  resources[`${CONTEXT}.acl`] = rdf((dataset) => {
+    dataset.addQuads([...ownerOnlyWacAcl(CONTEXT, PROFILE, `${CONTEXT}.acl`)]);
+  });
+  // A fake fetch sees the fragment that a real transport strips; serve both spellings.
+  resources[PROFILE] = resources[PROFILE.split("#")[0] as string] = rdf((dataset) => {
     const profile = new FixtureResource(PROFILE, dataset, DataFactory);
     for (const index of [
       INDEX,

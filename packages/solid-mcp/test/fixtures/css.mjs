@@ -3,6 +3,7 @@
 // Entirely in-process fixture transport: never contacts a network service.
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, verify } from "node:crypto";
+import { ownerOnlyWacAcl } from "@jeswr/pkg-memory";
 import { serialize } from "@jeswr/rdf-serialize";
 import { Container, Resource } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -133,6 +134,27 @@ export function mockCss({ chatAcl = true } = {}) {
       assert.equal(await request.text(), "hello fixture");
       written.set(request.url, "hello fixture");
       return new Response(null, { status: 201 });
+    }
+    // The fixture advertises an ACL for every resource; context_read returns text only
+    // when the shared context's ACL proves owner-only mutation authority.
+    if (request.url === `${POD}agent/context/shared-context.md.acl`) {
+      const acl = ownerOnlyWacAcl(
+        `${POD}agent/context/shared-context.md`,
+        `${POD}profile/card#me`,
+        request.url,
+      );
+      return new Response(await serialize([...acl], { format: "text/turtle" }), {
+        headers: { "content-type": "text/turtle" },
+      });
+    }
+    if (request.url === `${POD}profile/card` || request.url === `${POD}profile/card#me`) {
+      const store = new Store();
+      new Resource(`${POD}profile/card#me`, store, DataFactory).type.add(
+        "http://xmlns.com/foaf/0.1/Person",
+      );
+      return new Response(await serialize([...store], { format: "text/turtle" }), {
+        headers: { "content-type": "text/turtle" },
+      });
     }
     if (request.url === `${POD}stats`) return Response.json(stats);
     if (request.url === `${POD}redirect`)

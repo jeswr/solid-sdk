@@ -36,6 +36,8 @@ function fixture(protocol: "solid" | "lws" = "solid", readOnly = false) {
 describe("storage-client PodPort", () => {
   it("refuses advertised access-control writes through the complete storage output path", async () => {
     const { pod, storage, fetch } = fixture();
+    // Generic mutations first run shared-context discovery, which needs the owner's profile.
+    await storage.create(ROOT, "", { name: "profile", contentType: "text/turtle" });
     const create = vi.spyOn(storage, "create");
     const write = vi.spyOn(storage, "write");
     fetch.mockImplementation(async (input) => {
