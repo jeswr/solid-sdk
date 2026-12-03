@@ -161,8 +161,68 @@ copied; anything else on the input object is ignored.
 Parse-then-rebuild also loses what the facade does not follow: a `schema:thumbnail` or
 `prov:wasGeneratedBy` that points outside the document is not returned and so not rewritten, a
 second `prov:wasGeneratedBy` value makes the whole generation disappear, and a `prov:used` or
-`prov:wasAssociatedWith` link to a missing node is dropped. An app that edits and rewrites a
-document written by another tool will delete that tool's links.
+`prov:wasAssociatedWith` link to a missing node is dropped. An app that parses and rebuilds a
+document written by another tool will delete that tool's links. To change a field of such a
+document use `editAssetDocument` (next section) instead.
+
+### Preserving edits
+
+```ts
+try {
+  const turtle = await editAssetDocument(url, body, "text/turtle", {
+    name: "New name", // non-blank string sets, null removes, undefined leaves alone
+    thumbnail: { contentUrl: "https://pod.example/t.webp", encodingFormat: "image/webp" },
+  });
+  if (turtle !== undefined) await put(url, turtle, "text/turtle"); // undefined: not ours, or no change
+} catch (e) {
+  if (e instanceof AssetEditRefusedError) showCannotEditSafely(e.reason);
+  else throw e; // TypeError: an invalid patch value or document URL
+}
+```
+
+`editAssetDocument(url, body, contentType, patch)` parses `body` exactly as
+`parseAssetDocumentTtl` does, applies `patch` through the generated wrapper and entity
+builders, and returns Turtle in which every quad outside the patched fields is as it was:
+foreign predicates on `<doc#it>`, other subjects, incoming links, links that leave the
+document, blank nodes, and legacy `http://schema.org/` terms elsewhere (nothing is migrated).
+Before returning, it checks that the removed and added quads are only `<doc#it>`'s
+`schema:name` and `schema:thumbnail`, and the thumbnail node's `contentUrl`, `encodingFormat`,
+`width`, `height` and class, and that the model reads back as the original plus the patch.
+It returns `undefined` when the document is not one of our asset documents or the patch
+changes nothing, so a second identical patch returns `undefined`.
+
+- **Output is always Turtle**, even for a JSON-LD body: write it back as `text/turtle`. Input
+  prefixes are not carried over (the output uses `schema:`, `prov:`, `rdf:`, `xsd:`). A body
+  with named graphs (TriG, N-Quads, JSON-LD `@graph`) rejects with the RDF parser's error,
+  as `parseAssetDocumentTtl` does.
+- **Invalid patch values throw `TypeError`** and write nothing: non-object patch, unknown or
+  non-string fields, a `name` or `encodingFormat` with nothing left after trimming (only
+  whitespace, zero-width or format characters), an unusable `contentUrl`.
+  Values get the builder's normalisation (`name` and `encodingFormat` trimmed of
+  leading and trailing whitespace and zero-width characters, control characters stripped,
+  `contentUrl` normalised, no name length limit, no bidi stripping; control characters are
+  stripped before trimming). A stored value that is padded is rewritten trimmed when a patch
+  sets the same text. Only own enumerable
+  `name` and `thumbnail` keys are read.
+- **`AssetEditRefusedError`** (`reason` is one of `AssetEditRefusal`) means this description
+  cannot be edited safely; nothing is written:
+  `legacy-aliases` (`<doc#it>` or the thumbnail node carries a legacy `http://schema.org/` class,
+  which a write would migrate), `ambiguous-name` (several `schema:name` values, or one that is
+  not a plain string literal; asked only when `name` is patched), `ambiguous-thumbnail`
+  (several `schema:thumbnail` values), `foreign-thumbnail` (see below), `too-large` (over the
+  model's read budget), `unserialisable` and `invariant` (the output could not be written
+  safely, the quad diff left the allowed set, or the result did not read back as the original plus the patch).
+- **Thumbnail.** Only a `schema:thumbnail` link from `<doc#it>` to `<doc#thumbnail>` is the
+  model's. Setting replaces that node's four fields and class (it is set to exactly the given
+  `contentUrl` and `encodingFormat`; an omitted format clears it; `width` and `height` are
+  kept while the normalised `contentUrl` is unchanged) and leaves every other triple on the
+  node. `null` removes the link and the four fields and class, including for an invalid own
+  node. Setting over an invalid own node (for example two `contentUrl` values) rewrites its
+  four fields from the patch: the extra values go, and `width` and `height` are dropped
+  because the old `contentUrl` cannot be compared. A foreign thumbnail (a link to another IRI or a blank node) is never replaced or
+  removed: setting is refused (`foreign-thumbnail`), `null` is a no-op (`undefined`). A
+  `<doc#thumbnail>` that `<doc#it>` does not link is not ours: it is never touched, and setting a
+  thumbnail while it exists is refused (`foreign-thumbnail`).
 
 Reading with legacy `http://schema.org/` class IRIs works; serialising writes the canonical
 `https://schema.org/` class. Legacy `http://schema.org/` **predicates** are not read, only
