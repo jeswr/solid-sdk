@@ -76,7 +76,14 @@ function registryTable(): Map<string, string[]> {
 }
 
 /** The rows of every profile table in the layer documents, with the IRI each row states. */
-function profileRows(): { file: string; id: string; name: string; status: string; iri: string }[] {
+function profileRows(): {
+  file: string;
+  id: string;
+  name: string;
+  status: string;
+  iri: string;
+  proposed: boolean;
+}[] {
   const rows = [];
   for (const file of readdirSync(new URL("../../../docs/specs/agent/", import.meta.url)).sort()) {
     if (!/^1\d[a-z]?-.*\.md$/.test(file)) continue;
