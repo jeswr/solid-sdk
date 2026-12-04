@@ -248,6 +248,11 @@
       "slug": "errand-test-shop",
       "name": "@jeswr/app-errand-test-shop",
       "kind": "application"
+    },
+    {
+      "slug": "errand-model-proxy",
+      "name": "@jeswr/app-errand-model-proxy",
+      "kind": "application"
     }
   ],
   "dependsOn": [],

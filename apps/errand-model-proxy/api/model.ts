@@ -1,0 +1,122 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-proxyapp)
+import { createModelProxy, createUpstashStores } from "@jeswr/agent-model-anthropic/proxy";
+
+export const modelPath = "/api/model";
+export const maxBodyBytes = 64 * 1024;
+
+const onVercel = process.env.VERCEL === "1";
+const requestContextSymbol = Symbol.for("@vercel/request-context");
+type RequestContext = { waitUntil?: (promise: Promise<void>) => void };
+const runtime = globalThis as typeof globalThis & {
+  [requestContextSymbol]?: { get?: () => RequestContext | undefined };
+};
+
+function currentContext() {
+  return runtime[requestContextSymbol]?.get?.();
+}
+
+function waitUntil(promise: Promise<void>) {
+  const context = currentContext();
+  if (typeof context?.waitUntil === "function") context.waitUntil(promise);
+  else if (onVercel) throw new Error("Model proxy unavailable");
+}
+
+function invalidConfiguration(): never {
+  throw new Error("Model proxy unavailable");
+}
+
+function integer(value: string | undefined, minimum: number) {
+  if (!value || !/^\d+$/.test(value)) return invalidConfiguration();
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < minimum) return invalidConfiguration();
+  return number;
+}
+
+function configure(env: NodeJS.ProcessEnv) {
+  try {
+    const apiKey = env.ERRAND_MODEL_API_KEY;
+    const model = env.ERRAND_MODEL_ID;
+    const origins = env.ERRAND_MODEL_ORIGINS;
+    const redisUrl = env.UPSTASH_REDIS_REST_URL;
+    const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
+    // Credentials must fit their outbound headers. Keep provider key formats opaque.
+    if (!apiKey || !/^[\x21-\x7e]+$/.test(apiKey)) return undefined;
+    if (!redisToken || !/^[A-Za-z0-9._~+/-]+=*$/.test(redisToken)) return undefined;
+    if (!model || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(model) || !origins) return undefined;
+
+    const allowedOrigins = origins.split(",").map((origin) => origin.trim());
+    // Match the browser's serialized origin exactly and reject the entire list on a typo.
+    if (
+      !allowedOrigins.every(
+        (origin) => origin.startsWith("https://") && new URL(origin).origin === origin,
+      )
+    )
+      return undefined;
+
+    // Reject ambiguous URLs before assigning the Redis bearer token to an endpoint.
+    if (!redisUrl || !/^https:\/\/[^/@\s\\?#]+(?:\/[^\s\\?#]*)?$/.test(redisUrl)) return undefined;
+
+    const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
+    // A zero input or output rate would leave actual usage unpriced in the reservation.
+    const prices = {
+      [model]: {
+        input: integer(env.ERRAND_MODEL_INPUT_PRICE, 1),
+        output: integer(env.ERRAND_MODEL_OUTPUT_PRICE, 1),
+        cacheRead: integer(env.ERRAND_MODEL_CACHE_READ_PRICE, 0),
+        cacheWrite: integer(env.ERRAND_MODEL_CACHE_WRITE_PRICE, 0),
+      },
+    };
+
+    const fetch = globalThis.fetch.bind(globalThis);
+    const { rateLimitStore, spendStore } = createUpstashStores({
+      url: redisUrl,
+      token: redisToken,
+      fetch,
+      keyPrefix: "errand:model",
+    });
+    return createModelProxy({
+      path: modelPath,
+      apiKey,
+      fetch,
+      waitUntil,
+      allowedOrigins,
+      allowedModels: [model],
+      maxBodyBytes,
+      maxTokensCap: 2048,
+      maxInFlight: 8,
+      maxToolsPerRequest: 12,
+      rateLimit: {
+        store: rateLimitStore,
+        ipHeader: "x-vercel-forwarded-for",
+        windowMs: 60_000,
+        maxRequests: 20,
+        ipv6PrefixLimit: 100,
+      },
+      spend: { store: spendStore, dailyCapMicroDollars, prices },
+    });
+  } catch {
+    // Parser exceptions and store initialization errors stay in the server process.
+    return undefined;
+  }
+}
+
+const handler = configure(process.env);
+export const modelConfigured = handler !== undefined;
+
+async function handle(request: Request): Promise<Response> {
+  try {
+    if (handler && (!onVercel || typeof currentContext()?.waitUntil === "function")) {
+      return await handler(request);
+    }
+  } catch {
+    // All errors reaching the app boundary get the same public response.
+  }
+  return new Response("Model proxy unavailable", {
+    status: 503,
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+export const POST = handle;
+export const OPTIONS = handle;
+export default { fetch: handle };

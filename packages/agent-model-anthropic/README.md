@@ -104,58 +104,10 @@ dedicated project key with a provider-side spending limit.
 
 ### Vercel example
 
-Place the following in `api/model.ts` in the proxy project. Configure the Upstash REST endpoint
-and token as server-side environment variables and set the same deployment prefix in every
-instance.
-
-```ts
-import { createModelProxy, createUpstashStores } from "@jeswr/agent-model-anthropic/proxy";
-import { waitUntil } from "@vercel/functions";
-
-const model = process.env.ERRAND_MODEL_ID ?? "";
-const numberFrom = (name: string) => Number(process.env[name] ?? Number.NaN);
-
-const fetch = globalThis.fetch.bind(globalThis);
-const { rateLimitStore, spendStore } = createUpstashStores({
-  url: process.env.UPSTASH_REDIS_REST_URL ?? "",
-  token: process.env.UPSTASH_REDIS_REST_TOKEN ?? "",
-  fetch,
-  keyPrefix: "errand:model",
-});
-
-const handler = createModelProxy({
-  apiKey: process.env.ERRAND_MODEL_API_KEY ?? "",
-  fetch,
-  waitUntil,
-  allowedOrigins: (process.env.ERRAND_MODEL_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
-  allowedModels: [model],
-  maxBodyBytes: 64 * 1024,
-  maxTokensCap: 2048,
-  maxInFlight: 8,
-  maxToolsPerRequest: 12,
-  rateLimit: {
-    store: rateLimitStore,
-    ipHeader: "x-vercel-forwarded-for",
-    windowMs: 60_000,
-    maxRequests: 20,
-    ipv6PrefixLimit: 100,
-  },
-  spend: {
-    store: spendStore,
-    dailyCapMicroDollars: numberFrom("ERRAND_MODEL_DAILY_CAP_MICRODOLLARS"),
-    prices: {
-      [model]: {
-        input: numberFrom("ERRAND_MODEL_INPUT_PRICE"),
-        output: numberFrom("ERRAND_MODEL_OUTPUT_PRICE"),
-        cacheRead: numberFrom("ERRAND_MODEL_CACHE_READ_PRICE"),
-        cacheWrite: numberFrom("ERRAND_MODEL_CACHE_WRITE_PRICE"),
-      },
-    },
-  },
-});
-
-export default { fetch: handler };
-```
+The [Errand model proxy app](../../apps/errand-model-proxy/README.md) implements this setup.
+Its [Web handler](../../apps/errand-model-proxy/api/model.ts) uses exact HTTPS origins, shared
+Upstash counters, and Vercel's request context for streaming metering. The app README lists
+runtime settings and commands for building the prebuilt Vercel function.
 
 Build and test locally from the workspace root with Node 24.
 
