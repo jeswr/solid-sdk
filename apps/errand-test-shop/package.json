@@ -13,10 +13,14 @@
     "typecheck": "pnpm -w exec tsc -p apps/errand-test-shop/tsconfig.json --noEmit",
     "lint": "pnpm -w exec biome check apps/errand-test-shop",
     "test": "pnpm -w exec vitest run --root apps/errand-test-shop",
-    "dev": "pnpm build && node dist/scripts/dev.js"
+    "dev": "pnpm build && node dist/scripts/dev.js",
+    "build:vercel": "node scripts/build-vercel-output.mjs"
   },
   "dependencies": {
     "@jeswr/agent-reference": "workspace:*",
     "@jeswr/x402-seller": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
   }
 }

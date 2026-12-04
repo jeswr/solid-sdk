@@ -1,0 +1,4 @@
+{
+  "shop": true,
+  "note": "Change this file to redeploy the selected Errand real pieces (see .github/workflows/errand-real-deploy.yml)."
+}

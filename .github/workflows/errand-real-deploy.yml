@@ -1,0 +1,103 @@
+# AUTHORED-BY Claude Opus 5.5 (Errand real deploy)
+name: errand-real-deploy
+
+# Deploys the Errand real (test-mode) pieces to their own dedicated Vercel projects:
+# errand-test-shop now; the model proxy and test-real Errand join once Jesse supplies their keys.
+# Jesse approved these deploys on 4 Dec 2026 (testnet only, each on its own project URL).
+# Nothing here touches answerableagents.org or any other project: every deploy job names one
+# fixed project id, and the deny check refuses the public projects' ids.
+#
+# A deploy runs only when .github/errand-real-deploy.json changes on the Errand real branch, so
+# ordinary pushes create no Vercel deployments (the Hobby plan allows 100 a day).
+on:
+  push:
+    branches: [claude/project-thread-n5vj8k]
+    paths: [.github/errand-real-deploy.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: errand-real-deploy
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: team_gEDQJDOVUapnHCzWwvyxaIB2
+  VERCEL_CLI: vercel@65.4.0
+  SHOP_PROJECT_ID: prj_ecMaWDiWLpNxzAtZx1UpkbLo4FUU
+  SHOP_URL: https://errand-test-shop.vercel.app
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shop: ${{ steps.read.outputs.shop }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - id: read
+        run: echo "shop=$(jq -r '.shop // false' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
+
+  build-shop:
+    needs: plan
+    if: needs.plan.outputs.shop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@jeswr/app-errand-test-shop..."
+      - name: Build the shop as a prebuilt Vercel output
+        run: |
+          pnpm exec turbo run build --filter="@jeswr/app-errand-test-shop^..."
+          node apps/errand-test-shop/scripts/build-vercel-output.mjs "$RUNNER_TEMP/shop"
+          test -s "$RUNNER_TEMP/shop/.vercel/output/functions/api/shop.func/bundle/server/index.mjs"
+          test -s "$RUNNER_TEMP/shop/.vercel/output/functions/api/shop.func/vocab/answerable.ttl"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: errand-test-shop
+          path: ${{ runner.temp }}/shop/.vercel/output
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  # No repository code runs in this job, so nothing the build ran can reach the token.
+  deploy-shop:
+    needs: build-shop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: errand-test-shop
+          path: deploy/.vercel/output
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Refuse public projects
+        run: |
+          case "$SHOP_PROJECT_ID" in
+            prj_9r9z3AMuYPM8S5WtCRLG33i2EyIz|prj_EPNKXvRgSaKGm1HOPLy9jX3YV9pW) echo "public project"; exit 1 ;;
+          esac
+      - name: Deploy to the errand-test-shop project
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ env.SHOP_PROJECT_ID }}
+        working-directory: deploy
+        run: |
+          printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          url=$(npx --yes "$VERCEL_CLI" deploy --prebuilt --prod --token "$VERCEL_TOKEN")
+          echo "Deployed $url"
+      - name: Smoke-check the shop
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$SHOP_URL/api/catalogue" | grep -q '"sticker"'; then break; fi
+            sleep 10
+          done
+          curl -fsS "$SHOP_URL/api/catalogue" | grep -q '"sticker"'
+          curl -fsS "$SHOP_URL/.well-known/errand-shop.json" | grep -q '"eip155:84532"'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://errand-real.vercel.app' "$SHOP_URL/api/orders/sticker")
+          test "$code" = 402
