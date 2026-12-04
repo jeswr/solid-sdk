@@ -213,7 +213,7 @@ function Message({
   onOpenApproval: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
-  const signing = useSigning(session.engine.demoMode);
+  const signing = useSigning(session.engine.demoMode, session.engine.mode);
   const record =
     "recordId" in m
       ? state.activity.find(({ id }) => id === m.recordId)
@@ -371,6 +371,18 @@ function Message({
               <dt className="total">Total</dt>
               <dd className="total">{formatMoney(m.total)}</dd>
             </dl>
+            {import.meta.env.MODE === "real" &&
+              !m.savedHistory &&
+              typeof m.transaction === "string" &&
+              /^0x[0-9a-f]{64}$/i.test(m.transaction) && (
+                <a
+                  href={`https://sepolia.basescan.org/tx/${m.transaction}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  View transaction on Base Sepolia
+                </a>
+              )}
             {checks}
             <div className="authority">
               {m.savedHistory ? (
@@ -576,7 +588,9 @@ export function Composer({
 }) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const disabled = starting || state.stopped || state.readOnly || state.needsSetup;
+  const testReal = import.meta.env.MODE === "real" && session.engine.testReal;
+  const noModel = testReal && !state.liveAvailable;
+  const disabled = starting || state.stopped || state.readOnly || state.needsSetup || noModel;
   const send = async () => {
     if (!text.trim() || disabled || submitting) return;
     setSubmitting(true);
@@ -614,7 +628,9 @@ export function Composer({
                 ? "Read-only in this tab"
                 : state.stopped
                   ? `${AGENT_NAME} is stopped`
-                  : `Ask ${AGENT_NAME} to find, buy, book or apply`
+                  : testReal
+                    ? `Ask ${AGENT_NAME} to find test shop products`
+                    : `Ask ${AGENT_NAME} to find, buy, book or apply`
           }
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}
@@ -635,8 +651,10 @@ export function Composer({
         </button>
       </form>
       <div className="core-toggle">
-        {state.core === "live" ? "Live model" : "Built-in demo"} · every action passes the gate
-        {state.liveAvailable && (
+        {noModel
+          ? "Test mode model unavailable"
+          : `${state.core === "live" ? "Live model" : "Built-in demo"} · every action passes the gate`}
+        {state.liveAvailable && !testReal && (
           <button
             type="button"
             onClick={() => session.engine.setCore(state.core === "live" ? "scripted" : "live")}
@@ -661,6 +679,7 @@ export function Conversation({
   onOpenApproval: () => void;
 }) {
   const chat = state.chats.find((c) => c.id === state.activeChat);
+  const testReal = import.meta.env.MODE === "real" && session.engine.testReal;
   const scroller = useRef<HTMLDivElement>(null);
   const count = chat?.messages.length ?? 0;
   const lastText = chat?.messages.at(-1);
@@ -674,16 +693,22 @@ export function Conversation({
         <div className="column home">
           <h1>What should I take care of, {PRINCIPAL.name}?</h1>
           <p className="sub">
-            It shops, applies and signs in on your behalf. It asks before anything you have not
-            already allowed.
+            {testReal
+              ? "Browse the test shop catalogue with Errand."
+              : "It shops, applies and signs in on your behalf. It asks before anything you have not already allowed."}
           </p>
           <div className="chips">
-            {STARTERS.map((s) => (
+            {(testReal ? ["Find products in the test shop"] : STARTERS).map((s) => (
               <button
                 key={s}
                 type="button"
                 className="chip"
-                disabled={state.stopped || state.readOnly || state.needsSetup}
+                disabled={
+                  state.stopped ||
+                  state.readOnly ||
+                  state.needsSetup ||
+                  (testReal && !state.liveAvailable)
+                }
                 onClick={() => void session.send(s)}
               >
                 {s}

@@ -77,6 +77,7 @@
     "@jeswr/y-solid",
     "@jeswr/storage-capabilities",
     "@jeswr/storage-client",
+    "@jeswr/pod-monotonic-counter",
     "@jeswr/pod-auth",
     "@jeswr/pod-notifications",
     "@jeswr/pod-access",
@@ -92,9 +93,11 @@
     "@jeswr/pod-connectors",
     "@jeswr/pod-media-loader",
     "@jeswr/agent-model",
+    "@jeswr/agent-model-anthropic",
     "@jeswr/agent-channels",
     "@jeswr/agent-mandate",
     "@jeswr/agent-reference",
+    "@jeswr/x402-seller",
     "@jeswr/agent-gate-adapter",
     "@jeswr/agent-executor",
     "@jeswr/agent-audit",
@@ -239,6 +242,16 @@
     {
       "slug": "agent-chat",
       "name": "@jeswr/app-agent-chat",
+      "kind": "application"
+    },
+    {
+      "slug": "errand-test-shop",
+      "name": "@jeswr/app-errand-test-shop",
+      "kind": "application"
+    },
+    {
+      "slug": "errand-model-proxy",
+      "name": "@jeswr/app-errand-model-proxy",
       "kind": "application"
     }
   ],

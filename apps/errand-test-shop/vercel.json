@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": { "deploymentEnabled": false },
+  "framework": null,
+  "buildCommand": "pnpm -w exec turbo run build --filter=@jeswr/app-errand-test-shop...",
+  "functions": { "api/shop.ts": { "maxDuration": 60 } },
+  "rewrites": [{ "source": "/:path*", "destination": "/api/shop?__errand_route=:path*" }],
+  "headers": [{ "source": "/:path*", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] }]
+}

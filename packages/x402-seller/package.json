@@ -1,0 +1,33 @@
+{
+  "name": "@jeswr/x402-seller",
+  "version": "0.0.1",
+  "private": false,
+  "description": "WHATWG x402 v2 exact EVM seller helpers for Base Sepolia testnet USDC.",
+  "type": "module",
+  "license": "MIT",
+  "x-authored-by": "Codex GPT-6.2 Sol (Errand real erl-shop)",
+  "securityCritical": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "pnpm -w exec tsc -p packages/x402-seller/tsconfig.build.json",
+    "typecheck": "pnpm -w exec tsc -p packages/x402-seller/tsconfig.json --noEmit",
+    "lint": "pnpm -w exec biome check packages/x402-seller",
+    "test": "pnpm -w exec vitest run --root packages/x402-seller"
+  },
+  "dependencies": {
+    "@jeswr/agent-reference": "workspace:*"
+  }
+}
