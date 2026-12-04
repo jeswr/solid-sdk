@@ -28,6 +28,10 @@ env:
   SHOP_URL: https://errand-test-shop.vercel.app
   PROXY_PROJECT_ID: prj_Ac7aITGPFlVh1ZZU5UGSfw3dPcIb
   PROXY_URL: https://errand-model-proxy.vercel.app
+  ERRAND_PROJECT_ID: prj_QrEWg7KTFfjxjvnINt2vGIqGG1QZ
+  ERRAND_URL: https://errand-real.vercel.app
+  SHOP_PAYTO: "0x3c6c52a27f16e62b88f7f7115b1d0993863cb14b"
+  BASE_SEPOLIA_RPC: https://sepolia.base.org
 
 jobs:
   plan:
@@ -35,12 +39,20 @@ jobs:
     outputs:
       shop: ${{ steps.read.outputs.shop }}
       proxy: ${{ steps.read.outputs.proxy }}
+      errand: ${{ steps.read.outputs.errand }}
+      pod: ${{ steps.read.outputs.pod }}
+      oidc: ${{ steps.read.outputs.oidc }}
+      kid: ${{ steps.read.outputs.kid }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: read
         run: |
           echo "shop=$(jq -r '.shop // false' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
           echo "proxy=$(jq -r '.proxy // false' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
+          echo "errand=$(jq -r '.errand.deploy // false' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
+          echo "pod=$(jq -r '.errand.podOrigin // ""' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
+          echo "oidc=$(jq -r '.errand.oidcOrigin // ""' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
+          echo "kid=$(jq -r '.errand.receiptKid // ""' .github/errand-real-deploy.json)" >> "$GITHUB_OUTPUT"
 
   build-shop:
     needs: plan
@@ -172,3 +184,92 @@ jobs:
             sleep 10
           done
           exit 1
+
+  # Test-real Errand: a static build whose origins are fixed at build time. The pod and identity
+  # provider come from .github/errand-real-deploy.json (errand.podOrigin, errand.oidcOrigin);
+  # vite.config.ts refuses anything that is not a plain HTTPS origin.
+  build-errand:
+    needs: plan
+    if: needs.plan.outputs.errand == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_ERRAND_MODEL_PROXY: https://errand-model-proxy.vercel.app/api/model
+      VITE_ERRAND_SHOP_ORIGIN: https://errand-test-shop.vercel.app
+      VITE_ERRAND_RPC_URL: https://sepolia.base.org
+      VITE_ERRAND_REAL_ORIGIN: https://errand-real.vercel.app
+      VITE_ERRAND_MIN_CONFIRMATIONS: "1"
+      VITE_ERRAND_SHOP_PAYTO: "0x3c6c52a27f16e62b88f7f7115b1d0993863cb14b"
+      VITE_ERRAND_POD_ORIGIN: ${{ needs.plan.outputs.pod }}
+      VITE_ERRAND_OIDC_ORIGIN: ${{ needs.plan.outputs.oidc }}
+      VITE_ERRAND_SHOP_RECEIPT_KID: ${{ needs.plan.outputs.kid }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@jeswr/app-agent-chat..."
+      - name: Build test-real Errand as a prebuilt Vercel output
+        run: |
+          test -n "$VITE_ERRAND_POD_ORIGIN" || { echo "errand.podOrigin is not set"; exit 1; }
+          # An unset optional pin must be absent, not empty, for the build's validation.
+          [ -n "$VITE_ERRAND_OIDC_ORIGIN" ] || unset VITE_ERRAND_OIDC_ORIGIN
+          [ -n "$VITE_ERRAND_SHOP_RECEIPT_KID" ] || unset VITE_ERRAND_SHOP_RECEIPT_KID
+          pnpm exec turbo run build --filter="@jeswr/app-agent-chat^..."
+          pnpm --filter @jeswr/app-agent-chat run build:real
+          out=apps/agent-chat/.real-deploy/.vercel/output
+          test -f "$out/config.json"
+          # Keep the test deployment out of search results.
+          jq '.routes = [{"src":"^/(.*)$","headers":{"X-Robots-Tag":"noindex"},"continue":true}] + .routes' \
+            "$out/config.json" > "$RUNNER_TEMP/config.json"
+          mv "$RUNNER_TEMP/config.json" "$out/config.json"
+          echo '{"target":"production","builds":[]}' > "$out/builds.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: errand-real
+          path: apps/agent-chat/.real-deploy/.vercel/output
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy-errand:
+    needs: build-errand
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: errand-real
+          path: deploy/.vercel/output
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Refuse public projects
+        run: |
+          case "$ERRAND_PROJECT_ID" in
+            prj_9r9z3AMuYPM8S5WtCRLG33i2EyIz|prj_EPNKXvRgSaKGm1HOPLy9jX3YV9pW) echo "public project"; exit 1 ;;
+          esac
+      - name: Deploy to the errand-real project
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ env.ERRAND_PROJECT_ID }}
+        working-directory: deploy
+        run: |
+          printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          url=$(npx --yes "$VERCEL_CLI" deploy --prebuilt --prod --token "$VERCEL_TOKEN")
+          echo "Deployed $url"
+      # The app page, its Client Identifier Document and the worker's CSP header must all be served.
+      - name: Smoke-check Errand
+        run: |
+          for i in 1 2 3 4 5; do
+            if curl -fsS "$ERRAND_URL/" -o /dev/null; then break; fi
+            sleep 10
+          done
+          curl -fsS "$ERRAND_URL/" | grep -qi '<html'
+          curl -fsS "$ERRAND_URL/clientid.jsonld" | grep -q "\"$ERRAND_URL/clientid.jsonld\""
+          worker=$(jq -r '.routes[] | select(.headers["Content-Security-Policy"]) | .src' deploy/.vercel/output/config.json \
+            | head -1 | sed -e 's/^\^//' -e 's/\$$//' -e 's/\\//g')
+          test -n "$worker"
+          curl -fsSI "$ERRAND_URL$worker" | grep -qi '^content-security-policy:'
