@@ -1,14 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { sanitizeMessageHtml } from "../mime";
 import {
   archive,
+  attachToDraft,
   createDraft,
   type Draft,
   type DraftInput,
+  detachFromDraft,
   discardDraft,
   documentOf,
   importMbox,
@@ -23,6 +26,8 @@ import {
   mailRoot,
   persistImportedMail,
   readDraft,
+  readOwnerAddresses,
+  recordOwnerAddresses,
   type SavedDraft,
   type SentDemoDraft,
   sendDemoDraft,
@@ -37,6 +42,7 @@ import { type QuotedText, QuoteError, splitQuotedText } from "../quotes";
 import { evaluateQuery, parseQuery } from "../search";
 import { isMissing } from "./errors";
 import { folderIriFromKey, folderKey, SYSTEM_KEYS } from "./keys";
+import { OwnerTally } from "./owner";
 import type {
   BatchResult,
   FolderView,
@@ -86,9 +92,7 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
   }
 }
 function row(iri: string, messages: Message[], owner: string): ThreadRow {
-  const newest = [...messages].sort(
-    (a, b) => (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0),
-  );
+  const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
   return {
     iri,
@@ -110,6 +114,9 @@ function row(iri: string, messages: Message[], owner: string): ThreadRow {
     hasAttachment: messages.some((m) => m.attachments.size > 0),
   };
 }
+function newestFirst(a: Message, b: Message): number {
+  return (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0);
+}
 export class MailClient {
   readonly store: MailStore;
   readonly binaryFetch: typeof globalThis.fetch;
@@ -130,6 +137,17 @@ export class MailClient {
     if (account === "attachments")
       throw new TypeError("The account name attachments is reserved. Choose another name.");
     return mailRoot(this.storageUrl, account);
+  }
+  /** The account a mail resource belongs to, for example the account of a message to answer. */
+  accountOf(iri: string): string {
+    const root = this.rootOf(iri);
+    return decodeURIComponent(
+      (new URL(root).pathname.split("/").at(-2) as string).replace(/~([0-9A-F]{2})/g, "%$1"),
+    );
+  }
+  /** The account owner's own addresses, as learned at import; empty when none are known. */
+  ownerAddresses(account: string): Promise<string[]> {
+    return readOwnerAddresses(this.store, this.root(account));
   }
   private rootOf(iri: string): string {
     const url = new URL(iri);
@@ -317,23 +335,43 @@ export class MailClient {
     if (this.mode !== "demo") throw new MailError("forbidden", 403);
     return sendDemoDraft(this.store, this.rootOf(draftIri), { iri: draftIri, etag }, new Date());
   }
-  async discardDraft(draft: SavedDraft): Promise<void> {
-    await discardDraft(this.store, this.rootOf(draft.iri), draft, async (url, etag) => {
-      const response = await this.binaryFetch(url, {
-        method: "DELETE",
-        ...(etag ? { headers: { "if-match": etag } } : {}),
-      });
-      // Already gone is the goal state.
-      if (!response.ok && response.status !== 404)
-        throw new MailError(
-          response.status === 401 || response.status === 403
-            ? "forbidden"
-            : response.status === 412
-              ? "conflict"
-              : "http",
-          response.status,
-        );
+  /** Deletes a pod resource; already gone is the goal state. */
+  private readonly remove = async (url: string, etag: string | null): Promise<void> => {
+    const response = await this.binaryFetch(url, {
+      method: "DELETE",
+      ...(etag ? { headers: { "if-match": etag } } : {}),
     });
+    if (!response.ok && response.status !== 404)
+      throw new MailError(
+        response.status === 401 || response.status === 403
+          ? "forbidden"
+          : response.status === 412
+            ? "conflict"
+            : "http",
+        response.status,
+      );
+  };
+  async discardDraft(draft: SavedDraft): Promise<void> {
+    await discardDraft(this.store, this.rootOf(draft.iri), draft, this.remove);
+  }
+  /** Attaches a file to a saved draft; returns the draft's new validator. */
+  async attachToDraft(draft: SavedDraft, file: File): Promise<SavedDraft> {
+    const { url: _url, ...saved } = await attachToDraft(
+      this.store,
+      this.rootOf(draft.iri),
+      this.storageUrl,
+      this.accountOf(draft.iri),
+      draft,
+      { name: file.name, contentType: file.type, data: file },
+      this.remove,
+    );
+    return saved;
+  }
+  async detachFromDraft(
+    draft: SavedDraft,
+    url: string,
+  ): Promise<SavedDraft & { leftover: boolean }> {
+    return detachFromDraft(this.store, this.rootOf(draft.iri), draft, url, this.remove);
   }
   async createLabel(account: string, title: string): Promise<string> {
     const name = title.trim();
@@ -355,9 +393,35 @@ export class MailClient {
     await this.store.save(loaded);
     return iri;
   }
-  async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
-    const ast = parseQuery(query);
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
+  /**
+   * At most `cap` messages from the given folders, in folder order, newest first. Only those
+   * documents are read; members that no longer exist are skipped. Folder membership has no
+   * date order, so this is a bounded sample rather than the newest mail.
+   */
+  async folderSample(account: string, keys: readonly string[], cap: number): Promise<Message[]> {
+    const root = this.root(account);
+    const documents = new Set<string>();
+    for (const key of keys) {
+      const iri = folderIriFromKey(root, key);
+      const folder = await this.store.load(documentOf(iri), true);
+      for (const member of folder.mailbox.findFolder(iri)?.messageIris ?? []) {
+        if (documents.size >= cap) break;
+        documents.add(documentOf(member));
+      }
+    }
+    const messages: Message[] = [];
+    const urls = [...documents];
+    // A few reads at a time, as the browser would allow per host.
+    for (let start = 0; start < urls.length; start += 6) {
+      const loaded = await Promise.all(
+        urls.slice(start, start + 6).map((url) => this.store.load(url, true)),
+      );
+      for (const document of loaded) messages.push(...document.mailbox.messages);
+    }
+    return messages.sort(newestFirst);
+  }
+  /** The account's newest messages across its folders, at most `cap`, newest first. */
+  async newestMessages(account: string, cap: number): Promise<Message[]> {
     const folders = await this.folders(account);
     const snapshot = await this.store.snapshot(
       folders
@@ -369,9 +433,12 @@ export class MailClient {
         ),
     );
     const iris = [...snapshot.folders].flatMap((f) => [...f.messageIris].map(documentOf));
-    const messages = [...(await this.store.snapshot(iris)).messages]
-      .sort((a, b) => (b.dateSent?.getTime() ?? 0) - (a.dateSent?.getTime() ?? 0))
-      .slice(0, 5000);
+    return [...(await this.store.snapshot(iris)).messages].sort(newestFirst).slice(0, cap);
+  }
+  async search(account: string, query: string, limit = 200): Promise<ThreadRow[]> {
+    const ast = parseQuery(query);
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("Invalid search limit");
+    const messages = await this.newestMessages(account, 5000);
     const matches = messages.filter((m) =>
       evaluateQuery(ast, {
         from: m.sender ? searchAddress(m, m.sender) : "",
@@ -436,6 +503,7 @@ export class MailClient {
         failed: result.failed,
       });
     const mint = options.mintId ?? (() => crypto.randomUUID());
+    const owner = new OwnerTally();
     const storage = this.storageUrl;
     async function* counted() {
       for await (const chunk of source) {
@@ -455,6 +523,7 @@ export class MailClient {
       if (options.signal?.aborted) break;
       try {
         await persistImportedMail(this.store, item);
+        owner.observe(item);
         result.messages++;
         result.attachments += item.attachments.length;
       } catch (error) {
@@ -464,6 +533,11 @@ export class MailClient {
       progress();
     }
     result.aborted = options.signal?.aborted === true;
+    try {
+      await recordOwnerAddresses(this.store, this.root(account), owner.addresses());
+    } catch {
+      // Own addresses only refine Reply all; the imported mail is complete without them.
+    }
     try {
       result.typeIndex = await this.registerTypeIndex(account);
     } catch (error) {

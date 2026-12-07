@@ -160,3 +160,42 @@ it("reconnects cleanly when an effect is torn down before hydration finishes", a
     disconnect();
   }
 });
+
+it("keeps a queued reply in its thread through the durable queue and delivers it there", async () => {
+  let online = false;
+  const { queue, send, sdk } = box(undefined, () => online);
+  const parent = `${room}2026/11/01.ttl#parent`;
+  await queue.send(room, "In the thread", parent);
+  expect(queue.snapshot()[0]?.inReplyTo).toBe(parent);
+  // Another tab decodes the stored intent, thread included.
+  const other = box(undefined, () => false);
+  await other.queue.ready;
+  expect(other.queue.snapshot()[0]?.inReplyTo).toBe(parent);
+  // An intent whose reply target is not a string is refused rather than sent to the room.
+  const good = queue.snapshot()[0]!;
+  await sdk.enqueue({
+    op: "write",
+    url: good.id.split("#")[0]!,
+    body: JSON.stringify({
+      webId,
+      storageUrl: "https://alice.example/",
+      room,
+      draft: "bad",
+      localId: "bad-1",
+      at: good.at.toISOString(),
+      inReplyTo: 5,
+    }),
+    contentType: "application/vnd.solid-suite.chat-intent+json",
+    label: "Send chat message",
+    guard: { tag: "chat.message.v1" },
+    initialStatus: "waiting",
+  });
+  online = true;
+  await queue.flush();
+  expect(send).toHaveBeenCalledWith(room, "In the thread", {
+    id: good.localId,
+    at: good.at,
+    inReplyTo: parent,
+  });
+  expect(send.mock.calls.map(([, text]) => text)).not.toContain("bad");
+});

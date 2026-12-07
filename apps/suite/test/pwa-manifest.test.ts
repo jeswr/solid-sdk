@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { oklchToHex, tokens } from "@jeswr/suite-ui/tokens";
 import { describe, expect, it } from "vitest";
 import manifest from "../src/app/manifest";
+import { VIEWS } from "../src/apps/calendar/state/view";
 import { SHELL_ROUTES } from "../src/shell/lib/service-worker";
 
 describe("PWA manifest", () => {
@@ -80,10 +81,17 @@ describe("PWA manifest", () => {
     for (const target of targets) {
       const file = resolve("src/app/(suite)", String(target).slice(1), "page.tsx");
       if (!existsSync(file)) continue;
-      const landing = /redirect\(\s*[`"'](\/[^`"'?$]+)/.exec(readFileSync(file, "utf8"))?.[1];
-      if (!landing) continue;
+      const source = readFileSync(file, "utf8");
+      // Calendar redirects on the client to the default view chosen in its settings.
+      const candidates = source.includes("CalendarIndexRedirect")
+        ? VIEWS.map((view) => `/calendar/${view}`)
+        : [/redirect\(\s*[`"'](\/[^`"'?$]+)/.exec(source)?.[1]].filter(
+            (landing): landing is string => landing !== undefined,
+          );
+      if (candidates.length === 0) continue;
       landings += 1;
-      expect(SHELL_ROUTES, `${target} -> ${landing}`).toContain(landing);
+      for (const landing of candidates)
+        expect(SHELL_ROUTES, `${target} -> ${landing}`).toContain(landing);
     }
     // Mail, Calendar and Tasks redirect today; fewer means this test stopped seeing them.
     expect(landings).toBeGreaterThanOrEqual(3);

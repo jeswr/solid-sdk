@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   LiteralAs,
   LiteralFrom,
@@ -40,10 +41,13 @@ export async function privateMailIndex(
 }
 export async function mailAttachments(store: MailStore, messageIri: string) {
   const loaded = await store.load(documentOf(messageIri));
-  const message = loaded.mailbox.message(messageIri);
+  return attachmentViews(loaded.mailbox.message(messageIri));
+}
+/** Name, type and size of each attachment, from the message's own document. */
+export function attachmentViews(message: Message) {
   const attachments = [];
   for (const url of message.attachments) {
-    const metadata = new Attachment(url, loaded.mailbox, DataFactory);
+    const metadata = new Attachment(url, message.dataset, DataFactory);
     attachments.push({
       name: metadata.name ?? "attachment",
       contentType: metadata.contentType ?? "application/octet-stream",
