@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY Claude Opus 5.5
 
 import { Parser } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -364,6 +365,68 @@ describe("aggregatePollRsvps — organiser-side loop closure", () => {
     );
     expect(merged).toEqual([]);
     expect(requested).not.toContain(BOB_RESP); // the bob-hosted response never fetched
+  });
+
+  it("co-tenants on a path-based pod server cannot vote as each other (int10 615-F9)", async () => {
+    // Both pods share one origin; neither profile is readable, so only the WebID's own
+    // pod path counts. Mallory hosts a response claiming to be Dan's in her own pod.
+    const DAN = "https://9.9.9.9/dan/profile/card#me";
+    const OWN = "https://9.9.9.9/dan/schedule-responses/r.ttl";
+    const FORGED = "https://9.9.9.9/mallory/schedule-responses/r.ttl";
+    const requested: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === OWN || url === FORGED) {
+        const ttl = rsvpTtl({ subject: url, object: POLL_URL, attendee: DAN, option: OPT_A });
+        return new Response(ttl, { status: 200, headers: { "content-type": "text/turtle" } });
+      }
+      return new Response("nf", { status: 404 });
+    }) as unknown as typeof fetch;
+    const poll: Poll = { name: "p", options: [OPT_A], invitees: [], rsvps: [], organizer: CAROL };
+    const forged = await aggregatePollRsvps(
+      poll,
+      POLL_URL,
+      [{ actor: DAN, object: POLL_URL, content: FORGED }],
+      fetchImpl,
+    );
+    expect(forged).toEqual([]);
+    expect(requested).not.toContain(FORGED);
+    const own = await aggregatePollRsvps(
+      poll,
+      POLL_URL,
+      [{ actor: DAN, object: POLL_URL, content: OWN }],
+      fetchImpl,
+    );
+    expect(own).toEqual([{ attendee: DAN, option: OPT_A, response: "yes" }]);
+  });
+
+  it("requires advertised storage when the actor's profile lists one (int10 615-F9)", async () => {
+    // Same origin as the WebID but outside the advertised storage: rejected.
+    const ERIN = "https://9.9.9.9/profile/card#me";
+    const OUTSIDE = "https://9.9.9.9/other/r.ttl";
+    const requested: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === "https://9.9.9.9/profile/card") {
+        return new Response(
+          `@prefix pim: <http://www.w3.org/ns/pim/space#> . <${ERIN}> pim:storage <https://9.9.9.9/erin/> .`,
+          { status: 200, headers: { "content-type": "text/turtle" } },
+        );
+      }
+      return new Response("nf", { status: 404 });
+    }) as unknown as typeof fetch;
+    const poll: Poll = { name: "p", options: [OPT_A], invitees: [], rsvps: [], organizer: CAROL };
+    expect(
+      await aggregatePollRsvps(
+        poll,
+        POLL_URL,
+        [{ actor: ERIN, object: POLL_URL, content: OUTSIDE }],
+        fetchImpl,
+      ),
+    ).toEqual([]);
+    expect(requested).not.toContain(OUTSIDE);
   });
 
   it("accepts a response in the actor's advertised pim:storage even on a different WebID origin", async () => {

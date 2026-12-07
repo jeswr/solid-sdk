@@ -26,3 +26,18 @@ word somewhere in the task's name or description, in any order, ignoring case an
 accents. Before, a saved filter matched its text as one phrase, case-insensitively
 only. An existing saved filter "pay rent" therefore now also matches "Rent: pay
 later", and "cafe" matches "Café". Stored filters are not rewritten.
+
+# Tasks repeats
+
+A repeat rule carries no time zone. Weekdays, ordinal weekdays ("3rd Friday") and
+month days are evaluated in the time zone of the browser that completes or skips the
+occurrence. When collaborators in different zones share a project, a due time near
+midnight can move the next occurrence by a day for the other collaborator.
+
+A timed occurrence whose wall-clock time does not exist on that day (a DST gap) is
+skipped rather than moved; the series keeps its wall-clock time on later days.
+
+`count` is measured in closed copies of the series. Skipping an occurrence does not
+use up the count, so a skipped series can run past its RRULE extent. Skipping the
+final counted occurrence closes the task, as completing it would.
+

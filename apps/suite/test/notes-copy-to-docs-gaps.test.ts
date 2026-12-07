@@ -1,11 +1,12 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocsStore } from "../src/apps/docs/lib/model/store";
 import {
   CopyToDocsPrivacyError,
   createNoteDocsConverter,
 } from "../src/apps/notes/lib/copy-to-docs";
-import { readCappedBlob } from "../src/apps/notes/lib/images";
+import { readCappedBlob, UnreadableBodyError } from "../src/apps/notes/lib/images";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import "./drive-ui-dom";
@@ -98,8 +99,8 @@ it("refuses the update when the stored document is no longer owner-only (N2)", a
 });
 
 it("never buffers an unstreamed body past the cap (N6)", async () => {
-  const unstreamed = (headers: Record<string, string>) => {
-    const response = new Response("x", { headers });
+  const unstreamed = (headers: Record<string, string>, status = 200) => {
+    const response = new Response(status === 204 ? null : "x", { headers, status });
     Object.defineProperty(response, "body", { value: null });
     const blob = vi.spyOn(response, "blob");
     return { response, blob };
@@ -107,11 +108,21 @@ it("never buffers an unstreamed body past the cap (N6)", async () => {
   const big = unstreamed({ "content-length": "100" });
   await expect(readCappedBlob(big.response, 10)).rejects.toThrow("exceeds");
   expect(big.blob).not.toHaveBeenCalled();
+  // A declared length under the cap with no stream is unreadable, not "too large".
   const small = unstreamed({ "content-length": "1" });
-  await expect(readCappedBlob(small.response, 10)).rejects.toThrow("exceeds");
+  await expect(readCappedBlob(small.response, 10)).rejects.toThrow(UnreadableBodyError);
   expect(small.blob).not.toHaveBeenCalled();
-  const empty = unstreamed({ "content-type": "image/png" });
-  const blob = await readCappedBlob(empty.response, 10);
-  expect(blob.size).toBe(0);
-  expect(empty.blob).not.toHaveBeenCalled();
+  // A body with no stream and no length is unreadable, not an empty file (E1).
+  const chunked = unstreamed({ "content-type": "image/png" });
+  await expect(readCappedBlob(chunked.response, 10)).rejects.toThrow(UnreadableBodyError);
+  expect(chunked.blob).not.toHaveBeenCalled();
+  for (const empty of [
+    unstreamed({ "content-type": "image/png" }, 204),
+    unstreamed({ "content-type": "image/png", "content-length": "0" }),
+  ]) {
+    const blob = await readCappedBlob(empty.response, 10);
+    expect(blob.size).toBe(0);
+    expect(blob.type).toBe("image/png");
+    expect(empty.blob).not.toHaveBeenCalled();
+  }
 });

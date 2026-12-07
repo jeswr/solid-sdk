@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import sanitizeHtml from "sanitize-html";
 import { firstNoteImage } from "./images";
 import type { Note } from "./model/note";
@@ -23,7 +24,8 @@ export interface NoteSearchContext {
   collaborators: Readonly<Record<string, readonly string[]>>;
 }
 
-function httpUrl(value: string): boolean {
+/** Whether a WebID can be a `shared=` filter value; tiles and the parser use the same rule. */
+export function httpUrl(value: string): boolean {
   if (/[\s\\]/u.test(value)) return false;
   try {
     const url = new URL(value);
@@ -75,6 +77,22 @@ function hasLink(note: Note): boolean {
 }
 
 /** All facets and the existing ranked text/label search compose with AND. No input is mutated. */
+// Type facets parse the note body (sanitize-html, image and checklist scans). Notes are
+// immutable values, so each note's answer is cached until a save replaces the object.
+const typeCache = new WeakMap<Note, Map<string, boolean>>();
+function cachedType(note: Note, key: string, compute: () => boolean): boolean {
+  let entry = typeCache.get(note);
+  if (!entry) {
+    entry = new Map();
+    typeCache.set(note, entry);
+  }
+  const cached = entry.get(key);
+  if (cached !== undefined) return cached;
+  const value = compute();
+  entry.set(key, value);
+  return value;
+}
+
 export function matchesNoteSearch(
   note: Note,
   filters: NoteSearchFilters,
@@ -83,10 +101,15 @@ export function matchesNoteSearch(
   if (note.location === "trashed") return false;
   if (filters.type) {
     const matches = {
-      images: () => !!firstNoteImage(note.body, context.podRoot),
-      lists: () => checklistItems(note.body).length > 0,
+      images: () =>
+        cachedType(
+          note,
+          `images\n${context.podRoot}`,
+          () => !!firstNoteImage(note.body, context.podRoot),
+        ),
+      lists: () => cachedType(note, "lists", () => checklistItems(note.body).length > 0),
       reminders: () => hasNoteReminder(note),
-      links: () => hasLink(note),
+      links: () => cachedType(note, "links", () => hasLink(note)),
     };
     if (!matches[filters.type]()) return false;
   }

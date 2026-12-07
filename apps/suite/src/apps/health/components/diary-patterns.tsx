@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { EMERGENCY_GUIDANCE } from "@jeswr/health-insights";
 import { Button, EmptyState, ErrorState, Input, LoadingSkeleton } from "@jeswr/suite-ui";
@@ -29,9 +30,32 @@ export function DiaryPatterns() {
   // One time source for the table and the likely triggers, read at render so just-logged entries count.
   const now = new Date();
   const rows = diaryPatterns(entries, window.min, window.max, now);
-  const { safetyRails, suspicions: triggers } = mode.enabled
-    ? likelyDiaryTriggers(entries, now)
-    : { safetyRails: [], suspicions: [] };
+  const insights = likelyDiaryTriggers(entries, now);
+  // Emergency guidance does not depend on intolerance tracking (H6); the rest of the rails and
+  // the ranked triggers belong to the tracking section.
+  const safetyRails = mode.enabled
+    ? insights.safetyRails
+    : insights.safetyRails.filter((rail) => rail.kind === "emergency-anaphylaxis");
+  const triggers = mode.enabled ? insights.suspicions : [];
+  const ready = state.status !== "loading" && state.status !== "error";
+  const rails = safetyRails.map((rail) =>
+    rail.kind === "emergency-anaphylaxis" ? (
+      <aside key={rail.kind} role="alert" aria-label="Medical emergency guidance">
+        <h3>{EMERGENCY_GUIDANCE.title}</h3>
+        <p>{EMERGENCY_GUIDANCE.intro}</p>
+        <ul>
+          {EMERGENCY_GUIDANCE.actions.map((action) => (
+            <li key={action}>{action}</li>
+          ))}
+        </ul>
+        <p>{EMERGENCY_GUIDANCE.note}</p>
+      </aside>
+    ) : (
+      <aside key={rail.kind} role="note" aria-label="Safety information">
+        <p>{rail.message}</p>
+      </aside>
+    ),
+  );
   return (
     <div className="hlt-page">
       <header className="hlt-page-header">
@@ -105,27 +129,13 @@ export function DiaryPatterns() {
         windows.
       </p>
       <DiaryReadNote count={failures.length} />
-      {mode.enabled && state.status !== "loading" && state.status !== "error" && (
+      {!mode.enabled && ready && safetyRails.length > 0 && (
+        <section aria-label="Safety information">{rails}</section>
+      )}
+      {mode.enabled && ready && (
         <section aria-label="Likely triggers">
           <h2>Likely triggers</h2>
-          {safetyRails.map((rail) =>
-            rail.kind === "emergency-anaphylaxis" ? (
-              <aside key={rail.kind} role="alert" aria-label="Medical emergency guidance">
-                <h3>{EMERGENCY_GUIDANCE.title}</h3>
-                <p>{EMERGENCY_GUIDANCE.intro}</p>
-                <ul>
-                  {EMERGENCY_GUIDANCE.actions.map((action) => (
-                    <li key={action}>{action}</li>
-                  ))}
-                </ul>
-                <p>{EMERGENCY_GUIDANCE.note}</p>
-              </aside>
-            ) : (
-              <aside key={rail.kind} role="note" aria-label="Safety information">
-                <p>{rail.message}</p>
-              </aside>
-            ),
-          )}
+          {rails}
           <aside role="note" aria-label="Not medical advice">
             <p>
               This is information, not medical advice — decision support, not diagnosis. Always

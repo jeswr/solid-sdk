@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, DropZoneOverlay, EmptyState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Check, FileUp } from "lucide-react";
@@ -167,6 +168,13 @@ export function ImportScreen() {
           <p className="mon-subtitle">CSV, OFX and QFX files. Your original stays in your pod.</p>
         </div>
       </header>
+      {money.rulesProblem && (
+        <p className="mon-rules-warning" role="status">
+          Your rules couldn&apos;t be {money.rulesProblem === "invalid" ? "read" : "loaded"}, so
+          this import files transactions by category name instead. Check the preview, or{" "}
+          <Link href="/money/rules">review your rules</Link> first.
+        </p>
+      )}
       <ol className="mon-steps" aria-label="Import steps">
         {steps.map((label, index) => (
           <li key={label} aria-current={active === index ? "step" : undefined}>

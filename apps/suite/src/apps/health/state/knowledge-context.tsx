@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   correctHealthFact,
@@ -83,14 +84,14 @@ export function KnowledgeProvider({
 
   async function loadFile(read: () => Promise<string>, size = 0) {
     if (working.current) return;
-    working.current = true;
-    const request = ++generation.current;
     if (size > MAX_KNOWLEDGE_FILE_BYTES) {
       // Refused before reading: nothing from the file is held, and the message holds no values.
-      working.current = false;
+      // Checked before the generation bump, so an in-flight sample load still finishes (K-B).
       setError(TOO_LARGE_FILE);
       return;
     }
+    working.current = true;
+    const request = ++generation.current;
     setBusy(true);
     setError("");
     try {

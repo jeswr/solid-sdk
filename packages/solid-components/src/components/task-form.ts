@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Opus 5.5
 //
 // <jeswr-task-form> — an EDITABLE `wf:Task` form, bound to `@jeswr/solid-task-model`.
 // It renders the editable <jeswr-shacl-form> against the task SHACL shape + the
@@ -29,6 +30,16 @@ const TASK_TYPE = "http://www.w3.org/2005/01/wf/flow#Task";
 
 /** `YYYY-MM-DDTHH:MM[:SS[.fff]]` with no `Z` or offset: what a datetime-local input yields. */
 const ZONELESS_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+const WF_DATE_DUE = "http://www.w3.org/2005/01/wf/flow#dateDue";
+const XSD_DATE_TIME = "http://www.w3.org/2001/XMLSchema#dateTime";
+
+/** The lexical form of a lone `xsd:dateTime` due date, or undefined. */
+function dueLexical(graph: Store, subject: string): string | undefined {
+  const objects = graph.getObjects(subject, WF_DATE_DUE, null);
+  const [only] = objects;
+  if (objects.length !== 1 || only?.termType !== "Literal") return undefined;
+  return only.datatype.value === XSD_DATE_TIME ? only.value : undefined;
+}
 
 /**
  * The due date when the form emitted a zoneless `xsd:dateTime`, as the instant the user
@@ -37,11 +48,9 @@ const ZONELESS_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$
  * the literal is absent, zoned, or not a zoneless dateTime (the model's read applies).
  */
 function localDueDate(formGraph: Store, subject: string): Date | undefined {
-  const objects = formGraph.getObjects(subject, "http://www.w3.org/2005/01/wf/flow#dateDue", null);
-  const [only] = objects;
-  if (objects.length !== 1 || only?.termType !== "Literal") return undefined;
-  if (!ZONELESS_DATE_TIME.test(only.value)) return undefined;
-  const date = new Date(only.value);
+  const lexical = dueLexical(formGraph, subject);
+  if (lexical === undefined || !ZONELESS_DATE_TIME.test(lexical)) return undefined;
+  const date = new Date(lexical);
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
@@ -97,7 +106,15 @@ export class JeswrTaskForm extends AbstractFormElement {
     // assignee is a WebID (IRI security surface); the model setter does NOT filter,
     // so drop a non-http(s) value here (filter-on-write) rather than coerce it.
     target.assignee = safeHref(edited.assignee);
-    target.dueDate = localDueDate(formGraph, readSubject) ?? edited.dueDate;
+    // A zoneless due date another tool stored, which the form only loaded and re-emitted,
+    // is left as stored: converting it as local time would move the instant by the UTC
+    // offset on an unrelated edit (int6 review D6).
+    const formDue = dueLexical(formGraph, readSubject);
+    const unchanged =
+      formDue !== undefined &&
+      ZONELESS_DATE_TIME.test(formDue) &&
+      formDue === dueLexical(existing, writeSubject);
+    if (!unchanged) target.dueDate = localDueDate(formGraph, readSubject) ?? edited.dueDate;
     target.priority = edited.priority;
     // Stamp a fresh modified time on each save (the model has a typed setter).
     target.modified = new Date();

@@ -133,7 +133,10 @@ it("lists newest first with time, author and labels, previews without saving, an
   const list = screen.getByRole("list", { name: "Note versions" });
   const times = Array.from(list.querySelectorAll("time")).map((time) => time.dateTime);
   expect(times).toEqual(["2026-11-11T12:11:00.000Z", "2026-11-11T12:00:00.000Z"]);
-  expect(within(list).getAllByText(webId)).toHaveLength(2);
+  // The signed-in author reads "You" (as in Docs), with the WebID kept as the tooltip.
+  expect(within(list).queryByText(webId)).toBeNull();
+  expect(within(list).getAllByText("You")).toHaveLength(2);
+  expect(within(list).getAllByText("You")[0]?.getAttribute("title")).toBe(webId);
   await selectFirst();
   expect(button(/First draft/).getAttribute("aria-current")).toBe("true");
   const preview = screen.getByRole("textbox", { name: "Version preview" });
@@ -272,11 +275,10 @@ it("keeps failed restores recoverable and retries through the editor's normal sa
   fireEvent.click(button("Close version history"));
   fireEvent.click(button("Retry"));
   await waitFor(() => expect(getPendingDrafts(webId).get(stored.url)).toBeUndefined());
-  expect((await store.read(stored.url))?.revisions[0]).toMatchObject({
-    title: "Current title",
-    body: "<p>Current body</p>",
-    label: "Before restore",
-  });
+  const revisions = (await store.read(stored.url))?.revisions ?? [];
+  expect(revisions[0]).toMatchObject({ title: "Current title", body: "<p>Current body</p>" });
+  // The newest revision already held the replaced content, so no duplicate safety copy.
+  expect(revisions.filter((revision) => revision.body === "<p>Current body</p>")).toHaveLength(1);
 });
 
 it("disables history in Trash and lets view-only collaborators browse without restoring", async () => {

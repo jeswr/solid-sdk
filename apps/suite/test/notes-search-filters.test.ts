@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import type { Note } from "../src/apps/notes/lib/model/note";
 import type { NotesPreferences } from "../src/apps/notes/lib/model/prefs";
@@ -80,6 +81,27 @@ describe("Notes search URLs", () => {
 });
 
 describe("Notes search predicate", () => {
+  it("parses each note body once per type facet and recomputes for a replaced note (F561-3)", () => {
+    const linked: Note = { ...note, body: '<p><a href="https://example.org/">site</a></p>' };
+    expect(matchesNoteSearch(linked, { q: "", type: "links" }, context)).toBe(true);
+    // Notes are immutable values: the cached answer belongs to this object, so an in-place
+    // change (which the app never makes) is not re-parsed.
+    (linked as { body: string }).body = "<p>no link</p>";
+    expect(matchesNoteSearch(linked, { q: "", type: "links" }, context)).toBe(true);
+    expect(matchesNoteSearch({ ...linked }, { q: "", type: "links" }, context)).toBe(false);
+    const image: Note = { ...note, body: `<img src="${root}notes/media/a.png">` };
+    expect(matchesNoteSearch(image, { q: "", type: "images" }, context)).toBe(true);
+    // The image answer depends on the pod root, so another root is computed separately.
+    expect(
+      matchesNoteSearch(
+        image,
+        { q: "", type: "images" },
+        { ...context, podRoot: "https://other.example/" },
+      ),
+    ).toBe(false);
+    expect(matchesNoteSearch(image, { q: "", type: "lists" }, context)).toBe(false);
+  });
+
   it("uses existing text ranking and label identity, includes archives and excludes Trash", () => {
     expect(matchesNoteSearch(note, { q: "sunflow" }, context)).toBe(true);
     expect(matchesNoteSearch(note, { q: "missing" }, context)).toBe(false);

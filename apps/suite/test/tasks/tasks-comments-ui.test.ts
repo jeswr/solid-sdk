@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskComments } from "../../src/apps/tasks/components/detail/comments";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
@@ -131,6 +132,14 @@ describe("task comment UI", () => {
     await settle();
     expect(host.textContent).toContain(memberName("https://bob.test/profile#me"));
     expect(memberName("invalid")).toBe("invalid");
+    // Path-based pods on one host stay distinguishable (int10 590-F6).
+    expect(memberName("https://pod.example/alice/profile/card#me")).toBe("pod.example/alice");
+    expect(memberName("https://pod.example/bob/profile/card#me")).toBe("pod.example/bob");
+    expect(memberName("https://pod.example/jos%C3%A9/profile/card#me")).toBe("pod.example/josé");
+    expect(memberName("https://pod.example/%E0%A4%A/card#me")).toBe("pod.example/%E0%A4%A");
+    expect(memberName("https://alice.pod.example/profile/card#me")).toBe("alice.pod.example");
+    expect(memberName("https://alice.example/#me")).toBe("alice.example");
+    expect(memberName("https://alice.example/me")).toBe("alice.example");
     expect(host.textContent).toContain("<img src=x onerror=alert(1)>");
     expect(host.querySelector("img")).toBeNull();
     expect([...host.querySelectorAll("a")].map((node) => node.href)).toEqual([

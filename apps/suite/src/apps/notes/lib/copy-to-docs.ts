@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { refuseRedirects } from "@jeswr/guarded-fetch";
 import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
 import type { StorageClient } from "@jeswr/storage-client";
@@ -101,6 +102,17 @@ interface Conversion {
   uploads: Map<string, Upload>;
 }
 
+/** The distinct images of this pod's Notes media that a note body embeds (the ones copied). */
+export function noteMediaImages(body: string, podRoot: string): string[] {
+  const parsed = new window.DOMParser().parseFromString(body, "text/html");
+  const sources = new Set<string>();
+  for (const image of parsed.querySelectorAll("img")) {
+    const src = noteImageSource(image.getAttribute("src") ?? "", podRoot);
+    if (src && isDirectChild(src, notesMediaContainer(podRoot))) sources.add(src);
+  }
+  return [...sources];
+}
+
 /** Inert HTML traversal preserves foreign images and all non-src image attributes. */
 export async function copyNoteImages(
   body: string,
@@ -137,7 +149,15 @@ export function createNoteDocsConverter() {
     // A private note's text and images may only go to a verified owner-only destination. Never
     // loosen an ACL to pass this: refuse. An unverifiable note or destination counts as exposed;
     // only a note that is verifiably public-readable may go to a Docs that is not owner-only.
-    let noteIsPrivate: boolean | undefined;
+    // The note's own images travel with it, and each has its own policy: a public note may
+    // still embed an owner-only image. All of them must be public before a copy may go to a
+    // Docs destination that is not owner-only (E2).
+    const contentIsPublic = async () => {
+      for (const url of [note.url, ...noteMediaImages(note.body, podRoot)])
+        if (await noteTreatedAsPrivate(url).catch(() => true)) return false;
+      return true;
+    };
+    let isPublic: boolean | undefined;
     const requireOwnerOnly = async (url: string) => {
       let destination = false;
       try {
@@ -146,8 +166,8 @@ export function createNoteDocsConverter() {
         // An unverifiable destination is a refusal.
       }
       if (destination) return;
-      noteIsPrivate ??= await noteTreatedAsPrivate(note.url).catch(() => true);
-      if (noteIsPrivate) throw new CopyToDocsPrivacyError();
+      isPublic ??= await contentIsPublic();
+      if (!isPublic) throw new CopyToDocsPrivacyError();
     };
     const key = JSON.stringify([webId, podRoot, note.url]);
     let conversion = conversions.get(key);

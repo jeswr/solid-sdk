@@ -1123,6 +1123,12 @@
   background: var(--surface-2);
   font-weight: 600;
 }
+/* AUTHORED-BY Claude Opus 5.5: a named version's label and date sit on their own lines. */
+.docs-version-history .document-version-label,
+.docs-version-history .document-version-time {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .docs-version-history small {
   display: block;
   overflow-wrap: anywhere;

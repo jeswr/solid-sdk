@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { createRequire } from "node:module";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -316,4 +317,36 @@ it("announces a singular result for a colour-only search", () => {
   render(app());
   expect(titles()).toEqual(["Red garden"]);
   expect(screen.getByText("1 note found").getAttribute("aria-live")).toBe("polite");
+});
+
+it("waits for sharing discovery before reporting no shared notes (F561-1)", async () => {
+  mocks.href = "/notes/search?shared=any";
+  mocks.context.sharedNotes = {};
+  mocks.context.collaborators = {};
+  mocks.context.sharingPending = true;
+  const view = render(app());
+  expect(screen.getByText("Checking which notes are shared…").getAttribute("aria-live")).toBe(
+    "polite",
+  );
+  expect(screen.queryByText("0 notes found")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "No matching notes" })).toBeNull();
+  mocks.context.sharingPending = false;
+  view.rerender(app());
+  expect(screen.getByText("0 notes found")).toBeDefined();
+  expect(screen.getByRole("heading", { name: "No matching notes" })).toBeDefined();
+  mocks.href = "/notes/search";
+  mocks.context.sharingPending = true;
+  view.rerender(app());
+  expect(screen.getByText("Checking shared notes…")).toBeDefined();
+});
+
+it("offers collaborator tiles only for agents the search URL accepts (F561-2)", () => {
+  mocks.context.collaborators = {
+    [garden.url]: [bob, "did:example:alice", "https://user:pw@pod.example/eve#me"],
+  };
+  render(app());
+  const shared = screen.getByRole("region", { name: "Shared" });
+  expect(within(shared).getByRole("link", { name: bob })).toBeDefined();
+  expect(within(shared).queryByRole("link", { name: "did:example:alice" })).toBeNull();
+  expect(within(shared).queryByRole("link", { name: /eve/ })).toBeNull();
 });

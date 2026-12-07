@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { DataFactory, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { frameCache } from "./tasks-frame-fixtures";
@@ -178,6 +179,20 @@ describe("comment lifecycle with projects and task moves", () => {
     const moved = await move.run();
     expect((await store.comments(target, moved).list())[0]?.replies).toHaveLength(1);
     expect(await comments.list()).toEqual([]);
+  });
+
+  it("moves a task when another task's comment vanished after the listing (int10 590-F8)", async () => {
+    const { store, pod, source, target, task } = await setup();
+    const other = await store.createTask(source, { title: "Other", state: "open" });
+    const gone = await store.comments(source, other).create("Gone");
+    pod.intercept = (request) =>
+      request.method === "GET" && request.url === gone.url
+        ? new Response(null, { status: 404 })
+        : undefined;
+    const moved = await store.prepareTaskMove(task, source, target, "moved").run();
+    const threads = await store.comments(target, moved).list();
+    expect(threads.map((thread) => thread.root.text)).toEqual(["Root"]);
+    expect(pod.files.has(gone.url)).toBe(true);
   });
 
   it("reconciles a lost comment copy response and finishes cleanup after a lost task DELETE response", async () => {
