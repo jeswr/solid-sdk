@@ -16,6 +16,7 @@ const TARGETS = [
   `${ROOT}agent/`,
   `${ROOT}agent/context/`,
   `${ROOT}agent/memory/`,
+  `${ROOT}agent/memory/health/`,
   `${ROOT}agent/accounts/`,
   `${ROOT}profile/`,
   `${ROOT}profile/card`,
@@ -23,6 +24,7 @@ const TARGETS = [
 
 function fixture(adapter: string, root = ROOT, webId = `${root}profile/card#me`) {
   const metadata = new Map<string, PodHeadResult>();
+  const profile = webId.split("#")[0];
   const head = vi.fn(
     async (target: string): Promise<PodHeadResult> =>
       metadata.get(target) ?? {
@@ -53,13 +55,20 @@ function fixture(adapter: string, root = ROOT, webId = `${root}profile/card#me`)
       await remove();
       return new Response(null, { status: 204 });
     }
+    // The owner's profile lists no Type Index, so context discovery uses the fixed path.
+    if (request.url === profile)
+      return new Response("", { headers: { "content-type": "text/turtle" } });
     return new Response(BODY, { headers: { "content-type": "text/plain" } });
   });
   const portable: PodPort = {
     root,
     webId,
     head,
-    read: vi.fn(async () => ({ body: BODY, contentType: "text/plain" })),
+    read: vi.fn(async (url: string) =>
+      url === profile
+        ? { body: new Uint8Array(), contentType: "text/turtle" }
+        : { body: BODY, contentType: "text/plain" },
+    ),
     list: vi.fn(async () => []),
     write,
     delete: remove,
@@ -94,6 +103,8 @@ describe.each(["portable", "fetch"])("advertised auxiliary boundary: %s", (adapt
     ["agent/context/", "acl", "policies/context"],
     ["agent/memory/", "describedby", "policies/memory.acr"],
     ["agent/accounts/", "describedby", "policies/accounts?ext=acr"],
+    ["agent/memory/health/", "acl", "policies/health-rules"],
+    ["agent/memory/health/", "describedby", "meta/health.acr"],
     ["agent/", "acl", "policies/agent.acr"],
     ["agent/", "acl", "policies/agent?ext=acr"],
     ["profile/", "acl", "policies/profile-parent"],
@@ -136,7 +147,13 @@ describe.each(["portable", "fetch"])("advertised auxiliary boundary: %s", (adapt
     const f = fixture(adapter);
     const sibling = `${ROOT}public/`;
     const acl = `${ROOT}policies/public-rules.ttl`;
-    const inspected = [...TARGETS, acl, `${ROOT}policies/`].sort();
+    // The shared-context guard also inspects the (fixed-path) context document's associations.
+    const inspected = [
+      ...TARGETS,
+      acl,
+      `${ROOT}policies/`,
+      `${ROOT}agent/context/shared-context.md`,
+    ].sort();
     f.metadata.set(sibling, { acl });
     await f.output.write(acl, BODY, "text/plain", { ifNoneMatch: "*" });
     expect(f.write).toHaveBeenCalledOnce();

@@ -185,13 +185,37 @@ env_vars = ["SOLID_MCP_POD_ROOT", "SOLID_MCP_WEBID", "SOLID_MCP_READONLY", "SOLI
 - MCP tools: `pod_list`, `pod_read`, `search`, `fetch`, `context_read`, and opt-in `pod_write`;
   `memory_remember`, `memory_recall`, `memory_forget`, `profile_get`, `address_get`,
   and `health_query` with trusted client identity.
-- Shared context: `context_read` returns the owner's Markdown context document at
-  `agent/context/shared-context.md` under the pod root (`SHARED_CONTEXT_PATH`), or a
-  `not_found` result with setup guidance. It takes no arguments, so a model cannot steer it to
-  another URL. It refuses redirects (at the transport, via `PodReadOptions.redirect: "error"`)
-  and aliases, and replaces anything that looks like a payment card number with
-  `[card number removed]`, reporting the count in `redactedCardNumbers`. See `decisions/0004-mcp-personal-context-and-knowledge-graph.md`.
-  Helpers: `readSharedContext`, `sharedContextUrl`, `createContextToolRegistry`.
+- Shared context: `context_read` takes no arguments and discovers the configured owner's
+  private Type Index registration for `https://jeswr.org/ns/agent#SharedContext`.
+  Legacy class aliases are canonicalized through suite-vocab and receive the same
+  validation and ambiguity checks, including duplicate entries naming the same document.
+  It accepts exactly one pod-scoped HTTP(S) document instance, without a fragment.
+  Only no private pointer or no registration falls back to `SHARED_CONTEXT_PATH`
+  (`agent/context/shared-context.md` below the configured root). Unsafe, duplicate,
+  container, malformed or unreadable registrations return `{status:"error",reason}`;
+  registration URLs are withheld. Public indexes are ignored. A missing context returns
+  `{status:"not_found",url,setup}`. Redirects and aliases are refused at every read.
+  Text has Unicode-aware card redaction (`CARD_REDACTION`, `redactedCardNumbers`) using
+  pkg-memory's single detector. It checks Luhn-valid 12–19 digit windows not starting
+  with 0, folding Unicode decimal scripts and NFKC digit forms while preserving UTF-16 spans.
+  Whitespace, any punctuation, invisible format characters, combining marks and `+ = ~ |`
+  separate digit groups. Overlapping/adjacent matches merge and cover up to 19 digits.
+  The detector fails closed, so some phone lists and comma-separated dates are redacted.
+  The effective WAC ACL must grant Write/Append/Control only to the owner. Public mutation
+  headers, other agents, public/authenticated classes, groups, origins and unprovable ACL
+  evidence return `{status:"untrusted",url,reason}` with no text. An owner-only ACL yields
+  `aclVerified:true`; a portable/LWS port with no private discovery pointers and no exposed
+  ACL support returns conventional-path text with `aclVerified:false`. WAC-Allow public
+  mutation evidence still denies on those ports.
+  Every existing private index and preferences document must also have verifiable
+  owner-only mutation authority through its own or inherited WAC ACL. Unsafe or
+  unavailable pointer ACL evidence returns `{status:"error",reason:"pointer_acl_untrusted"}`
+  without reading or returning context text. The public profile remains exempt.
+  ACP-only pods advertising `rel="acl"` to `.acr` or `?ext=acr` fail closed as untrusted
+  context: the API returns `{status:"untrusted",url,reason:"acl_unverifiable"}`,
+  or `pointer_acl_untrusted` when discovery pointers use ACP. ACP is unsupported.
+  Helpers: `readSharedContext`, `sharedContextUrl`, `createContextToolRegistry`,
+  `setupSharedContext`. See decision 0004.
 - One-release aliases in v0.2: `solid_list`, `solid_read`, `solid_search`, `solid_write`.
   List/read/write aliases retain the same schemas, output and read-only enforcement.
   `solid_search` retains its optional scope and ranked array response.
@@ -206,6 +230,36 @@ guidance; no unconditional overwrite is available through generic tools.
 `ETag: <value>` in a second block when available. `fetch` supplies `metadata.etag`
 only for complete output; truncated results omit it to prevent prefix overwrites.
 Projected container representations omit the source ETag.
+## Owner setup for shared context
+
+Run `solid-mcp context-init [--initial-text TEXT]` with the same private CLI configuration
+and an owner WebID, or call:
+
+```ts
+const result = await setupSharedContext(pod, { webId: pod.webId, initialText: "# How I work\n" });
+```
+
+This owner-facing helper is never an MCP tool. It creates the conventional document with
+`If-None-Match: *` after writing its advertised owner-only WAC ACL. It registers through
+`@jeswr/pod-type-index`, provisioning private settings/preferences/index ACLs before writes.
+Index bootstrap needs root WAC-Allow `user` Write+Control evidence. Results are `created`
+or `already_exists` with `{url,registered:true}`, or `error` with a fixed reason. Existing
+document bytes are preserved; a different registration stops setup without mutation.
+A successful rerun performs no writes. Strong ETags protect existing ACL/index updates;
+unsafe or shared ACLs refuse replacement. The CLI subcommand explicitly enables setup
+writes and reports to stderr; regular stdio remains read-only by default.
+Setup preserves ACLs on existing private indexes and preferences documents, including
+inherited permissions and public Read grants. If mutation authority is not verifiably
+owner-only, setup returns `pointer_acl_untrusted` with a fixed `setup` instruction; the
+owner must fix the effective index/preferences ACLs before rerunning setup. Only newly
+created resources have their ACLs provisioned by setup. Unknown CLI launch arguments are
+ignored unless the first argument is `context-init`, whose options are validated strictly.
+
+Trust reads and ACL checks are separate requests. A concurrent owner or ACL controller
+can change content, pointers or permissions between them; these checks do not provide an
+atomic read/ACL snapshot. Governing ancestor ACLs of protected areas and of the
+pointer/profile documents are protected by the server-advertised association guard
+(`governingAuxiliaries` plus the context guard); there is no ACL-suffix restriction.
 
 ## Portable pod access
 
@@ -248,7 +302,9 @@ and ACP `http://www.w3.org/ns/solid/acp#accessControl` relations. An empty array
 means successful discovery with no such links; an absent field means unknown.
 HEAD refuses redirects and throws on failed responses other than 404, malformed or
 ambiguous Link metadata or anchored ACL, ACP or description links. When ACP is
-advertised, HEAD omits `acl`. Chat, memory and audit require a unique WAC `acl`. Optional
+advertised, HEAD omits `acl`. Chat, memory and audit require a unique WAC `acl`.
+Both HEAD and read results may retain raw `wacAllow` evidence, including public
+permissions, for shared-context trust checks. Optional
 `PodReadOptions.accept` selects a representation; generic reads keep
 the backend default, while RDF/profile reads request RDF explicitly. The fetch adapter retains listing metadata, ETags, guarded read redirects,
 and refusal of all mutation redirects. Mutations reject the root and its slashless
@@ -282,8 +338,8 @@ area (the pod root's, an ancestor's, or the area's own, in `/.acl` and slashless
 forms) are refused, because a protected area inherits its ancestors' access rules.
 Before each otherwise-allowed generic write/delete, the server also uses the current
 `PodPort.head` to discover WAC ACL, ACP access-control and `rel="describedby"` associations for the pod
-root, every protected area (including the in-pod configured WebID profile document)
-and all their ancestor containers. Advertised auxiliary URLs are protected even at
+root, every protected area (including the in-pod configured WebID profile document and
+the separately governed `agent/memory/health/` container) and all their ancestor containers. Advertised auxiliary URLs are protected even at
 unconventional locations, including ACR query URLs. Shared ancestors are inspected
 once per mutation; associations are never cached across calls. Target and final URL
 aliases receive the same case, percent-decoding, path and slashless checks.
@@ -611,9 +667,14 @@ Listing skips containers whose conversation metadata returns 404,
 while preserving permission, transport and message-read errors.
 
 Chat tools are registered alongside the canonical pod tools and compatibility
-aliases when using the fetch-based server configuration. The chat adapter retains
-its ACL discovery and write safeguards and also accepts an injected `PodPort` with
-complete WAC HEAD metadata. The portable server configuration registers pod and memory tools.
+aliases. The chat adapter retains its ACL discovery and write safeguards and discovers
+chat ACLs through `PodPort.head` (complete WAC HEAD metadata) in every configuration.
+A portable `{ pod, readOnly }` configuration (for example storage-client's PodPort)
+registers the chat tools when the port implements `head` and has an owner WebID; without
+`head` or a WebID they are not registered. Writes still require `readOnly:false`.
+Chat writes keep `contextGuard` off: ChatWriter's create-only resources use agent/account
+identifiers and do not accept arbitrary context or pointer mutation targets. Its own
+ACL-before-content and conditional-write checks remain active.
 
 ## Streamable HTTP
 
@@ -688,6 +749,20 @@ keeps write permission checks; callers must supply `readOnly: false` explicitly.
 and the same write permission and pod scope.
 Capture uses the same narrow, owner-only chat ACL path as `chat_save`; generic
 mutation tools continue to refuse ACL provisioning.
+
+Generic mutations re-read private context discovery on each operation. They refuse the
+registered context, its ancestors and advertised ACL, and private index/preferences
+pointers and their advertised auxiliaries. When discovery fails (for example an unreadable
+pointer, or a pointer ACL that cannot be proven owner-only, as on any ACP pod), they still
+refuse every pointer read so far, the in-pod profile and the conventional context path with
+their advertised auxiliaries, and let unrelated targets proceed; `context_read` already
+refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
+owner-facing capability; it is never registered as an MCP tool.
+
+The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
+a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
+treat either, and any advertised ACP `acr`, as unverifiable and deny rather than
+returning unverified text.
 
 ## Packaging (prepared, not published)
 
