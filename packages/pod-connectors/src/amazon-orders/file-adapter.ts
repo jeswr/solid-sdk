@@ -113,6 +113,7 @@ export function parseDate(raw: string | undefined): Date | undefined {
     let year = Number(us[3]);
     if (year < 100) year += 2000;
     const d = new Date(Date.UTC(year, Number(us[1]) - 1, Number(us[2])));
+    /* v8 ignore next -- @preserve: Date.UTC of at most four-digit parts is always finite */
     return Number.isNaN(d.getTime()) ? undefined : d;
   }
   return undefined;

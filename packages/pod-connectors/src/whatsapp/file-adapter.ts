@@ -222,5 +222,6 @@ function buildDate(
     else if (pm) hour += 12;
   }
   const d = new Date(Date.UTC(year, month - 1, day, hour, Number(mi), s ? Number(s) : 0));
+  /* v8 ignore next -- @preserve: every part is a short digit string matched above, so Date.UTC is finite */
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
