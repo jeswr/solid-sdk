@@ -6,8 +6,7 @@ if (import.meta.env.MODE === "real") {
   serveEngineHost(self, async (options) => {
     if (options.mode === "test-real") {
       const { verifyWorkerPolicy } = await import("./real-csp.js");
-      const pod = import.meta.env.VITE_ERRAND_POD_ORIGIN;
-      await verifyWorkerPolicy([pod, import.meta.env.VITE_ERRAND_OIDC_ORIGIN || pod], self);
+      await verifyWorkerPolicy(self);
     }
     const { EngineHost } = await import("../host/host.js");
     return EngineHost.open(options);

@@ -133,6 +133,9 @@ function previewWorkerPolicy(): Plugin {
 
 function testRealHtml(env: Record<string, string>): Plugin {
   let base = "/";
+  const loopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
+  const app = URL.parse(env.VITE_ERRAND_REAL_ORIGIN ?? "");
+  const localBuild = app?.protocol === "http:" && loopbackHosts.includes(app.hostname);
   const origins = new Map<string, string>();
   for (const key of [
     "VITE_ERRAND_MODEL_PROXY",
@@ -146,11 +149,15 @@ function testRealHtml(env: Record<string, string>): Plugin {
     if (!value) continue;
     const url = URL.parse(value);
     const validOrigin = /^https?:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::\d+)?$/;
-    const loopback = url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (
       !url ||
       (url.protocol !== "https:" &&
-        !(url.protocol === "http:" && loopback && key !== "VITE_ERRAND_RPC_URL")) ||
+        !(
+          localBuild &&
+          url.protocol === "http:" &&
+          loopbackHosts.includes(url.hostname) &&
+          key !== "VITE_ERRAND_RPC_URL"
+        )) ||
       !validOrigin.test(url.origin) ||
       url.username ||
       url.password ||
@@ -171,7 +178,6 @@ function testRealHtml(env: Record<string, string>): Plugin {
   const origin = origins.get("VITE_ERRAND_REAL_ORIGIN");
   if (!origin) throw new Error("Set VITE_ERRAND_REAL_ORIGIN for the test-real build.");
   const podOrigin = origins.get("VITE_ERRAND_POD_ORIGIN");
-  if (!podOrigin) throw new Error("Set VITE_ERRAND_POD_ORIGIN for the test-real build.");
   const issuerOrigin = origins.get("VITE_ERRAND_OIDC_ORIGIN");
   const shopOrigin = origins.get("VITE_ERRAND_SHOP_ORIGIN");
   if (!shopOrigin) throw new Error("Set VITE_ERRAND_SHOP_ORIGIN for the test-real build.");
@@ -187,13 +193,23 @@ function testRealHtml(env: Record<string, string>): Plugin {
   if (!/^(1|3|6|12|32)$/.test(confirmations))
     throw new Error("VITE_ERRAND_MIN_CONFIRMATIONS must be 1, 3, 6, 12 or 32.");
   const workerOrigins = [shopOrigin, rpcOrigin];
-  if (workerOrigins.some((value) => value === podOrigin || value === issuerOrigin))
+  const blockedOrigins = [origin, origins.get("VITE_ERRAND_MODEL_PROXY"), podOrigin, issuerOrigin];
+  if (workerOrigins.some((value) => blockedOrigins.includes(value)))
     throw new Error(
-      "The test-real worker origins must be separate from the pod and identity provider.",
+      "The test-real worker origins must be separate from Errand, the model proxy, and any pinned Solid origins.",
     );
   const workerConnect = [...new Set(workerOrigins)].join(" ");
   const workerPolicy = `default-src 'none'; script-src 'self'; worker-src 'none'; connect-src ${workerConnect}`;
   origins.delete("VITE_ERRAND_REAL_ORIGIN");
+  const pageConnections = new Set(origins.values());
+  if (!podOrigin && !issuerOrigin) {
+    pageConnections.add("https:");
+    if (localBuild) {
+      for (const host of loopbackHosts) {
+        pageConnections.add(`http://${host}:*`);
+      }
+    }
+  }
   let workerUrl: string;
   return {
     name: "errand-test-real-html",
@@ -237,7 +253,7 @@ function testRealHtml(env: Record<string, string>): Plugin {
           source: `${workerUrl}\n  ${cspHeader}: ${workerPolicy}\n`,
         });
         const source = page.source.replace(policyMeta, (_meta, policy: string) => {
-          const connect = ["connect-src 'self'", ...new Set(origins.values())].join(" ");
+          const connect = ["connect-src 'self'", ...pageConnections].join(" ");
           const real = policy.replace("connect-src 'self'", connect);
           return `<meta http-equiv="Content-Security-Policy" content="${real}" />\n    <meta name="errand-worker" content="${workerUrl}" />`;
         });
