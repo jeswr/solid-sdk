@@ -118,9 +118,10 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
       const cancelled = signal?.aborted ? signal : o.signal?.aborted ? o.signal : undefined;
       if (cancelled) throw cancelled.reason;
       if (threw && !refused) throw new PrivateDestinationError(gate.id);
-      // Both throw sites above raise PrivateDestinationError (the policy helper never echoes
-      // a verifier's own error).
-      refused ??= error as PrivateDestinationError;
+      // A host port can also throw while it is being read (a getter, a Proxy): never let that
+      // error escape or become the sticky refusal.
+      refused ??=
+        error instanceof PrivateDestinationError ? error : new PrivateDestinationError(gate.id);
       throw refused;
     }
     signal?.throwIfAborted();

@@ -238,6 +238,30 @@ describe("run limits and bounded bodies", () => {
     expect(cancelled).toBe(true);
   });
 
+  it("stops when the response itself aborts the signal before the body is read", async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    // A body that never yields: only the abort can end the read.
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        pull() {},
+        cancel() {
+          cancelled = true;
+        },
+      }),
+    );
+    Object.defineProperty(response, "headers", {
+      get() {
+        controller.abort();
+        return new Headers();
+      },
+    });
+    await expect(
+      readBytes(response, "spotify", "https://api.test/x", 10, undefined, controller.signal),
+    ).rejects.toThrow("Source response cancelled or timed out.");
+    expect(cancelled).toBe(true);
+  });
+
   it("reads a body to its end and detaches from a signal that never fires", async () => {
     const controller = new AbortController();
     const bytes = await readBytes(

@@ -155,7 +155,7 @@ function validate(link: SyncLink): void {
     throw new Error("Invalid inbound verification flag.");
   if (JSON.stringify(link).length > 16_384) throw new Error("Sync link byte cap exceeded.");
 }
-/** Memoise in a cache that is emptied, not grown, once it holds more than `max` entries. */
+/** @internal Memoise in a cache that is emptied, not grown, once it holds more than `max` entries. */
 export function rememberBounded<V>(
   cache: Map<string, V>,
   key: string,
@@ -330,9 +330,9 @@ export function createLinkStore(
     }
     for (const q of stored.dataset.match(null, DataFactory.namedNode(SYNC.podUrl), null)) {
       const record = new LinkRecord(q.subject.value, stored.dataset, DataFactory);
-      // This subject carries a podUrl quad, so the record reads (the typed accessor throws on
-      // a podUrl that is not an IRI).
-      const link = record.record as SyncLink;
+      // A host port's dataset may answer the two lookups inconsistently.
+      const link = record.record;
+      if (!link) throw new Error("Invalid sync record.");
       validate(link);
       checkUrls(link);
       if (!record.types.has(SYNC.Link)) throw new Error("Invalid sync record class.");
@@ -377,13 +377,16 @@ export function createLinkStore(
     (error instanceof ResourceWriteError || error instanceof IntegrationSyncError) &&
     error.status === 412;
   function unindex(url: string): void {
-    // Only called for members of an indexed document: index() records both maps together.
-    const previous = byPod.get(url) as SyncLink;
+    // A member set can outlive its index entry: a concurrent host may have stored the same
+    // URL in another document of the chain, and index() then moved the entry there.
+    const previous = byPod.get(url);
+    if (!previous) return;
     if (previous.remoteId && byRemote.get(previous.remoteId)?.podUrl === url)
       byRemote.delete(previous.remoteId);
     if (previous.pendingCreate && byKey.get(previous.pendingCreate.key)?.podUrl === url)
       byKey.delete(previous.pendingCreate.key);
     byPod.delete(url);
+    // byPod and docOf are always set and cleared together.
     docMembers.get(docOf.get(url) as string)?.delete(url);
     docOf.delete(url);
   }

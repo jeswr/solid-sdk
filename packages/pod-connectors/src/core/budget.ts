@@ -177,7 +177,6 @@ export async function readBytes(
   let size = 0;
   if (res.body) {
     const reader = res.body.getReader();
-    // The signal was checked above and nothing has awaited since: it is not yet aborted.
     let stop!: (error: Error) => void;
     const aborted = new Promise<never>((_, reject) => {
       stop = reject;
@@ -187,6 +186,8 @@ export async function readBytes(
       stop(new IntegrationSyncError(adapterId, "Source response cancelled or timed out."));
     };
     signal?.addEventListener("abort", abort, { once: true });
+    // A host object read above (the response's own accessors) may have aborted synchronously.
+    if (signal?.aborted) abort();
     try {
       for (;;) {
         const { done, value } = await Promise.race([reader.read(), aborted]);

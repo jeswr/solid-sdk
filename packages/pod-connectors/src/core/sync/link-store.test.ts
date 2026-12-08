@@ -557,13 +557,13 @@ describe("link manifest", () => {
 });
 
 describe("shard capacity and concurrent writers", () => {
-  /** 129 pod URLs that share one base shard, with the first 128 stored as one full document. */
+  /** 130 pod URLs that share one base shard, with the first 128 stored as one full document. */
   async function fullShard() {
     const pod = createMemorySyncPod();
     const probe = await loaded(pod);
     const shard = await probe.shardOf(itemUrl(pod, "seed"));
     const names: string[] = [];
-    for (let i = 0; names.length <= MAX_LINKS_PER_SHARD; i++)
+    for (let i = 0; names.length < MAX_LINKS_PER_SHARD + 2; i++)
       if ((await probe.shardOf(itemUrl(pod, `n${i}`))) === shard) names.push(`n${i}`);
     const slug = shardSlug(shard);
     const docUrl = pod.writer.resolve(slug);
@@ -585,7 +585,16 @@ describe("shard capacity and concurrent writers", () => {
       }
       await pod.writer.write({ slug, dataset: store, category: "sync-links", forClass: SYNC.Link });
     };
-    return { pod, shard, slug, docUrl, write, extra: names[MAX_LINKS_PER_SHARD] as string };
+    return {
+      pod,
+      shard,
+      slug,
+      docUrl,
+      write,
+      names,
+      extra: names[MAX_LINKS_PER_SHARD] as string,
+      second: names[MAX_LINKS_PER_SHARD + 1] as string,
+    };
   }
 
   it("refuses to overfill a document another writer filled since the load", async () => {
@@ -611,6 +620,36 @@ describe("shard capacity and concurrent writers", () => {
     const reloaded = await loaded(f.pod);
     expect(reloaded.size).toBe(MAX_LINKS_PER_SHARD + 1);
     expect(reloaded.byRemoteId(`remote-${f.extra}`)?.podUrl).toBe(itemUrl(f.pod, f.extra));
+  });
+
+  it("keeps its index when another host stored an overflow record in the base document", async () => {
+    const f = await fullShard();
+    const other = await loaded(f.pod);
+    await f.write();
+    const links = await loaded(f.pod);
+    const [first, next] = f.names as [string, string];
+    const moved = itemUrl(f.pod, f.extra);
+    const kept = itemUrl(f.pod, f.second);
+    await links.put(link(f.pod, f.extra));
+    await links.put(link(f.pod, f.second));
+    const overflowDoc = shardSlug(f.shard, 1);
+    expect(links.documentOf(moved)).toBe(overflowDoc);
+    expect(links.documentOf(kept)).toBe(overflowDoc);
+    // Room appears in the base document, and the other host (loaded before the chain grew)
+    // stores the same link there.
+    await links.delete(itemUrl(f.pod, first));
+    await other.put(link(f.pod, f.extra));
+    // This host re-reads the base document and follows the record to it.
+    await links.put(link(f.pod, next, { remoteVersion: "v2" }));
+    expect(links.documentOf(moved)).toBe(f.slug);
+    await links.delete(moved);
+    expect(links.byPodUrl(moved)).toBeUndefined();
+    // The overflow document still lists the record this host no longer indexes: re-reading
+    // it must not fail the write, which is already on the pod.
+    await links.put(link(f.pod, f.second, { remoteVersion: "v2" }));
+    expect(links.byPodUrl(kept)?.remoteVersion).toBe("v2");
+    expect(links.byRemoteId(`remote-${f.second}`)?.podUrl).toBe(kept);
+    expect((await loaded(f.pod)).byPodUrl(kept)?.remoteVersion).toBe("v2");
   });
 
   it("uses a chain another writer already extended without rewriting the header", async () => {
@@ -726,6 +765,36 @@ describe("shard capacity and concurrent writers", () => {
     expect(links.staleMoves()).toEqual([]);
     links.resolved(urls[1] as string);
     expect(links.duplicates().map((entry) => entry.podUrl)).toEqual([urls[2]]);
+  });
+});
+
+describe("host datasets", () => {
+  it("fails the load when a host dataset lists a record it cannot then read", async () => {
+    const { pod, slug, docUrl, stored } = await seeded();
+    const read = pod.writer.read;
+    const writer: SyncPodWriter = {
+      ...pod.writer,
+      async read(target) {
+        const document = await read(target);
+        if (!document || target !== slug) return document;
+        const real = document.dataset;
+        // Lists a second subject with a pod URL, but answers nothing when asked for it.
+        const inconsistent = Object.create(real) as typeof real;
+        inconsistent.match = (subject, predicate, object, graph) => {
+          const found = real.match(subject, predicate, object, graph);
+          if (subject || predicate?.value !== SYNC.podUrl) return found;
+          const listed = new Store([...found]);
+          listed.addQuad(
+            namedNode(`${docUrl}#ghost`),
+            namedNode(SYNC.podUrl),
+            namedNode(stored.podUrl),
+          );
+          return listed;
+        };
+        return { ...document, dataset: inconsistent };
+      },
+    };
+    await expect(loaded(pod, writer)).rejects.toThrow("Invalid sync record.");
   });
 });
 

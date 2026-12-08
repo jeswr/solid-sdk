@@ -95,8 +95,9 @@ export async function hiddenPrompt(label: string, signal?: AbortSignal): Promise
     // A closed terminal must fail the prompt rather than leave the CLI waiting forever.
     stdin.once("end", onError);
     stdin.once("close", onError);
-    // Not aborted: checked on entry, and nothing above yields.
     signal?.addEventListener("abort", cancel, { once: true });
+    // The terminal calls above are host objects and may have aborted synchronously.
+    if (signal?.aborted) cancel();
   });
 }
 /** Explicit Node-only exception to the package's environment-free browser API. */

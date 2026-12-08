@@ -249,6 +249,23 @@ describe("private-destination gate", () => {
     expect(s.mutations()).toEqual([]);
     expect(await json.read()).toBeUndefined();
   });
+
+  it("never lets a host port that throws while it is read escape or become the refusal", async () => {
+    const s = server();
+    const checks = {
+      get verifyPrivateDestination(): never {
+        throw new Error("host getter: secret detail");
+      },
+      confirmPrivateWrite: async () => true,
+    };
+    const json = store(s, gate(checks as unknown as PrivateDestinationChecks));
+    const first = await json.read().catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(PrivateDestinationError);
+    expect((first as Error).message).not.toContain("secret detail");
+    // The refusal is sticky and stays the fixed error.
+    await expect(json.read()).rejects.toBe(first);
+    expect(s.requests).toEqual([]);
+  });
 });
 
 describe("connection settings store", () => {
