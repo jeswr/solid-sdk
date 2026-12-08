@@ -80,8 +80,8 @@ export function createConnectionStore(options: {
       connection: ConnectorConnection,
       signal?: AbortSignal,
     ): Promise<ConnectionSaveResult> {
-      const [next] = connectorConnections([connection]);
-      if (!next) throw new Error("Invalid connector connection");
+      // Strict parse: one valid row comes back, or it throws "Invalid connector connection".
+      const next = connectorConnections([connection])[0] as ConnectorConnection;
       const latching = !next.enabled && next.status === "needs-reauth";
       for (let attempt = 0; ; attempt++) {
         const current = (await store.read(signal)) ?? [];

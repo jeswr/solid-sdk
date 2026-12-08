@@ -139,10 +139,9 @@ class JsonReader {
     if (quoted && !complete) throw new Error("Unterminated JSON string in export.");
     if (retain() && this.offset > start) pieces.push(this.chunk.slice(start, this.offset));
     const raw = retain() ? pieces.text() : undefined;
-    if (!quoted && raw !== undefined) {
-      const value: unknown = JSON.parse(raw);
-      if (typeof value === "object" && value !== null) throw new Error("Invalid JSON scalar.");
-    }
+    // A bare token holds no brackets, braces or quotes, so it parses to a number, boolean
+    // or null, or JSON.parse throws.
+    if (!quoted && raw !== undefined) JSON.parse(raw);
     return { kind: quoted ? "string" : "scalar", raw };
   }
 

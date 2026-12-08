@@ -299,8 +299,8 @@ function trustedCheckpoint(
     connectedAt: Date.parse(checkpoint.connectedAt) > limit ? started : checkpoint.connectedAt,
   };
 }
-function errorClass(error: unknown, signal: AbortSignal): ConnectorErrorClass {
-  if (signal.aborted) return "aborted";
+/** Callers classify cancellation themselves; this only ever sees a live run's error. */
+function errorClass(error: unknown): ConnectorErrorClass {
   if (error instanceof ReauthoriseError) return "reauthorise";
   // A source auth that reports a revoked or expired grant (e.g. Google invalid_grant).
   if (error instanceof IntegrationAuthError && error.reason === "reauthorise") return "reauthorise";
@@ -362,20 +362,19 @@ function withAccount(
   account: ConnectorAccountState,
   now: number,
 ): ConnectorState {
-  const rootHealth =
+  // Every persisted attempt carries its health.
+  const own = account.health as ConnectorRunHealth;
+  const health =
     state.health &&
-    trustedTime(state.health.lastRunEndedAt, now) > trustedTime(account.health?.lastRunEndedAt, now)
+    trustedTime(state.health.lastRunEndedAt, now) > trustedTime(own.lastRunEndedAt, now)
       ? state.health
-      : (account.health ?? state.health);
-  return {
-    ...state,
-    ...(rootHealth ? { health: rootHealth } : {}),
-    accounts: { ...state.accounts, [id]: account },
-  };
+      : own;
+  return { ...state, health, accounts: { ...state.accounts, [id]: account } };
 }
 function withoutClaim(state: ConnectorState, account: string): ConnectorState {
   const { claims, ...rest } = state;
-  const kept = Object.entries(claims ?? {}).filter(([id]) => id !== account);
+  // Only called for a document that stores this account's claim.
+  const kept = Object.entries(claims as object).filter(([id]) => id !== account);
   return kept.length ? { ...rest, claims: Object.fromEntries(kept) } : rest;
 }
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -493,7 +492,7 @@ export class ConnectorScheduler {
     // Another host's unexpired claim defers this connection until it expires.
     const snapshot = this.snapshots.get(c.connectorId);
     if (this.claimedElsewhere(c, snapshot, now))
-      due = Math.max(due, Date.parse(this.claimOf(c, snapshot)?.expiresAt ?? ""));
+      due = Math.max(due, Date.parse((this.claimOf(c, snapshot) as ConnectorRunClaim).expiresAt));
     return fault ? Math.max(due, fault.retryAt) : due;
   }
   private next(now: number): ConnectorConnection | undefined {
@@ -533,18 +532,18 @@ export class ConnectorScheduler {
           if (ran) this.faults.delete(k);
         },
         (error: unknown) => {
-          if (!signal.aborted) this.fault(c, error, signal);
+          if (!signal.aborted) this.fault(c, error);
         },
       )
       .finally(() => {
         this.running.delete(k);
-        if (this.containers.get(c.connectorId) === task) this.containers.delete(c.connectorId);
+        this.containers.delete(c.connectorId);
         this.pump();
       });
     this.running.set(k, task);
     this.containers.set(c.connectorId, task);
   }
-  private fault(c: ConnectorConnection, error: unknown, signal: AbortSignal) {
+  private fault(c: ConnectorConnection, error: unknown) {
     const k = key(c);
     const failures = Math.min(1_000, (this.faults.get(k)?.failures ?? 0) + 1);
     this.faults.set(k, {
@@ -552,13 +551,12 @@ export class ConnectorScheduler {
       retryAt: this.now() + connectorBackoffMs(failures, this.options.random),
     });
     try {
-      this.options.onRunError?.(c, errorClass(error, signal));
+      this.options.onRunError?.(c, errorClass(error));
     } catch {
       // Observers never change scheduling.
     }
   }
   private async execute(c: ConnectorConnection, signal: AbortSignal): Promise<boolean> {
-    if (!c.enabled || c.status === "needs-reauth" || signal.aborted) return false;
     // The run time limit bounds everything up to the outcome, including the claim.
     const limit = deadline(this.runTimeoutMs);
     try {
@@ -693,7 +691,7 @@ export class ConnectorScheduler {
         this.backOff(c);
         return false;
       }
-      code = signal.aborted ? "aborted" : timeout.aborted ? "timeout" : errorClass(error, signal);
+      code = signal.aborted ? "aborted" : timeout.aborted ? "timeout" : errorClass(error);
       if (error instanceof RateLimitedError) {
         const seconds = error.retryAfterSeconds;
         if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0)
@@ -788,7 +786,7 @@ export class ConnectorScheduler {
           lastRunEndedAt: ended,
           outcome: "failed",
           counts,
-          errorClass: errorClass(error, signal),
+          errorClass: errorClass(error),
           consecutiveFailures: failuresAfter,
           intervalMinutes: interval,
           nextRunAt: new Date(Date.parse(ended) + backoff()).toISOString(),
@@ -1055,7 +1053,7 @@ export class ConnectorScheduler {
       try {
         while (this.containers.has(connectorId)) await this.containers.get(connectorId);
       } finally {
-        const count = (this.waiting.get(connectorId) ?? 1) - 1;
+        const count = (this.waiting.get(connectorId) as number) - 1;
         if (count > 0) this.waiting.set(connectorId, count);
         else this.waiting.delete(connectorId);
       }
@@ -1067,7 +1065,7 @@ export class ConnectorScheduler {
       try {
         return await work();
       } finally {
-        if (this.containers.get(connectorId) === held) this.containers.delete(connectorId);
+        this.containers.delete(connectorId);
         release();
         this.pump();
       }

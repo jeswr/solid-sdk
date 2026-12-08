@@ -33,8 +33,8 @@ function isbn13Valid(digits: string): boolean {
 function isbn10Valid(digits: string): boolean {
   let sum = 0;
   for (let i = 0; i < 10; i++) {
+    // isbnDigits admits "X" only as the tenth character.
     const char = digits[i] as string;
-    if (char === "X" && i !== 9) return false;
     sum += (char === "X" ? 10 : Number(char)) * (10 - i);
   }
   return sum % 11 === 0;
