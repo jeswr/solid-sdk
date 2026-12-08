@@ -36,8 +36,9 @@ provider explicitly.
 
 The core restores once on mount, including React StrictMode replay, and owns all
 credentials, persistence and logout. `auth.fetch` is passed explicitly to
-`MusicStore` discovery and `MusicLibrary`; global fetch stays public. Discovery reads outside the
-pod root (the profile, a Type Index) use the public fetch, never `auth.fetch`. The default automatic credential
+`MusicStore` discovery and `MusicLibrary`; global fetch stays public. Discovery reads (the profile, a Type Index) outside the
+storages pod-auth has verified for the account (`src/auth/pod-auth.ts` `verifiedStorages`) use the
+public fetch, never `auth.fetch`; inside any verified storage they use `auth.fetch`. The default automatic credential
 boundary uses only the authenticated WebID's advertised storage roots. Public
 profile reads for the display name, avatar and pod root use the pristine public
 transport.

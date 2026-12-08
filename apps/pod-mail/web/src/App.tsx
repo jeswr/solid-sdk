@@ -21,6 +21,7 @@ import { Inbox } from "@jeswr/pod-mail/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
+import { verifiedStorages } from "./auth/pod-auth";
 import { conventionalMailbox, type DiscoveredMailbox, discoverMailbox } from "./mailbox-discovery";
 
 export const FEEDBACK_REPO = "jeswr/pod-mail";
@@ -43,8 +44,10 @@ export function App() {
     async (s): Promise<Discovery> => {
       // Read the profile and Type Index through the session credential boundary.
       const { dataset } = await fetchRdf(s.webId, { fetch });
+      // An index is read with the session fetch only inside a storage verified for this account.
+      const roots = await verifiedStorages(s.webId);
       return {
-        mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch, publicFetch),
+        mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch, publicFetch, roots),
         failed: false,
       };
     },

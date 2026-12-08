@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (ledgerInPod table)
 import type { Profile } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
@@ -7,7 +8,7 @@ import type { AccountsViewProps } from "@jeswr/pod-money/ui";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { App } from "./App";
+import { App, ledgerInPod } from "./App";
 import { getPodAuth, legacyCredentials } from "./auth/pod-auth";
 
 const seams = vi.hoisted(() => ({
@@ -225,4 +226,36 @@ it("opens a registered ledger inside the pod root, skipping an earlier one outsi
   expect(seams.view).toHaveBeenLastCalledWith(
     expect.objectContaining({ ledgerUrl: `${POD_ROOT}ledger.ttl` }),
   );
+});
+
+// sst-gy6b: guarded-fetch decides; the root needs no trailing slash and must be HTTP(S).
+it.each([
+  [`${POD_ROOT}finance/ledger.ttl`, POD_ROOT, true],
+  [`${POD_ROOT}finance/../books/ledger.ttl`, POD_ROOT, true],
+  [`${POD_ROOT}finance/ledger.ttl`, POD_ROOT.slice(0, -1), true],
+  [POD_ROOT, POD_ROOT, true],
+  [POD_ROOT.slice(0, -1), POD_ROOT, false],
+  // The earlier copy compared against the root as written, so a slashless root let a sibling in.
+  ["https://storage.example/alice-evil/ledger.ttl", POD_ROOT.slice(0, -1), false],
+  ["https://storage.example/alicex/ledger.ttl", "https://storage.example/alice?x", false],
+  // The earlier copy had no scheme check.
+  ["ftp://storage.example/alice/ledger.ttl", "ftp://storage.example/alice/", false],
+  ["blob:https://storage.example/alice/ledger.ttl", "blob:https://storage.example/alice/", false],
+  [`${POD_ROOT}finance/../../bob/ledger.ttl`, POD_ROOT, false],
+  [`${POD_ROOT}.%2E/bob/ledger.ttl`, POD_ROOT, false],
+  [`${POD_ROOT}a%2Fb/ledger.ttl`, POD_ROOT, false],
+  [`${POD_ROOT}a%5cb/ledger.ttl`, POD_ROOT, false],
+  [`${POD_ROOT}2026%2E05/ledger.ttl`, POD_ROOT, false],
+  ["https://storage.example\\alice\\..\\bob/ledger.ttl", POD_ROOT, false],
+  ["https://storage.example:8443/alice/ledger.ttl", POD_ROOT, false],
+  ["https://storage.example.evil.example/alice/ledger.ttl", POD_ROOT, false],
+  ["https://u@storage.example/alice/ledger.ttl", POD_ROOT, false],
+  ["//storage.example/alice/ledger.ttl", POD_ROOT, false],
+  ["finance/ledger.ttl", POD_ROOT, false],
+  ["", POD_ROOT, false],
+  [`${POD_ROOT}ledger.ttl`, "https://u:p@storage.example/alice/", false],
+  [`${POD_ROOT}ledger.ttl`, "not a url", false],
+  [`${POD_ROOT}ledger.ttl`, "", false],
+])("ledgerInPod(%s, %s) → %s", (ledgerUrl, podRoot, expected) => {
+  expect(ledgerInPod(ledgerUrl, podRoot)).toBe(expected);
 });

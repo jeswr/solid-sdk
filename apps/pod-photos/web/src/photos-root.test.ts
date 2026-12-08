@@ -371,3 +371,97 @@ describe("resolvePhotosRoot — which fetch reads a Type Index", () => {
     }
   });
 });
+
+describe("resolvePhotosRoot — an index on another verified storage (sst-t0ke L3)", () => {
+  const SECOND = "https://second.example/alice/";
+  const onSecond = `${SECOND}settings/privateTypeIndex.ttl`;
+  const recording = (routes: Record<string, string>) => {
+    const serve = stubFetch(routes);
+    return vi.fn<typeof fetch>((input, init) => serve(input, init));
+  };
+  const urls = (mock: ReturnType<typeof recording>) => mock.mock.calls.map(([url]) => String(url));
+
+  it("reads it with the session fetch and uses its registration", async () => {
+    const session = recording({
+      [WEBID]: profileTtl({ privateIndex: onSecond }),
+      [onSecond]: photographIndexTtl(`${POD}mine/`),
+    });
+    const open = recording({ [onSecond]: "401" });
+    const root = await resolvePhotosRoot({
+      webId: WEBID,
+      podRoot: POD,
+      fetchImpl: session,
+      publicFetch: open,
+      credentialRoots: [POD, SECOND],
+    });
+    expect(urls(session)).toEqual([WEBID, onSecond]);
+    expect(open).not.toHaveBeenCalled();
+    expect(root).toEqual({ rootUrl: `${POD}mine/`, isFallback: false });
+  });
+
+  it.each([
+    "https://second.example/alice-evil/privateTypeIndex.ttl",
+    "https://second.example/bob/privateTypeIndex.ttl",
+    "https://second.example/alice/../bob/privateTypeIndex.ttl",
+    "https://second.example/alice/%2e%2e/bob/privateTypeIndex.ttl",
+    "https://second.example/alice/x%2F..%2F..%2Fbob/privateTypeIndex.ttl",
+    "https://second.example:8443/alice/settings/privateTypeIndex.ttl",
+    "http://second.example/alice/settings/privateTypeIndex.ttl",
+    "https://u:p@second.example/alice/settings/privateTypeIndex.ttl",
+    "https://second.example.evil.example/alice/settings/privateTypeIndex.ttl",
+    "https://third.example/alice/settings/privateTypeIndex.ttl",
+  ])("never offers the session fetch to an index outside every verified storage: %s", async (indexUrl) => {
+    const session = recording({
+      [WEBID]: profileTtl({ privateIndex: indexUrl }),
+      [indexUrl]: photographIndexTtl(`${POD}session-only/`),
+    });
+    const open = vi.fn<typeof fetch>(async () => new Response("denied", { status: 401 }));
+    const root = await resolvePhotosRoot({
+      webId: WEBID,
+      podRoot: POD,
+      fetchImpl: session,
+      publicFetch: open,
+      credentialRoots: [POD, SECOND],
+    });
+    expect(urls(session)).toEqual([WEBID]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(root).toEqual({ rootUrl: `${POD}photos/`, isFallback: true, reason: "unreadable" });
+  });
+
+  it("offers the session fetch to no index when no storage is verified, the pod root included", async () => {
+    const session = recording({
+      [WEBID]: profileTtl({ privateIndex: PRIVATE_INDEX, publicIndex: onSecond }),
+      [PRIVATE_INDEX]: photographIndexTtl(`${POD}session-only/`),
+      [onSecond]: photographIndexTtl(`${POD}session-only/`),
+    });
+    const open = recording({ [PRIVATE_INDEX]: "403", [onSecond]: emptyIndexTtl() });
+    const root = await resolvePhotosRoot({
+      webId: WEBID,
+      podRoot: POD,
+      fetchImpl: session,
+      publicFetch: open,
+      credentialRoots: [],
+    });
+    expect(urls(session)).toEqual([WEBID]);
+    expect(urls(open)).toEqual([PRIVATE_INDEX, onSecond]);
+    expect(root).toEqual({ rootUrl: `${POD}photos/`, isFallback: true, reason: "unreadable" });
+  });
+
+  it("ignores an unusable verified root and still opens no container outside the pod root", async () => {
+    const session = recording({
+      [WEBID]: profileTtl({ privateIndex: onSecond }),
+      [onSecond]: photographIndexTtl(`${SECOND}photos/`),
+    });
+    const open = recording({});
+    const root = await resolvePhotosRoot({
+      webId: WEBID,
+      podRoot: POD,
+      fetchImpl: session,
+      publicFetch: open,
+      credentialRoots: ["not a url", "ftp://second.example/alice/", SECOND],
+    });
+    expect(urls(session)).toEqual([WEBID, onSecond]);
+    // The verified storages choose the fetch for an index; the gallery root stays in the pod root.
+    expect(root).toEqual({ rootUrl: `${POD}photos/`, isFallback: true, reason: "outside" });
+  });
+});

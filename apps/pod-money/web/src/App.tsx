@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
-// AUTHORED-BY Claude Fable 5.2 (ledger confined to the pod root)
+// AUTHORED-BY Claude Fable 5.2 (ledger confined to the pod root through guarded-fetch)
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 //
 // App — the host shell: shared sign-in, extension-aware account controls and the
@@ -7,6 +7,7 @@
 // discovery and the view; global fetch stays public.
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppHeader } from "@jeswr/app-shell";
+import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import { MoneyStore } from "@jeswr/pod-money";
 import { AccountsView } from "@jeswr/pod-money/ui";
 // SOLID-ELEMENTS (#115 / D-parity rollout #67/#68/#70): the framework-agnostic W3C
@@ -95,19 +96,17 @@ function useLedgerUrl(podRoot: string, fetch: typeof globalThis.fetch): LedgerRe
 }
 
 /**
- * Whether a ledger URL belongs to the pod at `podRoot`: same origin, path under the root,
- * no credentials, no percent-encoded dot or separator.
+ * Whether a ledger URL belongs to the pod at `podRoot`. The decision is guarded-fetch's
+ * `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after dot segments are
+ * resolved, no credentials, no percent-encoded separator). Three refusals are kept on top of it:
+ * a relative reference, the root written without its trailing slash, and a percent-encoded dot
+ * left in the path. Exported for unit testing.
  */
-function ledgerInPod(ledgerUrl: string, podRoot: string): boolean {
-  const ledger = new URL(ledgerUrl);
-  const pod = new URL(podRoot);
-  return (
-    ledger.origin === pod.origin &&
-    ledger.username === "" &&
-    ledger.password === "" &&
-    ledger.pathname.startsWith(pod.pathname) &&
-    !/%(2e|2f|5c)/i.test(ledger.pathname)
-  );
+export function ledgerInPod(ledgerUrl: string, podRoot: string): boolean {
+  const scoped = URL.canParse(ledgerUrl) ? podScopedUrl(podRoot, ledgerUrl) : undefined;
+  if (scoped === undefined) return false;
+  const { pathname } = new URL(scoped);
+  return pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) && !/%2e/i.test(pathname);
 }
 
 /**

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Fable 5.2 (public profile read, storage confinement, fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (public profile read, storage confinement through guarded-fetch,
+// fallback reasons)
 //
 // health-resource.ts — discover WHICH health resource to show the logged-in user.
 //
@@ -26,6 +27,7 @@
 // TypeIndexDataset for the registry). Never parse Turtle by hand, never build
 // triples by string concatenation.
 import { fetchRdf } from "@jeswr/fetch-rdf";
+import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { DatasetCore } from "@rdfjs/types";
 import { NamedNodeAs, NamedNodeFrom, SetFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
@@ -55,21 +57,17 @@ export interface HealthResource {
 }
 
 /**
- * Whether `url` is in the pod rooted at `podRoot` (same HTTP(S) origin, path under the root,
- * no credentials, no percent-encoded dot or separator). Health data is read only from there.
+ * Whether `url` is in the pod rooted at `podRoot`. Health data is read only from there. The
+ * decision is guarded-fetch's `podScopedUrl` (same HTTP(S) origin, path prefix on a segment
+ * boundary after dot segments are resolved, no credentials, no percent-encoded separator). Three
+ * refusals this check always made are kept on top of it: a relative reference, the root written
+ * without its trailing slash, and a percent-encoded dot left in the path.
  */
 export function isInPod(url: string, podRoot: string): boolean {
-  if (!URL.canParse(url) || !URL.canParse(podRoot)) return false;
-  const pod = new URL(asContainer(podRoot));
-  const { origin, pathname, username, password } = new URL(url);
-  return (
-    (pod.protocol === "https:" || pod.protocol === "http:") &&
-    origin === pod.origin &&
-    username === "" &&
-    password === "" &&
-    pathname.startsWith(pod.pathname) &&
-    !/%(2e|2f|5c)/i.test(pathname)
-  );
+  const scoped = URL.canParse(url) ? podScopedUrl(podRoot, url) : undefined;
+  if (scoped === undefined) return false;
+  const { pathname } = new URL(scoped);
+  return pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) && !/%2e/i.test(pathname);
 }
 
 /** The conventional record-document filename inside a health container. */
