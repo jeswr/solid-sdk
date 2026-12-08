@@ -283,6 +283,7 @@ const text = (v: unknown, max = 256): string => {
     v.length > 0 &&
     v.length <= max &&
     [...v].every((c) => {
+      /* v8 ignore next -- @preserve: c is an element of [...v], a non-empty string, so codePointAt(0) is defined */
       const n = c.codePointAt(0) ?? 0;
       return n >= 32 && (n < 0xd800 || n > 0xdfff);
     });
@@ -594,6 +595,7 @@ async function request(
   budget: RunBudget,
   body?: unknown,
 ): Promise<unknown> {
+  /* v8 ignore next -- @preserve: split always returns at least one element, so [0] is defined */
   const resource = url.split("?", 1)[0] ?? API; // Never put opaque page tokens in diagnostics.
   for (let attempt = 0; ; attempt++) {
     ctx.signal?.throwIfAborted();
