@@ -20,6 +20,7 @@ export function decodeMarkupText(value: string): string {
       return Object.hasOwn(entities, asciiLower(body))
         ? (entities[asciiLower(body)] as string)
         : whole;
+    /* v8 ignore next -- @preserve: the pattern above requires a character after "#" */
     const hex = asciiLower(body[1] ?? "") === "x";
     const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
     return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)

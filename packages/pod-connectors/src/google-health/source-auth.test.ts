@@ -491,4 +491,52 @@ describe("Google Health source authentication", () => {
       createGoogleHealthSourceAuth({ config, token, fetch: transport }).scopes,
     ).toBeUndefined();
   });
+
+  it("refuses a non-GET request whose target is not a parseable URL", async () => {
+    const transport = vi.fn<typeof fetch>();
+    const auth = createGoogleHealthSourceAuth({ config, token, fetch: transport });
+    await expect(auth.fetch("health rollup", { method: "POST", body: "{}" })).rejects.toThrow();
+    await expect(
+      auth.fetch(`${endpoint("steps")}?alt=media`, { method: "POST", body: "{}" }),
+    ).rejects.toThrow(/reads only/);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no client id", { ...config, clientId: "" }, /not configured/],
+    [
+      "no token endpoint for its exchange mode",
+      { ...config, clientSecret: undefined, tokenExchange: "proxy", tokenProxyUrl: undefined },
+      /not configured/,
+    ],
+    [
+      "a cleartext token endpoint",
+      { ...config, tokenEndpoint: "http://oauth.test/token" },
+      /Invalid Google token transport/,
+    ],
+    [
+      "credentials in the token endpoint",
+      { ...config, tokenEndpoint: "https://u:p@oauth.test/token" },
+      /Invalid Google token transport/,
+    ],
+    [
+      "a fragment in the token endpoint",
+      { ...config, tokenEndpoint: "https://oauth.test/token#x" },
+      /Invalid Google token transport/,
+    ],
+  ])("does not send the refresh token with %s", async (_, cfg, message) => {
+    const transport = vi.fn<typeof fetch>(async () => response(401));
+    const auth = createGoogleHealthSourceAuth({
+      config: cfg as typeof config,
+      token,
+      fetch: transport,
+    });
+    const failure = await auth.fetch(endpoint("steps")).catch((e) => e);
+    expect(failure).toBeInstanceOf(IntegrationAuthError);
+    expect(failure.reason).toBe("not-configured");
+    expect(failure.message).toMatch(message);
+    // Only the rejected API request was sent; the refresh token never left.
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(String(transport.mock.calls[0]?.[0])).toBe(endpoint("steps"));
+  });
 });

@@ -568,10 +568,12 @@ export async function importGarminArchive(
         try {
           accountRecord();
         } catch (error) {
+          /* v8 ignore next -- @preserve: accountRecord, defined above, throws only RecordLimit */
           if (!(error instanceof RecordLimit)) throw error;
           note(error.message);
           break;
         }
+        /* v8 ignore next -- @preserve: mapper.full was false at this entry's check above and nothing maps a row until this loop ends */
         if (mapper.full) {
           note("total-observation-cap-exceeded");
           break;

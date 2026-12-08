@@ -315,6 +315,7 @@ function parseTcx(xml: string, maxRows: number, sink: ActivitySink): void {
     for (const lap of extractBlocks(activity.inner, "Lap", maxRows)) {
       // Lap summary fields precede <Track>; cut it off so trackpoint
       // DistanceMeters/Calories can never shadow the lap totals.
+      /* v8 ignore next -- @preserve: split always returns at least one element, so [0] is defined */
       const summary = lap.inner.split(/<Track[\s>]/)[0] ?? "";
       seconds += positiveFloat(firstTagText(summary, "TotalTimeSeconds")) ?? 0;
       metres += positiveFloat(firstTagText(summary, "DistanceMeters")) ?? 0;

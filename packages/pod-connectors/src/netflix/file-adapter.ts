@@ -87,5 +87,6 @@ export function parseNetflixDate(raw: string): Date | undefined {
   if (month > 12 && day <= 12) [month, day] = [day, month];
   if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
   const d = new Date(Date.UTC(year, month - 1, day));
+  /* v8 ignore next -- @preserve: year, month and day were range-checked above, so Date.UTC is finite */
   return Number.isNaN(d.getTime()) ? undefined : d;
 }

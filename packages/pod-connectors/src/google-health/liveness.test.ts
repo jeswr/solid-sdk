@@ -423,3 +423,49 @@ describe("Google Health transport and rollup range", () => {
     expect(ends(other.api)).toEqual([12]);
   });
 });
+
+describe("run preconditions and rollup shape changes", () => {
+  it("refuses an unusable run clock before any request", async () => {
+    for (const now of [Number.NaN, -1]) {
+      const r = run(syntheticHealthApi({}), "2026-06-10T00:00:00Z", { now: () => new Date(now) });
+      await expect(r.result).rejects.toThrow(/Invalid clock/);
+      expect(r.api).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses an oversized checkpoint without parsing it", async () => {
+    const valid = JSON.stringify({ version: 3, cursors: {}, fetchedAt: {} });
+    const r = run(syntheticHealthApi({}), "2026-06-10T00:00:00Z", {
+      cursor: `${valid}${" ".repeat(4097 - valid.length)}`,
+    });
+    await expect(r.result).rejects.toThrow(/Invalid Google Health checkpoint/);
+    expect(r.api).not.toHaveBeenCalled();
+    const padded = run(syntheticHealthApi({}), "2026-06-10T00:00:00Z", {
+      cursor: `${valid}${" ".repeat(4096 - valid.length)}`,
+    });
+    await expect(padded.result).resolves.toBeDefined();
+  });
+
+  it("stops a daily total whose buckets changed shape, keeping its cursor and writing none", async () => {
+    const onWarning = vi.fn();
+    const r = run(
+      syntheticHealthApi({
+        rollups: {
+          steps: { "2026-06-07": "many", "2026-06-08": 5, "2026-06-09": [], "2026-06-10": null },
+          distance: { "2026-06-08": { millimetersSum: "1500" } },
+        },
+      }),
+      "2026-06-10T00:00:00Z",
+      { onWarning },
+    );
+    const report = await r.result;
+    const cursors = cursorsOf(report.cursor);
+    expect(cursors.steps).toBeUndefined();
+    expect(cursors.distance).toBeDefined();
+    expect(onWarning).toHaveBeenCalledWith(
+      expect.stringContaining("[google-health:unrecognised-shape]"),
+    );
+    expect(r.pod.urls().some((u) => u.endsWith("/steps.ttl"))).toBe(false);
+    expect(r.pod.urls().some((u) => u.endsWith("/2026-06-08/distance.ttl"))).toBe(true);
+  });
+});
