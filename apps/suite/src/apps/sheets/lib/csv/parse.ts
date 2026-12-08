@@ -1,13 +1,23 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { CSV_LIMITS, type CsvDelimiter, CsvError, validateDelimiter, validateText } from "./model";
+// AUTHORED-BY Claude Opus 5.5
+import {
+  CSV_LIMITS,
+  type CsvDelimiter,
+  CsvError,
+  type CsvLimits,
+  validateDelimiter,
+  validateText,
+} from "./model";
 
 export interface CsvParseOptions {
   /** Omit to sniff; specify when more than one delimiter is plausible. */
   readonly delimiter?: CsvDelimiter;
+  /** Defaults to `CSV_LIMITS`; an importer may pass its own (for example the Excel limits). */
+  readonly limits?: CsvLimits;
 }
 
 /** Strict quoted-field parser. Keep blank records, spaces and embedded line endings. */
-function parse(text: string, delimiter: CsvDelimiter): string[][] {
+function parse(text: string, delimiter: CsvDelimiter, limits: CsvLimits): string[][] {
   if (text === "") return [];
   const rows: string[][] = [];
   let row: string[] = [];
@@ -17,7 +27,7 @@ function parse(text: string, delimiter: CsvDelimiter): string[][] {
   let cells = 0;
   let width: number | undefined;
   const endField = (end: number) => {
-    if (++cells > CSV_LIMITS.maxCells || row.length >= CSV_LIMITS.maxColumns) {
+    if (++cells > limits.maxCells || row.length >= limits.maxColumns) {
       throw new CsvError("limit", "Too many cells or columns");
     }
     row.push(state === "plain" ? text.slice(fieldStart, end) : field);
@@ -68,17 +78,17 @@ function parse(text: string, delimiter: CsvDelimiter): string[][] {
   return rows;
 }
 
-function prepare(input: string): string {
-  validateText(input);
+function prepare(input: string, limits: CsvLimits): string {
+  validateText(input, limits);
   return input.startsWith("\uFEFF") ? input.slice(1) : input;
 }
 
-function sniff(text: string): CsvDelimiter {
+function sniff(text: string, limits: CsvLimits): CsvDelimiter {
   const candidates: CsvDelimiter[] = [];
   let failure: CsvError | undefined;
   for (const delimiter of [",", ";", "\t"] as const) {
     try {
-      const rows = parse(text, delimiter);
+      const rows = parse(text, delimiter, limits);
       if (rows[0] && rows[0].length > 1) candidates.push(delimiter);
     } catch (error) {
       // parse only throws CsvError; limits/shape must never become a one-column fallback.
@@ -94,14 +104,15 @@ function sniff(text: string): CsvDelimiter {
 }
 
 /** Inspect the entire bounded input, respecting quotes and rejecting ambiguity. */
-export function sniffDelimiter(input: string): CsvDelimiter {
-  return sniff(prepare(input));
+export function sniffDelimiter(input: string, limits: CsvLimits = CSV_LIMITS): CsvDelimiter {
+  return sniff(prepare(input, limits), limits);
 }
 
 /** Returns raw strings. There is no header detection, trimming, formula evaluation or coercion. */
 export function parseCsv(input: string, options: CsvParseOptions = {}): string[][] {
-  const text = prepare(input);
-  const delimiter = options.delimiter ?? sniff(text);
+  const limits = options.limits ?? CSV_LIMITS;
+  const text = prepare(input, limits);
+  const delimiter = options.delimiter ?? sniff(text, limits);
   validateDelimiter(delimiter);
-  return parse(text, delimiter);
+  return parse(text, delimiter, limits);
 }

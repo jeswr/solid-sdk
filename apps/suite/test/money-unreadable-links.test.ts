@@ -3,6 +3,11 @@
 // no app flow may write the listed copy anywhere or delete the source's quads behind it.
 import { describe, expect, it, vi } from "vitest";
 import { createAccount } from "../src/apps/money/lib/data/accounts";
+import {
+  CATEGORY_IN_UNREADABLE_RECORD,
+  deleteCategory,
+  saveCategories,
+} from "../src/apps/money/lib/data/categories";
 import { type MoneyClient, storeOf } from "../src/apps/money/lib/data/container";
 import { commitImport, previewImport, suggestMapping } from "../src/apps/money/lib/data/import";
 import {
@@ -11,6 +16,7 @@ import {
   bulkCategorise,
   deleteTransaction,
   READ_ONLY_TRANSACTION,
+  UNREADABLE_DESCRIPTION,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { categoriseByRules, type SavedRule } from "../src/apps/money/lib/data/rules";
@@ -93,6 +99,53 @@ describe("Money records with unreadable optional links", () => {
     expect(rows.some((row) => row.postingTime.startsWith("2026-11"))).toBe(false);
   });
 
+  it("refuses a cross-month move that would lose an unreadable description", async () => {
+    const { client, store, add } = await setup();
+    const bad = await add("fr", "Plain", "2026-10-31");
+    const shard = await store.read(bad.id.slice(0, bad.id.indexOf("#")));
+    for (const quad of [...shard.document.dataset])
+      if (quad.subject.value === bad.id && quad.predicate.value === V.description)
+        shard.document.dataset.delete(quad);
+    await store.write(shard.url, shard.document, shard.condition);
+    await inject(client, bad.id, `<${V.description}> "Café"@fr`);
+    const listed = must((await allTransactions(client)).find((row) => row.id === bad.id));
+    expect(listed.description).toBe("Transaction");
+    const writes = vi.fn();
+    const watched: MoneyClient = {
+      ...client,
+      fetch: async (input, init) => {
+        if (init?.method && init.method !== "GET") writes(String(input));
+        return client.fetch(input, init);
+      },
+    };
+    await expect(
+      updateTransaction(watched, listed, { ...listed, postingTime: "2026-11-01" }),
+    ).rejects.toThrow(UNREADABLE_DESCRIPTION);
+    expect(writes).not.toHaveBeenCalled();
+    expect(await shardText(client, shard.url)).toContain('"Café"@fr');
+    // An edit in the same month keeps the stored terms.
+    await updateTransaction(client, listed, { ...listed, amount: "-2" });
+    expect(await shardText(client, shard.url)).toContain('"Café"@fr');
+    // A new description is an edit, so the move goes ahead with it.
+    const edited = must((await allTransactions(client)).find((row) => row.id === bad.id));
+    const moved = await updateTransaction(client, edited, {
+      ...edited,
+      description: "Coffee",
+      postingTime: "2026-11-01",
+    });
+    const rows = await allTransactions(client);
+    expect(rows.map((row) => [row.id, row.description])).toEqual([[moved.id, "Coffee"]]);
+    // A readable description that happens to equal the default text still moves.
+    const plain = await updateTransaction(client, must(rows[0]), {
+      ...must(rows[0]),
+      description: "Transaction",
+    });
+    const back = await updateTransaction(client, plain, { ...plain, postingTime: "2026-10-31" });
+    expect((await allTransactions(client)).map((row) => [row.id, row.description])).toEqual([
+      [back.id, "Transaction"],
+    ]);
+  });
+
   it("refuses a move of a transfer leg whose debit and credit links are both unreadable", async () => {
     const { client, add } = await setup();
     const bad = await add("leg", "Leg", "2026-10-31");
@@ -162,5 +215,36 @@ describe("Money records with unreadable optional links", () => {
     const plainListed = must((await allTransactions(client)).find((row) => row.id === plain.id));
     await deleteTransaction(client, plainListed);
     expect((await allTransactions(client)).some((row) => row.id === plain.id)).toBe(false);
+  });
+});
+
+describe("deleting a category used by a record with unreadable links (int6 money F1)", () => {
+  const H = `${root}money/categories.ttl#household`;
+  async function withCategories() {
+    const context = await setup();
+    await saveCategories(context.client, () => [...categories, { id: H, label: "Household" }]);
+    return context;
+  }
+  it("refuses with a category message when a record using it has another unreadable link", async () => {
+    const { client, add } = await withCategories();
+    const row = await add("bad", "Tesco", "2026-10-31");
+    await bulkCategorise(client, [row.id], G);
+    await inject(client, row.id, `<${V.derivedFrom}> <#stmtA>, <#stmtB>`);
+    await expect(deleteCategory(client, G, H)).rejects.toThrow(CATEGORY_IN_UNREADABLE_RECORD);
+    expect((await storeOf(client).read("categories.ttl")).document.categories()).toHaveLength(2);
+  });
+  it("refuses when an ambiguous category link still names the category", async () => {
+    const { client, add } = await withCategories();
+    const row = await add("two", "Two categories", "2026-10-31");
+    await inject(client, row.id, `<${V.category}> <${G}>, <${H}>`);
+    const listed = must((await allTransactions(client)).find((r) => r.id === row.id));
+    expect(listed.category).toBeUndefined();
+    await expect(deleteCategory(client, G)).rejects.toThrow(CATEGORY_IN_UNREADABLE_RECORD);
+    // A category the ambiguous record does not name can still be deleted.
+    await saveCategories(client, (current) => [
+      ...current,
+      { id: `${root}money/categories.ttl#other`, label: "Other" },
+    ]);
+    await deleteCategory(client, `${root}money/categories.ttl#other`);
   });
 });

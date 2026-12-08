@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { readMessages } from "./messages";
@@ -25,16 +26,26 @@ export async function memberContainer(room: string, webId: string): Promise<stri
 }
 export async function buildRoomV2(room: string, input: RoomInput): Promise<Store> {
   const dataset = buildRoom(room, input);
+  await listMembers(dataset, room, [input.creator, ...input.members]);
+  return dataset;
+}
+/** Lists each person as a member of the room's descriptor, with their own member container. */
+export async function listMembers(
+  dataset: Store,
+  room: string,
+  people: readonly string[],
+): Promise<void> {
   const space = `${roomIndex(room)}#it`;
-  for (const owner of new Set([input.creator, ...input.members])) {
+  for (const owner of new Set(people)) {
     const url = await memberContainer(room, owner);
     const node = new ChatNode(url, dataset, DataFactory);
     node.types.add(`${NS.SIOC}Container`);
     node.setIri(`${NS.SIOC}has_owner`, owner);
     node.setIri(`${NS.SIOC}has_space`, space);
-    new ChatNode(space, dataset, DataFactory).refs(`${NS.SIOC}space_of`).add(url);
+    const descriptor = new ChatNode(space, dataset, DataFactory);
+    descriptor.refs(`${NS.VCARD}hasMember`).add(httpIri(owner));
+    descriptor.refs(`${NS.SIOC}space_of`).add(url);
   }
-  return dataset;
 }
 /** Hash validation is asynchronous; the legacy synchronous readRoom remains available. */
 export async function readRoomLayout(

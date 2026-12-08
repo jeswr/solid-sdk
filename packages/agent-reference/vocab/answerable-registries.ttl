@@ -1,0 +1,1510 @@
+# AUTHORED-BY Claude Fable 5.2 (Brief 60-46)
+# The closed lists of the Answerable specifications as SKOS concept schemes.
+# This file adds statements about terms that answerable.ttl already defines. It renames nothing.
+# New identifiers are under https://answerableagents.org/ns/. Existing terms keep their
+# https://w3id.org/jeswr/awp# IRIs and their typing, and are the members of the schemes here.
+@prefix awp: <https://w3id.org/jeswr/awp#> .
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+@prefix dpv: <https://w3id.org/dpv#> .
+@prefix dpv-fin: <https://w3id.org/dpv/sector/finance#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+# ---- Reason codes (Answerable Core, section 9) ----
+
+<https://answerableagents.org/ns/reason-codes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/0.1> ;
+    skos:prefLabel "Answerable Core reason codes"@en ;
+    skos:definition "The registry of reason codes in section 9 of Answerable Core. A reason code explains a result. It never grants anything."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#9-reason-codes> .
+
+<https://answerableagents.org/ns/reason-codes/integrity> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Integrity"@en ;
+    skos:definition "The message is not intact, not in its time window, not meant for this agent, or its key was not found the right way."@en .
+
+<https://answerableagents.org/ns/reason-codes/interaction> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Interaction"@en ;
+    skos:definition "The message does not fit the conversation or uses something the receiver does not implement."@en .
+
+<https://answerableagents.org/ns/reason-codes/trust-framework> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Trust framework"@en ;
+    skos:definition "Whether a source or a party is accepted for a kind of claim or a task."@en .
+
+<https://answerableagents.org/ns/reason-codes/inbound-mandate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Inbound mandate"@en ;
+    skos:definition "Whether the sender's authority traces back to its principal and covers the request."@en .
+
+<https://answerableagents.org/ns/reason-codes/policy> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Policy"@en ;
+    skos:definition "What the mandate, the terms or an agreement allow."@en .
+
+<https://answerableagents.org/ns/reason-codes/reliance> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Reliance"@en ;
+    skos:definition "Whether an item is good enough for the task."@en .
+
+<https://answerableagents.org/ns/reason-codes/disclosure> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Disclosure"@en ;
+    skos:definition "Whether no more is disclosed than the task needs, in a form that can be produced."@en .
+
+<https://answerableagents.org/ns/reason-codes/outbound-mandate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Outbound mandate limits and step-up authorization"@en ;
+    skos:definition "Limits, budgets, approvals and the principal's stop."@en .
+
+<https://answerableagents.org/ns/reason-codes/accountability> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Accountability"@en ;
+    skos:definition "Evidence and the record."@en .
+
+<https://answerableagents.org/ns/reason-codes/execution> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Execution"@en ;
+    skos:definition "What happened when an effect was attempted."@en .
+
+<https://answerableagents.org/ns/reason-codes/pass> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Pass"@en ;
+    skos:definition "The question is established. A code in this group is the only kind that goes with an established question."@en .
+
+<https://answerableagents.org/ns/reason-codes/not-applicable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes> ;
+    skos:prefLabel "Not applicable"@en ;
+    skos:definition "The question does not arise, and the agent has established that."@en .
+
+<https://w3id.org/jeswr/awp#reason/malformed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "malformed" ;
+    skos:prefLabel "Malformed"@en ;
+    skos:definition "The document is not well formed under the selected message model."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/bounds-exceeded> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "bounds-exceeded" ;
+    skos:prefLabel "Bounds exceeded"@en ;
+    skos:definition "The input or task exceeds a configured resource bound."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/unsigned-not-allowed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unsigned-not-allowed" ;
+    skos:prefLabel "Unsigned not allowed"@en ;
+    skos:definition "The selected configuration requires a signature for this request."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/unknown-key> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unknown-key" ;
+    skos:prefLabel "Unknown key"@en ;
+    skos:definition "The verifier has no independently accepted verification material for this key."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/bad-signature> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "bad-signature" ;
+    skos:prefLabel "Bad signature"@en ;
+    skos:definition "The cryptographic proof does not verify over this exact protected document."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/configuration-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "configuration-mismatch" ;
+    skos:prefLabel "Configuration mismatch"@en ;
+    skos:definition "The protection or mechanism used differs from the configuration named by the document."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/sender-key-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "sender-key-mismatch" ;
+    skos:prefLabel "Sender key mismatch"@en ;
+    skos:definition "The claimed sender is not the actor to which the independently resolved signing key belongs."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/wrong-audience> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "wrong-audience" ;
+    skos:prefLabel "Wrong audience"@en ;
+    skos:definition "The message is addressed to a different actor or party."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/expired> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "expired" ;
+    skos:prefLabel "Expired"@en ;
+    skos:definition "The current time is after the end of the document’s validity window."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/not-yet-valid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "not-yet-valid" ;
+    skos:prefLabel "Not yet valid"@en ;
+    skos:definition "The document’s validity window has not started."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/lifetime-too-long> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "lifetime-too-long" ;
+    skos:prefLabel "Lifetime too long"@en ;
+    skos:definition "The document’s validity window exceeds the configured maximum."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/replay-conflict> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "replay-conflict" ;
+    skos:prefLabel "Replay conflict"@en ;
+    skos:definition "A one-time identifier or nonce is reused, unissued or bound to different content."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> .
+
+<https://w3id.org/jeswr/awp#reason/unsupported-configuration> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unsupported-configuration" ;
+    skos:prefLabel "Unsupported configuration"@en ;
+    skos:definition "The receiver does not implement or accept the requested complete configuration."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/unsupported-operation> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unsupported-operation" ;
+    skos:prefLabel "Unsupported operation"@en ;
+    skos:definition "The receiver does not offer the requested operation version."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/unsupported-kind> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unsupported-kind" ;
+    skos:prefLabel "Unsupported kind"@en ;
+    skos:definition "The receiver does not implement the requested message kind."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/unsupported-term> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "unsupported-term" ;
+    skos:prefLabel "Unsupported term"@en ;
+    skos:definition "A term material to this decision has no supported interpretation."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/protocol-violation> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "protocol-violation" ;
+    skos:prefLabel "Protocol violation"@en ;
+    skos:definition "The message is not a permitted transition of this conversation."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/terms-digest-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "terms-digest-mismatch" ;
+    skos:prefLabel "Terms digest mismatch"@en ;
+    skos:definition "The accepted or referenced digest differs from the exact offered terms document."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/round-limit> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "round-limit" ;
+    skos:prefLabel "Round limit"@en ;
+    skos:definition "The conversation has exhausted its permitted negotiation or request rounds."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#reason/conversation-closed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "conversation-closed" ;
+    skos:prefLabel "Conversation closed"@en ;
+    skos:definition "The conversation has ended and cannot accept this transition."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> .
+
+<https://w3id.org/jeswr/awp#result/source-accepted> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "source-accepted" ;
+    skos:prefLabel "Source accepted"@en ;
+    skos:definition "The source is accepted as an authority for this kind of claim, about this subject, for the current purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#reason/source-not-authoritative> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "source-not-authoritative" ;
+    skos:prefLabel "Source not authoritative"@en ;
+    skos:definition "The source is not accepted for this claim kind, subject or purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/source-unknown> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "source-unknown" ;
+    skos:prefLabel "Source unknown"@en ;
+    skos:definition "No accepted source route or scoped own-list entry establishes this party for the task."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/lookup-failed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "lookup-failed" ;
+    skos:prefLabel "Lookup failed"@en ;
+    skos:definition "The required independently anchored lookup could not produce a usable answer."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/status-withdrawn> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "status-withdrawn" ;
+    skos:prefLabel "Status withdrawn"@en ;
+    skos:definition "A current verified status answer marks the credential or registered item withdrawn."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/rule-not-accepted> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "rule-not-accepted" ;
+    skos:prefLabel "Rule not accepted"@en ;
+    skos:definition "The receiving profile does not accept this derivation rule or version."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/deriver-not-accepted> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "deriver-not-accepted" ;
+    skos:prefLabel "Deriver not accepted"@en ;
+    skos:definition "The receiving profile does not accept this deriver for the rule and purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/trust-framework> .
+
+<https://w3id.org/jeswr/awp#reason/representation-missing> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "representation-missing" ;
+    skos:prefLabel "Representation missing"@en ;
+    skos:definition "No required statement of representation was supplied."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/representation-invalid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "representation-invalid" ;
+    skos:prefLabel "Representation invalid"@en ;
+    skos:definition "The supplied representation does not verify or has an invalid delegation structure."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/representation-expired> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "representation-expired" ;
+    skos:prefLabel "Representation expired"@en ;
+    skos:definition "The statement of representation is outside its validity window."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/representation-out-of-scope> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "representation-out-of-scope" ;
+    skos:prefLabel "Representation out of scope"@en ;
+    skos:definition "The verified representation does not cover this entity, subject, action, operation or purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/mandate-invalid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "mandate-invalid" ;
+    skos:prefLabel "Mandate invalid"@en ;
+    skos:definition "The principal’s operational mandate cannot be loaded and verified for this agent."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/mandate-withdrawn> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "mandate-withdrawn" ;
+    skos:prefLabel "Mandate withdrawn"@en ;
+    skos:definition "The principal has withdrawn the mandate or an authority link it depends on."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/assurance-insufficient> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "assurance-insufficient" ;
+    skos:prefLabel "Assurance insufficient"@en ;
+    skos:definition "The supplied assurance or approval strength is weaker than the receiver requires."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/not-authorised> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "not-authorised" ;
+    skos:prefLabel "Not authorised"@en ;
+    skos:definition "No applicable grant permits the proposed action as actually parameterized."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/prohibited> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "prohibited" ;
+    skos:prefLabel "Prohibited"@en ;
+    skos:definition "An applicable prohibition forbids the proposed action or disclosure."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/purpose-not-permitted> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "purpose-not-permitted" ;
+    skos:prefLabel "Purpose not permitted"@en ;
+    skos:definition "The data’s terms or the applicable grant do not permit the requested purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/insufficient-scope> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "insufficient-scope" ;
+    skos:prefLabel "Insufficient scope"@en ;
+    skos:definition "The verified grant omits some part of the action or resource selection."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/missing-context> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "missing-context" ;
+    skos:prefLabel "Missing context"@en ;
+    skos:definition "The gate lacks required task, purpose or authority context."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/indeterminate-policy> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "indeterminate-policy" ;
+    skos:prefLabel "Indeterminate policy"@en ;
+    skos:definition "The policy evaluator cannot establish a permit or prohibition under its supported vocabulary."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/terms-not-acceptable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "terms-not-acceptable" ;
+    skos:prefLabel "Terms not acceptable"@en ;
+    skos:definition "The receiver cannot meet all the proposed prohibitions and duties for this use."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/no-agreement> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-agreement" ;
+    skos:prefLabel "No agreement"@en ;
+    skos:definition "No applicable live agreement establishes the terms required for this action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/policy> .
+
+<https://w3id.org/jeswr/awp#reason/stale-data> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "stale-data" ;
+    skos:prefLabel "Stale data"@en ;
+    skos:definition "The evidence or status answer is older than the receiving profile permits."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/method-not-accepted> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "method-not-accepted" ;
+    skos:prefLabel "Method not accepted"@en ;
+    skos:definition "The receiving profile does not accept the stated method of producing this claim."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/confidence-too-low> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "confidence-too-low" ;
+    skos:prefLabel "Confidence too low"@en ;
+    skos:definition "The evidence’s stated confidence or mapping quality is below the receiving profile’s requirement."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/superseded-by-better-source> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "superseded-by-better-source" ;
+    skos:prefLabel "Superseded by better source"@en ;
+    skos:definition "The stated precedence policy selects other evidence over this claim for the purpose."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/partial-result> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "partial-result" ;
+    skos:prefLabel "Partial result"@en ;
+    skos:definition "The result covers less than the scope needed for the task."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/completeness-not-established> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "completeness-not-established" ;
+    skos:prefLabel "Completeness not established"@en ;
+    skos:definition "Accepted evidence does not establish that all required inputs or scope are covered."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/structured-form-required> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "structured-form-required" ;
+    skos:prefLabel "Structured form required"@en ;
+    skos:definition "This decision requires a structured claim that the supplied prose or reading cannot establish."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/reliance> .
+
+<https://w3id.org/jeswr/awp#reason/excessive-scope> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "excessive-scope" ;
+    skos:prefLabel "Excessive scope"@en ;
+    skos:definition "The proposed disclosure includes data beyond what the permitted purpose needs."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/disclosure> .
+
+<https://w3id.org/jeswr/awp#result/minimal-disclosure> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "minimal-disclosure" ;
+    skos:prefLabel "Minimal disclosure"@en ;
+    skos:definition "No more data is disclosed than the task needs."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/disclosure> ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#reason/form-not-available> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "form-not-available" ;
+    skos:prefLabel "Form not available"@en ;
+    skos:definition "The required less-disclosing form cannot be produced under this configuration."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/disclosure> .
+
+<https://w3id.org/jeswr/awp#reason/rule-unbounded> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "rule-unbounded" ;
+    skos:prefLabel "Rule unbounded"@en ;
+    skos:definition "The derivation rule is not within the receiver’s bounded, accepted rule language."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/disclosure> .
+
+<https://w3id.org/jeswr/awp#reason/context-not-clear> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "context-not-clear" ;
+    skos:prefLabel "Context not clear"@en ;
+    skos:definition "The gate cannot establish that all context behind this exact free text may be disclosed."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/disclosure> .
+
+<https://w3id.org/jeswr/awp#reason/approval-required> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "approval-required" ;
+    skos:prefLabel "Approval required"@en ;
+    skos:definition "A principal or named decision maker must approve this exact action before it may proceed."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/outbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/approval-denied> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "approval-denied" ;
+    skos:prefLabel "Approval denied"@en ;
+    skos:definition "The required person refused approval of the exact held action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/outbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/limit-exceeded> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "limit-exceeded" ;
+    skos:prefLabel "Limit exceeded"@en ;
+    skos:definition "The proposed action exceeds an applicable operational or principal limit."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/outbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/budget-exceeded> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "budget-exceeded" ;
+    skos:prefLabel "Budget exceeded"@en ;
+    skos:definition "The proposed commitment exceeds the applicable cumulative budget."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/outbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/stopped-by-principal> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "stopped-by-principal" ;
+    skos:prefLabel "Stopped by principal"@en ;
+    skos:definition "The principal has stopped the agent, preventing further action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/outbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/evidence-invalid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "evidence-invalid" ;
+    skos:prefLabel "Evidence invalid"@en ;
+    skos:definition "The supplied support does not verify or differs from admitted evidence."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/accountability> .
+
+<https://w3id.org/jeswr/awp#reason/evidence-missing> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "evidence-missing" ;
+    skos:prefLabel "Evidence missing"@en ;
+    skos:definition "Required supporting evidence is absent or unavailable."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/accountability> .
+
+<https://w3id.org/jeswr/awp#reason/record-unavailable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "record-unavailable" ;
+    skos:prefLabel "Record unavailable"@en ;
+    skos:definition "The required durable record cannot be written, obtained or verified."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/accountability> .
+
+<https://w3id.org/jeswr/awp#reason/derivation-not-verified> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "derivation-not-verified" ;
+    skos:prefLabel "Derivation not verified"@en ;
+    skos:definition "The offered proof, recomputation or joint outcome has not verified for the requested derivation."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/accountability> .
+
+<https://w3id.org/jeswr/awp#reason/execution-failed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "execution-failed" ;
+    skos:prefLabel "Execution failed"@en ;
+    skos:definition "The executor observed a failure of the attempted effect."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/execution> .
+
+<https://w3id.org/jeswr/awp#reason/result-uncertain> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "result-uncertain" ;
+    skos:prefLabel "Result uncertain"@en ;
+    skos:definition "The observer cannot establish the outcome of an attempted effect."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/execution> .
+
+<https://w3id.org/jeswr/awp#result/intact> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "intact" ;
+    skos:prefLabel "Intact"@en ;
+    skos:definition "The message is intact, inside its time window, meant for this agent or for anyone, and its key was found through the identity profile in force."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/authority-valid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "authority-valid" ;
+    skos:prefLabel "Authority valid"@en ;
+    skos:definition "The sender's authority traces back to its principal, covers the request, and has not expired or been withdrawn."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/terms-acceptable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "terms-acceptable" ;
+    skos:prefLabel "Terms acceptable"@en ;
+    skos:definition "The agent can keep every prohibition and duty in the terms, and the terms allow the use it intends."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/fit-for-use> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "fit-for-use" ;
+    skos:prefLabel "Fit for use"@en ;
+    skos:definition "The item is good enough for the task."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/within-mandate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "within-mandate" ;
+    skos:prefLabel "Within mandate"@en ;
+    skos:definition "The principal's mandate allows this action for this purpose and party."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/recipient-established> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "recipient-established" ;
+    skos:prefLabel "Recipient established"@en ;
+    skos:definition "The recipient is established and accepted for this action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/terms-allow> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "terms-allow" ;
+    skos:prefLabel "Terms allow"@en ;
+    skos:definition "The terms on every item sent allow this use and recipient."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/within-limits> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "within-limits" ;
+    skos:prefLabel "Within limits"@en ;
+    skos:definition "The action is within the mandate's limits and budgets."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/approval-given> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "approval-given" ;
+    skos:prefLabel "Approval given"@en ;
+    skos:definition "An approval that meets CORE-E-7 was given for this exact action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/evidence-complete> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "evidence-complete" ;
+    skos:prefLabel "Evidence complete"@en ;
+    skos:definition "The message carries what its receiver needs to check it."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/established-earlier> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "established-earlier" ;
+    skos:prefLabel "Established earlier"@en ;
+    skos:definition "The answer was established earlier in the same conversation, and the entry names the earlier one."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/pass> .
+
+<https://w3id.org/jeswr/awp#result/no-action> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-action" ;
+    skos:prefLabel "No action"@en ;
+    skos:definition "The message proposes no action."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/not-applicable> .
+
+<https://w3id.org/jeswr/awp#result/no-claims> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-claims" ;
+    skos:prefLabel "No claims"@en ;
+    skos:definition "The message carries no claim to rely on."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/not-applicable> .
+
+<https://w3id.org/jeswr/awp#result/no-principal> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-principal" ;
+    skos:prefLabel "No principal"@en ;
+    skos:definition "The message is made on no one's behalf."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/not-applicable> .
+
+<https://w3id.org/jeswr/awp#result/no-data> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-data" ;
+    skos:prefLabel "No data"@en ;
+    skos:definition "The message carries no data that needs terms."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/not-applicable> .
+
+<https://w3id.org/jeswr/awp#result/no-personal-data> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes> ;
+    skos:notation "no-personal-data" ;
+    skos:prefLabel "No personal data"@en ;
+    skos:definition "The message carries no personal data."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/not-applicable> .
+
+# ---- Reason codes added by layer profiles and by the reference implementation ----
+# Each is narrower than a registry concept (CORE-X-2). A receiver that does not know one
+# acts on that broader concept (CORE-X-3).
+
+<https://answerableagents.org/ns/reason-codes/reference> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/reason-codes/reference/0.1> ;
+    skos:prefLabel "Reason codes added by profiles"@en ;
+    skos:definition "Reason codes that layer profiles and the reference implementation add to the Answerable Core registry. Each is narrower than a registry concept."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#9-reason-codes> .
+
+<https://w3id.org/jeswr/awp#reason/disallowed-header> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "disallowed-header" ;
+    skos:prefLabel "Disallowed header"@en ;
+    skos:definition "A JWS header contains a parameter this profile does not permit."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/malformed> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/15-authenticity.md> .
+
+<https://w3id.org/jeswr/awp#reason/capacity> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "capacity" ;
+    skos:prefLabel "Capacity"@en ;
+    skos:definition "The agent cannot keep the state this exchange needs, so it refuses before it asks for anything."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/interaction> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/20-baseline.md> .
+
+<https://w3id.org/jeswr/awp#reason/no-structured-content> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "no-structured-content" ;
+    skos:prefLabel "No structured content"@en ;
+    skos:definition "A signed message is required and the carriage holds no structured part."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md> .
+
+<https://w3id.org/jeswr/awp#reason/conflicting-structured-copies> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "conflicting-structured-copies" ;
+    skos:prefLabel "Conflicting structured copies"@en ;
+    skos:definition "The carriage holds more than one structured copy and they differ."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/malformed> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md> .
+
+<https://w3id.org/jeswr/awp#reason/human-parity-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "human-parity-mismatch" ;
+    skos:prefLabel "Human parity mismatch"@en ;
+    skos:definition "The copy meant for a person does not say the same thing as the structured copy."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/integrity> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/10-transport.md> .
+
+<https://w3id.org/jeswr/awp#reason/unsupported-profile> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "unsupported-profile" ;
+    skos:prefLabel "Unsupported profile"@en ;
+    skos:definition "The receiver does not implement the semantic profile the message names."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/unsupported-configuration> .
+
+<https://w3id.org/jeswr/awp#reason/grant-invalid> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "grant-invalid" ;
+    skos:prefLabel "Grant invalid"@en ;
+    skos:definition "The legacy grant fails structural, signature or binding checks."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/mandate-invalid> .
+
+<https://w3id.org/jeswr/awp#reason/grant-expired> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "grant-expired" ;
+    skos:prefLabel "Grant expired"@en ;
+    skos:definition "The legacy grant is outside its validity window."@en ;
+    skos:broader <https://answerableagents.org/ns/reason-codes/inbound-mandate> .
+
+<https://w3id.org/jeswr/awp#reason/grant-revoked> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "grant-revoked" ;
+    skos:prefLabel "Grant revoked"@en ;
+    skos:definition "The legacy grant has been explicitly revoked."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/mandate-withdrawn> .
+
+<https://w3id.org/jeswr/awp#reason/invalid-terms> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "invalid-terms" ;
+    skos:prefLabel "Invalid terms"@en ;
+    skos:definition "The operation’s offered terms fail its domain constraints."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/terms-not-acceptable> .
+
+<https://w3id.org/jeswr/awp#reason/no-acceptable-slot> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "no-acceptable-slot" ;
+    skos:prefLabel "No acceptable slot"@en ;
+    skos:definition "No proposed scheduling slot satisfies the applicable constraints."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/terms-not-acceptable> .
+
+<https://w3id.org/jeswr/awp#reason/fee-not-acceptable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "fee-not-acceptable" ;
+    skos:prefLabel "Fee not acceptable"@en ;
+    skos:definition "The proposed fee is outside the terms the principal accepts."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/terms-not-acceptable> .
+
+<https://w3id.org/jeswr/awp#reason/credentials-required> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "credentials-required" ;
+    skos:prefLabel "Credentials required"@en ;
+    skos:definition "The operation requires supporting credentials before it can proceed."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/evidence-missing> .
+
+<https://w3id.org/jeswr/awp#reason/amount-differs> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "amount-differs" ;
+    skos:prefLabel "Amount differs"@en ;
+    skos:definition "The payment amount differs from the accepted agreement or recorded order."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/no-agreement> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md> .
+
+<https://w3id.org/jeswr/awp#reason/payee-differs> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "payee-differs" ;
+    skos:prefLabel "Payee differs"@en ;
+    skos:definition "The payment payee differs from the accepted agreement or recorded order."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/no-agreement> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md> .
+
+<https://w3id.org/jeswr/awp#reason/receipt-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "receipt-mismatch" ;
+    skos:prefLabel "Receipt mismatch"@en ;
+    skos:definition "The payment receipt mismatch from the accepted agreement or recorded order."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/evidence-invalid> ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md> .
+
+<https://w3id.org/jeswr/awp#reason/approval-mismatch> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:topConceptOf <https://answerableagents.org/ns/reason-codes/reference> ;
+    skos:notation "approval-mismatch" ;
+    skos:prefLabel "Approval mismatch"@en ;
+    skos:definition "The message about to be signed differs from the approved intent or terms."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#reason/approval-required> .
+
+# ---- Results of a question (Answerable Core, section 5.3) ----
+
+<https://answerableagents.org/ns/results> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/results/0.1> ;
+    skos:prefLabel "Results of a question"@en ;
+    skos:definition "What can be true of one question about one message or one action. Answerable Core distinguishes these. An engine's verdicts are narrower."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#53-a-question-that-is-not-decided> .
+
+<https://answerableagents.org/ns/result/established> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/results> ;
+    skos:topConceptOf <https://answerableagents.org/ns/results> ;
+    skos:notation "established" ;
+    skos:prefLabel "Established"@en ;
+    skos:definition "The question is answered yes, with support."@en .
+
+<https://answerableagents.org/ns/result/not-established> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/results> ;
+    skos:topConceptOf <https://answerableagents.org/ns/results> ;
+    skos:notation "not-established" ;
+    skos:prefLabel "Not established"@en ;
+    skos:definition "The question is answered no, or not yet."@en .
+
+<https://answerableagents.org/ns/result/not-decided> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/results> ;
+    skos:topConceptOf <https://answerableagents.org/ns/results> ;
+    skos:notation "not-decided" ;
+    skos:prefLabel "Not decided"@en ;
+    skos:definition "The question could not be decided: a term was not understood, a lookup failed, or a required fact was missing. It never permits an admission or an action."@en .
+
+<https://answerableagents.org/ns/result/does-not-arise> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/results> ;
+    skos:topConceptOf <https://answerableagents.org/ns/results> ;
+    skos:notation "does-not-arise" ;
+    skos:prefLabel "Does not arise"@en ;
+    skos:definition "The agent itself has established that the question does not arise, and its record says why."@en .
+
+# ---- Verdicts (Answerable Decision Semantics, section 5.1) ----
+
+<https://answerableagents.org/ns/verdicts> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/verdicts/0.1> ;
+    skos:prefLabel "Verdicts of Answerable Decision Semantics"@en ;
+    skos:definition "The six verdicts a check of the standard engine can give. Each is narrower than one result of Answerable Core."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/06-decision-semantics.md#51-verdicts-and-outcomes> .
+
+<https://w3id.org/jeswr/awp#verdict/pass> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "pass" ;
+    skos:prefLabel "Pass"@en ;
+    skos:definition "The check's question is answered yes, with support."@en ;
+    skos:broader <https://answerableagents.org/ns/result/established> .
+
+<https://w3id.org/jeswr/awp#verdict/fail> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "fail" ;
+    skos:prefLabel "Fail"@en ;
+    skos:definition "The question is answered no."@en ;
+    skos:broader <https://answerableagents.org/ns/result/not-established> .
+
+<https://w3id.org/jeswr/awp#verdict/ask-more> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "ask-more" ;
+    skos:prefLabel "Ask more"@en ;
+    skos:definition "Inbound only. The question could be answered yes if the sender supplied something more."@en ;
+    skos:broader <https://answerableagents.org/ns/result/not-established> .
+
+<https://w3id.org/jeswr/awp#verdict/ask-principal> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "ask-principal" ;
+    skos:prefLabel "Ask principal"@en ;
+    skos:definition "Outbound only. The action is allowed only with step-up authorization by the principal or a designated approver."@en ;
+    skos:broader <https://answerableagents.org/ns/result/not-established> .
+
+<https://w3id.org/jeswr/awp#verdict/indeterminate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "indeterminate" ;
+    skos:prefLabel "Indeterminate"@en ;
+    skos:definition "The question could not be decided: a term was not understood, a lookup failed, or a required fact was missing."@en ;
+    skos:broader <https://answerableagents.org/ns/result/not-decided> .
+
+<https://w3id.org/jeswr/awp#verdict/not-applicable> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/verdicts> ;
+    skos:topConceptOf <https://answerableagents.org/ns/verdicts> ;
+    skos:notation "not-applicable" ;
+    skos:prefLabel "Not applicable"@en ;
+    skos:definition "The question does not arise for this message or action, and the check says why."@en ;
+    skos:broader <https://answerableagents.org/ns/result/does-not-arise> .
+
+# ---- Outcomes (Answerable Core, section 5.3) ----
+
+<https://answerableagents.org/ns/outcomes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/outcomes/0.1> ;
+    skos:prefLabel "Outcomes"@en ;
+    skos:definition "What an agent does once the questions about a message or an action are settled."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#53-a-question-that-is-not-decided> .
+
+<https://answerableagents.org/ns/outcomes/message> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "message" ;
+    skos:prefLabel "Outcome for a message"@en ;
+    skos:definition "The outcome of the questions about a message that arrived."@en .
+
+<https://answerableagents.org/ns/outcomes/action> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "action" ;
+    skos:prefLabel "Outcome for an action"@en ;
+    skos:definition "The outcome of the questions about an action that was proposed."@en .
+
+<https://w3id.org/jeswr/awp#gate-outcome/admit> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "admit" ;
+    skos:prefLabel "Admit"@en ;
+    skos:definition "The inbound gate admits the labelled message after every required check passes."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/message> .
+
+<https://w3id.org/jeswr/awp#gate-outcome/ask-more> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "ask-more" ;
+    skos:prefLabel "Ask more"@en ;
+    skos:definition "The gate requests curative evidence or clarification and does not admit or release the requested action."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/message> .
+
+<https://w3id.org/jeswr/awp#gate-outcome/refuse> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "refuse" ;
+    skos:prefLabel "Refuse"@en ;
+    skos:definition "The inbound gate declines the message; refused statements do not become factual support."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/message> .
+
+<https://w3id.org/jeswr/awp#gate-outcome/go> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "go" ;
+    skos:prefLabel "Go"@en ;
+    skos:definition "The outbound gate releases the exact checked action after its decision is durably recorded."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/action> .
+
+<https://w3id.org/jeswr/awp#gate-outcome/ask-principal> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "ask-principal" ;
+    skos:prefLabel "Ask principal"@en ;
+    skos:definition "The gate holds the exact action or message for the required principal’s decision."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/action> .
+
+<https://w3id.org/jeswr/awp#gate-outcome/stop> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/outcomes> ;
+    skos:notation "stop" ;
+    skos:prefLabel "Stop"@en ;
+    skos:definition "The outbound gate does not release the proposed action."@en ;
+    skos:broader <https://answerableagents.org/ns/outcomes/action> .
+
+# ---- Kinds of message (Answerable Core, section 4.2) ----
+
+<https://answerableagents.org/ns/message-kinds> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/message-kinds/0.1> ;
+    skos:prefLabel "Kinds of message"@en ;
+    skos:definition "The common set of message kinds. A domain profile may add kinds. A receiver that does not implement a kind answers unsupported-kind. It does not fall back to a broader kind."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/01-core.md#42-kinds-of-message> .
+
+<https://w3id.org/jeswr/awp#kind/describe> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "describe" ;
+    skos:prefLabel "Describe"@en ;
+    skos:definition "Ask a party to describe itself: the configurations and operations it supports."@en .
+
+<https://w3id.org/jeswr/awp#kind/description> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "description" ;
+    skos:prefLabel "Description"@en ;
+    skos:definition "The answer to describe."@en .
+
+<https://w3id.org/jeswr/awp#kind/propose> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "propose" ;
+    skos:prefLabel "Propose"@en ;
+    skos:definition "Propose terms, a configuration, or a counter-offer."@en .
+
+<https://w3id.org/jeswr/awp#kind/accept> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "accept" ;
+    skos:prefLabel "Accept"@en ;
+    skos:definition "Accept identified terms."@en .
+
+<https://w3id.org/jeswr/awp#kind/refuse> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "refuse" ;
+    skos:prefLabel "Refuse"@en ;
+    skos:definition "Decline, with a reason code."@en .
+
+<https://w3id.org/jeswr/awp#kind/challenge> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "challenge" ;
+    skos:prefLabel "Challenge"@en ;
+    skos:definition "Say what more is needed before a request can be admitted."@en .
+
+<https://w3id.org/jeswr/awp#kind/invoke> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "invoke" ;
+    skos:prefLabel "Invoke"@en ;
+    skos:definition "Ask for an operation to be performed."@en .
+
+<https://w3id.org/jeswr/awp#kind/deliver> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "deliver" ;
+    skos:prefLabel "Deliver"@en ;
+    skos:definition "Deliver data or a result."@en .
+
+<https://w3id.org/jeswr/awp#kind/receipt> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "receipt" ;
+    skos:prefLabel "Receipt"@en ;
+    skos:definition "State what was received or done."@en .
+
+<https://w3id.org/jeswr/awp#kind/unsupported> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "unsupported" ;
+    skos:prefLabel "Unsupported"@en ;
+    skos:definition "The request used something the receiver does not implement."@en .
+
+<https://w3id.org/jeswr/awp#kind/indeterminate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/message-kinds> ;
+    skos:topConceptOf <https://answerableagents.org/ns/message-kinds> ;
+    skos:notation "indeterminate" ;
+    skos:prefLabel "Indeterminate"@en ;
+    skos:definition "The receiver could not decide, and says why."@en .
+
+# ---- Checks (Answerable Decision Semantics and the reference architecture) ----
+
+<https://answerableagents.org/ns/checks> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/checks/0.1> ;
+    skos:prefLabel "Checks of the standard engine"@en ;
+    skos:definition "The checks of Answerable Decision Semantics and the settlement checks of the commitments layer, by the trace check identifiers of the reference architecture. A closed list: an engine that claims Answerable Decision Semantics runs these and no others."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/02-reference-architecture.md#trace-check-ids> .
+
+<https://answerableagents.org/ns/checks/inbound> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:topConceptOf <https://answerableagents.org/ns/checks> ;
+    skos:notation "inbound" ;
+    skos:prefLabel "Inbound checks"@en ;
+    skos:definition "The checks run on every message that arrives."@en .
+
+<https://answerableagents.org/ns/checks/outbound> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:topConceptOf <https://answerableagents.org/ns/checks> ;
+    skos:notation "outbound" ;
+    skos:prefLabel "Outbound checks"@en ;
+    skos:definition "The checks run on every action that is proposed."@en .
+
+<https://answerableagents.org/ns/checks/settlement> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:topConceptOf <https://answerableagents.org/ns/checks> ;
+    skos:notation "settlement" ;
+    skos:prefLabel "Settlement checks"@en ;
+    skos:definition "The checks run at the point of payment (CM-10 to CM-15)."@en .
+
+<https://w3id.org/jeswr/awp#check/integrity> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "integrity" ;
+    skos:prefLabel "Integrity"@en ;
+    skos:definition "Inbound. Is the message intact, in its time window, meant for this agent, and signed by a key found the right way?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/source> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "source" ;
+    skos:prefLabel "Source"@en ;
+    skos:definition "Inbound. Is each source accepted as an authority for its claims?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/authority> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "authority" ;
+    skos:prefLabel "Authority"@en ;
+    skos:definition "Inbound. Does the sender's authority trace back to its principal and cover the request?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/terms> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "terms" ;
+    skos:prefLabel "Terms"@en ;
+    skos:definition "Inbound. Can the agent keep the terms attached to the content, and do they allow the intended use?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/fitness> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "fitness" ;
+    skos:prefLabel "Fitness"@en ;
+    skos:definition "Inbound. Is each item good enough for the task?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/inbound> .
+
+<https://w3id.org/jeswr/awp#check/mandate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "mandate" ;
+    skos:prefLabel "Mandate"@en ;
+    skos:definition "Outbound. Does the principal's mandate allow this action for this purpose and party?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/recipient> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "recipient" ;
+    skos:prefLabel "Recipient"@en ;
+    skos:definition "Outbound. Is the recipient established and accepted for this action?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/disclosure> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "disclosure" ;
+    skos:prefLabel "Disclosure"@en ;
+    skos:definition "Outbound. Is no more disclosed than the task needs?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/data-terms> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "data-terms" ;
+    skos:prefLabel "Data terms"@en ;
+    skos:definition "Outbound. Do the terms on every item sent allow this use and recipient?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/limits-approval> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "limits-approval" ;
+    skos:prefLabel "Limits approval"@en ;
+    skos:definition "Outbound. Is the action within its limits, and approved where the mandate requires approval?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/evidence> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "evidence" ;
+    skos:prefLabel "Evidence"@en ;
+    skos:definition "Outbound. Does the message carry what its receiver needs to check it, and can the decision be recorded?"@en ;
+    skos:broader <https://answerableagents.org/ns/checks/outbound> .
+
+<https://w3id.org/jeswr/awp#check/P1> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P1" ;
+    skos:prefLabel "Payment agreement"@en ;
+    skos:definition "The payment agreement check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P2> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P2" ;
+    skos:prefLabel "Payment amount"@en ;
+    skos:definition "The payment amount check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P3> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P3" ;
+    skos:prefLabel "Payment payee"@en ;
+    skos:definition "The payment payee check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P4> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P4" ;
+    skos:prefLabel "Payment account binding"@en ;
+    skos:definition "The payment account binding check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P5> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P5" ;
+    skos:prefLabel "Payment mandate"@en ;
+    skos:definition "The payment mandate check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P6> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P6" ;
+    skos:prefLabel "Payment approval"@en ;
+    skos:definition "The payment approval check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P7> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P7" ;
+    skos:prefLabel "Payment once only"@en ;
+    skos:definition "The payment once only check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/P8> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "P8" ;
+    skos:prefLabel "Payment protocol scope"@en ;
+    skos:definition "The payment protocol scope check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+<https://w3id.org/jeswr/awp#check/receipt> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/checks> ;
+    skos:notation "receipt" ;
+    skos:prefLabel "Payment receipt match"@en ;
+    skos:definition "The payment receipt match check at settlement."@en ;
+    skos:broader <https://answerableagents.org/ns/checks/settlement> .
+
+# ---- Ways a derived statement is assured (derived data, section 5) ----
+
+<https://answerableagents.org/ns/assurances> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/assurances/0.1> ;
+    skos:prefLabel "Ways of assuring a derived statement"@en ;
+    skos:definition "The five ways a receiver can be assured of a derived statement."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/03-derived-data.md> .
+
+<https://w3id.org/jeswr/awp#assurance/by-source> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/assurances> ;
+    skos:topConceptOf <https://answerableagents.org/ns/assurances> ;
+    skos:notation "by-source" ;
+    skos:prefLabel "By source"@en ;
+    skos:definition "The original source applies the published rule to its own inputs and signs the result."@en .
+
+<https://w3id.org/jeswr/awp#assurance/recomputed> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/assurances> ;
+    skos:topConceptOf <https://answerableagents.org/ns/assurances> ;
+    skos:notation "recomputed" ;
+    skos:prefLabel "Recomputed"@en ;
+    skos:definition "The receiver repeats the published rule over the supplied admitted input statements."@en .
+
+<https://w3id.org/jeswr/awp#assurance/proved> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/assurances> ;
+    skos:topConceptOf <https://answerableagents.org/ns/assurances> ;
+    skos:notation "proved" ;
+    skos:prefLabel "Proved"@en ;
+    skos:definition "A registered proof verifier establishes only the specific bindings it reports for the result; authority and truth remain separate."@en .
+
+<https://w3id.org/jeswr/awp#assurance/joint> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/assurances> ;
+    skos:topConceptOf <https://answerableagents.org/ns/assurances> ;
+    skos:notation "joint" ;
+    skos:prefLabel "Joint"@en ;
+    skos:definition "Named parties compute under a declared joint protocol; its verified outcome and privacy assumptions are explicit."@en .
+
+<https://w3id.org/jeswr/awp#assurance/attested> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/assurances> ;
+    skos:topConceptOf <https://answerableagents.org/ns/assurances> ;
+    skos:notation "attested" ;
+    skos:prefLabel "Attested"@en ;
+    skos:definition "A deriver explicitly accepted for this rule and purpose signs its computed result."@en .
+
+# ---- Methods of production (reliance, RL-1) with their PROV-O reading ----
+
+<https://answerableagents.org/ns/methods> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/methods/0.1> ;
+    skos:prefLabel "Methods of production"@en ;
+    skos:definition "How a statement was produced. The source states its own method. A domain profile may add methods narrower than these."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/16b-reliance.md> .
+
+<https://answerableagents.org/ns/method/recorded-by-authority> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "recorded-by-authority" ;
+    skos:prefLabel "Recorded by an authority"@en ;
+    skos:definition "Taken from the records of the party that is the authority for the claim."@en ;
+    skos:scopeNote "PROV-O: the statement is a prov:Entity with prov:wasAttributedTo the authority."@en .
+
+<https://answerableagents.org/ns/method/measured> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "measured" ;
+    skos:prefLabel "Measured"@en ;
+    skos:definition "Read from an instrument or a system by the source."@en ;
+    skos:scopeNote "PROV-O: prov:wasGeneratedBy a measuring prov:Activity that prov:wasAssociatedWith the source."@en .
+
+<https://answerableagents.org/ns/method/reported-by-subject> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "reported-by-subject" ;
+    skos:prefLabel "Reported by the subject"@en ;
+    skos:definition "Stated by the party the claim is about."@en ;
+    skos:scopeNote "PROV-O: prov:wasAttributedTo the subject of the claim."@en .
+
+<https://answerableagents.org/ns/method/estimated> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "estimated" ;
+    skos:prefLabel "Estimated"@en ;
+    skos:definition "Worked out by the source without a published rule."@en ;
+    skos:scopeNote "PROV-O: prov:wasGeneratedBy a prov:Activity. PROV-O cannot say that no rule was applied: a missing plan shows nothing. The method concept is what says so."@en .
+
+<https://answerableagents.org/ns/method/derived> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "derived" ;
+    skos:prefLabel "Derived"@en ;
+    skos:definition "The result of applying a published rule to other statements."@en ;
+    skos:scopeNote "PROV-O: prov:wasDerivedFrom each input, and prov:wasGeneratedBy a prov:Activity that prov:used each input, with a prov:qualifiedAssociation whose prov:agent is the deriver and whose prov:hadPlan is the rule (DER-8)."@en .
+
+<https://answerableagents.org/ns/method/model-output> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/methods> ;
+    skos:topConceptOf <https://answerableagents.org/ns/methods> ;
+    skos:notation "model-output" ;
+    skos:prefLabel "Produced by a model"@en ;
+    skos:definition "Produced by a language model or other learned model."@en ;
+    skos:scopeNote "PROV-O: prov:wasGeneratedBy a prov:Activity that prov:wasAssociatedWith a prov:SoftwareAgent."@en .
+
+# ---- Permitted uses (usage control, odrl-rules) aligned to ODRL 2.2 ----
+
+<https://answerableagents.org/ns/uses> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/uses/0.1> ;
+    skos:prefLabel "Uses of data"@en ;
+    skos:definition "The actions the odrl-rules profile supports in permissions, prohibitions and duties, and how each maps to an ODRL 2.2 action. On the wire a policy carries the ODRL action. The hierarchy is the one ODRL gives, and prohibitions follow it. Permissions follow it too, except to the actions in the collection of actions that need a permission of their own."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
+
+<https://answerableagents.org/ns/use/use> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/uses> ;
+    skos:notation "use" ;
+    skos:prefLabel "Use"@en ;
+    skos:definition "Use the data in any way. Every other action is narrower than this, as in ODRL, so a prohibition of use prohibits them all. A permission to use does not reach the actions that need a permission of their own (UC-10)."@en ;
+    skos:exactMatch odrl:use .
+
+<https://answerableagents.org/ns/use/read> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:notation "read" ;
+    skos:prefLabel "Read"@en ;
+    skos:definition "Read the data."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:exactMatch odrl:read .
+
+<https://answerableagents.org/ns/use/store> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:notation "store" ;
+    skos:prefLabel "Store"@en ;
+    skos:definition "Keep the data beyond the current interaction."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:closeMatch odrl:archive .
+
+<https://answerableagents.org/ns/use/derive> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:notation "derive" ;
+    skos:prefLabel "Derive"@en ;
+    skos:definition "Make a derived statement from the data under a named rule."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:exactMatch odrl:derive .
+
+<https://answerableagents.org/ns/use/share> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:notation "share" ;
+    skos:prefLabel "Share"@en ;
+    skos:definition "Pass the data to a named party or kind of party. It is narrower than use, so a prohibition of use prohibits it. It needs a permission of its own: a permission to use never permits sharing (UC-10)."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:closeMatch odrl:distribute .
+
+<https://answerableagents.org/ns/use/aggregate> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:notation "aggregate" ;
+    skos:prefLabel "Aggregate"@en ;
+    skos:definition "Combine the data with other data into a result that covers many subjects or inputs."@en ;
+    skos:broader <https://answerableagents.org/ns/use/use> ;
+    skos:exactMatch odrl:aggregate .
+
+<https://answerableagents.org/ns/use/delete> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/uses> ;
+    skos:notation "delete" ;
+    skos:prefLabel "Delete"@en ;
+    skos:definition "Delete the data. Used in duties."@en ;
+    skos:exactMatch odrl:delete .
+
+<https://answerableagents.org/ns/use/inform> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/uses> ;
+    skos:topConceptOf <https://answerableagents.org/ns/uses> ;
+    skos:notation "inform" ;
+    skos:prefLabel "Inform"@en ;
+    skos:definition "Tell the assigner that something was done. Used in duties."@en ;
+    skos:exactMatch odrl:inform .
+
+<https://answerableagents.org/ns/uses/explicit> a skos:Collection ;
+    skos:prefLabel "Actions that need a permission of their own"@en ;
+    skos:definition "Actions that send data to a party that does not already hold it. A permission for a broader action never permits one of these or anything narrower than it. Only a permission that names the action does (UC-10). Prohibitions are not affected: they follow the hierarchy."@en ;
+    skos:member <https://answerableagents.org/ns/use/share> .
+
+# ---- Purposes aligned to the Data Privacy Vocabulary ----
+
+<https://answerableagents.org/ns/purposes> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/purposes/0.1> ;
+    skos:prefLabel "Purposes"@en ;
+    skos:definition "Common purposes that domain profiles hang their own purposes under, each mapped to a Data Privacy Vocabulary purpose. A purpose is matched as written or through skos:broader. It is never matched by resemblance."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/17-usage-control.md#odrl-rules> .
+
+<https://answerableagents.org/ns/purpose/service-provision> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes> ;
+    skos:notation "service-provision" ;
+    skos:prefLabel "Providing a service"@en ;
+    skos:definition "Doing what the principal or the other party asked for."@en ;
+    skos:exactMatch dpv:ServiceProvision .
+
+<https://answerableagents.org/ns/purpose/current-interaction> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:notation "current-interaction" ;
+    skos:prefLabel "The current interaction"@en ;
+    skos:definition "The purpose of the interaction in which the data arrived, and nothing after it. This is the default of CORE-E-3."@en ;
+    skos:broader <https://answerableagents.org/ns/purpose/service-provision> ;
+    skos:broadMatch dpv:RequestedServiceProvision .
+
+<https://answerableagents.org/ns/purpose/credit-checking> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes> ;
+    skos:notation "credit-checking" ;
+    skos:prefLabel "Checking credit"@en ;
+    skos:definition "Assessing whether a party can pay."@en ;
+    skos:exactMatch dpv-fin:CreditChecking .
+
+<https://answerableagents.org/ns/purpose/marketing> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes> ;
+    skos:notation "marketing" ;
+    skos:prefLabel "Marketing"@en ;
+    skos:definition "Promoting products or services."@en ;
+    skos:exactMatch dpv:Marketing .
+
+<https://answerableagents.org/ns/purpose/research> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes> ;
+    skos:notation "research" ;
+    skos:prefLabel "Research and development"@en ;
+    skos:definition "Research, including statistics over many subjects."@en ;
+    skos:exactMatch dpv:ResearchAndDevelopment .
+
+<https://answerableagents.org/ns/purpose/legal-compliance> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes> ;
+    skos:notation "legal-compliance" ;
+    skos:prefLabel "Meeting a legal duty"@en ;
+    skos:definition "Doing what a law or a regulator requires."@en ;
+    skos:exactMatch dpv:LegalCompliance .
+
+# ---- Purposes of the mortgage domain profile: how a domain profile adds purposes ----
+
+<https://answerableagents.org/ns/purposes/mortgage> a skos:ConceptScheme ;
+    owl:versionInfo "0.1" ;
+    dcterms:hasVersion <https://answerableagents.org/ns/vocab/purposes/mortgage/0.1> ;
+    skos:prefLabel "Purposes of the mortgage domain profile"@en ;
+    skos:definition "The purposes the mortgage domain profile defines. Each is narrower than a purpose in the common scheme or than another purpose here."@en ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .
+
+<https://w3id.org/jeswr/awp#purpose/mortgage-application> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes/mortgage> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes/mortgage> ;
+    skos:notation "mortgage-application" ;
+    skos:prefLabel "Mortgage application"@en ;
+    skos:definition "Assessing and deciding one application by one lender."@en ;
+    skos:broader <https://answerableagents.org/ns/purpose/service-provision> ;
+    skos:broadMatch dpv:RequestedServiceProvision ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .
+
+<https://w3id.org/jeswr/awp#purpose/credit-assessment> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes/mortgage> ;
+    skos:notation "credit-assessment" ;
+    skos:prefLabel "Credit assessment"@en ;
+    skos:definition "Assessing affordability within an application."@en ;
+    skos:broader <https://w3id.org/jeswr/awp#purpose/mortgage-application> ;
+    skos:broader <https://answerableagents.org/ns/purpose/credit-checking> ;
+    skos:broadMatch dpv-fin:CreditChecking ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .
+
+<https://w3id.org/jeswr/awp#purpose/product-search> a skos:Concept ;
+    skos:inScheme <https://answerableagents.org/ns/purposes/mortgage> ;
+    skos:topConceptOf <https://answerableagents.org/ns/purposes/mortgage> ;
+    skos:notation "product-search" ;
+    skos:prefLabel "Product search"@en ;
+    skos:definition "Finding products. Carries no personal data."@en ;
+    skos:broader <https://answerableagents.org/ns/purpose/service-provision> ;
+    skos:broadMatch dpv:ServiceProvision ;
+    dcterms:source <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/30-profile-mortgage.md#purposes> .

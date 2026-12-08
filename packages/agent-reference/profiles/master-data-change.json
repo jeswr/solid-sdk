@@ -72,10 +72,7 @@
   ],
   "personDecisions": [
     {
-      "action": "use",
-      "decider": {
-        "role": "finance-controller"
-      }
+      "action": "use"
     }
   ],
   "standIns": [

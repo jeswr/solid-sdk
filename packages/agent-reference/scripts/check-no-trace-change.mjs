@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
@@ -93,7 +94,7 @@ try {
     const lines = stdout
       .split("\n")
       .filter((line) => line.includes("live data paths ran; manifest:"));
-    if (lines.length !== 1 || !lines[0].endsWith("334 runs, 0 disagree, 5 blocked"))
+    if (lines.length !== 1 || !lines[0].endsWith("336 runs, 0 disagree, 5 blocked"))
       differences.push(`${scenario}: unexpected manifest totals in runner output`);
   }
   const before = json(root, manifestFile);

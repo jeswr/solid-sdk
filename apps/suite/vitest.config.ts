@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
 process.env.TZ = "Europe/London";
@@ -16,7 +18,17 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    server: { deps: { inline: ["@jeswr/y-solid"] } },
+    server: {
+      deps: {
+        inline: ["@jeswr/y-solid"],
+        // Load workspace packages no test mocks into as plain Node modules; see
+        // vitest.workspace-deps.ts.
+        external: externalWorkspaceDists(
+          fileURLToPath(new URL(".", import.meta.url)),
+          fileURLToPath(new URL("../../packages", import.meta.url)),
+        ),
+      },
+    },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
     setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
@@ -128,7 +140,7 @@ export default defineConfig({
         "src/apps/calendar/lib/quickadd/**/*.ts",
         "src/apps/mail/lib/mime/**/*.ts",
         "src/apps/drive/lib/sharing/**/*.ts",
-        "src/apps/drive/components/share-dialog.tsx",
+        "src/apps/drive/components/drive-share.tsx",
         "src/apps/drive/components/text-preview.tsx",
         "src/apps/drive/lib/upload/**/*.ts",
         "src/apps/chat/lib/text/**/*.ts",
@@ -236,13 +248,20 @@ export default defineConfig({
       ],
       exclude: ["src/apps/contacts/state/**/*.tsx"],
       reporter: ["text", "json", "json-summary"],
-      thresholds: {
-        perFile: true,
-        statements: 100,
-        branches: 100,
-        functions: 100,
-        lines: 100,
-      },
+      // A CI shard (SUITE_TEST_SHARD=<index>/<count>) runs part of the files, so it only
+      // records coverage in its blob report; the gate's suite-coverage job merges the
+      // shards (`vitest --merge-reports`) and applies these thresholds to the whole.
+      ...(process.env.SUITE_TEST_SHARD
+        ? {}
+        : {
+            thresholds: {
+              perFile: true,
+              statements: 100,
+              branches: 100,
+              functions: 100,
+              lines: 100,
+            },
+          }),
     },
   },
 });

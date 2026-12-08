@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { docContainerUrls } from "@jeswr/solid-docs/layout";
 import {
@@ -9,16 +10,20 @@ import {
   DialogTitle,
   Input,
 } from "@jeswr/suite-ui";
+import { DecorationSet } from "@tiptap/pm/view";
 import { type Editor, EditorContent, type JSONContent, useEditor } from "@tiptap/react";
 import { ySyncPluginKey, yUndoPluginKey, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDisplayNames } from "@/lib/profile/use-display-names";
-import { DocumentVersionPanel } from "../../../components/document-version-panel";
+import { copyDocument } from "../editor/copy";
 import { documentScopedFetch } from "../editor/document-fetch";
 import { baseExtensions } from "../editor/extensions";
 import type { DocumentPersistence } from "../editor/persistence";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
+import type { DocumentNode } from "../lib/diff";
 import { suggestionAction } from "../lib/editor/suggestions";
+import { versionDiffDecorations, versionDiffMarks } from "../lib/editor/version-diff";
+import { groupVersions } from "../lib/editor/version-groups";
 import { versionDisabledReason } from "../lib/editor/versions";
 import { type DocumentVersion, DocumentVersionStore, versionError } from "../lib/model/versions";
 import { Hint } from "./common";
@@ -58,25 +63,68 @@ export function VersionAction({
   );
 }
 
-export function VersionPreview({ json, http }: { json: JSONContent; http: typeof fetch }) {
+const PREVIEW_ATTRIBUTES = {
+  role: "textbox",
+  "aria-label": "Version preview",
+  "aria-readonly": "true",
+  tabindex: "0",
+};
+
+/** With `compare`, marks what changed from this version to that (current) document. */
+export function VersionPreview({
+  json,
+  http,
+  compare,
+}: {
+  json: JSONContent;
+  http: typeof fetch;
+  compare?: JSONContent | undefined;
+}) {
   const preview = useEditor(
     {
       immediatelyRender: false,
       extensions: baseExtensions(http),
       content: json,
       editable: false,
-      editorProps: {
-        attributes: {
-          role: "textbox",
-          "aria-label": "Version preview",
-          "aria-readonly": "true",
-          tabindex: "0",
-        },
-      },
+      editorProps: { attributes: PREVIEW_ATTRIBUTES },
     },
     [json, http],
   );
-  return <EditorContent editor={preview} />;
+  const [summary, setSummary] = useState<string>();
+  useEffect(() => {
+    if (!preview) return;
+    let decorations = DecorationSet.empty;
+    let message: string | undefined;
+    if (compare) {
+      try {
+        const marks = versionDiffMarks(preview.state.doc, compare as DocumentNode);
+        decorations = versionDiffDecorations(preview.state.doc, marks);
+        message =
+          marks.length === 0
+            ? "No changes since this version"
+            : marks.length === 1
+              ? "1 change since this version"
+              : `${marks.length} changes since this version`;
+      } catch {
+        // The diff library bounds its work; very large rewrites are not compared.
+        message = "These versions are too different to compare.";
+      }
+    }
+    preview.setOptions({
+      editorProps: { attributes: PREVIEW_ATTRIBUTES, decorations: () => decorations },
+    });
+    setSummary(message);
+  }, [preview, compare]);
+  return (
+    <>
+      {summary && (
+        <p role="status" className="docs-diff-summary">
+          {summary}
+        </p>
+      )}
+      <EditorContent editor={preview} />
+    </>
+  );
 }
 
 /** The preview owns an independent editor and never attaches a persistence provider. */
@@ -89,6 +137,7 @@ export function VersionHistory({
   close,
   naming,
   closeNaming,
+  openCopy,
 }: {
   runtime: DocumentPersistence;
   editor: Editor;
@@ -98,6 +147,8 @@ export function VersionHistory({
   close: () => void;
   naming: boolean;
   closeNaming: () => void;
+  /** Called with the new document's URL after "Make a copy" from a version. */
+  openCopy?: ((url: string) => void) | undefined;
 }) {
   const namingFocus = useDialogFocus();
   const restoreFocus = useDialogFocus();
@@ -124,6 +175,13 @@ export function VersionHistory({
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
+  // The current document as it was when the comparison was requested.
+  const compare = useMemo(
+    () => (showChanges && preview ? editor.getJSON() : undefined),
+    [showChanges, preview, editor],
+  );
+  const groups = useMemo(() => groupVersions(versions, Date.now()), [versions]);
   const heading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const request = useRef(0);
@@ -231,6 +289,18 @@ export function VersionHistory({
       setBusy(false);
     }
   };
+  const copyVersion = async (source: NonNullable<typeof runtime.stored>, content: JSONContent) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const copy = await copyDocument(runtime.store, source, runtime.session, content);
+      openCopy?.(copy.url);
+    } catch {
+      setError("We couldn't copy this version. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
   const restore = async (versions: DocumentVersionStore, content: JSONContent) => {
     setBusy(true);
     setError(undefined);
@@ -273,7 +343,7 @@ export function VersionHistory({
         {open &&
           selected &&
           (preview ? (
-            <VersionPreview json={preview} http={http} />
+            <VersionPreview json={preview} http={http} compare={compare} />
           ) : (
             <p role="status">
               {loading ? "Loading version…" : "This version couldn't be previewed."}
@@ -281,40 +351,90 @@ export function VersionHistory({
           ))}
       </PageCanvas>
       {open && (
-        <DocumentVersionPanel
-          className="docs-version-history"
-          headingId={headingId}
-          headingRef={heading}
-          close={close}
-          closeLabel="Back to editing"
-          listLabel="Document versions"
-          error={error}
-          loading={loading}
-          selectedId={selected?.url}
-          entries={versions.map((version) => ({
-            id: version.url,
-            created: version.created,
-            label: version.name,
-            author: displayName(version.creator),
-            authorId: version.creator,
-          }))}
-          choose={(id) => {
-            const version = versions.find((version) => version.url === id);
-            if (version) void choose(version);
-            else {
-              request.current++;
-              setSelected(undefined);
-              setPreview(undefined);
-              setLoading(false);
-              setError(undefined);
-            }
-          }}
-          restoreAction={
-            <VersionAction reason={reason} busy={busy || !preview} run={() => setConfirm(true)}>
-              Restore this version
-            </VersionAction>
-          }
-        />
+        <aside className="docs-version-history" aria-labelledby={headingId}>
+          <h2 id={headingId} ref={heading} tabIndex={-1}>
+            Version history
+          </h2>
+          <Button variant="ghost" onClick={close}>
+            Back to editing
+          </Button>
+          {error && <p role="alert">{error}</p>}
+          {loading && <p role="status">Loading versions…</p>}
+          <ul aria-label="Document versions">
+            <li>
+              <button
+                type="button"
+                aria-current={!selected ? "true" : undefined}
+                onClick={() => {
+                  request.current++;
+                  setSelected(undefined);
+                  setPreview(undefined);
+                  setLoading(false);
+                  setError(undefined);
+                }}
+              >
+                Current version
+              </button>
+            </li>
+          </ul>
+          {groups.map((group) => (
+            <section key={group.key} aria-label={group.label}>
+              <h3>{group.label}</h3>
+              <ul>
+                {group.versions.map((version) => (
+                  <li key={version.url}>
+                    <button
+                      type="button"
+                      aria-current={selected?.url === version.url ? "true" : undefined}
+                      onClick={() => void choose(version)}
+                    >
+                      {/* A space after each part keeps the accessible name from running together. */}
+                      <span>{version.name ?? "Autosaved"}</span>{" "}
+                      <time dateTime={version.created}>
+                        {group.key === "named"
+                          ? new Date(version.created).toLocaleString()
+                          : new Date(version.created).toLocaleTimeString([], {
+                              timeStyle: "short",
+                            })}
+                      </time>{" "}
+                      <small title={version.creator} aria-description={version.creator}>
+                        {displayName(version.creator)}
+                      </small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {selected && (
+            <div className="docs-version-actions">
+              <Button
+                variant="outline"
+                aria-pressed={showChanges}
+                aria-disabled={!preview}
+                onClick={() => {
+                  if (preview) setShowChanges((shown) => !shown);
+                }}
+              >
+                Show changes
+              </Button>
+              <VersionAction reason={reason} busy={busy || !preview} run={() => setConfirm(true)}>
+                Restore this version
+              </VersionAction>
+              {runtime.stored && preview && (
+                <VersionAction
+                  reason={runtime.online ? undefined : "Reconnect to make a copy"}
+                  busy={busy}
+                  run={() =>
+                    void copyVersion(runtime.stored as NonNullable<typeof runtime.stored>, preview)
+                  }
+                >
+                  Make a copy
+                </VersionAction>
+              )}
+            </div>
+          )}
+        </aside>
       )}
       <Dialog
         open={naming}

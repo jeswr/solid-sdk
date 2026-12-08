@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Claude Fable 5.2 (Brief 60-45)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -14,13 +15,13 @@ const trace = (scenario, config, layers, core = 'scripted') => ({
   generated: { core },
 });
 
-function site(conformance) {
+function site(conformance, specs) {
   const context = createContext({
     location: { hash: '' },
     window: {
       AGENT_EXPLORER_DATA: {
         model,
-        specs: [{ id: doc, title: 'Conformance', markdown }],
+        specs: specs ?? [{ id: doc, title: 'Conformance', markdown }],
         traces: [
           trace('mortgage-core', 'baseline', {}),
           { ...trace('mortgage-over-ask', 'baseline', {}), path: { index: 1 } },
@@ -44,7 +45,7 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   const root = {};
   AX.render.conformance(root);
   const html = root.innerHTML;
-  const required = markdown.split('### Required scenarios')[1].split('### Scenarios for other suites')[0];
+  const required = markdown.split('### Required scenarios')[1].split('### Scenarios for other profiles')[0];
   const ids = Array.from(required.matchAll(/^\| `([a-z-]+)` \|/gm), (match) => match[1]);
   assert.equal(ids.length, 9);
   for (const id of ids) assert.ok(html.includes(`<code>${id}</code>`), id);
@@ -56,10 +57,10 @@ test('Conformance lists the baseline scenarios from the spec with or without rea
   assert.match(html, /level 1[^<]*both sides of every exchange are run by the same code base/i);
 });
 
-test('Conformance reports each suite scenario under the configuration the spec calls for', () => {
+test('Conformance reports each profile scenario under the configuration the spec calls for', () => {
   const root = {};
   site().render.conformance(root);
-  const html = root.innerHTML.split('Scenarios for other suites')[1];
+  const html = root.innerHTML.split('Scenarios for other profiles')[1];
   for (const suite of ['email', 'mcp', 'a2a', 'by-reference-solid', 'aggregate-mpc', 'regulator-claim', 'by-query', 'zk-query-proof']) {
     assert.ok(html.includes(`<code>${suite}</code>`), suite);
   }
@@ -92,6 +93,29 @@ test('Conformance counts matrix statuses and links outstanding rows to actual Sp
   assert.doesNotMatch(root.innerHTML, /CF-1<\/a>|Satisfied example/);
   AX.render.specs(root, { doc });
   assert.match(root.innerHTML, /id="cf-8"[^]*?CF-8\./);
+});
+
+test('a saved 01-core link to a clause that moved opens the document that defines it now', () => {
+  const ids = ['01-core', '02-reference-architecture', '06-decision-semantics'];
+  const specs = ids.map((id) => ({ id, title: id, markdown: read(`../../../docs/specs/agent/${id}.md`) }));
+  const AX = site(undefined, specs);
+  const shown = (at) => {
+    const root = {};
+    AX.render.specs(root, { doc: '01-core', at });
+    assert.ok(root.innerHTML.includes(` id="${at}"`), at);
+    return /href="#\/specs\?doc=([\w-]+)" aria-current="page"/.exec(root.innerHTML)[1];
+  };
+  assert.equal(shown('core-in-4'), '06-decision-semantics');
+  assert.equal(shown('core-out-2a'), '06-decision-semantics');
+  assert.equal(shown('core-c-5'), '06-decision-semantics');
+  assert.equal(shown('core-c-6'), '02-reference-architecture');
+  assert.equal(shown('core-k-5'), '02-reference-architecture');
+  assert.equal(shown('core-k-4'), '01-core');
+  assert.equal(shown('core-e-4'), '01-core');
+  // Without the target document in the bundle, the link still opens what was asked for.
+  const root = {};
+  site(undefined, specs.slice(0, 1)).render.specs(root, { doc: '01-core', at: 'core-in-4' });
+  assert.match(root.innerHTML, /href="#\/specs\?doc=01-core" aria-current="page"/);
 });
 
 test('the Conformance script, navigation and Home guide point to the view', () => {

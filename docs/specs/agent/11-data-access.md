@@ -1,3 +1,6 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k) -->
@@ -24,7 +27,7 @@ Draft 0.5, 13 November 2026. Layer: plumbing.
 
 A message can hand over data in more than one way. It can carry the data. It can carry a
 pointer and a right to read. It can carry the answer to a question instead of the data the
-answer came from, worked out by one holder or by several together. A data access suite
+answer came from, worked out by one holder or by several together. A data access profile
 fixes which of these an exchange uses, and what each side must do.
 
 An answer to a question is a derived statement. What one is, and how a receiver comes to
@@ -35,7 +38,7 @@ The choice changes what is disclosed, so it is the main lever of the outbound di
 check (CORE-OUT-4). It does not change who is believed. The evidence, terms of use and
 provenance parts always describe the thing actually conveyed (CORE-M-9).
 
-## What a data access suite must define
+## What a data access profile must define
 
 - **DA-1. Form.** Whether content travels by value or by reference, whether it can be a
   derived statement, and which kinds of assurance of a derivation it supplies (DER-10).
@@ -55,33 +58,36 @@ provenance parts always describe the thing actually conveyed (CORE-M-9).
 Outbound disclosure and conditions of use. Inbound trust framework and reliance, for the evidence of what was
 conveyed.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `by-value` | By value | Baseline | | This work |
-| `by-reference-solid` | By reference on Solid | Defined | Solid access grants, Linked Web Storage | Community draft, working draft |
-| `by-query` | By query | Defined | SPARQL, DCAT catalog records | Standard |
-| `aggregate-mpc` | Joint computation | Defined | Additive secret sharing, signed input attestations | Research |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `by-value` | By value | Baseline | | This work | `https://answerableagents.org/ns/profile/data-access/by-value` |
+| `by-reference-solid` | By reference on Solid | Defined | Solid access grants, Linked Web Storage | Community draft, working draft | `https://answerableagents.org/ns/profile/data-access/by-reference-solid` |
+| `by-query` | By query | Defined | SPARQL, DCAT catalog records | Standard | `https://answerableagents.org/ns/profile/data-access/by-query` |
+| `aggregate-mpc` | Joint computation | Defined | Additive secret sharing, signed input attestations | Research | `https://answerableagents.org/ns/profile/data-access/aggregate-mpc` |
 
 ### `by-value`
 
 The content part holds the data. The sender's disclosure check reduces it first: a figure
 instead of a document, a summary instead of a list. What is sent is in the receiver's hands
 from then on, and only the terms of use and the receiver's own gate govern it. This is the
-simplest form and the one that discloses most, which is why the other suites exist.
+simplest form and the one that discloses most, which is why the other profiles exist.
 
 ### `by-reference-solid`
 
-The data stays in a pod. The sender's outbound gate does two things as one action: it grants
-the receiver read access to the resource, and it sends a pointer with the terms of use. The
-five outbound checks run on "change who can read this" exactly as they run on "send this".
+The data stays in a pod. The sender does two things as one action: it grants
+the receiver read access to the resource, and it sends a pointer with the terms of use.
+What Answerable Core requires before an action (CORE-E-4) applies to "change who can read
+this" exactly as it applies to "send this". Under Answerable Decision Semantics, the five
+outbound checks run on both.
 
 - The grant MUST be no wider than the terms: same resource, same party, same period.
-- The receiver's read of the pod is an inbound message and passes its five checks.
+- The receiver's read of the pod is an inbound message. What it returns is admitted only as
+  CORE-E-1 requires. Under Answerable Decision Semantics it passes the five inbound checks.
 - Withdrawing the grant ends access to the source. It does not undo copies the receiver was
   permitted to make, so the terms of use MUST say whether copying is allowed.
-- The pod's operator sees each read. The suite's description says so (DA-2).
+- The pod's operator sees each read. The profile's description says so (DA-2).
 
 ### `by-query`
 
@@ -96,7 +102,7 @@ derivation record. The rule is a query in the rule language of DER-5.
   original statement from the party it describes, and the index is only the route. Each row
   that the asker will rely on MUST be checkable against the source that signed it.
 - Asked of a pod or another agent that holds statements from others, the answer is
-  `proved` when the configuration's authenticity suite can prove it, and `attested`
+  `proved` when the configuration's authenticity profile can prove it, and `attested`
   otherwise.
 
 A holder answers a query only under a grant it has signed. There are two kinds, and a
@@ -321,9 +327,9 @@ partial sums and gets the total. No share and no partial sum says anything on it
   (DER-22); and a digest of the holder's signed commitment in the computation. It does not
   state the value. A party that only computes signs no attestation. The holder MUST NOT
   commit a statement past its expiry or observed before the question's `notBefore`, and
-  MUST refer only to a statement of completeness that is fit under its reliance profile
+  MUST refer only to a statement of completeness that is fit under its reliance rules
   for that kind, within the same floor and not past its expiry. The weakest method is
-  read from the holder's reliance profile for the item, where unlisted methods rank below
+  read from the holder's reliance rules for the item, where unlisted methods rank below
   listed ones; if two different methods cannot be ranked against each other, the holder
   MUST refuse to attest rather than choose one.
 - **DA-10. Attestations reach the receiver.** Each holder sends its attestation with its
@@ -346,12 +352,12 @@ difference from `by-value`, where the receiver would see every statement.
 ## Proofs are in another layer
 
 Showing part of a signed statement, and proving a query result without showing the
-statements, are suites of the authenticity layer, because what they change is how a
+statements, are profiles of the authenticity layer, because what they change is how a
 statement is tied to its source. They supply the `proved` assurance. A configuration that
-uses them pairs `by-value` or `by-query` here with that authenticity suite.
+uses them pairs `by-value` or `by-query` here with that authenticity profile.
 
 ## Open questions
 
 - Private lookup, where even the index does not learn the question. Oblivious HTTP hides who
   is asking. Private information retrieval hides what is asked. Neither is drafted here.
-- Whether `by-reference` needs a second suite for stores that are not Solid pods.
+- Whether `by-reference` needs a second profile for stores that are not Solid pods.

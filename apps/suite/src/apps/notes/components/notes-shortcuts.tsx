@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useState } from "react";
 import { ShortcutHelpSheet } from "@/shell/shortcuts/help-sheet";
@@ -53,8 +54,11 @@ export function NotesShortcuts({
     const list = targets();
     if (list.length) void state.run(action(list), list);
   };
+  // Open menus and listboxes own their keys (typeahead): a letter typed there is not a shortcut.
   const available = () =>
-    !document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]');
+    !document.querySelector(
+      '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]',
+    ) && !document.activeElement?.closest('[role="menu"], [role="menuitem"], [role="listbox"]');
   const moveFocus = (direction: number) => {
     const index = notes.findIndex((note) => note.url === focused);
     const next =

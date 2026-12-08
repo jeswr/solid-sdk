@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -49,7 +50,7 @@ interface ChatContextValue {
   invalidate: () => void;
   trackRooms: (rooms: JoinedRoom[]) => void;
   outbox: Outgoing[];
-  send: (room: string, text: string) => void;
+  send: (room: string, text: string, inReplyTo?: string) => void;
   retrySend: (id: string) => void;
   discard: (id: string) => void;
   acknowledge: (ids: ReadonlySet<string>) => void;
@@ -334,7 +335,7 @@ export function useSend(url: string) {
     error: undefined,
     retry: chat.retrySend,
     discard: chat.discard,
-    send: (text: string) => chat.send(url, text),
+    send: (text: string, inReplyTo?: string) => chat.send(url, text, inReplyTo),
   };
 }
 export function useUnread() {
@@ -373,6 +374,11 @@ export function useChatActions() {
           new CustomEvent(INVITATIONS_JOINED, { detail: { webId: client.webId } }),
         );
         invalidate();
+      },
+      async addMembers(url: string, people: readonly string[]) {
+        const room = await client.addMembers(url, people);
+        invalidate();
+        return room;
       },
       async leave(url: string) {
         await client.leave(url);

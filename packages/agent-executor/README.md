@@ -21,7 +21,8 @@ call the send binding, reserve a commitment or consume a provider attempt.
 
 `createOutboxProjector` and `createExecutor` require the same pure, trusted
 `summarize(renderable)` callback. The projector checks the release's preview against
-that summary and renders the channel wire. `composeApprovalPreview` places the one-line
+that summary and renders the channel wire. It refuses a binding with no `send.preview`
+function as `unsupported-binding` before the gate is asked to sign. `composeApprovalPreview` places the one-line
 summary under `What the gate decided:`, followed by a blank line and the exact channel
 preview. The heading is reserved and the composed text must fit 16,384 characters.
 `approvalPreview(summary, binding, wire, renderable)` is the exact check both use: a host

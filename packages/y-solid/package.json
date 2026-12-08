@@ -67,7 +67,7 @@
     "@types/n3": "^1.26.1",
     "@types/node": "^20",
     "typescript": "^5",
-    "vitest": "^4.1.8",
+    "vitest": "^4.1.11",
     "yjs": "13.6.27",
     "y-indexeddb": "9.0.12"
   },

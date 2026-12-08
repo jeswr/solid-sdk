@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { isTriggerSlug, type TriggerSlug } from "@jeswr/solid-health-diary";
 import { NS } from "@jeswr/suite-vocab";
@@ -13,6 +14,13 @@ export interface DiaryPreferences {
   trigger: TriggerSlug;
 }
 export const DEFAULT_DIARY_PREFERENCES: DiaryPreferences = { enabled: false, trigger: "gluten" };
+/** The settings file was read but holds a value this build does not know (not a transport failure). */
+export class DiarySettingsInvalidError extends TypeError {
+  constructor() {
+    super("Invalid diary trigger class");
+    this.name = "DiarySettingsInvalidError";
+  }
+}
 class DiaryPreferenceFields extends TermWrapper {
   get enabled() {
     return (
@@ -54,7 +62,7 @@ export function createDiaryPreferencesStore(
   async function read(): Promise<DiaryPreferences> {
     const loaded = await document();
     const fields = new DiaryPreferenceFields(`${url}#it`, loaded.document, DataFactory);
-    if (!isTriggerSlug(fields.trigger)) throw new TypeError("Invalid diary trigger class");
+    if (!isTriggerSlug(fields.trigger)) throw new DiarySettingsInvalidError();
     return { enabled: fields.enabled, trigger: fields.trigger };
   }
   async function save(preferences: DiaryPreferences) {
@@ -76,5 +84,20 @@ export function createDiaryPreferencesStore(
     await confirm(url, written);
     return preferences;
   }
-  return { read, save, url };
+  /**
+   * Recover from settings this build cannot read. Re-reads first: if another app or a newer
+   * build has since written settings this build understands, they are kept rather than replaced
+   * with the defaults. Otherwise the trigger is reset and the stored on/off choice is kept.
+   */
+  async function reset(): Promise<DiaryPreferences> {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof DiarySettingsInvalidError)) throw error;
+    }
+    const loaded = await document();
+    const { enabled } = new DiaryPreferenceFields(`${url}#it`, loaded.document, DataFactory);
+    return save({ enabled, trigger: DEFAULT_DIARY_PREFERENCES.trigger });
+  }
+  return { read, save, reset, url };
 }

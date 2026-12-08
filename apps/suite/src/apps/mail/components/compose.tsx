@@ -1,15 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
+import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
+import { Paperclip } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { decodeRef, encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
-import { mailErrorMessage } from "../lib/client";
-import type { SavedDraft } from "../lib/model";
+import type { RecentRecipient } from "../lib/address";
+import {
+  isReplyMode,
+  mailErrorMessage,
+  type ReplyMode,
+  recentCorrespondents,
+  replyPrefill,
+} from "../lib/client";
+import { type DraftAttachment, MailError, type SavedDraft } from "../lib/model";
 import { useMail } from "../state/mail-context";
+import { RecipientField } from "./recipient-field";
 
 /**
  * Comma, semicolon or newline separated addresses; a `Name <a@b>` form keeps the address, and
@@ -47,21 +56,55 @@ interface Fields {
 }
 const EMPTY: Fields = { to: "", cc: "", subject: "", text: "" };
 
+const HEADINGS: Record<ReplyMode, string> = {
+  reply: "Reply",
+  all: "Reply all",
+  forward: "Forward",
+};
+
 /** Remounts the form whenever the draft changes, so a new message never inherits an old one. */
 export function ComposePage() {
-  const requested = useSearchParams().get("draft");
-  return <ComposeForm key={requested ?? "new"} requested={requested} />;
+  const params = useSearchParams();
+  const requested = params.get("draft");
+  const reply = requested ? null : params.get("reply");
+  const mode = params.get("mode") ?? "reply";
+  return (
+    <ComposeForm
+      key={requested ?? (reply ? `${mode}:${reply}` : "new")}
+      requested={requested}
+      reply={reply}
+      mode={mode}
+    />
+  );
 }
-function ComposeForm({ requested }: { requested: string | null }) {
-  const { client, account, invalidate, session } = useMail();
+function ComposeForm({
+  requested,
+  reply,
+  mode,
+}: {
+  requested: string | null;
+  reply: string | null;
+  mode: string;
+}) {
+  const { client, account: current, invalidate, session } = useMail();
   const router = useRouter();
   const editing = draftRef(requested);
+  const answering = isReplyMode(mode) ? draftRef(reply) : null;
   const [saved, setSaved] = useState<SavedDraft | null>(null);
+  /** A reply is saved in the answered message's account; it joins that conversation. */
+  const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
+  const [people, setPeople] = useState<readonly RecentRecipient[]>([]);
+  /** Recent mail is read only once someone types an address; it can be a large read. */
+  const [wantPeople, setWantPeople] = useState(false);
   const [fields, setFields] = useState<Fields>(EMPTY);
   const [savedFields, setSavedFields] = useState<Fields>(EMPTY);
-  const [status, setStatus] = useState<"loading" | "ready" | "missing">(
-    editing ? "loading" : requested ? "missing" : "ready",
+  const [files, setFiles] = useState<DraftAttachment[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  const [loadError, setLoadError] = useState("");
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "unanswerable" | "failed">(
+    editing || answering ? "loading" : requested ? "missing" : reply ? "unanswerable" : "ready",
   );
+  const account = target?.account ?? current;
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const [error, setError] = useState("");
@@ -75,16 +118,67 @@ function ComposeForm({ requested }: { requested: string | null }) {
     subject: useId(),
     text: useId(),
     note: useId(),
+    files: useId(),
     error: useId(),
   };
   const described = error ? ids.error : undefined;
+  useEffect(() => {
+    if (!answering || !isReplyMode(mode)) return;
+    let live = true;
+    void replyPrefill(client, answering, mode).then(
+      (prefill) => {
+        if (!live) return;
+        setTarget({
+          account: prefill.account,
+          ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
+        });
+        setFields({
+          to: prefill.to.join(", "),
+          cc: prefill.cc.join(", "),
+          subject: prefill.subject,
+          text: prefill.text,
+        });
+        setStatus("ready");
+      },
+      (failure: unknown) => {
+        if (!live) return;
+        // Only a message that is gone (or a malformed link) is "not here"; others are errors.
+        if (
+          (failure instanceof MailError && failure.code === "not-found") ||
+          failure instanceof TypeError
+        )
+          setStatus("unanswerable");
+        else {
+          setLoadError(mailErrorMessage(failure));
+          setStatus("failed");
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, answering, mode]);
+  useEffect(() => {
+    if (!wantPeople) return;
+    let live = true;
+    void recentCorrespondents(client, account).then(
+      (found) => live && setPeople(found),
+      // Suggestions are optional; the fields still take typed addresses.
+      () => live && setPeople([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, account, wantPeople]);
   useEffect(() => {
     if (!editing) return;
     let live = true;
     void client.draft(editing).then(
       (draft) => {
         if (!live) return;
+        setTarget({ account: client.accountOf(draft.iri) });
         setSaved({ iri: draft.iri, etag: draft.etag });
+        setFiles(draft.attachments);
         const next = {
           to: draft.to.join(", "),
           cc: draft.cc.join(", "),
@@ -101,8 +195,10 @@ function ComposeForm({ requested }: { requested: string | null }) {
       live = false;
     };
   }, [client, editing]);
-  const change = (key: keyof Fields) => (value: string) =>
+  const change = (key: keyof Fields) => (value: string) => {
+    if (key === "to" || key === "cc") setWantPeople(true);
     setFields((current) => ({ ...current, [key]: value }));
+  };
   const sendAvailable =
     session.mode === "demo" &&
     status === "ready" &&
@@ -116,6 +212,7 @@ function ComposeForm({ requested }: { requested: string | null }) {
         cc: parseRecipients(fields.cc),
         subject: fields.subject,
         text: fields.text,
+        ...(!saved && target?.inReplyTo ? { inReplyTo: target.inReplyTo } : {}),
       },
       saved ?? undefined,
     );
@@ -163,6 +260,51 @@ function ComposeForm({ requested }: { requested: string | null }) {
       setBusy(false);
     }
   };
+  /** Attaching saves a new message as a draft first: files live with a saved draft. */
+  const attach = async (list: File[]) => {
+    if (busy || sending.current || list.length === 0) return;
+    setBusy(true);
+    setError("");
+    let next = saved;
+    try {
+      next ??= await persist();
+      for (const file of list) {
+        next = await client.attachToDraft(next, file);
+        setSaved(next);
+      }
+      toast(list.length === 1 ? "File attached" : `${list.length} files attached`);
+    } catch (failure) {
+      setError(mailErrorMessage(failure));
+    } finally {
+      if (next) {
+        const current = next;
+        await client.draft(current.iri).then(
+          (draft) => setFiles(draft.attachments),
+          () => undefined,
+        );
+        invalidate();
+        // A new draft gets its own URL, which reloads exactly what was saved.
+        if (!saved) router.replace(`/mail/compose?draft=${encodeRef(current.iri)}`);
+      }
+      setBusy(false);
+    }
+  };
+  const detach = async (file: DraftAttachment) => {
+    if (busy || sending.current || !saved) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { leftover, ...next } = await client.detachFromDraft(saved, file.url);
+      setSaved(next);
+      setFiles((current) => current.filter((item) => item.url !== file.url));
+      if (leftover) toast("Removed from the draft. The stored copy couldn't be deleted.");
+      invalidate();
+    } catch (failure) {
+      setError(mailErrorMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
   const discard = async () => {
     if (busy || sending.current) return;
     if (!saved) {
@@ -181,6 +323,28 @@ function ComposeForm({ requested }: { requested: string | null }) {
       setBusy(false);
     }
   };
+  if (status === "failed")
+    return (
+      <div className="mail-page mail-compose">
+        <AppHeading className="mail-page-title">Couldn't open this message</AppHeading>
+        <p className="mail-error" role="alert">
+          {loadError}
+        </p>
+        <a className="mail-action-link" href="/mail/compose">
+          Start a new message
+        </a>
+      </div>
+    );
+  if (status === "unanswerable")
+    return (
+      <div className="mail-page mail-compose">
+        <AppHeading className="mail-page-title">This message isn't here any more</AppHeading>
+        <p className="mail-muted">It may have been deleted, or the link is incomplete.</p>
+        <a className="mail-action-link" href="/mail/compose">
+          Start a new message
+        </a>
+      </div>
+    );
   if (status === "missing")
     return (
       <div className="mail-page mail-compose">
@@ -194,7 +358,11 @@ function ComposeForm({ requested }: { requested: string | null }) {
   return (
     <div className="mail-page mail-compose">
       <AppHeading className="mail-page-title">
-        {saved || editing ? "Edit draft" : "New message"}
+        {saved || editing
+          ? "Edit draft"
+          : answering && isReplyMode(mode)
+            ? HEADINGS[mode]
+            : "New message"}
       </AppHeading>
       {status === "loading" ? (
         <p className="mail-muted" role="status">
@@ -213,25 +381,25 @@ function ComposeForm({ requested }: { requested: string | null }) {
           }}
         >
           <Label htmlFor={ids.to}>To</Label>
-          <Input
+          <RecipientField
             id={ids.to}
             readOnly={busy}
             aria-invalid={error ? true : undefined}
             aria-describedby={described}
             value={fields.to}
-            onChange={(event) => change("to")(event.target.value)}
+            onValueChange={change("to")}
+            people={people}
             placeholder="name@example.org, …"
-            autoComplete="off"
           />
           <Label htmlFor={ids.cc}>Cc</Label>
-          <Input
+          <RecipientField
             id={ids.cc}
             readOnly={busy}
             aria-invalid={error ? true : undefined}
             aria-describedby={described}
             value={fields.cc}
-            onChange={(event) => change("cc")(event.target.value)}
-            autoComplete="off"
+            onValueChange={change("cc")}
+            people={people}
           />
           <Label htmlFor={ids.subject}>Subject</Label>
           <Input
@@ -248,6 +416,53 @@ function ComposeForm({ requested }: { requested: string | null }) {
             value={fields.text}
             onChange={(event) => change("text")(event.target.value)}
           />
+          <section className="mail-compose-files" aria-label="Attachments">
+            {files.length > 0 && (
+              <ul>
+                {files.map((file) => (
+                  <li key={file.url}>
+                    <span>
+                      {file.name} <span className="mail-muted">· {formatBytes(file.size)}</span>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-disabled={busy}
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => void detach(file)}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <label htmlFor={ids.files} className="mail-visually-hidden">
+              Files to attach
+            </label>
+            <input
+              id={ids.files}
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                const chosen = [...(event.target.files ?? [])];
+                event.target.value = "";
+                void attach(chosen);
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              aria-disabled={busy}
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip size={16} aria-hidden="true" />
+              Attach files
+            </Button>
+          </section>
           {error && (
             <p id={ids.error} ref={errorRef} className="mail-error" role="alert" tabIndex={-1}>
               {error}

@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Check, MessageSquare, MoreVertical, X } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { COMMENT_FILTERS, type CommentFilter } from "../lib/editor/comment-navigation";
 import type { CommentAnchor, CommentThread, DocumentComment } from "../lib/model/comments";
 import { ModifiedTime } from "./modified-time";
 import { VersionAction } from "./version-history";
@@ -79,6 +81,8 @@ export interface CommentActions {
   edit: (comment: DocumentComment, text: string) => Promise<boolean>;
   delete: (comment: DocumentComment) => Promise<boolean>;
   resolve: (root: DocumentComment, resolved: boolean) => Promise<boolean>;
+  /** Copies the thread's `#comment=<uuid>` link. */
+  copyLink: (root: DocumentComment) => void;
 }
 function CommentMessage({
   comment,
@@ -109,7 +113,7 @@ function CommentMessage({
           {authorName}
         </span>
         <ModifiedTime value={comment.created} />
-        {(own || (root && comment.resolved)) && (
+        {(own || root) && (
           <div
             className="docs-comment-menu"
             role="toolbar"
@@ -134,6 +138,19 @@ function CommentMessage({
             </Button>
             {menu && (
               <div className="docs-comment-menu-items">
+                {root && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setMenu(false);
+                      actions.copyLink(comment);
+                      // The menu item unmounts; keep focus on its trigger, as Escape does.
+                      trigger.current?.focus();
+                    }}
+                  >
+                    Copy link
+                  </Button>
+                )}
                 {own && (
                   <>
                     <Button
@@ -195,8 +212,8 @@ export function CommentsSidebar({
   reason,
   error,
   webId,
-  showResolved,
-  setShowResolved,
+  filter,
+  setFilter,
   select,
   close,
   cancel,
@@ -207,13 +224,14 @@ export function CommentsSidebar({
   threads: CommentThread[];
   authorName: (webId: string) => string;
   active: string | undefined;
-  focusRequest?: { url: string } | undefined;
+  /** `focus: false` only scrolls the thread into view (keyboard navigation from the editor). */
+  focusRequest?: { url: string; focus?: boolean } | undefined;
   composer: CommentAnchor | undefined;
   reason: string | undefined;
   error: string | undefined;
   webId: string;
-  showResolved: boolean;
-  setShowResolved: (value: boolean) => void;
+  filter: CommentFilter;
+  setFilter: (value: CommentFilter) => void;
   select: (comment: DocumentComment) => void;
   close: () => void;
   cancel: () => void;
@@ -232,8 +250,75 @@ export function CommentsSidebar({
       ...(panel.current as HTMLElement).querySelectorAll<HTMLElement>("article"),
     ].find((item) => item.dataset.thread === focusRequest?.url);
     thread?.scrollIntoView({ block: "nearest" });
-    thread?.focus({ preventScroll: true });
+    if (focusRequest?.focus !== false) thread?.focus({ preventScroll: true });
   }, [focusRequest]);
+  const unanchoredId = useId();
+  const anchored = threads.filter(({ root }) => !orphan(root));
+  const unanchored = threads.filter(({ root }) => orphan(root));
+  const renderThread = ({ root, replies }: CommentThread) => (
+    <article
+      key={root.url}
+      data-thread={root.url}
+      onClickCapture={(event) => {
+        // The quote button provides the keyboard action; clicking a message
+        // also selects its text without intercepting the thread's controls.
+        if (!(event.target as HTMLElement).closest("button,input,textarea,label,form"))
+          select(root);
+      }}
+      tabIndex={-1}
+      className={
+        active === root.url
+          ? "docs-comment-thread docs-comment-thread-active"
+          : "docs-comment-thread"
+      }
+      aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
+    >
+      <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
+        {root.anchor?.exact}
+      </Button>
+      {root.resolved && <p>Resolved</p>}
+      <CommentMessage
+        comment={root}
+        authorName={authorName(root.creator)}
+        root
+        own={root.creator === webId}
+        reason={reason}
+        actions={actions}
+      />
+      {replies.map((reply) => (
+        <CommentMessage
+          key={reply.url}
+          comment={reply}
+          authorName={authorName(reply.creator)}
+          root={false}
+          own={reply.creator === webId}
+          reason={reason}
+          actions={actions}
+        />
+      ))}
+      {!root.resolved && (
+        <div className="docs-comment-actions">
+          <VersionAction reason={reason} run={() => void actions.resolve(root, true)}>
+            <Check aria-hidden="true" size={16} /> Resolve
+          </VersionAction>
+          <VersionAction reason={reason} run={() => setReplying(root.url)}>
+            Reply to thread
+          </VersionAction>
+        </div>
+      )}
+      {replying === root.url && (
+        <CommentComposer
+          label="Reply"
+          reason={reason}
+          submit={(text) => actions.reply(root, text)}
+          cancel={() => {
+            setReplying(undefined);
+            panel.current?.querySelector<HTMLElement>("h2")?.focus();
+          }}
+        />
+      )}
+    </article>
+  );
   return (
     <aside
       ref={panel}
@@ -255,14 +340,19 @@ export function CommentsSidebar({
           <X aria-hidden="true" />
         </Button>
       </header>
-      <label className="docs-comment-resolved">
-        <input
-          type="checkbox"
-          checked={showResolved}
-          onChange={(event) => setShowResolved(event.target.checked)}
-        />{" "}
-        Show resolved
-      </label>
+      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics to toggle chips */}
+      <div className="docs-comment-filters" role="group" aria-label="Filter comments">
+        {COMMENT_FILTERS.map(([value, label]) => (
+          <Button
+            key={value}
+            variant={filter === value ? "secondary" : "ghost"}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
       {error && <p role="alert">{error}</p>}
       {composer && (
         <CommentComposer
@@ -273,72 +363,23 @@ export function CommentsSidebar({
           cancel={cancel}
         />
       )}
-      {threads.length === 0 && <p>No comments yet</p>}
-      {threads.map(({ root, replies }) => (
-        <article
-          key={root.url}
-          data-thread={root.url}
-          onClickCapture={(event) => {
-            // The quote button provides the keyboard action; clicking a message
-            // also selects its text without intercepting the thread's controls.
-            if (!(event.target as HTMLElement).closest("button,input,textarea,label,form"))
-              select(root);
-          }}
-          tabIndex={-1}
-          className={
-            active === root.url
-              ? "docs-comment-thread docs-comment-thread-active"
-              : "docs-comment-thread"
-          }
-          aria-label={`${authorName(root.creator)}: ${root.anchor?.exact}`}
-        >
-          <Button variant="ghost" className="docs-comment-quote" onClick={() => select(root)}>
-            {root.anchor?.exact}
-          </Button>
-          {orphan(root) && <p className="docs-comment-orphan">Original text was deleted</p>}
-          {root.resolved && <p>Resolved</p>}
-          <CommentMessage
-            comment={root}
-            authorName={authorName(root.creator)}
-            root
-            own={root.creator === webId}
-            reason={reason}
-            actions={actions}
-          />
-          {replies.map((reply) => (
-            <CommentMessage
-              key={reply.url}
-              comment={reply}
-              authorName={authorName(reply.creator)}
-              root={false}
-              own={reply.creator === webId}
-              reason={reason}
-              actions={actions}
-            />
-          ))}
-          {!root.resolved && (
-            <div className="docs-comment-actions">
-              <VersionAction reason={reason} run={() => void actions.resolve(root, true)}>
-                <Check aria-hidden="true" size={16} /> Resolve
-              </VersionAction>
-              <VersionAction reason={reason} run={() => setReplying(root.url)}>
-                Reply to thread
-              </VersionAction>
-            </div>
-          )}
-          {replying === root.url && (
-            <CommentComposer
-              label="Reply"
-              reason={reason}
-              submit={(text) => actions.reply(root, text)}
-              cancel={() => {
-                setReplying(undefined);
-                panel.current?.querySelector<HTMLElement>("h2")?.focus();
-              }}
-            />
-          )}
-        </article>
-      ))}
+      {threads.length === 0 && (
+        <p>
+          {filter === "resolved"
+            ? "No resolved comments"
+            : filter === "open"
+              ? "No open comments"
+              : "No comments yet"}
+        </p>
+      )}
+      {anchored.map(renderThread)}
+      {unanchored.length > 0 && (
+        <section className="docs-comment-unanchored" aria-labelledby={unanchoredId}>
+          <h3 id={unanchoredId}>Unanchored</h3>
+          <p>The text these comments were about has changed or been removed.</p>
+          {unanchored.map(renderThread)}
+        </section>
+      )}
     </aside>
   );
 }

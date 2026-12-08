@@ -1,3 +1,7 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b)
@@ -105,7 +109,7 @@ import {
   type PilotLimits,
   parseBoundedJson,
 } from "../core/limits.js";
-import { instantClockTick, validateMessage } from "../core/schema.js";
+import { instantBefore, instantClockTick, isIsoInstant, validateMessage } from "../core/schema.js";
 import type {
   ActionIntent,
   AnyMessage,
@@ -138,7 +142,7 @@ import {
   TYP,
   verifyStatement,
 } from "../mechanisms/statements.js";
-import type { PinnedKey, TrustStore } from "../mechanisms/trust.js";
+import { insideKeyWindow, type PinnedKey, type TrustStore } from "../mechanisms/trust.js";
 import {
   CONFIG_ENTRY_EMAIL,
   CONFIG_WEBID,
@@ -284,7 +288,14 @@ export const claimSchema = z
     terms: z.unknown().optional(),
     validUntil: z.string().max(64).optional(),
   })
-  .passthrough();
+  .passthrough()
+  .refine(
+    (claim) =>
+      claim.claimType !== "organization.role" ||
+      ((claim.validFrom === undefined || isIsoInstant(claim.validFrom)) &&
+        (claim.validUntil === undefined || isIsoInstant(claim.validUntil))),
+    "organization.role requires ISO validity instants with up to nine fractional digits",
+  );
 type Claim = z.infer<typeof claimSchema>;
 
 type FactUse = { usable: true } | { usable: false; authorityRefusal?: AuthorityRefusal };
@@ -384,6 +395,59 @@ export class InboundGate {
           record: this.deps.record,
         })
       : undefined;
+  }
+
+  /** Resolve approval keys through the same current actor identity binding as sender integrity. */
+  async approvalActorKey(
+    configuration: string | undefined,
+    kid: string,
+  ): Promise<PinnedKey | undefined> {
+    const { gate, trust } = this.deps;
+    const at = this.deps.now();
+    const directory = gate.webId;
+    if (configuration && !alternativeInstalled(gate, configuration)) return undefined;
+    let fetched: PinnedKey | undefined;
+    if (
+      configuration &&
+      (configuration === CONFIG_WEBID || configuration === directory?.configuration)
+    ) {
+      const result = await directory?.resolveDeclared?.(configuration, kid);
+      if (!result?.ok) return undefined;
+      fetched = result.key;
+    }
+    const key = trust.actorResolver(at, () => fetched)(kid);
+    if (!key || (fetched && (key.subject !== fetched.subject || key.party !== fetched.party)))
+      return undefined;
+    const organization =
+      gate.organizations && key.party
+        ? await this.currentOrganizationActorKey(key.party, key)
+        : undefined;
+    if (gate.organizations && key.party && !organization?.ok) return undefined;
+    const config = configurationById(configuration ?? "");
+    const integrity = config?.integrity;
+    if (integrity?.status === "selected" && key.alg !== integrity.alg) return undefined;
+    if (
+      config?.acceptedDidMethods &&
+      [key.subject, key.party].some(
+        (id) =>
+          id &&
+          (!id.startsWith("did:") || !config.acceptedDidMethods?.includes(id.split(":")[1] ?? "")),
+      )
+    )
+      return undefined;
+    let { validFrom, validUntil } = key;
+    for (const binding of [fetched, organization?.ok ? organization : undefined]) {
+      if (binding?.validFrom && (!validFrom || instantBefore(validFrom, binding.validFrom)))
+        validFrom = binding.validFrom;
+      if (binding?.validUntil && (!validUntil || instantBefore(binding.validUntil, validUntil)))
+        validUntil = binding.validUntil;
+    }
+    const bound = { ...key, validFrom, validUntil };
+    return insideKeyWindow(bound, this.deps.now()) ? bound : undefined;
+  }
+
+  private currentOrganizationActorKey(party: string, key: { kid: string; subject: string }) {
+    return this.organizations()?.key(party, key.kid, key.subject, "actor");
   }
 
   private get name() {
@@ -844,12 +908,7 @@ export class InboundGate {
       return fail("malformed", "duplicate content part");
 
     if (signedBy && this.deps.gate.organizations && sender.onBehalfOf) {
-      const current = await this.organizations()?.key(
-        sender.onBehalfOf,
-        signedBy.kid,
-        signedBy.subject,
-        "actor",
-      );
+      const current = await this.currentOrganizationActorKey(sender.onBehalfOf, signedBy);
       if (!current?.ok)
         return fail(
           current?.reason ?? "lookup-failed",
@@ -3881,6 +3940,19 @@ export class Admission {
     if (representedParty && sender.party && representedParty !== sender.party) return;
     const party = sender.party ?? representedParty;
     if (party) this.deps.rememberConfiguration?.(party, msg.configuration);
+  }
+
+  /** The runtime validated a signed request for its local approver. Keep it outside the core. */
+  admitNamedApproval(msg: AnyMessage): void {
+    this.rememberConfiguration(msg);
+    this.outcome = "admit";
+    this.gate.decisionEvent(
+      "admit",
+      "The signed request is held for the named approver.",
+      undefined,
+      this.subject,
+      digestOf(msg),
+    );
   }
 
   /** Authority: the representation statement (the pilot's check). Runs source first. */

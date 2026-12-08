@@ -1,13 +1,16 @@
 #!/usr/bin/env node
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { execFile } from "child_process";
+import { execFile, fork } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { availableParallelism, totalmem } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -41,7 +44,11 @@ if (selectedConfiguration && !selected)
   throw new Error("A configuration selection requires --scenario");
 const authorship =
   "Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Claude Opus 5.5 (Brief 60-28c)";
-const status = { "x-authored-by": authorship, schema: "agent-scenario-runs/0.1", paths: [] };
+const status = {
+  "x-authored-by": `${authorship}; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)`,
+  schema: "agent-scenario-runs/0.1",
+  paths: [],
+};
 const recordedPaths = readScenarioRuns(root);
 const index = [];
 const writers = [];
@@ -57,149 +64,245 @@ try {
 } catch {}
 mkdirSync(join(root, "traces"), { recursive: true });
 mkdirSync(join(root, "outlines"), { recursive: true });
+const configurationsOf = (scenario) =>
+  selectedConfiguration === "baseline"
+    ? [undefined]
+    : selectedConfiguration
+      ? [selectedConfiguration]
+      : [undefined, ...scenario.configurations.map((entry) => entry.id)];
+const runOptions = { commit, linked, compare: !record, reportExpectationFailures: true };
+const files = readdirSync(join(root, "scenarios"))
+  .filter((f) => f.endsWith(".json"))
+  .sort()
+  .filter((file) => !selected || selected === file.slice(0, -5));
+// Every scenario configuration runs on its own, so a pool of child processes runs them in
+// parallel (`--jobs=<n>`, default one per core; `--jobs=1` runs in this process). Results are
+// consumed in the same order as a sequential run, so every written file is identical, and at
+// most a few results wait in memory: the full matrix includes large traces.
+const jobsArg = process.argv.find((arg) => arg.startsWith("--jobs="))?.slice(7);
+// Each child holds about 2 GB on the largest scenarios, so the default is also capped by
+// memory (2.5 GiB per child) and at four.
+const defaultJobs = Math.min(availableParallelism(), 4, Math.floor(totalmem() / 2.5 / 2 ** 30));
+const jobCount = Math.max(1, Number(jobsArg ?? defaultJobs) || 1);
+const queue = files.flatMap((file) => {
+  const id = file.slice(0, -5);
+  return configurationsOf(loadCase(root, id).scenario).map((configuration) => ({
+    id,
+    configuration,
+  }));
+});
+// Recording rewrites expectations on the scenario object between configurations, so it
+// keeps the single-process run.
+const workers = !record && jobCount > 1 && queue.length > 1 ? Math.min(jobCount, queue.length) : 0;
+const results = [];
+const idle = [];
+let submitted = 0;
+let consumed = 0;
+const lookahead = workers * 2;
+function submit() {
+  while (idle.length && submitted < queue.length && submitted < consumed + lookahead) {
+    const child = idle.pop();
+    if (child.dead || !child.connected) continue;
+    const job = submitted++;
+    child.job = job;
+    try {
+      child.send({
+        job,
+        scenario: queue[job].id,
+        configuration: queue[job].configuration,
+        options: runOptions,
+      });
+    } catch (error) {
+      child.job = undefined;
+      results[job].settle({ error: `could not reach a scenario worker: ${error.message}` });
+    }
+  }
+}
+for (let job = 0; job < queue.length; job++) {
+  let settle;
+  const promise = new Promise((resolve) => {
+    settle = resolve;
+  });
+  results[job] = { promise, settle };
+}
+const children = [];
+let finished = false;
+for (let i = 0; i < workers; i++) {
+  const child = fork(fileURLToPath(new URL("./run-scenarios-worker.mjs", import.meta.url)), [], {
+    serialization: "advanced",
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+  children.push(child);
+  child.on("message", (message) => {
+    if (!message.ready) {
+      child.job = undefined;
+      results[message.job]?.settle(message);
+    }
+    idle.push(child);
+    submit();
+  });
+  // A send to a child that has just died must not crash the run without saying why;
+  // its exit below fails the job instead.
+  child.on("error", () => {});
+  // Any exit before the run ends (a crash, a signal such as an out-of-memory kill) fails the
+  // job the child held. When no child is left, every job not yet settled fails too, so
+  // the run never waits forever.
+  child.on("exit", (code, signal) => {
+    child.dead = true;
+    if (finished) return;
+    const reason = `scenario worker exited (${signal ?? `code ${code}`})`;
+    if (child.job !== undefined) results[child.job]?.settle({ error: reason });
+    child.job = undefined;
+    if (children.every((other) => other.dead))
+      for (const result of results) result?.settle({ error: reason });
+  });
+}
+const proofCache = new ProofCache(join(root, "proofs"));
+async function pathsOf(job, profile, scenario) {
+  const { id, configuration } = queue[job];
+  if (!workers) {
+    return runScenario(profile, scenario, { ...runOptions, configuration, registry, proofCache });
+  }
+  submit();
+  const message = await results[job].promise;
+  results[job] = undefined;
+  if (message.error) throw new Error(`${id} (${configuration ?? "baseline"}): ${message.error}`);
+  return message.paths;
+}
 // Stage each configuration on disk before running the next. The full matrix includes large traces.
 async function* pathsFor(profile, scenario) {
-  const configurations =
-    selectedConfiguration === "baseline"
-      ? [undefined]
-      : selectedConfiguration
-        ? [selectedConfiguration]
-        : [undefined, ...scenario.configurations.map((entry) => entry.id)];
-  const proofCache = new ProofCache(join(root, "proofs"));
-  for (const configuration of configurations) {
+  for (const configuration of configurationsOf(scenario)) {
+    const job = consumed;
+    if (queue[job]?.id !== scenario.id || queue[job].configuration !== configuration)
+      throw new Error("scenario queue out of order");
     const writer = stages.use(
       new ScenarioTraceWriter(join(root, "traces"), scenario.id, configuration ?? "baseline", {
         compact,
       }),
     );
-    const paths = await runScenario(profile, scenario, {
-      commit,
-      linked,
-      configuration,
-      compare: !record,
-      reportExpectationFailures: true,
-      registry,
-      proofCache,
-    });
+    const paths = await pathsOf(job, profile, scenario);
+    consumed++;
     for (const path of paths) yield { path, writer };
     writer.stageViews();
     writers.push(writer);
   }
 }
-for (const file of readdirSync(join(root, "scenarios"))
-  .filter((f) => f.endsWith(".json"))
-  .sort()) {
-  const id = file.slice(0, -5);
-  if (selected && selected !== id) continue;
-  const { profile, scenario } = loadCase(root, id);
-  for await (const { path, writer } of pathsFor(profile, scenario)) {
-    assertPublishable(path);
-    const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
-    const suffix = path.configuration ?? "baseline";
-    const jointRecording = !path.configuration && jointPaths.has(`${id}/${path.path}`);
-    if (jointRecording && rerecord && !path.trace)
-      throw new Error(`Cannot re-record a joint path without a live trace: ${id}/${path.path}`);
-    const recordJoint =
-      jointRecording &&
-      shouldRecordJoint({
-        record,
-        rerecord,
-        selected,
+try {
+  for (const file of files) {
+    const id = file.slice(0, -5);
+    const { profile, scenario } = loadCase(root, id);
+    for await (const { path, writer } of pathsFor(profile, scenario)) {
+      assertPublishable(path);
+      const stem = path.pathKind === "main" ? id : `${id}--${path.path}`;
+      const suffix = path.configuration ?? "baseline";
+      const jointRecording = !path.configuration && jointPaths.has(`${id}/${path.path}`);
+      if (jointRecording && rerecord && !path.trace)
+        throw new Error(`Cannot re-record a joint path without a live trace: ${id}/${path.path}`);
+      const recordJoint =
+        jointRecording &&
+        shouldRecordJoint({
+          record,
+          rerecord,
+          selected,
+          scenario: id,
+          hasTrace: !!path.trace,
+          hasRecording:
+            existsSync(join(root, "traces", `${stem}--${suffix}.json`)) ||
+            recordedPaths.some(
+              (row) => row.scenario === id && row.path === path.path && !row.configuration,
+            ),
+        });
+      if (jointRecording && !recordJoint) {
+        const saved = recordedJoint(root, recordedPaths, id, path.path);
+        status.paths.push(saved);
+        const trace = JSON.parse(readFileSync(join(root, "traces", saved.trace), "utf8"));
+        index.push({
+          file: saved.trace,
+          scenario: trace.scenario,
+          configuration: trace.configuration.id,
+          events: trace.events.length,
+        });
+        retained++;
+        continue;
+      }
+      const authoredBy = rerecord ? authorship : "Codex GPT-6";
+      const traceBytes = path.trace
+        ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": authoredBy, ...path.trace })
+        : undefined;
+      status.paths.push({
         scenario: id,
-        hasTrace: !!path.trace,
-        hasRecording:
-          existsSync(join(root, "traces", `${stem}--${suffix}.json`)) ||
-          recordedPaths.some(
-            (row) => row.scenario === id && row.path === path.path && !row.configuration,
-          ),
+        useCase: scenario.useCase ?? scenario.id,
+        ...(scenario.cataloguePath ? { cataloguePath: scenario.cataloguePath } : {}),
+        path: path.path,
+        settlement: path.trace?.configuration.layers.settlement ?? "rdf-order",
+        ...(path.configuration ? { configuration: path.configuration } : {}),
+        ...(path.pathKind === "branch"
+          ? {
+              what:
+                path.what ??
+                scenario.branches.find((b) => b.id === path.path)?.what ??
+                path.trace?.path?.what,
+            }
+          : {}),
+        ...(path.blocked
+          ? { status: "blocked", reason: path.blocked }
+          : {
+              status: path.disagrees ? "disagrees" : "runs",
+              actual: path.actual,
+              expected: path.expected,
+              consequences: path.consequences,
+              ...(path.notReached?.length ? { notReached: path.notReached } : {}),
+              ...(path.setup ? { setup: path.setup } : {}),
+              ...(path.note ? { note: path.note } : {}),
+              // Brief 31 §1: messages sent inside the configuration's own added segments.
+              ...(path.configuration
+                ? {
+                    addedExchanges: path.trace.events.filter(
+                      (event) => event.addedBy && event.kind === "message-out",
+                    ).length,
+                  }
+                : {}),
+              trace: `${stem}--${suffix}.json`,
+              ...(jointRecording && traceBytes
+                ? { traceSha256: traceHash(traceBytes), recordedWith: SPARQ_AGGREGATE }
+                : {}),
+            }),
       });
-    if (jointRecording && !recordJoint) {
-      const saved = recordedJoint(root, recordedPaths, id, path.path);
-      status.paths.push(saved);
-      const trace = JSON.parse(readFileSync(join(root, "traces", saved.trace), "utf8"));
+      if (!path.trace) continue;
+      executed++;
+      const outline = outlineOf(path.trace);
+      if (record && !path.configuration) {
+        if (path.pathKind === "main") scenario.expect = outline;
+        else scenario.branches.find((b) => b.id === path.path).outline = outline;
+      }
+      const outlinePath = join(root, "outlines", `${stem}--${suffix}.json`);
+      let legacyArray = false;
+      try {
+        legacyArray = Array.isArray(JSON.parse(readFileSync(outlinePath, "utf8")));
+      } catch {}
+      writeFileSync(
+        outlinePath,
+        `${JSON.stringify(legacyArray ? outline : { "x-authored-by": authoredBy, schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
+      );
       index.push({
-        file: saved.trace,
-        scenario: trace.scenario,
-        configuration: trace.configuration.id,
-        events: trace.events.length,
+        file: `${stem}--${suffix}.json`,
+        scenario: path.trace.scenario,
+        configuration: path.trace.configuration.id,
+        events: path.trace.events.length,
       });
-      retained++;
-      continue;
     }
-    const authoredBy = rerecord ? authorship : "Codex GPT-6";
-    const traceBytes = path.trace
-      ? writer.write(`${stem}--${suffix}.json`, { "x-authored-by": authoredBy, ...path.trace })
-      : undefined;
-    status.paths.push({
-      scenario: id,
-      useCase: scenario.useCase ?? scenario.id,
-      ...(scenario.cataloguePath ? { cataloguePath: scenario.cataloguePath } : {}),
-      path: path.path,
-      settlement: path.trace?.configuration.layers.settlement ?? "rdf-order",
-      ...(path.configuration ? { configuration: path.configuration } : {}),
-      ...(path.pathKind === "branch"
-        ? {
-            what:
-              path.what ??
-              scenario.branches.find((b) => b.id === path.path)?.what ??
-              path.trace?.path?.what,
-          }
-        : {}),
-      ...(path.blocked
-        ? { status: "blocked", reason: path.blocked }
-        : {
-            status: path.disagrees ? "disagrees" : "runs",
-            actual: path.actual,
-            expected: path.expected,
-            consequences: path.consequences,
-            ...(path.notReached?.length ? { notReached: path.notReached } : {}),
-            ...(path.setup ? { setup: path.setup } : {}),
-            ...(path.note ? { note: path.note } : {}),
-            // Brief 31 §1: messages sent inside the configuration's own added segments.
-            ...(path.configuration
-              ? {
-                  addedExchanges: path.trace.events.filter(
-                    (event) => event.addedBy && event.kind === "message-out",
-                  ).length,
-                }
-              : {}),
-            trace: `${stem}--${suffix}.json`,
-            ...(jointRecording && traceBytes
-              ? { traceSha256: traceHash(traceBytes), recordedWith: SPARQ_AGGREGATE }
-              : {}),
-          }),
-    });
-    if (!path.trace) continue;
-    executed++;
-    const outline = outlineOf(path.trace);
-    if (record && !path.configuration) {
-      if (path.pathKind === "main") scenario.expect = outline;
-      else scenario.branches.find((b) => b.id === path.path).outline = outline;
+    if (record && (!selectedConfiguration || selectedConfiguration === "baseline")) {
+      // Update expectations on the authoring object, preserving its 0.2 envelope and omissions.
+      const original = JSON.parse(readFileSync(join(root, "scenarios", file), "utf8"));
+      original.expect = scenario.expect;
+      for (const branch of original.branches)
+        branch.outline = scenario.branches.find((b) => b.id === branch.id).outline;
+      writeFileSync(join(root, "scenarios", file), `${JSON.stringify(original, null, 2)}\n`);
     }
-    const outlinePath = join(root, "outlines", `${stem}--${suffix}.json`);
-    let legacyArray = false;
-    try {
-      legacyArray = Array.isArray(JSON.parse(readFileSync(outlinePath, "utf8")));
-    } catch {}
-    writeFileSync(
-      outlinePath,
-      `${JSON.stringify(legacyArray ? outline : { "x-authored-by": authoredBy, schema: "agent-outline/0.1", entries: outline }, null, 2)}\n`,
-    );
-    index.push({
-      file: `${stem}--${suffix}.json`,
-      scenario: path.trace.scenario,
-      configuration: path.trace.configuration.id,
-      events: path.trace.events.length,
-    });
   }
-  if (record && (!selectedConfiguration || selectedConfiguration === "baseline")) {
-    // Update expectations on the authoring object, preserving its 0.2 envelope and omissions.
-    const original = JSON.parse(readFileSync(join(root, "scenarios", file), "utf8"));
-    original.expect = scenario.expect;
-    for (const branch of original.branches)
-      branch.outline = scenario.branches.find((b) => b.id === branch.id).outline;
-    writeFileSync(join(root, "scenarios", file), `${JSON.stringify(original, null, 2)}\n`);
-  }
+} finally {
+  finished = true;
+  for (const child of children) child.kill();
 }
 const paths = publishScenarioRuns(root, status, index, {
   scenario: selected,

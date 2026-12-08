@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -21,6 +22,7 @@ import { claimPurge } from "../state/purge-marker";
 import { DriveUiProvider, errorMessage, reportFailure, useDriveUi } from "../state/ui";
 import { DetailsPane } from "./details";
 import { DriveDialogs } from "./dialogs";
+import { DownloadDock } from "./download-dock";
 import { PreviewDialog } from "./preview";
 import { isTyping } from "./shortcut-targets";
 import { DriveSidebar, NewMenu } from "./sidebar";
@@ -162,7 +164,10 @@ function DriveChrome({ children }: { children: ReactNode }) {
       <div className="drv-fab-slot">
         <NewMenu fab />
       </div>
-      <UploadDock />
+      <div className="drv-docks">
+        <DownloadDock />
+        <UploadDock />
+      </div>
       <DriveDialogs />
       <PreviewDialog />
     </AppFrame>

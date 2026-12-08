@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   assertSerializedQuads,
   assertWritableQuads,
@@ -23,6 +24,11 @@ export const LIMIT = {
   text: 65536,
   /** Total rdf:type/rdfs:subClassOf reads shared by every class walk in one operation. */
   classReads: 100000,
+  /**
+   * model-runtime's own cap on one class walk. A walk that reads this many terms and
+   * answers false may have been cut short, so admission treats it as unknown.
+   */
+  classWalk: 10000,
 } as const;
 export const termId = (term: Term): string =>
   JSON.stringify([
@@ -30,6 +36,21 @@ export const termId = (term: Term): string =>
     term.value,
     term.termType === "Literal" ? [term.datatype.value, term.language] : null,
   ]);
+type Lazy = DatasetCore & { readQuads?: Store["readQuads"] };
+/**
+ * A read-only view of one graph of `data`. model-runtime's class walk matches every
+ * graph, so response reads go through this view to stay inside the chosen graph.
+ */
+export function graphView(data: DatasetCore, graph: Term): DatasetCore {
+  const view: Record<string, unknown> = {
+    match: (subject?: Term | null, predicate?: Term | null, object?: Term | null) =>
+      data.match(subject, predicate, object, graph),
+  };
+  if (typeof (data as Lazy).readQuads === "function")
+    view.readQuads = (subject: never, predicate: never, object: never) =>
+      (data as Store).readQuads(subject, predicate, object, graph as never);
+  return view as unknown as DatasetCore;
+}
 export function* objects(data: DatasetCore, subject: Term, predicate: string): Generator<Term> {
   const lazy = (data as DatasetCore & { readQuads?: Store["readQuads"] }).readQuads;
   const quads = lazy

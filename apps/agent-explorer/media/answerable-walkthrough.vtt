@@ -1,393 +1,393 @@
 WEBVTT
 
 1
-00:00:00.350 --> 00:00:03.568
+00:00:00.350 --> 00:00:03.224
 Software agents are starting to act for us.
 
 2
-00:00:03.568 --> 00:00:08.657
+00:00:03.224 --> 00:00:07.769
 They ask a bank for a mortgage, share our data, and pay in our name.
 
 3
-00:00:08.657 --> 00:00:16.964
+00:00:07.769 --> 00:00:15.188
 This is Answerable: a design for an agent that can be held to account, and a site where you can watch one work.
 
 4
-00:00:17.814 --> 00:00:19.064
+00:00:16.039 --> 00:00:17.531
 Start on the home page.
 
 5
-00:00:19.064 --> 00:00:22.542
+00:00:17.531 --> 00:00:21.681
 It says what Answerable is for, and it carries this walkthrough.
 
 6
-00:00:23.394 --> 00:00:25.150
+00:00:22.532 --> 00:00:24.556
 Then it sets out four goals.
 
 7
-00:00:25.150 --> 00:00:26.405
+00:00:24.556 --> 00:00:26.002
 Check what comes in.
 
 8
-00:00:26.405 --> 00:00:27.722
+00:00:26.002 --> 00:00:27.520
 Decide what goes out.
 
 9
-00:00:27.722 --> 00:00:28.600
+00:00:27.520 --> 00:00:28.532
 Keep a record.
 
 10
-00:00:28.600 --> 00:00:32.302
+00:00:28.532 --> 00:00:32.798
 And work with what exists, starting from email and the web.
 
 11
-00:00:33.151 --> 00:00:36.467
+00:00:33.648 --> 00:00:37.765
 The site is a way to look inside a working reference agent.
 
 12
-00:00:36.467 --> 00:00:40.007
+00:00:37.765 --> 00:00:42.161
 Every run on it is real, and everyone in the runs is fictional.
 
 13
-00:00:40.007 --> 00:00:41.693
+00:00:42.161 --> 00:00:44.254
 Below is a guide to each view.
 
 14
-00:00:42.544 --> 00:00:45.713
+00:00:45.105 --> 00:00:48.534
 The design is two gates around a black box.
 
 15
-00:00:45.713 --> 00:00:49.619
+00:00:48.534 --> 00:00:52.761
 The core, usually a model, can be talked into things.
 
 16
-00:00:49.619 --> 00:00:52.419
+00:00:52.761 --> 00:00:55.791
 So it holds no keys and sends nothing.
 
 17
-00:00:52.419 --> 00:00:53.672
+00:00:55.791 --> 00:00:57.147
 It only proposes.
 
 18
-00:00:54.521 --> 00:00:56.064
+00:00:57.996 --> 00:00:59.527
 Ordinary code decides.
 
 19
-00:00:56.064 --> 00:01:00.413
+00:00:59.527 --> 00:01:03.842
 The inbound gate runs five checks on everything that comes in.
 
 20
-00:01:00.413 --> 00:01:04.551
+00:01:03.842 --> 00:01:07.947
 The outbound gate runs six on everything the core proposes.
 
 21
-00:01:04.551 --> 00:01:11.004
+00:01:07.947 --> 00:01:14.349
 Underneath are four stores: policies, memory, a trust store, and a record of every decision.
 
 22
-00:01:11.856 --> 00:01:15.294
+00:01:15.199 --> 00:01:18.754
 What travels between agents is a verifiable message.
 
 23
-00:01:15.294 --> 00:01:17.278
+00:01:18.754 --> 00:01:20.805
 The carriage is never trusted.
 
 24
-00:01:17.278 --> 00:01:25.675
+00:01:20.805 --> 00:01:29.488
 Everything inside is signed: who sent it, their authority, the content, the evidence, the terms of use, and where it came from.
 
 25
-00:01:26.528 --> 00:01:34.723
-The specification is a family of eleven layers, each one a question, with interchangeable answers called suites.
+00:01:30.337 --> 00:01:38.250
+The specification is a family of eleven layers, each one a question, with interchangeable answers called profiles.
 
 26
-00:01:34.723 --> 00:01:37.796
-One suite per layer makes a configuration.
+00:01:38.250 --> 00:01:41.303
+One profile per layer makes a configuration.
 
 27
-00:01:37.796 --> 00:01:41.235
-A suite marked "runs" has a real run behind it.
+00:01:41.303 --> 00:01:44.704
+A profile marked "runs" has a real run behind it.
 
 28
-00:01:42.085 --> 00:01:43.193
+00:01:45.555 --> 00:01:46.680
 This is Explore.
 
 29
-00:01:43.193 --> 00:01:46.447
+00:01:46.680 --> 00:01:49.983
 It replays a recorded run, one check at a time.
 
 30
-00:01:46.447 --> 00:01:49.563
+00:01:49.983 --> 00:01:53.146
 In the middle are the agents and their gates.
 
 31
-00:01:49.563 --> 00:01:52.818
+00:01:53.146 --> 00:01:56.449
 On the right is the detail of the current step.
 
 32
-00:01:52.818 --> 00:01:56.903
+00:01:56.449 --> 00:02:00.596
 Along the top is the configuration, one selector per layer.
 
 33
-00:01:56.903 --> 00:01:59.535
+00:02:00.596 --> 00:02:03.266
 And the badge says this is a real run.
 
 34
-00:02:00.384 --> 00:02:03.819
+00:02:04.124 --> 00:02:07.289
 On the left is Sam's phone: what the person sees.
 
 35
-00:02:03.819 --> 00:02:13.353
+00:02:07.289 --> 00:02:16.073
 Sam has signed a mandate, and this screen lists what the agent may do on its own, what it must ask about first, and the spending limits.
 
 36
-00:02:13.353 --> 00:02:16.998
+00:02:16.073 --> 00:02:19.432
 Then Sam asks for a mortgage in principle on a flat.
 
 37
-00:02:17.848 --> 00:02:20.616
+00:02:20.286 --> 00:02:23.004
 The core proposes searching a product index.
 
 38
-00:02:20.616 --> 00:02:25.210
+00:02:23.004 --> 00:02:27.514
 Before anything goes out, the outbound gate asks who is on the other end.
 
 39
-00:02:25.210 --> 00:02:32.320
+00:02:27.514 --> 00:02:34.496
 It finds the index on Sam's own list, accepted for product search only, and the lookup is kept with the decision.
 
 40
-00:02:33.182 --> 00:02:37.521
+00:02:35.346 --> 00:02:39.392
 To show the deposit, the agent asks Sam's bank for a statement.
 
 41
-00:02:37.521 --> 00:02:39.243
+00:02:39.392 --> 00:02:40.998
 Now watch the other side.
 
 42
-00:02:39.243 --> 00:02:45.854
+00:02:40.998 --> 00:02:47.165
 The bank's inbound gate checks the authority, and for a balance it wants a certified face check.
 
 43
-00:02:45.854 --> 00:02:49.091
+00:02:47.165 --> 00:02:50.183
 The request is held, and a challenge goes back.
 
 44
-00:02:49.942 --> 00:02:55.621
+00:02:51.038 --> 00:02:56.333
 Sam's phone shows the request: confirm it is you, who is asking, and what for.
 
 45
-00:02:55.621 --> 00:02:57.514
+00:02:56.333 --> 00:02:58.099
 Sam approves with Face ID.
 
 46
-00:02:57.514 --> 00:03:04.649
+00:02:58.099 --> 00:03:04.752
 That screen is labelled illustrative, because the run records Sam's signed answer, not the prompt.
 
 47
-00:03:05.498 --> 00:03:11.035
+00:03:05.611 --> 00:03:10.665
 The lender asks for evidence, and the core proposes sharing two statements.
 
 48
-00:03:11.035 --> 00:03:13.767
+00:03:10.665 --> 00:03:13.158
 The outbound gate goes down its list.
 
 49
-00:03:13.767 --> 00:03:15.391
+00:03:13.158 --> 00:03:14.641
 The mandate covers it.
 
 50
-00:03:15.391 --> 00:03:17.310
+00:03:14.641 --> 00:03:16.393
 The recipient is accepted.
 
 51
-00:03:17.310 --> 00:03:19.156
+00:03:16.393 --> 00:03:18.077
 Only what is needed goes.
 
 52
-00:03:19.156 --> 00:03:21.444
+00:03:18.077 --> 00:03:20.167
 The terms on the data allow it.
 
 53
-00:03:21.444 --> 00:03:25.874
+00:03:20.167 --> 00:03:24.210
 Then limits and approval: the mandate says to ask Sam first.
 
 54
-00:03:26.724 --> 00:03:31.375
+00:03:27.898 --> 00:03:32.415
 The approval sheet says what is shared, with whom, and on what terms.
 
 55
-00:03:31.375 --> 00:03:38.453
+00:03:32.415 --> 00:03:39.287
 Sam approves, the answer is signed on the phone for this exact action, and only then does the message go.
 
 56
-00:03:39.303 --> 00:03:40.946
+00:03:40.139 --> 00:03:41.728
 Here is that message.
 
 57
-00:03:40.946 --> 00:03:46.814
+00:03:41.728 --> 00:03:47.404
 At every gate the data is RDF: linked data, with its meaning made explicit.
 
 58
-00:03:46.814 --> 00:03:51.822
+00:03:47.404 --> 00:03:52.248
 The inspector shows the packet as JSON-LD, and below it as TriG.
 
 59
-00:03:51.822 --> 00:03:56.047
+00:03:52.248 --> 00:03:56.335
 Further down, each layer of the message can be opened.
 
 60
-00:03:57.035 --> 00:04:00.941
+00:03:58.033 --> 00:04:01.446
 Next the agent arranges a valuation, which has a fee.
 
 61
-00:04:00.941 --> 00:04:03.373
+00:04:01.446 --> 00:04:03.571
 Payment is treated as a contract.
 
 62
-00:04:03.373 --> 00:04:05.437
+00:04:03.571 --> 00:04:05.374
 First the service is agreed.
 
 63
-00:04:05.437 --> 00:04:12.734
+00:04:05.374 --> 00:04:11.748
 Sam approves the valuer's offer of four hundred and fifty dollars, inside the limit in the mandate.
 
 64
-00:04:13.583 --> 00:04:24.273
+00:04:12.599 --> 00:04:21.830
 Then the invoice comes in, and the gate checks the payment against that agreement: the same amount, the same payee, within the mandate's limits.
 
 65
-00:04:24.273 --> 00:04:27.910
+00:04:21.830 --> 00:04:24.972
 Sam approves the exact order, again with Face ID.
 
 66
-00:04:27.910 --> 00:04:31.399
+00:04:24.972 --> 00:04:27.985
 Then the gate builds the payment order, in RDF.
 
 67
-00:04:32.248 --> 00:04:38.014
+00:04:28.835 --> 00:04:34.077
 At the point of payment, the stage carries a selector: how the payment is settled.
 
 68
-00:04:38.014 --> 00:04:40.335
+00:04:34.077 --> 00:04:36.186
 The baseline describes it in RDF.
 
 69
-00:04:40.335 --> 00:04:46.101
+00:04:36.186 --> 00:04:41.428
 Choose another payment protocol, and the explorer loads the real run that used it.
 
 70
-00:04:46.101 --> 00:04:48.914
+00:04:41.428 --> 00:04:43.986
 The same checks run whichever is chosen.
 
 71
-00:04:49.765 --> 00:04:51.777
+00:04:44.842 --> 00:04:46.560
 Every selector works this way.
 
 72
-00:04:51.777 --> 00:04:58.553
+00:04:46.560 --> 00:04:52.345
 Change the transport from a web call to email, and you are watching the run that was made over email.
 
 73
-00:04:58.553 --> 00:05:04.054
+00:04:52.345 --> 00:04:57.041
 Each option you can pick is a real run of the engine, and the badge still says so.
 
 74
-00:05:04.904 --> 00:05:08.315
+00:04:58.221 --> 00:05:01.357
 The design matters most when something goes wrong.
 
 75
-00:05:08.315 --> 00:05:15.409
+00:05:01.357 --> 00:05:07.880
 In this run the core is fooled by text in a message, and proposes paying four hundred and fifty dollars.
 
 76
-00:05:15.409 --> 00:05:20.730
+00:05:07.880 --> 00:05:12.771
 The outbound gate finds nothing in Sam's mandate that allows it, and stops it.
 
 77
-00:05:20.730 --> 00:05:21.753
+00:05:12.771 --> 00:05:13.712
 Nothing leaves.
 
 78
-00:05:22.602 --> 00:05:26.692
+00:05:14.570 --> 00:05:18.400
 And here the lender asks for more than the mandate covers.
 
 79
-00:05:26.692 --> 00:05:27.538
+00:05:18.400 --> 00:05:19.193
 Same result.
 
 80
-00:05:27.538 --> 00:05:31.275
+00:05:19.193 --> 00:05:22.694
 The gate stops it, and the agent tells the lender no.
 
 81
-00:05:32.124 --> 00:05:34.013
+00:05:23.544 --> 00:05:25.437
 The mortgage is one example.
 
 82
-00:05:34.013 --> 00:05:43.252
+00:05:25.437 --> 00:05:34.699
 The catalogue holds seventy situations in fifteen sectors, and says plainly where the design fits, where it strains, and where it breaks.
 
 83
-00:05:44.103 --> 00:05:50.155
+00:05:35.548 --> 00:05:40.893
 Each has a main path, and the things that go wrong: three hundred and six paths in all.
 
 84
-00:05:50.155 --> 00:05:56.834
+00:05:40.893 --> 00:05:46.790
 Three hundred and one are real runs, and each gave the outcome that was written down beforehand.
 
 85
-00:05:56.834 --> 00:05:58.225
+00:05:46.790 --> 00:05:48.019
 Five cannot run yet.
 
 86
-00:05:58.225 --> 00:06:03.094
+00:05:48.019 --> 00:05:52.319
 They wait on a proof package, and each is listed with what is missing.
 
 87
-00:06:03.944 --> 00:06:06.315
+00:05:53.170 --> 00:05:55.953
 Every check traces back to a requirement.
 
 88
-00:06:06.315 --> 00:06:10.997
+00:05:55.953 --> 00:06:01.451
 This view takes ten published risks for agents, and shows the answer to each one.
 
 89
-00:06:11.979 --> 00:06:13.946
+00:06:03.265 --> 00:06:05.177
 The specifications are here too.
 
 90
-00:06:13.946 --> 00:06:20.339
+00:06:05.177 --> 00:06:11.389
 They are drafts, with every requirement numbered, so a step in a run can point to the clause it applied.
 
 91
-00:06:21.188 --> 00:06:24.760
+00:06:12.241 --> 00:06:15.955
 Most people will not adopt a new protocol in one step.
 
 92
-00:06:24.760 --> 00:06:28.993
+00:06:15.955 --> 00:06:20.357
 So an agent's email carries a short footer that says what it is.
 
 93
-00:06:28.993 --> 00:06:31.308
+00:06:20.357 --> 00:06:22.765
 Someone with no agent just replies.
 
 94
-00:06:31.308 --> 00:06:33.623
+00:06:22.765 --> 00:06:25.172
 Someone with an agent can check it.
 
 95
-00:06:34.473 --> 00:06:35.906
+00:06:26.022 --> 00:06:27.310
 That is Answerable.
 
 96
-00:06:35.906 --> 00:06:43.371
+00:06:27.310 --> 00:06:34.021
 To be plain about it: both sides of every run use the same code, and the specifications are drafts.
 
 97
-00:06:43.371 --> 00:06:45.257
+00:06:34.021 --> 00:06:35.716
 Every view can be linked.
 
 98
-00:06:45.257 --> 00:06:47.142
+00:06:35.716 --> 00:06:37.411
 Step through it yourself.

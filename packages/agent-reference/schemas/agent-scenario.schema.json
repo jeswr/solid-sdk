@@ -9084,38 +9084,233 @@
           "autonomous": {
             "type": "array",
             "items": {
-              "type": "object",
-              "propertyNames": {
-                "type": "string"
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/__schema0"
-              }
+              "allOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "people": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`#]*(?:#[^\\s<>\"{}|\\\\^`#]*)?$"
+                          }
+                        },
+                        "distinctFromRequester": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "distinctFromRequester"
+                      ],
+                      "additionalProperties": false,
+                      "anyOf": [
+                        {
+                          "required": [
+                            "roles"
+                          ],
+                          "properties": {
+                            "roles": {
+                              "minItems": 1
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "people"
+                          ],
+                          "properties": {
+                            "people": {
+                              "minItems": 1
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              ]
             }
           },
           "withApproval": {
             "type": "array",
             "items": {
-              "type": "object",
-              "propertyNames": {
-                "type": "string"
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/__schema0"
-              }
+              "allOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "people": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`#]*(?:#[^\\s<>\"{}|\\\\^`#]*)?$"
+                          }
+                        },
+                        "distinctFromRequester": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "distinctFromRequester"
+                      ],
+                      "additionalProperties": false,
+                      "anyOf": [
+                        {
+                          "required": [
+                            "roles"
+                          ],
+                          "properties": {
+                            "roles": {
+                              "minItems": 1
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "people"
+                          ],
+                          "properties": {
+                            "people": {
+                              "minItems": 1
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              ]
             }
           },
           "prohibitions": {
             "default": [],
             "type": "array",
             "items": {
-              "type": "object",
-              "propertyNames": {
-                "type": "string"
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/__schema0"
-              }
+              "allOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "people": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 512,
+                            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`#]*(?:#[^\\s<>\"{}|\\\\^`#]*)?$"
+                          }
+                        },
+                        "distinctFromRequester": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "count",
+                        "distinctFromRequester"
+                      ],
+                      "additionalProperties": false,
+                      "anyOf": [
+                        {
+                          "required": [
+                            "roles"
+                          ],
+                          "properties": {
+                            "roles": {
+                              "minItems": 1
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "people"
+                          ],
+                          "properties": {
+                            "people": {
+                              "minItems": 1
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": {}
+                }
+              ]
             }
           },
           "limits": {
@@ -15286,6 +15481,6 @@
       ]
     }
   },
-  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d)",
+  "x-authored-by": "Codex GPT-6; Codex GPT-6.2 Sol (Brief 60-11); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)",
   "$id": "urn:agent-reference:schema:agent-scenario:0.2"
 }

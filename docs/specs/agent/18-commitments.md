@@ -1,3 +1,5 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b) -->
@@ -14,15 +16,15 @@ Draft 0.6, 13 November 2026. Layer 6 of the paper's seven gaps.
 
 Agents exchange many messages that commit no one: questions, descriptions, product records,
 quotes "subject to checks". At some point one message does commit someone. A commitments
-suite says how that point is marked, what exactly is agreed, who is bound, and what each
+profile says how that point is marked, what exactly is agreed, who is bound, and what each
 side holds afterwards to show it.
 
-The suite does not decide whether a court would enforce the agreement. That depends on the
+The profile does not decide whether a court would enforce the agreement. That depends on the
 law that applies. It does make sure the facts a court or an ombudsman would ask for exist
 and can be checked: the exact terms, who offered, who accepted, on whose authority, and
 when.
 
-## What a commitments suite must define
+## What a commitments profile must define
 
 - **CM-1. What is not a commitment.** Which message kinds never bind. A description, a
   product record and an indicative quote MUST be marked as not binding, and a receiver MUST
@@ -54,12 +56,12 @@ Outbound mandate, including limits and any need for step-up authorization, for m
 accepting an offer. Inbound mandate, for checking that an acceptance was made with
 authority to commit. Outbound accountability, for the record of what was agreed.
 
-## Suites
+## Profiles
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard |
-| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `signed-offer-acceptance` | Signed offer and acceptance | Baseline | ODRL Offer and Agreement; JWS over the terms digest | Standard | `https://answerableagents.org/ns/profile/commitments/signed-offer-acceptance` |
+| `agreement-credential` | Agreement credential | Defined | Verifiable Credentials 2.0 with two proofs | Standard | `https://answerableagents.org/ns/profile/commitments/agreement-credential` |
 
 ### `signed-offer-acceptance`
 
@@ -113,19 +115,19 @@ record the agent admitted earlier.
 The agreement is one document: a verifiable credential whose subject is the terms, carrying
 a proof from each party. It is easier to store, to show and to check than a pair of
 messages, and it can carry a status entry so that either side can see whether it has been
-ended. It needs an authenticity suite that allows more than one proof on a document.
+ended. It needs an authenticity profile that allows more than one proof on a document.
 
 ## Payment
 
 A payment is a contract: money in return for a service. It is the plainest commitment an
 agent makes for a person, and the one most often made today with nothing to show what was
-offered or that the person agreed. Under every suite in this layer:
+offered or that the person agreed. Under every profile in this layer:
 
 > A payment settles an agreement. An agent may pay only what a signed offer, accepted with
 > authority, says is due, to the party that offer names, once.
 
 So a payment is never a message kind of its own. It is a step of performance (CM-8) under
-an agreement made by one of the suites above, and it adds requirements of its own.
+an agreement made by one of the profiles above, and it adds requirements of its own.
 
 - **CM-10. Nothing is paid without an agreement.** The order to pay names an agreement the
   agent holds, with both proofs verified, in effect and not past its time
@@ -156,23 +158,32 @@ an agreement made by one of the suites above, and it adds requirements of its ow
 Refunds, disputes and reversals follow the rules of the payment scheme used. The scheme's
 reference is recorded with the agreement so that the two can be tied together.
 
-### Settlement suites
+### Settlement profiles
 
 How the payment is expressed and carried is a choice of its own, made at the point of
-payment. A configuration names one settlement suite beside its commitments suite. Whatever
-is chosen, the suite lifts its own objects to the same terms, and CM-10 to CM-15 are
+payment. A configuration names one settlement profile beside its commitments profile. Whatever
+is chosen, the profile lifts its own objects to the same terms, and CM-10 to CM-15 are
 checked on those terms. A protocol that cannot supply a fact a check needs is not thereby
-excused: the suite says where that fact comes from instead.
+excused: the profile says where that fact comes from instead.
 
-| Suite | Name | Status | Builds on | Maturity of what it builds on |
-|---|---|---|---|---|
-| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard |
-| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification |
-| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft |
-| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification |
-| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification |
+| Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `rdf-order` | Described in RDF | Baseline | ODRL `compensate` duties; schema.org `Invoice` and `PayAction` | Standard | `https://answerableagents.org/ns/profile/settlement/rdf-order` |
+| `x402` | x402 | Defined | x402 version 2, scheme `exact` with EIP-3009 | Industry specification | `https://answerableagents.org/ns/profile/settlement/x402` |
+| `mpp` | Machine Payments Protocol | Defined | The "Payment" HTTP authentication scheme, draft 01; intent `charge` | Internet draft | `https://answerableagents.org/ns/profile/settlement/mpp` |
+| `ap2` | Agent Payments Protocol | Defined | AP2 version 0.2 checkout and payment mandates | Industry specification | `https://answerableagents.org/ns/profile/settlement/ap2` |
+| `acp` | Agentic Commerce Protocol | Defined | ACP version 2026-04-17 checkout sessions and delegated payment | Industry specification | `https://answerableagents.org/ns/profile/settlement/acp` |
 
-The terms every suite lifts to:
+One further profile is proposed. It asks for a change to CM-15 and to the receipt row
+below, so it is not a profile of this layer yet. No configuration may select it until
+three things exist: that change, made in a new version of this document; its description
+in RDF, with a version; and a trace that shows it running (CORE-L-5).
+
+| Proposed profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
+|---|---|---|---|---|---|
+| `x402-onchain` | x402 with a payee receipt and chain evidence | Sketch | x402 version 2, scheme `exact` with EIP-3009; a signed `receipt` message; CAIP-2; Ethereum JSON-RPC | Industry specifications | `https://answerableagents.org/ns/profile/settlement/x402-onchain` |
+
+The terms every profile lifts to:
 
 | Fact | Terms |
 |---|---|
@@ -188,7 +199,7 @@ Every object is a document in those terms, carried in ordinary verifiable messag
 payee's agent sends the invoice. The payer's gate checks CM-10 to CM-14, signs the order
 and sends it to the payer's payment provider. The provider moves the money and answers
 with the receipt. The payer's agent admits the receipt and passes it to the payee's agent
-under the agreement. This suite needs nothing but the message format and a payment
+under the agreement. This profile needs nothing but the message format and a payment
 provider that runs an agent.
 
 #### `x402`
@@ -201,6 +212,142 @@ is sent again with it. A facilitator verifies and settles. The protocol has no o
 acceptance, so the agreement of this layer is made first and the requirements must say
 the same; and it does not sign the settlement response, so the receipt is the
 facilitator's own signed statement.
+
+#### `x402-onchain`
+
+Proposed, version 0.1. A sketch, and not selectable (see above).
+
+**Why.** Under `x402` the receipt is a statement the facilitator signs. A facilitator's
+native settlement response is unsigned; `x402` is still met when the facilitator signs a
+separate statement beside it. Some facilitators sign nothing. This profile is for those.
+It proposes that CM-15, and the receipt row of the terms table, also admit a receipt made
+of two parts: the payee's signed statement of which agreement a transfer settles, and
+evidence from the chain that the transfer happened. Neither part is enough alone. The
+payee's word is not proof of payment, and the chain does not say what a transfer was for.
+
+**Scope.** Version 0.1 covers one asset on one chain: USDC on Base Sepolia, network
+`eip155:84532`, token contract `0x036CbD53842c5426634e7929541eC2318f3dCF7e`. The chain and
+the contract are fixed by this profile, not taken from a message. So is the domain the
+authorisation is signed under (EIP-712): name `USDC`, version `2`, chain 84532, and that
+contract. Another deployment is added only by a new version.
+
+**Before signing.** The payment requirements sent with status 402 are not the request for
+payment by themselves: they carry no agreement and no due date. The gate reads them
+together with its own record of the agreement and of the invoice. CM-10 to CM-14 hold
+before anything is signed:
+
+- The agreement is held, verified and in effect (CM-10).
+- The requirement chosen from the 402 answer is for the approved resource, uses scheme
+  `exact` with EIP-3009, and names the pinned network and token. Anything else is not a
+  request for what was agreed, and the gate signs nothing (`no-agreement`).
+- The amount in the requirements is exactly the agreed amount in the token's smallest
+  unit. A conversion that is not exact is `amount-differs`. The address to pay is bound to
+  the payee by an accepted source (CM-11).
+- The mandate, its limits and any approval are checked, and an approval is bound to this
+  order (CM-12).
+- The gate reserves the once-only key for this agreement and instalment before it signs,
+  in one step that cannot succeed twice (CM-13). It then picks a random 32-byte nonce, as
+  x402 requires, and stores it with the order. The nonce is not the once-only key. The
+  contract refuses a nonce only for one wallet on one token, so it cannot stop a second
+  order from another wallet.
+- The authorisation the gate signs names this wallet, this address, this value and both
+  time bounds (CM-14). It is signed under the pinned domain. The requirement also states a
+  domain name and version; if either differs from the pinned values the gate refuses, and
+  never signs under a domain a message supplied. The gate stores the authorisation with
+  the order.
+
+**Telling the payee which order.** The x402 payload has no place for an agreement or an
+order. So the gate also sends the order to the payee's agent as an ordinary verifiable
+message, before the paid request or with it, as `rdf-order` carries its objects. The
+message names the order, the agreement and its terms digest, the resource, and the paying
+wallet and the nonce of the authorisation. It cannot pay anything. A nonce belongs to one
+wallet, and two wallets may use the same one. So the payee ties a payment it has verified
+to that message by five things together: the network, the token contract, the paying
+wallet, the nonce and the resource. Its statement repeats what the message said. A payee
+that finds no such message, or more than one, has nothing to state, and sends no receipt.
+
+**The payee's statement.** The standard `PAYMENT-RESPONSE` stays as x402 defines it. The
+payee's statement is a separate message of kind `receipt`, signed and checked as any
+message is: audience, expiry, configuration, and the sender's authority to act for the
+payee the agreement names. It states the transaction hash, the network (CAIP-2), the
+token contract, the paying wallet, the address paid, the amount, the nonce, the resource,
+the agreement and its terms digest, the order it settles, and the time of issue.
+
+**Matching the order.** The payer finds the one stored, approved order the statement
+names. Ten fields must equal that order and its stored authorisation: the network, the
+token contract, the paying wallet, the address paid, the amount, the nonce, the resource,
+the agreement, the terms digest, and the order. A difference is `receipt-mismatch`. Two
+fields are not compared with the order, because the order was made before they existed.
+The transaction hash is what the payer looks up, and the time of issue is checked as the
+time of any message is. From here on the payer uses the stored order, never the
+statement, for what to look for on the chain.
+
+**The chain.** The payer asks a node it accepts as authoritative for this chain, over an
+authenticated connection (`source-not-authoritative` otherwise). It looks the transaction
+up by the hash the payee signed. A hash from the facilitator is a hint and no more. All
+of these must hold:
+
+- The receipt the node returns is for that hash and has status `0x1`.
+- The transaction is a call to the pinned token's `transferWithAuthorization` with the
+  stored authorisation: from, to, value, both time bounds and the nonce. Who submitted it
+  does not matter; it may be the facilitator.
+- The pinned contract emitted `AuthorizationUsed` for the order's wallet and nonce, and
+  `Transfer` from that wallet to the address paid for the value, both decoded and both
+  from that call. A transaction that makes the call inside a batch is admitted only with
+  evidence that ties both events to that one call. Without it the receipt is not accepted.
+- The block that holds the transaction is on the canonical chain: its hash is the hash the
+  node gives for that height, in the same view of the chain used to count depth.
+- The depth is at least `min-confirmations`.
+
+A reverted transaction, a different call, or events that do not match are
+`receipt-mismatch`. A transaction not yet found, too shallow, or a node that cannot be
+reached is none of these: the payer waits.
+
+**One authorisation for one amount due.** The reservation made before signing is never
+released: not while the payer waits, not when the order completes, and not after a
+reorganisation. In version 0.1 the gate signs one authorisation for an amount due and
+never a second. While that authorisation is within its time bounds, the same signed
+authorisation may be sent again; the contract lets it move the money at most once.
+
+Once the authorisation has passed its upper bound, the gate stops sending it. The order
+has not failed yet. A transfer made just before the bound can reach the required depth
+after it, or come back after a reorganisation. So the payer goes on waiting under the same
+reservation, and evidence of a valid transfer made within the bounds is accepted whenever
+it arrives and completes the order. The amount due may be settled again, by a new
+agreement or by other means, only when final evidence shows the authorisation was never
+used: the node's finalized block has a time at or after the upper bound, and at that
+block the contract's `authorizationState` for the paying wallet and the nonce is false.
+Until then nothing else is paid for that amount due.
+
+**Depth.** `min-confirmations` is a parameter this profile leaves open. The allowed
+values are 1, 3, 6, 12 and 32, and a configuration fixes exactly one (CORE-L-16). The
+block that holds the transaction counts as one, so the depth is the head's height minus
+that block's height, plus one. The head is the node's latest block. On Base Sepolia that
+is the sequencer's head. Depth there measures how much the sequencer has built on the
+block. It is not finality on the chain beneath, and version 0.1 does not ask for that
+before it accepts a receipt. The finalized block is used only for the rule above.
+
+**Accepting once.** Acceptance is recorded in one step, once for the order and once for
+the chain, token, wallet and nonce together. The record holds the block hash and the head
+observed. While that completion stands, the same evidence presented again changes
+nothing, and a different receipt for the order is `replay-conflict`. If the block later
+leaves the canonical chain, the completion is void and the payer is waiting again, under
+the same reservation and the same authorisation. Both records are cleared together in
+one step. The payee's statement already admitted stays with the order, so the payer does
+not depend on it being sent again: while it waits, the payer checks the stored statement's
+transfer against the canonical chain and the depth, and a transfer whose block returns
+completes the order again. A statement that arrives later still passes the usual inbound
+checks.
+
+**Lifting.** The offer, the agreement and the invoice are the payer's own records, with
+the payment requirements as the payee's request against them. The order to pay is the
+stored order with its authorisation. The receipt is the payee's statement and the chain
+evidence together: that the transfer completed, and its reference, come from the chain;
+which agreement it settles comes from the payee; the amount and the address must agree
+in both and with the order. The facilitator's settlement response is recorded as
+supporting evidence, and nothing is decided on it.
+
+Still open: whether one node is enough, or the payer should ask more than one.
 
 #### `mpp`
 
@@ -217,7 +364,7 @@ issues two closed mandates in the person's name: one for the checkout, to the me
 and one for the payment, to the credential provider, each bound to the checkout by its
 hash. Without the person present, the person signs open mandates ahead of time, with
 limits and the agent's key, and the gate closes them. An open mandate's limits and this
-layer's mandate rules must say the same, and the suite shows that they do. The closed
+layer's mandate rules must say the same, and the profile shows that they do. The closed
 payment mandate is what meets CM-14.
 
 #### `acp`
@@ -226,7 +373,7 @@ The payer's agent opens a checkout session with the payee's agent, and the sessi
 lifted as the request for payment. The gate asks the payment provider for a delegated
 payment token with an allowance: one use, a maximum amount, this merchant, this session,
 an expiry. The session is completed with that token. The protocol makes message
-signatures optional; this suite requires them. The allowance is what meets CM-14, and
+signatures optional; this profile requires them. The allowance is what meets CM-14, and
 the protocol's idempotency key carries CM-13.
 
 **Example.** The lender's decision in principle says a valuation is needed. Sam's agent

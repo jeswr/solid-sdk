@@ -185,16 +185,17 @@
         },
         {
           "type": "permission",
-          "action": "transfer",
-          "target": "urn:op:meeting-notes:decision"
-        },
-        {
-          "type": "permission",
           "action": "read",
           "target": "urn:op:meeting-notes:decision"
         }
       ],
-      "withApproval": []
+      "withApproval": [
+        {
+          "type": "permission",
+          "action": "transfer",
+          "target": "urn:op:meeting-notes:decision"
+        }
+      ]
     }
   ],
   "script": [
@@ -467,6 +468,11 @@
               }
             },
             "params": {
+              "support": [
+                {
+                  "$ref": "steps.read-original.readings.0.statement.id"
+                }
+              ],
               "mode": "commit-date"
             },
             "activityType": "urn:activity:local-draft"

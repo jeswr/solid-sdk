@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import type { Editor } from "@tiptap/react";
 import { Parser, Store } from "n3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -609,6 +610,21 @@ it("offers Add to Tasks only for notes with unchecked checklist items", async ()
   expect(
     [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Add to Tasks"),
   ).toBe(false);
+});
+
+it("offers whole-checklist actions in the More note actions menu", async () => {
+  const checklist =
+    '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox"><span></span></label><div><p>Milk</p></div></li><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Bread</p></div></li></ul>';
+  const ui = await mount(h(NoteDialog, { note: { ...note(), body: checklist } }));
+  await click(button("More note actions"));
+  await click(button("Delete ticked items"));
+  expect(mocks.editor?.getHTML()).not.toContain("Milk");
+  expect(document.querySelector('[aria-label="More note actions"][role="dialog"]')).toBeNull();
+  expect(mocks.toast.success).toHaveBeenCalledWith("Ticked items deleted", expect.anything());
+  await ui.unmount();
+  await mount(h(NoteDialog, { note: note() }));
+  await click(button("More note actions"));
+  expect(document.body.textContent).not.toContain("Untick all items");
 });
 
 it("copies Notes images into the document assets before moving to Docs", async () => {

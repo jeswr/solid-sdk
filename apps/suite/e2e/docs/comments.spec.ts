@@ -96,7 +96,7 @@ test("anchors, replies, resolves, reopens and persists a comment after editing b
   await thread.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(thread).toHaveCount(0);
   await expect(highlight).toHaveCount(0);
-  await panel.getByRole("checkbox", { name: "Show resolved", exact: true }).check();
+  await panel.getByRole("button", { name: "All", exact: true }).click();
   await expect(thread).toContainText("Resolved");
   await thread.getByRole("button", { name: "Comment options", exact: true }).first().click();
   await thread.getByRole("button", { name: "Reopen", exact: true }).click();

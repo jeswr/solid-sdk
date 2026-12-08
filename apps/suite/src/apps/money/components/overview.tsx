@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState } from "@jeswr/suite-ui";
 import { ArrowDownToLine, ArrowUpRight, Plus, Wallet } from "lucide-react";
@@ -40,7 +41,7 @@ export function AccountsScreen({ overviewPage = false }: { overviewPage?: boolea
           </Button>
         </div>
       </header>
-      <IncompleteNotice figures="balances" />
+      <IncompleteNotice figures="balances" spending={overviewPage} />
       {overviewPage && <BudgetSummary />}
       {!money.accounts.length ? (
         <section className="mon-panel">

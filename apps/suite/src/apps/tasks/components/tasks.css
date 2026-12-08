@@ -764,3 +764,10 @@ button.tsk-due:hover {
   height: 20px;
   font-size: var(--text-xs);
 }
+/* AUTHORED-BY Claude Opus 5.5: in-view filter */
+.tsk-view-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: min(240px, 50vw);
+}

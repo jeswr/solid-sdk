@@ -22,6 +22,11 @@
 - Labels use `createLabel(name)`, `renameLabel(id, name)`, `deleteLabel(id)` and
   `setLabel(contactId, labelId, add)`. `migrate()` returns `{ moved, failed }`.
 - `useStarred()` supplies the WebID-scoped `stars` set and `toggle(id)`.
+- `useUsage()` (from `use-usage.tsx`, below `UsageProvider`, which the Contacts app mounts inside
+  `ContactsProvider`) supplies `usage` and `record(id)`. The card records an email, call or Solid
+  profile visit; `usage.ts` keeps at most 200 counts per WebID in localStorage and
+  `frequentContacts()` ranks them (count, then most recent) for `/contacts/frequent`. A blocked
+  store skips the count silently; the action still happens.
 - `useDuplicates()` returns likely duplicate `groups` (from `merge.ts`: the dedupe library's
   email/phone/WebID clusters, split at pairs the user dismissed) and `dismiss(contactIds)`, which
   remembers every pair of that group per WebID in localStorage, like stars.

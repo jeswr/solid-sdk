@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
-import { fetchRdf } from "@jeswr/fetch-rdf";
-import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
 import {
   AlertDialog,
@@ -17,12 +16,9 @@ import {
   renderAsync,
   TagInput,
 } from "@jeswr/suite-ui";
-import { LiteralAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
-import { ArrowLeft, ExternalLink, Mail, MapPin, Pencil, Phone, Star, Trash2 } from "lucide-react";
-import { DataFactory } from "n3";
+import { ArrowLeft, Mail, MapPin, Pencil, Phone, Star, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { usePodSessionState } from "@/lib/session/pod-session";
 import { useContact, useContactMutations, useStarred } from "../state/contacts-context";
 import {
   contactLabels,
@@ -31,17 +27,18 @@ import {
   homeCountry,
   projectContact,
 } from "../state/data";
+import { useUsage } from "../state/use-usage";
 import { ContactExport } from "./contact-export";
 import { ContactLoadError } from "./contact-load-error";
+import { ContactProfile } from "./contact-profile";
 import { ContactAvatar } from "./contacts-list";
 
 export function ContactDetail({ contactRef, onClose }: { contactRef: string; onClose(): void }) {
   const state = useContact(contactRef);
   const mutations = useContactMutations();
   const { stars, toggle } = useStarred();
-  const session = usePodSessionState();
+  const { record } = useUsage();
   const [confirm, setConfirm] = useState(false);
-  const [profileName, setProfileName] = useState<string>();
   const back = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Selecting a different contact moves focus to its Back control.
   useEffect(() => {
@@ -49,36 +46,6 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
   }, [contactRef]);
   const person = state.contact;
   const webId = safeHttpIri(person?.data.webId);
-  useEffect(() => {
-    setProfileName(undefined);
-    if (!webId || session.status !== "ready") return;
-    const pod = session.session;
-    // No session fetch, credentials or remote profile request for another origin.
-    const target = new URL(webId);
-    const root = new URL(pod.storageUrl);
-    if (target.origin !== root.origin || !target.pathname.startsWith(root.pathname)) return;
-    let live = true;
-    const signal = new AbortController();
-    void fetchRdf(webId.split("#")[0] as string, {
-      fetch: createPodScopedFetch(pod.storageUrl, { fetch: pod.fetch, maxRedirects: 0 }),
-      signal: signal.signal,
-    })
-      .then(({ dataset }) => {
-        if (live)
-          setProfileName(
-            OptionalFrom.subjectPredicate(
-              new TermWrapper(webId, dataset, DataFactory),
-              "http://xmlns.com/foaf/0.1/name",
-              LiteralAs.string,
-            ),
-          );
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-      signal.abort();
-    };
-  }, [webId, session]);
   return (
     <section className="con-detail" aria-label="Contact details">
       <Button variant="ghost" onClick={onClose} ref={back}>
@@ -138,6 +105,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     key={email}
                     href={`mailto:${email.replace(/^mailto:/, "")}`}
                     aria-label={`Email ${person.data.name}: ${email.replace(/^mailto:/, "")}`}
+                    onClick={() => record(id)}
                   >
                     <Mail size={18} aria-hidden="true" />
                     <span>{email.replace(/^mailto:/, "")}</span>
@@ -148,6 +116,7 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                     key={phone}
                     href={`tel:${phone.replace(/^tel:/, "")}`}
                     aria-label={`Call ${person.data.name}: ${displayPhone(phone)}`}
+                    onClick={() => record(id)}
                   >
                     <Phone size={18} aria-hidden="true" />
                     <span>{displayPhone(phone)}</span>
@@ -177,10 +146,11 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
                   );
                 })}
                 {webId && (
-                  <a href={webId} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink size={18} aria-hidden="true" />
-                    <span>Open Solid profile{profileName ? `: ${profileName}` : ""}</span>
-                  </a>
+                  <ContactProfile
+                    webId={webId}
+                    contactName={person.data.name}
+                    onOpen={() => record(id)}
+                  />
                 )}
               </div>
               {person.data.note && (

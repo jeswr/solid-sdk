@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -149,7 +150,7 @@ export function IssuesView({ trackerUrl }: { trackerUrl?: string }) {
   );
   return (
     <div className="tsk-content tsk-issues">
-      <h1>{trackerUrl ? (shown[0]?.tracker.title ?? "Issues") : "Issues"}</h1>
+      <h1>{trackerUrl ? (shown[0]?.tracker.title ?? "Issues") : "Team"}</h1>
       <form
         className="tsk-issues-controls"
         onSubmit={(event) => {

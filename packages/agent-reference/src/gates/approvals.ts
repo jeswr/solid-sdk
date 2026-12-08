@@ -1,5 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6
 import { z } from "zod";
+import { digestOf } from "../core/canonical.js";
+import { instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
 import type { GateMemory } from "./common.js";
 export const organisationApprovalSchema = z.strictObject({
@@ -9,20 +14,52 @@ export const organisationApprovalSchema = z.strictObject({
   actor: z.string(),
   actionDigest: z.string(),
   conversation: z.string(),
-  issuedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  issuedAt: iso,
+  validUntil: iso,
 });
 export type OrganisationApproval = z.infer<typeof organisationApprovalSchema> & {
   kid: string;
   jws?: string;
   releaseBinding?: import("./approval-release.js").ApprovalReleaseBinding;
 };
-export interface ApprovalsRule {
+const approverIdentifierSchema = z
+  .string()
+  .max(512)
+  .regex(/^[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|\\^`#]*(?:#[^\s<>"{}|\\^`#]*)?$/);
+export const approvalsRuleSchema = z
+  .strictObject({
+    count: z.number().int().min(1).max(16),
+    roles: z.array(z.string().min(1)).optional(),
+    people: z.array(approverIdentifierSchema).optional(),
+    distinctFromRequester: z.boolean(),
+  })
+  .refine((rule) => !!(rule.roles?.length || rule.people?.length), {
+    message: "an approval rule must name at least one role or person",
+  })
+  .meta({
+    anyOf: [
+      { required: ["roles"], properties: { roles: { minItems: 1 } } },
+      { required: ["people"], properties: { people: { minItems: 1 } } },
+    ],
+  });
+
+export type ApprovalsRule = Readonly<{
   count: number;
-  roles: readonly string[];
+  roles?: readonly string[];
+  people?: readonly string[];
   distinctFromRequester: boolean;
+}>;
+export type ApprovalState = "pass" | "missing" | "invalid" | "mismatch";
+
+export interface ApprovalAssessment {
+  readonly state: ApprovalState;
+  readonly valid: readonly OrganisationApproval[];
 }
-export function checkOrganisationApprovals(input: {
+
+export const ORGANISATION_APPROVAL_TYP = "awp-organisation-approval+jws";
+export const DESIGNATED_APPROVER_FAILURE =
+  "An approver is not a current designated approver or is the requester.";
+export function assessOrganisationApprovals(input: {
   intent: ActionIntent;
   rule: ApprovalsRule;
   approvals: readonly OrganisationApproval[];
@@ -31,55 +68,67 @@ export function checkOrganisationApprovals(input: {
   organization: string;
   requester: string;
   at: string;
-}): "pass" | "missing" | "invalid" {
-  if (input.rule.distinctFromRequester && !input.requester) return "invalid";
-  const signers = new Set<string>();
-  const keys = new Set<string>();
-  for (const approval of input.approvals) {
-    if (
-      Date.parse(approval.validUntil) <= Date.parse(input.at) ||
-      Date.parse(approval.issuedAt) > Date.parse(input.at)
-    )
-      return "invalid";
-    if (
-      input.rule.distinctFromRequester &&
-      (approval.signer === input.requester || approval.kid === input.requester)
-    )
-      return "invalid";
-    const roles = input.memory
-      .context(input.task)
-      .filter(
-        (item) =>
-          item.accepted === true &&
-          item.claimType === "organization.role" &&
-          input.memory.facts.get(item.id)?.digest === item.digest,
-      );
-    const role = roles.find((item) => {
-      const s = item.statement;
-      return (
-        s &&
-        s.subjectKey === approval.kid &&
-        s.subject === approval.signer &&
-        s.organization === input.organization &&
-        input.rule.roles.includes(String(s.role)) &&
-        s.status === "active" &&
-        Date.parse(String(s.validFrom)) <= Date.parse(input.at) &&
-        Date.parse(String(s.validUntil)) > Date.parse(input.at)
-      );
-    });
-    if (!role) return "invalid";
+  personKeyBound?: (approval: OrganisationApproval) => boolean;
+  blocked?: (approval: OrganisationApproval) => boolean;
+  requesterMatches?: (approval: OrganisationApproval) => boolean;
+  roleKeyBound?: (approval: OrganisationApproval) => boolean;
+  submitted?: OrganisationApproval;
+}): ApprovalAssessment {
+  const digest = digestOf(input.intent);
+  if (input.approvals.some((approval) => approval.actionDigest !== digest))
+    return { state: "mismatch", valid: [] };
+  if (input.rule.distinctFromRequester && !input.requester) return { state: "invalid", valid: [] };
+  const roles = input.memory
+    .context(input.task)
+    .filter(
+      (item) =>
+        item.accepted === true &&
+        item.claimType === "organization.role" &&
+        input.memory.facts.get(item.id)?.digest === item.digest,
+    );
+  const matches = (approval: OrganisationApproval, rule: ApprovalsRule): boolean => {
+    if (rule.people?.includes(approval.signer) && input.personKeyBound?.(approval)) return true;
+    if (input.roleKeyBound?.(approval) === false) return false;
+    const bound = roles.filter(
+      ({ statement: s }) => s?.subjectKey === approval.kid && s.organization === input.organization,
+    );
     // A later admitted withdrawal prevails even if an older grant remains unexpired.
-    if (
-      roles.some(
-        (item) =>
-          item.statement?.subjectKey === approval.kid &&
-          item.statement?.organization === input.organization &&
-          item.statement?.status === "withdrawn",
-      )
-    )
-      return "invalid";
-    signers.add(approval.signer);
-    keys.add(approval.kid);
+    return (
+      bound.some(
+        ({ statement: s }) =>
+          s?.subject === approval.signer &&
+          rule.roles?.includes(String(s.role)) &&
+          s.status === "active" &&
+          instantAtOrBefore(s.validFrom, input.at) &&
+          instantBefore(input.at, s.validUntil),
+      ) && !bound.some(({ statement }) => statement?.status === "withdrawn")
+    );
+  };
+  const eligible = input.approvals.filter(
+    (approval) =>
+      instantBefore(input.at, approval.validUntil) &&
+      instantAtOrBefore(approval.issuedAt, input.at) &&
+      !input.blocked?.(approval) &&
+      matches(approval, input.rule) &&
+      (!input.rule.distinctFromRequester ||
+        (approval.signer !== input.requester &&
+          approval.kid !== input.requester &&
+          !input.requesterMatches?.(approval))),
+  );
+  const signersByKey = new Map<string, Set<string>>();
+  for (const { kid, signer } of eligible) {
+    const signers = signersByKey.get(kid) ?? new Set();
+    signers.add(signer);
+    signersByKey.set(kid, signers);
   }
-  return Math.min(signers.size, keys.size) >= input.rule.count ? "pass" : "missing";
+  const valid = eligible.filter(({ kid }) => signersByKey.get(kid)?.size === 1);
+  if (input.submitted && !valid.includes(input.submitted)) return { state: "invalid", valid };
+  const count = new Set(valid.map(({ signer }) => signer)).size;
+  return { state: count >= input.rule.count ? "pass" : "missing", valid };
+}
+
+export function checkOrganisationApprovals(
+  input: Parameters<typeof assessOrganisationApprovals>[0],
+): ApprovalState {
+  return assessOrganisationApprovals(input).state;
 }

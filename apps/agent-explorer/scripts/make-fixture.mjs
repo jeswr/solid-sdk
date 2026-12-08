@@ -389,7 +389,7 @@ function step3(t) {
 function step4(t) {
   t.step = 4;
   const desc = (who, extra) => ({
-    summary: `${name(who)} describes itself: endpoints, keys, and the suites it supports for each layer.${extra || ''}`,
+    summary: `${name(who)} describes itself: endpoints, keys, and the profiles it supports for each layer.${extra || ''}`,
     raw: { agentDescription: { id: `https://${HOST[who]}/#agent`, keys: [`https://${HOST[who]}/keys#k1`], supports: { meaning: ['fixed-vocabulary'], authority: ['mandate-signed', 'step-up'], commitments: ['signed-offer-acceptance'] }, vocabulary: 'https://vocab.mortgage.example/v3' } },
   });
   t.exchange({ from: 'sams-agent', to: 'lender', kind: 'hello', label: 'description',
@@ -399,7 +399,7 @@ function step4(t) {
     in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Trust framework: a self-description carries no claims that need a source.'), authority: NA('NO_MANDATE_NEEDED', 'A self-description needs no mandate.', 'Mandate: no mandate is needed to say hello.'), fitness: NA('NO_DATA', 'The message carries no data for a task.', 'Reliance: no data for a task, so nothing to judge.') },
   });
   t.exchange({ from: 'lender', to: 'sams-agent', kind: 'hello-reply', label: 'configuration choice',
-    content: desc('lender', ' It picks one configuration: the baseline suites, vocabulary v3.'),
+    content: desc('lender', ' It picks one configuration: the baseline profiles, vocabulary v3.'),
     out: { disclosure: { caption: 'Disclosure: the reply carries only North Bank’s own public description.' }, 'data-terms': NA('NO_LABELLED_DATA', 'No data from memory goes out.', 'Conditions of use: nothing from memory goes out.') },
     in: { source: NA('NO_CLAIMS', 'The message carries no claims that need a source.', 'Trust framework: no claims that need a source.'), authority: { caption: 'Mandate: North Bank’s agent acts for North Bank, as its register entry says.' }, fitness: NA('NO_DATA', 'No data for a task.', 'Reliance: no data for a task.') },
     admitCaption: 'Outcome: admit. Both sides now use one configuration and the same vocabulary, version 3.',

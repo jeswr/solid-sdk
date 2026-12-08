@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { type GrantSnapshot, readGrants } from "@jeswr/pod-access/roles";
 import { Editor } from "@tiptap/react";
@@ -116,6 +117,14 @@ async function menu() {
   fireEvent.keyDown(file, { key: "ArrowDown" });
   return screen.findByRole("menuitem", { name: "Share…" });
 }
+const general = () => screen.getByRole("combobox", { name: "General access" }) as HTMLButtonElement;
+async function loaded() {
+  await screen.findByRole("heading", { name: "People with access" });
+}
+function makePublic() {
+  fireEvent.keyDown(general(), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: "Anyone with the link" }));
+}
 async function enabled() {
   await waitFor(() => expect(header().getAttribute("aria-disabled")).toBe("false"));
 }
@@ -147,6 +156,15 @@ beforeEach(() => {
   vi.mocked(checkDocumentSharing).mockImplementation((...args) => loadSharing(...args));
   vi.mocked(applySharing).mockResolvedValue(snapshot());
   Element.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = () => false;
+  HTMLElement.prototype.setPointerCapture = () => {};
+  HTMLElement.prototype.releasePointerCapture = () => {};
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  // The shared dialog picks a sheet or a dialog by viewport.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
+  );
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -163,30 +181,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("opens the same Drive dialog from the header and File menu for the main resource", async () => {
+it("opens the suite's share dialog from the header and File menu for the main resource", async () => {
   render(<Harness />);
   expect(sharing.disabledReason).toBe("Checking sharing permissions…");
   await enabled();
   await act(() => header().focus());
   fireEvent.click(header());
-  const dialog = await screen.findByRole("dialog", { name: "Share “Plan”" });
+  const dialog = await screen.findByRole("dialog", { name: "Share Plan" });
   expect(dialog.querySelector('[role="note"]')).toBeNull();
-  await screen.findByLabelText("Who can access");
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
+  await loaded();
+  makePublic();
   await waitFor(() => expect(applySharing).toHaveBeenCalledOnce());
   expect(applySharing).toHaveBeenCalledWith(
     session,
     expect.objectContaining({ resource }),
-    expect.anything(),
+    expect.objectContaining({ link: "viewer", public: "viewer" }),
   );
-  await screen.findByText("Sharing saved");
+  await waitFor(() => expect(general().disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(header()));
   const item = await menu();
   await act(() => item.focus());
   fireEvent.keyDown(item, { key: "Enter" });
-  await screen.findByRole("dialog", { name: "Share “Plan”" });
+  await screen.findByRole("dialog", { name: "Share Plan" });
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(vi.mocked(loadSharing).mock.calls.every(([, url]) => url === resource)).toBe(true);
   fireEvent.keyDown(document, { key: "Escape" });
@@ -271,13 +289,13 @@ it.each([
   // A detached invoking element must not break close-focus restoration.
   vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
   act(() => sharing.open());
-  await screen.findByRole("dialog", { name: "Share “Untitled document”" });
+  await screen.findByRole("dialog", { name: "Share Untitled document" });
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Couldn't load sharing. Try again.",
   );
   vi.mocked(loadSharing).mockResolvedValue(snapshot());
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByLabelText("Who can access");
+  await loaded();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -347,9 +365,9 @@ it.each([
   const button = header();
   fireEvent.click(button);
   const dialog = await screen.findByRole("dialog");
-  await screen.findByLabelText("Who can access");
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
-  await screen.findByText("Saving sharing…");
+  await loaded();
+  makePublic();
+  await screen.findByText("Saving general access…");
   view.rerender(<Harness online={false} />);
   expect(screen.getByRole("dialog")).toBe(dialog);
   expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -359,9 +377,10 @@ it.each([
   expect(screen.getByRole("dialog")).toBe(dialog);
   if (outcome === "saved") await act(() => resolve(snapshot()));
   else await act(() => reject(new Error("Sharing write failed")));
-  await screen.findByText(outcome === "saved" ? "Sharing saved" : "Sharing write failed");
-  expect((screen.getByLabelText("Who can access") as HTMLSelectElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
+  if (outcome === "failed") await screen.findByText("Sharing write failed");
+  // The reloaded access is locked while the document cannot be shared.
+  await waitFor(() => expect(general().disabled).toBe(true));
+  expect(screen.queryByText("Saving general access…")).toBeNull();
   expect(applySharing).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -407,14 +426,15 @@ it("shows legacy differences and saves them through the document plan", async ()
   await screen.findByText(
     "Some parts of this document are shared differently. Saving will make them match.",
   );
+  // The repaired document reloads without differences.
+  vi.mocked(loadSharing).mockResolvedValue(snapshot());
   fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
-  await screen.findByText("Sharing saved");
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull());
   expect(screen.queryByRole("note")).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
   expect(applySharing).toHaveBeenCalledWith(session, expect.anything(), snapshot().state);
 });
 
-it("offers Retry for an incomplete document plan, then shows the legacy repair action", async () => {
+it("reports an incomplete document plan, then shows the legacy repair action", async () => {
   const { SharingRefreshError } = await import("../src/apps/drive/lib/sharing/adapter");
   const error = new SharingRefreshError(new Error("second target"), false);
   error.message =
@@ -423,19 +443,21 @@ it("offers Retry for an incomplete document plan, then shows the legacy repair a
   render(<Harness />);
   await enabled();
   fireEvent.click(header());
-  await screen.findByLabelText("Who can access");
-  fireEvent.change(screen.getByLabelText("Who can access"), { target: { value: "anyone" } });
-  await screen.findByText(error.message);
-  expect(screen.queryByText("Sharing saved")).toBeNull();
+  await loaded();
+  // The dialog reloads access after the unconfirmed write and finds parts that differ.
   vi.mocked(loadSharing).mockResolvedValue(
     snapshot({
       notice: "Some parts of this document are shared differently. Saving will make them match.",
       needsSave: true,
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^Save$/ }));
-  await screen.findByText("Sharing saved");
+  makePublic();
+  await screen.findByText(error.message);
+  const save = await screen.findByRole("button", { name: /^Save$/ });
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(applySharing).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(applySharing).mock.lastCall?.[2]).toEqual(snapshot().state);
 });
 
 // AUTHORED-BY Claude Opus 5.5
@@ -447,7 +469,7 @@ it("checks only the cheap permission for the button and loads every part when th
   vi.mocked(loadSharing).mockClear();
   expect(loadSharing).not.toHaveBeenCalled();
   fireEvent.click(header());
-  await screen.findByLabelText("Who can access");
+  await loaded();
   expect(loadSharing).toHaveBeenCalledOnce();
 });
 

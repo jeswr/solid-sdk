@@ -840,3 +840,63 @@
     border-inline-start-width: 3px;
   }
 }
+.cal-task-lane {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+.cal-task-lane h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.cal-task-lane ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cal-task-lane a {
+  color: var(--foreground);
+}
+.cal-task-when {
+  color: var(--foreground-muted);
+}
+.cal-zone-line {
+  color: var(--foreground-muted);
+  font-size: 0.875rem;
+}
+.cal-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--foreground);
+}
+.cal-settings {
+  display: grid;
+  gap: 16px;
+  max-width: 32rem;
+  padding: 16px;
+}
+.cal-settings h2 {
+  font-size: 1.125rem;
+  margin: 0;
+}
+.cal-settings fieldset {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.cal-settings legend {
+  font-size: 13px;
+  margin-bottom: 6px;
+}

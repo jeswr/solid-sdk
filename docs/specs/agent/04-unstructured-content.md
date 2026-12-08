@@ -1,3 +1,5 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-35) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (Brief 60-35b) -->
@@ -6,16 +8,16 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Content that does not fit
 
-Draft 0.5, 13 November 2026. Part of the core. Clause prefix UNS.
+Draft 0.5, 13 November 2026. Part of Answerable Core. Clause prefix UNS.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
 
 ## 1. Why this document
 
-The checks in the core work on claims: statements in terms both sides know, that a rule can
-test. Much of what people send each other is not that. A doctor's letter hedges. A photograph
-shows damage. A reference is an opinion. A borrower explains why they need time.
+The obligations of Answerable Core, and the checks of Answerable Decision Semantics that
+carry them, work on claims: statements in terms both sides know, that a rule can test. Much of what people send each other is not that. A doctor's letter hedges. A
+photograph shows damage. A reference is an opinion. A borrower explains why they need time.
 
 The design does not require everything to be structured, and it does not pretend a model's
 reading of a letter is as good as the letter. It requires two things. An agent always knows
@@ -73,13 +75,14 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   the principal made it), and which names the digest of the content it was read from and the
   statement of what the agent runs. A reading MUST NOT carry the authority of the content's
   author. The hospital signed the letter. It did not sign the summary.
-- **UNS-4. A reading is relied on only where a profile says so.** A domain profile lists, for
-  each kind of claim, the methods it accepts (RL-2). `model-output` is accepted only where the
-  profile lists it. A profile SHOULD NOT list it for any claim on which an action that binds
-  the principal, pays, or discloses personal data depends.
+- **UNS-4. A reading is relied on only where a domain profile says so.** A domain profile
+  lists the methods it accepts for each kind of claim (RL-2). `model-output` is accepted
+  only where the domain profile lists it. A domain profile SHOULD NOT list it for any
+  claim on which an action that binds the principal, pays, or discloses personal data depends.
 - **UNS-5. Ask for the claim.** When an action needs a claim in structured form and it arrived
-  only as unstructured content, the reliance check gives `ask-more` with
-  `structured-form-required` and names the kind of claim. The agent SHOULD ask the content's
+  only as unstructured content, the agent asks for more with `structured-form-required` and
+  names the kind of claim. Under Answerable Decision Semantics this is the reliance check
+  giving `ask-more`. The agent SHOULD ask the content's
   source, not its sender, when they differ: the merchant for the receipt, not the customer
   for a better photograph.
 - **UNS-6. Keep the original.** The record keeps the digest of the unstructured content next
@@ -100,17 +103,20 @@ prose says. So the check works on what the prose *could* say.
   items that entered the core's context: statements, memory entries, messages and readings,
   each with its subject and its terms.
 - **UNS-8a. What counts as structured when sending.** A value in an outgoing message is
-  structured only when the profile's vocabulary types its position and the value fits the
+  structured only when the domain profile's vocabulary types its position and the value fits the
   type: a number, a date, a code from a closed list, a defined term, or an identifier the
-  gate already knows. An identifier is known when it comes from the profile, from the
+  gate already knows. An identifier is known when it comes from the domain profile, from the
   conversation so far, from an item in the task's context, or was minted by the runtime.
   Everything else is free text, whatever its field is called. An identifier the core
   invents is free text: words can be written into one.
 - **UNS-9. The context rule.** Free text MAY leave without approval only when every item in
-  that set would itself pass the disclosure and conditions of use checks for this recipient
-  and purpose. Otherwise, if the mandate allows step-up authorization, the disclosure check
-  gives `ask-principal` with `context-not-clear`. The gate shows the text to the approver
-  the mandate authorizes. If the mandate allows no one to decide, the check gives `fail`.
+  that set could itself be sent to this recipient for this purpose under CORE-E-4: no more
+  than the task needs, and under terms that allow it. Otherwise, if the mandate allows
+  step-up authorization, the action is held for it with `context-not-clear`, and the
+  approver the mandate authorizes is shown the text. If the mandate allows no one to
+  decide, the action stops. Under Answerable Decision Semantics the items are tested with
+  the disclosure and conditions of use checks, and the disclosure check gives
+  `ask-principal` or `fail`.
 - **UNS-9a. The other side of the context rule.** UNS-9 protects the principal's data. The
   same reasoning protects the people the agent writes to. When the core's context for a task
   holds content from a source that was not accepted, free text to another party MAY leave
@@ -132,9 +138,9 @@ prose says. So the check works on what the prose *could* say.
 - **UNS-13. Say what it is.** Free text sent by an agent MUST be marked as written by a
   model, and the message MUST say for whom the agent acts.
 - **UNS-13a. A prose answer.** An agent MAY answer a request with free text alone only where
-  the operation's profile says a prose answer is acceptable. The answer is a `deliver` whose
-  text travels as a content part with media type `text/plain`. Its `inReplyTo` names the request
-  and its body names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
+  the domain profile for the operation says a prose answer is acceptable. The answer is a
+  `deliver` whose text travels as a content part with media type `text/plain`. Its `inReplyTo`
+  names the request and its body names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as
   unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result
   or a commitment (UNS-12).
 
@@ -168,7 +174,7 @@ hotel", and the agent does.
   mandate MAY carry rules for the expected cases, including a rule that lets a registered
   role read a named set of items in an emergency. Each use of such a rule MUST be recorded and
   reported to the principal, and to any contact the mandate names, as soon as possible.
-- **UNS-17. Low stakes.** A profile MAY let a step that neither binds the principal nor
+- **UNS-17. Low stakes.** A domain profile MAY let a step that neither binds the principal nor
   discloses their data rest on a reading. The checks still run.
 
 ## 6. What this does not solve

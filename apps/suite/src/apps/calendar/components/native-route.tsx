@@ -2,10 +2,10 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { LoadingSkeleton } from "@jeswr/suite-ui";
-import { notFound, useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { notFound } from "next/navigation";
 import { usePageRouteParams } from "../../../lib/route-params";
 import { isView } from "../state/view";
+import { CalendarIndexRedirect } from "./calendar-index";
 import { CalendarScreen } from "./calendar-views";
 import { CalendarEditorRoute } from "./event-editor";
 
@@ -16,14 +16,9 @@ export function NativeCalendarView() {
   return <CalendarScreen view={params.view} />;
 }
 
-/** The export cannot read request searchParams on the server. Keep the date on navigation. */
+/** The export cannot read request searchParams on the server; the index redirects on the client. */
 export function NativeCalendarIndex() {
-  const router = useRouter();
-  const date = useSearchParams().get("d");
-  useEffect(() => {
-    router.replace(`/calendar/week${date ? `?d=${encodeURIComponent(date)}` : ""}`);
-  }, [router, date]);
-  return <LoadingSkeleton preset="grid" />;
+  return <CalendarIndexRedirect />;
 }
 
 /** Reads the event ref on the client, so the native export's placeholder page works too. */

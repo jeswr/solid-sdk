@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   ConnectorTokenVault,
+  ConnectorVaultError,
+  deleteLegacyVaultDatabases,
   IndexedDbVaultStore,
+  LEGACY_VAULT_DATABASE_NAME,
   MAX_VAULT_RECORDS,
   VAULT_KEY_PBKDF2_ITERATIONS,
   vaultId,
@@ -19,7 +23,21 @@ function fakeIndexedDb() {
   let failOpen = false;
   let failCommit = false;
   let blocked = false;
+  let failDelete: "error" | "blocked" | "throw" | undefined;
   const factory = {
+    deleteDatabase(name: string) {
+      if (failDelete === "throw") throw new Error("delete refused");
+      const request: Request & { onblocked?: () => void } = {};
+      queueMicrotask(() => {
+        if (failDelete === "error") request.onerror?.();
+        else if (failDelete === "blocked") request.onblocked?.();
+        else {
+          databases.delete(name);
+          request.onsuccess?.();
+        }
+      });
+      return request;
+    },
     open(name: string) {
       const request: Request & { onupgradeneeded?: () => void; onblocked?: () => void } = {};
       queueMicrotask(() => {
@@ -177,14 +195,124 @@ function fakeIndexedDb() {
     blocked: () => {
       blocked = true;
     },
+    failDelete: (mode: typeof failDelete) => {
+      failDelete = mode;
+    },
   };
 }
 
 const key = { connectorId: "spotify", account: "fixture" };
+const OWNER = "https://alice.example/profile/card#me";
+const databaseName = (owner: string) =>
+  JSON.stringify(["pod-connectors-vault", 1, createHash("sha256").update(owner).digest("hex")]);
+const OWNER_DB = databaseName(OWNER);
 describe("IndexedDB encrypted vault", () => {
+  it("keeps each Pod owner's records in a separate database", async () => {
+    const fake = fakeIndexedDb();
+    const other = "https://bob.example/profile/card#me";
+    await new IndexedDbVaultStore(OWNER, fake.factory).put(vaultId(key), "sealed");
+    const second = new IndexedDbVaultStore(other, fake.factory);
+    expect(await second.get(vaultId(key))).toBeUndefined();
+    expect(await second.list()).toEqual([]);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB, databaseName(other)]);
+    // Review finding A-5: no WebID appears in a database name.
+    expect([...fake.databases.keys()].join()).not.toMatch(/alice|bob|example/);
+    expect(OWNER_DB).toMatch(/^\["pod-connectors-vault",1,"[0-9a-f]{64}"\]$/);
+    expect(await new IndexedDbVaultStore(OWNER, fake.factory).get(vaultId(key))).toBe("sealed");
+  });
+  it("fails closed without an owner WebID and has no shared default database", () => {
+    const fake = fakeIndexedDb();
+    for (const owner of [
+      undefined,
+      "",
+      "default",
+      "pod-connectors-vault",
+      "owner",
+      "urn:uuid:5f4d5b0e-7a53-4b7a-8d6c-0a3d7c2b9e11",
+      "file:///home/alice",
+      "https://user:secret@alice.example/profile/card#me",
+      "https://alice.example/profile/card#me ",
+      "https://alice.example/pro\u0000file",
+      "https://alice.example/\ud800",
+      `https://alice.example/${"a".repeat(2048)}`,
+      42,
+    ])
+      expect(() => new IndexedDbVaultStore(owner as string, fake.factory)).toThrow(
+        ConnectorVaultError,
+      );
+    expect(
+      () => new IndexedDbVaultStore("http://localhost:3000/alice#me", fake.factory),
+    ).not.toThrow();
+    expect(fake.databases.size).toBe(0);
+  });
+  it("fails with the generic error when the owner digest cannot be computed, then recovers", async () => {
+    const fake = fakeIndexedDb();
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
+    const digest = vi.spyOn(globalThis.crypto.subtle, "digest").mockRejectedValueOnce(new Error());
+    try {
+      const error = await store.get(vaultId(key)).catch((error) => error);
+      expect(error).toBeInstanceOf(ConnectorVaultError);
+      expect(error.cause).toBeUndefined();
+      expect(fake.databases.size).toBe(0);
+      digest.mockRejectedValueOnce(new Error());
+      await expect(store.withLock(vaultId(key), async () => 1)).rejects.toBeInstanceOf(
+        ConnectorVaultError,
+      );
+    } finally {
+      digest.mockRestore();
+    }
+    await store.put(vaultId(key), "sealed");
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+  });
+  it("deletes the databases earlier releases left behind and never a current one", async () => {
+    // Review finding A-4: the old shared database is unreachable through the owner-scoped store.
+    const fake = fakeIndexedDb();
+    const seed = (name: string) =>
+      fake.databases.set(name, new Map([["records", new Map([["id", "sealed"]])]]));
+    await new IndexedDbVaultStore(OWNER, fake.factory).put(vaultId(key), "sealed");
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    seed("host-label");
+    expect(LEGACY_VAULT_DATABASE_NAME).toBe("pod-connectors-vault");
+    expect(await deleteLegacyVaultDatabases({ factory: fake.factory })).toBe(true);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB, "host-label"]);
+    // Absent databases count as deleted; duplicates are deleted once.
+    expect(
+      await deleteLegacyVaultDatabases({
+        factory: fake.factory,
+        names: ["host-label", "host-label", LEGACY_VAULT_DATABASE_NAME],
+      }),
+    ).toBe(true);
+    expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+    // Refused names are reported and skipped; the legacy default is still deleted.
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    for (const names of [[OWNER_DB], [""], ["a".repeat(257)], [42 as unknown as string]]) {
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory, names })).toBe(false);
+      expect([...fake.databases.keys()]).toEqual([OWNER_DB]);
+    }
+    seed(LEGACY_VAULT_DATABASE_NAME);
+    for (const names of [new Array<string>(65).fill("x"), "host-label" as unknown as string[]]) {
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory, names })).toBe(false);
+      expect(fake.databases.has(LEGACY_VAULT_DATABASE_NAME)).toBe(true);
+    }
+    expect(await new IndexedDbVaultStore(OWNER, fake.factory).get(vaultId(key))).toBe("sealed");
+  });
+  it("reports an unconfirmed legacy deletion without throwing", async () => {
+    const fake = fakeIndexedDb();
+    for (const mode of ["error", "blocked", "throw"] as const) {
+      fake.failDelete(mode);
+      expect(await deleteLegacyVaultDatabases({ factory: fake.factory })).toBe(false);
+    }
+    expect(await deleteLegacyVaultDatabases(null as never)).toBe(false);
+    vi.stubGlobal("indexedDB", fakeIndexedDb().factory);
+    try {
+      expect(await deleteLegacyVaultDatabases()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("clears a version-changed handle and reopens on the next call", async () => {
     const fake = fakeIndexedDb();
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     await store.put(vaultId(key), "sealed");
     expect(fake.connections).toHaveLength(1);
     fake.connections[0]!.onversionchange!();
@@ -196,7 +324,7 @@ describe("IndexedDB encrypted vault", () => {
     vi.stubGlobal("navigator", { locks: { request } });
     try {
       const fake = fakeIndexedDb();
-      const store = new IndexedDbVaultStore("owner", fake.factory);
+      const store = new IndexedDbVaultStore(OWNER, fake.factory);
       await expect(
         store.withLock(vaultId(key), async () => {
           throw new Error("callback");
@@ -213,8 +341,8 @@ describe("IndexedDB encrypted vault", () => {
     vi.stubGlobal("navigator", {});
     try {
       const fake = fakeIndexedDb();
-      const one = new IndexedDbVaultStore("owner", fake.factory);
-      const two = new IndexedDbVaultStore("owner", fake.factory);
+      const one = new IndexedDbVaultStore(OWNER, fake.factory);
+      const two = new IndexedDbVaultStore(OWNER, fake.factory);
       const ready = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const events: number[] = [];
@@ -241,17 +369,17 @@ describe("IndexedDB encrypted vault", () => {
   });
   it("persists a non-extractable CryptoKey in the same DB and restores after reopening", async () => {
     const fake = fakeIndexedDb();
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     const cryptoKey = await store.getOrCreateKey();
     expect(cryptoKey.extractable).toBe(false);
     const vault = new ConnectorTokenVault(cryptoKey, store);
     expect(await vault.get(key)).toBeUndefined();
     await vault.put(key, { refreshToken: "synthetic-sensitive-refresh", obtainedAt: 1 });
-    const raw = fake.databases.get("owner")!;
+    const raw = fake.databases.get(OWNER_DB)!;
     expect(raw.get("keys")?.get("aes256gcm")).toBeInstanceOf(CryptoKey);
     expect(raw.get("records")?.get(vaultId(key))).not.toContain("synthetic-sensitive-refresh");
     await store.close();
-    const reopened = new IndexedDbVaultStore("owner", fake.factory);
+    const reopened = new IndexedDbVaultStore(OWNER, fake.factory);
     const restored = new ConnectorTokenVault(await reopened.getOrCreateKey(), reopened);
     expect((await restored.get(key))?.refreshToken).toBe("synthetic-sensitive-refresh");
     expect(await restored.list()).toEqual([key]);
@@ -262,14 +390,14 @@ describe("IndexedDB encrypted vault", () => {
   it("stores only a PBKDF2-wrapped key with a passphrase and refuses a wrong one", async () => {
     const fake = fakeIndexedDb();
     const passphrase = "synthetic correct horse";
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     const cryptoKey = await store.getOrCreateKey({ passphrase });
     expect(cryptoKey.extractable).toBe(false);
     await new ConnectorTokenVault(cryptoKey, store).put(key, {
       refreshToken: "synthetic-sensitive-refresh",
       obtainedAt: 1,
     });
-    const keys = fake.databases.get("owner")?.get("keys");
+    const keys = fake.databases.get(OWNER_DB)?.get("keys");
     expect([...(keys?.keys() ?? [])]).toEqual(["aes256gcm-pbkdf2"]);
     const entry = keys?.get("aes256gcm-pbkdf2") as Record<string, unknown>;
     expect(Object.keys(entry).sort()).toEqual(["iv", "salt", "version", "wrapped"]);
@@ -278,7 +406,7 @@ describe("IndexedDB encrypted vault", () => {
     expect(Object.values(entry).some((value) => value instanceof CryptoKey)).toBe(false);
     expect(VAULT_KEY_PBKDF2_ITERATIONS).toBe(600_000);
     await store.close();
-    const reopened = new IndexedDbVaultStore("owner", fake.factory);
+    const reopened = new IndexedDbVaultStore(OWNER, fake.factory);
     const restored = new ConnectorTokenVault(
       await reopened.getOrCreateKey({ passphrase }),
       reopened,
@@ -301,7 +429,7 @@ describe("IndexedDB encrypted vault", () => {
   });
   it("never mixes passphrase and unprotected key modes and bounds the passphrase", async () => {
     const fake = fakeIndexedDb();
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     for (const passphrase of ["short", "x".repeat(1025), "synthetic \uD800 lone"])
       await expect(store.getOrCreateKey({ passphrase })).rejects.toThrow(
         "Connector vault operation failed.",
@@ -310,13 +438,13 @@ describe("IndexedDB encrypted vault", () => {
     await expect(store.getOrCreateKey({ passphrase: "synthetic passphrase" })).rejects.toThrow(
       "Connector vault operation failed.",
     );
-    expect([...(fake.databases.get("owner")?.get("keys")?.keys() ?? [])]).toEqual(["aes256gcm"]);
+    expect([...(fake.databases.get(OWNER_DB)?.get("keys")?.keys() ?? [])]).toEqual(["aes256gcm"]);
   });
   it("concurrent passphrase opens elect one wrapped key", async () => {
     const fake = fakeIndexedDb();
     const passphrase = "synthetic shared secret";
-    const first = new IndexedDbVaultStore("owner", fake.factory);
-    const second = new IndexedDbVaultStore("owner", fake.factory);
+    const first = new IndexedDbVaultStore(OWNER, fake.factory);
+    const second = new IndexedDbVaultStore(OWNER, fake.factory);
     const [one, two] = await Promise.all([
       first.getOrCreateKey({ passphrase }),
       second.getOrCreateKey({ passphrase }),
@@ -326,17 +454,17 @@ describe("IndexedDB encrypted vault", () => {
   });
   it("concurrent opens elect one key transactionally", async () => {
     const fake = fakeIndexedDb();
-    const first = new IndexedDbVaultStore("owner", fake.factory);
-    const second = new IndexedDbVaultStore("owner", fake.factory);
+    const first = new IndexedDbVaultStore(OWNER, fake.factory);
+    const second = new IndexedDbVaultStore(OWNER, fake.factory);
     const [one, two] = await Promise.all([first.getOrCreateKey(), second.getOrCreateKey()]);
     await new ConnectorTokenVault(one, first).put(key, { refreshToken: "same-key", obtainedAt: 1 });
     expect((await new ConnectorTokenVault(two, second).get(key))?.refreshToken).toBe("same-key");
   });
   it("caps records and cursor traversal, but allows replacement/deletion at the cap", async () => {
     const fake = fakeIndexedDb();
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     await store.getOrCreateKey();
-    const records = fake.databases.get("owner")!.get("records")!;
+    const records = fake.databases.get(OWNER_DB)!.get("records")!;
     for (let index = 0; index < MAX_VAULT_RECORDS; index++)
       records.set(vaultId({ ...key, account: String(index) }), "sealed");
     await expect(store.put(vaultId(key), "new")).rejects.toThrow(
@@ -348,7 +476,7 @@ describe("IndexedDB encrypted vault", () => {
     await store.delete(vaultId({ ...key, account: "0" }));
     await store.put(vaultId(key), "new");
     fake.databases
-      .get("owner")
+      .get(OWNER_DB)
       ?.get("records")
       ?.set(vaultId({ ...key, account: "overflow" }), "sealed");
     await expect(store.list()).rejects.toThrow("Connector vault operation failed.");
@@ -362,23 +490,23 @@ describe("IndexedDB encrypted vault", () => {
       ]),
     ]) {
       const fake = fakeIndexedDb();
-      const store = new IndexedDbVaultStore("owner", fake.factory);
+      const store = new IndexedDbVaultStore(OWNER, fake.factory);
       await store.getOrCreateKey();
-      fake.databases.get("owner")?.get("keys")?.set("aes256gcm", badKey);
+      fake.databases.get(OWNER_DB)?.get("keys")?.set("aes256gcm", badKey);
       await expect(store.getOrCreateKey()).rejects.toThrow("Connector vault operation failed.");
     }
     const fake = fakeIndexedDb();
-    const store = new IndexedDbVaultStore("owner", fake.factory);
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
     await store.getOrCreateKey();
-    fake.databases.get("owner")?.get("records")?.set(vaultId(key), { token: "sensitive" });
+    fake.databases.get(OWNER_DB)?.get("records")?.set(vaultId(key), { token: "sensitive" });
     await expect(store.get(vaultId(key))).rejects.toThrow("Connector vault operation failed.");
-    fake.databases.get("owner")?.get("records")?.set("noncanonical", "sealed");
+    fake.databases.get(OWNER_DB)?.get("records")?.set("noncanonical", "sealed");
     await expect(store.list()).rejects.toThrow("Connector vault operation failed.");
   });
   it("masks open/blocked/transaction failures and waits for commit before resolving", async () => {
     for (const failure of ["failOpen", "blocked", "failCommit"] as const) {
       const fake = fakeIndexedDb();
-      const store = new IndexedDbVaultStore("owner", fake.factory);
+      const store = new IndexedDbVaultStore(OWNER, fake.factory);
       if (failure === "failCommit") await store.getOrCreateKey();
       fake[failure]();
       await expect(store.getOrCreateKey()).rejects.toMatchObject({

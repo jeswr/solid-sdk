@@ -6,7 +6,13 @@ import { DataFactory as df } from "n3";
 import { z } from "zod";
 import { auditSpecialRead } from "./audit.js";
 import { parseBoundedRdf, serializeBoundedTurtle } from "./bounded-rdf.js";
-import { assertion, type MemoryClientInfo, MemoryNode, memoryContext } from "./memory-context.js";
+import {
+  assertion,
+  existingPolicy,
+  type MemoryClientInfo,
+  MemoryNode,
+  memoryContext,
+} from "./memory-context.js";
 import { PD, purposeDenied } from "./personal-policy.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
@@ -95,11 +101,7 @@ export function createPersonalTools(
   async function context(purpose: z.infer<typeof purposeSchema>) {
     // The read-only port makes a missing policy an error, never an implicit grant.
     const ctx = memoryContext(pod, true, client);
-    const permits = purposeFilter(
-      await ctx.store.writeDefaultPolicy(),
-      purpose,
-      ctx.client.clientId,
-    );
+    const permits = purposeFilter(await existingPolicy(ctx.store), purpose, ctx.client.clientId);
     return { ...ctx, permits };
   }
   return [

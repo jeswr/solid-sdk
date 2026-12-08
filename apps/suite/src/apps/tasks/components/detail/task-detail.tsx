@@ -34,6 +34,7 @@ import { IssuesDetail } from "../issues/issues-detail";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
 import { TaskComments } from "./comments";
+import { ConvertProjectDialog } from "./convert-project-dialog";
 import { ProjectFields, TaskProperties } from "./fields";
 
 /** Saved-value changes may reconcile a submitted edit, but never a newer local draft. */
@@ -99,6 +100,7 @@ export function TaskDetail({
     query.set("task", encodeRef(url));
     return `${pathname}?${query}`;
   };
+  const [confirmConvert, setConfirmConvert] = useState(false);
   const move = async (target: StoredProject) => {
     setMoveOpen(false);
     await tasks.moveTaskToProject(stored, target);
@@ -240,6 +242,12 @@ export function TaskDetail({
               Copy link
             </DropdownMenuItem>
             <DropdownMenuItem
+              disabled={issue || !stored.etag}
+              onSelect={() => setConfirmConvert(true)}
+            >
+              Convert to project
+            </DropdownMenuItem>
+            <DropdownMenuItem
               disabled={!stored.etag}
               onSelect={() => {
                 void deleteTask(view, tasks);
@@ -260,6 +268,12 @@ export function TaskDetail({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConvertProjectDialog
+          view={view}
+          description={Boolean(stored.task.description?.trim())}
+          open={confirmConvert}
+          onOpenChange={setConfirmConvert}
+        />
         <IconButton
           className="tsk-detail-close"
           label="Close task details"

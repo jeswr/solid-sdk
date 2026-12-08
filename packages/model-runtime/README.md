@@ -148,11 +148,20 @@ value-only manifest cannot preserve (`"01"^^xsd:integer`, for example).
 an optional ASCII sign, ASCII digits, and an optional `.` followed by ASCII digits, at most
 64 characters (`isExactDecimalLexical`). No significand passes through a JS number, so
 `9007199254740993.01` survives and `10.50` keeps its scale byte-for-byte; leading zeros, `+1`
-and `-0.0` are preserved as written. `.5`, `5.`, exponents, whitespace, non-ASCII digits,
-non-strings and over-long values drop on read, write and set add under the usual
+and `-0.0` are preserved as written. `.5`, `5.`, exponents, whitespace, non-ASCII digits
+and over-long values drop on read, write and set add under the usual
 optional-drop / required-reject policy (build keeps its non-validating drop contract).
-Reads require a Literal typed exactly `xsd:decimal`. Exact fields reject `in`, numeric
-bounds, text guards and non-lexical defaults at manifest validation. Without the key,
+A present non-string write (a JS number, bigint, boolean, object) throws `TypeError` on
+build, setters and set add and leaves the stored value untouched: a number has already
+lost the scale, so it is never silently cleared. `undefined` / `null` still clear.
+Reads require a Literal typed exactly `xsd:decimal`. Exact fields reject `in`, `hasValue`
+(as a property constraint and as an invariant atom), ordered collections, text guards and
+non-lexical defaults at manifest validation. `guards.minInclusive` / `maxInclusive` are
+allowed when the bound is a safe integer: `exactDecimalWithinBounds` compares the lexical
+by value (`compareExactDecimals`: sign, integer digit count, digits; no JS number), and an
+out-of-range value or default is dropped / rejected like any other guard failure.
+`sortOnRead` on an exact set orders by decimal value, with equal values (`1.0`, `1.00`)
+in code-unit order. Without the key,
 the number mapping is unchanged. `fieldLiteralMapper(datatype, decimal)` is the single
 resolution used by the runtime, manifest validation and the generator's emitted types.
 Exact values compare by lexical, not numeric value: in a set, `has("10.5")` and
@@ -164,7 +173,8 @@ literal) keeps exactly three ASCII uppercase letters (`isUpperAlpha3`), the proj
 policy). It is checked character by character, never as a regex from manifest text, and the
 value is validated raw: write sanitization is skipped so `"US\u0000D"` drops instead of
 being repaired to `USD`. Manifest validation therefore rejects `trim`, `dropBlank` and
-`sanitizeText` alongside a `stringPattern`.
+`sanitizeText` alongside a `stringPattern`, and rejects a `default` or an `in` member that
+does not match the pattern (the guard would otherwise drop it silently).
 
 The XSD string family (`normalizedString`, `token`, `language`, `NMTOKEN`, `Name`, `NCName`,
 `ID`, `IDREF`, `ENTITY` and their list types) has closed lexical checks on reads and writes.
