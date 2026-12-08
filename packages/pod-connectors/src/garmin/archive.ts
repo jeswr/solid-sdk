@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (dead cap check removed)
 /** Bounded, entry-detected Garmin account archives. Nested archives are never opened. */
 import { buildObservation, HEALTH, monthlyDocumentPath } from "@jeswr/solid-health";
 import { DataFactory, Store } from "n3";
@@ -571,11 +572,6 @@ export async function importGarminArchive(
           /* v8 ignore next -- @preserve: accountRecord, defined above, throws only RecordLimit */
           if (!(error instanceof RecordLimit)) throw error;
           note(error.message);
-          break;
-        }
-        /* v8 ignore next -- @preserve: mapper.full was false at this entry's check above and nothing maps a row until this loop ends */
-        if (mapper.full) {
-          note("total-observation-cap-exceeded");
           break;
         }
         parsedRows.push(next.value);
