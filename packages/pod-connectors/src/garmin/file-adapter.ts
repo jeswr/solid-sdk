@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (GPX header fallback)
 /**
  * Garmin Connect → Health + Mobility (file import).
  *
@@ -253,9 +254,27 @@ function formatCalories(raw: string): string | undefined {
 // Shape 2a: a single-activity GPX export (track only — no summary fields)
 // ---------------------------------------------------------------------------
 
+/**
+ * Offset of the first track, waypoint or route start tag, or the file length when there is
+ * none. Comments and CDATA sections are skipped, names match in any case and with any
+ * namespace prefix (`<gpx:trk>`), and `<trkpt>`/`<rtept>` are not `<trk>`/`<rte>`. One pass,
+ * no nested quantifier. A `<metadata>` after the first track is not schema-valid GPX and is
+ * deliberately not supported: its time is never used as a fallback.
+ */
+function gpxBodyStart(xml: string): number {
+  const marker = /<!--|<!\[CDATA\[|<(?:[A-Za-z_][\w.-]*:)?(?:trk|wpt|rte)(?=[\s/>])/gi;
+  for (let m = marker.exec(xml); m; m = marker.exec(xml)) {
+    const close = m[0] === "<!--" ? "-->" : m[0].startsWith("<![") ? "]]>" : undefined;
+    if (!close) return m.index;
+    const end = xml.indexOf(close, m.index + m[0].length);
+    if (end < 0) break; // unterminated: the rest of the file is comment or CDATA
+    marker.lastIndex = end + close.length;
+  }
+  return xml.length;
+}
+
 function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
-  const body = xml.search(/<(?:trk|wpt|rte)[\s>]/);
-  const header = body < 0 ? xml : xml.slice(0, body);
+  const header = xml.slice(0, gpxBodyStart(xml));
   for (const trk of extractBlocks(xml, "trk", 50)) {
     const name = firstTagText(trk.inner, "name") ?? "Garmin activity";
     const type = firstTagText(trk.inner, "type") ?? "";

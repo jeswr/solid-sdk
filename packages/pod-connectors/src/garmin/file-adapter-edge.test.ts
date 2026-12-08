@@ -111,6 +111,51 @@ describe("garmin GPX with sparse tracks", () => {
       ],
     );
   });
+  const untimed =
+    '<trk><name>Untimed</name><trkseg><trkpt lat="51.5" lon="-0.12"></trkpt><trkpt lat="51.6" lon="-0.12"></trkpt></trkseg></trk>';
+  const timedAs = (tag: string) =>
+    `<${tag}><name>Other</name><trkseg><trkpt lat="1" lon="1"><time>2017-01-01T00:00:00Z</time></trkpt></trkseg></${tag}>`;
+  const starts = async (body: string) => {
+    const { pod } = await fileImport(garminFileAdapter, memoryFile("shape.gpx", gpx(body)));
+    return exercises(pod.dataset(EX_DOC)).map((a) => [a.name, a.startTime?.toISOString()]);
+  };
+  const Meta = "<metadata><time>2021-03-04T05:06:07Z</time></metadata>";
+  const MetaStart = "2021-03-04T05:06:07.000Z";
+  it.each([
+    ["a comment", "<!-- one <trk> per ride, see <wpt> and <rte > -->"],
+    ["a CDATA section", "<desc><![CDATA[<trk> and <rte>]]></desc>"],
+    ["a stray track point", '<trkpt lat="1" lon="1"></trkpt>'],
+    ["a stray route point", '<rtept lat="1" lon="1"/>'],
+  ])("keeps the header time when %s comes before it", async (_name, lead) => {
+    expect(await starts(`${lead}${Meta}${untimed}`)).toEqual([["Untimed", MetaStart]]);
+  });
+  it.each([
+    "gpx:trk",
+    "TRK",
+    "Trk",
+    "gpx:wpt",
+    "RTE",
+    "ns1.a-b:rte",
+  ])("ends the header at <%s>, so its time is not the fallback", async (tag) => {
+    expect(await starts(`${timedAs(tag)}${untimed}`)).toEqual([["Untimed", undefined]]);
+  });
+  it("ends the header at a self-closing or attribute-bearing track", async () => {
+    expect(await starts(`<trk/>${timedAs("gpx:trk")}${untimed}`)).toEqual([["Untimed", undefined]]);
+    expect(
+      await starts(`<wpt lat="1" lon="1"><time>2017-01-01T00:00:00Z</time></wpt>${untimed}`),
+    ).toEqual([["Untimed", undefined]]);
+  });
+  it("does not use a metadata block placed after the first track (not schema-valid)", async () => {
+    expect(await starts(`${untimed}${Meta}`)).toEqual([["Untimed", undefined]]);
+  });
+  it.each([
+    "<!-- ",
+    "<![CDATA[ ",
+  ])("treats everything after an unterminated %s as outside the track list", async (open) => {
+    // The block reader is comment-blind and still imports the track; the header is then
+    // the whole file, so the metadata time applies.
+    expect(await starts(`${Meta}${open}${untimed}`)).toEqual([["Untimed", MetaStart]]);
+  });
   it("uses a GPX 1.0 top-level time, before the first track, as the fallback", async () => {
     const { pod } = await fileImport(
       garminFileAdapter,
