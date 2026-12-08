@@ -105,10 +105,11 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
           throw error;
         }
       };
+      const before = verify.beforeWrite;
       const probed = Object.assign((target: string) => noteThrow(() => verify(target)), {
-        ...(verify.beforeWrite && {
+        ...(before && {
           beforeWrite: (target: string, g: MutationGuard) =>
-            noteThrow(() => verify.beforeWrite?.(target, g) ?? Promise.resolve(false)),
+            noteThrow(() => before.call(verify, target, g)),
         }),
       });
       await requirePrivateDestination(gate.id, { verifyPrivateDestination: probed }, url, guard);
@@ -117,6 +118,8 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
       const cancelled = signal?.aborted ? signal : o.signal?.aborted ? o.signal : undefined;
       if (cancelled) throw cancelled.reason;
       if (threw && !refused) throw new PrivateDestinationError(gate.id);
+      // A host port can also throw while it is being read (a getter, a Proxy): never let that
+      // error escape or become the sticky refusal.
       refused ??=
         error instanceof PrivateDestinationError ? error : new PrivateDestinationError(gate.id);
       throw refused;
@@ -195,7 +198,7 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
     rule.canWrite = true;
     rule.canReadWriteAcl = true;
     await writeResource(target, dataset, {
-      fetchImpl: (input, init) => io(String(input), init ?? {}, signal),
+      fetchImpl: (input, init) => io(String(input), { ...init }, signal),
     });
     protectedOnce = true;
   }

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import type { FetchForOptions } from "@jeswr/pod-auth";
 import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
@@ -20,10 +21,22 @@ export interface SignInOptions {
 }
 /** Local sign-out completed, but a shared session may remain in another tab. */
 export interface SignOutNotice {
+  /** English text, also the fallback where no translator is in reach. */
   notice: string;
+  /** The same text in the suite catalog, when it has one. */
+  message?: "account.extensionStillConnected";
+  /** Asks the person to do something: shown until they close it, never timed out. */
+  persistent?: boolean;
+}
+/**
+ * Local sign-out is complete and the account can go at once; a check that is still running
+ * (it never rejects) may add a notice afterwards.
+ */
+export interface SignOutPending {
+  later: Promise<SignOutNotice | undefined>;
 }
 // biome-ignore lint/suspicious/noConfusingVoidType: Existing backends return Promise<void> when no notice is needed.
-export type SignOutResult = void | SignOutNotice;
+export type SignOutResult = void | SignOutNotice | SignOutPending;
 /** Ends this resource grant on the account that issued it. */
 export interface SessionResourceGrant {
   revoke(): void;
@@ -47,8 +60,14 @@ export interface SessionBackend {
    */
   grantResource?(account: SuiteAccount, url: string): Promise<SessionResourceGrant>;
   /**
-   * `cb(accountId)` ends that account's session only. A call without an ID ends every session
-   * this backend holds (backends that hold one account).
+   * Release the session of a sign-in whose result the provider discarded. Never called for an
+   * account the provider still maps to this backend.
+   */
+  discard?(account: SuiteAccount): void;
+  /**
+   * `cb(accountId)` ends that account's session only (its grant ended, or another account
+   * replaced it); the backend's other sessions stay. A call without an ID ends every session
+   * this backend holds.
    */
   onExpired(cb: (accountId?: string) => void): () => void;
 }

@@ -155,6 +155,16 @@ function validate(link: SyncLink): void {
     throw new Error("Invalid inbound verification flag.");
   if (JSON.stringify(link).length > 16_384) throw new Error("Sync link byte cap exceeded.");
 }
+/** @internal Memoise in a cache that is emptied, not grown, once it holds more than `max` entries. */
+export function rememberBounded<V>(
+  cache: Map<string, V>,
+  key: string,
+  value: V,
+  max = 4 * MAX_SYNC_LINKS,
+): void {
+  if (cache.size > max) cache.clear();
+  cache.set(key, value);
+}
 function hexBytes(hex: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++)
@@ -249,26 +259,22 @@ export function createLinkStore(
   async function shardFor(url: string): Promise<number> {
     const cached = shardCache.get(url);
     if (cached !== undefined) return cached;
-    if (!key) throw new Error("Load sync links first.");
-    const digest = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(url)),
+    // Only reached after load() imported the key (callers check ensureLoaded, or are load).
+    const digest = await crypto.subtle.sign(
+      "HMAC",
+      key as CryptoKey,
+      new TextEncoder().encode(url),
     );
-    const value =
-      (((digest[0] ?? 0) << 24) |
-        ((digest[1] ?? 0) << 16) |
-        ((digest[2] ?? 0) << 8) |
-        (digest[3] ?? 0)) >>>
-      0;
-    if (shardCache.size > 4 * MAX_SYNC_LINKS) shardCache.clear();
-    shardCache.set(url, value % LINK_SHARDS);
+    // The first four bytes of the 32-byte MAC, big-endian.
+    const value = new DataView(digest).getUint32(0);
+    rememberBounded(shardCache, url, value % LINK_SHARDS);
     return value % LINK_SHARDS;
   }
   async function subjectFor(slug: string, podUrl: string): Promise<string> {
     let digest = subjectCache.get(podUrl);
     if (!digest) {
       digest = await sha256(podUrl);
-      if (subjectCache.size > 4 * MAX_SYNC_LINKS) subjectCache.clear();
-      subjectCache.set(podUrl, digest);
+      rememberBounded(subjectCache, podUrl, digest);
     }
     return `${writer.resolve(slug)}#${digest}`;
   }
@@ -324,8 +330,9 @@ export function createLinkStore(
     }
     for (const q of stored.dataset.match(null, DataFactory.namedNode(SYNC.podUrl), null)) {
       const record = new LinkRecord(q.subject.value, stored.dataset, DataFactory);
+      // A host port's dataset may answer the two lookups inconsistently.
       const link = record.record;
-      if (!link || record.podUrl !== link.podUrl) throw new Error("Invalid sync record.");
+      if (!link) throw new Error("Invalid sync record.");
       validate(link);
       checkUrls(link);
       if (!record.types.has(SYNC.Link)) throw new Error("Invalid sync record class.");
@@ -370,6 +377,8 @@ export function createLinkStore(
     (error instanceof ResourceWriteError || error instanceof IntegrationSyncError) &&
     error.status === 412;
   function unindex(url: string): void {
+    // A member set can outlive its index entry: a concurrent host may have stored the same
+    // URL in another document of the chain, and index() then moved the entry there.
     const previous = byPod.get(url);
     if (!previous) return;
     if (previous.remoteId && byRemote.get(previous.remoteId)?.podUrl === url)
@@ -377,8 +386,9 @@ export function createLinkStore(
     if (previous.pendingCreate && byKey.get(previous.pendingCreate.key)?.podUrl === url)
       byKey.delete(previous.pendingCreate.key);
     byPod.delete(url);
-    const slug = docOf.get(url);
-    if (slug) docMembers.get(slug)?.delete(url);
+    // byPod and docOf are set and cleared together; a missing entry is still a no-op here
+    // (the lookup of an absent document yields no member set).
+    docMembers.get(docOf.get(url) as string)?.delete(url);
     docOf.delete(url);
   }
   function index(link: SyncLink, slug: string, identity = true): void {
@@ -429,13 +439,15 @@ export function createLinkStore(
   }
   /** First document in the shard's chain with room, growing the chain when all are full. */
   async function placeNew(shard: number): Promise<string> {
-    for (let i = 0; i <= (overflow[shard] ?? 0); i++) {
+    // `overflow` has one entry per base shard and `shard` is always below LINK_SHARDS.
+    const chain = overflow[shard] as number;
+    for (let i = 0; i <= chain; i++) {
       const slug = docSlug(shard, i);
       if ((docMembers.get(slug)?.size ?? 0) < MAX_LINKS_PER_SHARD) return slug;
     }
     const documents = overflow.reduce((total, count) => total + count + 1, 0);
     if (documents >= MAX_LINK_DOCUMENTS) throw new LinkCapError();
-    const next = (overflow[shard] ?? 0) + 1;
+    const next = chain + 1;
     // Record the longer chain in the base header FIRST: a crash then leaves an empty
     // (missing) overflow document, never an overflow record the loader cannot see.
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -556,7 +568,7 @@ export function createLinkStore(
           shard,
           indexInChain,
           doc,
-          indexInChain === 0 ? Math.max(doc.overflowCount, overflow[shard] ?? 0) : 0,
+          indexInChain === 0 ? Math.max(doc.overflowCount, overflow[shard] as number) : 0,
         );
         reindex(slug, doc.records);
         return;

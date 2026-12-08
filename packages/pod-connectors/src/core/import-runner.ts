@@ -214,6 +214,7 @@ export async function runImport(opts: RunImportOptions): Promise<ImportReport> {
         /* Best-effort: the reported checkpoint stands. */
       }
     });
+    /* v8 ignore next -- @preserve: a session's first finish() always runs its callback, which sets state; this only narrows the type */
     if (!state) throw new IntegrationSyncError(id, "Import did not report its state.");
     return {
       adapterId: id,

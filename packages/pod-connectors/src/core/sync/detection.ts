@@ -22,7 +22,7 @@ export async function scanWriteBack(
   const urls = containers.map((c) => writer.resolve(c));
   const hinted = new Set<string>();
   const parsed = (value: string) => {
-    if (typeof value !== "string" || value.length > 2048) return undefined;
+    if (typeof value !== "string" || value.length > 2048 || !URL.canParse(value)) return undefined;
     const url = new URL(value);
     return url.href === value && !url.hash && !url.search ? value : undefined;
   };

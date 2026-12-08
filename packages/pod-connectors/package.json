@@ -411,7 +411,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
-    "test": "vitest run"
+    "test": "vitest run --coverage"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
@@ -423,7 +423,6 @@
     "@jeswr/solid-listening": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
-    "@jeswr/solid-dpop": "workspace:*",
     "@jeswr/solid-money": "workspace:*",
     "@jeswr/suite-vocab": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
@@ -439,6 +438,7 @@
     "rdf-validate-shacl": "^0.6.5",
     "@rdfjs/types": "^2.0.1",
     "@types/n3": "^1.26.1",
+    "@vitest/coverage-v8": "^4.1.11",
     "typescript": "^6.0.3",
     "vitest": "^4.1.11"
   }

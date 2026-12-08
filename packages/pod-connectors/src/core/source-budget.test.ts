@@ -223,3 +223,46 @@ it("stops endless trickles at the reader's size-scaled deadline", async () => {
     vi.useRealTimers();
   }
 });
+
+describe("cancellation edges (Claude Fable 5.2)", () => {
+  it("never dispatches a request whose caller signal is already aborted", async () => {
+    const transport = vi.fn<typeof fetch>(async () => new Response("unused"));
+    const source = budgetedFetch(
+      transport,
+      "test",
+      new RunBudget("test"),
+      new AbortController().signal,
+    );
+    await expect(
+      source.api(url, { signal: AbortSignal.abort(new Error("caller gave up")) }),
+    ).rejects.toThrow("caller gave up");
+    expect(transport).not.toHaveBeenCalled();
+    source.close();
+  });
+  it("neither charges nor delivers a chunk that arrives as the run is cancelled", async () => {
+    const run = new AbortController();
+    const budget = new RunBudget("test");
+    const bytes = vi.spyOn(budget, "bytes");
+    const chunk = { done: false, value: new Uint8Array([1, 2, 3]) };
+    // A reader whose chunk is accepted one microtask before cancellation lands.
+    const reader = {
+      read: () => ({
+        // biome-ignore lint/suspicious/noThenProperty: models the exact read/abort interleaving
+        then(accept: (value: typeof chunk) => void) {
+          accept(chunk);
+          queueMicrotask(() => run.abort(new Error("run cancelled")));
+        },
+      }),
+      cancel: vi.fn(async () => undefined),
+      releaseLock: vi.fn(),
+    };
+    const upstream = new Response("unused");
+    Object.defineProperty(upstream, "body", { value: { getReader: () => reader } });
+    const source = budgetedFetch(async () => upstream, "test", budget, run.signal);
+    const response = await source.api(url);
+    await expect(response.arrayBuffer()).rejects.toThrow("run cancelled");
+    expect(bytes).not.toHaveBeenCalled();
+    expect(reader.cancel).toHaveBeenCalledOnce();
+    source.close();
+  });
+});
