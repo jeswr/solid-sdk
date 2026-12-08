@@ -109,6 +109,9 @@ describe("request()", () => {
     for (const [location, url] of [
       [() => "https://evil.example/x", undefined],
       [() => INBOX, undefined],
+      [() => `${POD}inbox`, undefined],
+      [() => `${INBOX}?x`, undefined],
+      [() => `${INBOX}#x`, undefined],
       [() => `${POD}elsewhere/x`, undefined],
       [() => "http://[", undefined],
       [() => "javascript:alert(1)", undefined],
@@ -216,6 +219,21 @@ describe("request()", () => {
     expect(p.posts).toHaveLength(0);
     expect(await code(request(base, posting(undefined, 403).options))).toBe("forbidden");
     expect(await code(request(base, posting(undefined, 500).options))).toBe("failed");
+  });
+
+  it("writes each target in its normalised form, the one the scope checks see", async () => {
+    const body = await requestTurtle(
+      {
+        ...base,
+        dataTypes: undefined,
+        targets: [`${POD}alice/../docs/report.ttl`, "https://POD.example/docs/%2e%2e/x.ttl"],
+      },
+      NOW,
+    );
+    expect(body).toContain(`<${POD}docs/report.ttl>`);
+    expect(body).toContain(`<${POD}x.ttl>`);
+    expect(body).not.toContain("..");
+    expect(body).not.toMatch(/POD\.example|%2e/);
   });
 
   it("uses the clock by default", async () => {

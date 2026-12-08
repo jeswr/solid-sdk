@@ -489,6 +489,116 @@ describe("request() with a session", () => {
     expect(posted).toHaveLength(1);
   });
 
+  it("uses the session for a discovered inbox only when the storage names that owner", async () => {
+    // A third party's profile names an inbox inside the target's storage.
+    const pod = buildPod();
+    pod.delete(`${INBOX}request-1.ttl`);
+    const posted = acceptPosts(pod);
+    const session = vi.fn(described(pod.fetch));
+    const mallory = "https://evil.example/profile#me";
+    const profile = `${PREFIXES}<${mallory}> ldp:inbox <${INBOX}> .`;
+    const publicFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
+      if (String(input) === mallory)
+        return new Response(profile, { headers: { "content-type": "text/turtle" } });
+      return pod.fetch(input, init);
+    });
+    const base = options(pod, { fetch: session as typeof fetch, owner: mallory });
+    // Without a credential-free transport the foreign profile isn't read at all.
+    expect(await code(requestAccess(base))).toBe("no-inbox");
+    expect(posted).toEqual([]);
+    // With one, the POST into the storage carries no credentials.
+    expect(await requestAccess({ ...base, publicFetch: publicFetch as typeof fetch })).toEqual({
+      inbox: INBOX,
+      url: `${INBOX}posted-1.ttl`,
+    });
+    expect(posted).toHaveLength(1);
+    expect(publicFetch).toHaveBeenCalledWith(
+      INBOX,
+      expect.objectContaining({ method: "POST", credentials: "omit" }),
+    );
+    // An owner inside the storage that its description doesn't name: the session reads nothing.
+    const other = `${POD}profile/other#me`;
+    pod.seed(`${POD}profile/other`, `${PREFIXES}<${other}> ldp:inbox <${INBOX}> .`);
+    session.mockClear();
+    expect(await code(requestAccess({ ...base, owner: other }))).toBe("no-inbox");
+    for (const [input, init] of session.mock.calls as unknown as [string, RequestInit][]) {
+      expect(String(input)).not.toContain("profile/");
+      expect(init?.method ?? "GET").not.toBe("POST");
+    }
+    expect(session.mock.calls.length).toBeGreaterThan(0);
+    // A caller-supplied inbox is trusted as given: the session posts it inside the storage.
+    session.mockClear();
+    expect(await requestAccess({ ...base, inbox: INBOX })).toMatchObject({ inbox: INBOX });
+    expect(session.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
+  });
+
+  it("never sends the session to a second pod on the same origin", async () => {
+    const Host = "https://host.example/";
+    const alice = `${Host}alice/`;
+    const owner = `${alice}profile/card#me`;
+    const session = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new Request(input).url.split("#")[0];
+      if (init?.method === "POST") return new Response(null, { status: 201 });
+      if (url === `${alice}profile/card`)
+        return new Response(`${PREFIXES}<${owner}> ldp:inbox <${alice}inbox/> .`, {
+          headers: { "content-type": "text/turtle" },
+        });
+      return new Response(null, { status: url.endsWith("/solid") ? 404 : 200 });
+    });
+    const spread = {
+      requester: ME,
+      targets: [`${alice}notes.ttl`, `${Host}bob/secret.ttl`],
+      modes: ["read"] as const,
+    };
+    const fetchFn = described(session as typeof fetch, alice, owner);
+    expect(await code(request(spread, { fetch: fetchFn }))).toBe("no-inbox");
+    expect(await code(request({ ...spread, owner }, { fetch: fetchFn }))).toBe("no-inbox");
+    expect(session).toHaveBeenCalled();
+    for (const [input, init] of session.mock.calls as unknown as [string, RequestInit][]) {
+      const url = new Request(input).url;
+      expect(url.startsWith(alice) || url === `${Host}.well-known/solid`).toBe(true);
+      expect(url).not.toContain("profile");
+      expect(init?.method ?? "GET").not.toBe("POST");
+    }
+  });
+
+  it("refuses a redirect on the session path", async () => {
+    // The owner's profile redirects: nothing is followed or written.
+    const pod = buildPod();
+    acceptPosts(pod);
+    const accept = pod.intercept;
+    pod.intercept = (method, url, init) =>
+      method === "GET" && url === `${POD}profile/card`
+        ? new Response(null, { status: 302, headers: { location: "https://evil.example/p" } })
+        : accept?.(method, url, init);
+    const error = await requestAccess(options(pod)).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "no-inbox", message: "The owner's profile can't be read" });
+    expect(writes(pod)).toEqual([]);
+    // The inbox redirects its POST: delivery fails, and the redirect is never followed.
+    const inbox = buildPod();
+    const seen: string[] = [];
+    inbox.intercept = (method, url, init) => {
+      seen.push(`${method} ${url}`);
+      expect(init?.redirect).toBe("error");
+      return method === "POST"
+        ? new Response(null, { status: 307, headers: { location: "https://evil.example/in/" } })
+        : undefined;
+    };
+    expect(await code(requestAccess(options(inbox)))).toBe("failed");
+    expect(seen.filter((line) => line.includes("evil.example"))).toEqual([]);
+  });
+
+  it("refuses a described owner that isn't a usable web address", async () => {
+    const pod = buildPod();
+    acceptPosts(pod);
+    const fetchFn = described(pod.fetch, POD, "https:///profile#me");
+    expect(await code(requestAccess(options(pod, { fetch: fetchFn, owner: undefined })))).toBe(
+      "no-inbox",
+    );
+    expect(writes(pod)).toEqual([]);
+  });
+
   it("keeps the session on the target's origin", async () => {
     const inner = vi.fn(async () => new Response(null));
     const guarded = originOnly(inner as typeof fetch, POD);

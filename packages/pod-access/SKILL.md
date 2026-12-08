@@ -111,7 +111,7 @@ Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, 
 and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
 an explicit `notifier`; never build one from the session fetch (foreign origins).
 `./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
-described pim:Storage root, else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
+described pim:Storage root (a discovered inbox only for its `solid:owner`), else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
 This package is security critical. Keep coverage thresholds at 100% and add behavioral and
 adversarial tests with implementation changes. Tests use the public memory storage backend

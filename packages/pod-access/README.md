@@ -1349,8 +1349,10 @@ requester as assignee, `accm:dataClass` per class, `accm:status accm:Pending`, `
 optional `dct:description` (`message`) and optional `foaf:name` for the requester.
 `req` is `{ owner?, requester, requesterName?, dataTypes?, targets?, modes, purpose?, message?,
 expiresAt? }`. `modes` must include read or write (append alone can't be approved); `targets`
-are resource URLs without query or fragment. A purpose IRI becomes an ODRL `purpose eq`
-constraint, other purpose text `dpv:hasPurpose`; text is trimmed, blank text is left out, and
+are resource URLs without query or fragment, written in their normalised form (dot segments
+resolved, host lower-cased), the form every scope check sees. A purpose IRI becomes an ODRL
+`purpose eq` constraint on every permission (the approval binds it; before this sender it was a
+`dpv:hasPurpose` NamedNode), other purpose text `dpv:hasPurpose`; text is trimmed, blank text is left out, and
 purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` at
 `MAX_REQUEST_TEXT` (1000). `expiresAt` must be in the future and becomes `dateTime lteq`. At most
 `MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
@@ -1361,14 +1363,19 @@ discovery only on the first target's origin, and reads the profile and POSTs onl
 targets' storage root as its storage description establishes it (an ancestor advertising
 `rel="type"` pim:Storage within the description walk, never an assumed origin root; every target
 must lie in that root, else the session and the described owner are both ignored), so another
-pod on a shared origin gets no credentials. Anything elsewhere goes only through `publicFetch`
+pod on a shared origin gets no credentials. A discovered inbox and its owner's profile use the
+session only when the owner is the storage description's `solid:owner` (no `owner` given, or one
+equal to it); a caller-supplied `owner` the storage doesn't name reaches its profile and inbox
+only through `publicFetch`, so a third-party profile can't steer the session into a container in
+the storage. A caller-supplied `inbox` is trusted as given. Anything elsewhere goes only through `publicFetch`
 (forced to `credentials: "omit"` and `redirect: "error"`, public HTTPS only; the inbox must
 accept public Append, as Solid inboxes do), and without it the call refuses. The suite's WAC
 sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError` with `code`:
 `invalid` (validation), `no-inbox` (discovery, or an unreachable owner or inbox), `forbidden`
 (inbox 401/403) or `failed`; only `failed` can follow a write attempt, and an abort rethrows the
 abort. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
-inside that inbox; any other Location is dropped, never followed. `requestTurtle(req, now)`
+inside that inbox as a member (not the inbox, its slashless alias or the inbox with a query);
+any other Location is dropped, never followed. `requestTurtle(req, now)`
 returns the same body (and throws the same `invalid` errors) for apps that deliver it themselves.
 `requestAccess` (single target, session) was folded into `request()`: pass
 `{ requester: webId, targets: [target], modes, ... }` with `{ fetch, publicFetch? }`.

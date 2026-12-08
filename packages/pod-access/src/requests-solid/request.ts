@@ -119,11 +119,14 @@ function iri(value: string, name: string): string {
   return value;
 }
 
-/** An http(s) URL with no query or fragment (a target resource or an inbox). */
+/**
+ * An http(s) URL with no query or fragment (a target resource or an inbox), normalised so the
+ * written IRI is the one every scope check sees (no dot segments, lower-case host).
+ */
 function plainUrl(value: string, name: string): string {
   const url = new URL(iri(value, name));
   if (url.search || url.hash) invalid(`The ${name} can't have a query or fragment`);
-  return value;
+  return url.href;
 }
 
 interface Validated {
@@ -309,10 +312,8 @@ export async function request(
       if (!description.evidence?.includes("assumed-origin-root")) storage = description.root;
     }
   }
-  /** The transport allowed to reach `url`: the session inside the targets' storage, else public. */
-  const via = (url: string): typeof fetch | undefined => {
-    if (session !== undefined && storage !== undefined && isWithinPodScope(storage, url))
-      return session;
+  /** The credential-free transport, only for a public HTTPS `url`. */
+  const viaPublic = (url: string): typeof fetch | undefined => {
     if (publicFetch === undefined) return undefined;
     try {
       publicHttpsUrl(url);
@@ -321,13 +322,23 @@ export async function request(
       return undefined;
     }
   };
+  /** The transport allowed to reach `url`: the session inside the targets' storage, else public. */
+  const via = (url: string): typeof fetch | undefined =>
+    session !== undefined && storage !== undefined && isWithinPodScope(storage, url)
+      ? session
+      : viaPublic(url);
 
   let inbox = given;
+  // A caller-supplied inbox is trusted; a discovered one may use the session only when the
+  // storage's own description names the owner whose profile names it. A caller-supplied owner the
+  // storage doesn't vouch for could otherwise steer the session into a container of its choosing.
+  let reach = via;
   if (inbox === undefined) {
     const owner = valid.owner ?? describedOwner;
     if (owner === undefined || !isHttpIri(owner))
       throw new AccessRequestError("no-inbox", "The owner of this storage can't be found");
-    const profileFetch = via(owner);
+    if (owner !== describedOwner) reach = viaPublic;
+    const profileFetch = reach(owner);
     if (profileFetch === undefined)
       throw new AccessRequestError("no-inbox", "The owner's profile is outside this storage");
     let profile: Awaited<ReturnType<typeof read>>;
@@ -342,7 +353,7 @@ export async function request(
       throw new AccessRequestError("no-inbox", "The owner has no inbox for requests");
     inbox = inboxUrl(found);
   }
-  const post = via(inbox);
+  const post = reach(inbox);
   if (post === undefined)
     throw new AccessRequestError("no-inbox", "The owner's inbox is outside this storage");
 
@@ -372,5 +383,6 @@ export async function request(
   } catch {
     return { inbox };
   }
-  return url !== inbox && isWithinPodScope(inbox, url) ? { inbox, url } : { inbox };
+  // A member of the inbox: never the inbox itself, its slashless alias or a query on it.
+  return isWithinPodScope(inbox, url, { allowRoot: false }) ? { inbox, url } : { inbox };
 }

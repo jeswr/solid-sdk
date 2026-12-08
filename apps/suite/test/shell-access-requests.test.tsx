@@ -98,18 +98,35 @@ it("maps the requested role to modes and never asks for Manager", async () => {
   expect(request).toHaveBeenCalledTimes(3);
 });
 
-it("lets a WAC sharing adapter send requests with its own session only", async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>();
-  await new WacSharingAdapter({ fetch, webId }).requestAccess(url, { role: "viewer" });
-  expect(request).toHaveBeenCalledWith(
-    { requester: webId, targets: [url], modes: ["read"] },
-    { fetch },
+it("lets a WAC sharing adapter send requests with its own redirect-refusing session only", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async (input) =>
+      new Response(
+        null,
+        String(input).endsWith("moved")
+          ? { status: 302, headers: { location: "https://evil.example/" } }
+          : {},
+      ),
   );
+  await new WacSharingAdapter({ fetch, webId }).requestAccess(url, { role: "viewer" });
+  const [first] = vi.mocked(request).mock.calls;
+  expect(first?.[0]).toEqual({ requester: webId, targets: [url], modes: ["read"] });
+  expect(Object.keys(first?.[1] ?? {})).toEqual(["fetch"]);
+  const session = first?.[1].fetch as typeof globalThis.fetch;
+  // The sender gets the adapter's session, wrapped so a redirect is refused, never followed.
+  expect(session).not.toBe(fetch);
+  expect((await session(url)).status).toBe(200);
+  expect(fetch).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ redirect: "manual" }),
+  );
+  await expect(session(`${url}moved`)).rejects.toThrow();
+  expect(fetch).toHaveBeenCalledTimes(2);
   await new WacSharingAdapter({ webId }).requestAccess(url, { role: "editor" });
-  expect(vi.mocked(request).mock.calls[1]).toEqual([
-    { requester: webId, targets: [url], modes: ["read", "write"] },
-    { fetch: globalThis.fetch },
-  ]);
+  const second = vi.mocked(request).mock.calls[1];
+  expect(second?.[0]).toEqual({ requester: webId, targets: [url], modes: ["read", "write"] });
+  expect(second?.[1].fetch).not.toBe(globalThis.fetch);
+  expect(typeof second?.[1].fetch).toBe("function");
 });
 
 it("offers Request access on a forbidden route and sends the form", async () => {
