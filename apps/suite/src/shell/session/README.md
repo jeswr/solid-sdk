@@ -77,8 +77,11 @@ On native builds the backend passes pod-auth `refreshTokens`, suite-native's ada
 gated behind Face ID, a fingerprint or the passcode when the device supports user presence and
 the `suite:native-unlock` preference is `on` (default off; no settings toggle exists yet).
 
-A refused unlock (`cancelled`, `background`, `lockout`) makes the cold restore reject, so the
-remembered row shows as expired and nothing is signed out. "Sign in again" (`reauth`) first
-retries the restore for that row, which shows the unlock prompt again and adopts the stored
-session without a new authorization; a second refusal rejects with `cancelled` and never
-falls through to a login over the stored grant. Any other outcome continues to sign-in.
+A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
+pod-auth's account manager, so that account stays remembered but not live and nothing is signed
+out. The backend records the refusal per WebID. "Sign in again" for that account first retries
+the restore (when no other account is live) and otherwise asks to unlock the recorded grant
+again; a refusal rejects with `cancelled` and never falls through to a login over the stored
+grant. A provider-address sign-in that races a refused start-up restore is cancelled too. While
+another account is live, an unlocked account still needs a new login, because the manager can
+only restore every core at once.

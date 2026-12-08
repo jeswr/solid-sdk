@@ -11,6 +11,7 @@ import {
   OwnershipChangedError,
   type PodAuth,
   type PodAuthOptions,
+  type RefreshTokenGrant,
   type RefreshTokenStore,
 } from "@jeswr/pod-auth";
 import {
@@ -226,6 +227,10 @@ export class SolidBackend implements SessionBackend {
   readonly #native: boolean;
   /** Count of refresh-token reads the user refused to unlock (MOB-P4 S12). */
   #unlockRefusals = 0;
+  /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
+  readonly #locked = new Map<string, RefreshTokenGrant>();
+  /** The native refresh-token store as pod-auth sees it, once the manager exists. */
+  #tokens: RefreshTokenStore | undefined;
   readonly #listeners = new Set<(accountId?: string) => void>();
   readonly #live = new Map<string, LiveAccount>();
   /** Advances on each sign-out or expiry of a WebID, fencing work that started before it. */
@@ -256,19 +261,48 @@ export class SolidBackend implements SessionBackend {
     return this.#epochs.get(webId) ?? 0;
   }
 
-  /** Count each refused unlock: pod-auth's account manager reports none from a restore. */
+  /**
+   * Record each refused unlock: pod-auth's account manager restores every core quietly and
+   * reports none. A later successful read or write for the WebID clears its record.
+   */
   #watchUnlock(store: RefreshTokenStore): RefreshTokenStore {
-    return {
+    const watched: RefreshTokenStore = {
       ...store,
       get: async (grant) => {
         try {
-          return await store.get(grant);
+          const token = await store.get(grant);
+          this.#locked.delete(grant.webId);
+          return token;
         } catch (error) {
-          if (isUnlockRefused(error)) this.#unlockRefusals += 1;
+          if (isUnlockRefused(error)) {
+            this.#unlockRefusals += 1;
+            this.#locked.set(grant.webId, grant);
+          }
           throw error;
         }
       },
+      set: async (grant, token) => {
+        await store.set(grant, token);
+        this.#locked.delete(grant.webId);
+      },
     };
+    this.#tokens = watched;
+    return watched;
+  }
+
+  /**
+   * MOB-P4 S12: before a new login for a WebID whose stored grant stayed locked, ask to unlock
+   * it again. A refusal cancels, so a refused unlock never leads to a login over that grant.
+   */
+  async #unlock(webId: string): Promise<boolean> {
+    const grant = this.#locked.get(webId);
+    if (!grant || !this.#tokens) return false;
+    try {
+      await this.#tokens.get(grant);
+    } catch (error) {
+      if (isUnlockRefused(error)) throw new SignInError("cancelled");
+    }
+    return true;
   }
 
   #accounts(): AccountManager {
@@ -669,6 +703,14 @@ export class SolidBackend implements SessionBackend {
         if (revived) return revived;
         attempt.signal.throwIfAborted();
         refused();
+        // Restoring another core while one is live is not possible yet, so an account whose
+        // unlock was refused earlier asks again here. Once unlocked, a restore is tried again.
+        if (await this.#unlock(target.webId)) {
+          attempt.signal.throwIfAborted();
+          const unlocked = await this.#revive(target.webId, attempt.signal);
+          if (unlocked) return unlocked;
+          attempt.signal.throwIfAborted();
+        }
       }
       this.#authorizing = attempt;
       const identity = await manager.add(

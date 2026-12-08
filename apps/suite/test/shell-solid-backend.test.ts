@@ -551,6 +551,76 @@ describe("native Solid shell over pod-auth", () => {
       expect(h.manager.add).not.toHaveBeenCalled();
     });
 
+    it("a refused unlock at start-up for one account never logs in over it while another is live", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      const bobGrant = { ...grant, webId: bob.webId, grant: "d".repeat(64) };
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(bobGrant, "bob-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      // Start-up restore: Alice's core restores, Bob's unlock is refused and swallowed.
+      h.manager.restoreAll.mockImplementation(async () => {
+        h.held.set(alice.webId, alice);
+        h.remembered.set(alice.webId, alice);
+        const bobToken = await h
+          .config()
+          .refreshTokens?.get(bobGrant)
+          .catch(() => null);
+        if (bobToken) h.held.set(bob.webId, bob);
+        return [...h.held.values()];
+      });
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("cancelled"), { code: "cancelled" }),
+      );
+      expect((await h.backend.restoreAll()).map((account) => account.webId)).toEqual([alice.webId]);
+      h.manager.add.mockClear();
+      h.manager.restoreAll.mockClear();
+      // "Sign in again" for Bob asks to unlock again; a second refusal cancels.
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("lockout"), { code: "lockout" }),
+      );
+      await expect(h.backend.signIn({ webId: bob.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.manager.add).not.toHaveBeenCalled();
+      // Alice's live core is not restored again behind her back.
+      expect(h.manager.restoreAll).not.toHaveBeenCalled();
+      expect(nativeBindings.secureItems.size).toBe(1);
+      // Once unlocked, the attempt may continue; the record is cleared.
+      h.manager.add.mockImplementationOnce(async () => h.commit(bob));
+      expect((await h.backend.signIn({ webId: bob.webId })).webId).toBe(bob.webId);
+      expect(h.manager.add).toHaveBeenCalledOnce();
+    });
+
+    it("a provider sign-in during a start-up restore whose unlock is refused is cancelled", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness({ unlockEnabled: () => true })).set(grant, "refresh-token");
+      const h = nativeHarness({ unlockEnabled: () => true });
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.manager.restoreAll.mockImplementation(async () => {
+        await gate;
+        await h
+          .config()
+          .refreshTokens?.get(grant)
+          .catch(() => null);
+        return [];
+      });
+      nativeBindings.secureStore.get.mockRejectedValueOnce(
+        Object.assign(new Error("background"), { code: "background" }),
+      );
+      const startup = h.backend.restore();
+      const attempt = h.backend.signIn({ issuer: alice.issuer });
+      release();
+      await expect(attempt).rejects.toMatchObject({ code: "cancelled" });
+      await expect(startup).resolves.toBeNull();
+      expect(h.manager.add).not.toHaveBeenCalled();
+    });
+
     it("signs in as usual when no stored grant needed unlocking", async () => {
       const h = nativeHarness();
       h.manager.restoreAll.mockResolvedValue([]);
