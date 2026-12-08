@@ -93,7 +93,7 @@
     "jsonld": "^9.0.0",
     "n3": "^2.1.0",
     "rdf-validate-shacl": "^0.6.5",
-    "zod": "^4.6.6"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",

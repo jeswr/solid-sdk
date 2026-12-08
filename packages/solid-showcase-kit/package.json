@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@jeswr/app-shell": "workspace:*",
-    "zod": "^4.6.6"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
