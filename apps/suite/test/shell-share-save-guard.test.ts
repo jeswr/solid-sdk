@@ -1,0 +1,205 @@
+// AUTHORED-BY Claude Opus 5.5
+// PR #810 review finding 5: the ShareDialog save guard survives a content reload (Retry or a
+// group save), covers group saves, and a hung confirming reload cannot pin the dialog open.
+import { createRequire } from "node:module";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, deferred, h } from "./drive-ui-dom";
+
+vi.mock("../src/shell/groups/group-sharing", () => ({
+  // A stand-in exposing the two hooks the dialog gives GroupSharing.
+  GroupSharing: (props: { onBusyChange?(busy: boolean): void; onSaved?(): void }) =>
+    h(
+      "div",
+      {},
+      h(
+        "button",
+        { type: "button", onClick: () => props.onBusyChange?.(true) },
+        "Start group save",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          onClick: () => {
+            props.onSaved?.();
+            props.onBusyChange?.(false);
+          },
+        },
+        "Finish group save",
+      ),
+      h("button", { type: "button", onClick: () => props.onSaved?.() }, "Group saved"),
+    ),
+}));
+
+const requireUi = createRequire(
+  new URL("../../../packages/suite-ui/package.json", import.meta.url),
+);
+const { cleanup, fireEvent, render, screen, waitFor, within } = requireUi(
+  "@testing-library/react",
+) as typeof import("../../../packages/suite-ui/node_modules/@testing-library/react");
+
+import type { GroupsSession } from "../src/shell/groups/client";
+import { MemorySharingAdapter } from "../src/shell/share/memory-adapter";
+import {
+  SAVE_RELOAD_TIMEOUT_MS,
+  ShareDialog,
+  type ShareDialogProps,
+} from "../src/shell/share/share-dialog";
+import type { ShareCapabilities, SharingState } from "../src/shell/share/types";
+
+const caps: ShareCapabilities = {
+  publicLinks: true,
+  authenticatedAgentGrants: true,
+  grantExpiry: false,
+  grantPurpose: false,
+  notifyAgents: false,
+  accessRequests: false,
+  managerRole: true,
+};
+const initial: SharingState = {
+  people: [
+    { webId: "https://example.org/rowan#me", name: "Rowan Vale", role: "owner" },
+    { webId: "https://example.org/ash#me", name: "Ash Reed", role: "viewer" },
+    { webId: "https://example.org/kit#me", name: "Kit Lane", role: "viewer" },
+  ],
+  general: { mode: "restricted" },
+  canManage: true,
+};
+const url = "https://example.org/storage/notes";
+const props = (adapter: MemorySharingAdapter, extra: Partial<ShareDialogProps> = {}) => ({
+  open: true,
+  onOpenChange: vi.fn(),
+  adapter,
+  caps,
+  url,
+  name: "Project notes",
+  kind: "document" as const,
+  suiteHref: "https://suite.example/docs/d/notes",
+  groupSession: {} as GroupsSession,
+  ...extra,
+});
+beforeEach(() => {
+  for (const name of [
+    "HTMLFormElement",
+    "HTMLSelectElement",
+    "HTMLButtonElement",
+    "SVGElement",
+    "DocumentFragment",
+  ] as const)
+    vi.stubGlobal(name, window[name]);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
+  );
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.setPointerCapture = () => {};
+  window.HTMLElement.prototype.releasePointerCapture = () => {};
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+const loaded = () => screen.findByRole("heading", { name: "People with access" });
+const done = () => screen.getByRole("button", { name: "Done" }) as HTMLButtonElement;
+function chooseRole(row: string, option: string) {
+  const select = within(screen.getByRole("listitem", { name: row })).getByRole("combobox");
+  fireEvent.keyDown(select, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("option", { name: option }));
+}
+function tryToClose() {
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(done());
+}
+
+it("keeps the guard through a content reload until the owning save settles", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const pending = deferred<void>();
+  const write = adapter.setPerson.bind(adapter);
+  const setPerson = vi.spyOn(adapter, "setPerson").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return write(...args);
+  });
+  const onOpenChange = vi.fn();
+  render(h(ShareDialog, props(adapter, { onOpenChange })));
+  await loaded();
+  chooseRole("Ash Reed", "Editor");
+  await waitFor(() => expect(done().disabled).toBe(true));
+  // A group save finishing reloads the content (the same path as Retry).
+  fireEvent.click(screen.getByRole("button", { name: "Group saved" }));
+  await loaded();
+  expect(done().disabled).toBe(true);
+  tryToClose();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  // No second concurrent write starts while the first is in flight.
+  expect(
+    (
+      within(screen.getByRole("listitem", { name: "Kit Lane" })).getByRole(
+        "combobox",
+      ) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(setPerson).toHaveBeenCalledTimes(1);
+
+  await act(() => pending.resolve());
+  await waitFor(() => expect(done().disabled).toBe(false));
+  fireEvent.click(done());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("holds the dialog open while a group save is in flight", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const setPerson = vi.spyOn(adapter, "setPerson");
+  const onOpenChange = vi.fn();
+  render(h(ShareDialog, props(adapter, { onOpenChange })));
+  await loaded();
+  fireEvent.click(screen.getByRole("button", { name: "Start group save" }));
+  await waitFor(() => expect(done().disabled).toBe(true));
+  tryToClose();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(
+    (
+      within(screen.getByRole("listitem", { name: "Ash Reed" })).getByRole(
+        "combobox",
+      ) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(setPerson).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Finish group save" }));
+  await loaded();
+  await waitFor(() => expect(done().disabled).toBe(false));
+  fireEvent.click(done());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it("gives up on a hung confirming reload so the dialog can close", async () => {
+  const adapter = new MemorySharingAdapter(initial, 0);
+  const onSaved = vi.fn();
+  const onOpenChange = vi.fn();
+  render(h(ShareDialog, props(adapter, { onSaved, onOpenChange })));
+  await loaded();
+  const load = adapter.load.bind(adapter);
+  let signal: AbortSignal | undefined;
+  vi.spyOn(adapter, "load").mockImplementationOnce((_url, given) => {
+    signal = given;
+    return new Promise(() => {});
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  chooseRole("Ash Reed", "Editor");
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(done().disabled).toBe(true);
+  expect(adapter.load).toHaveBeenCalledTimes(1);
+  // The fallback reload after the timeout answers normally.
+  vi.mocked(adapter.load).mockImplementation(load);
+  await act(() => vi.advanceTimersByTimeAsync(SAVE_RELOAD_TIMEOUT_MS));
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(signal?.aborted).toBe(true);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Access was saved, but the latest sharing couldn't be loaded. Try again.",
+  );
+  expect(onSaved).toHaveBeenCalledWith({ url, change: "people" });
+  expect(done().disabled).toBe(false);
+  fireEvent.click(done());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});

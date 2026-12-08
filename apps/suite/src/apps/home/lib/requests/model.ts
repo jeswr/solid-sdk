@@ -87,6 +87,17 @@ export function purposeText(purpose: string | undefined): string | undefined {
   return /^[a-z][\w+.-]*:\S*$/i.test(value) ? undefined : capped(value, MAX_PURPOSE);
 }
 
+const MAX_MESSAGE = 300;
+
+/**
+ * The requester's own note to the owner, as words: cleaned of disguising characters and capped.
+ * It is requester-written and proves nothing, so it is shown quoted, as their words.
+ */
+export function messageText(message: string | undefined): string | undefined {
+  const value = message === undefined ? "" : plainText(message);
+  return value ? capped(value, MAX_MESSAGE) : undefined;
+}
+
 /** Lower-case a sentence-case label for use mid-sentence, leaving acronyms ("GPS data") alone. */
 function midSentence(text: string): string {
   const [first, second] = Array.from(text) as [string, string | undefined];

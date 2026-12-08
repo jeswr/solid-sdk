@@ -269,3 +269,24 @@ html[data-app-colours="true"] .suite-rail-button[href="/health"] {
   font-size: var(--text-xs);
   color: var(--foreground-muted);
 }
+
+/* AUTHORED-BY Claude Opus 5.5 */
+.settings-technical,
+.settings-technical-value,
+.settings-account-id,
+.search-technical {
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+  color: var(--foreground-muted);
+}
+.settings-technical-value,
+.settings-account-id {
+  display: block;
+}
+.settings-technical {
+  display: grid;
+  gap: var(--space-1);
+}
+.settings-technical dd {
+  margin: 0;
+}

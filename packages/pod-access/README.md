@@ -1138,6 +1138,35 @@ are automatic. Native moves retain the existing storage backend path unchanged.
 
 ### Solid access requests
 
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Unreadable members: `denyUnreadable({ id }, listOptions)` records the owner's denial of an inbox
+member that `listRequests()` reports as `unreadable`, and later listings leave it out. It refuses
+before any write unless `id` is a listed member of the owner's inbox inside `storage` and still
+can't be read as a request (readable requests go through `decide()`). The denial is a create-only
+record in the sealed `settings/access-records/` folder, named from the records key and the member
+URL; the member is not changed, nobody is notified, and repeating the call returns the same
+`{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+
+Requester side: `requestAccess({ fetch, webId, target, modes, owner?, inbox?, publicFetch?,
+purpose?, message?, requesterName?, now?, signal? })` POSTs one ODRL Offer (Turtle, the request
+as the relative `<>`) to the owner's `ldp:inbox`, in the shape `listRequests()` lists. The inbox
+is `inbox`, else the single NamedNode `ldp:inbox` of `owner`'s profile, else of the target
+storage description's `solid:owner`. The session `fetch` reads storage discovery on the target's
+origin, and reads the owner profile and POSTs only inside the target's storage root as its storage
+description establishes it (never an assumed origin root, so another pod on a shared origin gets
+no credentials). An owner profile or inbox elsewhere is reached only through `publicFetch`
+(credentials omitted, public HTTPS), and without it the call refuses. Limits: without an explicit `owner` or
+`inbox`, discovery needs a storage description; and to use the session at all, the target's storage
+root must be found (an ancestor advertising `rel="type"` pim:Storage within the storage-description
+walk, at most 8 ancestors). On servers that send no pim:Storage Link header, or for targets deeper
+than that walk, the profile and inbox can only be reached through `publicFetch`, so a caller without
+one gets `no-inbox` with no fallback. The suite's WAC sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError`
+with `code`: `invalid` (requester, target with query/fragment, modes without read or write, text
+over `MAX_REQUEST_TEXT`), `no-inbox` (discovery), `forbidden` (inbox 401/403) or `failed`; only
+`failed` can follow a write attempt. Returns `{ inbox, url }` (`url` only for a Location inside
+the inbox). Known limit: `decide()` resolves data types through the owner's Type Index, so a
+single-resource request is listed and can be denied but not yet approved.
+
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
 
@@ -1166,7 +1195,8 @@ elsewhere is read only through `publicFetch` (never the session), and is skipped
 including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
-notification-local `requesterName?`, `purpose?` (IRI or label), `dataTypes`, `modes`
+notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
+`dct:description` note), `dataTypes`, `modes`
 (`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
 only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.

@@ -328,11 +328,15 @@
   --elevation-3-fill: var(--surface-3);
 }
 
+/* AUTHORED-BY Claude Opus 5.5: §2.6, every duration becomes 0ms except opacity fades at 80ms.
+   --duration-fade exists only here; write `var(--duration-fade, var(--duration-base))` for a fade
+   that keeps its normal speed and shortens to 80ms instead of disappearing under reduced motion. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
     --duration-xslow: 0ms;
+    --duration-fade: 80ms;
   }
 }

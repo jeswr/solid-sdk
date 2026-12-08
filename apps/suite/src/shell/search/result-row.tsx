@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { AppGlyph, FileTypeIcon } from "@jeswr/suite-ui";
-import type { SearchResult } from "../lib/search-results";
+import { type SearchResult, technicalAddress } from "../lib/search-results";
+import { useDisplayPreferences } from "../settings/display";
 
 export function SearchResultRow({ result }: { result: SearchResult }) {
+  // Settings › Advanced › "Show technical details" reveals where the result is stored.
+  const address = useDisplayPreferences().technicalDetails ? technicalAddress(result) : undefined;
   return (
     <span className="flex min-w-0 items-center gap-3 py-2">
       {result.type === "file" ? (
@@ -16,6 +20,7 @@ export function SearchResultRow({ result }: { result: SearchResult }) {
         {result.parent && (
           <span className="truncate text-xs text-muted-foreground">{result.parent}</span>
         )}
+        {address && <code className="search-technical">{address}</code>}
       </span>
       {result.modified && (
         <time

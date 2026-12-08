@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import {
   APP_ICONS,
   type AppSlug,
@@ -56,4 +57,33 @@ export function appForPath(pathname: string, apps = appRegistry): AppDefinition 
 
 export function visibleApps(showBacklog: boolean, apps = appRegistry): readonly AppDefinition[] {
   return visibleNavigationApps(apps, showBacklog);
+}
+
+/** A create entry point that exists as a route (02-suite-shell §3 "Create" row and the palette). */
+export interface CreateLink {
+  id: string;
+  label: string;
+  href: string;
+  app: AppSlug;
+}
+/**
+ * Only creates that open a real page today. New task, Upload file and New folder have no route
+ * entry point yet (they live inside the Tasks and Drive views), so they are not offered here.
+ */
+export const createLinks: readonly CreateLink[] = [
+  { id: "docs.new", label: "New document", href: "/docs/new", app: "docs" },
+];
+
+/** Attach each app's create links as launcher actions that navigate with `navigate`. */
+export function withCreateActions<T extends { slug: AppSlug }>(
+  apps: readonly T[],
+  navigate: (href: string) => void,
+  links: readonly CreateLink[] = createLinks,
+): (T & { create?: readonly CreateAction[] })[] {
+  return apps.map((app) => {
+    const create = links
+      .filter((link) => link.app === app.slug)
+      .map((link) => ({ id: link.id, label: link.label, onSelect: () => navigate(link.href) }));
+    return create.length > 0 ? { ...app, create } : app;
+  });
 }

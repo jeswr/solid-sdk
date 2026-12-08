@@ -27,6 +27,10 @@
 .hm-request-muted {
   color: var(--foreground-muted);
 }
+/* The requester's own words: quoted, and never allowed to widen the layout. */
+.hm-request-message {
+  overflow-wrap: anywhere;
+}
 .hm-requests-page [data-slot="tabs-trigger"] {
   gap: var(--space-2);
 }
@@ -35,7 +39,8 @@
   gap: var(--space-3);
   margin-top: var(--space-4);
 }
-.hm-request-row {
+.hm-request-row,
+.hm-request-unreadable {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
@@ -47,6 +52,10 @@
 @media (min-width: 768px) {
   .hm-request-row {
     grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) auto;
+    align-items: center;
+  }
+  .hm-request-unreadable {
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
   }
 }
