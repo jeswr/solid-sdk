@@ -882,7 +882,7 @@ export async function runTwoWaySync<Op>(
     if (ok && id) succeeded(id);
   }
   async function settleCreate(link: SyncLink): Promise<SyncLink> {
-    /* v8 ignore next -- @preserve: callers pass open creates; guards a record holding both an intent and an identity */
+    // A stored record may hold both an intent and an identity: nothing is left to look up.
     if (!isOpenCreate(link) || !link.pendingCreate) return link;
     request();
     const found = await adapter.findByIdempotencyKey(
@@ -1257,8 +1257,8 @@ export async function runTwoWaySync<Op>(
         ...link,
         conflict: {
           snapshotUrl,
-          // A tombstone always keeps its remote identity.
-          remoteVersion: link.remoteVersion as string,
+          // A stored tombstone from another writer may carry no remote identity.
+          remoteVersion: link.remoteVersion ?? version,
           resolution: "manual",
         },
       });
@@ -1271,11 +1271,12 @@ export async function runTwoWaySync<Op>(
         { direction: "outbound", podUrl: stale.podUrl },
         { value: "write-failed" },
         async () => {
-          // A stale move shares its identity with the record that replaced it.
-          const mover = links.byRemoteId(stale.remoteId as string) as SyncLink;
+          // A stale move shares its identity with the record that replaced it, but an earlier
+          // iteration may have re-read a document a concurrent host removed that record from.
+          const mover = links.byRemoteId(stale.remoteId as string);
           await links.delete(stale.podUrl);
           links.resolved(stale.podUrl);
-          await links.put({ ...mover, movedFrom: undefined });
+          if (mover?.movedFrom) await links.put({ ...mover, movedFrom: undefined });
         },
       );
     for (const duplicate of [...links.duplicates()]) {

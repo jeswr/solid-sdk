@@ -516,6 +516,24 @@ describe("create intents", () => {
     expect(skipsOf(report)).toEqual(["outbound:read-failed"]);
     expect(f.platform.calls.apply).toBe(1);
   });
+  it("looks nothing up for a stored intent that already carries its remote identity", async () => {
+    const f = fixture({ writeBack: true });
+    const intent = await crashedCreate(f);
+    const created = present(f.platform.items.get("created-1"));
+    // Another writer recorded the identity but left the intent in place.
+    await (await readLinks(f)).put({
+      ...intent,
+      remoteId: "created-1",
+      remoteVersion: created.version,
+    });
+    quietImport(f);
+    const report = await f.run();
+    expect(skipsOf(report)).toEqual([]);
+    expect(f.platform.calls).toMatchObject({ find: 0, create: 1, update: 1 });
+    const link = present((await readLinks(f)).byPodUrl(f.url(NEW)));
+    expect(link).toMatchObject({ remoteId: "created-1", needsInbound: true });
+    expect(link.pendingCreate).toBeUndefined();
+  });
   it("does not push an edit while its create still awaits inbound verification", async () => {
     const f = fixture({ writeBack: true });
     await f.pod.put(NEW, "new");
@@ -561,6 +579,60 @@ describe("create intents", () => {
     const report = await f.run();
     expect(skipsOf(report)).toEqual(["outbound:write-failed"]);
     expect(f.platform.calls.apply).toBe(0);
+  });
+});
+
+describe("interrupted moves found on load", () => {
+  const LinkDoc = /\/links\/[0-9a-f]{2}/;
+  it("drops a stale record whose replacement a concurrent host removed meanwhile", async () => {
+    const f = fixture();
+    await f.run();
+    const probe = await readLinks(f);
+    const shard = await probe.shardOf(f.url("account/items/n0.ttl"));
+    const urls: string[] = [];
+    for (let i = 0; urls.length < 4; i++) {
+      const url = f.url(`account/items/n${i}.ttl`);
+      if ((await probe.shardOf(url)) === shard) urls.push(url);
+    }
+    const [from1, to1, from2, to2] = urls as [string, string, string, string];
+    const write = f.pod.writer.write;
+    // Two moves in one link document, each interrupted before its old record was dropped.
+    for (const [from, to, remoteId] of [
+      [from1, to1, "r1"],
+      [from2, to2, "r2"],
+    ] as const) {
+      const links = await readLinks(f);
+      await links.put({ podUrl: from, remoteId, remoteVersion: "v1" });
+      let linkWrites = 0;
+      f.pod.writer.write = async (doc, conditions) => {
+        if (LinkDoc.test(doc.slug) && ++linkWrites === 2) throw new Error("interrupted");
+        return write(doc, conditions);
+      };
+      await expect(links.move(from, { podUrl: to, remoteId, remoteVersion: "v1" })).rejects.toThrow(
+        "interrupted",
+      );
+      f.pod.writer.write = write;
+    }
+    const other = await readLinks(f);
+    expect(other.staleMoves().map((link) => link.podUrl)).toEqual([from1, from2]);
+    // The other host removes both replacements just before this run's first link write.
+    f.pod.writer.write = async (doc, conditions) => {
+      if (LinkDoc.test(doc.slug)) {
+        f.pod.writer.write = write;
+        await other.delete(to1);
+        await other.delete(to2);
+      }
+      return write(doc, conditions);
+    };
+    quietImport(f);
+    const report = await f.run();
+    expect(skipsOf(report)).toEqual([]);
+    expect(report.failed).toBe(0);
+    // The first replacement was already in hand and is kept; the second is not re-created
+    // from a record this run no longer holds.
+    expect((await readLinks(f)).all()).toEqual([
+      expect.objectContaining({ podUrl: to1, remoteId: "r1" }),
+    ]);
   });
 });
 
@@ -836,6 +908,30 @@ describe("tombstones and held deletes", () => {
     expect(
       writes.mock.calls.filter(([doc]) => /\/links\/[0-9a-f]{2}\.ttl$/.test(doc.slug)),
     ).toEqual([]);
+  });
+  it("records a conflict for a recreated tombstone that carries no remote identity", async () => {
+    const f = fixture({ writeBack: true });
+    await f.run();
+    const podUrl = f.url("account/items/odd.ttl");
+    // Stored by another writer: a tombstone with neither a remote id nor a remote version.
+    await (await readLinks(f)).put({
+      podUrl,
+      status: "trashed",
+      conflict: {
+        snapshotUrl: f.url(`account/conflicts/${"a".repeat(64)}.ttl`),
+        remoteVersion: "v1",
+        resolution: "manual",
+      },
+    });
+    await f.pod.put("account/items/odd.ttl", "recreated");
+    quietImport(f);
+    const report = await f.run();
+    expect(skipsOf(report)).toEqual([]);
+    expect(report).toMatchObject({ conflicts: 1, failed: 0 });
+    const conflict = present((await readLinks(f)).byPodUrl(podUrl)?.conflict);
+    // With no provider version to cite, the conflict names the pod version it captured.
+    expect(conflict.remoteVersion).toBe(f.pod.documents.get(podUrl)?.etag);
+    expect(under(f, "conflicts")).toContain(conflict.snapshotUrl);
   });
   it("stamps a tombstone that has no deletion time so it can expire later", async () => {
     const f = await trashed();
