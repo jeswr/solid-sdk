@@ -267,3 +267,69 @@ it("keeps an image it only adopted, one that changed, and any folder that is not
   await changed.convert.abandon();
   expect(reserved(changed)).toEqual(before);
 });
+
+it("removes the folders of a reservation that failed part-way, so the retry keeps its address (D2)", async () => {
+  const f = await fixture();
+  const state = { broken: true };
+  f.http.mockImplementation(async (url, init) =>
+    state.broken && init?.method === "PUT" && String(url) === `${ROOT}docs/birds/assets/`
+      ? new Response(null, { status: 503 })
+      : f.pod.fetch(url, init),
+  );
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow();
+  // The two folders made before the failure are gone, each removed conditionally.
+  expect(reserved(f)).toEqual([]);
+  const deletes = f.http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+  expect(deletes.map(([url]) => String(url))).toEqual([
+    `${ROOT}docs/birds/updates/`,
+    `${ROOT}docs/birds/`,
+  ]);
+  expect(deletes.every(([, init]) => new Headers(init?.headers).get("if-match"))).toBe(true);
+  state.broken = false;
+  expect((await f.convert(note, "copy", f.dependencies)).url).toBe(`${ROOT}docs/birds.ttl`);
+  // A finished copy leaves its own folders alone.
+  expect(reserved(f)).toContain(`${ROOT}docs/birds/assets/`);
+});
+
+it("keeps a part-made folder that is no longer empty or cannot be read (D2)", async () => {
+  const f = await fixture();
+  f.http.mockImplementation(async (url, init) => {
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`) {
+      // Something else lands in the folder made just before this one fails.
+      await f.pod.fetch(`${ROOT}docs/birds/other.txt`, { method: "PUT", body: "theirs" });
+      return new Response(null, { status: 503 });
+    }
+    return f.pod.fetch(url, init);
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow();
+  expect(reserved(f).sort()).toEqual([`${ROOT}docs/birds/`, `${ROOT}docs/birds/other.txt`]);
+  expect(f.http.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+
+  const g = await fixture();
+  g.http.mockImplementation(async (url, init) => {
+    if (init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`)
+      return new Response(null, { status: 503 });
+    // The clean-up's own read of the folder fails.
+    if (!init?.method && String(url) === `${ROOT}docs/birds/`)
+      return new Response(null, { status: 500 });
+    return g.pod.fetch(url, init);
+  });
+  await expect(g.convert(note, "copy", g.dependencies)).rejects.toThrow();
+  expect(reserved(g)).toEqual([`${ROOT}docs/birds/`]);
+});
+
+it("removes the folder made at an address that then collided, and keeps the copy's own (D2)", async () => {
+  const f = await fixture();
+  f.http.mockImplementation(async (url, init) =>
+    init?.method === "PUT" && String(url) === `${ROOT}docs/birds/updates/`
+      ? new Response(null, { status: 412 })
+      : f.pod.fetch(url, init),
+  );
+  // The store moves on to the next address; the folder it made at the first one is removed.
+  expect((await f.convert(note, "copy", f.dependencies)).url).toBe(`${ROOT}docs/birds-2.ttl`);
+  const left = reserved(f);
+  expect(left).not.toContain(`${ROOT}docs/birds/`);
+  expect(left).toContain(`${ROOT}docs/birds-2/`);
+  expect(left).toContain(`${ROOT}docs/birds-2/assets/`);
+  expect(left).toContain(`${ROOT}docs/birds-2.ttl`);
+});

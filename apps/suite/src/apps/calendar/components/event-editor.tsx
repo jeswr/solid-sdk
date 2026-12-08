@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   AlertDialog,
@@ -56,7 +57,13 @@ import {
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
-import { editedInstant, localZone, zoneFieldDate } from "../state/time-zone";
+import {
+  editedInstant,
+  fieldDay,
+  fieldMidnight,
+  localZone,
+  zoneFieldDate,
+} from "../state/time-zone";
 import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
@@ -336,10 +343,11 @@ const fieldValue = (date: CalendarDate | undefined): DateTimeValue | null =>
     : typeof date === "string"
       ? { kind: "date", date }
       : { kind: "dateTime", dateTime: date.toISOString() };
+/** A field value as the editor holds it: a day, or wall-clock time (state/time-zone.ts). */
 function modelDate(value: DateTimeValue | null, allDay: boolean): CalendarDate | undefined {
   if (!value) return undefined;
   const date = value.kind === "date" ? value.date : new Date(value.dateTime);
-  return allDay ? dateKey(date) : typeof date === "string" ? localDate(date) : date;
+  return allDay ? fieldDay(date) : typeof date === "string" ? fieldMidnight(date) : date;
 }
 function uiRule(data: CalendarEvent): UiRule | null {
   if (!data.recurrence) return null;
@@ -621,12 +629,14 @@ function EventEditor({
         <DateTimeField
           label="Start"
           locale="en-GB"
+          wallClock
           value={start}
           onChange={(value) => setStart(fieldValue(modelDate(value, allDay)))}
         />
         <DateTimeField
           label={allDay ? "End (exclusive)" : "End"}
           locale="en-GB"
+          wallClock
           value={end}
           onChange={(value) => setEnd(fieldValue(modelDate(value, allDay)))}
         />
@@ -649,7 +659,9 @@ function EventEditor({
         <RecurrenceEditor
           locale="en-GB"
           value={rule}
-          startDate={dateKey(modelDate(start, allDay) ?? initial.start)}
+          startDate={fieldDay(
+            modelDate(start, allDay) ?? zoneFieldDate(initial.start, data.timeZone),
+          )}
           onChange={(value) => {
             setRule(value);
             try {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   AlertDialog,
@@ -43,12 +44,14 @@ export function ConvertProjectDialog({
   const tasks = useTasks();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const subtasks = conversionSubtasks(tasks.cache, view.id).urls.length;
+  const found = conversionSubtasks(tasks.cache, view.id);
+  const subtasks = found.urls.length;
   const losses = list(conversionLosses(view));
   const kept = [
     subtasks
-      ? `Its ${subtasks} sub-task${subtasks === 1 ? "" : "s"} move into the new project.`
+      ? `Its ${subtasks} sub-task${subtasks === 1 ? " moves" : "s move"} into the new project.`
       : "",
+    found.hidden.length ? "Sub-tasks you just deleted stay deleted." : "",
     description ? "Its description becomes the project description." : "",
   ].filter(Boolean);
   const convert = async () => {

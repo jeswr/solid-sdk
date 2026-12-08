@@ -104,6 +104,11 @@ interface Conversion {
   body?: string;
   preparation?: CreatePreparation;
   uploads: Map<string, Upload>;
+  /**
+   * Docs folders this converter created for a reservation that never completed (a create
+   * failed part-way). They belong to no reservation, so each run removes them at its end.
+   */
+  partial: Set<string>;
   running?: boolean;
   abandoned?: boolean;
   /** Remove what the unfinished copy left in Docs, with the last run's fetch. */
@@ -132,6 +137,48 @@ async function removeLeftovers(conversion: Conversion, fetchImpl: typeof fetch, 
     }
   } catch {
     // The leftovers are private and unlisted; a failed clean-up never fails the copy's error.
+  }
+}
+
+/**
+ * The fetch the Docs store creates with: it notes each folder a create-only PUT made under
+ * Docs, so a reservation that fails part-way can remove exactly the folders it made (pr539 D2).
+ */
+function notingFolders(fetchImpl: typeof fetch, docs: string, made: Set<string>): typeof fetch {
+  return async (input, init) => {
+    const response = await fetchImpl(input, init);
+    const url = String(input);
+    if (
+      response.ok &&
+      init?.method === "PUT" &&
+      url.startsWith(docs) &&
+      url.endsWith("/") &&
+      new Headers(init.headers).get("if-none-match") === "*"
+    )
+      made.add(url);
+    return response;
+  };
+}
+
+/**
+ * Best-effort removal of the folders of a reservation that never completed, deepest first,
+ * each only while it is empty and unchanged. The address stays free for the retry.
+ */
+async function removePartialFolders(
+  conversion: Conversion,
+  fetchImpl: typeof fetch,
+  podRoot: string,
+) {
+  const folders = [...conversion.partial].sort((a, b) => b.length - a.length);
+  conversion.partial.clear();
+  for (const folder of folders) {
+    try {
+      const { dataset, etag } = await readRdf(folder, fetchImpl);
+      if (parseContainerMembers(dataset, folder, { scope: podRoot }).length) continue;
+      await deleteRdf(folder, fetchImpl, etag);
+    } catch {
+      // Private, empty and unlisted: a folder that cannot be removed is left in place.
+    }
   }
 }
 
@@ -205,6 +252,11 @@ export function createNoteDocsConverter() {
     const { uploads } = conversion;
     let preparedBody = note.body;
     const prepare = async (assets: string) => {
+      // The store prepares only once all four folders exist: this reservation is complete, and
+      // from here `removeLeftovers` owns its folders.
+      const reserved = new URL("..", assets).href;
+      for (const folder of conversion.partial)
+        if (folder.startsWith(reserved)) conversion.partial.delete(folder);
       // The verifier takes a prospective document URL, not a container: probe a child.
       await requireOwnerOnly(`${assets}${crypto.randomUUID()}`);
       const body = await copyNoteImages(note.body, podRoot, async (source) => {
@@ -272,11 +324,12 @@ export function createNoteDocsConverter() {
       await requireOwnerOnly(`${new URL(DOCS_SLUG, podRoot).href}${crypto.randomUUID()}.ttl`);
       if (!conversion.preparation) conversion.preparation = { prepare };
       conversion.preparation.prepare = prepare;
-      conversion.document = await createDocsStore({ fetchImpl, podRoot, webId }).create(
-        input,
-        undefined,
-        conversion.preparation,
-      );
+      const docs = new URL(DOCS_SLUG, podRoot).href;
+      conversion.document = await createDocsStore({
+        fetchImpl: notingFolders(fetchImpl, docs, conversion.partial),
+        podRoot,
+        webId,
+      }).create(input, undefined, conversion.preparation);
       // A lost publication response may recover an older snapshot after the note was edited.
       if (
         conversion.document.data.body !== preparedBody ||
@@ -312,7 +365,7 @@ export function createNoteDocsConverter() {
     const key = JSON.stringify([webId, podRoot, note.url]);
     let conversion = conversions.get(key);
     if (!conversion) {
-      conversion = { uploads: new Map() };
+      conversion = { uploads: new Map(), partial: new Set() };
       conversions.set(key, conversion);
     }
     const current = conversion;
@@ -327,6 +380,7 @@ export function createNoteDocsConverter() {
       throw error;
     } finally {
       current.running = false;
+      await removePartialFolders(current, fetchImpl, podRoot);
     }
   }
   /**

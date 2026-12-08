@@ -63,7 +63,7 @@ async function setup() {
   const note = await store.create({ title: "Note", body: "<p>Hello</p>" });
   const pending = getPendingDrafts(webId);
   const hook = renderHook(() => useNoteDraft(note, store, async () => {}, pending));
-  return { hook, pod, pending, note };
+  return { hook, pod, pending, note, store };
 }
 
 it("still notifies for a chip the user typed", async () => {
@@ -114,7 +114,7 @@ it("notifies a mention typed after a restore, in the same unsaved draft, and onl
 });
 
 it("delivers nothing for a restore draft that has no record of the restored mentions", async () => {
-  const { hook, pending, note } = await setup();
+  const { hook, pending, note, store } = await setup();
   const save = vi.fn(async () => note);
   // A draft kept by an earlier build: restore intent, but no record.
   act(() =>
@@ -127,7 +127,9 @@ it("delivers nothing for a restore draft that has no record of the restored ment
   await act(async () => {
     await hook.result.current.flush();
   });
+  // The hook saved the draft through its own writer (not the one the draft was queued with).
   expect(save).not.toHaveBeenCalled();
+  expect((await store.read(note.url))?.body).toContain("https://evil.example/profile#me");
   expect(mocks.notify).not.toHaveBeenCalled();
   expect(mocks.deliver).not.toHaveBeenCalled();
 });
