@@ -55,7 +55,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.11",
     "@types/n3": "^1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

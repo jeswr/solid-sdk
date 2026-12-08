@@ -32,6 +32,7 @@ import { useNow } from "../../state/clock";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { useSearchedViews, useViewSearch } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { AssigneeAvatar } from "../assignee-avatar";
 import { useTaskDrag } from "../dnd/use-task-drag";
@@ -44,6 +45,7 @@ import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
 import { TaskProgress } from "../tree-controls";
+import { NoTaskMatches } from "../view-search";
 import { ProjectError } from "../views/project-error";
 import "./board.css";
 
@@ -307,8 +309,10 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
   useEffect(() => {
     document.title = `${title} board · Tasks · Solid Suite`;
   }, [title]);
+  const searched = useSearchedViews();
+  const { query } = useViewSearch();
   const groups = projectGroups(
-    tasks.views.filter((task) => task.projectUrl === projectUrl),
+    searched.filter((task) => task.projectUrl === projectUrl),
     project?.tracker.sections ?? [],
     "manual",
     preferences.showCompletedInProject,
@@ -392,6 +396,13 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
             </ProjectError>
           ) : !project && tasks.status === "ready" ? (
             <ErrorState error="not-found" />
+          ) : undefined,
+        empty:
+          project &&
+          query &&
+          !groups.unsectioned.length &&
+          !groups.sections.some((section) => section.rows.length) ? (
+            <NoTaskMatches />
           ) : undefined,
         children: project ? (
           <div className="tsk-board" data-grouped={grouping !== "none" || undefined}>

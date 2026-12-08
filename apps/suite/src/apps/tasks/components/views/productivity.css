@@ -1,0 +1,92 @@
+/* AUTHORED-BY Claude Opus 5.5 */
+.tsk-stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+}
+.tsk-stat-tile {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.tsk-stat-tile dt {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.tsk-stat-tile dd {
+  margin: 4px 0 0;
+  color: var(--foreground);
+  font-size: var(--text-2xl);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.tsk-stat-heading {
+  margin: 24px 0 8px;
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.tsk-stat-bars {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tsk-stat-bar {
+  display: grid;
+  grid-template-columns: minmax(88px, auto) 1fr 3ch;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-sm);
+}
+.tsk-stat-bar > span:first-child {
+  color: var(--foreground-muted);
+}
+.tsk-stat-track {
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.tsk-stat-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+.tsk-stat-bar > span:last-child {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.tsk-archived-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tsk-archived-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.tsk-archived-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tsk-archived-date {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}

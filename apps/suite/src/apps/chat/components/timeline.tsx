@@ -27,7 +27,14 @@ import {
   useState,
 } from "react";
 import type { Message } from "../lib/client";
-import { buildTimeline, visibleReactions } from "../lib/timeline";
+import {
+  buildTimeline,
+  mainTimeline,
+  type ThreadSummary,
+  threadMessages,
+  threadSummaries,
+  visibleReactions,
+} from "../lib/timeline";
 import { type Outgoing, useChat, useChatActions } from "../state/chat-context";
 import { useProfile } from "./chat-app";
 import { MessageText } from "./message-text";
@@ -43,6 +50,9 @@ function ReactionChoices({ react }: { react: (emoji: string) => void }) {
       {emoji}
     </DropdownMenuItem>
   ));
+}
+function formatTime(at: string) {
+  return new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 function dayLabel(day: string) {
   const now = new Date();
@@ -68,6 +78,8 @@ function MessageArticle({
   canRewrite,
   canModerate = false,
   highlighted,
+  thread,
+  onThread,
 }: {
   url: string;
   message: TimelineMessage;
@@ -82,6 +94,10 @@ function MessageArticle({
   canRewrite: boolean;
   canModerate?: boolean;
   highlighted: boolean;
+  /** The replies to this message, shown in the main timeline only. */
+  thread?: ThreadSummary | undefined;
+  /** Opens the thread rooted at the given message; absent inside a thread. */
+  onThread?: ((root: string) => void) | undefined;
 }) {
   const { session } = useChat();
   const actions = useChatActions();
@@ -121,12 +137,7 @@ function MessageArticle({
   const { shown, hidden } = visibleReactions(message.reactions);
   const profile = useProfile(message.author ?? "");
   const name = profile.displayName || message.author || "Unknown author";
-  const time = message.published
-    ? new Date(message.published).toLocaleTimeString(undefined, {
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : "Unknown time";
+  const time = message.published ? formatTime(message.published) : "Unknown time";
   return (
     <article
       className="chat-message"
@@ -151,10 +162,33 @@ function MessageArticle({
         {message.deleted ? (
           <p className="chat-deleted">Message deleted</p>
         ) : (
-          <MessageText text={message.content} />
+          <MessageText text={message.content} room={url} />
         )}
         {message.task && !message.deleted && (
           <p className="chat-task-marker">Task: {message.task.title}</p>
+        )}
+        {onThread && thread && (
+          <Button
+            size="sm"
+            variant="link"
+            className="chat-thread-summary"
+            onClick={() => onThread(message.id)}
+          >
+            {thread.count} {thread.count === 1 ? "reply" : "replies"}
+            {thread.lastReply && (
+              <span className="chat-hint"> · last reply {formatTime(thread.lastReply)}</span>
+            )}
+          </Button>
+        )}
+        {onThread && message.inReplyTo !== undefined && !message.status && (
+          <Button
+            size="sm"
+            variant="link"
+            className="chat-thread-summary"
+            onClick={() => onThread(message.inReplyTo as string)}
+          >
+            Replied in a thread · View thread
+          </Button>
         )}
         {!message.deleted && !message.status && message.reactions.length > 0 && (
           <fieldset ref={chips} className="chat-reactions" aria-label="Reactions">
@@ -253,6 +287,11 @@ function MessageArticle({
                   Editing needs write access to this room
                 </DropdownMenuLabel>
               )}
+              {onThread && (
+                <DropdownMenuItem onSelect={() => onThread(message.inReplyTo ?? message.id)}>
+                  Reply in thread
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => onTask(message)}>Turn into task</DropdownMenuItem>
               {message.author !== session.webId && (
                 <DropdownMenuItem
@@ -290,6 +329,9 @@ export function Timeline({
   canRewrite,
   canModerate = false,
   onRendered,
+  thread,
+  onThread,
+  lastRead,
 }: {
   url: string;
   messages: Message[];
@@ -307,6 +349,15 @@ export function Timeline({
   canRewrite: boolean;
   canModerate?: boolean;
   onRendered?: (at: number) => void;
+  /** Show only this thread (its root, then its replies) instead of the room's main timeline. */
+  thread?: string | undefined;
+  /** Opens a thread from the main timeline. */
+  onThread?: ((root: string) => void) | undefined;
+  /**
+   * The reader's last-read time when the room opened (null: never read). A "New messages" line
+   * then marks the first later message from someone else; undefined shows no line.
+   */
+  lastRead?: number | null | undefined;
 }) {
   const { session } = useChat();
   const scroll = useRef<HTMLDivElement>(null);
@@ -322,17 +373,18 @@ export function Timeline({
   const heights = useRef(new Map<string, number>());
   const jumpedTo = useRef<string | undefined>(undefined);
   const [highlighted, setHighlighted] = useState<string>();
-  const all = useMemo(
-    () =>
-      [
-        ...new Map<string, TimelineMessage>(
-          [...outgoing, ...messages].map((message) => [message.id, message]),
-        ).values(),
-      ].sort(
-        (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
-      ),
-    [messages, outgoing],
-  );
+  const { all, summaries } = useMemo(() => {
+    const merged = [
+      ...new Map<string, TimelineMessage>(
+        [...outgoing, ...messages].map((message) => [message.id, message]),
+      ).values(),
+    ].sort(
+      (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
+    );
+    return thread === undefined
+      ? { all: mainTimeline(merged), summaries: threadSummaries(merged) }
+      : { all: threadMessages(merged, thread), summaries: undefined };
+  }, [messages, outgoing, thread]);
   const rows = useMemo(() => {
     const items = buildTimeline(
       {
@@ -361,6 +413,17 @@ export function Timeline({
       });
     });
   }, [all, url]);
+  const firstUnread =
+    lastRead === undefined
+      ? undefined
+      : rows.find(
+          ({ message }) =>
+            message.author !== session.webId &&
+            !message.status &&
+            !message.deleted &&
+            message.published !== undefined &&
+            (lastRead === null || Date.parse(message.published) > lastRead),
+        )?.message.id;
   const virtual = rows.length > 200;
   const start = virtual ? Math.max(0, Math.min(windowStart, rows.length - 200)) : 0;
   const rendered = rows.slice(start, start + 200);
@@ -589,6 +652,11 @@ export function Timeline({
                 <span>{dayLabel(day)}</span>
               </div>
             )}
+            {firstUnread === message.id && (
+              <div className="chat-day chat-unread-line">
+                <span>New messages</span>
+              </div>
+            )}
             <MessageArticle
               url={url}
               message={message}
@@ -603,6 +671,8 @@ export function Timeline({
               discard={discard}
               canRewrite={canRewrite}
               canModerate={canModerate}
+              thread={summaries?.get(message.id)}
+              onThread={thread === undefined ? onThread : undefined}
             />
           </div>
         ))}

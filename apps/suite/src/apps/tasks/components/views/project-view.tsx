@@ -21,12 +21,14 @@ import { focusAddTask } from "../../state/add-focus";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { useSearchedViews, useViewSearch } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { ProjectDot } from "../project-dot";
 import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskList } from "../task-list";
+import { NoTaskMatches } from "../view-search";
 import { projectHref, useViewMode } from "../view-toggle";
 import { GroupedTasks } from "./grouped-tasks";
 import { ProjectError } from "./project-error";
@@ -74,8 +76,10 @@ export function ProjectView({
       replaceQuery(pathname, query);
     }
   }, [add, load?.status, params, pathname]);
+  const searched = useSearchedViews();
+  const { query } = useViewSearch();
   const groups = projectGroups(
-    tasks.views.filter((task) => task.projectUrl === url),
+    searched.filter((task) => task.projectUrl === url),
     project?.tracker.sections ?? [],
     preferences.sort[viewId] ?? "manual",
     preferences.showCompletedInProject,
@@ -88,7 +92,7 @@ export function ProjectView({
         <AddTaskRow project={project} />
       )}
       <GroupedTasks
-        rows={tasks.views.filter(
+        rows={searched.filter(
           (task) =>
             task.projectUrl === url &&
             (preferences.showCompletedInProject || task.state === "open"),
@@ -104,7 +108,12 @@ export function ProjectView({
   // the first Enter must leave the add input open and focused.
   const content = (
     <>
-      {empty && (
+      {empty && query && (
+        <div className="tsk-project-empty">
+          <NoTaskMatches />
+        </div>
+      )}
+      {empty && !query && (
         <div className="tsk-project-empty">
           <EmptyState
             icon={

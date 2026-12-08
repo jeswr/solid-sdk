@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import {
@@ -235,6 +236,44 @@ describe("RDF model interoperability", () => {
       ]),
     ).toEqual({ completed: 1, total: 2 });
     expect(taskDetails(taskUrl, new Store())).toBeUndefined();
+  });
+  it("shows and edits a foreign task whose only non-conformance is its title (int6 pr502 F4)", async () => {
+    const prefixes = `@prefix wf: <http://www.w3.org/2005/01/wf/flow#> .
+      @prefix dct: <http://purl.org/dc/terms/> .
+      @prefix dc: <http://purl.org/dc/elements/1.1/> .`;
+    for (const [title, expected] of [
+      ['dct:title "Pay rent"@en', "Pay rent"],
+      ['dc:title "Pay rent"', "Pay rent"],
+    ] as const) {
+      const dataset = await parse(
+        taskUrl,
+        `${prefixes} <#it> a wf:Task, wf:Open ; ${title} ; wf:assignee <${webId}> .`,
+      );
+      const size = dataset.size;
+      const details = taskDetails(taskUrl, dataset);
+      expect(details).toMatchObject({ title: expected, state: "open", assignee: webId });
+      expect(dataset.size).toBe(size); // the stored document is never rewritten by a read
+      expect(new TaskItem(`${taskUrl}#it`, dataset, DataFactory).title).toBe(expected);
+    }
+    // Absent, blank, repeated or non-literal titles stay unreadable; so does a non-task.
+    for (const body of [
+      "<#it> a wf:Task .",
+      '<#it> a wf:Task ; dct:title "  "@en .',
+      '<#it> a wf:Task ; dct:title "A"@en, "B"@en .',
+      "<#it> a wf:Task ; dc:title <https://example.org/t> .",
+      '<#it> dc:title "Not a task" .',
+    ]) {
+      const dataset = await parse(taskUrl, `${prefixes} ${body}`);
+      expect(taskDetails(taskUrl, dataset)).toBeUndefined();
+      if (body.includes("wf:Task"))
+        expect(new TaskItem(`${taskUrl}#it`, dataset, DataFactory).title).toBeUndefined();
+    }
+    // Editing writes a conforming title through the generated setter.
+    const dataset = await parse(taskUrl, `${prefixes} <#it> a wf:Task ; dc:title "Old" .`);
+    const task = new TaskItem(`${taskUrl}#it`, dataset, DataFactory);
+    task.title = "New";
+    expect(task.title).toBe("New");
+    expect(taskDetails(taskUrl, dataset)?.title).toBe("New");
   });
 });
 describe("validation and pure helpers", () => {

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { toast } from "@jeswr/suite-ui";
 import { type CompletionPlan, planComplete, toastCopy } from "../lib/views/completion";
 import { type SkipPlan, skipToastCopy } from "../lib/views/skip";
@@ -10,6 +11,8 @@ import type { TasksContextValue } from "./tasks-context";
 
 export { reopenTask } from "./view-actions";
 
+/** Shown when a completion is requested while a skip of the same task is still saving. */
+export const SKIP_PENDING = "Skipping this occurrence. Complete it again once the skip is saved.";
 const completing = new WeakMap<TasksCache, Map<string, Promise<CompletionPlan | undefined>>>();
 export function completeTask(
   view: TaskView,
@@ -23,7 +26,11 @@ export function completeTask(
   }
   const existing = operations.get(view.url);
   if (existing) return existing;
-  if (skipping.get(tasks.cache)?.has(view.url)) return Promise.resolve(undefined);
+  if (skipping.get(tasks.cache)?.has(view.url)) {
+    // Never drop the tick silently while a skip of the same occurrence is saving (int10 533-6).
+    toast.info(SKIP_PENDING);
+    return Promise.resolve(undefined);
+  }
   const run = async () => {
     const stored = tasks.cache
       .getSnapshot()

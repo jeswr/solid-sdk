@@ -1,16 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
 import { Filter } from "lucide-react";
 import { filterTasks, savedFilters } from "../../lib/views/filter-query";
 import { useNow } from "../../state/clock";
 import { useTasks } from "../../state/tasks-context";
+import { useSearchedViews } from "../../state/view-search";
 import { CrossProjectView } from "./cross-project-view";
 import { ProjectError } from "./project-error";
 
 export function FilterView({ slug }: { slug: string }) {
   const tasks = useTasks();
   const now = useNow();
+  const searched = useSearchedViews();
   const inbox = tasks.projects.find((project) => project.url === tasks.inboxUrl);
   const filter = savedFilters(inbox?.tracker.savedViews ?? []).find(
     (filter) => filter.iri === `${tasks.inboxUrl}#view-${slug}`,
@@ -38,7 +41,7 @@ export function FilterView({ slug }: { slug: string }) {
     title: project.tracker.title ?? "Project",
     labels: project.tracker.labels,
   }));
-  const rows = filterTasks(tasks.views, filter.query, projects, now, tasks.webId);
+  const rows = filterTasks(searched, filter.query, projects, now, tasks.webId);
   return (
     <CrossProjectView
       title={filter.name}

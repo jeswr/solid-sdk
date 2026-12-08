@@ -50,6 +50,7 @@ import {
   useEventDrag,
 } from "./event-drag";
 import { useCalendarEditing } from "./event-editor";
+import { TaskDueLane } from "./task-due-lane";
 
 export function EventButton({
   event,
@@ -911,6 +912,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
     <CalendarDragProvider>
       <div className="cal-screen">
         <CalendarWarnings state={state} />
+        <TaskDueLane from={range.from} to={range.to} />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (

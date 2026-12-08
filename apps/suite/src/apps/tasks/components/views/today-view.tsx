@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Sun } from "lucide-react";
@@ -10,6 +11,7 @@ import { openAddTask } from "../../state/add-focus";
 import { useNow } from "../../state/clock";
 import { useTasks } from "../../state/tasks-context";
 import { rescheduleTasks } from "../../state/view-actions";
+import { useSearchedViews } from "../../state/view-search";
 import { CrossProjectView } from "./cross-project-view";
 import { GroupedTasks } from "./grouped-tasks";
 import { ReschedulePopover } from "./reschedule-popover";
@@ -18,7 +20,7 @@ import { ViewGroup } from "./view-group";
 export function TodayView() {
   const tasks = useTasks();
   const now = useNow();
-  const groups = todayGroups(tasks.views, now);
+  const groups = todayGroups(useSearchedViews(), now);
   const heading = useRef<HTMLHeadingElement>(null);
   const rescheduleButton = useRef<HTMLButtonElement>(null);
   const [reschedule, setReschedule] = useState(false);

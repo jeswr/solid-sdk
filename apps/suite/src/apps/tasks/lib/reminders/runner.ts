@@ -258,6 +258,13 @@ export interface ReminderScheduler {
 }
 export const REMINDER_INTERVAL = 5 * 60_000;
 
+/**
+ * Claimed but undelivered events, per fired store. A scheduler stopped mid-tick (unmount,
+ * account switch, strict-mode remount) leaves the claim recorded as fired; the next scheduler
+ * on the same store retries the delivery instead of losing it (int10 584-3).
+ */
+const pendingDelivery = new WeakMap<FiredReminderStore, ReminderEvent[]>();
+
 /** Ticks once tasks have loaded, every interval, and on becoming visible. Ticks run serially. */
 export function startReminderScheduler(options: ReminderSchedulerOptions): ReminderScheduler {
   const { source, store, notify, document } = options;
@@ -265,17 +272,20 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
   let stopped = false;
   let loaded = false;
   let queue: Promise<unknown> = Promise.resolve();
-  let undelivered: ReminderEvent[] = [];
   const tick = (): Promise<ReminderRun | undefined> => {
     const run = queue.then(async () => {
       const snapshot = source.getSnapshot();
       if (stopped || !remindersReady(snapshot) || options.canDeliver?.() === false)
         return undefined;
+      const retry = pendingDelivery.get(store) ?? [];
       const result = await runReminderTick(snapshot, now(), store, notify, {
-        retry: undelivered,
+        retry,
         active: () => !stopped,
       });
-      undelivered = result.undelivered;
+      // Keep events another scheduler on this store added while this tick ran.
+      const handled = new Set(retry);
+      const added = (pendingDelivery.get(store) ?? []).filter((event) => !handled.has(event));
+      pendingDelivery.set(store, [...added, ...result.undelivered]);
       if (result.errors.length) options.onError?.(result.errors);
       return result;
     });

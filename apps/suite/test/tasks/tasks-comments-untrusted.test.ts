@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { TaskCommentStore } from "../../src/apps/tasks/lib/model/comments";
 import { type Node, NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -72,6 +73,21 @@ describe("untrusted task annotations", () => {
     change(annotation, body);
     pod.seed(invalid.url, await serialize(dataset));
     expect(await comments.list()).toEqual([{ root: valid, replies: [] }]);
+  });
+
+  it("reads a language-tagged body written by another client (int10 590-F13)", async () => {
+    const { store, inbox, pod } = await frameCache();
+    const task = await store.createTask(inbox, { state: "open", title: "Task" });
+    const comments = store.comments(inbox, task);
+    const created = await comments.create("Placeholder");
+    const turtle = await serialize(await pod.dataset(created.url));
+    expect(turtle).toContain('"Placeholder"');
+    pod.seed(created.url, turtle.replace('"Placeholder"', '"Hola"@es'));
+    const [thread] = await comments.list();
+    expect(thread?.root.text).toBe("Hola");
+    // A tagged value of another property (the format) is still malformed.
+    pod.seed(created.url, turtle.replace('"text/plain"', '"text/plain"@en'));
+    expect(await comments.list()).toEqual([]);
   });
 
   it("ignores outside, nested, malformed, inaccessible, redirected and non-Turtle children", async () => {

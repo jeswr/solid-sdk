@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { toast } from "@jeswr/suite-ui";
 import { describe, expect, it, vi } from "vitest";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -8,13 +9,13 @@ import {
   skipMatches,
   skipToastCopy,
 } from "../../src/apps/tasks/lib/views/skip";
-import { skipTask } from "../../src/apps/tasks/state/actions";
+import { completeTask, SKIP_PENDING, skipTask } from "../../src/apps/tasks/state/actions";
 import type { TasksContextValue } from "../../src/apps/tasks/state/tasks-context";
 import { now } from "./pod";
 import { frameCache } from "./tasks-frame-fixtures";
 import { storedTask } from "./tasks-views-fixtures";
 
-vi.mock("@jeswr/suite-ui", () => ({ toast: { success: vi.fn() } }));
+vi.mock("@jeswr/suite-ui", () => ({ toast: { success: vi.fn(), info: vi.fn() } }));
 
 async function setup(count?: number, until?: string) {
   const frame = await frameCache();
@@ -170,5 +171,17 @@ describe("skip occurrence", () => {
     await vi.waitFor(() => expect(cache.getSnapshot().views[0]?.allDay).toBe(item.task.allDay));
     expect(cache.getSnapshot().views[0]?.state).toBe("open");
     expect(await skipTask({ ...view, url: "https://pod.test/missing.ttl" }, tasks)).toBeUndefined();
+  });
+
+  it("explains a completion requested while a skip is saving instead of dropping it (int10 533-6)", async () => {
+    vi.mocked(toast.info).mockClear();
+    const { cache } = await setup();
+    const tasks = { ...cache.getSnapshot(), cache } as TasksContextValue;
+    const view = cache.getSnapshot().views[0];
+    if (!view) throw new Error("Missing view");
+    const skipping = skipTask(view, tasks);
+    expect(await completeTask(view, tasks)).toBeUndefined();
+    expect(toast.info).toHaveBeenCalledWith(SKIP_PENDING);
+    await skipping;
   });
 });

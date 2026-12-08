@@ -35,9 +35,13 @@ credentials or embedded controls are allowed. Links open in a new tab with
 insert/update are refused; pasted rich text and stored snapshots with unsafe links become
 plain cell text before rendering. A cell containing any unsafe rich-text link is flattened
 as a unit, keeping its visible label. Workbook snapshots retain safe links through normal
-save, reload and copy. CSV exports use link URL text instead of its label; CSV imports never
+save, reload and copy. CSV exports use link URL text instead of its label when the link
+covers the whole cell; a cell that mixes linked and unlinked text exports its visible text
+followed by the URLs in parentheses. CSV imports never
 evaluate formula-looking fields (see "Import, export and offline copies"). XLSX import/export keeps visible
 labels but omits hyperlink relationships, as documented in `lib/xlsx/README.md`.
+Links come from `@univerjs/preset-sheets-hyper-link@1.2.0`; `pnpm run check:packages
+@univerjs/preset-sheets-hyper-link` passed on 2026-12-02 (first published 744 days earlier).
 
 The editor and list menu open the shell's sharing dialog for the workbook container.
 WAC grants update both `acl:accessTo` and `acl:default`, covering metadata, the engine
@@ -197,8 +201,9 @@ travel with their IDs so another editor can render them.
 beside `workbook.json`, within the workbook's existing scope and inherited access policy.
 The log hydrates before the grid mounts. An empty log is initialized from `workbook.json`
 in one transaction; a create-only canonical seed lets racing first-openers share the same
-IDs. Later loads use Yjs for cells and row/column structure. A viewer with an empty log
-renders the legacy snapshot and never seeds or appends updates.
+IDs. Later loads use Yjs for cells and row/column structure. A viewer with an empty log,
+or one refused (401/403) when listing the log, renders the snapshot and never seeds or
+appends updates.
 
 Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
 `workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
@@ -276,8 +281,10 @@ optional name. It inherits workbook sharing without adding RDF fields or child A
 The first accepted save after opening preserves the previous stored snapshot; later saves
 capture at most once per 30 minutes. Failed saves retain their safety snapshot for retry.
 Automatic capture failures allow the save to continue and retry capture on the next save;
-baseline conflicts still stop the save. After a captured version is acknowledged, cleanup
-conditionally deletes older automatic versions, keeping the newest 50. Naming a
+baseline conflicts still stop the save. After a captured version is acknowledged and the
+save has finished, cleanup runs in the background and conditionally deletes older automatic
+versions, keeping the newest 50; the version the same save just captured is never deleted,
+even when a skewed device clock dates it oldest. Naming a
 version protects it from cleanup. Interrupted uploads or cleanup may leave unlisted JSON
 files; cleanup is best effort and never fails a published workbook save.
 

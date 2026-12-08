@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { refuseRedirects } from "@jeswr/guarded-fetch";
-import { type Category, categoryTree, MoneyDocument, putCategories, V } from "@jeswr/solid-money";
+import {
+  type Category,
+  categoryTree,
+  isTransactionWritable,
+  MoneyDocument,
+  putCategories,
+  V,
+} from "@jeswr/solid-money";
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { type MoneyClient, storeOf } from "./container";
@@ -82,6 +90,8 @@ async function writeCategories(
     false,
   );
 }
+export const CATEGORY_IN_UNREADABLE_RECORD =
+  "A transaction that uses this category holds links Money can't read. Repair it in the pod first.";
 export async function deleteCategory(client: MoneyClient, id: string, replacement?: string) {
   const loaded = await storeOf(client).read("categories.ttl");
   const categories = loaded.document.categories();
@@ -94,7 +104,19 @@ export async function deleteCategory(client: MoneyClient, id: string, replacemen
         (replacement !== undefined && !categories.some((c) => c.id === replacement))
       )
         throw new Error("Choose another category");
-      const affected = (await allTransactions(client)).filter((row) => row.category === id);
+      const rows = await allTransactions(client);
+      const affected = rows.filter((row) => row.category === id);
+      // A record using this category that Money can't rewrite, or whose category link is
+      // unreadable but still names it, would either block the re-file with a selection
+      // message or be left pointing at a deleted category (int6 money F1).
+      if (affected.some((row) => !isTransactionWritable(row)))
+        throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
+      const store = storeOf(client);
+      for (const row of rows.filter((row) => row.unreadableLinks?.includes("category"))) {
+        const { document } = await store.read(row.id.slice(0, row.id.indexOf("#")));
+        if (document.linkIris(row.id, "category").includes(id))
+          throw new Error(CATEGORY_IN_UNREADABLE_RECORD);
+      }
       if (affected.length && !replacement)
         throw new Error("This category is in use. Choose a replacement category.");
       const next = categories

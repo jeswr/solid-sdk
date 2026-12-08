@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 import { normaliseOrigin } from "./src/lib/app-origin";
@@ -71,7 +72,8 @@ const nextConfig: NextConfig = staticExport
         const suite = process.env.SUITE_ORIGIN?.trim();
         // Next appends the incoming query to a redirect and cannot filter it, so an OIDC callback
         // (`code`, `state`, `error`, `iss`, ...) must never match: those requests stay served
-        // locally. The browser redirect (`SuiteRedirect`) forwards only the `tracker` hint.
+        // locally. The browser redirect (`SuiteRedirect`, static exports) also forwards the
+        // tracker this origin remembered and the hash, which a server redirect cannot see.
         const callback = [
           "code",
           "state",

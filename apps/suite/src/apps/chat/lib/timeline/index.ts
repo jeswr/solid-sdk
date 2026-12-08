@@ -8,6 +8,15 @@ export {
 } from "./reactions";
 export { type ChatMessage, type RoomSnapshot, unreadCountsByRoom } from "./receipts";
 export {
+  MAX_THREAD_DEPTH,
+  mainTimeline,
+  type ThreadMessage,
+  type ThreadSummary,
+  threadMessages,
+  threadRoots,
+  threadSummaries,
+} from "./threads";
+export {
   buildTimeline,
   type MessageGroup,
   type TimelineItem,
