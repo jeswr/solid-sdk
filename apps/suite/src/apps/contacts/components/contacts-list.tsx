@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Avatar,
@@ -25,6 +26,8 @@ import {
 } from "../lib/list";
 import { useContacts, useStarred } from "../state/contacts-context";
 import { decodeContactRef, encodeContactRef, filterContacts } from "../state/data";
+import { frequentContacts } from "../state/usage";
+import { useUsage } from "../state/use-usage";
 import { ContactLoadError } from "./contact-load-error";
 
 export function ContactAvatar({
@@ -89,11 +92,15 @@ export function ContactsList({
 }) {
   const state = useContacts();
   const { stars, toggle } = useStarred();
+  const { usage } = useUsage();
+  const frequent = path === "/contacts/frequent";
   const params = useSearchParams();
   const query = params.get("q") ?? "";
   const clearedParams = new URLSearchParams(params.toString());
   clearedParams.delete("q");
-  const clearSearchHref = path + (clearedParams.size ? `?${clearedParams}` : "");
+  // Not `URLSearchParams.size`: older browsers lack it, and every other filter would be lost.
+  const remainingParams = clearedParams.toString();
+  const clearSearchHref = path + (remainingParams ? `?${remainingParams}` : "");
   const [stickyLetter, setStickyLetter] = useState("");
   let groupUrl: string | undefined;
   try {
@@ -120,15 +127,23 @@ export function ContactsList({
     group,
     path === "/contacts/starred",
   ).filter((contact) => !imported || imported.has(contact.id));
+  const listed = frequent ? frequentContacts(filtered, usage) : filtered;
   const missingLabel = path.startsWith("/contacts/label/") && !group;
   let invalidQuery = false;
   let hits: ReturnType<typeof searchContacts> = [];
   try {
-    hits = searchContacts(missingLabel ? [] : filtered, query);
+    hits = searchContacts(missingLabel ? [] : listed, query);
   } catch {
     invalidQuery = true;
   }
-  const sections = sectionContacts(hits.map((hit) => hit.contact));
+  // AUTHORED-BY Claude Opus 5.5
+  // Frequently contacted keeps its most-used-first order, so it has no letter sections.
+  const ranked = frequent
+    ? listed.filter((contact) => hits.some((hit) => hit.contact.id === contact.id))
+    : [];
+  const sections = frequent
+    ? [{ label: "", contacts: ranked }]
+    : sectionContacts(hits.map((hit) => hit.contact));
   const items = sections.flatMap((section) => section.contacts);
   const letters = new Map(
     sections.flatMap((section) =>
@@ -252,13 +267,21 @@ export function ContactsList({
     );
   const title =
     group?.data.name ??
-    (path === "/contacts/starred" ? "Starred" : imported ? "Imported contacts" : "All contacts");
+    (path === "/contacts/starred"
+      ? "Starred"
+      : frequent
+        ? "Frequently contacted"
+        : imported
+          ? "Imported contacts"
+          : "All contacts");
   return (
     <section className="con-list" aria-labelledby="con-list-title">
       <div className="con-list-heading">
         <h1 id="con-list-title">{title}</h1>
         <span role="status" aria-live="polite">
-          {items.length} contacts{query ? ` matching “${query}”` : ""}
+          {/* Only a loaded book has a count: "0 contacts" beside a load error would be false. */}
+          {state.status === "ready" &&
+            `${items.length} ${items.length === 1 ? "contact" : "contacts"}${query ? ` matching “${query}”` : ""}`}
         </span>
       </div>
       {state.data.incomplete && (
@@ -290,9 +313,11 @@ export function ContactsList({
         ) : !items.length ? (
           <EmptyState
             title={
-              query || group || missingLabel || path === "/contacts/starred"
-                ? "No matches"
-                : "No contacts yet"
+              frequent && !query
+                ? "No frequent contacts yet"
+                : query || group || missingLabel || imported || path === "/contacts/starred"
+                  ? "No matches"
+                  : "No contacts yet"
             }
             body={
               invalidQuery
@@ -301,7 +326,11 @@ export function ContactsList({
                   ? "Try another search or label."
                   : path === "/contacts/starred"
                     ? "Star a contact to find them here."
-                    : "Keep contact details together in your pod. Add a contact or import a vCard file."
+                    : frequent
+                      ? "People you email, call or visit from their card appear here."
+                      : imported
+                        ? "These imported contacts aren't here any more."
+                        : "Keep contact details together in your pod. Add a contact or import a vCard file."
             }
             icon={query ? <Search aria-hidden="true" /> : <Users aria-hidden="true" />}
             primaryAction={
@@ -314,7 +343,7 @@ export function ContactsList({
               </Button>
             }
             secondaryAction={
-              !query && !group && path !== "/contacts/starred" && !imported ? (
+              !query && !group && path !== "/contacts/starred" && !frequent && !imported ? (
                 <Button variant="outline" asChild>
                   <Link href="/contacts/import">Import</Link>
                 </Button>

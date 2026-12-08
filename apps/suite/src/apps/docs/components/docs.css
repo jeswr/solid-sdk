@@ -82,6 +82,83 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+/* AUTHORED-BY Claude Fable 5.2 — list grid view (DOC-02 §2.1) */
+.docs-view-toggle {
+  display: flex;
+  gap: 2px;
+}
+.docs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 200px);
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs-card {
+  display: flex;
+  flex-direction: column;
+  width: 200px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.docs-card-open {
+  display: block;
+  color: var(--foreground);
+  text-decoration: none;
+}
+.docs-card-open:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.docs-card-thumbnail {
+  aspect-ratio: 3 / 4;
+  padding: 16px 14px;
+  overflow: hidden;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--foreground-muted);
+  font-size: 7px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.docs-card-thumbnail[data-state="loading"] {
+  background: var(--surface-2);
+}
+.docs-card-thumbnail p {
+  margin: 0 0 4px;
+}
+.docs-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+  font-weight: 500;
+}
+.docs-card-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docs-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 4px 12px;
+  color: var(--foreground-muted);
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .docs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+  .docs-card {
+    width: auto;
+  }
+}
 .docs-download-menu {
   max-width: min(320px, calc(100vw - 24px));
 }
@@ -1046,10 +1123,60 @@
   background: var(--surface-2);
   font-weight: 600;
 }
+/* AUTHORED-BY Claude Opus 5.5: a named version's label and date sit on their own lines. */
+.docs-version-history .document-version-label,
+.docs-version-history .document-version-time {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .docs-version-history small {
   display: block;
   overflow-wrap: anywhere;
   font-weight: normal;
+}
+.docs-version-history h3 {
+  margin-top: 16px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--foreground-muted);
+}
+.docs-version-history section ul {
+  margin: 4px 0 0;
+}
+.docs-version-history li button span,
+.docs-version-history li button time {
+  display: block;
+}
+.docs-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* AUTHORED-BY Claude Fable 5.2 — version comparison (DOC-10) */
+.docs-diff-summary {
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+  color: var(--foreground-muted);
+}
+.docs-diff-inserted,
+.docs-diff-inserted-block {
+  background: color-mix(in oklab, var(--success) 20%, var(--surface));
+  color: var(--foreground);
+  text-decoration: none;
+}
+.docs-diff-inserted-block {
+  margin: 4px 0;
+  padding: 2px 4px;
+  white-space: pre-wrap;
+}
+.docs-diff-deleted,
+.docs-diff-deleted-block {
+  background: var(--destructive-soft);
+  text-decoration: line-through;
+  text-decoration-color: var(--destructive);
+}
+.docs-diff-formatted {
+  text-decoration: underline dotted var(--border-strong);
 }
 .docs-version-history button:focus-visible {
   outline: 2px solid currentColor;
@@ -1169,15 +1296,23 @@
   border: 1px solid var(--border);
   box-shadow: var(--shadow-2);
 }
-.docs-comment-resolved {
+.docs-comment-filters {
   display: flex;
-  gap: 8px;
-  align-items: center;
+  gap: 4px;
   margin-block: 12px;
 }
-.docs-comment-orphan {
-  color: var(--muted-foreground);
-  font-style: italic;
+.docs-comment-unanchored {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.docs-comment-unanchored h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.docs-comment-unanchored > p {
+  color: var(--foreground-muted);
+  font-size: 0.85rem;
 }
 @media (max-width: 767px) {
   .docs-comments-sidebar {

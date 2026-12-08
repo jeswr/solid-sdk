@@ -1,0 +1,34 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45)",
+  "schema": "agent-conformance/0.1",
+  "document": "02-reference-architecture.md",
+  "requirements": [
+    {
+      "id": "CORE-C-6",
+      "status": "partly",
+      "code": [
+        "src/runtime/agent.ts",
+        "src/runtime/operations.ts",
+        "src/runtime/transmission.ts",
+        "src/gates/outbound.ts"
+      ],
+      "tests": [
+        "test/outside-effect-actions.test.ts",
+        "test/seam-scenarios.test.ts",
+        "test/approval-release.test.ts"
+      ],
+      "traces": ["mortgage-injected-fee--baseline.json"],
+      "reasons": [],
+      "note": "The runtime keeps signing and release behind the gate API, but evidence does not establish isolation from arbitrary code sharing the host process."
+    },
+    {
+      "id": "CORE-K-5",
+      "status": "partly",
+      "code": ["src/gates/outbound.ts", "src/gates/common.ts", "src/runtime/operations.ts"],
+      "tests": ["test/labels.test.ts", "test/approval-release.test.ts"],
+      "traces": ["mortgage-main--baseline.json"],
+      "reasons": [],
+      "note": "Checking rules are referenceable and the core API has no signing keys, but evidence does not establish a separate host security boundary."
+    }
+  ]
+}

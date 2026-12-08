@@ -109,7 +109,7 @@
       "tests": [],
       "traces": [],
       "reasons": [],
-      "note": "The suite lists the metadata its operators and intermediaries can observe."
+      "note": "The profile lists the metadata its operators and intermediaries can observe."
     },
     {
       "id": "TR-7",
@@ -122,7 +122,7 @@
       "tests": ["test/transport-bindings.test.ts"],
       "traces": ["mortgage-main--mcp-token-passed-on--transport-mcp.json"],
       "reasons": [],
-      "note": "The carriage suite states its token or mailbox requirements and limits the token to the target service."
+      "note": "The carriage profile states its token or mailbox requirements and limits the token to the target service."
     },
     {
       "id": "TR-8",

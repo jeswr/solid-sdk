@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 
 import { RedirectRefusedError } from "@jeswr/guarded-fetch";
@@ -292,7 +293,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     const publishedSnapshot = await io.authoritative(container, () =>
       storage.saveSnapshot(container, snapshot, { ifMatch: snapshotMatch }),
     );
-    if (acknowledgeVersion()) await history.prune().catch(() => {});
+    // Pruning lists and reads every sidecar: run it after the save, never inside it, so a
+    // closed tab cannot leave the projections and index behind the new snapshot.
+    const captured = acknowledgeVersion();
     let snapshotEtag = base.snapshotEtag;
     let pendingVerification: WorkbookVersion["pendingVerification"] = { snapshot };
     const derived: Record<string, string> = {};
@@ -372,6 +375,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       },
       () => {},
     );
+    if (captured) void history.prune().catch(() => {});
     return { metadata, version: { snapshotEtag, indexEtag, derived } };
   }
 
@@ -424,6 +428,8 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     await descend(container);
     const { clearWorkbookMirrors } = await import("../collaboration/persistence");
     await clearWorkbookMirrors(options.webId, container);
+    const { clearOfflineCopy } = await import("../collaboration/offline-copy");
+    await clearOfflineCopy(options.webId, container);
   }
 
   async function list(): Promise<WorkbookSummary[]> {
@@ -463,6 +469,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
 
   return {
     root,
+    webId: options.webId,
     versions,
     async collaborate(container, snapshot, readOnly) {
       const own = container.startsWith(root) && directChild(root, container);
@@ -507,14 +514,17 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     },
     list,
     create,
-    async createFromCsv({ title, csv, sheetName = "Sheet1" }) {
+    async createFromCsv({ title, csv, sheetName = "Sheet1", delimiter }) {
       const { csvToWorkbook } = await import("../univer-spike");
-      return create({
-        title,
-        snapshot: csvToWorkbook("new", title, [
-          { id: "sheet1", name: sheetName, csv },
-        ]) as unknown as Snapshot,
+      const { readDelimited, tableCells } = await import("../csv/import");
+      const table = readDelimited(csv, { delimiter });
+      const workbook = csvToWorkbook("new", title, [{ id: "sheet1", name: sheetName, csv: "" }]);
+      Object.assign(workbook.sheets.sheet1 as object, {
+        rowCount: Math.max(1, table.rows.length),
+        columnCount: Math.max(1, table.rows[0]?.length ?? 0),
+        cellData: tableCells(table),
       });
+      return create({ title, snapshot: workbook as unknown as Snapshot });
     },
     async createFromXlsx({ title, data }) {
       const { readXlsx } = await import("../xlsx");

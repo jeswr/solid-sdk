@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 "use client";
 import {
@@ -120,6 +121,7 @@ export function SheetsList() {
           <SheetsLoadError
             onRetry={refresh}
             offline={offline}
+            backLink={false}
             message="Couldn't load your spreadsheets. Try again when your pod is available."
           />
         ) : !rows ? (
@@ -129,7 +131,7 @@ export function SheetsList() {
             <span />
           </div>
         ) : visibleRows?.length === 0 ? (
-          <SheetsEmpty query={search} onClear={() => setQuery("")} />
+          <SheetsEmpty query={search} hasRows={rows.length > 0} onClear={() => setQuery("")} />
         ) : (
           <table className="sht-table">
             <caption className="sr-only">Your spreadsheets</caption>

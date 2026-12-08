@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -105,10 +106,10 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // Brief 60-28 adds two mortgage deposit branches; brief 60-36 adds three refusal scenarios
   // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
-  // query branch.
-  expect(manifest.paths).toHaveLength(339);
-  expect(traces).toBe(334 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(213 - missingPaths.length);
+  // query branch. Brief 60-43 adds two named-approver baseline paths.
+  expect(manifest.paths).toHaveLength(341);
+  expect(traces).toBe(336 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(215 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,

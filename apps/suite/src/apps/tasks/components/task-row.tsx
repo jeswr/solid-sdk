@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -45,9 +46,11 @@ import type { Row } from "../lib/views/project-groups";
 import { planTreeMove, taskLevel, taskProgress } from "../lib/views/tree";
 import { priorityValue } from "../lib/views/types";
 import { completeTask, deleteTask, skipTask } from "../state/actions";
+import { openAddTask } from "../state/add-focus";
 import { completeTasks, editableViews } from "../state/bulk-actions";
 import { useNow } from "../state/clock";
 import { useTaskListFocus } from "../state/list-focus";
+import { type MoveSubmenu, openMoveSubmenu } from "../state/menu-shortcut";
 import { useTasksShortcuts } from "../state/shortcuts";
 import { useTasks } from "../state/tasks-context";
 import { changeTaskDepth } from "../state/tree-actions";
@@ -95,6 +98,17 @@ export function TaskRow({
   const params = useSearchParams();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const submenu = useRef<MoveSubmenu | undefined>(undefined);
+  useEffect(() => {
+    const which = submenu.current;
+    submenu.current = undefined;
+    if (!menuOpen || !which) return;
+    // The menu focuses its first item once mounted; open the submenu after that.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => openMoveSubmenu(which));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [menuOpen]);
   const [confirmForever, setConfirmForever] = useState(false);
   const [editing, setEditing] = useState(false);
   const [panel, setPanel] = useState<"labels" | "repeat">();
@@ -192,6 +206,12 @@ export function TaskRow({
     if (command.type === "extend") return focus?.extendSelection(task.url, command.direction);
     if (command.type === "select") return toggleSelected();
     if (command.type === "menu") return setMenuOpen(true);
+    // `a` adds to the focused row's section; views without ghost rows open quick add.
+    if (command.type === "add") return openAddTask(task.sectionId ?? "");
+    if (command.type === "section" || command.type === "project") {
+      submenu.current = command.type;
+      return setMenuOpen(true);
+    }
     if (pending) return;
     if (command.type === "complete") {
       const selected = editableViews(selectedTasks(), tasks);

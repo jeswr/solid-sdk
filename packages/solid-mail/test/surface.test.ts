@@ -67,11 +67,11 @@ it("keeps mailto addresses, lexical IRI identity and live recipient sets", () =>
   const recipients = message.to;
   message.to.add("mailto:bob@example.org");
   recipients.add("HTTPS://BOB.example:443/profile#me");
-  message.cc.add("urn:contact:carol");
+  message.cc.add("https://carol.example/profile#me");
   message.bcc.add("mailto:private@example.org");
   expect(message.sender).toBe("mailto:Alice%20Example%20%3Calice%40example.org%3E");
   expect([...recipients]).toEqual(["mailto:bob@example.org", "HTTPS://BOB.example:443/profile#me"]);
-  expect([...message.cc]).toEqual(["urn:contact:carol"]);
+  expect([...message.cc]).toEqual(["https://carol.example/profile#me"]);
   expect([...message.bcc]).toEqual(["mailto:private@example.org"]);
   message.to.delete("mailto:bob@example.org");
   expect(recipients.has("mailto:bob@example.org")).toBe(false);

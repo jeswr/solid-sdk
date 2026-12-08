@@ -1,9 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "@jeswr/suite-ui";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { type RefObject, useId, useState } from "react";
 import { DocumentVersionPanel } from "../../../components/document-version-panel";
+import { useDisplayNames } from "../../../lib/profile/use-display-names";
+import type { PodSession } from "../../../lib/session/types";
 import { notesExtensions } from "../editor/extensions";
 import { NoteConflictError } from "../lib/model/errors";
 import type { NoteRevision } from "../lib/model/note";
@@ -56,6 +59,7 @@ export function NoteVersionHistory({
   menu,
   http,
   podRoot,
+  session,
 }: {
   revisions: readonly NoteRevision[];
   current: { title: string; body: string };
@@ -65,8 +69,14 @@ export function NoteVersionHistory({
   menu: RefObject<HTMLButtonElement | null>;
   http: typeof fetch;
   podRoot: string;
+  /** Resolves authors to display names (the signed-in user reads "You"), as Docs does. */
+  session?: PodSession | undefined;
 }) {
   const headingId = useId();
+  const displayName = useDisplayNames(
+    revisions.map((revision) => revision.attributedTo),
+    session,
+  );
   const [selected, setSelected] = useState<NoteRevision>();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,7 +110,8 @@ export function NoteVersionHistory({
               id: revision.id,
               created: revision.generatedAt,
               label: revision.label,
-              author: revision.attributedTo,
+              author: revision.attributedTo && displayName(revision.attributedTo),
+              authorId: revision.attributedTo,
             }))}
           choose={(id) => setSelected(revisions.find((revision) => revision.id === id))}
           emptyMessage="No saved versions yet."

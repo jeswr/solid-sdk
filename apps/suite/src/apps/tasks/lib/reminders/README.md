@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Local reminder collection
 
@@ -37,6 +38,9 @@ that fired before a move does not fire again. Tasks without `dct:created` have n
 text) to a notifier, and returns `{ delivered, errors, undelivered }` without throwing.
 Claimed events whose delivery failed, or that the scheduler stopped before delivering, are
 retried by the next tick while the task retains the same scheduling inputs and fire time within the 24-hour window.
+The retry list is kept per fired store in the tab, so a scheduler that starts after another
+stopped mid-tick (unmount, strict-mode remount) delivers the events the first one had claimed.
+A page reload between a claim and its delivery still loses that reminder.
 `startReminderScheduler` ticks once every project load has settled, every 5 minutes and on
 `visibilitychange` to visible. Ticks run serially. `canDeliver` false skips a tick before it
 claims. The active check also runs before every claim so stopping during a tick leaves subsequent
@@ -54,7 +58,8 @@ otherwise a visible tab, or the visibility tick, picks the reminder up. Delivery
 notification only when permission is already `granted`: through the controlling service
 worker's registration when one exists (the worker handles the click via `data.taskUrl`), else
 via `new Notification`, whose click opens `?task=<ref>`. It always shows a "Reminder: <title>"
-toast that persists until dismissed and has an "Open" action. The app never prompts on load:
+toast that persists until dismissed and has an "Open" action. When the scheduler starts for a
+different account, the reminder toasts it showed for other accounts in this tab are dismissed. The app never prompts on load:
 saving a reminder (detail pane or composer) offers "Allow notifications" once per session.
 The offer appears only while permission is `default` and a service worker or the
 constructor can notify. Dev fixture builds (`NEXT_PUBLIC_DEV_FIXTURES=1`) expose

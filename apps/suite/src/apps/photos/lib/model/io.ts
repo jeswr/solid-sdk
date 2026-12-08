@@ -1,7 +1,9 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { objectTerms } from "@jeswr/rdf-serialize/wrapper";
 import {
   type Album,
   buildAlbum,
@@ -9,6 +11,7 @@ import {
   documentUrl,
   httpIri,
   type Photo,
+  PROV,
   parsePhotos,
   parseStoredAlbum,
   parseStoredPhoto,
@@ -141,13 +144,15 @@ export function photoStorage(fetch: typeof globalThis.fetch, storage: string) {
         condition(precondition);
         const existing = await read(url);
         if (existing.etag !== precondition.etag) throw new PhotoIoError(url, 412);
-        // Supported photo fields are replaceable; completion evidence is durable.
+        // Supported photo fields are replaceable; completion evidence is durable. A receipt
+        // the reader cannot recognise (ambiguous or not an IRI) refuses the save rather than
+        // being dropped, as `parseTrash` does, so a paused restore can still find its own.
+        const receipt = new RestoreReceipt(`${documentUrl(url)}#it`, existing.dataset, DataFactory);
+        const activity = receipt.restoreActivity;
+        if (activity === undefined && objectTerms(receipt, `${PROV}wasGeneratedBy`).size)
+          throw new TypeError("This photo has a restore record Photos can't read");
         new RestoreReceipt(`${documentUrl(url)}#it`, dataset, DataFactory).restoreActivity =
-          new RestoreReceipt(
-            `${documentUrl(url)}#it`,
-            existing.dataset,
-            DataFactory,
-          ).restoreActivity;
+          activity;
       }
       return write(url, dataset, precondition);
     },

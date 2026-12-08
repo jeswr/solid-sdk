@@ -138,7 +138,7 @@
    "id": "judgement",
    "name": "Judgement and discretion",
    "problem": "What is relevant, what is fair, who deserves leniency: decisions with no rule to check them against.",
-   "response": "A profile names the decisions that belong to a person. The gate routes them there and records what the person saw and decided.",
+   "response": "A domain profile names the decisions that belong to a person. The gate routes them there and records what the person saw and decided.",
    "limit": "It does not make the judgement better, and people who are asked too often stop reading.",
    "examples": [
     "hardship-request",
@@ -163,7 +163,7 @@
    "id": "absence",
    "name": "Proving that something is not there",
    "problem": "No claims, no other loans, no other employers. A proof shows what is in the statements supplied, never what was left out.",
-   "response": "Completeness is itself a signed claim, made by someone in a position to see everything. Without it the answer is marked partial, and the receiver's profile decides whether partial is enough.",
+   "response": "Completeness is itself a signed claim, made by someone in a position to see everything. Without it the answer is marked partial, and the receiver's reliance rules say whether partial is enough.",
    "limit": "Where no register sees everything, nothing can stand in for one.",
    "examples": [
     "insurance-quote",
@@ -189,7 +189,7 @@
    "id": "truth",
    "name": "Signed, accepted and false",
    "problem": "A source the receiver rightly accepts says something untrue. Every check passes.",
-   "response": "The statement is signed and kept, so it can be attributed and acted on later. A profile can require a second source for claims that matter.",
+   "response": "The statement is signed and kept, so it can be attributed and acted on later. A domain profile can require a second source for claims that matter.",
    "limit": "It is not prevented.",
    "examples": [
     "false-but-signed",
@@ -237,7 +237,7 @@
    "id": "many",
    "name": "More than one principal",
    "problem": "Two applicants, two parents, a daughter acting for her father.",
-   "response": "Each principal has a mandate of their own. An agreement that binds several needs each one's approval of the same terms. Authority passed on can only narrow.",
+   "response": "Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. Authority passed on can only narrow.",
    "limit": "Who may decide for whom is law, and differs by place and by family.",
    "examples": [
     "joint-mortgage",
@@ -263,8 +263,8 @@
    "id": "low-stakes",
    "name": "Structure that only gets in the way",
    "problem": "Booking a repair or restarting a router needs no evidence and commits nothing.",
-   "response": "A profile lets steps that neither bind nor disclose rest on a model's reading. The checks still run; they pass quickly.",
-   "limit": "Where low stakes end is the profile writer's judgement.",
+   "response": "A domain profile lets steps that neither bind nor disclose rest on a model's reading. The checks still run; they pass quickly.",
+   "limit": "Where low stakes end is the domain profile writer's judgement.",
    "examples": [
     "telecom-fault",
     "repair-request",
@@ -387,7 +387,7 @@
    {
     "id": "coverage",
     "question": "How many real situations can it express?",
-    "measure": "Use cases from the catalogue that run from a profile and a scenario file with no change to the core.",
+    "measure": "Use cases from the catalogue that run from a domain profile and a scenario file with no change to the core.",
     "method": "catalogue"
    },
    {
@@ -432,7 +432,7 @@
     "id": "catalogue",
     "name": "The catalogue as tests",
     "needsModel": false,
-    "summary": "Each use case is a profile and a scenario file. Its branches are its expected outcomes."
+    "summary": "Each use case is a domain profile and a scenario file. Its branches are its expected outcomes."
    },
    {
     "id": "benchmark",
@@ -469,7 +469,7 @@
    {
     "id": "E3",
     "name": "Health and policy",
-    "summary": "MedAgentBench against the health profile; the tau-bench family with the organization's policy as its mandate.",
+    "summary": "MedAgentBench against the health domain profile; the tau-bench family with the organization's policy as its mandate.",
     "status": "later"
    },
    {
@@ -3453,7 +3453,7 @@
     }
    ],
    "fit": "strains",
-   "fitNote": "Low stakes: the profile lets a booking rest on a model's reading of a report. It does not let a payment rest on one.",
+   "fitNote": "Low stakes: the domain profile lets a booking rest on a model's reading of a report. It does not let a payment rest on one.",
    "benchmarks": [],
    "status": "worked",
    "trace": "repair-request",
@@ -3863,7 +3863,7 @@
     }
    ],
    "fit": "strains",
-   "fitNote": "Who may consent for a child is law, and differs by place and by family. The profile can encode the common case only.",
+   "fitNote": "Who may consent for a child is law, and differs by place and by family. The domain profile can encode the common case only.",
    "benchmarks": [],
    "status": "worked",
    "trace": "consent-for-a-child",
@@ -5606,7 +5606,7 @@
    "assurance": "proved",
    "branches": [
     {
-     "what": "One side can show only a self-made profile",
+     "what": "One side can show only a self-made personal profile",
      "outcome": "ask-principal",
      "reason": "method-not-accepted"
     }

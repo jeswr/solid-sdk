@@ -197,3 +197,86 @@ describe("public App Store with shared sign-in", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
   });
 });
+
+// AUTHORED-BY Claude Fable 5.2 (sign-in batch review follow-ups)
+describe("sign-in dialog follow-ups", () => {
+  it("moves focus to a sign-in status when the dialog closes on success", async () => {
+    mount();
+    const modal = await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    await waitFor(() => expect(modal).not.toHaveAttribute("open"));
+    // The "Sign in" button that opened the dialog is gone; focus must not fall to <body>.
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Signed in as Alice Store.");
+    await waitFor(() => expect(status).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+  });
+
+  it("does not announce a session that was restored without the dialog", async () => {
+    const fake = fakePodAuth();
+    fake.auth.restore.mockResolvedValue(identity);
+    mount(fake);
+    expect(await screen.findByRole("button", { name: "Account menu" })).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Signed in as/)).not.toBeInTheDocument();
+  });
+
+  it("drops the sign-in status again after sign-out", async () => {
+    const fake = mount();
+    const modal = await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    await waitFor(() => expect(modal).not.toHaveAttribute("open"));
+    await screen.findByText("Signed in as Alice Store.");
+    await act(async () => fake.emit("logout", null));
+    expect(screen.queryByText(/Signed in as/)).not.toBeInTheDocument();
+  });
+
+  it("does not leave a cancelled sign-in's error on the public page after the dialog closes", async () => {
+    const fake = fakePodAuth();
+    fake.auth.login.mockRejectedValue(new DOMException("closed", "AbortError"));
+    mount(fake);
+    await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    // The card shows it while the dialog is open.
+    expect(await screen.findByText("Sign-in was cancelled.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sign-in was cancelled.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows a later, different error on the page even after one was dismissed", async () => {
+    const fake = fakePodAuth();
+    fake.auth.login.mockRejectedValueOnce(new DOMException("closed", "AbortError"));
+    mount(fake);
+    await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    await screen.findByText("Sign-in was cancelled.");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Sign in, then the session expires elsewhere: that message is new and must be seen.
+    const modal = await openSignIn();
+    fireEvent.click(screen.getByRole("button", { name: "Home provider" }));
+    await waitFor(() => expect(modal).not.toHaveAttribute("open"));
+    await act(async () => fake.emit("expired", null));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session ended. Sign in again.",
+    );
+  });
+
+  it("still shows a start-up or restore failure on the page before the dialog is opened", async () => {
+    const fake = fakePodAuth();
+    fake.auth.restore.mockRejectedValue(new Error("SECRET"));
+    mount(fake);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We couldn't restore your last session. Sign in again.",
+    );
+  });
+
+  it("names an account suggested by an inbound link as such", async () => {
+    history.replaceState(null, "", `/#autologin/${encodeURIComponent(WEB_ID)}`);
+    mount();
+    await openSignIn();
+    expect(screen.getByRole("button", { name: /Suggested by the link you opened/ })).toBeVisible();
+  });
+});

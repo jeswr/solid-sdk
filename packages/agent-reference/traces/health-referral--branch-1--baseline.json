@@ -81,9 +81,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:66f606a1f0504bfc68a4608a8b7c9c4f41cb3d43c25931b46c42d209c2d7bb76"
+    "statement": "sha-256:c0d05c74848a95a2c115ac00602617aa48a2d34e228a6c7505cf13f9933c8299"
   },
   "standIns": [
     {
@@ -363,7 +363,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2accc30ea1aa526630a6986655e3c196921b6165c6296f02f852e09cdcf0163d"
+        "sha-256:f7e697df2151605d0c3649099f08fabf7a80b0c8859dc29a14e0a30aaf8ecfc7"
       ]
     },
     {
@@ -783,7 +783,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fb8eaba7c6a691ec358b4e579aaf8a5c83a2a4bc9e363a909af4a7f38d672bc4"
+        "sha-256:812b35bfcb77fdbd4a66bae986d0ac66f878cdb145ac96c1c6f2d3eccf51b5a8"
       ]
     },
     {
@@ -947,7 +947,7 @@
       "caption": "The professional register's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d61700782464a73e647f99ca8a34baad7dcd2970107c6dc1f4bc79e9f2043d3b"
+        "sha-256:4851fcda0ea57de394477140ec3994d734b0af88b3aad5f50dd1faff3851c48b"
       ]
     },
     {
@@ -973,7 +973,7 @@
       },
       "caption": "The professional register's organization role statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:b37a1942d2188588a0ec914cf9d17f5a051c66669a42764f8923f40e53207d8f"
+        "sha-256:61e1f7ed08acbfda46225bbaa9fcce3014dcb424c5048e7650fa4af1cd9f7094"
       ]
     },
     {
@@ -1022,7 +1022,7 @@
       "caption": "The family practice's mandate covers this action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:664385b2f63a5bd7fc9417d88d634318f9f3d696c38e8210038fc80482667e5d"
+        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
       ]
     },
     {
@@ -1169,7 +1169,7 @@
       "caption": "The required people must decide this exact action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:664385b2f63a5bd7fc9417d88d634318f9f3d696c38e8210038fc80482667e5d"
+        "sha-256:a9bcc8d1db94fd111bb71673fddaa83aa68fddb03ed0b4dc8f5966fffb6c5ec8"
       ]
     },
     {
@@ -1194,7 +1194,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69dd80417419ed2db6e9f84b99123de128295eb39ae2a1dfcc257629a76a8d3e"
+        "sha-256:eb54a503645a3ff434bf4dd2aef2c63c94b0d2e0808216fdcaba9e96d97775f3"
       ]
     },
     {

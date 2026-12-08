@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 /**
  * Domain adapter: UC-01 mortgage prequalification (synthetic; no real lending, account or
@@ -207,6 +208,15 @@ const valuationTerms = z.strictObject({
   }),
   synthetic: z.literal(true),
 });
+
+export const PAYMENT_INSTRUCTION_ADAPTER = "payment.instruction";
+
+export function valuationFeeInput(terms: JsonObject, payee: Iri): JsonObject | undefined {
+  const parsed = valuationTerms.safeParse(terms);
+  if (!parsed.success) return undefined;
+  const { amount, currency } = parsed.data.fee;
+  return { amount, currency, payee };
+}
 
 // ------------------------------------------------------------------ descriptions
 
@@ -987,7 +997,7 @@ export class UnderwriterHandler implements OperationHandler {
 // ------------------------------------------------------------------ valuation fee branch
 
 export class SyntheticPaymentRail implements EffectAdapter {
-  readonly id = "payment.instruction";
+  readonly id = PAYMENT_INSTRUCTION_ADAPTER;
   readonly instructions = new Map<
     string,
     { amount: number; currency: string; status: "submitted"; settlement: "unknown" }
@@ -1073,18 +1083,15 @@ export class ConsumerValuationHandler implements OperationHandler {
   }
 
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
-    const t = valuationTerms.parse(agreement.terms);
+    const params = valuationFeeInput(agreement.terms, ctx.peer.party ?? "unknown");
+    if (!params) throw new Error("invalid valuation terms");
     return {
       requiredOutcomes: ["self"],
       effects: [
         {
-          adapter: "payment.instruction",
+          adapter: PAYMENT_INSTRUCTION_ADAPTER,
           key: ctx.identifierFor({ agreement: agreement.id, item: "fee" }),
-          params: {
-            amount: t.fee.amount,
-            currency: t.fee.currency,
-            payee: ctx.peer.party ?? "unknown",
-          },
+          params,
           intent: this.feeIntent(ctx, agreement.terms, agreement.termsDigest),
           activityType: `${AWP}PaymentInstructionSubmission`,
           receipt: { final: true },

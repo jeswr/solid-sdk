@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, formatBytes, Input, Progress, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -9,7 +10,7 @@ import {
   fileChunks,
   type ImportProgress,
   type ImportResult,
-  MailFileError,
+  isZipFile,
   mailErrorMessage,
 } from "../lib/client";
 import { useMail } from "../state/mail-context";
@@ -28,6 +29,8 @@ export function ImportWizard() {
     failed: 0,
   });
   const [result, setResult] = useState<ImportResult>();
+  /** Bytes of the chosen file read so far; a ZIP inflates to more than its own size. */
+  const [read, setRead] = useState(0);
   const [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
   const busy = useRef(false);
@@ -51,12 +54,8 @@ export function ImportWizard() {
     setError("");
     setFile(undefined);
     if (!file) return;
-    if (/\.zip$/i.test(file.name)) {
-      setError(new MailFileError().message);
-      return;
-    }
-    if (!/\.(mbox|mbx)$/i.test(file.name)) {
-      setError("Choose an .mbox or .mbx mailbox export.");
+    if (!isZipFile(file) && !/\.(mbox|mbx)$/i.test(file.name)) {
+      setError("Choose an .mbox, .mbx or Takeout .zip mailbox export.");
       return;
     }
     setFile(file);
@@ -125,8 +124,12 @@ export function ImportWizard() {
     controller.current = abort;
     setStep("importing");
     setError("");
+    setRead(0);
     try {
-      const summary = await client.importMailbox(account, fileChunks(file), {
+      const chunks = fileChunks(file, 64 * 1024, (bytes) => {
+        if (current()) setRead(bytes);
+      });
+      const summary = await client.importMailbox(account, chunks, {
         signal: abort.signal,
         onProgress: (value) => {
           if (current()) setProgress(value);
@@ -199,13 +202,13 @@ export function ImportWizard() {
               ref={picker}
               type="file"
               hidden
-              accept=".mbox,.mbx,.zip,application/mbox"
+              accept=".mbox,.mbx,.zip,application/mbox,application/zip"
               onChange={(event) => pick(event.target.files?.[0])}
             />
             <Button variant="outline" onClick={() => picker.current?.click()}>
               Choose mailbox file
             </Button>
-            <p className="mail-muted">Or drag and drop an .mbox or .mbx file here.</p>
+            <p className="mail-muted">Or drag and drop an .mbox, .mbx or Takeout .zip file here.</p>
             {file && (
               <p className="mail-picked-file">
                 {file.name} · {formatBytes(file.size)}
@@ -230,8 +233,8 @@ export function ImportWizard() {
             <summary>Get a mailbox export</summary>
             <ul>
               <li>
-                Gmail: use Google Takeout, select Mail, download the export, then unzip it and
-                choose the .mbox file.
+                Gmail: use Google Takeout, select Mail, download the export and choose the .zip
+                file. There is no need to unzip it; an unzipped .mbox file works too.
               </li>
               <li>
                 Thunderbird: locate the mailbox files in your profile's Mail folder. Copy the
@@ -253,12 +256,12 @@ export function ImportWizard() {
         <section className="mail-form" aria-label="Import progress">
           <AppHeading level={2}>Importing {file?.name}</AppHeading>
           <Progress
-            value={file?.size ? Math.min(100, (progress.bytes / file.size) * 100) : 0}
-            aria-label="Mailbox bytes processed"
+            value={file?.size ? Math.min(100, (read / file.size) * 100) : 0}
+            aria-label="Mailbox file read"
           />
           <p role="status" aria-live="polite" aria-atomic="true">
             {progress.messages} messages imported · {progress.attachments} attachments ·{" "}
-            {progress.failed} failed · {progress.bytes.toLocaleString()} bytes read
+            {progress.failed} failed · {formatBytes(read)} of {formatBytes(file?.size ?? 0)} read
           </p>
           <p className="mail-muted">Keep this page open while messages are saved.</p>
           <Button variant="outline" onClick={() => controller.current?.abort()}>

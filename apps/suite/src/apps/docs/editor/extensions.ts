@@ -22,6 +22,7 @@ import { normaliseHtmlLists } from "../lib/editor/html-lists";
 import { editorShortcut, validLink } from "../lib/editor/logic";
 import { Suggestions } from "../lib/editor/suggestions";
 import { normaliseTableSpan } from "../lib/editor/table-spans";
+import { Autoformat } from "./autoformat";
 import { FindDecorations } from "./find-plugin";
 import { clearFormatting } from "./formatting";
 import { protectiveLinkRel } from "./link-rel";
@@ -280,6 +281,7 @@ export function baseExtensions(fetchImpl: typeof fetch) {
     CharacterCount,
     PasteDestinations,
     EditorKeys,
+    Autoformat,
     FindDecorations,
     CommentDecorations,
     SuggestionInsert,

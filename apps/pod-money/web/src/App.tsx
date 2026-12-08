@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (ledger confined to the pod root)
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 //
 // App — the host shell: shared sign-in, extension-aware account controls and the
@@ -73,7 +74,7 @@ function useLedgerUrl(podRoot: string, fetch: typeof globalThis.fetch): LedgerRe
       try {
         const locations = await store.discover(MoneyStore.primaryClass);
         if (cancelled) return;
-        const discovered = pickLedgerUrl(locations);
+        const discovered = pickLedgerUrl(locations, podRoot);
         if (discovered) {
           setResolution({ ledgerUrl: discovered, source: "type-index" });
           return;
@@ -94,22 +95,44 @@ function useLedgerUrl(podRoot: string, fetch: typeof globalThis.fetch): LedgerRe
 }
 
 /**
+ * Whether a ledger URL belongs to the pod at `podRoot`: same origin, path under the root,
+ * no credentials, no percent-encoded dot or separator.
+ */
+function ledgerInPod(ledgerUrl: string, podRoot: string): boolean {
+  const ledger = new URL(ledgerUrl);
+  const pod = new URL(podRoot);
+  return (
+    ledger.origin === pod.origin &&
+    ledger.username === "" &&
+    ledger.password === "" &&
+    ledger.pathname.startsWith(pod.pathname) &&
+    !/%(2e|2f|5c)/i.test(ledger.pathname)
+  );
+}
+
+/**
  * Choose the ledger FILE URL from a class's Type-Index registrations. A
  * registration's `instance` is the ledger file directly; a `container` is the
  * finance container, in which the ledger is the conventional `ledger.ttl`. The
  * first registration that yields a usable URL wins; returns null when none do.
+ *
+ * The registrations come from the PUBLIC Type Index, which others may be able to
+ * write, and the ledger is then read with the session's authenticated fetch as
+ * "Your accounts": a URL outside `podRoot` is skipped, never opened.
  */
-function pickLedgerUrl(locations: { instance?: string; container?: string }[]): string | null {
+function pickLedgerUrl(
+  locations: { instance?: string; container?: string }[],
+  podRoot: string,
+): string | null {
   for (const loc of locations) {
-    if (loc.instance) return loc.instance;
-    if (loc.container) {
+    try {
       // `new URL("ledger.ttl", container)` resolves the file within the container,
       // whether or not the container URL ends in a slash (it should).
-      try {
-        return new URL("ledger.ttl", loc.container).toString();
-      } catch {
-        // A malformed container URL is skipped; try the next registration.
-      }
+      const ledgerUrl =
+        loc.instance ?? (loc.container ? new URL("ledger.ttl", loc.container).toString() : null);
+      if (ledgerUrl && ledgerInPod(ledgerUrl, podRoot)) return ledgerUrl;
+    } catch {
+      // A malformed URL is skipped; try the next registration.
     }
   }
   return null;

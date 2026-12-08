@@ -30,6 +30,7 @@ import {
   type RoleAssignment,
   revokeAccess,
   revokeCopiedAccess,
+  sharingMessage,
 } from "@/lib/sharing";
 
 const ROLE_ORDER: Role[] = ["viewer", "editor", "admin"];
@@ -86,7 +87,7 @@ export function ShareDialog({
       const all = await listRoleAssignments(resourceUrl, ownerWebId);
       setAssignments(all.filter((a) => a.kind === "agent"));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read who this is shared with.");
+      setError(sharingMessage(e, "Could not read who this is shared with."));
     } finally {
       setLoading(false);
     }
@@ -123,7 +124,7 @@ export function ShareDialog({
       await refresh();
       onChanged?.();
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Could not grant access.";
+      const message = sharingMessage(e, "Could not grant access.");
       toast.error(
         trackerChanged
           ? `${message} The tracker access was granted but the rest was not; try again to finish it.`
@@ -149,7 +150,7 @@ export function ShareDialog({
       await refresh();
       onChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not remove access.");
+      toast.error(sharingMessage(e, "Could not remove access."));
       await refresh();
     } finally {
       setBusyId(null);

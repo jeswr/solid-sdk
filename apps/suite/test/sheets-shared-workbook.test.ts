@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { WorkbookLinkError } from "../src/apps/sheets/lib/contract";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
@@ -126,9 +127,22 @@ describe("shared workbook credential boundary", () => {
       return { revoke };
     });
     const reader = createWorkbookService({ ...options, podRoot: RECIPIENT, grantResource });
-    const container = "https://pod.example/team/alice/sheets/budget/";
+    const container = "https://pod.example/alice/sheets/budget/";
     await expect(reader.grantShared?.(container)).rejects.toThrow("Grant refused");
     expect(revoke).toHaveBeenCalledOnce();
+  });
+  it("starts both grants synchronously, within the click's user activation", async () => {
+    const { options } = await harness();
+    const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
+    const reader = createWorkbookService({ ...options, podRoot: RECIPIENT, grantResource });
+    const container = "https://pod.example/alice/sheets/budget/";
+    const granting = reader.grantShared?.(container);
+    // No await yet: pod-auth reads navigator.userActivation before its first await.
+    expect(grantResource.mock.calls).toEqual([
+      [`${container}index.ttl`],
+      [`${container}workbook.json`],
+    ]);
+    await granting;
   });
   it("offers no grant without an account that supports it", async () => {
     const { reader } = await setup();
@@ -160,6 +174,48 @@ describe("shared workbook credential boundary", () => {
     await expect(reader.remove(book.container)).rejects.toThrow();
     await expect(reader.open(book.container)).rejects.toThrow();
     expect(calls).toEqual([]);
+  });
+
+  it.each([
+    // [reader pod, link, accepted]
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/book/", true],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/sheets/", true],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/x.acl/", true],
+    ["https://pod.example/bob/", "https://pod.example/bob-2/sheets/q3-budget/", true],
+    ["https://pod.example/pods/bob/", "https://pod.example/pods/alice/sheets/book/", true],
+    ["https://pod.example/bob/", "https://pod.example/bob/private/sheets/a/", false],
+    ["https://pod.example/bob/", "https://pod.example/team/alice/sheets/book/", false],
+    ["https://pod.example/bob/", "https://pod.example/bob/sheets/a/sheets/b/", false],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/a/sheets/b/", false],
+    ["https://pod.example/bob/", "https://pod.example/sheets/sheets/a/", false],
+    ["https://pod.example/bob/", "https://pod.example/sheets/book/", false],
+    ["https://pod.example/pods/bob/", "https://pod.example/alice/sheets/book/", false],
+    ["https://pod.example/pods/bob/", "https://pod.example/pods/sheets/sheets/a/", false],
+    ["https://pod.example/", "https://pod.example/alice/sheets/book/", false],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/", false],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/.x/", false],
+    ["https://pod.example/bob/", "https://pod.example/.alice/sheets/x/", false],
+    ["https://pod.example/bob/", "https://pod.example/alice/sheets/x;/", false],
+  ])("for a reader at %s, a link to %s is accepted: %s", async (podRoot, link, accepted) => {
+    const { options } = await harness();
+    const fetch = vi.fn(async () => new Response(null, { status: 403 }));
+    const grantResource = vi.fn(async (_url: string) => ({ revoke: vi.fn() }));
+    const reader = createWorkbookService({
+      ...options,
+      podRoot,
+      fetch,
+      publicFetch: fetch,
+      grantResource,
+    });
+    if (accepted) {
+      await reader.grantShared?.(link);
+      expect(grantResource.mock.calls).toEqual([[`${link}index.ttl`], [`${link}workbook.json`]]);
+    } else {
+      await expect(reader.openShared(link)).rejects.toBeInstanceOf(WorkbookLinkError);
+      await expect(reader.grantShared?.(link)).rejects.toBeInstanceOf(WorkbookLinkError);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(grantResource).not.toHaveBeenCalled();
+    }
   });
 
   it.each([

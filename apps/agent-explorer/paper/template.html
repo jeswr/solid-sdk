@@ -95,6 +95,12 @@ article table.results th.group { text-align: center; border-bottom: 1px solid va
 article table.results th.num { text-align: right; }
 article table.results td:first-child { min-width: 10.5em; }
 article table.results td:not(:first-child) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+article table.plain td:first-child { min-width: 8.5em; font-weight: 600; }
+a.footnote-ref { text-decoration: none; }
+a.footnote-ref sup { font: 600 0.7em/0 var(--font); }
+.footnotes ol { font: 14px/1.5 var(--font); color: var(--ink-2); overflow-wrap: anywhere; }
+.footnotes li:target { background: var(--accent-soft); border-radius: 4px; }
+a.footnote-back { text-decoration: none; }
 a.cite { text-decoration: none; }
 a.cite:hover { text-decoration: underline; }
 #references + ol { font: 14px/1.5 var(--font); color: var(--ink-2); }

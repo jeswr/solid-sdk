@@ -48470,7 +48470,7 @@
       "kind": "check",
       "check": "limits-approval",
       "verdict": "pass",
-      "reason": "within-limits"
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",
@@ -48585,7 +48585,7 @@
       "kind": "check",
       "check": "limits-approval",
       "verdict": "pass",
-      "reason": "within-limits"
+      "reason": "approval-given"
     },
     {
       "agent": "owner-agent",

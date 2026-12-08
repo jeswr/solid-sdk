@@ -4,6 +4,7 @@ description: Use when integrating @jeswr/pod-auth login, multi-account managers,
 ---
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 
@@ -202,7 +203,12 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   the account's primary root (`contextFor`); UMA/LWS contexts stay per grant and stay untrusted.
   Validate grants before network, re-validate synchronously at `consent` after awaits, fence on
   the boundary generation and account, and clear them in `clear()`. Apps call it only from the
-  consent click; the core refuses calls without browser user activation.
+  consent click; the core refuses calls without browser user activation. Grants are deduplicated
+  by covering root and never reference-counted: `revokeResource` ends a grant for every holder,
+  so apps sharing one grant between views count holders themselves (documented in README and
+  `types.ts`; do not add counting in the core, a revoke must stay fail-closed). Redirect
+  confinement keys on the request's first URL: own storage redirecting into a grant is followed
+  as normal (R582-4, info).
 - Keep authenticated fetch's manual redirects and per-hop credential checks. Clear automatic roots
   on logout/session supersession, fence pending identity discovery, and reload profile roots on restore.
 - Keep provider composition in `src/providers.ts`, ordered Solid-OIDC, UMA, then LWS. Share the Solid
@@ -227,6 +233,33 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   gain resource access, and the first inherits the bootstrap session as in browser login.
 - Fence login, refresh, restore, persistence and logout against stale work after each awaited boundary.
   Do not expose identity until credentials and refresh rotation are durable.
+
+## Gate pod-auth's own requests (`fetch`)
+
+`PodAuthOptions.fetch` (browser path; rejected with a CID subject) is called with one `Request` and must
+forward it unchanged. It receives only body-less GET/HEAD requests with no Authorization, DPoP,
+Proxy-Authorization or Cookie header, handed over with `credentials: "omit"` (classification never reads
+`Request.body`): discovery metadata, the Client Identifier Document, the WebID profile (engine `verifyWebId`
+and boundary learning), storage descriptions and their confirming HEADs. There is no JWKS read. Token
+exchange, refresh, registration, revocation and every `auth.fetch` request stay on the global non-reactive
+transport; never route them through it, and do not call the gate an enforcement point for token endpoints,
+pod origins or browser redirect hops.
+Guards around it: HTTPS/loopback first; the result must be a `Response`, must not have redirected unless
+the request asked to follow (a non-follow response with an empty `url` is rejected as unverifiable, so return
+the platform `Response` or restore `url`), and its body is read under a 1 MiB cap
+(`InvalidInjectedResponseError`; a HEAD's `Content-Length` is not counted). Only the
+engine's WebID read has its own 256 KiB cap and 8 s deadline, which includes your function's time, so refuse
+promptly and prompt the user out of band. A rejection becomes `InjectedFetchError` (URL-free message, your
+error as `cause`; only the attempt's own abort reason passes through). It can surface from `login()`,
+`restore()` and `auth.fetch` (directly for refused challenge discovery; use `injectedFetchFailure(error)`
+for wrapped paths such as a refresh that re-reads the WebID); `restoreAll()` emits `refused` and `PodAuthProvider` sets `error`. A refused
+description GET or confirming HEAD fails login typed, does not mark the WebID learned, and discards the
+attempt's new grant. A refusal never
+drops a stored session (restore again after approving); a session dropped for a dead grant is still `null`;
+a real issuer-verification failure behaves as before. WebID-hinted login lets the host approve the WebID
+origin before authentication; issuer-only login needs approve-then-retry. Remote servers can steer which
+origins the host is asked about, so show origin and reason and never auto-approve. Deferring WebID
+verification in the engine is an unimplemented follow-up needing maintainer sign-off. See the README.
 
 ## Session lifecycle
 

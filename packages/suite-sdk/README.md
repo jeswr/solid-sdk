@@ -40,6 +40,23 @@ limits match [pod-access](../pod-access/README.md). No read-state writes are per
 `./testing` re-exports `createNotify` for fixture-fetch tests. Run this package's `lint`, `build`,
 `typecheck` and `test` scripts; tests enforce 100% coverage.
 
+## Route refs (`./refs`)
+
+`encodeRef(url)` / `decodeRef(ref)` turn an http(s) URL into a route segment and back; only the
+canonical ref of a canonical URL decodes, and anything else throws `RefError`. A decoded ref can
+name any origin, so scope it before fetching or linking. Passing the storage root does this:
+
+```ts
+import { decodeRef, RefError } from '@jeswr/suite-sdk/refs';
+
+const url = decodeRef(params.ref, { within: storageRoot }); // RefError outside the root: 404
+```
+
+`within` refuses another origin (including `http:` for an `https:` root, or another port), a
+path outside the root on a segment boundary (`/alice-evil/` for `/alice/`), userinfo, and
+segments holding `%2F`, `%5C` or an encoded dot segment. A root without a trailing slash gets
+one; an invalid root throws `TypeError`.
+
 ## PWA installation
 
 Import `installPrompt` and `useInstallPrompt` from `@jeswr/suite-sdk/pwa`.

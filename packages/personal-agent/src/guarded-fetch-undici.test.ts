@@ -1,5 +1,5 @@
 /**
- * Compatibility pin for the scoped `overrides["@jeswr/guarded-fetch"].undici` (8.9.0, the
+ * Compatibility pin for the scoped `overrides["@jeswr/guarded-fetch"].undici` (8.10.2; 8.9.0 was the
  * first release outside the advisories affecting 8.0.0–8.8.0): guarded-fetch's Node entry
  * uses undici's `Agent`, `buildConnector` and `fetch`. Exercised against a LOCAL server on
  * 127.0.0.1 only — no external network. The redirect target below is never contacted: the
@@ -62,7 +62,7 @@ function undiciSeenByGuardedFetch(): string {
 
 describe("guarded-fetch on the overridden undici", () => {
   it("loads the pinned patched undici release", () => {
-    expect(undiciSeenByGuardedFetch()).toBe("8.9.0");
+    expect(undiciSeenByGuardedFetch()).toBe("8.10.2");
   });
 
   it("performs a pinned request through Agent/buildConnector/fetch under the loopback hatch", async (ctx) => {

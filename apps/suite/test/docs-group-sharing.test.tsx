@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { ownerPolicy, writeWac } from "@jeswr/pod-access";
 import { readGrants } from "@jeswr/pod-access/roles";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -34,7 +35,18 @@ function DocsSharing({ session }: { session: SharingSession }) {
   );
 }
 
-afterEach(cleanup);
+beforeEach(() => {
+  // The shared dialog picks a sheet or a dialog by viewport.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
+  );
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it.each([
   "inherited",

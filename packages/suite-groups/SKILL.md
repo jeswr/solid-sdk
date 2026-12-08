@@ -20,6 +20,8 @@ Secure only empty unsafe folders; auto-delete only what appears during this pass
 readable documents first, past failures (SECURING_RACE); a survivor withholds the seal
 (SECURING_BLOCKED). Never delete documents a safe unsealed folder already holds: refuse with
 *_UNVERIFIED and let the owner choose verifyFolder(folder, "keep" | "discard") (unverified()).
+Keep passes the previewed documents (verifyFolder(folder, "keep", documents)) and is refused
+(UNVERIFIED_CHANGED) unless the folder still holds exactly them, at most PREVIEW_LIMIT.
 Exception: securing an unsafe folder marks it (setGrants securing, isSecuring) in the same rewrite
 until the seal; a still-marked folder is planted, never kept (SECURING_INTERRUPTED), and its
 readable documents go on the next pass (other leftovers stay: the owner may have added them).

@@ -22,8 +22,10 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import {
+  Archive,
   CalendarDays,
   CalendarRange,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
   ChevronRight,
@@ -44,6 +46,7 @@ import { ModelError } from "../lib/model/errors";
 import type { StoredProject } from "../lib/model/store";
 import { unionLabels } from "../lib/model/tracker";
 import { type ProjectNode, storedProjectDescendants } from "../lib/projects/tree";
+import { archivedProjects } from "../lib/views/archived";
 import { labelColour } from "../lib/views/label-colours";
 import { openAddTask } from "../state/add-focus";
 import { useNow } from "../state/clock";
@@ -567,11 +570,16 @@ export function TasksSidebar() {
         )}
         {link("/tasks/upcoming", "Upcoming", <CalendarRange size={18} aria-hidden="true" />)}
         {link("/tasks/completed", "Completed", <Check size={18} aria-hidden="true" />)}
+        {link(
+          "/tasks/productivity",
+          "Productivity",
+          <ChartNoAxesColumn size={18} aria-hidden="true" />,
+        )}
       </ul>
       {tasks.projects.some(isIssuesProject) && (
-        <section aria-label="Issues">
+        <section aria-label="Team">
           <h2 className="tsk-nav-heading">
-            <Link href="/tasks/issues">Issues</Link>
+            <Link href="/tasks/issues">Team</Link>
           </h2>
           <ul className="tsk-nav-list">
             {tasks.projects.filter(isIssuesProject).map((project) => {
@@ -733,6 +741,16 @@ export function TasksSidebar() {
       <div className="tsk-sidebar-footer">
         <NewFilterButton />
         <TasksImportDialog />
+        {archivedProjects(tasks.archived ?? []).length > 0 && (
+          <Link
+            className="tsk-ghost"
+            href="/tasks/archived"
+            aria-current={path === "/tasks/archived" ? "page" : undefined}
+          >
+            <Archive size={16} aria-hidden="true" />
+            Archived projects
+          </Link>
+        )}
         {creating ? (
           <form
             onSubmit={(event) => {

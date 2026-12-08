@@ -23,6 +23,7 @@ import {
   GROUP_UNSUPPORTED,
   GROUPS_UNVERIFIED,
   GroupDirectory,
+  type GroupFolder,
   memberWebId,
   PREVIEW_LIMIT,
   SECURING_BLOCKED,
@@ -31,6 +32,7 @@ import {
   SETTINGS_UNSAFE,
   SETTINGS_UNVERIFIED,
   serializeGroup,
+  UNVERIFIED_CHANGED,
   UNVERIFIED_UNREADABLE,
 } from "../src/index.js";
 
@@ -49,6 +51,11 @@ vi.mock("@jeswr/pod-access/roles", async (original) => ({
 }));
 // Role-level fixtures expand to the modes each role holds; raw-mode probes use real ACLs in
 // owner-access.test.ts.
+/** Keep exactly the documents the owner was shown for `kind`. */
+async function keep(directory: GroupDirectory, kind: GroupFolder) {
+  const shown = (await directory.unverified()).find((found) => found.folder === kind);
+  return directory.verifyFolder(kind, "keep", shown?.documents ?? []);
+}
 const MODES = {
   viewer: ["read"],
   commenter: ["read"],
@@ -1106,7 +1113,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
         keepable: false,
       },
     ]);
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SECURING_INTERRUPTED);
+    await expect(keep(directory, "settings")).rejects.toThrow(SECURING_INTERRUPTED);
     expect(sealed.has(folder)).toBe(false);
     // The retry deletes it, never trusting or granting from it, and seals the folder.
     await expect(directory.setupFamily(group.id, [photos])).rejects.toThrow(SECURING_RACE);
@@ -1195,7 +1202,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(SETTINGS_UNVERIFIED);
     await expect(directory.setFamily(group.id)).rejects.toThrow(SETTINGS_UNVERIFIED);
     expect((await storage.read(`${folder}state.json`)).contentType).toBe("application/json");
-    await directory.verifyFolder("settings", "keep");
+    await keep(directory, "settings");
     expect((await directory.list())[0]?.family).toBe(true);
   });
   it("refuses settings with their own access document, which a planter could have sealed", async () => {
@@ -1243,7 +1250,7 @@ describe("fail-safe cleanup of a folder being secured (review round 4)", () => {
     await expect(directory.list()).rejects.toThrow(GROUPS_UNVERIFIED);
     // The retry tries to delete it again (it was planted), and fails the same way.
     await expect(directory.create("Family", [bob])).rejects.toThrow(SECURING_BLOCKED);
-    await expect(directory.verifyFolder("groups", "keep")).rejects.toThrow(SECURING_INTERRUPTED);
+    await expect(keep(directory, "groups")).rejects.toThrow(SECURING_INTERRUPTED);
     // Removing it fails the same way, so the folder stays unsealed.
     await expect(directory.verifyFolder("groups", "discard")).rejects.toThrow(SECURING_BLOCKED);
     expect(sealed.has(groups)).toBe(false);
@@ -1292,13 +1299,55 @@ describe("folders changed outside the suite are kept or removed by the owner (re
   it("keeps the documents as they are when the owner says so", async () => {
     const { directory, family, team } = await twoGroups();
     sealed.delete(groups);
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect(sealed.has(groups)).toBe(true);
     expect((await directory.list()).map((group) => group.id).sort()).toEqual(
       [family.id, team.id].sort(),
     );
     expect(await directory.unverified()).toEqual([]);
     expect((await directory.create("Garden", [bob])).name).toBe("Garden");
+  });
+  it("keeps only exactly the documents the owner was shown", async () => {
+    const { directory, storage } = await twoGroups();
+    sealed.delete(groups);
+    const [found] = await directory.unverified();
+    const shown = found?.documents ?? [];
+    expect(shown).toHaveLength(2);
+    const calls = vi.mocked(setGrants).mock.calls.length;
+    // Malformed lists are refused before any read or write.
+    for (const list of [
+      undefined,
+      [shown[0], shown[0], shown[1]],
+      Array.from({ length: PREVIEW_LIMIT + 1 }, (_, n) => `${groups}${n}.ttl`),
+      [...shown, 7],
+    ])
+      await expect(
+        directory.verifyFolder("groups", "keep", list as string[] | undefined),
+      ).rejects.toThrow(UNVERIFIED_CHANGED);
+    expect(vi.mocked(setGrants).mock.calls.length).toBe(calls);
+    // A document that was not shown, or a shown one that is gone: nothing is kept.
+    await storage.create(groups, "<#this> a <urn:x>.", {
+      name: "late.ttl",
+      contentType: "text/turtle",
+    });
+    await expect(directory.verifyFolder("groups", "keep", shown)).rejects.toThrow(
+      UNVERIFIED_CHANGED,
+    );
+    expect(sealed.has(groups)).toBe(false);
+    await expect(
+      directory.verifyFolder("groups", "keep", [
+        ...shown,
+        `${groups}late.ttl`,
+        `${groups}gone.ttl`,
+      ]),
+    ).rejects.toThrow(UNVERIFIED_CHANGED);
+    expect(sealed.has(groups)).toBe(false);
+    await storage.delete(`${groups}late.ttl`, {
+      ifMatch: (await storage.head(`${groups}late.ttl`)).etag as string,
+    });
+    // Order does not matter; the same documents are kept.
+    await directory.verifyFolder("groups", "keep", [...shown].reverse());
+    expect(sealed.has(groups)).toBe(true);
   });
   it("removes the documents when the owner says so", async () => {
     const { directory, storage, family } = await twoGroups();
@@ -1314,24 +1363,24 @@ describe("folders changed outside the suite are kept or removed by the owner (re
     const { directory, family } = await twoGroups();
     sealed.delete(groups);
     roles.set(family.id.replace("#this", ""), roles.get(groups) ?? []);
-    await expect(directory.verifyFolder("groups", "keep")).rejects.toThrow(GROUP_UNSAFE);
+    await expect(keep(directory, "groups")).rejects.toThrow(GROUP_UNSAFE);
     expect(sealed.has(groups)).toBe(false);
   });
   it("refuses to verify a folder others can change, and leaves verified or missing ones alone", async () => {
     const { directory } = make();
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     await directory.verifyFolder("settings", "discard");
     expect(setGrants).not.toHaveBeenCalled();
     expect(await directory.unverified()).toEqual([]);
     const group = await directory.create("Family", [bob]);
     await directory.setFamily(group.id);
     const calls = vi.mocked(setGrants).mock.calls.length;
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect(vi.mocked(setGrants).mock.calls.length).toBe(calls);
     expect(await directory.unverified()).toEqual([]);
     roles.set(folder, []);
     sealed.delete(folder);
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(SETTINGS_UNSAFE);
+    await expect(keep(directory, "settings")).rejects.toThrow(SETTINGS_UNSAFE);
     // An unsafe folder is reported as unsafe by the readers, not as unverified.
     expect(await directory.unverified()).toEqual([]);
     await expect(directory.verifyFolder("settings", "maybe" as unknown as "keep")).rejects.toThrow(
@@ -1471,17 +1520,17 @@ describe("previews of unverified folders (review round 6)", () => {
       ]),
     );
     // Keep refuses what the preview couldn't offer: documents with their own access...
-    await expect(directory.verifyFolder("groups", "keep")).rejects.toThrow(GROUP_UNSAFE);
+    await expect(keep(directory, "groups")).rejects.toThrow(GROUP_UNSAFE);
     for (const url of [own, locked])
       await storage.delete(url, { ifMatch: (await storage.head(url)).etag as string });
     roles.delete(own);
     // ...and documents it can't read.
-    await expect(directory.verifyFolder("groups", "keep")).rejects.toThrow(UNVERIFIED_UNREADABLE);
+    await expect(keep(directory, "groups")).rejects.toThrow(UNVERIFIED_UNREADABLE);
     expect(sealed.has(groups)).toBe(false);
     for (const url of [notGroup, userinfo])
       await storage.delete(url, { ifMatch: (await storage.head(url)).etag as string });
     expect((await directory.unverified())[0]?.keepable).toBe(true);
-    await directory.verifyFolder("groups", "keep");
+    await keep(directory, "groups");
     expect((await directory.list()).map((group) => group.name)).toEqual(["Empty", "Family"]);
   });
   it("shows the settings' Family group and spaces, or that they can't be read", async () => {
@@ -1533,7 +1582,7 @@ describe("previews of unverified folders (review round 6)", () => {
         keepable: false,
       },
     ]);
-    await expect(directory.verifyFolder("settings", "keep")).rejects.toThrow(UNVERIFIED_UNREADABLE);
+    await expect(keep(directory, "settings")).rejects.toThrow(UNVERIFIED_UNREADABLE);
     await directory.verifyFolder("settings", "discard");
     expect(await directory.unverified()).toEqual([]);
   });

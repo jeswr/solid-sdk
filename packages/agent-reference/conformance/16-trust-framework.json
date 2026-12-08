@@ -10,7 +10,7 @@
       "tests": ["test/trust-federation-proofs.test.ts", "test/derive.test.ts"],
       "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
       "reasons": [],
-      "note": "The suite enumerates trust questions and distinguishes the input issuer from the entity doing a derivation."
+      "note": "The profile enumerates trust questions and distinguishes the input issuer from the entity doing a derivation."
     },
     {
       "id": "TF-2",
@@ -19,7 +19,7 @@
       "tests": ["test/capabilities.test.ts", "test/trust-pinned-mortgage.test.ts"],
       "traces": ["mortgage-main--stranger--trust-pinned-list.json"],
       "reasons": [],
-      "note": "The own-list suite specifies an expiring scoped party and key entry or a block."
+      "note": "The own-list profile specifies an expiring scoped party and key entry or a block."
     },
     {
       "id": "TF-3",

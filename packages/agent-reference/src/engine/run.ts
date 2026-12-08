@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
@@ -4502,10 +4503,11 @@ async function runPath(
         const pending = required(runtime.pendingApprovals()[0]);
         if (trackRefusedEffect) effectIntent = pending.intent;
         const signer = required(parties.get(step.signer));
+        const signingAgent = cast.agents.get(step.signer);
         const payload = {
           type: "OrganisationApproval",
           id: ids("approval")(),
-          signer: signer.identity,
+          signer: signingAgent?.identity.party ?? signer.identity,
           actor: required(parties.get(step.agent)?.actor),
           actionDigest: pending.actionDigest,
           conversation: pending.conversation,
@@ -4514,7 +4516,7 @@ async function runPath(
         };
         result = await runtime.submitOrganisationApproval(
           await signStatement(
-            required(sourceKeys.get(step.signer)),
+            signingAgent?.actorKey ?? required(sourceKeys.get(step.signer)),
             "awp-organisation-approval+jws",
             payload,
           ),

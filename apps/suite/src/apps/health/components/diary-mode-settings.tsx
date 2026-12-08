@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { TRIGGER_SLUGS, type TriggerSlug } from "@jeswr/solid-health-diary";
 import { Button } from "@jeswr/suite-ui";
@@ -70,11 +71,20 @@ export function DiaryModeSettings() {
       )}
       {mode.loading && <p role="status">Loading diary settings</p>}
       {mode.error && <p role="alert">{mode.error}</p>}
-      {mode.readError && (
-        <Button variant="outline" disabled={mode.loading} onClick={mode.retry}>
-          Retry diary settings
-        </Button>
-      )}
+      {mode.readError &&
+        (mode.invalid ? (
+          <Button
+            variant="outline"
+            disabled={mode.loading || mode.saving}
+            onClick={() => void mode.reset()}
+          >
+            Reset diary settings
+          </Button>
+        ) : (
+          <Button variant="outline" disabled={mode.loading} onClick={mode.retry}>
+            Retry diary settings
+          </Button>
+        ))}
     </section>
   );
 }

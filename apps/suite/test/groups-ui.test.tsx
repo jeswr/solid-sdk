@@ -177,7 +177,9 @@ it("shows each changed group and its members, and keeps them only after a confir
   expect(document.activeElement).toBe(within(notice).getByRole("button", { name: "Keep" }));
   fireEvent.click(within(notice).getByRole("button", { name: "Keep" }));
   fireEvent.click(within(notice).getByRole("button", { name: "Keep files" }));
-  await waitFor(() => expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "keep"));
+  await waitFor(() =>
+    expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "keep", groupFolder().documents),
+  );
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: "Group files changed" })).toBeNull(),
   );
@@ -243,7 +245,11 @@ it("warns that removing groups ends their shares, and shows the settings' Family
       name: "Remove files",
     }),
   );
-  await waitFor(() => expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "discard"));
+  await waitFor(() =>
+    expect(directory.verifyFolder).toHaveBeenCalledWith("groups", "discard", [
+      `${root}groups/a.ttl`,
+    ]),
+  );
   expect(directory.verifyFolder).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Group files removed."));
 });
@@ -350,7 +356,11 @@ it("shows only the error when the decision succeeds but the refresh after it fai
   fireEvent.click(within(settings).getByRole("button", { name: "Remove files" }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toBe("Storage unavailable");
-  expect(directory.verifyFolder).toHaveBeenCalledWith("settings", "discard");
+  expect(directory.verifyFolder).toHaveBeenCalledWith(
+    "settings",
+    "discard",
+    settingsFolder().documents,
+  );
   await waitFor(() => expect(document.activeElement).toBe(alert));
   expect(screen.queryByText("Group settings removed.")).toBeNull();
 });
@@ -378,7 +388,13 @@ it("keeps settings that list no spaces, and has no Family group", async () => {
     within(settings).getByText("These settings give no group access to any space."),
   ).toBeTruthy();
   fireEvent.click(within(settings).getByRole("button", { name: "Keep files" }));
-  await waitFor(() => expect(directory.verifyFolder).toHaveBeenCalledWith("settings", "keep"));
+  await waitFor(() =>
+    expect(directory.verifyFolder).toHaveBeenCalledWith(
+      "settings",
+      "keep",
+      settingsFolder().documents,
+    ),
+  );
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Group settings kept."));
 });
 it("words keeping a single group", async () => {

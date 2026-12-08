@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Button,
@@ -12,7 +13,14 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
@@ -42,6 +50,7 @@ import {
   useEventDrag,
 } from "./event-drag";
 import { useCalendarEditing } from "./event-editor";
+import { TaskDueLane } from "./task-due-lane";
 
 export function EventButton({
   event,
@@ -130,7 +139,13 @@ function MonthView({ events }: { events: Occurrence[] }) {
   const [phone, setPhone] = useState(false);
   const root = useRef<HTMLTableElement>(null);
   const [limit, setLimit] = useState(2);
-  const weeks = layoutMonth(events, value.getFullYear(), value.getMonth() + 1, weekStart, limit);
+  const year = value.getFullYear();
+  const month = value.getMonth() + 1;
+  // Not on every render: focus moves and each pointer move of a drag re-render this view.
+  const weeks = useMemo(
+    () => layoutMonth(events, year, month, weekStart, limit),
+    [events, year, month, weekStart, limit],
+  );
   const { focusRequest, selected, closeEvent } = useCalendarState();
   const drag = useEventDrag();
   const ghost = drag?.active?.surface === "month" ? drag.active : undefined;
@@ -329,6 +344,9 @@ function MonthView({ events }: { events: Occurrence[] }) {
                     data-today={cell.date === dateKey(new Date()) || undefined}
                     data-day={cell.date}
                     aria-selected={phone ? cell.date === agendaDay : undefined}
+                    // On desktop the cell is named by its date alone, not by every bar and chip
+                    // in it. The phone layout keeps the content name of its "Show events" button.
+                    aria-label={phone ? undefined : label}
                     data-drop-target={target || undefined}
                     tabIndex={cell.date === focused ? 0 : -1}
                     onFocus={(event) => {
@@ -361,9 +379,12 @@ function MonthView({ events }: { events: Occurrence[] }) {
                         className="cal-month-open"
                         tabIndex={-1}
                         aria-controls="cal-month-agenda"
-                        onClick={() => {
+                        onClick={(event) => {
                           setAgendaDay(cell.date);
                           setFocused(cell.date);
+                          // Keep focus on the grid cell, where the arrow keys work; this
+                          // button is not a keyboard stop and ignores them.
+                          event.currentTarget.closest<HTMLElement>("td")?.focus();
                         }}
                       >
                         {/* Named by its content so the visible day number stays part of the accessible name. */}
@@ -891,6 +912,7 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
     <CalendarDragProvider>
       <div className="cal-screen">
         <CalendarWarnings state={state} />
+        <TaskDueLane from={range.from} to={range.to} />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (

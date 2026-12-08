@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -20,7 +21,7 @@ export const STORE_CONTEXT_SHA256 =
   "aaf66ff803817027047e6168c1e403ff9ba72666bf507fe594a07b577a638e2c";
 export const SCENARIO_CONTEXT = "https://w3id.org/jeswr/awp/context/scenario/v1";
 export const SCENARIO_CONTEXT_SHA256 =
-  "23bb96d867bf4a298fdf8e4626d129a99e2a89f9474eea10b0528c0ab53346d9";
+  "8f471c4472c2fbefa8d0fc39b6788cf7f681c440bbdbba97291b6b9d68c3a663";
 
 let storeContext: Record<string, unknown> | undefined;
 let scenario: Record<string, unknown> | undefined;

@@ -12,4 +12,4 @@ export {
   type GroupDescriptor,
   type ValidationResult,
 } from "./types.js";
-export { build, parse, validate } from "./values.js";
+export { build, type ParseOptions, parse, validate } from "./values.js";

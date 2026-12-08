@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { NS } from "@jeswr/suite-vocab";
-import type { BlankNode, DatasetCore, Term } from "@rdfjs/types";
+import type { BlankNode, DatasetCore, Quad, Term } from "@rdfjs/types";
 import { LiteralAs, OptionalFrom, TermAs } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { entities } from "./generated/model.js";
@@ -11,7 +11,7 @@ import { migrateMoney } from "./migration.js";
 import { MoneyNode, rdfAmount, singleValue } from "./node.js";
 import { optionalLinks, required } from "./records.js";
 import type { Account, Balance, Category, Money, Transaction, TransactionLink } from "./types.js";
-import { instant, validateMoney, validateTransaction } from "./validation.js";
+import { instant, iri, validateMoney, validateTransaction } from "./validation.js";
 import { V } from "./vocab.js";
 
 const OPTIONAL_LINKS: readonly TransactionLink[] = [
@@ -21,6 +21,9 @@ const OPTIONAL_LINKS: readonly TransactionLink[] = [
   "debitAccount",
   "creditAccount",
 ];
+
+/** Listed for a transaction with no readable `schema:description`. */
+export const DEFAULT_DESCRIPTION = "Transaction";
 
 export class MoneyDocument {
   readonly dataset: DatasetCore;
@@ -68,10 +71,11 @@ export class MoneyDocument {
     return nodes;
   }
   accounts(): Account[] {
-    return this.nodes(V.accountClass).map((node) => ({
-      id: node.value,
-      label: required(entities.Account.parse(node.value, this.dataset)).label,
-    }));
+    return this.nodes(V.accountClass).map((node) => {
+      const { label } = required(entities.Account.parse(node.value, this.dataset));
+      // Untrusted pod data: a record ID is a safe http(s) IRI, as for every other record.
+      return { id: iri(node.value), label };
+    });
   }
   money(node: MoneyNode): Money {
     const amount = this.node(required(node.amountNode));
@@ -91,9 +95,13 @@ export class MoneyDocument {
     return this.nodes(V.balanceClass).map((node) => {
       const asOf = node.asOf;
       if (asOf !== undefined) instant(asOf);
+      // Untrusted pod data: only a safe http(s) account IRI leaves the model.
+      const account = iri(
+        required(entities.Balance.parse(node.value, this.dataset)).balanceAccount,
+      );
       return {
-        id: node.value,
-        account: required(entities.Balance.parse(node.value, this.dataset)).balanceAccount,
+        id: iri(node.value),
+        account,
         ...this.money(node),
         ...(asOf === undefined ? {} : { asOf }),
       };
@@ -122,7 +130,7 @@ export class MoneyDocument {
         id: node.value,
         account: core.account,
         postingTime: required(node.postingTime),
-        description: core.description ?? "Transaction",
+        description: core.description ?? DEFAULT_DESCRIPTION,
         ...this.money(node),
         ...optionalLinks(core),
         ...(unreadableLinks.length ? { unreadableLinks } : {}),
@@ -157,6 +165,19 @@ export class MoneyDocument {
     if (node.types.has(V.transferClass))
       throw new TypeError("Transfer legs must be changed together");
     this.assertLinksReadable(node, node);
+  }
+  /**
+   * The stored `schema:description` quads of `id` when the model cannot read them (several
+   * values, a language tag or another datatype); empty when absent or readable. Such a
+   * record lists with the default text. `putTransaction` keeps these terms when it is given
+   * that default back in the same document; a caller that copies the record to another
+   * document and deletes the original should check this first.
+   */
+  unreadableDescription(id: string): Quad[] {
+    const stored = [
+      ...this.dataset.match(DataFactory.namedNode(id), DataFactory.namedNode(V.description)),
+    ];
+    return stored.length && this.node(id).description === undefined ? stored : [];
   }
   /** Every IRI stored under an optional link of `id`, including values the read left out. */
   linkIris(id: string, key: TransactionLink): string[] {

@@ -50,19 +50,35 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   the creator, after ACL, index and owner join succeed. The object is the room **container URL**,
   matching `Room.url`, `inviteLink` and `join`; incoming `index.ttl#it` subjects normalize to that
   container. `createRoom({ name, members, signal? })` and `createDirect(webId, { signal? })`
-  return `Room & { invitations: { webId, delivered, reason? }[] }`. Delivery uses the session
-  fetch, at most four active recipients, and no retries. Failures (including cancellation after
+  return `Room & { invitations: { webId, delivered, reason? }[] }`. Recipient discovery (the
+  GET of each member's profile document) goes through `publicFetch` with `credentials: "omit"`;
+  only the inbox POST uses the session fetch. Delivery runs at most four active recipients, with
+  no retries. Failures (including cancellation after
   creation) are values. Once writes start, cancellation cannot interrupt ACL/index/join;
   leaving the form lets delivery finish and failures still reach the global toast, while
   late navigation is fenced. Copy-link fallback is offered only for recipients within this
   pod's credential boundary. Reopened and competing DMs never re-invite; a resumed,
   interrupted DM invites its peer after its index and owner join complete.
+- `send(room, text, { inReplyTo })` sends a thread reply (`as:inReplyTo`); the parent must be
+  a message of the same room. The outbox stores `inReplyTo` in the queued intent. `attach(room,
+  file)` uploads a file (at most 25 MB, a safe prefixed name, never stored as RDF) into the
+  sender's member container (v2) or the room (v1) with `If-None-Match: *` and returns its URL;
+  messages link it in their text, which `has:attachment` matches. `addMembers(room, people)` (the
+  creator, v2 named rooms only) grants Read on the room and every member container and Write on
+  each new member's own container before listing them in the descriptor, then invites only the
+  added people. (Claude Opus 5.5)
 - `invitations({ signal? })` reads the current WebID's LDN inbox through pod-access and the
   session fetch and returns `{ invitations, truncated, ownUnchecked }`. It reads at most 300
   inbox children (in listing order), keeps Offers with HTTP(S) room containers or canonical index
-  subjects, omits joined rooms and de-duplicates by room URL. The client applies no row cap: it
+  subjects, omits joined rooms and de-duplicates by room URL. A room URL longer than 2,000 characters is
+  dropped by the normaliser. The client applies no row cap: it
   returns every candidate, each with an explicit `verified` flag, verified rows first. Verified
-  means an own-pod room that loaded and names a claimed sender as a member. Unverified rows
+  means "the room exists in the user's pod and a claimed sender, other than the user, is a listed
+  member". It does not mean that sender sent the Offer: `as:actor` is not authenticated, and the
+  user's own WebID is never accepted as a verifying claim. Offers are kept per room and claimed
+  sender, so a newer Offer never replaces another sender's: an unverified row carries `actor`
+  only when every Offer for the room claims the same sender, and otherwise `senders`, the number
+  of different claims, which the UI shows as “Invitations claim N different senders”. Unverified rows
   (foreign rooms, own rooms whose index could not be read, and own rooms the check budget did not
   reach) follow, own-pod ones first, ordered by room URL, never by the poster-supplied
   `as:published` date. The poster does choose room URLs, so they can influence which unverified
@@ -91,8 +107,7 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   sender before de-duplication: a room is listed with the newest claimed sender who is a loaded
   member, and dropped when no claimed sender is. An own-pod room whose index fails with a 4xx
   (other than 401, 408 and 429) or holds no room is dropped too, because the owner creates their
-  own rooms and is never invited to them. Unreachable and 5xx rooms stay listed under the
-  fallback “Room invitation (<slug>)” name with the newest claim. A scan makes at most 1
+  own rooms and is never invited to them. Unreachable and 5xx rooms stay listed, unverified. A scan makes at most 1
   (joined rooms) + 1 (inbox listing) + 300 (inbox children) + 1 (own rooms listing) + 100 (room
   indexes) requests, plus inbox discovery. The sidebar routes to the existing Join flow; Join
   requires loaded room membership, and a non-member is told why.
@@ -103,8 +118,12 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   `index.ttl#it` subjects, with no query. Own-pod paths must be directly under the storage's
   `chat/rooms/`. The shell tray uses the same module without loading Chat's model. The room
   route keeps its earlier pod-scoped container check, so existing rooms elsewhere still open.
-  Foreign-pod invitations have no link or metadata fetch; they explain cross-pod support is
-  pending, and Dismiss names them by host and room slug. Own-pod and foreign lists each
+  Only verified rows are links. Every unverified row (a room in another pod, or an own-pod claim
+  whose room could not be checked) is plain text reading “Room invitation (<host>/<slug>), not
+  checked”: host and slug only, never the poster's whole URL, with no metadata fetch. Unverified
+  rows are listed after every verified one, and Dismiss names them by host and room slug. A room
+  in the user's storage spelled with different percent-encoding is treated as a room in another
+  pod. The verified and unverified lists each
   collapse behind a count above three; above three shown invitations, “Dismiss all N
   invitations” dismisses every shown row. The heading leaves with the last row once focus moves
   off it, and stays whenever a notice is shown.

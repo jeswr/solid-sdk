@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Sonnet 5.5 -->
 
 # @jeswr/pod-auth
 
@@ -119,7 +120,9 @@ gallery thumbnail loader or a prefetch. It never opens `ui.getWebId`, `ui.choose
 `ui.getCode` (not even a `prompt=none` request): where `auth.fetch` would start a sign-in, it
 resolves with the server's 401 response instead, the same answer an unauthenticated read gets.
 Cached access tokens, refresh grants and UMA/LWS exchanges from the existing session still run. A
-transient refresh failure rejects as it does for `auth.fetch`. It needs an account selected by
+transient refresh failure rejects as it does for `auth.fetch`. A host `fetch` refusal of
+its UMA/LWS discovery rejects with `InjectedFetchError`, as for `auth.fetch`; it does not resolve with a
+401. It needs an account selected by
 `login()` or `restore()`; before that, every challenged read is a 401. A storage the account has not
 authorized yet (a new credential context) also answers 401, where `auth.fetch` would authorize it.
 The `challenge` event still fires. A concurrent `login()` does not change the account a running
@@ -174,7 +177,9 @@ response carries exactly one same-origin
 first. Its `pim:Storage` subjects that hold the document are the server's claims. A description that
 cannot be read (network error, 5xx or 429: reason `discovery-failed`; 404, redirect or unparseable:
 `storage-unconfirmed`) or that claims no container holding the document learns nothing; discovery
-never falls back from a failed description to the walk below.
+never falls back from a failed description to the walk below. A description `GET` or ancestor `HEAD`
+refused by a host-supplied `fetch` is neither: it fails discovery with `InjectedFetchError` and the WebID
+is not marked learned (see "Gating pod-auth's own requests" below).
 
 Then the document's ancestor containers (at most ten) are probed by HEAD, nearest first, and the
 first decisive answer ends the walk. While no container has been passed:
@@ -258,6 +263,103 @@ policies still apply. The scheme URI is preserved in authorization and token req
 known storage roots uses an unfetched synthetic HTTPS URL on the client document's origin as its
 session context; neither that URL nor the callback grants resource access. `ui.getCode` still returns
 the complete callback URL with `code`, `state` and `iss` and honors cancellation.
+
+## Gating pod-auth's own requests (`fetch`) for desktop webviews
+
+A host that allow-lists origins (a Tauri/Electron webview with a strict Content-Security-Policy whose
+`connect-src` grows only through a native approval dialog) can pass `fetch`. Pod-auth then sends its own
+**unauthenticated reads** through it. Always call it with a single `Request`; `(request) => gate(request)`
+is the whole contract, and it MUST forward that request unchanged (method, `redirect`, `credentials`,
+`signal`). Pod-auth hands over `credentials: "omit"` itself, so no ambient cookies or HTTP auth are part of
+these reads.
+
+**Exactly which requests reach it.** Body-less `GET`/`HEAD` requests with no `Authorization`, `DPoP`,
+`Proxy-Authorization` or `Cookie` header (a `GET`/`HEAD` cannot carry a body, so classification never reads
+`Request.body`; anything that is not `GET`/`HEAD` takes the default transport, which is the safe direction):
+
+- issuer discovery: the WebID profile read to list `solid:oidcIssuer`, OIDC/OAuth authorization-server
+  metadata, and UMA/LWS/RFC 9728 metadata discovered from a challenge;
+- the Client Identifier Document;
+- the WebID profile read by the engine's `verifyWebId` issuer check, and by the credential boundary's storage
+  discovery (storage descriptions and their confirming `HEAD`s).
+
+No JWKS is read on this path. **It never receives** the code exchange (`POST`: authorization code, PKCE
+verifier, DPoP proof), refresh grants, dynamic registration or revocation (`POST`s), anything made through
+`auth.fetch` or `auth.fetchFor` (access tokens, DPoP proofs, 401 retries, resource reads), or the authorization request, which
+goes through `ui.getCode`. Those keep the global non-reactive transport as before, so a supplied fetch
+observes nothing it could not observe before. Without the option nothing changes. The option is rejected
+with a CID agent subject; Node agents (`forCid`, `forClientCredentials`) keep their own `fetch` policy.
+
+**The gate is not an enforcement point for everything pod-auth contacts.** Token, registration and
+revocation endpoints named by issuer metadata, pod origins used by `auth.fetch` or `auth.fetchFor` (a container storage is
+never offered to the gate), and the browser's own redirect hops are not routed through it. Under a strict
+CSP those fail with an untyped `TypeError` and the host is never asked. In a browser a manual redirect is
+re-issued by pod-auth with `redirect: "follow"` through the gate, which sees only the first URL.
+
+**What pod-auth still guards around the function.** The HTTPS/loopback check runs before the function is
+chosen and on every hop. Whatever the function returns must be a `Response`
+(`InvalidInjectedResponseError` otherwise), must not be the product of a redirect when the request did not
+ask to follow (`redirected: true`, or a `url` other than the request's, is rejected with
+`InvalidInjectedResponseError`), and is read under a 1 MiB cap (`MAX_SUPPLIED_BYTES`; larger documents are
+rejected the same way). For a request that did not ask to follow, the `Response` must carry its final `url`:
+an empty `url` is rejected as unverifiable, because nothing then rules out a redirect. Return the platform
+`fetch` `Response` (which sets `url`); a host that rebuilds the response from IPC or a native HTTP client
+(`new Response(body, init)`) must restore `url` and `redirected` itself, or every non-follow read fails.
+The cap counts body bytes actually read: a `HEAD`'s `Content-Length`, which describes the `GET`
+representation, is never held against it. The cap applies only on this path. The 256 KiB cap and 8 s deadline on the WebID
+profile read are the engine's own and apply to both transports; no other read has a deadline. The
+engine's 8 s deadline includes time spent inside your function, so refuse promptly and prompt the user out
+of band: a late approval is cut off by the engine's `TimeoutError`, and a late refusal is still reported as
+`InjectedFetchError` (only the attempt's own abort reason passes through unwrapped).
+
+**Errors.** When the function rejects, the call rejects with `InjectedFetchError`: a fixed, URL-free
+message whose `cause` is your function's own error, unchanged (`error.cause instanceof OriginNotApproved`).
+A refused storage description, confirming `HEAD` or server-declared discovery request (the profile's
+`solid:storageDescription` or an ancestor `HEAD`) during login fails the login the same way and the WebID
+is not marked learned, so the next `login()`/`restore()` on the same instance retries discovery. The typed
+refusal can surface from `login()`, `restore()` and `auth.fetch`/`auth.fetchFor`. A refused LWS/UMA/RFC 9728
+discovery during a challenge rejects the resource request with `InjectedFetchError` itself. A refresh whose
+response carries an ID token re-reads the WebID through the gate too; on that path, or anywhere else the
+engine may wrap the error, find the refusal in the cause chain with `injectedFetchFailure(error)`. `createAccountManager().restoreAll()`
+emits `on("refused", ({ webId, error }) => ...)` and leaves the account remembered; `PodAuthProvider`
+reports it through `usePodAuth().error` and stays unauthenticated.
+
+**`restore()`.** A refusal is never the reason a session is dropped: the call rejects, the pointer and
+refresh grant stay, and approving the origin then calling `restore()` again completes with no second trip to
+the identity provider. If the session is dropped for another reason (a dead grant, `invalid_grant`), that
+outcome is reported as before: `null`, even if a later step was also refused. A genuine verification failure
+(the profile was fetched and does not list the issuer) behaves exactly as without the option. The engine
+re-verifies the WebID on refresh only when the refresh response contains an ID token; otherwise the one
+WebID read on restore is the boundary's storage discovery (none with `boundary.automatic: false`).
+
+```ts
+const auth = createPodAuth({
+  /* ... */
+  fetch: (request) => originGate.fetch(request as Request), // throws OriginNotApproved when unapproved
+});
+```
+
+**Desktop pattern.** A window rebuild after approving an origin loses in-memory state, so approve before the
+user authenticates when you can:
+
+- **WebID-hinted login.** `login({ webId })` reads the WebID profile before the authorization request, so a
+  refusal arrives before the user visits the identity provider. Approve the WebID origin, rebuild, and call
+  `login({ webId })` again: no authorization has been spent.
+- **Issuer-only login.** The WebID is known only from the ID token, and the engine verifies it before the
+  session is stored. A refusal there fails the login after the user authenticated, with nothing persisted;
+  approve the origin and retry, which costs a second trip to the identity provider. A refusal during storage
+  discovery comes after the engine stored the grant but before a pointer exists; pod-auth discards that
+  attempt's new grant (restoring anything it displaced), so nothing is left behind: approve and log in again.
+
+**Remote servers can drive your prompt.** Redirects, WebID profiles (storage descriptions) and resource
+challenges name origins of their server's choosing, and each one can become an `InjectedFetchError` and so
+an "approve this origin?" dialog. No credential is involved, but it is a prompt-fatigue and social-
+engineering vector: show the origin and why it was requested, rate-limit prompts per attempt, and never
+auto-approve on retry.
+
+Possible follow-up (not implemented; needs maintainer sign-off): deferring the engine's WebID verification
+so the session could be stored first and verified on `restore()` would remove the issuer-only second trip. It
+would change a security-critical check in `@jeswr/reactive-authentication`.
 
 ## Provider directory and sign-in addresses
 
@@ -528,8 +630,23 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   `manager.fetchFor(webId)`. A reload asks again.
 - Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
   to everything beneath it.
+- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
+  `revokeResource` ends it for all of them: their next credentialed send fails closed and their
+  reads go out without credentials. Revoke only when the user stops sharing that resource
+  everywhere in the app. An app that lets several views hold one grant and release it separately
+  must count its holders itself and revoke when the last one releases it; a released view must
+  not call `revokeResource` on a grant another view still uses.
 - `grants()` lists them. `revokeResource(grant | root)` ends a grant immediately. Each credentialed
-  send checks the current boundary, including retries of requests already in progress.
+  send checks the current boundary, including retries of requests already in progress, synchronously
+  before transport starts: no credentialed send for a grant begins after `revokeResource` returns.
+  A send that had already started before the revoke completes as it is.
+- Redirect confinement is decided by the URL a request starts at. A request that starts in your own
+  storage keeps normal redirect handling: if your own server redirects a safe-method request into
+  a grant, its 401 there is answered with credentials, and that grant's server can redirect it back
+  into your own storage, where a 401 is answered with credentials again (every credentialed hop is
+  inside the account's boundary). A grant's server cannot
+  start this on its own; it needs your own storage to redirect into the grant first.
   `isWithinGrantedScope(url)` checks scope synchronously, and `on('grants', …)` reports every change
   with the new list in `event.grants`. `withinResourceGrants(grants, url)` is the pure matcher.
 

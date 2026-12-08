@@ -121,6 +121,8 @@ export const SECURING_INTERRUPTED =
   "These files were added by someone else while this folder was being secured, so they can't be kept. Remove them to continue";
 export const UNVERIFIED_UNREADABLE =
   "A file in this folder can't be read, so it can't be kept. Remove it to continue";
+export const UNVERIFIED_CHANGED =
+  "This folder's files are not the ones you were shown, so they can't be kept. Review them again, or remove them to continue";
 export const GROUP_UNSAFE =
   "Shareable groups need public Read and owner-only changes. Private contact labels won't be published. Review this groups folder's access before continuing.";
 
@@ -504,13 +506,27 @@ export class GroupDirectory {
    * The owner's decision on an unverified folder. "keep" trusts its documents as they are: the
    * folder must be safe, not `planted` (`SECURING_INTERRUPTED`), and every document must inherit
    * its access (a document with its own access document is refused, never kept) and be readable
-   * (`UNVERIFIED_UNREADABLE`). "discard" deletes what the folder holds. Either way the folder is
+   * (`UNVERIFIED_UNREADABLE`). "keep" is bound to what the owner was shown: `documents` must be
+   * the folder's `UnverifiedFolder.documents` as previewed (at most `PREVIEW_LIMIT`), and the
+   * folder's documents must still be exactly that list, or nothing is kept (`UNVERIFIED_CHANGED`).
+   * "discard" deletes what the folder holds and ignores `documents`. Either way the folder is
    * then made owner-managed and sealed. A sealed, safe folder is left as it is.
    */
-  verifyFolder(kind: GroupFolder, decision: "keep" | "discard") {
+  verifyFolder(kind: GroupFolder, decision: "keep" | "discard", documents?: readonly string[]) {
     const { url, publicRead, verdict, readable, unsafe } = this.folder(kind);
+    const listed: readonly unknown[] = Array.isArray(documents) ? documents : [];
+    const shown = [...new Set(listed)].sort();
     return this.serial(async () => {
       if (decision !== "keep" && decision !== "discard") throw new Error("Choose keep or discard");
+      // What the owner was shown: a previewed list (no more than PREVIEW_LIMIT, no repeats).
+      if (
+        decision === "keep" &&
+        (!Array.isArray(documents) ||
+          shown.length !== documents.length ||
+          shown.length > PREVIEW_LIMIT ||
+          shown.some((document) => typeof document !== "string"))
+      )
+        throw new Error(UNVERIFIED_CHANGED);
       if (!(await this.exists(url))) return;
       const options = this.options(url);
       const snapshot = await readAccessModes(url, options);
@@ -523,12 +539,17 @@ export class GroupDirectory {
       const entries = await this.entries(url);
       if (decision === "discard") {
         if (await this.discard(url, entries, readable)) return this.assertFolder(kind);
-      } else
-        for (const entry of entries.filter(readable)) {
+      } else {
+        // Compared after the rewrite: from then on only the owner can add to the folder.
+        const current = entries.filter(readable).sort();
+        if (current.length !== shown.length || current.some((entry, i) => entry !== shown[i]))
+          throw new Error(UNVERIFIED_CHANGED);
+        for (const entry of current) {
           const content = await this.preview(kind, entry);
           if (!content.inherits) throw new Error(unsafe);
           if (content.kind === "unreadable") throw new Error(UNVERIFIED_UNREADABLE);
         }
+      }
       await sealAccess(url, options);
     });
   }

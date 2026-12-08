@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { displayImageBlob } from "../../editor/image-blob";
+import { ByteLimitError, readCappedBlob } from "./capped-read";
 import { validateImage } from "./logic";
 
 /** Shared Docs/Notes upload: never trust the original file name or follow redirects. */
@@ -33,7 +35,14 @@ export async function uploadPodImage(
     // An interrupted conversion may have written these bytes before losing its acknowledgement.
     const existing = await fetchImpl(src, { redirect: "error" });
     if (!existing.ok) throw new Error("Upload failed");
-    const prior = new Uint8Array(await existing.arrayBuffer());
+    // Anything longer than our own bytes is not our upload: stop reading at that size.
+    let prior: Uint8Array;
+    try {
+      prior = new Uint8Array(await (await readCappedBlob(existing, file.size)).arrayBuffer());
+    } catch (error) {
+      if (error instanceof ByteLimitError) throw new Error("Upload failed");
+      throw error;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (prior.length !== bytes.length || prior.some((byte, index) => byte !== bytes[index]))
       throw new Error("Upload failed");
