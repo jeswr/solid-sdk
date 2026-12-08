@@ -29,14 +29,20 @@ import {
 } from "../../lib/session/extension-session";
 import type { ExtensionPodSession } from "../../lib/session/types";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
-import type { SessionBackend, SignInHint, SignInOptions, SuiteAccount } from "./types";
+import type {
+  SessionBackend,
+  SignInHint,
+  SignInOptions,
+  SignOutResult,
+  SuiteAccount,
+} from "./types";
 
 type BackendWindow = ExtensionWindow & NonNullable<ExtensionPodSessionDeps["window"]>;
 
 export interface ExtensionBackendDeps {
   /** Defaults to the browser window; absent during server rendering. */
   readonly window?: BackendWindow;
-  readonly storage?: Pick<Storage, "getItem">;
+  readonly storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** The page's own fetch, for the public profile read (always without credentials). */
   readonly fetch?: typeof globalThis.fetch;
   readonly fetchRdf?: (
@@ -51,10 +57,16 @@ interface Held {
   readonly account: SuiteAccount;
   grant: SolidExtensionGrant;
   session: ExtensionPodSession;
-  /** Fences the session's fetch: cleared when the session is replaced, lost or signed out. */
-  token: { live: boolean };
+  /**
+   * Fences the session's fetch: cleared when the account is lost, replaced or signed out. A
+   * renewed grant for the same WebID and storage keeps the token, so a request already in
+   * flight on the earlier session finishes instead of being reported as stale.
+   */
+  readonly token: { live: boolean };
   stop(): void;
   timer?: unknown;
+  /** Pending while the page shows no binding and no reason for it (see `unbound`). */
+  doubt?: unknown;
 }
 
 const READ_MS = 5000;
@@ -62,6 +74,29 @@ const READ_MS = 5000;
 const STATE_MS = 1500;
 /** Browsers clamp timers to a signed 32-bit delay; P30D exceeds it, so re-check in chunks. */
 const MAX_TIMER_MS = 2_147_483_647;
+/**
+ * A read made between a click and `requestAccess`. The extension's worker wants the click's
+ * transient activation, which Chromium keeps for about five seconds, so this stays well inside.
+ */
+const QUICK_MS = 2000;
+/**
+ * How long an unexplained "no binding" may last before the account is removed. The extension
+ * sends `webId: null` for a real revoke, but also when its own re-check loses a race with a
+ * grant or session being replaced (apps/extension service-worker.ts, `broadcastTabStateChange`:
+ * a failed `checkOriginAuthority` that was not cancelled is sent as null) and when the worker
+ * does not answer a state query (content-script.ts: `response?.webId ?? null`). The correcting
+ * state message follows at once, so a short wait tells the two apart. Nothing is at risk while
+ * waiting: the stub has no `fetch`, and the session's own fence fails every request.
+ */
+const DOUBT_MS = 1000;
+/**
+ * Set (to "1", never a WebID) when the person signed out but the extension kept this origin's
+ * binding. localStorage is per origin, as the binding is.
+ */
+export const EXTENSION_SIGNED_OUT_KEY = "suite.extension.signed-out.v1";
+/** Shown after such a sign-out; the wording follows the extension's side panel. */
+export const EXTENSION_STILL_CONNECTED_NOTICE =
+  "Signed out here, but the Solid extension has not confirmed that it removed this site's access. To remove it, open the extension's side panel and choose Revoke under \"Sites with access\".";
 const MAX_GRANTS = 64;
 const MAX_TARGETS = 64;
 
@@ -117,10 +152,14 @@ export class ExtensionBackend implements SessionBackend {
   readonly kind = "extension";
   readonly whenExpired = "remove";
   private held: Held | undefined;
-  private signingIn: Promise<SuiteAccount> | undefined;
+  private signingIn:
+    | { promise: Promise<SuiteAccount>; controller: AbortController; waiting: number }
+    | undefined;
   private checking: Promise<void> | undefined;
   private again = false;
-  private readonly listeners = new Set<() => void>();
+  /** The in-memory copy of EXTENSION_SIGNED_OUT_KEY, for when browser storage is blocked. */
+  private leftConnected = false;
+  private readonly listeners = new Set<(lost?: SuiteAccount) => void>();
 
   constructor(private readonly deps: ExtensionBackendDeps = {}) {}
 
@@ -131,12 +170,35 @@ export class ExtensionBackend implements SessionBackend {
     );
   }
 
+  /** Throws where browser storage is blocked. */
+  private storage(): NonNullable<ExtensionBackendDeps["storage"]> {
+    return this.deps.storage ?? localStorage;
+  }
+
+  /** True after a sign-out that could not end the extension's binding (see `signOut`). */
+  private signedOutButConnected(): boolean {
+    try {
+      return this.leftConnected || this.storage().getItem(EXTENSION_SIGNED_OUT_KEY) !== null;
+    } catch {
+      return this.leftConnected;
+    }
+  }
+
+  private setSignedOutButConnected(value: boolean): void {
+    this.leftConnected = value;
+    try {
+      if (value) this.storage().setItem(EXTENSION_SIGNED_OUT_KEY, "1");
+      else this.storage().removeItem(EXTENSION_SIGNED_OUT_KEY);
+    } catch {
+      /* Memory-only when browser storage is blocked. */
+    }
+  }
+
   /** WebIDs of the extension accounts this browser already lists. */
   private remembered(): Set<string> {
     try {
-      const storage = this.deps.storage ?? localStorage;
       return new Set(
-        parseAccounts(storage.getItem(ACCOUNTS_KEY))
+        parseAccounts(this.storage().getItem(ACCOUNTS_KEY))
           .accounts.filter((account) => account.kind === "extension")
           .map((account) => account.webId),
       );
@@ -149,10 +211,16 @@ export class ExtensionBackend implements SessionBackend {
     win: BackendWindow,
     api: SolidExtensionApi,
     signal?: AbortSignal,
+    timeoutMs = READ_MS,
   ): Promise<SolidExtensionGrant[]> {
     const listGrants = api.listGrants;
     if (typeof listGrants !== "function") throw new ExtensionSessionError("unavailable");
-    const raw: unknown = await boundedRead(async () => listGrants.call(api), READ_MS, signal, win);
+    const raw: unknown = await boundedRead(
+      async () => listGrants.call(api),
+      timeoutMs,
+      signal,
+      win,
+    );
     if (!Array.isArray(raw)) throw new ExtensionSessionError("unavailable");
     const grants: SolidExtensionGrant[] = [];
     for (const item of raw.slice(0, MAX_GRANTS)) {
@@ -166,8 +234,9 @@ export class ExtensionBackend implements SessionBackend {
     win: BackendWindow,
     api: SolidExtensionApi,
     signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<SolidExtensionGrant> {
-    const grants = await this.grants(win, api, signal);
+    const grants = await this.grants(win, api, signal, timeoutMs);
     const grant = chooseSession(grants);
     if (grant) return grant;
     throw new ExtensionSessionError(
@@ -195,21 +264,50 @@ export class ExtensionBackend implements SessionBackend {
     });
     // The helper validates the storage root and has parsed the WebID as a URL. The WebID is
     // persisted and shown, so it must also be http(s).
-    if (!/^https?:$/.test(new URL(session.webId).protocol)) {
-      token.live = false;
+    // The token is left alone: a renewal opens on the held account's own token.
+    if (!/^https?:$/.test(new URL(session.webId).protocol))
       throw new ExtensionSessionError("unavailable");
-    }
     return session;
   }
 
-  /** True while the page still shows this account's binding on the same `window.solid`. */
-  private bound(held: Held): boolean {
+  /**
+   * What the page shows for this account's binding on the same `window.solid`: "held", "gone"
+   * for a definite loss (extension removed or replaced, another WebID), or "unset" when the
+   * stub is there without a binding, which the extension also shows for a moment (DOUBT_MS).
+   */
+  private binding(held: Held): "held" | "unset" | "gone" {
     try {
       const state = readSolidExtension(held.win);
-      return state.granted && state.webId === held.account.webId && held.win.solid === held.api;
+      if (!state.present || held.win.solid !== held.api) return "gone";
+      if (!state.granted) return "unset";
+      return state.webId === held.account.webId ? "held" : "gone";
     } catch {
-      return false;
+      return "gone";
     }
+  }
+
+  private bound(held: Held): boolean {
+    return this.binding(held) === "held";
+  }
+
+  /**
+   * True when the page does not show this account's binding. A definite loss is reported at
+   * once. An unexplained one waits DOUBT_MS for the extension's next state message: `check`
+   * then re-reads the grants with `listGrants` and keeps the account, or the wait ends and the
+   * account is removed.
+   */
+  private unbound(held: Held): boolean {
+    const binding = this.binding(held);
+    if (binding === "held") return false;
+    if (binding === "gone") this.lose(held);
+    else
+      held.doubt ??= held.win.setTimeout(() => {
+        held.doubt = undefined;
+        // A binding that came back without a state message is still verified before it is kept.
+        if (this.bound(held)) void this.check();
+        else this.lose(held);
+      }, DOUBT_MS);
+    return true;
   }
 
   private arm(held: Held): void {
@@ -223,6 +321,8 @@ export class ExtensionBackend implements SessionBackend {
   private detach(held: Held): void {
     held.stop();
     held.win.clearTimeout(held.timer);
+    held.win.clearTimeout(held.doubt);
+    held.doubt = undefined;
     this.held = undefined;
   }
 
@@ -238,7 +338,8 @@ export class ExtensionBackend implements SessionBackend {
     session: ExtensionPodSession,
     token: { live: boolean },
   ): SuiteAccount {
-    if (this.held) this.release(this.held);
+    const previous = this.held;
+    if (previous) this.release(previous);
     const account: SuiteAccount = {
       id: extensionAccountId(session.webId),
       webId: session.webId,
@@ -258,23 +359,38 @@ export class ExtensionBackend implements SessionBackend {
     };
     this.held = held;
     this.arm(held);
+    // Another account took this backend over, so the earlier one has no session any more. The
+    // provider is told which account, on the next task: by then it has stored the new one, and
+    // removing the earlier account can no longer make it discard this sign-in.
+    if (previous && previous.account.id !== account.id)
+      win.setTimeout(() => {
+        if (this.held?.account.id !== previous.account.id) this.notify(previous.account);
+      }, 0);
     return { ...account };
   }
 
+  private notify(lost?: SuiteAccount): void {
+    for (const listener of [...this.listeners]) listener(lost);
+  }
+
+  /**
+   * Every session of this backend is gone: the provider removes each account it maps here.
+   * Callers pass the session that is held now (each re-checks `this.held` after an await, and
+   * `detach` cancels the timers), so a session that was replaced is never reported.
+   */
   private lose(held: Held): void {
-    if (this.held !== held) return;
     this.release(held);
-    for (const listener of [...this.listeners]) listener();
+    this.notify();
   }
 
   /** Re-makes the session decision. A changed binding is acted on at once, even mid-read. */
   private check(): Promise<void> {
     const held = this.held;
     if (!held) return Promise.resolve();
-    if (!this.bound(held)) {
-      this.lose(held);
-      return Promise.resolve();
-    }
+    if (this.unbound(held)) return Promise.resolve();
+    // The binding is (back) on the page: the grant read below decides, not the earlier doubt.
+    held.win.clearTimeout(held.doubt);
+    held.doubt = undefined;
     if (this.checking) {
       this.again = true;
       return this.checking;
@@ -299,55 +415,54 @@ export class ExtensionBackend implements SessionBackend {
     } catch {
       // A slow or failed read keeps a session whose grant is unexpired: the worker still
       // gates every request, and the next state message, focus or timer checks again.
-      if (!this.bound(held) || held.grant.expiresAt <= Date.now()) this.lose(held);
+      if (this.held !== held || this.unbound(held)) return;
+      if (held.grant.expiresAt <= Date.now()) return this.lose(held);
       // Kept: re-arm, or a grant longer than one timer chunk is never checked again.
-      else if (this.held === held) this.arm(held);
-      return;
+      return this.arm(held);
     }
-    if (this.held !== held) return;
-    if (!grant || !this.bound(held)) return this.lose(held);
+    if (this.held !== held || this.unbound(held)) return;
+    if (!grant) return this.lose(held);
     if (JSON.stringify(grant) === JSON.stringify(held.grant)) return this.arm(held);
     // A renewed or replaced grant: keep the account only when it still names the same storage.
-    const token = { live: true };
+    // The new session shares the account's token, so requests in flight on the earlier session
+    // finish (still fenced by that session's own WebID and expiry checks) and are not reported
+    // as stale after the pod may have applied them.
     let session: ExtensionPodSession;
     try {
-      session = await this.open(held.win, held.api, grant, token);
+      session = await this.open(held.win, held.api, grant, held.token);
     } catch {
+      // A binding that went away mid-open is handled like any other (it may be back at once).
+      if (this.held !== held || this.unbound(held)) return;
       return this.lose(held);
     }
-    if (this.held !== held) {
-      token.live = false;
-      return;
-    }
-    if (
-      session.webId !== held.account.webId ||
-      session.storageUrl !== held.account.storageUrl ||
-      !this.bound(held)
-    ) {
-      token.live = false;
+    if (this.held !== held || this.unbound(held)) return;
+    if (session.webId !== held.account.webId || session.storageUrl !== held.account.storageUrl)
       return this.lose(held);
-    }
-    held.token.live = false;
-    held.token = token;
     held.session = session;
     held.grant = grant;
     this.arm(held);
   }
 
-  private async connect(signal?: AbortSignal): Promise<SuiteAccount> {
+  private async connect(signal: AbortSignal): Promise<SuiteAccount> {
     const win = this.win();
     if (!win || !readSolidExtension(win).present) throw new ExtensionSessionError("unavailable");
     const api = win.solid as SolidExtensionApi;
     let grant: SolidExtensionGrant | undefined;
-    // A usable grant the person already approved needs no second consent window.
-    if (readSolidExtension(win).granted)
-      grant = await this.liveGrant(win, api, signal).catch(() => undefined);
+    // A usable grant the person already approved needs no second consent window, unless they
+    // signed out and the extension kept the binding: then only a fresh approval signs in.
+    // The read is short (QUICK_MS) so that a slow answer still leaves `requestAccess` inside
+    // the click's activation; a late answer costs one more consent window, never a silent skip.
+    if (readSolidExtension(win).granted && !this.signedOutButConnected())
+      grant = await this.liveGrant(win, api, signal, QUICK_MS).catch(() => undefined);
     if (!grant) {
-      signal?.throwIfAborted();
-      // Called in the same task as the click when ungranted: the extension requires a gesture.
+      signal.throwIfAborted();
+      // The extension requires a gesture: this runs in the click's own task when the origin is
+      // unbound or signed out, and at most QUICK_MS after it otherwise.
       if ((await requestStorageAccess(api)) !== true)
         throw new ExtensionSessionError("not-granted");
-      signal?.throwIfAborted();
+      // Approved in the extension's own window: the earlier sign-out no longer applies.
+      this.setSignedOutButConnected(false);
+      signal.throwIfAborted();
       grant = await this.liveGrant(win, api, signal);
     }
     const token = { live: true };
@@ -355,12 +470,55 @@ export class ExtensionBackend implements SessionBackend {
     return this.hold(win, api, grant, session, token);
   }
 
-  /** The hint is ignored: the extension, not the page, says which account this origin has. */
+  /**
+   * The hint is ignored: the extension, not the page, says which account this origin has.
+   * Concurrent callers share one consent window, but each is cancelled only by its own signal;
+   * the shared attempt is cancelled when every caller has left.
+   */
   signIn(_hint?: SignInHint, options?: SignInOptions): Promise<SuiteAccount> {
-    this.signingIn ??= this.connect(options?.signal).finally(() => {
-      this.signingIn = undefined;
+    const signal = options?.signal;
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    let shared = this.signingIn;
+    if (!shared) {
+      const controller = new AbortController();
+      const started = {
+        controller,
+        waiting: 0,
+        promise: this.connect(controller.signal).finally(() => {
+          if (this.signingIn === started) this.signingIn = undefined;
+        }),
+      };
+      shared = started;
+      this.signingIn = started;
+    }
+    const attempt = shared;
+    attempt.waiting++;
+    // A caller without a signal never leaves, so the attempt is never stopped under it.
+    if (!signal) return attempt.promise;
+    return new Promise<SuiteAccount>((resolve, reject) => {
+      const onAbort = () => {
+        reject(signal.reason);
+        if (--attempt.waiting > 0) return;
+        // Nobody is waiting: stop the attempt, and let the next caller start a new one.
+        if (this.signingIn === attempt) this.signingIn = undefined;
+        attempt.controller.abort(signal.reason);
+      };
+      attempt.promise
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", onAbort));
+      // The signal may have fired while `connect` ran its first, synchronous part.
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
     });
-    return this.signingIn;
+  }
+
+  /**
+   * Lets go of a session whose sign-in the accounts provider discarded, so the backend never
+   * holds an account the provider does not list. The extension's binding is left alone.
+   */
+  discard(account: SuiteAccount): void {
+    const held = this.held;
+    if (held && held.account.id === account.id) this.release(held);
   }
 
   /** Resolves once this origin shows a binding, or false when none appears in time. */
@@ -402,10 +560,7 @@ export class ExtensionBackend implements SessionBackend {
       if (!webId || !remembered.has(webId)) return null;
       const grant = await this.liveGrant(win, api);
       const session = await this.open(win, api, grant, token);
-      if (session.webId !== webId) {
-        token.live = false;
-        return null;
-      }
+      if (session.webId !== webId) return null;
       return this.hold(win, api, grant, session, token);
     } catch (error) {
       token.live = false;
@@ -420,19 +575,50 @@ export class ExtensionBackend implements SessionBackend {
     }
   }
 
+  /** True unless the extension shows that this origin no longer holds a usable storage grant. */
+  private async stillConnected(held: Held): Promise<boolean> {
+    if (!this.bound(held)) return false;
+    try {
+      return (
+        chooseSession(await this.grants(held.win, held.api, undefined, QUICK_MS)) !== undefined
+      );
+    } catch {
+      // The page still shows the binding and nothing says otherwise.
+      return true;
+    }
+  }
+
   /**
    * Ends this origin's binding (I6); the extension's own account stays signed in. A session
    * that is already lost, or a binding that now belongs to another profile, is left alone.
+   *
+   * The suite's account is removed whatever the extension answers, so a disconnect that fails
+   * would leave a binding that signs the next person in without a consent window. Sign-out is
+   * kept honest in the smallest way that does not need the extension to cooperate:
+   * 1. A failed or unanswered `disconnect` is checked against `listGrants` and tried once more.
+   * 2. If the storage grant is still there, EXTENSION_SIGNED_OUT_KEY is set and the result
+   *    carries a notice that says so and names the side panel's "Revoke" as the way to remove
+   *    it. Nothing claims a disconnect that did not happen.
+   * 3. While the key is set, `connect` skips the already-approved path: signing in again takes
+   *    a new approval in the extension's consent window, which clears the key.
    */
-  async signOut(account: SuiteAccount): Promise<void> {
+  async signOut(account: SuiteAccount): Promise<SignOutResult> {
     const held = this.held;
     if (!held || held.account.id !== account.id) return;
     // Stop watching first: the extension's own broadcast must not report this as a loss.
     this.detach(held);
     try {
-      await boundedRead(() => held.session.disconnect(), READ_MS, undefined, held.win);
-    } catch (error) {
-      if (!(error instanceof ExtensionSessionError && error.code === "stale")) throw error;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await boundedRead(() => held.session.disconnect(), READ_MS, undefined, held.win);
+          return;
+        } catch (error) {
+          if (error instanceof ExtensionSessionError && error.code === "stale") return;
+          if (!(await this.stillConnected(held))) return;
+        }
+      }
+      this.setSignedOutButConnected(true);
+      return { notice: EXTENSION_STILL_CONNECTED_NOTICE };
     } finally {
       held.token.live = false;
     }
@@ -452,7 +638,8 @@ export class ExtensionBackend implements SessionBackend {
     };
   }
 
-  onExpired(cb: () => void): () => void {
+  /** `lost` names one replaced account; without it every session of this backend is gone. */
+  onExpired(cb: (lost?: SuiteAccount) => void): () => void {
     this.listeners.add(cb);
     return () => {
       this.listeners.delete(cb);

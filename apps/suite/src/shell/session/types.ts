@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import type { FetchForOptions } from "@jeswr/pod-auth";
 import { en } from "@jeswr/suite-i18n";
 export interface SuiteAccount {
@@ -44,7 +45,16 @@ export interface SessionBackend {
    * session only. Call only from the click on a consent screen that names the address.
    */
   grantResource?(account: SuiteAccount, url: string): Promise<SessionResourceGrant>;
-  onExpired(cb: () => void): () => void;
+  /**
+   * Release the session of a sign-in whose result the provider discarded. Never called for an
+   * account the provider still maps to this backend.
+   */
+  discard?(account: SuiteAccount): void;
+  /**
+   * Called when sessions are lost. With `lost`, only that account's session is gone (another
+   * account replaced it); without it, every session of this backend is gone.
+   */
+  onExpired(cb: (lost?: SuiteAccount) => void): () => void;
 }
 /** English text for logs and errors; the sign-in page translates by code (`signin.errors`). */
 const signInMessages = en.signin.errors;

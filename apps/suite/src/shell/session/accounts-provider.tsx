@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 import type { FetchForOptions } from "@jeswr/pod-auth";
@@ -103,6 +104,7 @@ export function AccountsProvider({
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const signInAttempt = useRef(0);
+  const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
   const getActiveAccount = useCallback(() => {
@@ -221,16 +223,20 @@ export function AccountsProvider({
         } catch {
           /* Browser storage may be blocked. */
         }
+        // These caches are keyed by WebID: another account of the same person still uses them.
+        if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         clearTasksCachesFor(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
     });
     const unsubscribe = backends.map((backend) =>
-      backend.onExpired(() => {
+      backend.onExpired((lost) => {
         if (backend.whenExpired === "remove") {
           // Sign-out runs the usual cleanup; the backend has already let go of the session.
+          // A backend that names the lost account still holds its other sessions.
           for (const [id, owner] of [...sessions.current])
-            if (owner === backend) void removeAccount.current(id).catch(() => {});
+            if (owner === backend && (!lost || lost.id === id))
+              void removeAccount.current(id).catch(() => {});
           return;
         }
         const activeExpired =
@@ -259,9 +265,21 @@ export function AccountsProvider({
     const backend = backends.find((item) => item.kind === kind);
     if (!backend || (kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO))
       throw new SignInError("unavailable");
-    const account = await backend.signIn(hint, options);
-    if (revision !== generation.current || attempt !== signInAttempt.current)
+    const pending = signingIn.current;
+    pending.set(backend, (pending.get(backend) ?? 0) + 1);
+    let account: SuiteAccount;
+    try {
+      account = await backend.signIn(hint, options);
+    } finally {
+      pending.set(backend, (pending.get(backend) ?? 1) - 1);
+    }
+    if (revision !== generation.current || attempt !== signInAttempt.current) {
+      // The backend must not keep a session for an account this provider does not list. A
+      // sign-in still pending on the same backend may share that session and decides instead.
+      if (!pending.get(backend) && sessions.current.get(account.id) !== backend)
+        backend.discard?.(account);
       throw new Error("The account changed while signing in. Please try again.");
+    }
     ++generation.current;
     sessions.current.set(account.id, backend);
     dispatch({ type: "remember", account });
@@ -291,10 +309,12 @@ export function AccountsProvider({
     }
     // Keep pending outbox items: signing out must not discard unsent changes.
     dispatch({ type: "remove", id });
-    clearTasksCachesFor(account.webId);
+    // These caches are keyed by WebID: another account of the same person still uses them.
+    const shared = current.current.accounts.some((item) => item.webId === account.webId);
+    if (!shared) clearTasksCachesFor(account.webId);
     try {
       const results = await Promise.allSettled([
-        purgeNativePodCache(account.webId),
+        shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
       finishSignOut(results, failures);
