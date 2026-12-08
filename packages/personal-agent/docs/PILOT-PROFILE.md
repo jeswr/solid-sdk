@@ -495,9 +495,9 @@ cover this, and the access-control SKILL is updated. See
 
 - **fast-uri, ip-address, nanoid, postcss.** Updated by the supervisor before this phase.
 - **undici** (the only high advisory, and loaded by the pilot at import):
-  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.9.0"}}` and
+  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.10.2"}}` and
     applies to every guarded-fetch instance (4);
-  - undici 8.9.0 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
+  - undici 8.10.2 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
   - guarded-fetch uses only `Agent`, `buildConnector` and `fetch`.
     `src/guarded-fetch-undici.test.ts` pins the loaded version and exercises all three against
     a 127.0.0.1 server: a pinned request, loopback refusal without the hatch, and a followed
@@ -514,7 +514,7 @@ cover this, and the access-control SKILL is updated. See
   `vitest run`, with no watch server, browser mode or `server.host`, so the exposure is
   runner-only and not reachable in this usage. The fix (Vitest 4.1.11) is a major migration,
   deferred. Saved audit: `../reports/phase4-npm-audit.json`.
-- **Phase 5: `@modelcontextprotocol/sdk`** is declared as a direct dependency (`^1.29.0`). It was
+- **Phase 5: `@modelcontextprotocol/sdk`** is declared as a direct dependency (`^1.31.0`). It was
   already in the tree at 1.29.0, via `@jeswr/solid-mcp` and the dev-only
   `@anthropic-ai/claude-agent-sdk`; 1.30.1 is the current release. The lockfile diff is only the
   root `dependencies` entry (plus HTTPS transport normalisation), and there are no new

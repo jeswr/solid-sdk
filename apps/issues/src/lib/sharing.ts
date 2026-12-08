@@ -63,6 +63,17 @@ export class SharingError extends Error {
   }
 }
 
+/**
+ * The text a sharing failure shows in the UI: a {@link SharingError}'s own message, else the
+ * caller's generic fallback. Raw messages from parsers or the network (`Unsafe RDF IRI`, a
+ * TypeError) are never shown (int10 625 I-7).
+ */
+export function sharingMessage(error: unknown, fallback: string): string {
+  return error instanceof SharingError || error instanceof PartialSharingError
+    ? error.message
+    : fallback;
+}
+
 /** Map a pod-access refusal to a {@link SharingError}; other errors pass through. */
 function toSharingError(error: unknown, url: string): unknown {
   if (error instanceof SharingError || !isRoleError(error)) return error;

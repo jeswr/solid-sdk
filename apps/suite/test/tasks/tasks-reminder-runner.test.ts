@@ -699,6 +699,42 @@ describe("reminder scheduler", () => {
     expect(source.listeners.size).toBe(0);
     expect(await scheduler.tick()).toBeUndefined();
   });
+  it("delivers a reminder claimed just before its scheduler stopped from the next scheduler (int10 584-3)", async () => {
+    const memory = createMemoryFiredStore();
+    let first: ReturnType<typeof startReminderScheduler> | undefined;
+    // The claim succeeds, then the scheduler stops before delivery (unmount mid-tick).
+    const store: FiredReminderStore = {
+      claim: async (key, legacy) => {
+        const won = await memory.claim(key, legacy);
+        first?.stop();
+        return won;
+      },
+    };
+    const notify = vi.fn();
+    first = startReminderScheduler({
+      source: new Source(oneHourBefore()),
+      store,
+      notify,
+      now: () => now,
+      intervalMs: 1000,
+    });
+    await first.tick();
+    expect(notify).not.toHaveBeenCalled();
+    const second = startReminderScheduler({
+      source: new Source(oneHourBefore()),
+      store,
+      notify,
+      now: () => now,
+      intervalMs: 1000,
+    });
+    await second.tick();
+    expect(notify).toHaveBeenCalledOnce();
+    expect(notify.mock.calls[0]?.[0]).toMatchObject({ title: "Call mum", fireTime: now });
+    // Delivered once: a later tick does not repeat it.
+    await second.tick();
+    expect(notify).toHaveBeenCalledOnce();
+    second.stop();
+  });
   it("ticks immediately when tasks are already loaded and serializes forced ticks", async () => {
     const notify = vi.fn();
     const scheduler = startReminderScheduler({

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import {
   applyRevisionPolicy,
@@ -143,30 +144,78 @@ export interface BuildNoteInput extends Omit<BuildDocumentInput, "format" | "pri
   previousContainer?: string | undefined;
 }
 
+const BEFORE_RESTORE = "Before restore";
+/** Most revisions a note keeps. */
+export const NOTE_REVISION_LIMIT = 20;
+/**
+ * Most UTF-8 bytes of revision titles and bodies a note keeps. Each revision is a full copy
+ * of the body, so without a byte budget a large note could grow past the read cap.
+ */
+export const NOTE_REVISION_BYTES = 4 * 1024 * 1024;
+
+const utf8 = new TextEncoder();
+/**
+ * Keep the newest revisions within the count and byte budget; the newest one always stays, and so
+ * does the first revision matching `pinned` (a restore's copy of the content it replaced, so the
+ * restore can always be undone), even when it takes the history past the budget.
+ */
+function withinRevisionBudget(
+  revisions: NoteRevision[],
+  newTitle: string,
+  pinned?: (revision: NoteRevision) => boolean,
+): NoteRevision[] {
+  const kept: NoteRevision[] = [];
+  let bytes = 0;
+  let found = !pinned;
+  for (const revision of revisions.slice(0, NOTE_REVISION_LIMIT)) {
+    // A revision new to this save takes the note's title below.
+    const title = revision.title ?? newTitle;
+    const size = utf8.encode(revision.body).length + utf8.encode(title).length;
+    const isPinned = !found && !!pinned?.(revision);
+    if (isPinned) found = true;
+    // The pinned copy is the newest or second-newest revision, so stopping here never skips it.
+    if (kept.length && !isPinned && bytes + size > NOTE_REVISION_BYTES) break;
+    bytes += size;
+    kept.push(revision);
+  }
+  return kept;
+}
+
 /** Apply the Docs snapshot policy, retaining at most twenty linked revisions. */
 export function buildNote(url: string, input: BuildNoteInput): Store {
   const labels = input.labels ?? [];
   assertLabels(labels);
   const now = input.now ?? new Date();
   let prior: readonly NoteRevision[] = input.priorRevisions ?? [];
-  if (input.beforeRestore) {
+  const replaced = input.beforeRestore;
+  const same = (revision: NoteRevision | undefined) =>
+    !!replaced && revision?.body === replaced.body && revision.title === replaced.title;
+  // Flipping between versions must not fill the history with copies of the same content:
+  // when the newest revision already holds the replaced content it is the safety copy, and
+  // an older identical "Before restore" copy moves to the front instead of being repeated.
+  if (replaced && !same(prior[0])) {
+    prior = prior.filter((revision) => !(revision.label === BEFORE_RESTORE && same(revision)));
     const snapshots: NoteRevision[] = applyRevisionPolicy(url, prior, {
-      body: input.beforeRestore.body,
+      body: replaced.body,
       format: DEFAULT_FORMAT,
       now,
       attributedTo: input.editor ?? input.creator,
-      label: "Before restore",
+      label: BEFORE_RESTORE,
     });
-    (snapshots[0] as NoteRevision).title = input.beforeRestore.title;
+    (snapshots[0] as NoteRevision).title = replaced.title;
     prior = snapshots;
   }
-  const revisions: NoteRevision[] = applyRevisionPolicy(url, prior, {
-    body: input.body ?? "",
-    format: DEFAULT_FORMAT,
-    now,
-    attributedTo: input.editor ?? input.creator,
-    label: input.revisionLabel,
-  }).slice(0, 20);
+  const revisions = withinRevisionBudget(
+    applyRevisionPolicy(url, prior, {
+      body: input.body ?? "",
+      format: DEFAULT_FORMAT,
+      now,
+      attributedTo: input.editor ?? input.creator,
+      label: input.revisionLabel,
+    }),
+    input.title,
+    replaced ? same : undefined,
+  );
   const priorIds = new Set(prior.map((revision) => revision.id));
   for (const revision of revisions) if (!priorIds.has(revision.id)) revision.title = input.title;
   for (const [index, revision] of revisions.entries())

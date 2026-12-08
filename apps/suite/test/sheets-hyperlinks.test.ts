@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { CustomRangeType, type ICellData } from "@univerjs/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   cellLinkUrls,
+  linkedCellCsvText,
   linkPlainText,
   presetLinkTarget,
   sanitizeCellLinks,
@@ -136,6 +138,43 @@ describe("cell link policy shared with Docs", () => {
     expect(
       workbookToCsv(workbook(linkedCell("javascript:alert(1)")) as unknown as typeof data, "data"),
     ).toBe("Example\r\n");
+  });
+
+  it("keeps unlinked words of a partly linked cell in the CSV export", () => {
+    const label = "source";
+    const cell: ICellData = {
+      t: 1,
+      p: {
+        id: "cell",
+        documentStyle: {},
+        body: {
+          dataStream: `Total 500 (\u001f${label}\u001e)\r\n`,
+          paragraphs: [{ startIndex: label.length + 14, paragraphId: "paragraph" }],
+          customRanges: [
+            {
+              rangeType: CustomRangeType.HYPERLINK,
+              rangeId: "link",
+              startIndex: 11,
+              endIndex: 11 + label.length + 1,
+              properties: { url: "https://example.org/source" },
+            },
+          ],
+        },
+      },
+    };
+    const data = workbook(cell) as unknown as Parameters<typeof workbookToCsv>[0];
+    expect(workbookToCsv(data, "data")).toBe("Total 500 (source) (https://example.org/source)\r\n");
+    // A legacy whole-cell link and a rich-text body without link ranges export the URL.
+    expect(linkedCellCsvText({ v: "Example", linkUrl: "https://example.org/" })).toBe(
+      "https://example.org/",
+    );
+    expect(
+      linkedCellCsvText({
+        linkUrl: "https://example.org/",
+        p: { id: "p", documentStyle: {}, body: { dataStream: "Example\r\n" } },
+      }),
+    ).toBe("https://example.org/");
+    expect(linkedCellCsvText({ v: "plain" })).toBeUndefined();
   });
 
   it("keeps the visible text on XLSX export and ignores imported hyperlink relationships", () => {

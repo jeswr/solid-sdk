@@ -61,6 +61,12 @@ const invalidDestination = (error: unknown) =>
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
+/** The client options that deliver an entry under its own ID and time, in its thread. */
+const sendOptions = (item: Outgoing) => ({
+  id: item.localId,
+  at: item.at,
+  ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+});
 /**
  * Chat presentation and delivery policy over the SDK's durable, cross-tab queue. Without a
  * working IndexedDB (no factory, or one that cannot open) rows are held in memory and sent
@@ -134,8 +140,15 @@ export class ChatOutbox {
     if (this.entries.some((entry) => entry.id === id))
       this.update(this.entries.map((entry) => (entry.id === id ? change(entry) : entry)));
   }
-  private outgoing(room: string, draft: string, localId: string, at: Date): Outgoing {
+  private outgoing(
+    room: string,
+    draft: string,
+    localId: string,
+    at: Date,
+    inReplyTo?: string,
+  ): Outgoing {
     return {
+      ...(inReplyTo !== undefined ? { inReplyTo } : {}),
       id: messageSubject(room, at, localId),
       localId,
       at,
@@ -161,10 +174,17 @@ export class ChatOutbox {
       typeof value.room !== "string" ||
       typeof value.draft !== "string" ||
       typeof value.localId !== "string" ||
-      typeof value.at !== "string"
+      typeof value.at !== "string" ||
+      (value.inReplyTo !== undefined && typeof value.inReplyTo !== "string")
     )
       throw new TypeError("Invalid chat intent");
-    const item = this.outgoing(value.room, value.draft, value.localId, new Date(value.at));
+    const item = this.outgoing(
+      value.room,
+      value.draft,
+      value.localId,
+      new Date(value.at),
+      value.inReplyTo,
+    );
     if (item.id.split("#")[0] !== url) throw new TypeError("Chat intent destination mismatch");
     return item;
   }
@@ -260,6 +280,7 @@ export class ChatOutbox {
         draft: item.draft,
         localId: item.localId,
         at: item.at.toISOString(),
+        ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
       }),
       contentType: "application/vnd.solid-suite.chat-intent+json",
       label: "Send chat message",
@@ -419,7 +440,7 @@ export class ChatOutbox {
       if (!this.active()) throw new Error("The session is not active");
       let message: Message = item;
       try {
-        message = await this.client.send(item.room, item.draft, { id: item.localId, at: item.at });
+        message = await this.client.send(item.room, item.draft, sendOptions(item));
       } catch (error) {
         if (!isDuplicate(error)) {
           if (this.session() !== started) {
@@ -490,10 +511,7 @@ export class ChatOutbox {
         const started = this.session();
         let message: Message = item;
         try {
-          message = await this.client.send(item.room, item.draft, {
-            id: item.localId,
-            at: item.at,
-          });
+          message = await this.client.send(item.room, item.draft, sendOptions(item));
         } catch (error) {
           if (!isDuplicate(error)) {
             // Offline, or the account left (or this queue was retired) mid-replay: the SDK keeps
@@ -550,8 +568,9 @@ export class ChatOutbox {
     if (!this.active()) return this.waitForSession();
     if (!this.unreachable && this.online() && this.deliverable(connection)) void this.flush();
   }
-  send = async (room: string, draft: string): Promise<void> => {
-    const item = this.outgoing(room, draft, crypto.randomUUID(), new Date());
+  /** Queue a message; `inReplyTo` makes it a reply in that message's thread. */
+  send = async (room: string, draft: string, inReplyTo?: string): Promise<void> => {
+    const item = this.outgoing(room, draft, crypto.randomUUID(), new Date(), inReplyTo);
     // Never enqueued: solid-offline could store it but never replay it (the SDK scope check).
     if (!this.queueable(item)) item.unsaved = true;
     this.update([...this.entries, item]);

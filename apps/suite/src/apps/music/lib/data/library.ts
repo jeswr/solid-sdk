@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -83,16 +84,36 @@ export async function provision(fetch: typeof globalThis.fetch, storage: string)
   }
 }
 
-/** Listings are untrusted. Only descendants are followed, and only RDF documents are read. */
+/**
+ * Listings are untrusted. Only descendants are followed, and only RDF documents are read.
+ *
+ * With `report`, a member that fails to read is reported and skipped. `retained` (the
+ * documents of the last readable library) then keeps that member's last readable copy, so its
+ * tracks and playlists stay visible behind the read notice instead of vanishing. Writes are
+ * unaffected: they re-read the document or send its stored ETag conditionally.
+ */
 export async function loadLibrary(
   fetch: typeof globalThis.fetch,
   storage: string,
   report?: ReportMusicFailure,
+  retained?: ReadonlyMap<string, MusicDocument>,
 ): Promise<Library> {
   const root = normalizePodBase(storage);
   const scoped = createPodScopedFetch(root, { fetch });
   const dataset = new Store();
   const documents = new Map<string, MusicDocument>();
+  /** Fold back the last readable copies of a failed document, or of everything under a failed container. */
+  function retain(failed: string) {
+    for (const [url, doc] of retained ?? []) {
+      if (
+        documents.has(url) ||
+        !(url === failed || (failed.endsWith("/") && url.startsWith(failed)))
+      )
+        continue;
+      dataset.addQuads([...doc.dataset]);
+      documents.set(url, doc);
+    }
+  }
   async function walk(url: string, optional = false): Promise<void> {
     let doc: MusicDocument;
     try {
@@ -127,6 +148,10 @@ export async function loadLibrary(
         } catch (error) {
           if (!report) throw error;
           report({ url: child, error, area: "library" });
+          // A member deleted elsewhere (404, 410) is still reported, but its last copy is not
+          // kept: that would bring the deleted track back behind the read notice.
+          if (!(error instanceof RdfFetchError && (error.status === 404 || error.status === 410)))
+            retain(child);
         }
       }
     }
@@ -138,6 +163,7 @@ export async function loadLibrary(
   } catch (error) {
     if (!report) throw error;
     report({ url: integration, error, area: "library" });
+    retain(integration);
   }
   const models = readLibrary(dataset);
   const { tracks, albums, artists } = normalizeLibrary(models, musicRoot(root));

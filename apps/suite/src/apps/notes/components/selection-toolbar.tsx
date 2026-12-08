@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   Button,
@@ -10,13 +11,30 @@ import {
   Toolbar,
   type ToolbarAction,
 } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { bulkActionLabels, bulkNeedsConnection, notesBulkActions } from "../lib/bulk";
 import { useNotesContext } from "../state/notes-context";
 import type { useNotesSelection } from "../state/use-notes-selection";
 import { ColourPicker, ConfirmDialog } from "./controls";
 
-export function NotesSelectionToolbar({ state }: { state: ReturnType<typeof useNotesSelection> }) {
+export function NotesSelectionToolbar({
+  state,
+  onUnmountWithFocus,
+}: {
+  state: ReturnType<typeof useNotesSelection>;
+  /** Called when the toolbar unmounts while focus is inside it, so the page can take focus. */
+  onUnmountWithFocus?: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const unmounted = useRef(onUnmountWithFocus);
+  unmounted.current = onUnmountWithFocus;
+  // A layout cleanup runs before the toolbar's nodes leave the document, so focus is still inside.
+  useLayoutEffect(() => {
+    const node = root.current;
+    return () => {
+      if (node?.contains(document.activeElement)) unmounted.current?.();
+    };
+  }, []);
   const { selected, selection, busy, run, online } = state;
   const { prefs } = useNotesContext();
   const colours = selected.map((note) => prefs.colours[note.url] ?? "default");
@@ -41,7 +59,7 @@ export function NotesSelectionToolbar({ state }: { state: ReturnType<typeof useN
       })),
   ];
   return (
-    <div className="notes-selection-heading">
+    <div className="notes-selection-heading" ref={root}>
       <h1>{selected.length} selected</h1>
       <Toolbar label="Selected notes" actions={actions} />
       {!online && (

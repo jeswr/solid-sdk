@@ -192,7 +192,7 @@ test("imports, reads with the keyboard, stars, archives and searches a mailbox",
   await accessible(page);
   await capture(page, info, "search");
 });
-test("shows import ZIP guidance and query errors without losing navigation", async ({
+test("shows import file guidance and query errors without losing navigation", async ({
   page,
 }, info) => {
   await page.goto("/mail/inbox");
@@ -202,10 +202,10 @@ test("shows import ZIP guidance and query errors without losing navigation", asy
   await page.goto("/mail/import");
   await page
     .getByLabel("Mailbox file", { exact: true })
-    .setInputFiles({ name: "Takeout.zip", mimeType: "application/zip", buffer: Buffer.from("PK") });
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
   await expect(
     page.getByRole("form", { name: "Mailbox import", exact: true }).getByRole("alert"),
-  ).toContainText("Unzip your Takeout and choose the .mbox file inside");
+  ).toContainText("Choose an .mbox, .mbx or Takeout .zip mailbox export.");
   await page.goto("/mail/search?q=unknown%3Aoperator");
   await expect(page.locator(".mail-query-error")).toBeVisible();
   await page.goto("/mail/not-a-folder");

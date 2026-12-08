@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { extractMediaType, fetchRdf, parseRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
   createPodScopedFetch,
   normalizePodBase,
+  readBoundedText,
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
@@ -71,6 +73,8 @@ function assertInlineContexts(value: unknown, context = false): void {
       assertInlineContexts(entry, key === "@context" || key === "@import");
   }
 }
+/** The suite's RDF parse cap: a Health document or GPX route is never buffered beyond it. */
+export const MAX_HEALTH_BODY_BYTES = 16 * 1024 * 1024;
 /** Explicit pod scope + injected authenticated fetch; never uses a global transport. */
 export function createHealthStore(fetch: typeof globalThis.fetch, storage: string, owner: string) {
   if (safeHttpIri(owner) !== owner) throw new TypeError("Invalid owner IRI");
@@ -84,7 +88,8 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
       extractMediaType(response.headers.get("content-type")) !== "application/ld+json"
     )
       return response;
-    const json: unknown = await response.json();
+    // Count bytes while streaming: `response.json()` would buffer the whole body first.
+    const json: unknown = JSON.parse(await readBoundedText(response, MAX_HEALTH_BODY_BYTES));
     assertInlineContexts(json);
     // Parse exactly the validated object, including when the input had duplicate JSON keys.
     return new Response(JSON.stringify(json), {
@@ -303,7 +308,7 @@ export function createHealthStore(fetch: typeof globalThis.fetch, storage: strin
         throw error;
       // Resume only an identical upload; never replace a different route on retry.
       const route = checked(await transport(resolve(`${path}route.gpx`)), "read GPX");
-      if ((await route.text()) !== xml) throw error;
+      if ((await readBoundedText(route, MAX_HEALTH_BODY_BYTES)) !== xml) throw error;
     }
     onRouteSaved?.();
     await write(`${path}index.ttl`, document, { create: true });

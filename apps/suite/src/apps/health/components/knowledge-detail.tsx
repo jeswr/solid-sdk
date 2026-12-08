@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import type { HealthFact } from "@jeswr/pkg-health";
 import type { Fact, TemporalValue } from "@jeswr/pkg-memory";
@@ -327,8 +328,10 @@ export function KnowledgeDetail({
               </p>
             )}
             <dl className="hlt-knowledge-fields">
-              {detailRows(fact).map(([label, value]) => (
-                <div key={label}>
+              {detailRows(fact).map(([label, value], index) => (
+                // A note's own property can repeat a fixed label such as "Kind" (K-E).
+                // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and stateless.
+                <div key={`${index}:${label}`}>
                   <dt>{label}</dt>
                   <dd>{value}</dd>
                 </div>

@@ -82,7 +82,10 @@ view-only collaborators can browse but cannot restore.
 A confirmed restore flushes pending drafts, then saves the selected title and body
 through the normal conditional draft writer. It preserves labels and reminders.
 The same PUT records a named “Before restore” revision, including edits made inside
-the ten-minute automatic snapshot interval. Histories retain at most twenty entries.
+the ten-minute automatic snapshot interval, unless the newest revision already holds the
+replaced title and body (flipping between two versions adds no copies). Histories retain at
+most twenty entries and at most 4 MiB of revision titles and bodies; the oldest entries go
+first, and the newest revision is always kept.
 Conflicts, permission failures and retries use the normal editor recovery controls;
 restore intent survives draft recovery so a retried restore also preserves the
 replaced content. New revision snapshots store titles. Older revisions that have no
@@ -98,13 +101,16 @@ Docs (trashed and view-only notes keep a menu with only Version history).
 Copy and Move to Docs check the destination with `@jeswr/pod-access` before writing anything:
 the Docs folder and the new document's assets folder must verify as owner-only. A private note
 is refused (with a message, nothing written, no ACL changed) when Docs is shared, public or
-cannot be verified; only a note proven already shared may go to a looser Docs. Source images
-are read through a 20 MB streaming cap. In the demo pod, which has no storage description,
+cannot be verified; only a note proven public-readable, whose embedded Notes images are each
+proven public-readable too, may go to a looser Docs. Source images are read through a 20 MB
+streaming cap. In the demo pod, which has no storage description,
 the check cannot be established and the copy is refused.
 
 Clean up unused images never offers an image that is referenced by an unsaved draft in any
 tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
-Last-Modified; drafts and age are checked again immediately before each delete. Docs version
+Last-Modified; drafts and age are checked again immediately before each delete. A storage that
+gives an image no strong ETag is reported during the scan, since its deletes cannot be
+conditional. Docs version
 snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
 location that cannot be listed, read or bounded stops the scan with a message. A missing
 `notes/` folder next to existing media is a fault. A malformed `img src` protects an image

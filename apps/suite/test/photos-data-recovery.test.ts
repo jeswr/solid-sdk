@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+import { buildPhoto } from "@jeswr/solid-photos";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { scenes } from "../src/apps/photos/demo/images";
@@ -513,6 +515,46 @@ describe("Photos recovery regressions", () => {
     s.lost.clear();
     expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
     expect((await restorePhoto(s.io, `${s.io.root}.trash/move.ttl`)).ok).toBe(true);
+  });
+  it("refuses to save over a restore receipt it cannot read instead of dropping it (int6 pr531 F6)", async () => {
+    const s = setup();
+    const original = await photo(s);
+    // Two distinct receipts: the reader returns undefined for an ambiguous value.
+    const dataset = buildPhoto(original.url, original);
+    new RestoreReceipt(`${original.url}#it`, dataset, DataFactory).restoreActivity =
+      `${s.io.root}.trash/a.ttl#restore-a`;
+    const second = new Store();
+    new RestoreReceipt(`${original.url}#it`, second, DataFactory).restoreActivity =
+      `${s.io.root}.trash/b.ttl#restore-b`;
+    dataset.addQuads([...second]);
+    const written = await s.io.write(original.url, dataset, { etag: original.etag as string });
+    await expect(
+      s.io.savePhoto(
+        original.url,
+        { ...original, name: "Edited" },
+        {
+          etag: written.etag as string,
+        },
+      ),
+    ).rejects.toThrow("restore record");
+    const kept = await s.io.read(original.url);
+    expect(kept.etag).toBe(written.etag);
+    // A single readable receipt is still carried over on save.
+    const single = buildPhoto(original.url, original);
+    new RestoreReceipt(`${original.url}#it`, single, DataFactory).restoreActivity =
+      `${s.io.root}.trash/a.ttl#restore-a`;
+    const rewritten = await s.io.write(original.url, single, { etag: kept.etag as string });
+    await s.io.savePhoto(
+      original.url,
+      { ...original, name: "Edited" },
+      {
+        etag: rewritten.etag as string,
+      },
+    );
+    const saved = await s.io.read(original.url);
+    expect(
+      new RestoreReceipt(`${original.url}#it`, saved.dataset, DataFactory).restoreActivity,
+    ).toBe(`${s.io.root}.trash/a.ttl#restore-a`);
   });
   it("fences unrelated, changed and claimed recovery records", async () => {
     for (const scenario of ["actor", "url", "state", "changed", "tombstone", "legacy"]) {

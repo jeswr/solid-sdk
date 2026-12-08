@@ -13,7 +13,7 @@ import type {
 } from "../../src/apps/tasks/lib/reminders/runner";
 import type { TaskView } from "../../src/apps/tasks/lib/views/types";
 
-const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+const { toast } = vi.hoisted(() => ({ toast: Object.assign(vi.fn(), { dismiss: vi.fn() }) }));
 vi.mock("@jeswr/suite-ui", () => ({ toast }));
 
 type Module = typeof import("../../src/apps/tasks/state/reminders");
@@ -426,6 +426,24 @@ describe("useReminderScheduler", () => {
     await act(async () => root.render(createElement(Probe)));
     await flush();
     expect(toast).toHaveBeenCalledOnce();
+  });
+  it("dismisses another account's reminder toasts when the scheduler starts for a new account (int10 584-6)", async () => {
+    vi.useFakeTimers({ now });
+    toast.dismiss.mockClear();
+    const { useReminderScheduler } = await load();
+    const source = new Source(snapshot([{ offset: "-PT1H" }]));
+    const store = createMemoryFiredStore();
+    function Probe({ webId }: { webId: string }) {
+      useReminderScheduler(source, vi.fn(), store, webId);
+      return null;
+    }
+    await act(async () => root.render(createElement(Probe, { webId: "https://a.example/#me" })));
+    await flush();
+    expect(toast).toHaveBeenCalledOnce();
+    await act(async () => root.render(createElement(Probe, { webId: "https://a.example/#me" })));
+    expect(toast.dismiss).not.toHaveBeenCalled();
+    await act(async () => root.render(createElement(Probe, { webId: "https://b.example/#me" })));
+    expect(toast.dismiss).toHaveBeenCalledExactlyOnceWith(event.tag);
   });
   it("reports tick errors without delivering", async () => {
     const { useReminderScheduler } = await load();

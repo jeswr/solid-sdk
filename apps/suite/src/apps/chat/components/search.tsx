@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
 import Link from "next/link";
@@ -36,10 +37,12 @@ export function ChatSearchRoute() {
   const params = useSearchParams();
   return <ChatSearchPage query={params.get("q") ?? ""} />;
 }
-function resultHref(room: string, message: string) {
+function resultHref(room: string, message: string, reply: boolean) {
   let href = "/chat";
   try {
     href = `/chat/r/${encodeRef(room)}`;
+    // A reply lives in its thread, which the thread route opens from the reply itself.
+    if (reply) return `${href}/t/${encodeIdentifierRef(message)}`;
     return `${href}?message=${encodeIdentifierRef(message)}`;
   } catch {
     return href;
@@ -140,7 +143,10 @@ export function ChatSearchPage({ query }: { query: string }) {
               <ul className="chat-search-results" aria-label="Search results">
                 {data.results.map(({ room, message, snippet }) => (
                   <li key={message.id}>
-                    <Link className="chat-search-result" href={resultHref(room.url, message.id)}>
+                    <Link
+                      className="chat-search-result"
+                      href={resultHref(room.url, message.id, message.inReplyTo !== undefined)}
+                    >
                       <strong>
                         <SearchRoomName room={room} fallback="Untitled conversation" />
                       </strong>
