@@ -1357,6 +1357,38 @@ describe('guarded conflicts', () => {
     expectNoDelivery(client);
     expect(outbox.pending()).toEqual([]);
   });
+  it('resolves mine for a guarded create with the stored create content type when the item has none', async () => {
+    const outbox = box();
+    await outbox.enqueue({
+      op: 'create',
+      url: root,
+      container: root,
+      body: 'hello',
+      guard,
+      createOptions: { contentType: 'text/csv', name: 'data.csv' },
+    });
+    expect(outbox.pending()[0]?.contentType).toBeUndefined();
+    const delegate = vi
+      .fn<ReplayDelegate>()
+      .mockRejectedValueOnce(failure('precondition-failed', { status: 412 }))
+      .mockResolvedValue(undefined);
+    outbox.registerDelegate(tag, delegate);
+    const client = storage();
+    client.head.mockResolvedValue({ etag: '"latest"' } as Awaited<
+      ReturnType<StorageClient['head']>
+    >);
+    await outbox.replay(client.client);
+    await outbox.resolve(outbox.conflicts()[0]?.id as string, 'mine');
+    expect(delegate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        purpose: 'resolve-mine',
+        contentType: 'text/csv',
+        ifMatch: '"latest"',
+      }),
+      expect.anything(),
+    );
+    expectNoDelivery(client);
+  });
   it.each([
     'write',
     'create',

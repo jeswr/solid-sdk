@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import * as storageModule from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, expect, test, vi } from "vitest";
@@ -254,7 +255,7 @@ test("StreamingHTTP subscribes per topic/hot, parses split UTF-8 records, skips 
   expect(sub.channel).toBe("sse");
   expect(f.posts().map(([, init]) => JSON.parse(init?.body as string))).toEqual(
     [f.root, `${f.root}hot`].map((topic) => ({
-      "@context": ["https://www.w3.org/ns/solid/notifications-context/v1"],
+      "@context": ["https://www.w3.org/ns/solid/notification/v1"],
       type: "http://www.w3.org/ns/solid/notifications#StreamingHTTPChannel2023",
       topic,
     })),

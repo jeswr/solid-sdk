@@ -32,13 +32,9 @@
  * See the README "Live sync" section. (Tracked as a follow-up.)
  */
 
-import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector, mergeUpdates } from "yjs";
+import { type Doc, encodeStateAsUpdate, mergeUpdates } from "yjs";
+import { applyUntrusted } from "./apply.js";
 import { SolidUpdateStore, type SolidUpdateStoreOptions } from "./store.js";
-
-/** Normalise an unknown throw value to an `Error`. */
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause));
-}
 
 /** Events emitted by {@link SolidPersistence}. */
 export interface SolidPersistenceEvents {
@@ -176,54 +172,11 @@ export class SolidPersistence {
    * updates are consumed; failed integration leaves the batch retryable.
    */
   private applyStored(updates: readonly Uint8Array[]): { applied: number; complete: boolean } {
-    if (updates.length === 0) return { applied: 0, complete: true };
-    const errors: Error[] = [];
-    // Phase 1: decode-validate each untrusted update on a fresh throwaway doc.
-    const valid: Uint8Array[] = [];
-    for (const update of updates) {
-      const probe = new Doc();
-      try {
-        applyUpdate(probe, update);
-        valid.push(update);
-      } catch (cause) {
-        errors.push(new Error(`[y-solid] skipped a corrupt update: ${toError(cause).message}`));
-      } finally {
-        probe.destroy();
-      }
-    }
-    // Phase 2: fold the validated updates in via a Yjs-generated diff so the live
-    // doc is only ever mutated by well-formed, complete bytes (no partial-apply).
-    let applied = 0;
-    if (valid.length > 0) {
-      const scratch = new Doc();
-      try {
-        // Seed the scratch from the live state (so the diff is relative to it)...
-        applyUpdate(scratch, encodeStateAsUpdate(this.doc));
-        const liveVector = encodeStateVector(this.doc);
-        // ...replay the validated updates onto the scratch...
-        for (const update of valid) applyUpdate(scratch, update);
-        // ...and compute the net change as a Yjs-generated diff.
-        const diff = encodeStateAsUpdate(scratch, liveVector);
-        // Apply the clean diff to the live doc as one echo-free transaction.
-        this.doc.transact(() => {
-          applyUpdate(this.doc, diff, this);
-        }, this);
-        applied = valid.length;
-      } catch (cause) {
-        // A decode-validated update failed to integrate into the scratch — not
-        // expected. Fail closed: the live doc was NOT touched (the diff is applied
-        // only after the scratch work fully succeeds). Report, do not corrupt.
-        errors.push(
-          new Error(`[y-solid] failed to integrate validated updates: ${toError(cause).message}`),
-        );
-      } finally {
-        scratch.destroy();
-      }
-    }
+    const { applied, complete, errors } = applyUntrusted(this.doc, updates, this);
     // Emit AFTER the transaction commits so an error listener cannot reentrantly
     // mutate the doc mid-transaction.
     for (const error of errors) this.emit("error", error);
-    return { applied, complete: applied === valid.length };
+    return { applied, complete };
   }
 
   /**

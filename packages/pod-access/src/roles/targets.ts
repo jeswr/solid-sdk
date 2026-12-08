@@ -25,27 +25,13 @@ export function isGrantableTarget(
   } catch {
     return false;
   }
-  const { pathname } = url;
-  const ambiguous = [...pathname.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
-    const code = Number.parseInt(hex as string, 16);
-    return code < 0x20 || code === 0x7f || /[A-Za-z0-9\-._~%/\\]/.test(String.fromCharCode(code));
-  });
-  if (
-    url.origin !== base.origin ||
-    target.includes("?") ||
-    target.includes("#") ||
-    pathname.includes("//") ||
-    ambiguous
-  )
-    return false;
-  const path = decoded(pathname);
+  if (url.origin !== base.origin) return false;
+  const path = canonicalPath(target, url.pathname);
   const root = decoded(base.pathname);
   if (path === undefined || root === undefined || !root.endsWith("/") || !path.startsWith(root))
     return false;
   return !(
     /\.(acl|acr|meta)$/.test(path) ||
-    // Windows backends drop a trailing dot or space and expose `name::$DATA` streams.
-    /[. ](?:\/|$)|::/.test(path) ||
     path === root ||
     ["settings", ...reserved].some((name) => {
       const folder = `${root}${name.toUpperCase().toLowerCase()}`;
@@ -63,4 +49,72 @@ function decoded(path: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether `target` is a single canonical spelling of a resource: an absolute URL already in its
+ * WHATWG-serialised form (no dot segments, lower-case scheme and host), with no query, fragment,
+ * empty path segment, path parameter (a raw `;`, which servlet containers strip, as in `..;/`),
+ * Windows alias (a segment ending in a dot or space, or `::`) or percent-encoding a server may
+ * decode into another name. Two canonical targets name the same resource only when they are
+ * equal (compared case-insensitively), so plain string checks against them (such as reserved
+ * service prefixes) cannot be bypassed by another spelling.
+ */
+export function isCanonicalTarget(target: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    return false;
+  }
+  return url.href === target && canonicalPath(target, url.pathname) !== undefined;
+}
+
+/**
+ * The folded decoded path of a canonical target, or undefined when the target has a query,
+ * fragment, empty segment, path parameter, Windows alias, ambiguous percent-encoding or invalid
+ * UTF-8 (shared by both checks).
+ */
+function canonicalPath(target: string, pathname: string): string | undefined {
+  const ambiguous = [...pathname.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
+    const code = Number.parseInt(hex as string, 16);
+    return code < 0x20 || code === 0x7f || /[A-Za-z0-9\-._~%/\\]/.test(String.fromCharCode(code));
+  });
+  const path = decoded(pathname);
+  if (
+    path === undefined ||
+    target.includes("?") ||
+    target.includes("#") ||
+    pathname.includes("//") ||
+    pathname.includes(";") ||
+    ambiguous ||
+    // Windows backends drop a trailing dot or space and expose `name::$DATA` streams.
+    /[. ](?:\/|$)|::/.test(path)
+  )
+    return undefined;
+  return path;
+}
+
+/**
+ * An advertised service endpoint in the form canonical targets are compared in: serialised, with
+ * no query, fragment, path parameters or trailing slash, percent-encoded unreserved characters
+ * decoded, and case folded. Compare with `foldTarget`.
+ */
+export function endpointPrefix(endpoint: string): string {
+  const url = new URL(endpoint);
+  const path = url.pathname
+    .split("/")
+    .map((segment) => segment.replace(/;.*$/, ""))
+    .join("/")
+    .replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
+      const char = String.fromCharCode(Number.parseInt(hex, 16));
+      return /[A-Za-z0-9\-._~]/.test(char) ? char : encoded;
+    })
+    .replace(/\/+$/, "");
+  return foldTarget(`${url.origin}${path}`);
+}
+
+/** Unicode case folding for comparing canonical targets with `endpointPrefix` results. */
+export function foldTarget(target: string): string {
+  return target.toUpperCase().toLowerCase();
 }

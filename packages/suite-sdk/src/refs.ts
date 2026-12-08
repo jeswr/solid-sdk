@@ -13,10 +13,18 @@ export class RefError extends Error {
   }
 }
 
+/** An absolute http(s) URL without userinfo: `https://user:pw@evil.example/` is never a ref. */
 function assertHttpUrl(value: string): URL {
   const url = new URL(value);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new TypeError("http(s) only");
+  if (url.username !== "" || url.password !== "") throw new TypeError("URL userinfo not allowed");
   return url;
+}
+
+/** `.` or `..` path segments, which a URL parser would collapse to another resource. */
+function hasDotSegment(iri: string): boolean {
+  const path = iri.replace(/^[a-z]+:\/\/[^/?#]*/i, "").split(/[?#]/, 1)[0] as string;
+  return path.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
 }
 
 function toBase64Url(text: string): string {
@@ -40,7 +48,7 @@ function fromBase64Url(ref: string): string {
 
 /**
  * Encodes the normalised form (`new URL(url).href`) of an absolute http(s) URL.
- * @throws {TypeError} When `url` is not an absolute http(s) URL.
+ * @throws {TypeError} When `url` is not an absolute http(s) URL, or carries userinfo.
  */
 export function encodeRef(url: string): string {
   return toBase64Url(assertHttpUrl(url).href);
@@ -82,7 +90,7 @@ function isWithin(url: URL, root: URL): boolean {
 /**
  * Reverses `encodeRef`. Only canonical references decode: the base64url must be the canonical
  * encoding and the URL must already be in its normalised form, so each resource has exactly one
- * reference. Without `within`, a decoded URL can name any http(s) origin and scoping it to the
+ * reference. URLs with userinfo never decode. Without `within`, a decoded URL can name any http(s) origin and scoping it to the
  * user's storage is the route's job; with `within`, a URL outside that storage root is refused.
  * @throws {RefError} For anything else, including a URL outside `within`; routes render 404.
  * @throws {TypeError} When `within` is not an http(s) URL, or has userinfo, a query or a fragment.
@@ -103,23 +111,27 @@ export function decodeRef(ref: string, options: DecodeRefOptions = {}): string {
 /**
  * Lossless references for RDF identifiers (for example a message subject IRI). Unlike
  * `encodeRef`, the IRI is not normalised through `new URL().href`, so `#naïve` survives as written
- * and still matches the literal subject in the data. The value must still be an http(s) IRI.
- * @throws {TypeError} When `iri` is not an absolute http(s) IRI.
+ * and still matches the literal subject in the data. The value must still be an http(s) IRI
+ * without userinfo or dot segments.
+ * @throws {TypeError} When `iri` is not such an IRI.
  */
 export function encodeIdentifierRef(iri: string): string {
   assertHttpUrl(iri);
+  if (hasDotSegment(iri)) throw new TypeError("IRI dot segments not allowed");
   return toBase64Url(iri);
 }
 
 /**
  * Reverses `encodeIdentifierRef`, returning the identifier exactly as encoded. Rejects control
- * characters, ASCII space and backslash. Unicode spaces in an IRI are preserved verbatim.
+ * characters, ASCII space, backslash, userinfo and `.`/`..` path segments. Unicode spaces in an
+ * IRI are preserved verbatim. The result is an RDF term to compare against data, never a URL to
+ * fetch, link or prefix-check: it is not normalised.
  * @throws {RefError} For anything that is not a canonically encoded http(s) IRI.
  */
 export function decodeIdentifierRef(ref: string): string {
   try {
     const iri = fromBase64Url(ref);
-    if (/[\p{Cc} \\]/u.test(iri)) throw new RefError(ref);
+    if (/[\p{Cc} \\]/u.test(iri) || hasDotSegment(iri)) throw new RefError(ref);
     assertHttpUrl(iri);
     return iri;
   } catch {

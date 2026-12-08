@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 /**
  * Pure RDF helpers for the proactive warmer (P2, §3).
@@ -236,7 +237,7 @@ export function aclFromLinkHeader(base: string, linkHeader?: string | null): str
     const m = part.match(/<([^>]+)>\s*;\s*(.*)/);
     if (!m) continue;
     const target = m[1];
-    const params = m[2]?.toLowerCase() ?? '';
+    const params = (m[2] as string).toLowerCase();
     if (target && /rel\s*=\s*"?acl"?/.test(params)) {
       return absolutize(target, base);
     }
@@ -271,8 +272,8 @@ export function parseWacAllow(header?: string | null): WacAllow {
   const re = /(\w+)\s*=\s*"([^"]*)"/g;
   let m: RegExpExecArray | null = re.exec(header);
   while (m !== null) {
-    const group = m[1]?.toLowerCase();
-    const modes = (m[2] ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const group = (m[1] as string).toLowerCase();
+    const modes = (m[2] as string).toLowerCase().split(/\s+/).filter(Boolean);
     if (group === 'user') for (const mode of modes) result.user.add(mode);
     else if (group === 'public') for (const mode of modes) result.public.add(mode);
     m = re.exec(header);
