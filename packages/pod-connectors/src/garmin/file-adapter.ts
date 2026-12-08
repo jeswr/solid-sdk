@@ -254,6 +254,8 @@ function formatCalories(raw: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
+  const body = xml.search(/<(?:trk|wpt|rte)[\s>]/);
+  const header = body < 0 ? xml : xml.slice(0, body);
   for (const trk of extractBlocks(xml, "trk", 50)) {
     const name = firstTagText(trk.inner, "name") ?? "Garmin activity";
     const type = firstTagText(trk.inner, "type") ?? "";
@@ -284,7 +286,9 @@ function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
     }
     if (points === 0) continue; // an empty <trk> is not an activity
 
-    const start = first ?? parseIsoDate(firstTagText(xml, "time")); // metadata fallback
+    // Metadata fallback: only the file header (GPX 1.1 <metadata><time>, GPX 1.0 top-level
+    // <time>). A later track's point time is never this track's start.
+    const start = first ?? parseIsoDate(firstTagText(header, "time"));
     const seconds = first && last ? (last.getTime() - first.getTime()) / 1000 : undefined;
     addActivity(
       {
