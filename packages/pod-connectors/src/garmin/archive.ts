@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (dead cap check removed)
 /** Bounded, entry-detected Garmin account archives. Nested archives are never opened. */
 import { buildObservation, HEALTH, monthlyDocumentPath } from "@jeswr/solid-health";
 import { DataFactory, Store } from "n3";

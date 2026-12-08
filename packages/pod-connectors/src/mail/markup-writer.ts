@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Fable 5.2 (refused-item allowance)
 import { serialize } from "@jeswr/rdf-serialize";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";

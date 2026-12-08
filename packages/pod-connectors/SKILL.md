@@ -5,6 +5,7 @@ description: Use when maintaining source adapters, injected PodWriter/SourceAuth
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 (OFX date exception) -->
 
 # Maintain Pod connectors
 
