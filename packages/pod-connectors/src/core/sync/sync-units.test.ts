@@ -16,7 +16,7 @@ import { syncSourceFetch } from "./transport.js";
 import type { SyncListingEntry, SyncPodWriter } from "./types.js";
 import { LinkRecord, PendingItemRecord, SYNC } from "./vocab.js";
 
-const { namedNode, blankNode, literal, quad } = DataFactory;
+const { namedNode, blankNode, literal, quad, variable } = DataFactory;
 const NAME = `${SCHEMA}name`;
 const DOC = "https://pod.test/integrations/sync/items/a.ttl";
 
@@ -122,6 +122,21 @@ describe("sync hashing bounds", () => {
     await expect(canonicalHash(dataset, [NAME])).rejects.toThrow(
       "Sync canonical work cap exceeded.",
     );
+  });
+
+  it("rejects a term a host dataset only yields after the bounds pass", async () => {
+    const subject = namedNode("https://pod.test/item#it");
+    const checked = quad(subject, namedNode(NAME), literal("a"));
+    const later = quad(subject, namedNode(NAME), variable("x") as unknown as Quad["object"]);
+    let passes = 0;
+    const unstable = {
+      size: 1,
+      *[Symbol.iterator]() {
+        yield passes++ === 0 ? checked : later;
+      },
+    } as unknown as Store;
+    await expect(canonicalHash(unstable, [NAME])).rejects.toThrow("Unsupported sync RDF term.");
+    expect(passes).toBe(2);
   });
 });
 

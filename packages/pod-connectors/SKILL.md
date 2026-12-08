@@ -64,6 +64,9 @@ default to the strict storage-client memory backend, retaining synchronous snaps
 assertions. `createMemoryPod` remains available for HTTP fault injection; `createStorageMemoryPod` exposes the real
 memory StorageClient. Run the shared writer contract against fetch, Solid HTTP and strict memory backends. Use
 ./testing for consumers; run lint, build, typecheck, test and workspace gates.
+`pnpm test` runs with coverage and enforces the branch thresholds in `vitest.config.ts` (100% for `src/core/**`,
+`src/node/**` and `src/vault*.ts`, plus a whole-package ratchet); a failed threshold fails the script.
+For a filtered run use `pnpm exec vitest run <file>`: thresholds are not applied without `--coverage`.
 Read [Google Health details](references/google-health.md) before changing `src/google-health`.
 
 CON-13 takes every jeswr namespace base from `@jeswr/suite-vocab` (`NS`); assemble local

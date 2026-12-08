@@ -438,8 +438,8 @@
     "rdf-validate-shacl": "^0.6.5",
     "@rdfjs/types": "^2.0.1",
     "@types/n3": "^1.26.1",
-    "typescript": "^6.0.3",
     "@vitest/coverage-v8": "^4.1.11",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.11"
   }
 }
