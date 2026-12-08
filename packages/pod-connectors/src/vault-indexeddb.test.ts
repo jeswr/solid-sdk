@@ -515,3 +515,64 @@ describe("IndexedDB encrypted vault", () => {
     }
   });
 });
+
+describe("IndexedDB vault edges (Claude Fable 5.2)", () => {
+  it("refuses a malformed wrapped-key entry", async () => {
+    const fake = fakeIndexedDb();
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
+    const passphrase = "synthetic correct horse";
+    await store.getOrCreateKey({ passphrase });
+    const keys = fake.databases.get(OWNER_DB)?.get("keys");
+    const entry = keys?.get("aes256gcm-pbkdf2") as Record<string, unknown>;
+    for (const bad of [null, "wrapped", { ...entry, version: 2 }, { ...entry, salt: [1, 2] }]) {
+      keys?.set("aes256gcm-pbkdf2", bad);
+      await expect(store.getOrCreateKey({ passphrase })).rejects.toThrow(
+        "Connector vault operation failed.",
+      );
+    }
+  });
+  it("refuses an unwrapped key the platform hands back as extractable", async () => {
+    const fake = fakeIndexedDb();
+    const store = new IndexedDbVaultStore(OWNER, fake.factory);
+    const passphrase = "synthetic correct horse";
+    await store.getOrCreateKey({ passphrase });
+    const extractable = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const unwrap = vi.spyOn(crypto.subtle, "unwrapKey").mockResolvedValue(extractable);
+    try {
+      await expect(store.getOrCreateKey({ passphrase })).rejects.toThrow(
+        "Connector vault operation failed.",
+      );
+    } finally {
+      unwrap.mockRestore();
+    }
+  });
+  it("closes a database that opens after its upgrade was rejected", async () => {
+    const close = vi.fn();
+    const abort = vi.fn();
+    const factory = {
+      open() {
+        const request: Record<string, unknown> = {
+          result: {
+            close,
+            createObjectStore() {
+              throw new Error("quota");
+            },
+          },
+          transaction: { abort },
+        };
+        queueMicrotask(() => {
+          (request.onupgradeneeded as () => void)();
+          (request.onsuccess as () => void)();
+        });
+        return request;
+      },
+    };
+    const store = new IndexedDbVaultStore(OWNER, factory as unknown as IDBFactory);
+    await expect(store.get(vaultId(key))).rejects.toThrow("Connector vault operation failed.");
+    expect(abort).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+});

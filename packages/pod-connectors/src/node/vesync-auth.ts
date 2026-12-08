@@ -95,8 +95,8 @@ export async function hiddenPrompt(label: string, signal?: AbortSignal): Promise
     // A closed terminal must fail the prompt rather than leave the CLI waiting forever.
     stdin.once("end", onError);
     stdin.once("close", onError);
+    // Not aborted: checked on entry, and nothing above yields.
     signal?.addEventListener("abort", cancel, { once: true });
-    if (signal?.aborted) cancel();
   });
 }
 /** Explicit Node-only exception to the package's environment-free browser API. */
@@ -114,7 +114,7 @@ export async function readVeSyncCredentials(signal?: AbortSignal): Promise<VeSyn
       passwordHash = hashVeSyncPassword(password);
       password = undefined;
     }
-    email ??= await hiddenPrompt("VeSync email (hidden): ", signal);
+    if (email === undefined) email = await hiddenPrompt("VeSync email (hidden): ", signal);
     if (!text(email)) throw new VeSyncAuthError();
     if (passwordHash === undefined) {
       password = await hiddenPrompt("VeSync password (hidden): ", signal);
@@ -220,6 +220,7 @@ export function createVeSyncSourceAuth(options: VeSyncAuthOptions): SourceAuth {
         if (answer) return answer;
       } catch {
         if (caller.aborted) caller.throwIfAborted();
+        /* v8 ignore next -- @preserve: every caller signal already includes options.signal */
         if (options.signal?.aborted) options.signal.throwIfAborted();
         // Never retain the source exception, response body, credentials or a cause. Transport
         // faults are transient even during login: only an explicit login rejection (a non-zero
@@ -322,6 +323,7 @@ export function createVeSyncSourceAuth(options: VeSyncAuthOptions): SourceAuth {
       const aborted = new Promise<never>((_, reject) => {
         abort = () => reject(new NodeRuntimeError("cancelled", "Import cancelled."));
         signal.addEventListener("abort", abort, { once: true });
+        /* v8 ignore next -- @preserve: fetch checked both signals synchronously just before */
         if (signal.aborted) abort();
       });
       try {

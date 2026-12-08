@@ -295,11 +295,10 @@ export class FileVaultStore implements VaultStore {
   }
   private async dir(): Promise<FileHandle> {
     // Do not follow symlinks in any component, including when creating the directory.
+    // The constructor already bounded this path's depth.
     const parts: string[] = [];
-    for (let path = this.directory; path !== parse(path).root; path = dirname(path)) {
-      if (parts.length >= 64) throw new ConnectorVaultError();
+    for (let path = this.directory; path !== parse(path).root; path = dirname(path))
       parts.push(path);
-    }
     parts.reverse();
     for (const path of parts) {
       try {

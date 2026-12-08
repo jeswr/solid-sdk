@@ -427,3 +427,86 @@ it("drops the session after an unexpected non-zero code so the next request logs
     BYPASS,
   ]);
 });
+
+describe("VeSync credential and route edges (Claude Fable 5.2)", () => {
+  it("drops escape and control characters from hidden input", async () => {
+    const prompt = hiddenPrompt("Hidden: ");
+    stdin.emit("data", Buffer.from("a\x1bb\x00c\t\r"));
+    expect(await prompt).toBe("abc");
+  });
+  it.each([
+    ["an empty environment password", { VESYNC_EMAIL: email, VESYNC_PASSWORD: "" }],
+    [
+      "an oversized environment password",
+      { VESYNC_EMAIL: email, VESYNC_PASSWORD: "x".repeat(1025) },
+    ],
+    ["an empty environment email", { VESYNC_EMAIL: "", VESYNC_PASSWORD: password }],
+  ])("rejects %s and still clears the environment", async (_name, variables) => {
+    for (const [name, value] of Object.entries(variables)) vi.stubEnv(name, value);
+    await expect(readVeSyncCredentials()).rejects.toBeInstanceOf(VeSyncAuthError);
+    expect(env.VESYNC_EMAIL).toBeUndefined();
+    expect(env.VESYNC_PASSWORD).toBeUndefined();
+    expect(stderr.write).not.toHaveBeenCalled();
+  });
+  it("rejects an empty prompted password", async () => {
+    vi.stubEnv("VESYNC_EMAIL", email);
+    const pending = readVeSyncCredentials();
+    const check = expect(pending).rejects.toBeInstanceOf(VeSyncAuthError);
+    await vi.waitFor(() => expect(stdin.listenerCount("data")).toBe(1));
+    stdin.emit("data", Buffer.from("\r"));
+    await check;
+    expect(stdin.listenerCount("data")).toBe(0);
+  });
+  it("refuses malformed credentials before any request", () => {
+    const { fetcher } = transport();
+    for (const bad of [
+      { email: "", passwordHash: credentials.passwordHash },
+      { email, passwordHash: password },
+    ])
+      expect(() => createVeSyncSourceAuth({ credentials: bad, transport: fetcher })).toThrow(
+        VeSyncAuthError,
+      );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("accepts a Request object and omits an absent uuid from the bypass body", async () => {
+    const { fetcher, requests } = transport();
+    const auth = createVeSyncSourceAuth({ credentials, transport: fetcher });
+    const response = await auth.fetch(
+      new Request(VESYNC_API + BYPASS, {
+        method: "POST",
+        body: JSON.stringify({ cid: "synthetic-cid" }),
+      }),
+    );
+    expect(response.ok).toBe(true);
+    const sent = requests.at(-1)?.body;
+    expect(sent).toMatchObject({ cid: "synthetic-cid", configModule: "WiFi" });
+    expect(sent).not.toHaveProperty("uuid");
+  });
+  it("refuses a bypass call without a device id, and a declared oversized body", async () => {
+    const { fetcher } = transport();
+    const auth = createVeSyncSourceAuth({ credentials, transport: fetcher });
+    const refused = { kind: "import", message: "VeSync request refused or failed." };
+    await expect(
+      auth.fetch(VESYNC_API + BYPASS, { method: "POST", body: JSON.stringify({ uuid: "u" }) }),
+    ).rejects.toMatchObject(refused);
+    const declared = new Request(VESYNC_API + DEVICES, { method: "POST", body: "{}" });
+    declared.headers.set("content-length", "16385");
+    await expect(auth.fetch(declared)).rejects.toMatchObject(refused);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("stops retrying when the caller cancels during a retry delay", async () => {
+    const { fetcher } = transport([new Response(null, { status: 503 })]);
+    const control = new AbortController();
+    const sleep = vi.fn(async () => control.abort());
+    const auth = createVeSyncSourceAuth({
+      credentials,
+      transport: fetcher,
+      sleep,
+      random: () => 0,
+    });
+    await expect(call(auth, DEVICES, control.signal)).rejects.toMatchObject({ kind: "cancelled" });
+    expect(sleep).toHaveBeenCalledOnce();
+    // Login and the one refused attempt; no request after the cancellation.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
