@@ -110,8 +110,8 @@ agent classes, request listing caps or approval binding.
 Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, for applied URLs
 and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
 an explicit `notifier`; never build one from the session fetch (foreign origins).
-`./requests-solid` `request()` posts only through `publicFetch` and returns a Location only inside
-the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
+`./requests-solid` `request()` is the only request sender: session `fetch` only inside the targets'
+described pim:Storage root, else `publicFetch` or `no-inbox`; Location only inside the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
 This package is security critical. Keep coverage thresholds at 100% and add behavioral and
 adversarial tests with implementation changes. Tests use the public memory storage backend
@@ -290,8 +290,7 @@ Finishing a half-applied approval refuses with exported `ApprovalRevokedError` w
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
 
-`requestAccess` (session only inside a described pim:Storage root, else `publicFetch` or `no-inbox`)
-and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
+`request()` (typed `AccessRequestError` codes) and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
 
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in

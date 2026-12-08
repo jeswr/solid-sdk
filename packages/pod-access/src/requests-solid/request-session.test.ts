@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// request() with a requester session: credentials only inside the target's described storage.
 import { describe, expect, it, vi } from "vitest";
 import { buildPod, INBOX, OWNER, POD, PREFIXES } from "../../test/requests/fixtures.js";
 import type { PodStub } from "../../test/requests/pod-stub.js";
@@ -9,10 +10,51 @@ import {
   listRequests,
   MAX_REQUEST_TEXT,
   previewDecision,
-  type RequestAccessOptions,
-  requestAccess,
+  type RequestMode,
+  type RequestResult,
+  request,
 } from "./index.js";
-import { originOnly } from "./request-access.js";
+import { originOnly } from "./request.js";
+
+/** One target, asked for with the requester's session: the suite's "Request access" call. */
+interface SessionRequest {
+  fetch: typeof fetch;
+  webId: string;
+  target: string;
+  modes: readonly RequestMode[];
+  owner?: string;
+  inbox?: string;
+  publicFetch?: typeof fetch;
+  purpose?: string;
+  message?: string;
+  requesterName?: string;
+  now?: () => Date;
+  signal?: AbortSignal;
+}
+
+function requestAccess({
+  webId,
+  target,
+  modes,
+  owner,
+  purpose,
+  message,
+  requesterName,
+  ...transport
+}: SessionRequest): Promise<RequestResult> {
+  return request(
+    {
+      requester: webId,
+      targets: [target],
+      modes,
+      ...(owner !== undefined && { owner }),
+      ...(purpose !== undefined && { purpose }),
+      ...(message !== undefined && { message }),
+      ...(requesterName !== undefined && { requesterName }),
+    },
+    transport,
+  );
+}
 
 const ME = "https://reader.example/profile/card#me";
 const TARGET = `${POD}docs/report.ttl`;
@@ -62,7 +104,7 @@ function acceptPosts(pod: PodStub, location: (url: string) => string | null = (u
   return posted;
 }
 
-function options(pod: PodStub, extra: Partial<RequestAccessOptions> = {}): RequestAccessOptions {
+function options(pod: PodStub, extra: Partial<SessionRequest> = {}): SessionRequest {
   return {
     fetch: described(pod.fetch),
     webId: ME,
@@ -87,7 +129,7 @@ function writes(pod: PodStub) {
   return pod.log.filter(({ method }) => method !== "GET" && method !== "HEAD");
 }
 
-describe("requestAccess", () => {
+describe("request() with a session", () => {
   it("writes a request the owner's listing projects exactly", async () => {
     const pod = buildPod();
     pod.delete(`${INBOX}request-1.ttl`);
@@ -170,7 +212,7 @@ describe("requestAccess", () => {
       return before?.(method, url, init);
     };
     const result = await requestAccess(options(pod, { target: forbidden, owner: undefined }));
-    expect(result).toEqual({ inbox: INBOX, url: null });
+    expect(result).toEqual({ inbox: INBOX });
     expect(posted).toHaveLength(1);
     expect(pod.log.every(({ url }) => url.startsWith(POD))).toBe(true);
   });
@@ -202,7 +244,6 @@ describe("requestAccess", () => {
   });
 
   it.each([
-    ["a non-web owner", { owner: "urn:example:owner" }],
     ["an owner elsewhere, without a public transport", { owner: "https://other.example/me" }],
     ["a missing profile", { owner: `${POD}profile/missing#me` }],
     ["an inbox with a query", { inbox: `${INBOX}?x=1` }],
@@ -263,7 +304,7 @@ describe("requestAccess", () => {
       publicFetch: publicFetch as typeof fetch,
     });
     // A Location outside the inbox is not reported.
-    expect(result).toEqual({ inbox, url: null });
+    expect(result).toEqual({ inbox });
     // The session only ever read storage discovery on the target's origin.
     for (const [input, init] of session.mock.calls as unknown as [string, RequestInit][]) {
       expect(input.startsWith(POD)).toBe(true);
@@ -291,6 +332,7 @@ describe("requestAccess", () => {
   it.each([
     ["an agent-class requester", { webId: "http://xmlns.com/foaf/0.1/Agent" }],
     ["a malformed requester", { webId: "me" }],
+    ["a non-web owner", { owner: "urn:example:owner" }],
     ["a target with a fragment", { target: `${TARGET}#it` }],
     ["a target with a query", { target: `${TARGET}?v=1` }],
     ["a non-web target", { target: "file:///etc/passwd" }],
@@ -331,7 +373,7 @@ describe("requestAccess", () => {
     expect(await code(requestAccess(options(pod)))).toBe("failed");
     const bad = buildPod();
     acceptPosts(bad, () => "http://[");
-    expect(await requestAccess(options(bad))).toEqual({ inbox: INBOX, url: null });
+    expect(await requestAccess(options(bad))).toEqual({ inbox: INBOX });
   });
 
   it("rethrows an abort rather than reporting it as a refusal", async () => {
@@ -382,7 +424,6 @@ describe("requestAccess", () => {
     const publicFetch = vi.fn(async () => new Response(null, { status: 201 }));
     expect(await requestAccess({ ...base, publicFetch: publicFetch as typeof fetch })).toEqual({
       inbox: aliceInbox,
-      url: null,
     });
     expect(publicFetch).toHaveBeenCalledWith(
       aliceInbox,
@@ -409,6 +450,43 @@ describe("requestAccess", () => {
     };
     expect(await code(requestAccess(options(pod, { fetch: fetchFn })))).toBe("no-inbox");
     expect(writes(pod)).toEqual([]);
+  });
+
+  it("uses the session only when every target is inside the one described storage", async () => {
+    const pod = buildPod();
+    pod.delete(`${INBOX}request-1.ttl`);
+    const posted = acceptPosts(pod);
+    const fetchFn = described(pod.fetch);
+    // Data types plus targets inside the storage: the session discovers the owner and posts.
+    const Class = "https://schema.example/vocab#Report";
+    expect(
+      await request(
+        {
+          requester: ME,
+          dataTypes: [Class],
+          targets: [TARGET, `${POD}docs/other.ttl`],
+          modes: ["read"],
+          expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+        },
+        { fetch: fetchFn, now: () => NOW },
+      ),
+    ).toEqual({ inbox: INBOX, url: `${INBOX}posted-1.ttl` });
+    const [entry] = await listRequests({ fetch: pod.fetch, webId: OWNER, storage: POD });
+    expect(entry).toMatchObject({
+      requester: ME,
+      dataTypes: [Class],
+      modes: ["read"],
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    });
+    // One target elsewhere: neither the described owner nor the session is trusted.
+    const spread = {
+      requester: ME,
+      targets: [TARGET, "https://elsewhere.example/doc"],
+      modes: ["read"] as const,
+    };
+    expect(await code(request(spread, { fetch: fetchFn }))).toBe("no-inbox");
+    expect(await code(request({ ...spread, owner: OWNER }, { fetch: fetchFn }))).toBe("no-inbox");
+    expect(posted).toHaveLength(1);
   });
 
   it("keeps the session on the target's origin", async () => {

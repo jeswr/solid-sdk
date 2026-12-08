@@ -2,14 +2,14 @@
 // Real access requests in the shell: the share/403 sender, and the owner's tray source.
 import { createRequire } from "node:module";
 import type { AccessRequestEntry } from "@jeswr/pod-access/requests-solid";
-import { listRequests, requestAccess } from "@jeswr/pod-access/requests-solid";
+import { listRequests, request } from "@jeswr/pod-access/requests-solid";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h } from "./drive-ui-dom";
 
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<typeof import("@jeswr/pod-access/requests-solid")>()),
   listRequests: vi.fn(),
-  requestAccess: vi.fn(),
+  request: vi.fn(),
 }));
 
 const requireUi = createRequire(
@@ -52,7 +52,7 @@ const forbidden: SharingState = {
 };
 
 beforeEach(() => {
-  vi.mocked(requestAccess).mockReset().mockResolvedValue({ inbox: "", url: null });
+  vi.mocked(request).mockReset().mockResolvedValue({ inbox: "" });
   vi.mocked(listRequests).mockReset();
   for (const name of [
     "HTMLFormElement",
@@ -79,32 +79,37 @@ it("maps the requested role to modes and never asks for Manager", async () => {
   await send(url, { role: "viewer" });
   await send(url, { role: "commenter", message: "Please", purpose: "Review" });
   await send(url, { role: "editor" });
-  expect(vi.mocked(requestAccess).mock.calls.map(([options]) => options)).toEqual([
-    { fetch, webId, target: url, modes: ["read"], publicFetch },
-    {
-      fetch,
-      webId,
-      target: url,
-      modes: ["read", "append"],
-      publicFetch,
-      message: "Please",
-      purpose: "Review",
-    },
-    { fetch, webId, target: url, modes: ["read", "write"], publicFetch },
+  const transport = { fetch, publicFetch };
+  expect(vi.mocked(request).mock.calls).toEqual([
+    [{ requester: webId, targets: [url], modes: ["read"] }, transport],
+    [
+      {
+        requester: webId,
+        targets: [url],
+        modes: ["read", "append"],
+        message: "Please",
+        purpose: "Review",
+      },
+      transport,
+    ],
+    [{ requester: webId, targets: [url], modes: ["read", "write"] }, transport],
   ]);
   await expect(send(url, { role: "manager" })).rejects.toMatchObject({ code: "unsupported" });
-  expect(requestAccess).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(3);
 });
 
 it("lets a WAC sharing adapter send requests with its own session only", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   await new WacSharingAdapter({ fetch, webId }).requestAccess(url, { role: "viewer" });
-  expect(requestAccess).toHaveBeenCalledWith({ fetch, webId, target: url, modes: ["read"] });
+  expect(request).toHaveBeenCalledWith(
+    { requester: webId, targets: [url], modes: ["read"] },
+    { fetch },
+  );
   await new WacSharingAdapter({ webId }).requestAccess(url, { role: "editor" });
-  expect(vi.mocked(requestAccess).mock.calls[1]?.[0]).toMatchObject({
-    fetch: globalThis.fetch,
-    modes: ["read", "write"],
-  });
+  expect(vi.mocked(request).mock.calls[1]).toEqual([
+    { requester: webId, targets: [url], modes: ["read", "write"] },
+    { fetch: globalThis.fetch },
+  ]);
 });
 
 it("offers Request access on a forbidden route and sends the form", async () => {

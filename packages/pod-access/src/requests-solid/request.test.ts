@@ -11,10 +11,12 @@ import {
 } from "../../test/requests/fixtures.js";
 import type { PodStub } from "../../test/requests/pod-stub.js";
 import {
+  AccessRequestError,
   decide,
   listRequests,
   MAX_PURPOSE_LENGTH,
   MAX_REQUEST_TARGETS,
+  MAX_REQUEST_TEXT,
   request,
   requestTurtle,
   type SolidAccessRequest,
@@ -52,6 +54,14 @@ function posting(location?: (stored: string) => string | null, status = 201) {
     pod.fetch(input, init),
   ) as unknown as typeof fetch;
   return { pod, posts, publicFetch, options: { publicFetch, now: () => NOW } };
+}
+async function code(promise: Promise<unknown>): Promise<string> {
+  const error = await promise.then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  expect(error).toBeInstanceOf(AccessRequestError);
+  return (error as AccessRequestError).code;
 }
 function listOptions(pod: PodStub) {
   return {
@@ -111,12 +121,10 @@ describe("request()", () => {
         ...(url && { url }),
       });
     }
-    // An inbox without a trailing slash still scopes its children.
+    // An inbox must be a container: one without a trailing slash is refused before any I/O.
     const p = posting(() => `${POD}inbox/x`);
-    expect(await request(base, { ...p.options, inbox: `${POD}inbox` })).toEqual({
-      inbox: `${POD}inbox`,
-      url: `${POD}inbox/x`,
-    });
+    expect(await code(request(base, { ...p.options, inbox: `${POD}inbox` }))).toBe("no-inbox");
+    expect(p.pod.log).toEqual([]);
   });
 
   it("keeps a text purpose as DPV metadata and caps it (L3)", async () => {
@@ -125,12 +133,24 @@ describe("request()", () => {
     const [listed] = await listRequests(listOptions(p.pod));
     expect(listed).toMatchObject({ purpose: "Back up my contacts" });
     expect(listed).not.toHaveProperty("expiresAt");
-    for (const purpose of ["x".repeat(MAX_PURPOSE_LENGTH + 1), "  "])
-      await expect(request({ ...base, purpose }, p.options)).rejects.toBeInstanceOf(RangeError);
-    await expect(
-      request({ ...base, requesterName: "n".repeat(MAX_PURPOSE_LENGTH + 1) }, p.options),
-    ).rejects.toBeInstanceOf(RangeError);
+    for (const change of [
+      { purpose: "x".repeat(MAX_PURPOSE_LENGTH + 1) },
+      { requesterName: "n".repeat(MAX_PURPOSE_LENGTH + 1) },
+      { message: "m".repeat(MAX_REQUEST_TEXT + 1) },
+      { purpose: 42 as unknown as string },
+    ])
+      expect(await code(request({ ...base, ...change }, p.options))).toBe("invalid");
     expect(p.posts).toHaveLength(1);
+    // Blank text is left out rather than refused; the rest is trimmed.
+    await request(
+      { ...base, purpose: "  ", requesterName: " ", message: "  A note \n" },
+      { ...p.options, inbox: INBOX },
+    );
+    expect(p.posts).toHaveLength(2);
+    const body = String(p.posts[1]?.init.body);
+    expect(body).not.toContain("hasPurpose");
+    expect(body).not.toContain("name");
+    expect(body).toContain('"A note"');
   });
 
   it("requests exact targets without data classes", async () => {
@@ -146,29 +166,34 @@ describe("request()", () => {
 
   it("validates the request before any I/O", async () => {
     const p = posting();
-    const cases: [Partial<SolidAccessRequest>, ErrorConstructor | RangeErrorConstructor][] = [
-      [{ dataTypes: [] }, RangeError],
-      [
-        { dataTypes: Array.from({ length: MAX_REQUEST_TARGETS + 1 }, (_, i) => `${POD}c/${i}`) },
-        RangeError,
-      ],
-      [{ modes: [] }, TypeError],
-      [{ modes: ["control" as never] }, TypeError],
-      [{ expiresAt: new Date("2020-01-01T00:00:00Z") }, RangeError],
-      [{ expiresAt: new Date("nope") }, TypeError],
-      [{ expiresAt: "2030" as never }, TypeError],
-      [{ dataTypes: ["https://pod-access.invalid/request/self"] }, TypeError],
-      [{ dataTypes: ["not a url"] }, TypeError],
-      [{ requester: "http://xmlns.com/foaf/0.1/Agent" }, TypeError],
-      [{ owner: "http://pod.example/profile/card#me" }, TypeError],
-      [{ owner: "https://localhost/profile#me" }, TypeError],
+    const cases: Partial<SolidAccessRequest>[] = [
+      { dataTypes: [] },
+      { dataTypes: Array.from({ length: MAX_REQUEST_TARGETS + 1 }, (_, i) => `${POD}c/${i}`) },
+      { modes: [] },
+      { modes: ["append"] },
+      { modes: ["control" as never] },
+      { expiresAt: new Date("2020-01-01T00:00:00Z") },
+      { expiresAt: new Date("nope") },
+      { expiresAt: "2030" as never },
+      { dataTypes: ["https://pod-access.invalid/request/self"] },
+      { requester: "https://pod-access.invalid/me" },
+      { purpose: "https://pod-access.invalid/purpose" },
+      { dataTypes: ["not a url"] },
+      { targets: [`${POD}docs/report.ttl#it`] },
+      { targets: [`${POD}docs/report.ttl?v=1`] },
+      { requester: "http://xmlns.com/foaf/0.1/Agent" },
+      { owner: "urn:example:owner" },
     ];
-    for (const [change, type] of cases)
-      await expect(request({ ...base, ...change }, p.options)).rejects.toBeInstanceOf(type);
+    for (const change of cases)
+      expect(await code(request({ ...base, ...change }, p.options))).toBe("invalid");
     expect(p.pod.log).toEqual([]);
-    await expect(requestTurtle({ ...base, dataTypes: undefined }, NOW)).rejects.toBeInstanceOf(
-      RangeError,
-    );
+    expect(await code(requestTurtle({ ...base, dataTypes: undefined }, NOW))).toBe("invalid");
+    // An owner the credential-free transport may not reach is refused before any I/O.
+    for (const owner of ["http://pod.example/profile/card#me", "https://localhost/profile#me"])
+      expect(await code(request({ ...base, owner }, p.options))).toBe("no-inbox");
+    expect(p.pod.log).toEqual([]);
+    // Without any transport nothing can be reached.
+    expect(await code(request(base, { now: () => NOW }))).toBe("no-inbox");
   });
 
   it("needs exactly one discoverable inbox and a successful POST", async () => {
@@ -177,20 +202,20 @@ describe("request()", () => {
       `${POD}profile/card`,
       `<${OWNER}> <http://www.w3.org/ns/ldp#inbox> <${INBOX}>, <${POD}other/>.`,
     );
-    await expect(request(base, p.options)).rejects.toThrow("single inbox");
+    await expect(request(base, p.options)).rejects.toThrow("no inbox for requests");
     p.pod.delete(`${POD}profile/card`);
-    await expect(request(base, p.options)).rejects.toThrow("single inbox");
-    await expect(request(base, { ...p.options, inbox: `${INBOX}#x` })).rejects.toBeInstanceOf(
-      TypeError,
+    expect(await code(request(base, p.options))).toBe("no-inbox");
+    for (const inbox of [`${INBOX}#x`, `${INBOX}?x`, "https://10.0.0.1/inbox/"])
+      expect(await code(request(base, { ...p.options, inbox }))).toBe("no-inbox");
+    // A profile's inbox that isn't a container is refused, too.
+    p.pod.seed(
+      `${POD}profile/card`,
+      `<${OWNER}> <http://www.w3.org/ns/ldp#inbox> <${INBOX}x.ttl>.`,
     );
-    await expect(request(base, { ...p.options, inbox: `${INBOX}?x` })).rejects.toBeInstanceOf(
-      TypeError,
-    );
-    await expect(
-      request(base, { ...p.options, inbox: "https://10.0.0.1/inbox/" }),
-    ).rejects.toBeInstanceOf(TypeError);
-    const refused = posting(undefined, 403);
-    await expect(request(base, refused.options)).rejects.toThrow("refused the request (403)");
+    expect(await code(request(base, p.options))).toBe("no-inbox");
+    expect(p.posts).toHaveLength(0);
+    expect(await code(request(base, posting(undefined, 403).options))).toBe("forbidden");
+    expect(await code(request(base, posting(undefined, 500).options))).toBe("failed");
   });
 
   it("uses the clock by default", async () => {

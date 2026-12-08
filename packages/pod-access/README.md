@@ -1147,25 +1147,11 @@ record in the sealed `settings/access-records/` folder, named from the records k
 URL; the member is not changed, nobody is notified, and repeating the call returns the same
 `{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
 
-Requester side: `requestAccess({ fetch, webId, target, modes, owner?, inbox?, publicFetch?,
-purpose?, message?, requesterName?, now?, signal? })` POSTs one ODRL Offer (Turtle, the request
-as the relative `<>`) to the owner's `ldp:inbox`, in the shape `listRequests()` lists. The inbox
-is `inbox`, else the single NamedNode `ldp:inbox` of `owner`'s profile, else of the target
-storage description's `solid:owner`. The session `fetch` reads storage discovery on the target's
-origin, and reads the owner profile and POSTs only inside the target's storage root as its storage
-description establishes it (never an assumed origin root, so another pod on a shared origin gets
-no credentials). An owner profile or inbox elsewhere is reached only through `publicFetch`
-(credentials omitted, public HTTPS), and without it the call refuses. Limits: without an explicit `owner` or
-`inbox`, discovery needs a storage description; and to use the session at all, the target's storage
-root must be found (an ancestor advertising `rel="type"` pim:Storage within the storage-description
-walk, at most 8 ancestors). On servers that send no pim:Storage Link header, or for targets deeper
-than that walk, the profile and inbox can only be reached through `publicFetch`, so a caller without
-one gets `no-inbox` with no fallback. The suite's WAC sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError`
-with `code`: `invalid` (requester, target with query/fragment, modes without read or write, text
-over `MAX_REQUEST_TEXT`), `no-inbox` (discovery), `forbidden` (inbox 401/403) or `failed`; only
-`failed` can follow a write attempt. Returns `{ inbox, url }` (`url` only for a Location inside
-the inbox). Known limit: `decide()` resolves data types through the owner's Type Index, so a
-single-resource request is listed and can be denied but not yet approved.
+Requester side: `request(req, options)` (see **Sending a request** below) is the one sender. With
+a session `fetch` it reads storage discovery on the first target's origin and uses the session
+only inside the targets' described storage root; everything else goes through `publicFetch` or
+is refused with `no-inbox`. Known limit: `decide()` resolves data types through the owner's Type
+Index, so a single-resource request is listed and can be denied but not yet approved.
 
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
@@ -1355,22 +1341,37 @@ serialised with regenerated blank-node labels, validated language tags and no na
 foreign JSON-LD label or tag cannot inject Turtle.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
-**Sending a request.** `request(req, { publicFetch, inbox?, now?, signal? })` POSTs an access
-request to the owner's LDN inbox, in the shape `listRequests` reads back: an ODRL `Offer` (also
-typed `as:Offer`, with `as:actor`) whose subject is the created document itself (`<>`), one
-permission per data class or target and mode with the requester as assignee, `accm:dataClass`
-per class, `accm:status accm:Pending`, `dct:created` and optional `foaf:name` for the requester.
-`req` is `{ owner, requester, requesterName?, dataTypes?, targets?, modes, purpose?, expiresAt? }`.
-A purpose IRI becomes an ODRL `purpose eq` constraint, other purpose text `dpv:hasPurpose` (both
-at most `MAX_PURPOSE_LENGTH`, 500 characters, as is `requesterName`); `expiresAt` must be in the
-future and becomes `dateTime lteq`. At most `MAX_REQUEST_TARGETS` (100) classes plus targets.
-Everything is validated before any I/O. The inbox is discovered from the owner's public profile
-(exactly one `ldp:inbox`) and must be public HTTPS without query or fragment. Profile and POST use
-only `publicFetch`, forced to `credentials: "omit"` and `redirect: "error"`, so the inbox must
-accept public Append (Solid inboxes do); the requester's session never reaches the owner's
-server. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
-inside that inbox; any other Location is dropped, never followed. `requestTurtle(req, now)` returns
-the same body for apps that deliver it themselves.
+**Sending a request.** `request(req, { publicFetch?, fetch?, inbox?, now?, signal? })` is the
+only code path that builds and POSTs an access request to the owner's LDN inbox, in the shape
+`listRequests` reads back: an ODRL `Offer` (also typed `as:Offer`, with `as:actor`) whose subject
+is the created document itself (`<>`), one permission per data class or target and mode with the
+requester as assignee, `accm:dataClass` per class, `accm:status accm:Pending`, `dct:created`,
+optional `dct:description` (`message`) and optional `foaf:name` for the requester.
+`req` is `{ owner?, requester, requesterName?, dataTypes?, targets?, modes, purpose?, message?,
+expiresAt? }`. `modes` must include read or write (append alone can't be approved); `targets`
+are resource URLs without query or fragment. A purpose IRI becomes an ODRL `purpose eq`
+constraint, other purpose text `dpv:hasPurpose`; text is trimmed, blank text is left out, and
+purpose and `requesterName` are capped at `MAX_PURPOSE_LENGTH` (500), `message` at
+`MAX_REQUEST_TEXT` (1000). `expiresAt` must be in the future and becomes `dateTime lteq`. At most
+`MAX_REQUEST_TARGETS` (100) classes plus targets. Everything, including a given `inbox`, is
+validated before any I/O. The inbox is `inbox`, else the single NamedNode `ldp:inbox` of the
+owner's profile (`owner`, else the targets' storage description's `solid:owner`), and must be a
+container without query or fragment. Transport: the session `fetch` (optional) reads storage
+discovery only on the first target's origin, and reads the profile and POSTs only inside the
+targets' storage root as its storage description establishes it (an ancestor advertising
+`rel="type"` pim:Storage within the description walk, never an assumed origin root; every target
+must lie in that root, else the session and the described owner are both ignored), so another
+pod on a shared origin gets no credentials. Anything elsewhere goes only through `publicFetch`
+(forced to `credentials: "omit"` and `redirect: "error"`, public HTTPS only; the inbox must
+accept public Append, as Solid inboxes do), and without it the call refuses. The suite's WAC
+sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError` with `code`:
+`invalid` (validation), `no-inbox` (discovery, or an unreachable owner or inbox), `forbidden`
+(inbox 401/403) or `failed`; only `failed` can follow a write attempt, and an abort rethrows the
+abort. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
+inside that inbox; any other Location is dropped, never followed. `requestTurtle(req, now)`
+returns the same body (and throws the same `invalid` errors) for apps that deliver it themselves.
+`requestAccess` (single target, session) was folded into `request()`: pass
+`{ requester: webId, targets: [target], modes, ... }` with `{ fetch, publicFetch? }`.
 
 **Purpose on role rows.** `readGrantsWithReceipts(url, { ...rolesOptions, storage, signal? })`
 returns `readGrants(url)` (same `version`) plus `truncated`, with `purpose` and `expiresAt`
