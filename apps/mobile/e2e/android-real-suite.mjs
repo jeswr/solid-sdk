@@ -73,11 +73,28 @@ const CSP_RECORDER = `(() => {
   }
   const seen = [];
   Object.defineProperty(window, "__mob07bCsp", { value: seen });
+  const detail = [];
+  const inserted = [];
+  Object.defineProperty(window, "__mob07bCspDetail", { value: { detail, inserted } });
   document.addEventListener("securitypolicyviolation", (event) => {
     let source = "inline";
     try { source = new URL(event.blockedURI).origin; } catch {}
     seen.push(event.effectiveDirective + " " + source);
+    // Where it happened, for diagnostics only: paths (no query) and a line number.
+    let file = "";
+    try { file = new URL(event.sourceFile).pathname; } catch {}
+    detail.push({ directive: event.effectiveDirective, source, page: location.pathname, file, line: event.lineNumber });
   }, true);
+  // Inline scripts inserted after parsing, by their first 16 characters and length only.
+  try {
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node.nodeName === "SCRIPT" && !node.src)
+            inserted.push({ page: location.pathname, head: String(node.textContent).slice(0, 16), length: String(node.textContent).length });
+    }).observe(document, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", () => inserted.push({ page: location.pathname, head: "--parsed--", length: 0 }));
+  } catch {}
 })();`;
 /** The trusted top frame's share inbox, through the real Capacitor bridge. */
 const INTAKE = `(window.Capacitor?.Plugins?.SuiteShareIntake ?? window.Capacitor?.registerPlugin?.("SuiteShareIntake"))`;
@@ -700,6 +717,7 @@ async function trustedRun(tlsDir) {
       60000,
     );
     const violations = await app.evaluate("window.__mob07bCsp ?? null");
+    const detail = await app.evaluate("JSON.stringify(window.__mob07bCspDetail ?? null)");
     const failures = [
       ...checkClientNavigation(
         {
@@ -724,6 +742,8 @@ async function trustedRun(tlsDir) {
       ...checkNoViolations(violations, "the deep link and client navigation"),
     ];
     report.clientNavigation = { failures };
+    if (Array.isArray(violations) && violations.length)
+      report.clientNavigationCsp = { failures: [`csp detail ${String(detail).slice(0, 3000)}`] };
     assert.deepEqual(failures, []);
     return {
       coldDeepLink: "/drive/p/<ref>",
