@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
-// AUTHORED-BY Claude Fable 5.2 (storage confinement and fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (storage confinement, fallback reasons, discovery fetch)
 import type { DerivedSession } from "@jeswr/app-session";
 import type { MusicStore } from "@jeswr/pod-music";
 
@@ -31,6 +31,22 @@ export function isUnderPodRoot(container: string, podRoot: string): boolean {
   if (root.protocol !== "https:" && root.protocol !== "http:") return false;
   if (candidate.origin !== root.origin || candidate.username || candidate.password) return false;
   return candidate.pathname.startsWith(root.pathname) && !/%(2e|2f|5c)/i.test(candidate.pathname);
+}
+
+/**
+ * The fetch for discovery reads (the WebID profile and the Type Index it names): the session
+ * fetch for an address inside the pod root, the public fetch for anything else. The profile
+ * decides where its index lives, so an index elsewhere is never read with the session fetch.
+ */
+export function discoveryFetch(
+  podRoot: string,
+  sessionFetch: typeof fetch,
+  publicFetch: typeof fetch,
+): typeof fetch {
+  return (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    return (isUnderPodRoot(url, podRoot) ? sessionFetch : publicFetch)(input, init);
+  };
 }
 
 /** Ensure a container URL ends in a single trailing slash. */
@@ -66,8 +82,8 @@ export function musicBaseFromTracksContainer(tracksContainer: string): string | 
  * with the session's authenticated fetch as "Your music library". A base is
  * therefore accepted only inside `session.podRoot`.
  *
- * `store` is a `MusicStore` whose `fetch` is the authenticated session fetch (passed
- * explicitly by the host as pod-auth's `auth.fetch`). The store's own `base` is irrelevant
+ * `store` is a `MusicStore` whose `fetch` is the host's {@link discoveryFetch}: pod-auth's
+ * `auth.fetch` inside the pod root, the public fetch elsewhere. The store's own `base` is irrelevant
  * here — `findTrackContainers` reads the type index off the WebID, not the base.
  */
 export async function discoverMusicBase(

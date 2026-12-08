@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Button,
@@ -18,6 +19,9 @@ import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useChat, useChatActions } from "../state/chat-context";
 import { useProfile } from "./chat-app";
 
+const UNVERIFIED =
+  "Couldn't confirm who has access to this room. Check access to match it to the member list.";
+
 /** The room's Share dialog: its creator adds people, who can then read and post. */
 export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => void }) {
   const { client } = useChat();
@@ -26,6 +30,8 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Adding ended without confirming that access matches the member list: offer the recheck.
+  const [unverified, setUnverified] = useState(false);
   const fresh = people.filter((person) => !room.members.includes(person.webId));
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
@@ -45,6 +51,19 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
               return;
             }
             setBusy(true);
+            if (unverified) {
+              void actions
+                .repairAccess(room.url)
+                .then(
+                  () => {
+                    toast.success("Access now matches the member list");
+                    onClose();
+                  },
+                  () => setError(UNVERIFIED),
+                )
+                .finally(() => setBusy(false));
+              return;
+            }
             void actions
               .addMembers(
                 room.url,
@@ -75,12 +94,17 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
                     );
                   onClose();
                 },
-                (failure: unknown) =>
+                (failure: unknown) => {
+                  const code = failure instanceof ChatModelError ? failure.code : "";
+                  setUnverified(code === "access-unverified");
                   setError(
-                    failure instanceof ChatModelError && failure.code === "too-many"
-                      ? `Add at most ${MAX_PEOPLE_PER_ADD} people at a time.`
-                      : "Couldn't add these people. Try again.",
-                  ),
+                    code === "access-unverified"
+                      ? UNVERIFIED
+                      : code === "too-many"
+                        ? `Add at most ${MAX_PEOPLE_PER_ADD} people at a time.`
+                        : "Couldn't add these people. Try again.",
+                  );
+                },
               )
               .finally(() => setBusy(false));
           }}
@@ -101,8 +125,8 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !fresh.length}>
-              {busy ? "Adding…" : "Add people"}
+            <Button type="submit" disabled={busy || (!unverified && !fresh.length)}>
+              {unverified ? (busy ? "Checking…" : "Check access") : busy ? "Adding…" : "Add people"}
             </Button>
           </DialogFooter>
         </form>

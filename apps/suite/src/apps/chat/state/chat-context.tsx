@@ -88,6 +88,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   }, [session]);
   // The queue belongs to the account (WebID and storage), not to the client object: a rebuilt
   // client (a new session version or display name) must not drop rows held in memory.
+  const reread = useRef(() => {});
   const latest = useRef(client);
   const current = useRef(session);
   useLayoutEffect(() => {
@@ -124,6 +125,8 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
       // The newest session knows an account switch or sign-out before React commits it.
       () => current.current.active?.() ?? true,
       () => current.current,
+      // Another tab sent or discarded a queued message: read the timeline again.
+      () => reread.current(),
     );
   }, [webId, storageUrl, mode]);
   const outbox = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
@@ -131,6 +134,7 @@ export function ChatProvider({ session, children }: { session: ChatSession; chil
   const [details, setDetails] = useState(false);
   const [currentRoom, setCurrentRoom] = useState<string>();
   const invalidate = useCallback(() => setRevision((value) => value + 1), []);
+  reread.current = invalidate;
   const trackRooms = useCallback((joined: JoinedRoom[]) => {
     const next = joined.map((room) => room.url);
     if (JSON.stringify(rooms.current) !== JSON.stringify(next)) {
@@ -376,9 +380,19 @@ export function useChatActions() {
         invalidate();
       },
       async addMembers(url: string, people: readonly string[]) {
-        const room = await client.addMembers(url, people);
-        invalidate();
-        return room;
+        try {
+          return await client.addMembers(url, people);
+        } finally {
+          // Also after a failure: the member list on the pod may have changed.
+          invalidate();
+        }
+      },
+      async repairAccess(url: string) {
+        try {
+          return await client.repairAccess(url);
+        } finally {
+          invalidate();
+        }
       },
       async leave(url: string) {
         await client.leave(url);

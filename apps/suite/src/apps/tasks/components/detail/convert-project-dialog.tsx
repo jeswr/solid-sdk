@@ -15,7 +15,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import type { TaskView } from "../../lib/views/types";
-import { conversionLosses, convertToProject, descendantUrls } from "../../state/convert-project";
+import {
+  conversionLosses,
+  conversionSubtasks,
+  convertToProject,
+} from "../../state/convert-project";
 import { useTasks } from "../../state/tasks-context";
 
 function list(items: readonly string[]): string {
@@ -39,7 +43,7 @@ export function ConvertProjectDialog({
   const tasks = useTasks();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const subtasks = descendantUrls(tasks.views, view.id).length;
+  const subtasks = conversionSubtasks(tasks.cache, view.id).urls.length;
   const losses = list(conversionLosses(view));
   const kept = [
     subtasks
@@ -59,6 +63,13 @@ export function ConvertProjectDialog({
     const title = result.project.tracker.title ?? view.title;
     const href = `/tasks/p/${encodeRef(result.project.url)}`;
     if (!result.complete) {
+      if (!result.total) {
+        // Nothing to count: the description copy or the final delete failed.
+        toast.error(`Couldn't finish converting '${view.title}'. The task was kept.`, {
+          action: { label: "Open project", onClick: () => router.push(href) },
+        });
+        return;
+      }
       toast.error(
         `Couldn't finish converting: ${result.moved} of ${result.total} sub-tasks moved to ${title}`,
         { action: { label: "Open project", onClick: () => router.push(href) } },

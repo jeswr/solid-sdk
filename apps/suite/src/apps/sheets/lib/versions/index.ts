@@ -89,12 +89,14 @@ export function createVersionHistory(options: {
   const http = createPodScopedFetch(container, { fetch: refuseRedirects(options.fetch) });
   const now = options.now ?? (() => new Date());
   let lastSaved: number | undefined;
-  let pending: { etag: string | null; time: number } | undefined;
+  let pending: { etag: string | null; time: number; url: string } | undefined;
   /**
    * The version this instance wrote last. Pruning orders by the client's clock, so a device
    * whose clock is behind would otherwise prune, in the same save, the copy it just made.
    */
   let lastCaptured: string | undefined;
+  /** One set per running prune: the versions captured since that prune began. */
+  const running = new Set<Set<string>>();
 
   const isMetadataUrl = (url: string) =>
     url.startsWith(root) && /^[\w-]+\.meta\.json$/.test(url.slice(root.length));
@@ -175,13 +177,29 @@ export function createVersionHistory(options: {
     await request(`${root}${stem}.json`, { method: "PUT", headers, body });
     await request(url, { method: "PUT", headers, body: JSON.stringify(metadata) });
     lastCaptured = url;
-    return { etag, time };
+    for (const since of running) since.add(url);
+    return { etag, time, url };
   }
-  async function prune() {
+  /**
+   * `captured` is the version the finished save made. A second capture can land before this
+   * background prune has listed, so the save names its own copy; the newest copy and every
+   * copy captured while this prune runs are protected as well.
+   */
+  async function prune(captured = lastCaptured) {
+    const since = new Set<string>();
+    running.add(since);
+    try {
+      await pruneExcept((url) => url === captured || url === lastCaptured || since.has(url));
+    } finally {
+      running.delete(since);
+    }
+  }
+  async function pruneExcept(isProtected: (url: string) => boolean) {
     const automatic = (await list()).filter((version) => version.name === undefined);
-    const candidates = automatic.filter((version) => version.url !== lastCaptured);
-    // The protected copy still counts towards the fifty automatic versions kept.
-    for (const version of candidates.slice(50 - (automatic.length - candidates.length))) {
+    const candidates = automatic.filter((version) => !isProtected(version.url));
+    // The protected copies still count towards the fifty automatic versions kept.
+    const keep = Math.max(0, 50 - (automatic.length - candidates.length));
+    for (const version of candidates.slice(keep)) {
       try {
         const url = version.url.replace(".meta.json", ".json");
         const snapshot = await request(url, { method: "HEAD" });
@@ -233,9 +251,10 @@ export function createVersionHistory(options: {
       }
       return () => {
         if (!pending) return false;
+        const { url } = pending;
         lastSaved = pending.time;
         pending = undefined;
-        return true;
+        return url;
       };
     },
     prune,

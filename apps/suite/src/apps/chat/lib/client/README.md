@@ -67,6 +67,11 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   creator, v2 named rooms only) grants Read on the room and every member container and Write on
   each new member's own container before listing them in the descriptor, then invites only the
   added people. (Claude Opus 5.5)
+  Each ACL keeps the rules Chat does not own (only `#owner`, `#members` and `#writer` are
+  rewritten). After any ACL was touched, access is rechecked against the member list on the pod;
+  when that cannot be confirmed the call rejects with `access-unverified`, and
+  `repairAccess(room)` runs the recheck again (the Add people dialog offers it as "Check
+  access"). A failed add removes the empty folder it made. (Claude Fable 5.2)
 - `invitations({ signal? })` reads the current WebID's LDN inbox through pod-access and the
   session fetch and returns `{ invitations, truncated, ownUnchecked }`. It reads at most 300
   inbox children (in listing order), keeps Offers with HTTP(S) room containers or canonical index

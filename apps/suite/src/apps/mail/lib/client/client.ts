@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { createPodScopedFetch } from "@jeswr/guarded-fetch";
@@ -57,11 +58,13 @@ import type {
 function address(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, ""));
 }
-function displayAddress(message: Message, iri: string, owner: string): string {
-  if (address(iri).toLowerCase() === address(owner).toLowerCase()) return "me";
+/** The reader's own addresses, lower case: the WebID and the account's recorded addresses. */
+type Own = ReadonlySet<string>;
+function displayAddress(message: Message, iri: string, owner: Own): string {
+  if (owner.has(address(iri).toLowerCase())) return "me";
   return mailAddressName(message, iri) ?? address(iri);
 }
-function headerAddress(message: Message, iri: string, owner: string): string {
+function headerAddress(message: Message, iri: string, owner: Own): string {
   const label = displayAddress(message, iri, owner);
   const email = address(iri);
   return label === email ? email : `${label} <${email}>`;
@@ -91,7 +94,7 @@ function quotedBody(text: string): { quoted: QuotedText; truncated: boolean } {
     };
   }
 }
-function row(iri: string, messages: Message[], owner: string): ThreadRow {
+function row(iri: string, messages: Message[], owner: Own): ThreadRow {
   const newest = [...messages].sort(newestFirst);
   const latest = newest[0];
   return {
@@ -148,6 +151,19 @@ export class MailClient {
   /** The account owner's own addresses, as learned at import; empty when none are known. */
   ownerAddresses(account: string): Promise<string[]> {
     return readOwnerAddresses(this.store, this.root(account));
+  }
+  /**
+   * The addresses shown as "me" in an account: the WebID and the account's own addresses, learnt
+   * at import. Display only, so a failed read of the account falls back to the WebID alone.
+   */
+  private async own(root: string): Promise<Own> {
+    const own = new Set([address(this.webId).toLowerCase()]);
+    try {
+      for (const email of await readOwnerAddresses(this.store, root)) own.add(email.toLowerCase());
+    } catch {
+      // The list and the conversation still open.
+    }
+    return own;
   }
   private rootOf(iri: string): string {
     const url = new URL(iri);
@@ -234,13 +250,14 @@ export class MailClient {
     const folder = await this.store.load(documentOf(folderIri), true);
     if (!folder.exists) return { items: [], total: 0, next: null };
     const page = await loadThreads(this.store, folderIri, offset, limit);
+    const own = await this.own(this.root(account));
     return {
       ...page,
-      items: page.items.map(({ id, messages }) => row(id, messages, this.webId)),
+      items: page.items.map(({ id, messages }) => row(id, messages, own)),
     };
   }
   async thread(threadIri: string): Promise<ThreadView> {
-    this.rootOf(threadIri);
+    const own = await this.own(this.rootOf(threadIri));
     const messages = await loadThread(this.store, threadIri);
     const views: MessageView[] = [];
     for (const message of messages) {
@@ -248,11 +265,9 @@ export class MailClient {
       const body = quotedBody(text);
       views.push({
         iri: message.value,
-        from: message.sender
-          ? headerAddress(message, message.sender, this.webId)
-          : "Unknown sender",
-        to: [...message.to].map((iri) => headerAddress(message, iri, this.webId)),
-        cc: [...message.cc].map((iri) => headerAddress(message, iri, this.webId)),
+        from: message.sender ? headerAddress(message, message.sender, own) : "Unknown sender",
+        to: [...message.to].map((iri) => headerAddress(message, iri, own)),
+        cc: [...message.cc].map((iri) => headerAddress(message, iri, own)),
         date: message.dateSent ?? new Date(0),
         subject: message.subjectLine ?? "(No subject)",
         text,
@@ -367,6 +382,37 @@ export class MailClient {
     );
     return saved;
   }
+  /**
+   * Copies the files attached to a message of the same account onto a saved draft, for a
+   * forward. A file that cannot be read or stored is counted in `skipped` and the rest still
+   * carry; a draft that changed elsewhere fails with `conflict`.
+   */
+  async carryAttachments(
+    draft: SavedDraft,
+    messageIri: string,
+  ): Promise<{ draft: SavedDraft; carried: number; skipped: number }> {
+    if (this.rootOf(messageIri) !== this.rootOf(draft.iri))
+      throw new TypeError("Attachments must belong to the same account");
+    let next = draft;
+    let carried = 0;
+    let skipped = 0;
+    for (const attachment of await mailAttachments(this.store, messageIri)) {
+      try {
+        const response = await this.binaryFetch(attachment.url);
+        if (!response.ok) throw new MailError("http", response.status);
+        const data = await response.blob();
+        next = await this.attachToDraft(
+          next,
+          new File([data], attachment.name, { type: attachment.contentType }),
+        );
+        carried++;
+      } catch (error) {
+        if (error instanceof MailError && error.code === "conflict") throw error;
+        skipped++;
+      }
+    }
+    return { draft: next, carried, skipped };
+  }
   async detachFromDraft(
     draft: SavedDraft,
     url: string,
@@ -450,12 +496,13 @@ export class MailClient {
         dateSent: m.dateSent?.getTime() ?? 0,
       }),
     );
+    const own = await this.own(this.root(account));
     const rows = new Map<string, ThreadRow>();
     const threads = new Map<string, Message[] | undefined>();
     for (const message of matches) {
       const iri = message.partOfThread;
       if (!iri) {
-        rows.set(message.value, row(message.value, [message], this.webId));
+        rows.set(message.value, row(message.value, [message], own));
         continue;
       }
       if (!threads.has(iri)) {
@@ -468,7 +515,7 @@ export class MailClient {
       }
       const loaded = threads.get(iri);
       const key = loaded ? iri : message.value;
-      rows.set(key, row(key, loaded ?? [message], this.webId));
+      rows.set(key, row(key, loaded ?? [message], own));
     }
     return [...rows.values()]
       .sort((a, b) => b.latest.getTime() - a.latest.getTime() || a.iri.localeCompare(b.iri))

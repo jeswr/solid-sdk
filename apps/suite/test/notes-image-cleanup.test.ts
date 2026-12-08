@@ -397,9 +397,11 @@ it("keeps a changed image on 412 and continues deleting the rest of the batch", 
 it.each([
   'W/"weak"',
   null,
-] as const)("says before offering delete that a %s image ETag can't be deleted safely (C5)", async (etag) => {
-  const { store, http, override } = await fixture();
-  expect((await store.imageCleanup.scan()).images).toHaveLength(1);
+] as const)("keeps and counts an image with a %s ETag, and still offers the rest (C5)", async (etag) => {
+  const { store, http, override, put, pod } = await fixture();
+  const second = `${MEDIA}second.png`;
+  await put(second);
+  expect((await store.imageCleanup.scan()).images).toHaveLength(2);
   override.mockImplementation(async (url, init) => {
     if (url !== IMAGE || init?.method !== "HEAD") return undefined;
     return new Response(null, {
@@ -410,11 +412,16 @@ it.each([
       },
     });
   });
-  await expect(store.imageCleanup.scan()).rejects.toMatchObject({
-    name: "ImageCleanupBlockedError",
-    message: expect.stringContaining("version tag"),
+  const plan = await store.imageCleanup.scan();
+  expect(plan).toEqual({
+    images: [{ url: second, bytes: 6, etag: expect.stringMatching(/^"/) }],
+    totalBytes: 6,
+    recent: 0,
+    unversioned: 1,
   });
   expect(deletes(http)).toHaveLength(0);
+  expect(await store.imageCleanup.delete(plan)).toEqual({ deleted: 1, kept: 0, failed: 0 });
+  expect((await pod.fetch(IMAGE)).status).toBe(200);
 });
 
 it.each([404, 410])("continues after an already missing image (%s)", async (status) => {

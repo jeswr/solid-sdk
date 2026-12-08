@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { mailtos } from "@jeswr/pod-connectors/mail";
 import { DataFactory } from "n3";
 import { Attachment } from "./attachment.js";
@@ -311,7 +312,7 @@ export async function sendDemoDraft(
 /**
  * Discards a draft: leaves Drafts first, so a failed delete leaves a harmless orphan rather than
  * a folder entry pointing at a missing document; then deletes the message (under the caller's
- * ETag) and the draft's own thread document.
+ * ETag), its files (listed or left behind) and the draft's own thread document.
  */
 export async function discardDraft(
   store: MailStore,
@@ -330,8 +331,21 @@ export async function discardDraft(
   const files = [...message.attachments].filter((url) => url.startsWith(prefix));
   await remove(documentOf(draft.iri), loaded.etag);
   for (const url of files) await remove(url, null);
+  // Sweep what an earlier failed attach or removal left behind. Such a file is no longer listed,
+  // but its name is: names are `<prefix><n>`, lowest free first, so leftovers sit among the listed
+  // files or just past them. Best effort, and only under this draft's own prefix.
+  const listed = new Set(files);
+  const highest = Math.max(
+    -1,
+    ...files.map((url) => Number(url.slice(prefix.length))).filter(Number.isSafeInteger),
+  );
+  for (let index = 0; index <= highest + LEFTOVER_PROBE; index++)
+    if (!listed.has(`${prefix}${index}`))
+      await remove(`${prefix}${index}`, null).catch(() => undefined);
   if (thread && isAppDraft(root, thread, "threads")) await remove(documentOf(thread), null);
 }
+/** Names past the highest listed file that discarding a draft also clears. */
+const LEFTOVER_PROBE = 2;
 
 /**
  * Where a draft's files are stored: `mail/attachments/<account>/<draft id>-<n>`, beside the

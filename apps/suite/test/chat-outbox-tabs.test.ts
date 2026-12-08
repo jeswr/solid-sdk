@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { ChatModelError } from "../src/apps/chat/lib/model";
@@ -67,6 +68,28 @@ it("an already-open online tab delivers newly broadcast offline intents", async 
   await vi.waitFor(() => expect(b.send).toHaveBeenCalledOnce());
   await b.queue.flush();
   expect((await reopen()).pending()).toEqual([]);
+});
+
+it("tells a tab to reread the timeline when a peer settles its queued row, not for its own sends (PR 601 F8)", async () => {
+  const settledA = vi.fn(),
+    settledB = vi.fn();
+  const a = box(undefined, () => false, undefined, { onPeerSettled: settledA }),
+    b = box(undefined, () => true, undefined, { onPeerSettled: settledB });
+  await Promise.all([a.queue.ready, b.queue.ready]);
+  await a.queue.send(room, "sent by the other tab");
+  await vi.waitFor(() => expect(b.send).toHaveBeenCalledOnce());
+  await b.queue.flush();
+  // The offline tab's "Sending" row goes, and it is told to load the message its peer sent.
+  await vi.waitFor(() => expect(a.queue.snapshot()).toEqual([]));
+  expect(settledA).toHaveBeenCalled();
+  // The tab that delivered already has the message; a discard here is not a peer's doing either.
+  expect(settledB).not.toHaveBeenCalled();
+  settledA.mockClear();
+  b.close();
+  await a.queue.send(room, "discarded here");
+  await a.queue.discard(a.queue.snapshot()[0]?.id as string);
+  expect(a.queue.snapshot()).toEqual([]);
+  expect(settledA).not.toHaveBeenCalled();
 });
 
 it.each([

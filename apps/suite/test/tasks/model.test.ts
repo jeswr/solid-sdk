@@ -274,6 +274,15 @@ describe("RDF model interoperability", () => {
     task.title = "New";
     expect(task.title).toBe("New");
     expect(taskDetails(taskUrl, dataset)?.title).toBe("New");
+    // The old `dc:title` follows the edit instead of keeping the stale text (lane5 part 2).
+    const legacy = [...node(task.id, dataset).nodes("http://purl.org/dc/elements/1.1/title")];
+    expect(legacy.map((term) => term.value)).toEqual(["New"]);
+    // A task that never had one does not gain it.
+    const plain = await parse(taskUrl, `${prefixes} <#it> a wf:Task ; dct:title "Old" .`);
+    new TaskItem(`${taskUrl}#it`, plain, DataFactory).title = "New";
+    expect(node(`${taskUrl}#it`, plain).nodes("http://purl.org/dc/elements/1.1/title").size).toBe(
+      0,
+    );
   });
 });
 describe("validation and pure helpers", () => {

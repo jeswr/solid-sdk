@@ -56,7 +56,7 @@ import {
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
-import { localZone, zoneFieldDate, zoneInstant } from "../state/time-zone";
+import { editedInstant, localZone, zoneFieldDate } from "../state/time-zone";
 import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
@@ -147,19 +147,34 @@ export function CalendarEditingProvider({ children }: { children: ReactNode }) {
 export function CalendarSelect({
   value,
   onChange,
+  onAutoSelect,
   label = "Calendar",
 }: {
   value: string;
   onChange: (value: string) => void;
+  /** Called instead of `onChange` when the field picks a calendar by itself. */
+  onAutoSelect?: (value: string) => void;
   label?: string;
 }) {
-  const { calendars } = useCalendarState();
+  const { calendars, prefs } = useCalendarState();
   const list = calendars.status === "ready" ? calendars.calendars : [];
   const selected = list.find((c) => `${c.url}#it` === value);
-  const first = list[0]?.url;
+  // Never pick a hidden calendar unasked: what is saved there would be out of sight (#616 F5).
+  const first = list.find((c) => !prefs.hidden.includes(c.url))?.url;
+  const choose = onAutoSelect ?? onChange;
   useEffect(() => {
-    if (!value && first) onChange(`${first}#it`);
-  }, [value, first, onChange]);
+    if (!value && first) choose(`${first}#it`);
+  }, [value, first, choose]);
+  const placeholder =
+    calendars.status === "loading"
+      ? "Loading calendars…"
+      : calendars.status === "error"
+        ? "Calendars could not be loaded"
+        : !list.length
+          ? "Create a calendar first"
+          : !selected
+            ? "Choose a calendar"
+            : undefined;
   return (
     <div className="cal-field">
       <label>
@@ -168,12 +183,12 @@ export function CalendarSelect({
           <span className="cal-swatch" style={{ backgroundColor: selected?.colour }} />
           <select
             aria-label={label}
-            value={value}
+            value={selected ? value : ""}
             required
             disabled={!list.length}
             onChange={(e) => onChange(e.target.value)}
           >
-            {!list.length && <option value="">Create a calendar first</option>}
+            {placeholder && <option value="">{placeholder}</option>}
             {list.map((c) => (
               <option key={c.url} value={`${c.url}#it`}>
                 {c.title}
@@ -478,7 +493,18 @@ function EventEditor({
       rule: uiRule(initial),
     }),
   );
-  const dirty = JSON.stringify({ data, start, end, rule }) !== originalSignature.current;
+  // A calendar the field picked by itself is not an edit (#616 F5).
+  const autoCalendar = useRef<string | undefined>(undefined);
+  const dirty =
+    JSON.stringify({
+      data:
+        data.inCalendar && data.inCalendar === autoCalendar.current
+          ? { ...data, inCalendar: initial.inCalendar }
+          : data,
+      start,
+      end,
+      rule,
+    }) !== originalSignature.current;
   const close = () => {
     closeEvent();
     const back = params.get("return");
@@ -497,8 +523,10 @@ function EventEditor({
       : undefined;
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
-    const begin = zoneInstant(modelDate(start, allDay), data.timeZone);
-    const finish = zoneInstant(modelDate(end, allDay), data.timeZone);
+    const read = (field: DateTimeValue | null, stored: CalendarDate | undefined) =>
+      editedInstant(modelDate(field, allDay), data.timeZone, stored, initial.timeZone);
+    const begin = read(start, initial.start);
+    const finish = read(end, initial.end);
     if (!begin || !finish) throw new Error("Enter a start and end date.");
     if (+new Date(finish) <= +new Date(begin)) throw new Error("End must be after start.");
     if (ruleError) throw new Error(ruleError);
@@ -605,6 +633,10 @@ function EventEditor({
         <CalendarSelect
           value={data.inCalendar ?? ""}
           onChange={(inCalendar) => setData({ ...data, inCalendar })}
+          onAutoSelect={(inCalendar) => {
+            autoCalendar.current = inCalendar;
+            setData({ ...data, inCalendar });
+          }}
         />
         {!allDay && (
           <EventTimeZoneField

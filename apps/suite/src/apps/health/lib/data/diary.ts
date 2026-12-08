@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { diaryTriggers, type SafetyContext } from "@jeswr/health-insights";
@@ -35,7 +36,7 @@ import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
 import { emptyHealthDocument, HealthIoError, type Range } from "../model";
-import { createPrivateWriteConfirmer } from "./diary-confirm";
+import { createPrivateWriteConfirmer, type DiaryPrivacyError } from "./diary-confirm";
 import { createHealthDataStore } from "./store";
 
 interface CommonDraft {
@@ -157,8 +158,16 @@ export function isDiaryTime(at: Date): boolean {
   }
   return Number.isInteger(year) && year >= 1900 && year <= 2100;
 }
-function validate(draft: DiaryDraft) {
-  if (!isDiaryTime(draft.at) || draft.note.length > 4000)
+/**
+ * An entry written by another app or an older build may be dated outside the range this app
+ * files under. While its time is left as it is, the entry stays editable where it is stored;
+ * only a new time has to be in range.
+ */
+export function keepsDiaryTime(at: Date, existing: Pick<DiaryDraft, "at"> | undefined): boolean {
+  return existing !== undefined && existing.at.getTime() === at.getTime();
+}
+function validate(draft: DiaryDraft, keepsTime: boolean) {
+  if ((!keepsTime && !isDiaryTime(draft.at)) || draft.note.length > 4000)
     throw new TypeError(
       "Choose a valid time between 1900 and 2100 and keep notes under 4,000 characters.",
     );
@@ -485,11 +494,18 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     restoreUrl?: string,
   ): Promise<DiaryEntry> {
     if (existing?.readOnly) throw new TypeError("Coeliac entries are read-only");
-    validate(draft);
+    // A kept out-of-range time has no month folder of its own: the entry is saved in place.
+    // Undoing a delete puts the entry back as it was, whatever its date.
+    const inPlace =
+      (restoreUrl !== undefined || keepsDiaryTime(draft.at, existing)) && !isDiaryTime(draft.at);
+    validate(draft, inPlace);
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) throw new TypeError("Invalid diary ID");
     const source = existing ? scoped(existing.url) : undefined;
     const filename = source ? source.slice(source.lastIndexOf("/") + 1) : `${id}.ttl`;
-    const url = scoped(restoreUrl ?? `${base}${diaryDay(draft.at).slice(0, 7)}/${filename}`);
+    const url = scoped(
+      restoreUrl ??
+        (inPlace ? (source as string) : `${base}${diaryDay(draft.at).slice(0, 7)}/${filename}`),
+    );
     if (existing && existing.kind !== draft.kind)
       throw new TypeError("An entry's kind cannot change");
     const etag = existing ? version(existing.etag) : undefined;
@@ -545,21 +561,42 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
     await store.initialize();
     await container(base);
     await container(new URL(".", url).href);
-    let written: Response | undefined;
-    try {
-      written = await store.write(url, document, condition);
-    } catch (error) {
-      if (!conflict(error)) throw error;
-      // Creation timestamps differ when retrying a create after a lost response.
+    const storedAsIntended = async () => {
       const actual = await readDocument(url, true);
+      // Creation timestamps differ when retrying a create after a lost response. The write
+      // stamps the document, so the intended quads are read only once it has been attempted.
       const intended = [...document].filter((quad) => quad.predicate.value !== `${NS.DCT}created`);
       const stored = [...actual.document].filter(
         (quad) => quad.predicate.value !== `${NS.DCT}created`,
       );
-      if (stored.length !== intended.length || !intended.every((quad) => actual.document.has(quad)))
-        throw error;
+      return (
+        stored.length === intended.length && intended.every((quad) => actual.document.has(quad))
+      );
+    };
+    let written: Response | undefined;
+    try {
+      written = await store.write(url, document, condition);
+    } catch (error) {
+      if (!conflict(error) || !(await storedAsIntended())) throw error;
     }
-    await confirmPrivate(url, written);
+    let unconfirmed: { error: unknown } | undefined;
+    try {
+      await confirmPrivate(url, written);
+    } catch (error) {
+      // A refused move whose new copy could not be removed would list the entry twice (D4).
+      // The copy stays either way, so finish the move and then report it as unconfirmed.
+      // The confirmer only ever throws its privacy error, which says whether it removed the copy.
+      if (!moving || (error as Partial<DiaryPrivacyError>).removed) throw error;
+      unconfirmed = { error };
+    }
+    // Without the write's own strong ETag the confirmation is bound to a later HEAD, which
+    // another writer's replacement would satisfy (D2). An unconfirmed move is checked too,
+    // before its source is removed: only this save's own content counts as saved.
+    if (
+      (unconfirmed || !/^"[^"\r\n]*"$/.test(written?.headers.get("etag") ?? "")) &&
+      !(await storedAsIntended())
+    )
+      throw unconfirmed ? unconfirmed.error : new HealthIoError(412, "save diary entry");
     const saved = await read(url);
     if (moving) {
       try {
@@ -581,6 +618,7 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       }
     }
     invalidateSuite();
+    if (unconfirmed) throw unconfirmed.error;
     return saved;
   }
   async function remove(entry: DiaryEntry): Promise<void> {

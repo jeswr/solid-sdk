@@ -8,6 +8,7 @@ import {
   createLocalStorageFiredStore,
   createMemoryFiredStore,
   type FiredReminderStore,
+  type FiredStoreLocks,
   LEGACY_LOCAL_KEY,
   purgeUnscopedFiredReminders,
   SCOPED_LOCAL_KEY,
@@ -23,6 +24,12 @@ function report(...errors: unknown[]) {
   console.warn("Tasks reminders:", ...errors);
 }
 
+/** Web Locks, where the browser has them, make the localStorage fallback's writes atomic. */
+function webLocks(): FiredStoreLocks | undefined {
+  const locks = globalThis.navigator?.locks;
+  return locks && { request: (name, callback) => locks.request(name, callback) as never };
+}
+
 let sharedStore: FiredReminderStore | undefined;
 /** One durable store per tab, so a strict-mode remount claims against the same keys. */
 function durableStore(): FiredReminderStore {
@@ -33,7 +40,7 @@ function durableStore(): FiredReminderStore {
       // The old unscoped record held task URLs and titles for every account: drop it.
       localStorage.removeItem(LEGACY_LOCAL_KEY);
       fallback = fallbackFiredStore(
-        createLocalStorageFiredStore(localStorage, SCOPED_LOCAL_KEY),
+        createLocalStorageFiredStore(localStorage, SCOPED_LOCAL_KEY, webLocks()),
         report,
         fallback,
       );

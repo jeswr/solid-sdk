@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { parseRecipients } from "../src/apps/mail/components/compose";
@@ -6,6 +7,7 @@ import { folderIriFromKey, MailClient } from "../src/apps/mail/lib/client";
 import {
   createDraft,
   discardDraft,
+  draftAttachmentPrefix,
   draftFields,
   isAppDraft,
   MailboxDataset,
@@ -180,7 +182,8 @@ describe("mail drafts", () => {
     });
     const doomed = await gone.client.saveDraft(account, input);
     await gone.client.discardDraft(doomed);
-    expect(deletes).toEqual([doomed.etag, null]);
+    // The document, the two leftover-file names a discard always clears, then its thread.
+    expect(deletes).toEqual([doomed.etag, null, null, null]);
   });
 
   it("reads sparse drafts, repairs a lost Drafts entry and never retitles foreign threads", async () => {
@@ -213,7 +216,11 @@ describe("mail drafts", () => {
     ).toBe(true);
     const remove = vi.fn(async () => undefined);
     await discardDraft(client.store, mailRoot, updated, remove);
-    expect(remove).toHaveBeenCalledTimes(1);
+    // The document and the two leftover-file names; no thread of its own to delete.
+    expect(remove.mock.calls.map(([url]: unknown[]) => url)).toEqual([
+      url,
+      ...[0, 1].map((index) => `${draftAttachmentPrefix(mailRoot, `${url}#it`)}${index}`),
+    ]);
     // A draft pointing at a shared thread neither retitles nor deletes that thread.
     const saved = await client.saveDraft(account, input);
     const thread = (await client.draft(saved.iri)).thread;
@@ -249,7 +256,11 @@ describe("mail drafts", () => {
     await discardDraft(client.store, mailRoot, latest, async (target) => {
       removed.push(target);
     });
-    expect(removed).toEqual([saved.iri.split("#")[0]]);
+    // Its document and leftover-file names go; the shared thread document does not.
+    expect(removed).toEqual([
+      saved.iri.split("#")[0],
+      ...[0, 1].map((index) => `${draftAttachmentPrefix(mailRoot, saved.iri)}${index}`),
+    ]);
     const untitled = await client.saveDraft(account, { ...input, subject: "" });
     expect((await client.thread((await client.draft(untitled.iri)).thread)).subject).toBe(
       "(No subject)",

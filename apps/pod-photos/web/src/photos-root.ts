@@ -1,5 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Fable 5.2 (storage confinement and fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (storage confinement through guarded-fetch, fallback reasons)
 //
 // photos-root.ts — derive the gallery ROOT container <PhotoGallery rootUrl> needs
 // from the authenticated session.
@@ -21,12 +21,14 @@
 //      surfaces a small banner when this fallback is used (see App.tsx).
 //
 // Reads go through the library's `freshRdf` with the host's explicit pod-auth
-// fetch. Omitting it uses the unauthenticated global fetch.
+// fetch. Omitting it uses the unauthenticated global fetch. A Type Index outside
+// the pod root is never read with the session fetch: it gets the public fetch.
 
 import {
   freshRdf,
   PHOTOGRAPH_CLASS,
   PHOTOS_SLUG,
+  podScopedUrl,
   TypeIndexDataset,
   typeIndexLinks,
 } from "@jeswr/pod-photos";
@@ -46,20 +48,16 @@ export interface PhotosRoot {
 }
 
 /**
- * True when `url` is `root` or below it: same HTTP(S) origin, path prefix on a segment
- * boundary, no credentials, no percent-encoded separators or dots a server might decode.
+ * True when `url` is `root` or below it. The decision is guarded-fetch's `podScopedUrl` (same
+ * HTTP(S) origin, path prefix on a segment boundary after dot segments are resolved, no
+ * credentials, no percent-encoded separator a server might decode). Two refusals are kept on
+ * top of it, because a registered container is an absolute, slash-terminated address: a
+ * relative reference, and the root written without its trailing slash.
  */
 export function isInsidePodRoot(url: string, root: string): boolean {
-  if (!URL.canParse(url) || !URL.canParse(root)) return false;
-  const target = new URL(url);
-  const base = new URL(asContainer(root));
+  const scoped = URL.canParse(url) ? podScopedUrl(root, url) : undefined;
   return (
-    /^https?:$/.test(base.protocol) &&
-    target.origin === base.origin &&
-    !target.username &&
-    !target.password &&
-    !/%(2e|2f|5c)/i.test(target.pathname) &&
-    target.pathname.startsWith(base.pathname)
+    scoped !== undefined && new URL(scoped).pathname.startsWith(new URL(asContainer(root)).pathname)
   );
 }
 
@@ -86,15 +84,22 @@ function conventionalRoot(podRoot: string): string {
  * then reads it with the session's authenticated fetch under the title "Your
  * photos". It is therefore accepted only inside `podRoot`.
  *
- * @param opts.fetchImpl - authenticated transport for profile and index reads;
- *   omit to use the unauthenticated global fetch.
+ * The same boundary applies to the indexes themselves: the profile names them, so
+ * one outside `podRoot` is read with `publicFetch`, never with the session fetch.
+ * A private index kept on another storage therefore counts as unreadable.
+ *
+ * @param opts.fetchImpl - authenticated transport for the profile and for index
+ *   documents inside the pod root; omit to use the unauthenticated global fetch.
+ * @param opts.publicFetch - credential-free transport for index documents outside
+ *   the pod root; omit to use the unauthenticated global fetch.
  */
 export async function resolvePhotosRoot(opts: {
   webId: string;
   podRoot: string;
   fetchImpl?: typeof fetch;
+  publicFetch?: typeof fetch;
 }): Promise<PhotosRoot> {
-  const { webId, podRoot, fetchImpl } = opts;
+  const { webId, podRoot, fetchImpl, publicFetch } = opts;
   const fallback = (reason: NonNullable<PhotosRoot["reason"]>): PhotosRoot => ({
     rootUrl: conventionalRoot(podRoot),
     isFallback: true,
@@ -114,7 +119,10 @@ export async function resolvePhotosRoot(opts: {
   }
   let reason: NonNullable<PhotosRoot["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const located = await locatePhotographContainer(indexUrl, fetchImpl);
+    const located = await locatePhotographContainer(
+      indexUrl,
+      isInsidePodRoot(indexUrl, podRoot) ? fetchImpl : publicFetch,
+    );
     if (located === "unreadable") {
       reason = "unreadable";
     } else if (located !== undefined) {

@@ -44,7 +44,7 @@ vi.mock("next/link", () => ({
 
 import { CalendarApp } from "../src/apps/calendar/components/calendar-app";
 import { CalendarScreen, CalendarSearch } from "../src/apps/calendar/components/calendar-views";
-import { CalendarEditorRoute } from "../src/apps/calendar/components/event-editor";
+import { CalendarEditorRoute, CalendarSelect } from "../src/apps/calendar/components/event-editor";
 import { calendarIO } from "../src/apps/calendar/lib/model";
 import {
   CalendarProvider,
@@ -584,6 +584,90 @@ it("creates the first calendar inside the event editor without submitting or los
     new Date("2026-11-02"),
   );
   expect(events.map((e) => e.data.name)).toEqual(["First plan"]);
+});
+it("does not ask to discard an untouched editor whose calendar was picked for it (PR 616 F5)", async () => {
+  await withoutCalendars();
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await click(
+    [...editor.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Create calendar"),
+    ) as HTMLElement,
+  );
+  await nameFirstCalendar("Family");
+  expect((editor.querySelector('[aria-label="Calendar"]') as HTMLSelectElement).value).toBe(
+    `${DEMO_ROOT}calendar/family.ttl#it`,
+  );
+  await click(
+    [...editor.querySelectorAll("button")].find((b) => b.textContent === "Cancel") as HTMLElement,
+  );
+  expect(document.body.textContent).not.toContain("Discard changes?");
+  expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
+});
+it("picks the first visible calendar, never a hidden one, and names why the list is empty (PR 616 F5, F6)", async () => {
+  const account = mocks.session as PodSession;
+  let fail = false;
+  mocks.session = {
+    ...account,
+    fetch: async (input, init) => {
+      await gate;
+      if (fail) return new Response(null, { status: 500 });
+      return account.fetch(input, init);
+    },
+  };
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let context!: ReturnType<typeof useCalendarState>;
+  let chosen = "";
+  const picked: string[] = [];
+  function Field() {
+    context = useCalendarState();
+    return h(CalendarSelect, {
+      value: chosen,
+      onChange: (value: string) => picked.push(value),
+    });
+  }
+  const mounted = await mount(h(CalendarProvider, { children: h(Field) }));
+  const select = () => mounted.host.querySelector("select") as HTMLSelectElement;
+  // Still loading: not "Create a calendar first", and no create button.
+  expect(select().options[0]?.textContent).toBe("Loading calendars…");
+  expect(select().disabled).toBe(true);
+  release();
+  await settle();
+  const all = context.calendars.status === "ready" ? context.calendars.calendars : [];
+  expect(all.length).toBeGreaterThan(1);
+  expect(picked).toContain(`${all[0]?.url}#it`);
+  // With the first calendar hidden, the next visible one is picked.
+  picked.length = 0;
+  await act(() => context.setPrefs((prefs) => ({ ...prefs, hidden: [all[0]?.url as string] })));
+  expect(picked).toContain(`${all[1]?.url}#it`);
+  // With every calendar hidden nothing is picked: the person chooses.
+  picked.length = 0;
+  await act(() =>
+    context.setPrefs((prefs) => ({ ...prefs, hidden: all.map((calendar) => calendar.url) })),
+  );
+  expect(picked).toEqual([]);
+  expect(select().options[0]?.textContent).toBe("Choose a calendar");
+  expect(select().value).toBe("");
+  expect(select().disabled).toBe(false);
+  chosen = `${all[0]?.url}#it`;
+  await act(() => context.setPrefs((prefs) => ({ ...prefs })));
+  expect(select().value).toBe(chosen);
+  expect([...select().options].map((option) => option.textContent)).not.toContain(
+    "Choose a calendar",
+  );
+  // A failed reload says so instead of asking for a new calendar.
+  fail = true;
+  await act(() => context.reload());
+  await settle();
+  expect(context.calendars.status).toBe("error");
+  expect(select().options[0]?.textContent).toBe("Calendars could not be loaded");
+  expect(mounted.host.textContent).not.toContain("Create calendar");
 });
 it("imports into the first calendar created from the import dialog", async () => {
   await withoutCalendars();
