@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocsStore } from "../src/apps/docs/lib/model/store";
 import {
@@ -125,4 +126,144 @@ it("never buffers an unstreamed body past the cap (N6)", async () => {
     expect(blob.type).toBe("image/png");
     expect(empty.blob).not.toHaveBeenCalled();
   }
+});
+
+// pr539 D2: a copy that will not be retried removes what it reserved in Docs.
+const reserved = (f: Awaited<ReturnType<typeof fixture>>) => {
+  const { resources, containers } = f.pod.snapshot();
+  return [...resources, ...containers]
+    .map(([url]) => url)
+    .filter((url) => url.startsWith(`${ROOT}docs/birds`));
+};
+/** Fail every read of the second source image until told otherwise. */
+function breakSecondImage(f: Awaited<ReturnType<typeof fixture>>) {
+  const state = { broken: true };
+  f.http.mockImplementation(async (url, init) =>
+    state.broken && String(url) === SECOND && !init?.method
+      ? new Response(null, { status: 500 })
+      : f.pod.fetch(url, init),
+  );
+  return state;
+}
+
+it("removes the reserved folders when the new document's assets folder is refused (D2)", async () => {
+  const f = await fixture();
+  f.dependencies.destinationIsOwnerOnly.mockImplementation(
+    async (url) => !url.includes("/assets/"),
+  );
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toBeInstanceOf(
+    CopyToDocsPrivacyError,
+  );
+  expect(reserved(f)).toEqual([]);
+  // Nothing is burned: a later copy takes the same readable address.
+  f.dependencies.destinationIsOwnerOnly.mockResolvedValue(true);
+  expect((await f.convert(note, "copy", f.dependencies)).url).toBe(`${ROOT}docs/birds.ttl`);
+});
+
+it("keeps a failed copy retryable, and removes its images and folders once abandoned (D2)", async () => {
+  const f = await fixture();
+  breakSecondImage(f);
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Image unavailable");
+  expect(f.images()).toHaveLength(1);
+  expect(reserved(f).length).toBeGreaterThan(1);
+  await f.convert.abandon();
+  expect(reserved(f)).toEqual([]);
+  const deletes = f.http.mock.calls.filter(([, init]) => init?.method === "DELETE");
+  expect(deletes).toHaveLength(5);
+  expect(deletes.every(([, init]) => new Headers(init?.headers).get("if-match"))).toBe(true);
+  // The source images are never touched.
+  expect((await f.pod.fetch(SOURCE)).status).toBe(200);
+  // Abandoning again, with nothing left to clean, does nothing.
+  f.http.mockClear();
+  await f.convert.abandon();
+  expect(f.http).not.toHaveBeenCalled();
+});
+
+it("leaves a copy that is still running alone, and cleans it up only if it then fails (D2)", async () => {
+  for (const outcome of ["fails", "succeeds"] as const) {
+    const f = await fixture();
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reached = new Promise<void>((resolve) => {
+      f.http.mockImplementation(async (url, init) => {
+        if (String(url) !== SECOND || init?.method) return f.pod.fetch(url, init);
+        resolve();
+        await held;
+        return outcome === "fails" ? new Response(null, { status: 500 }) : f.pod.fetch(url, init);
+      });
+    });
+    const running = f.convert(note, "copy", f.dependencies);
+    await reached;
+    await f.convert.abandon();
+    expect(f.images()).toHaveLength(1);
+    release?.();
+    if (outcome === "fails") {
+      await expect(running).rejects.toThrow("Image unavailable");
+      expect(reserved(f)).toEqual([]);
+    } else {
+      const document = await running;
+      expect(f.images()).toHaveLength(2);
+      expect((await f.pod.fetch(document.url)).status).toBe(200);
+    }
+  }
+});
+
+it("never cleans up a document whose publication only lost its acknowledgement (D2)", async () => {
+  const f = await fixture();
+  f.http.mockImplementation(async (url, init) => {
+    const response = await f.pod.fetch(url, init);
+    if (response.ok && init?.method === "PUT" && String(url).endsWith("birds.ttl"))
+      throw new Error("Lost publication");
+    return response;
+  });
+  await expect(f.convert(note, "copy", f.dependencies)).rejects.toThrow("Lost publication");
+  const before = reserved(f);
+  await f.convert.abandon();
+  expect(reserved(f)).toEqual(before);
+  expect(f.documents()).toHaveLength(1);
+  expect(f.images()).toHaveLength(2);
+});
+
+it("keeps an image it only adopted, one that changed, and any folder that is not empty (D2)", async () => {
+  // Adopted: the first run's upload was stored but its response was lost.
+  const adopted = await fixture();
+  const state = breakSecondImage(adopted);
+  let lost = false;
+  const broken = adopted.http.getMockImplementation() as typeof fetch;
+  adopted.http.mockImplementation(async (url, init) => {
+    const response = await broken(url, init);
+    if (!lost && response.ok && init?.method === "PUT" && String(url).endsWith(".png")) {
+      lost = true;
+      throw new Error("Lost upload");
+    }
+    return response;
+  });
+  await expect(adopted.convert(note, "copy", adopted.dependencies)).rejects.toThrow("Lost upload");
+  await expect(adopted.convert(note, "copy", adopted.dependencies)).rejects.toThrow(
+    "Image unavailable",
+  );
+  await adopted.convert.abandon();
+  expect(adopted.images()).toHaveLength(1);
+  expect(reserved(adopted)).toContain(`${ROOT}docs/birds/assets/`);
+  // The empty sibling folders went; the one holding the adopted image and its parent stayed.
+  expect(reserved(adopted)).not.toContain(`${ROOT}docs/birds/comments/`);
+  expect(state.broken).toBe(true);
+
+  // Changed since this run created it: the conditional delete refuses and clean-up stops.
+  const changed = await fixture();
+  breakSecondImage(changed);
+  await expect(changed.convert(note, "copy", changed.dependencies)).rejects.toThrow(
+    "Image unavailable",
+  );
+  const [image] = changed.images()[0] as [string, unknown];
+  await changed.pod.fetch(image, {
+    method: "PUT",
+    body: "someone else's pixels",
+    headers: { "content-type": "image/png" },
+  });
+  const before = reserved(changed);
+  await changed.convert.abandon();
+  expect(reserved(changed)).toEqual(before);
 });

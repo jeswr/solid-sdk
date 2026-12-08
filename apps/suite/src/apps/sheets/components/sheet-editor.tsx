@@ -234,6 +234,8 @@ function Grid({
         compact: matchMedia("(max-width: 639px)").matches,
         readOnly: viewOnly.current,
         commentsLoading: true,
+        onLinkRefused: () =>
+          toast.error("That link can't be used. Enter a web address or an email address."),
       });
       if (!live) {
         engine.dispose();

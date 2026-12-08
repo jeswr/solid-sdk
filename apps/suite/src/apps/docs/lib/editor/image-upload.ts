@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { displayImageBlob } from "../../editor/image-blob";
 import { ByteLimitError, readCappedBlob } from "./capped-read";
 import { validateImage } from "./logic";
@@ -11,6 +12,8 @@ export async function uploadPodImage(
   container: string,
   fetchImpl: typeof fetch,
   uploadId?: string,
+  /** Told the new file's ETag when this call created it, never when it adopted an earlier one. */
+  onCreated?: (etag: string | null) => void,
 ) {
   const error = validateImage(file);
   if (error) throw new Error(error);
@@ -46,7 +49,7 @@ export async function uploadPodImage(
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (prior.length !== bytes.length || prior.some((byte, index) => byte !== bytes[index]))
       throw new Error("Upload failed");
-  }
+  } else onCreated?.(response.headers.get("etag"));
   return src;
 }
 

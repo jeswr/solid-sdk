@@ -375,7 +375,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       },
       () => {},
     );
-    if (captured) void history.prune().catch(() => {});
+    if (captured) void history.prune(captured).catch(() => {});
     return { metadata, version: { snapshotEtag, indexEtag, derived } };
   }
 

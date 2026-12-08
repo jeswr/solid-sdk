@@ -382,7 +382,12 @@ export const mountUniver: MountEngine = async (container, options) => {
       const url = params?.link?.payload ?? params?.payload?.payload ?? params?.url;
       if (url !== undefined) {
         const safe = presetLinkTarget(url);
-        if (!safe) throw new CanceledError();
+        if (!safe) {
+          // The link dialog shows nothing for a cancelled command, so say why it did nothing.
+          // Mutations are replays (peers, history); only the user's own command is announced.
+          if (command.type === CommandType.COMMAND) options.onLinkRefused?.();
+          throw new CanceledError();
+        }
         if (params?.link) params.link.payload = safe;
         if (params?.payload) params.payload.payload = safe;
         if (params?.url !== undefined) params.url = safe;

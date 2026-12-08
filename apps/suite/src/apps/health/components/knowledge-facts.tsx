@@ -11,6 +11,7 @@ import {
   filterFacts,
   KINDS,
   kindLabel,
+  uncertaintyLabel,
   uncertaintyNote,
 } from "../lib/knowledge/view-model";
 import { ShowMore, UncertaintyBadge, usePaged } from "./knowledge-paging";
@@ -79,7 +80,7 @@ export function KnowledgeFacts({
               >
                 <strong>{f.label}</strong>
                 <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
-                <UncertaintyBadge note={uncertaintyNote(f)} />
+                <UncertaintyBadge note={uncertaintyNote(f)} label={uncertaintyLabel(f)} />
                 <span>
                   {kindLabel(f.kind)} · {factPeriod(f)}
                 </span>
@@ -107,6 +108,36 @@ export function KnowledgeFacts({
     </div>
   );
 }
+/** One label's notes, paged: a single label can hold thousands of notes (K-A). */
+function NoteGroup({
+  label,
+  facts,
+  onSelect,
+}: {
+  label: string;
+  facts: readonly HealthFact[];
+  onSelect(fact: HealthFact): void;
+}) {
+  const notes = usePaged(facts);
+  return (
+    <section className="hlt-panel">
+      <h3>{label}</h3>
+      <ul className="hlt-knowledge-list">
+        {notes.visible.map((f) => (
+          <li key={factKey(f)}>
+            <p>{f.kind === "note" ? f.value : ""}</p>
+            <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
+            <UncertaintyBadge note={uncertaintyNote(f)} label={uncertaintyLabel(f)} />
+            <Button size="sm" variant="outline" onClick={() => onSelect(f)}>
+              View {label} provenance
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ShowMore remaining={notes.remaining} noun={`${label} notes`} onMore={notes.more} />
+    </section>
+  );
+}
 export function KnowledgeNotes({
   view,
   onSelect,
@@ -130,21 +161,7 @@ export function KnowledgeNotes({
       <h2>Other things your assistant noted</h2>
       <div className="hlt-knowledge-grid">
         {noteGroups.visible.map(([label, facts]) => (
-          <section className="hlt-panel" key={label}>
-            <h3>{label}</h3>
-            <ul className="hlt-knowledge-list">
-              {facts.map((f) => (
-                <li key={factKey(f)}>
-                  <p>{f.kind === "note" ? f.value : ""}</p>
-                  <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
-                  <UncertaintyBadge note={uncertaintyNote(f)} />
-                  <Button size="sm" variant="outline" onClick={() => onSelect(f)}>
-                    View {label} provenance
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
+          <NoteGroup key={label} label={label} facts={facts} onSelect={onSelect} />
         ))}
       </div>
       <ShowMore remaining={noteGroups.remaining} noun="note groups" onMore={noteGroups.more} />
@@ -158,7 +175,7 @@ export function KnowledgeNotes({
                 <strong>{f.label}</strong>
                 <span className="hlt-muted">{factPeriod(f)}</span>
                 <span className="hlt-knowledge-badge">{beliefLabel(f.belief)}</span>
-                <UncertaintyBadge note={uncertaintyNote(f)} />
+                <UncertaintyBadge note={uncertaintyNote(f)} label={uncertaintyLabel(f)} />
                 <Button variant="outline" size="sm" onClick={() => onSelect(f)}>
                   View document provenance
                 </Button>

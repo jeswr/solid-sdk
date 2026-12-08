@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { useState } from "react";
@@ -30,11 +31,20 @@ export function ShowMore({
     </Button>
   );
 }
-/** The caveat the memory package documents for a claim whose later update could not be read. */
-export function UncertaintyBadge({ note }: { note: string }) {
+/**
+ * The caveat for a flagged claim. The label defaults to the one for an unread later update;
+ * pass the fact's own label where the flag may be missing source records instead.
+ */
+export function UncertaintyBadge({
+  note,
+  label = "May be out of date",
+}: {
+  note: string;
+  label?: string;
+}) {
   return note ? (
     <>
-      <span className="hlt-knowledge-badge">May be out of date</span>
+      <span className="hlt-knowledge-badge">{label}</span>
       <span className="hlt-small hlt-muted">{note}</span>
     </>
   ) : null;

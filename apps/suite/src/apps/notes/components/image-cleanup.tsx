@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Button,
@@ -125,6 +126,9 @@ export function ImageCleanup() {
                 : `${imageCount(phase.plan.images.length, true)} · ${formatBytes(phase.plan.totalBytes)}. Nothing has been deleted.`}
               {phase.plan.recent
                 ? ` ${imageCount(phase.plan.recent)} added or changed in the last day ${phase.plan.recent === 1 ? "was" : "were"} kept.`
+                : ""}
+              {phase.plan.unversioned
+                ? ` ${imageCount(phase.plan.unversioned, true)} ${phase.plan.unversioned === 1 ? "was" : "were"} kept because your storage gives ${phase.plan.unversioned === 1 ? "it" : "them"} no version tag, so deleting ${phase.plan.unversioned === 1 ? "it" : "them"} here isn't safe.`
                 : ""}
             </p>
           ) : phase.kind === "deleting" ? (
