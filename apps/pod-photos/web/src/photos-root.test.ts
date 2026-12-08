@@ -465,3 +465,20 @@ describe("resolvePhotosRoot — an index on another verified storage (sst-t0ke L
     expect(root).toEqual({ rootUrl: `${POD}photos/`, isFallback: true, reason: "outside" });
   });
 });
+
+// A scheme with no "//" parses alone as another host, but resolves against the root as a path.
+describe("isInsidePodRoot — a scheme-only address on another host (round 3 review F1)", () => {
+  it.each([
+    "https:evil.example/mail/",
+    "https:evil.example/",
+    "https:/evil.example/x/",
+    "https:pod.example/elsewhere/",
+  ])("refuses %s", (address) => {
+    expect(isInsidePodRoot(address, "https://pod.example/alice/")).toBe(false);
+  });
+  it("still accepts an address inside the root", () => {
+    expect(isInsidePodRoot("https://pod.example/alice/data/", "https://pod.example/alice/")).toBe(
+      true,
+    );
+  });
+});

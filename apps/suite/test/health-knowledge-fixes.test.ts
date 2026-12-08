@@ -156,9 +156,9 @@ it("K12: a correction reuses the recorded product node and mints one only when n
   expect(
     correctionProductIri(
       "https://example.org/fictional/meds#a",
-      "https://example.org/fictional/products/recorded",
+      "https://example.org/fictional/meds#recorded",
     ),
-  ).toBe("https://example.org/fictional/products/recorded");
+  ).toBe("https://example.org/fictional/meds#recorded");
   expect(correctionProductIri("https://example.org/fictional/meds#a", undefined)).toBe(
     "https://example.org/fictional/meds#a-product",
   );
@@ -185,4 +185,19 @@ it("K3: a condition's code is written back on its concept node with its exactMat
   expect(
     correctionBlocker(condition(1, { code: { iri: exactMatch, exactMatch, value: "EX" } })),
   ).not.toBe("");
+});
+
+it("F2: a correction does not reuse a product node outside the medication's own document", () => {
+  const subject = "https://example.org/fictional/meds#a";
+  const derived = "https://example.org/fictional/meds#a-product";
+  expect(correctionProductIri(subject, "https://example.org/fictional/meds#p1")).toBe(
+    "https://example.org/fictional/meds#p1",
+  );
+  for (const recorded of [
+    subject,
+    "https://example.org/profile/card#me",
+    "https://other.example/drug#x",
+    "https://example.org/fictional/meds",
+  ])
+    expect(correctionProductIri(subject, recorded)).toBe(derived);
 });

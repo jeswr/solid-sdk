@@ -58,8 +58,16 @@ export interface PhotosRoot {
  */
 export function isInsidePodRoot(url: string, root: string): boolean {
   const scoped = URL.canParse(url) ? podScopedUrl(root, url) : undefined;
+  if (scoped === undefined) return false;
+  // `https:other.example/x` parses alone as another host but resolves against the root as a
+  // relative path. The address callers go on to use is the one parsed alone, so it must be the
+  // address that was checked.
+  const given = new URL(url);
+  const { origin, pathname } = new URL(scoped);
   return (
-    scoped !== undefined && new URL(scoped).pathname.startsWith(new URL(asContainer(root)).pathname)
+    given.origin === origin &&
+    given.pathname === pathname &&
+    pathname.startsWith(new URL(asContainer(root)).pathname)
   );
 }
 

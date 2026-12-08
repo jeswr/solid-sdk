@@ -105,8 +105,17 @@ function useLedgerUrl(podRoot: string, fetch: typeof globalThis.fetch): LedgerRe
 export function ledgerInPod(ledgerUrl: string, podRoot: string): boolean {
   const scoped = URL.canParse(ledgerUrl) ? podScopedUrl(podRoot, ledgerUrl) : undefined;
   if (scoped === undefined) return false;
-  const { pathname } = new URL(scoped);
-  return pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) && !/%2e/i.test(pathname);
+  // `https:other.example/x` parses alone as another host but resolves against the root as a
+  // relative path. The address callers go on to use is the one parsed alone, so it must be the
+  // address that was checked.
+  const given = new URL(ledgerUrl);
+  const { origin, pathname } = new URL(scoped);
+  return (
+    given.origin === origin &&
+    given.pathname === pathname &&
+    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
+    !/%2e/i.test(pathname)
+  );
 }
 
 /**

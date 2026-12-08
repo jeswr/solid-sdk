@@ -782,6 +782,13 @@ it("says when replies between an old thread's first week and the loaded history 
   for (let page = 0; page < 3; page++) await settle();
   expect(note()).toBeNull();
   expect(weekReads).toBe(1);
+  // Once the read is over a minute old, a refresh reads the week again, so a change to an old
+  // message shows without reopening the thread.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(opened + 61_000);
+  await refresh();
+  clock.mockRestore();
+  expect(weekReads).toBe(2);
+  expect(articles(pane)).toEqual([root.id]);
   await view.unmount();
   // A read that failed is tried again by the next refresh.
   offline = true;

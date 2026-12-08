@@ -257,12 +257,23 @@ export function correctionBlocker(fact: HealthFact): string {
   return "";
 }
 /**
- * The product node a medication correction writes: the recorded one when the fact has it, so
- * the correction keeps describing the same product. Otherwise it is derived from the whole
- * subject, so two medications that differ only in their fragment never share a product.
+ * The product node a medication correction writes: the recorded one when the fact has it and it
+ * is another node of the subject's own document, so the correction keeps describing the same
+ * product. A recorded node anywhere else (another document, the subject itself) is not reused:
+ * the correction would state facts about a node that is not this medication's product.
+ * Otherwise it is derived from the whole subject, so two medications that differ only in their
+ * fragment never share a product.
  */
 export function correctionProductIri(subject: string, recorded?: string): string {
-  return recorded ?? (subject.includes("#") ? `${subject}-product` : `${subject}#product`);
+  const document = (iri: string) => iri.split("#", 1)[0];
+  if (
+    recorded !== undefined &&
+    recorded !== subject &&
+    recorded.includes("#") &&
+    document(recorded) === document(subject)
+  )
+    return recorded;
+  return subject.includes("#") ? `${subject}-product` : `${subject}#product`;
 }
 /**
  * The code a condition correction writes: the recorded concept node, its value and its

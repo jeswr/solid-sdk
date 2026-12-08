@@ -7,7 +7,7 @@ import { ThemeProvider } from "@jeswr/app-shell";
 import type { AccountsViewProps } from "@jeswr/pod-money/ui";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, ledgerInPod } from "./App";
 import { getPodAuth, legacyCredentials } from "./auth/pod-auth";
 
@@ -258,4 +258,19 @@ it.each([
   [`${POD_ROOT}ledger.ttl`, "", false],
 ])("ledgerInPod(%s, %s) → %s", (ledgerUrl, podRoot, expected) => {
   expect(ledgerInPod(ledgerUrl, podRoot)).toBe(expected);
+});
+
+// A scheme with no "//" parses alone as another host, but resolves against the root as a path.
+describe("ledgerInPod — a scheme-only address on another host (round 3 review F1)", () => {
+  it.each([
+    "https:evil.example/mail/",
+    "https:evil.example/",
+    "https:/evil.example/x/",
+    "https:pod.example/elsewhere/",
+  ])("refuses %s", (address) => {
+    expect(ledgerInPod(address, "https://pod.example/alice/")).toBe(false);
+  });
+  it("still accepts an address inside the root", () => {
+    expect(ledgerInPod("https://pod.example/alice/data/", "https://pod.example/alice/")).toBe(true);
+  });
 });

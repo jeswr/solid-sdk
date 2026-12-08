@@ -147,6 +147,8 @@ function MemberAvatar({ webId }: { webId: string }) {
 const THREAD_HISTORY_DAYS = 7;
 /** Weeks a thread opened from a reply may read while following it to its first message. */
 const THREAD_HISTORY_HOPS = 3;
+/** How long a read of a thread's own weeks counts as current. */
+const THREAD_HISTORY_FRESH_MS = 60_000;
 /** The route of a room, or of one of its threads. */
 export function roomHref(url: string, thread?: string): string {
   const room = `/chat/r/${encodeRef(url)}`;
@@ -279,9 +281,10 @@ export function RoomView({
       ? refreshed?.messages.find(({ id }) => id === thread)?.inReplyTo
       : undefined;
   const [threadReload, setThreadReload] = useState(0);
-  // The thread's own weeks are read once per open thread. A timeline refresh (every send,
-  // notification or poll) reads them again only when the last read failed.
-  const threadRead = useRef<{ key: string; settled: boolean }>(undefined);
+  // The thread's own weeks are read when the thread opens. A timeline refresh (every send,
+  // notification or poll) reads them again when the last read failed, or is over a minute old,
+  // so an edit, delete or reaction on an old message still shows.
+  const threadRead = useRef<{ key: string; settled: boolean; at: number }>(undefined);
   useEffect(() => {
     if (typeof thread !== "string") {
       threadRead.current = undefined;
@@ -289,8 +292,9 @@ export function RoomView({
     }
     if (!needsHistory || !refreshed) return;
     const key = JSON.stringify([thread, anchor ?? null, threadReload]);
-    if (threadRead.current?.key === key && threadRead.current.settled) return;
-    threadRead.current = { key, settled: false };
+    const last = threadRead.current;
+    if (last?.key === key && last.settled && Date.now() - last.at < THREAD_HISTORY_FRESH_MS) return;
+    threadRead.current = { key, settled: false, at: 0 };
     const controller = new AbortController();
     void (async () => {
       const found = new Map<string, Message>();
@@ -325,7 +329,7 @@ export function RoomView({
         target = first.inReplyTo;
       }
       if (controller.signal.aborted) return;
-      threadRead.current = { key, settled };
+      threadRead.current = { key, settled, at: Date.now() };
       setThreadHistory({ thread, messages: [...found.values()], weeks });
     })();
     return () => controller.abort();

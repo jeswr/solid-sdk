@@ -176,3 +176,18 @@ describe("isInPod — guarded-fetch decides, the earlier refusals stay (sst-gy6b
     expect(isInPod(url, pod)).toBe(expected);
   });
 });
+
+// A scheme with no "//" parses alone as another host, but resolves against the root as a path.
+describe("isInPod — a scheme-only address on another host (round 3 review F1)", () => {
+  it.each([
+    "https:evil.example/mail/",
+    "https:evil.example/",
+    "https:/evil.example/x/",
+    "https:pod.example/elsewhere/",
+  ])("refuses %s", (address) => {
+    expect(isInPod(address, "https://pod.example/alice/")).toBe(false);
+  });
+  it("still accepts an address inside the root", () => {
+    expect(isInPod("https://pod.example/alice/data/", "https://pod.example/alice/")).toBe(true);
+  });
+});

@@ -421,3 +421,20 @@ describe("isMailContainerInPod — guarded-fetch decides, the earlier refusals s
     expect(isMailContainerInPod(container, pod)).toBe(expected);
   });
 });
+
+// A scheme with no "//" parses alone as another host, but resolves against the root as a path.
+describe("isMailContainerInPod — a scheme-only address on another host (round 3 review F1)", () => {
+  it.each([
+    "https:evil.example/mail/",
+    "https:evil.example/",
+    "https:/evil.example/x/",
+    "https:pod.example/elsewhere/",
+  ])("refuses %s", (address) => {
+    expect(isMailContainerInPod(address, "https://pod.example/alice/")).toBe(false);
+  });
+  it("still accepts an address inside the root", () => {
+    expect(
+      isMailContainerInPod("https://pod.example/alice/data/", "https://pod.example/alice/"),
+    ).toBe(true);
+  });
+});
