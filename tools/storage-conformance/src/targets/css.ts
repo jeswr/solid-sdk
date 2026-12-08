@@ -9,7 +9,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseRdf } from "@jeswr/fetch-rdf";
-import { forClientCredentials, type PodAuth } from "@jeswr/pod-auth/node";
+import {
+  forClientCredentials,
+  type KvStore,
+  type PodAuth,
+  restoreClientCredentials,
+} from "@jeswr/pod-auth/node";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
 import type { AppRunnerInput } from "@solid/community-server";
@@ -208,9 +213,21 @@ export function createCssTarget(
           await anonymous.body?.cancel();
           assert([401, 403].includes(anonymous.status), "CSS fixture root must be private");
         }
+        // The owner's persisted session: written by `login`, read by `restore`.
+        const stored = new Map<string, unknown>();
+        const sessionStore = {
+          getItem: async (key: string) => stored.get(key) ?? null,
+          setItem: async (key: string, value: unknown) => {
+            stored.set(key, value);
+          },
+          removeItem: async (key: string) => {
+            stored.delete(key);
+          },
+        } as KvStore;
         const clientCredentials = async (
           credentials: { clientId: string; clientSecret: string },
           transport?: typeof fetch,
+          persist = false,
         ) => {
           const opened = await forClientCredentials({
             issuer: base,
@@ -218,16 +235,40 @@ export function createCssTarget(
             boundary,
             allowInsecureLoopback: true,
             ...(transport ? { fetch: transport } : {}),
+            ...(persist ? { sessionStore } : {}),
           });
           extra.add(opened);
           return opened;
         };
         const ownerSession = async (transport: typeof fetch) => {
-          const opened = await clientCredentials({ clientId, clientSecret }, transport);
+          const opened = await clientCredentials({ clientId, clientSecret }, transport, true);
           const account = await opened.identity();
           assert(account, "A client-credentials login must establish an identity");
           return {
             // The account-bound handle expires on logout; plain `fetch` would sign in again.
+            fetch: opened.fetchFor(account),
+            async logout() {
+              extra.delete(opened);
+              await opened.logout();
+            },
+          };
+        };
+        // Never a second login: `restoreClientCredentials` makes no token request.
+        const restoredSession = async (transport: typeof fetch) => {
+          const opened = await restoreClientCredentials({
+            issuer: base,
+            clientId,
+            clientSecret,
+            boundary,
+            allowInsecureLoopback: true,
+            fetch: transport,
+            sessionStore,
+          });
+          assert(opened, "The session persisted by login must restore");
+          extra.add(opened);
+          const account = await opened.identity();
+          assert(account, "A restored session must establish an identity");
+          return {
             fetch: opened.fetchFor(account),
             async logout() {
               extra.delete(opened);
@@ -273,8 +314,7 @@ export function createCssTarget(
           auth: {
             anonymousFetch: (input, init) => fetch(input, init),
             login: ownerSession,
-            // No `restore`: pod-auth's Node client-credentials agent keeps its session in memory
-            // only, so there is no persisted session to restore (sdk-gap:session-restore).
+            restore: restoredSession,
             foreignUrl: base,
           },
           secondIdentity() {

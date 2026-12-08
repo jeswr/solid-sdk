@@ -186,9 +186,10 @@ target and SQ-10 (ACP) on an LWS target.
   which expires on logout (plain agent `fetch` would sign in again from its client credentials).
 - **SC-AUTH-restore** (`needs: authentication`): after a login, `auth.restore` must bring back
   the persisted session without a second login, read the private root with credentials, and
-  be cleared by logout. A second login is never accepted as a restore. pod-auth's Node agents
-  (`forClientCredentials`, `forCid`) keep their tokens in memory only, so the CSS and sparq-lws
-  targets declare no `restore` and the case fails with `sdk-gap:session-restore`.
+  be cleared by logout. A second login is never accepted as a restore. The CSS target logs in
+  with a `sessionStore` and restores with pod-auth's `restoreClientCredentials`, which makes no
+  token request, so the case passes there. `forCid` keeps its tokens in memory only, so the
+  sparq-lws target declares no `restore` and the case fails with `sdk-gap:session-restore`.
 - **SC-NOTIFY** (`requires: liveUpdates`): container (members) and resource (update, delete)
   events through `@jeswr/pod-notifications` with polling disabled, so a missing push channel
   cannot pass silently. The absence witness POSTs a real subscription to the target's trusted
