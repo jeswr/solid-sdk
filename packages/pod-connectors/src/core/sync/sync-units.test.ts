@@ -16,7 +16,7 @@ import { syncSourceFetch } from "./transport.js";
 import type { SyncListingEntry, SyncPodWriter } from "./types.js";
 import { LinkRecord, PendingItemRecord, SYNC } from "./vocab.js";
 
-const { namedNode, blankNode, literal, quad } = DataFactory;
+const { namedNode, blankNode, literal, quad, variable } = DataFactory;
 const NAME = `${SCHEMA}name`;
 const DOC = "https://pod.test/integrations/sync/items/a.ttl";
 
@@ -123,6 +123,21 @@ describe("sync hashing bounds", () => {
       "Sync canonical work cap exceeded.",
     );
   });
+
+  it("rejects a term a host dataset only yields after the bounds pass", async () => {
+    const subject = namedNode("https://pod.test/item#it");
+    const checked = quad(subject, namedNode(NAME), literal("a"));
+    const later = quad(subject, namedNode(NAME), variable("x") as unknown as Quad["object"]);
+    let passes = 0;
+    const unstable = {
+      size: 1,
+      *[Symbol.iterator]() {
+        yield passes++ === 0 ? checked : later;
+      },
+    } as unknown as Store;
+    await expect(canonicalHash(unstable, [NAME])).rejects.toThrow("Unsupported sync RDF term.");
+    expect(passes).toBe(2);
+  });
 });
 
 describe("write-back scan", () => {
@@ -155,6 +170,8 @@ describe("write-back scan", () => {
     ["a non-normalised hint", `${container}./a.ttl`],
     ["an ACL hint", `${container}a.ttl.acl`],
     ["a hint outside the containers", `${root}other/a.ttl`],
+    ["an unparseable hint", "not a url"],
+    ["a relative hint", "items/a.ttl"],
   ])("fails the scan on %s", async (_name, hint) => {
     await expect(scan([], hints(hint))).rejects.toThrow("Invalid or excessive sync notifications.");
   });
@@ -179,6 +196,7 @@ describe("write-back scan", () => {
 
   it.each([
     ["a member outside the container", [{ url: `${root}other/a.ttl`, etag: '"a"' }]],
+    ["an unparseable member", [{ url: "not a url", etag: '"a"' }]],
     [
       "a duplicated member",
       [
@@ -188,6 +206,19 @@ describe("write-back scan", () => {
     ],
   ])("fails the scan on %s", async (_name, entries) => {
     await expect(scan(entries)).rejects.toThrow("Invalid or excessive sync listing.");
+  });
+
+  it("reports an unparseable URL with the fixed text and never carries the raw value", async () => {
+    const raw = "private hint: not a url";
+    const hint = await scan([], hints(raw)).catch((error: unknown) => error);
+    const member = await scan([{ url: raw, etag: '"a"' }]).catch((error: unknown) => error);
+    for (const error of [hint, member]) {
+      expect(error).not.toBeInstanceOf(TypeError);
+      expect(JSON.stringify(Object.entries(error as object))).not.toContain(raw);
+      expect((error as Error).message).not.toContain(raw);
+    }
+    expect((hint as Error).message).toBe("Invalid or excessive sync notifications.");
+    expect((member as Error).message).toBe("Invalid or excessive sync listing.");
   });
 });
 
@@ -408,6 +439,13 @@ describe("reference sync fixtures", () => {
     expect(pod.name("items/a.ttl")).toBe("A");
     const etag = pod.documents.get(url)?.etag as string;
     expect(await pod.writer.cleanupPrivateWrite?.("items/a.ttl", { etag, signal })).toBe(true);
+    expect(pod.name("items/a.ttl")).toBeUndefined();
+  });
+
+  it("tolerates a replaced writer that stores nothing", async () => {
+    const pod = createMemorySyncPod();
+    pod.writer.write = async () => ({ etag: '"none"', created: false });
+    await expect(pod.put("items/a.ttl", "A")).resolves.toBeUndefined();
     expect(pod.name("items/a.ttl")).toBeUndefined();
   });
 

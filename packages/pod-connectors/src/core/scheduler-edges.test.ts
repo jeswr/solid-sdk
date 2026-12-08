@@ -466,3 +466,126 @@ describe("owner operations", () => {
     expect(accessToken.mock.calls.map(([id]) => id)).toEqual(["spotify", "github", "github"]);
   });
 });
+
+describe("host callbacks that re-enter or cancel the scheduler", () => {
+  const twoAccounts = () => [connection("spotify", "a"), connection("spotify", "b")];
+  /** Let every already-queued continuation run (the fixtures never wait on timers). */
+  const settle = async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve();
+  };
+  /** The harness's memory store, with `enter` run synchronously as each store is created. */
+  const reentrant =
+    (h: () => ReturnType<typeof harness>, enter: (call: number) => void) =>
+    (): Partial<ConnectorSchedulerOptions> => {
+      let calls = 0;
+      return {
+        stateStore: (id) => {
+          enter(++calls);
+          return {
+            read: async () => h().states.get(id),
+            write: async (s) => void h().states.set(id, s),
+          };
+        },
+      };
+    };
+  const accounts = (h: ReturnType<typeof harness>) =>
+    h.accessToken.mock.calls.map(([, account]) => account);
+
+  it("keeps a run's hold on its container when an owner operation begun inside it ends first", async () => {
+    const gate = deferred();
+    let owner: Promise<void> | undefined;
+    const h: ReturnType<typeof harness> = harness(
+      twoAccounts(),
+      reentrant(
+        () => h,
+        (call) => {
+          // The host enables the other account while the run's state store is being created.
+          if (call === 1) owner = h.scheduler.setEnabled("spotify", "b", true);
+        },
+      )(),
+    );
+    h.accessToken.mockImplementationOnce(async () => {
+      await gate.promise;
+      return "synthetic-token";
+    });
+    h.scheduler.dispatch();
+    await owner;
+    await settle();
+    expect(h.saveConnection).toHaveBeenCalledOnce();
+    // The first account's run is still in flight: the second must not enter the container.
+    expect(accounts(h)).toEqual(["a"]);
+    gate.resolve();
+    await h.scheduler.idle();
+    expect(accounts(h)).toEqual(["a", "b"]);
+  });
+
+  it("keeps a run's hold on its container when a run begun inside it ends first", async () => {
+    const gate = deferred();
+    const h: ReturnType<typeof harness> = harness(
+      twoAccounts(),
+      reentrant(
+        () => h,
+        (call) => {
+          // The host polls again while the first run's state store is being created.
+          if (call === 1) h.scheduler.dispatch();
+        },
+      )(),
+    );
+    // The nested run finishes at once; the run it was started from stays in flight.
+    h.accessToken
+      .mockImplementationOnce(async () => "synthetic-token")
+      .mockImplementationOnce(async () => {
+        await gate.promise;
+        return "synthetic-token";
+      });
+    h.scheduler.dispatch();
+    await settle();
+    expect(h.runner).toHaveBeenCalledOnce();
+    expect(accounts(h)).toEqual(["a", "a"]);
+    gate.resolve();
+    // The nested run already cleared the shared in-flight entry, so idle() cannot see the
+    // outer run: let it finish, and the second account then takes the container.
+    await settle();
+    await h.scheduler.idle();
+    expect(accounts(h)).toEqual(["a", "a", "b"]);
+  });
+
+  it("does no I/O for a connection picked as the host clock cancelled the tick", async () => {
+    const control = new AbortController();
+    const stateStore = vi.fn<ConnectorSchedulerOptions["stateStore"]>(() => ({
+      read: async () => undefined,
+      write: async () => undefined,
+    }));
+    const h = harness(undefined, {
+      stateStore,
+      now: () => {
+        control.abort();
+        return AT;
+      },
+    });
+    await h.scheduler.tick(control.signal);
+    expect(stateStore).not.toHaveBeenCalled();
+    expect(h.onRunError).not.toHaveBeenCalled();
+  });
+
+  it("reports a fault as aborted when the host's random source cancelled the tick", async () => {
+    const control = new AbortController();
+    const real = createRegistry();
+    let present = true;
+    const registry = {
+      ...real,
+      adapterById: (id: string) => (present ? real.adapterById(id) : undefined),
+    };
+    const h = harness(undefined, {
+      registry,
+      random: () => {
+        control.abort();
+        return 0;
+      },
+    });
+    present = false;
+    await h.scheduler.tick(control.signal);
+    expect(h.onRunError).toHaveBeenCalledExactlyOnceWith(connection(), "aborted");
+    expect(h.writes).toEqual([]);
+  });
+});

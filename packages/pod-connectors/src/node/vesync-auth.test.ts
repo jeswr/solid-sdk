@@ -434,6 +434,19 @@ describe("VeSync credential and route edges (Claude Fable 5.2)", () => {
     stdin.emit("data", Buffer.from("a\x1bb\x00c\t\r"));
     expect(await prompt).toBe("abc");
   });
+  it("cancels a prompt whose signal aborts while the terminal is being prepared", async () => {
+    const control = new AbortController();
+    vi.mocked(stderr.write).mockImplementationOnce(() => {
+      control.abort();
+      return true;
+    });
+    await expect(hiddenPrompt("Hidden: ", control.signal)).rejects.toMatchObject({
+      kind: "cancelled",
+    });
+    expect(stdin.isRaw).toBe(false);
+    expect(stdin.listenerCount("data")).toBe(0);
+    expect(stdin.listenerCount("close")).toBe(0);
+  });
   it.each([
     ["an empty environment password", { VESYNC_EMAIL: email, VESYNC_PASSWORD: "" }],
     [
