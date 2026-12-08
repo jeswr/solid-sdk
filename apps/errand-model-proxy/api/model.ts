@@ -1,5 +1,11 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-proxyapp)
-import { createModelProxy, createUpstashStores } from "@jeswr/agent-model-anthropic/proxy";
+import {
+  createMemoryRateLimitStore,
+  createMemorySpendStore,
+  createModelProxy,
+  createUpstashStores,
+  type FetchTransport,
+} from "@jeswr/agent-model-anthropic/proxy";
 
 export const modelPath = "/api/model";
 export const maxBodyBytes = 64 * 1024;
@@ -32,16 +38,34 @@ function integer(value: string | undefined, minimum: number) {
   return number;
 }
 
+function configureStores(env: NodeJS.ProcessEnv, fetch: FetchTransport) {
+  const redisUrl = env.UPSTASH_REDIS_REST_URL;
+  const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
+  if (redisUrl === undefined && redisToken === undefined) {
+    if (env.ERRAND_MODEL_ALLOW_MEMORY_STORES !== "1") return undefined;
+    return {
+      rateLimitStore: createMemoryRateLimitStore(),
+      spendStore: createMemorySpendStore(),
+      allowInMemoryStores: true,
+    };
+  }
+
+  // Require the pair and reject ambiguous URLs before assigning the Redis bearer token.
+  if (!redisUrl || !/^https:\/\/[^/@\s\\?#]+(?:\/[^\s\\?#]*)?$/.test(redisUrl)) return undefined;
+  if (!redisToken || !/^[A-Za-z0-9._~+/-]+=*$/.test(redisToken)) return undefined;
+  return {
+    ...createUpstashStores({ url: redisUrl, token: redisToken, fetch, keyPrefix: "errand:model" }),
+    allowInMemoryStores: false,
+  };
+}
+
 function configure(env: NodeJS.ProcessEnv) {
   try {
     const apiKey = env.ERRAND_MODEL_API_KEY;
     const model = env.ERRAND_MODEL_ID;
     const origins = env.ERRAND_MODEL_ORIGINS;
-    const redisUrl = env.UPSTASH_REDIS_REST_URL;
-    const redisToken = env.UPSTASH_REDIS_REST_TOKEN;
-    // Credentials must fit their outbound headers. Keep provider key formats opaque.
+    // The API key must fit its outbound header. Keep the provider key format opaque.
     if (!apiKey || !/^[\x21-\x7e]+$/.test(apiKey)) return undefined;
-    if (!redisToken || !/^[A-Za-z0-9._~+/-]+=*$/.test(redisToken)) return undefined;
     if (!model || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(model) || !origins) return undefined;
 
     const allowedOrigins = origins.split(",").map((origin) => origin.trim());
@@ -52,9 +76,6 @@ function configure(env: NodeJS.ProcessEnv) {
       )
     )
       return undefined;
-
-    // Reject ambiguous URLs before assigning the Redis bearer token to an endpoint.
-    if (!redisUrl || !/^https:\/\/[^/@\s\\?#]+(?:\/[^\s\\?#]*)?$/.test(redisUrl)) return undefined;
 
     const dailyCapMicroDollars = integer(env.ERRAND_MODEL_DAILY_CAP_MICRODOLLARS, 1);
     // A zero input or output rate would leave actual usage unpriced in the reservation.
@@ -68,12 +89,8 @@ function configure(env: NodeJS.ProcessEnv) {
     };
 
     const fetch = globalThis.fetch.bind(globalThis);
-    const { rateLimitStore, spendStore } = createUpstashStores({
-      url: redisUrl,
-      token: redisToken,
-      fetch,
-      keyPrefix: "errand:model",
-    });
+    const stores = configureStores(env, fetch);
+    if (!stores) return undefined;
     return createModelProxy({
       path: modelPath,
       apiKey,
@@ -85,14 +102,15 @@ function configure(env: NodeJS.ProcessEnv) {
       maxTokensCap: 2048,
       maxInFlight: 8,
       maxToolsPerRequest: 12,
+      allowInMemoryStores: stores.allowInMemoryStores,
       rateLimit: {
-        store: rateLimitStore,
+        store: stores.rateLimitStore,
         ipHeader: "x-vercel-forwarded-for",
         windowMs: 60_000,
         maxRequests: 20,
         ipv6PrefixLimit: 100,
       },
-      spend: { store: spendStore, dailyCapMicroDollars, prices },
+      spend: { store: stores.spendStore, dailyCapMicroDollars, prices },
     });
   } catch {
     // Parser exceptions and store initialization errors stay in the server process.

@@ -18,10 +18,16 @@ const settings = {
   ERRAND_MODEL_CACHE_WRITE_PRICE: "3750000",
   UPSTASH_REDIS_REST_URL: "https://redis.example",
   UPSTASH_REDIS_REST_TOKEN: redisToken,
+  ERRAND_MODEL_ALLOW_MEMORY_STORES: undefined,
   VERCEL: undefined,
 };
 
 export const model = settings.ERRAND_MODEL_ID;
+export const memoryConfig = {
+  UPSTASH_REDIS_REST_URL: undefined,
+  UPSTASH_REDIS_REST_TOKEN: undefined,
+  ERRAND_MODEL_ALLOW_MEMORY_STORES: "1",
+};
 
 export function stubConfig(
   overrides: Partial<Record<keyof typeof settings, string | undefined>> = {},
@@ -45,13 +51,13 @@ export const message = {
   stream: true,
 };
 
-export function post(body: Record<string, unknown> = message) {
+export function post(body: Record<string, unknown> = message, ip = "2001:db8::1") {
   return new Request(endpoint, {
     method: "POST",
     headers: {
       origin,
       "content-type": "application/json",
-      "x-vercel-forwarded-for": "2001:db8::1",
+      "x-vercel-forwarded-for": ip,
     },
     body: JSON.stringify(body),
   });
