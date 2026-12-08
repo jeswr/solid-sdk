@@ -4490,6 +4490,9 @@ importers:
       '@types/n3':
         specifier: ^1.26.1
         version: 1.26.1
+      '@vitest/coverage-v8':
+        specifier: ^4.1.11
+        version: 4.1.11(vitest@4.1.11)
       rdf-validate-shacl:
         specifier: ^0.6.5
         version: 0.6.5

@@ -306,6 +306,21 @@ describe("cancellation", () => {
     // The claim is left to expire on its own.
     expect(h.states.get("spotify")?.claims?.fixture).toBeDefined();
   });
+  it("refuses a second built-in loop while one is running", async () => {
+    const controller = new AbortController();
+    const h = harness([]);
+    const scheduler = new ConnectorScheduler({
+      ...h.options,
+      sleep: async () => controller.abort(),
+    });
+    const loop = scheduler.run(controller.signal);
+    await expect(scheduler.run(controller.signal)).rejects.toThrow(
+      "Connector scheduler already running",
+    );
+    await loop;
+    // The first loop released its slot when it ended.
+    await scheduler.run(controller.signal);
+  });
   it("dispatches on the scheduler's own lifetime when the host passes no signal", async () => {
     const h = harness();
     h.scheduler.dispatch();

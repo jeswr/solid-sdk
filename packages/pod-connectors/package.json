@@ -411,7 +411,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
-    "test": "vitest run"
+    "test": "vitest run --coverage"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
@@ -439,6 +439,7 @@
     "@rdfjs/types": "^2.0.1",
     "@types/n3": "^1.26.1",
     "typescript": "^6.0.3",
+    "@vitest/coverage-v8": "^4.1.11",
     "vitest": "^4.1.11"
   }
 }
