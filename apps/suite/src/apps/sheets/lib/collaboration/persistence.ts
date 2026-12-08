@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
 import {
   clearLocalMirrors,
@@ -39,6 +40,15 @@ const CORRUPT_UPDATE = "[y-solid] skipped a corrupt update";
 function permanentReadFailure(error: unknown) {
   const { message } = error as Error;
   return /exceeds max size/.test(message) || /readUpdate .* failed: 403\b/.test(message);
+}
+
+/**
+ * A log listing refused with 401 or 403. Matched on y-solid's message text for the same
+ * reason as permanentReadFailure; an unknown message is never treated as a refusal.
+ */
+function listingRefused(error: unknown) {
+  const { message } = error as Error;
+  return /\] list .* failed: 40[13]\b/.test(message);
 }
 
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
@@ -97,6 +107,18 @@ export class WorkbookCollaboration {
         if (!permanentReadFailure(error)) throw error;
         this.skipped(error as Error);
         return null;
+      }
+    };
+    // A viewer may be able to read workbook.json but not the log (per-resource sharing
+    // where collab/ does not inherit the read grant). Show that viewer the snapshot alone,
+    // exactly like a workbook with no log yet, instead of failing the open.
+    const listUpdates = store.listUpdateUrls.bind(store);
+    store.listUpdateUrls = async () => {
+      try {
+        return await listUpdates();
+      } catch (error) {
+        if (this.readOnly && listingRefused(error)) return [];
+        throw error;
       }
     };
     this.provider = new SolidPersistence({ doc: this.doc, store });

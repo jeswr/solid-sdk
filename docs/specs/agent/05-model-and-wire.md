@@ -1,3 +1,6 @@
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-46) -->
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->
 <!-- AUTHORED-BY Claude Fable 5.2 -->
 # The model and the wire
 
@@ -31,6 +34,36 @@ tool may fold it out of sight.
 - **MW-1. One namespace.** Terms this design defines are in `https://w3id.org/jeswr/awp#`
   (written `awp:`). The ontology, the shapes and the context are versioned together. A
   change to the meaning of a term is a new term or a new context version, never an edit.
+- **MW-1a. New identifiers.** Identifiers minted from this draft on are under
+  `https://answerableagents.org/ns/`: layers, profiles, configurations, versions of the
+  specifications, and the concept schemes of MW-5a. New classes and properties are in
+  `https://answerableagents.org/ns#` (written `ans:`). The terms already in
+  `https://w3id.org/jeswr/awp#` keep their IRIs, because the message context, the reference
+  implementation and its traces use them. Moving them under `https://answerableagents.org/`
+  is planned and is not done in this draft. Until then the new concept schemes take the
+  existing terms as their members and mint no second IRI for a value that has one. There
+  is one exception. A configuration has a new IRI under `https://answerableagents.org/ns/`
+  as well as the older identifier a message header carries, because the older identifier
+  names a mechanism (`signed-ed25519`) and not the configuration the documents define
+  (`baseline`). The description links the two with `ans:carriedAs` and does not say they
+  are the same thing.
+
+  | Kind of thing | Form of the IRI |
+  |---|---|
+  | A class or a property | `https://answerableagents.org/ns#<Term>` |
+  | A concept scheme | `https://answerableagents.org/ns/<list>`, plural, such as `…/ns/reason-codes` |
+  | A new concept | `https://answerableagents.org/ns/<list in the singular>/<identifier>`, such as `…/ns/method/measured`. A group of a scheme is `…/ns/<list>/<group>` |
+  | A layer | `https://answerableagents.org/ns/layer/<layer>` |
+  | A profile | `https://answerableagents.org/ns/profile/<layer>/<profile>` |
+  | One version of a profile | The profile's IRI, then `/<version>` |
+  | One version of a vocabulary | `https://answerableagents.org/ns/vocab/<list>/<version>` |
+  | A parameter | `https://answerableagents.org/ns/parameter/<parameter>` |
+  | A configuration | `https://answerableagents.org/ns/config/<configuration>/<version>` |
+  | A version of a specification | `https://answerableagents.org/ns/spec/<document>/<version>` |
+
+  Things that are described one at a time have an IRI with a path and no fragment, so that
+  each can be fetched on its own. The last part of the path is always the identifier the
+  documents and traces already use, so no identifier is renamed.
 - **MW-2. Reuse before minting.** Where a published term means what is meant, it MUST be
   used, and a new term MUST NOT be defined beside it.
 
@@ -41,6 +74,8 @@ tool may fold it out of sight.
   | Who produced something and how; the record | PROV-O |
   | Purposes and legal bases | Data Privacy Vocabulary |
   | Prices, invoices and payment | schema.org |
+  | A profile, what it is a profile of, and its resources | W3C Profiles Vocabulary (PROF) |
+  | A closed list of named values and how its values relate | SKOS |
 
   Defined here, because nothing published covers them: the message and its kinds, the
   reference to an operation, the basis of a request, the kinds of assurance and what a
@@ -54,7 +89,17 @@ tool may fold it out of sight.
   published term, the ontology says narrower. It MUST NOT state equivalence that does not
   hold.
 - **MW-5. Reason codes are terms.** Each reason code is a named individual with a label.
-  A profile or a suite that adds a reason code adds it the same way.
+  Both domain profiles and layer profiles use this form when they add reason codes.
+- **MW-5a. A closed list is a concept scheme.** A list of named values that this design
+  defines is published as a SKOS concept scheme: each value is a `skos:Concept` with its
+  string as `skos:notation`, a label and a definition, and values are related with
+  `skos:broader`. The string on the wire does not change. A list that a published
+  vocabulary already covers is not minted again (MW-2): its values are mapped with
+  `skos:exactMatch`, `skos:closeMatch` or `skos:broadMatch`, whichever is true (MW-4). The
+  section "The closed lists" says which is which. A scheme that is open to additions says
+  what a receiver does with a value it does not know. An unknown value never widens what is
+  permitted or established. A scheme has a version. A configuration names the versions it
+  fixes (CORE-L-16), and a broader or narrower relation is read from those versions only.
 
 ## The context
 
@@ -91,14 +136,15 @@ that fails gives the verdict `fail` with the reason `malformed` and the detail s
 - **MW-13. Limits first.** Limits on size, depth and the number of unnamed nodes apply
   before parsing. A document with more than 64 unnamed nodes is refused
   (`too-many-blank-nodes`). What an agent creates SHOULD name every node.
-- **MW-14. The core is another party.** What a core produces is read by MW-10 to MW-13
-  like any document from outside. A gate MUST NOT take an object from the core on trust
-  (CORE-OUT-1, CORE-OUT-2).
+- **MW-14. The core is another party.** An agent MUST NOT take an object from the core on
+  trust (CORE-E-5). What the core proposes is tested as the action it would be. In an
+  implementation that claims Answerable Decision Semantics, what a core produces is read by
+  MW-10 to MW-13 like any document from outside (CORE-OUT-1, CORE-OUT-2).
 
 ## Canonical forms, digests and proofs
 
 A digest always names one document: a message, a statement, a mandate, an offer, the
-message an approval is bound to, an entry in the record. The authenticity suite of the
+message an approval is bound to, an entry in the record. The authenticity profile of the
 configuration says which canonical form the digest and the proof use. No other part of an
 agent needs to know which is in use.
 
@@ -108,7 +154,7 @@ agent needs to know which is in use.
   of MW-9 to MW-11: the context is inside the signed bytes, it is a pinned context, and
   every name is defined, so the signed bytes have exactly one meaning. A verifier MUST
   check the proof over the bytes first and convert after. A document that has been written
-  out again in another form no longer verifies under this suite.
+  out again in another form no longer verifies under this profile.
 - **MW-16. Signed graph** (`data-integrity`). The canonical form is RDF Dataset
   Canonicalization 1.0 over the document's graph, and the proof is a Data Integrity proof.
   A document can be written out again in any form that keeps the graph, with names in any
@@ -118,16 +164,23 @@ agent needs to know which is in use.
   graph of their own. A text form that cannot carry named graphs, such as Turtle, does not
   carry the whole signed document. A lossless copy uses TriG or N-Quads. Turtle MAY be used
   to show the content of a message to a person.
-- **MW-18. One digest per suite.** Within a conversation, every digest uses the canonical
-  form of the conversation's authenticity suite. An approval is bound to the digest, in
+- **MW-18. One digest per profile.** Within a conversation, every digest uses the canonical
+  form of the conversation's authenticity profile. An approval is bound to the digest, in
   that form, of the exact message that would be sent (CORE-OUT-7).
 
 ## Inside an agent
 
-- **MW-19. Checks read the graph.** Every check of both gates, and every mechanism a check
+The clauses in this section, MW-19 to MW-22, describe the inside of an agent. They apply to
+an implementation that claims Answerable Decision Semantics. Another party cannot observe
+them. Any other engine owes the result they protect: what it decides, and the reason it
+gives, do not depend on how a message was laid out as bytes.
+
+- **MW-19. Checks read the graph.** This clause applies to an implementation that claims
+  Answerable Decision Semantics. Every check of both gates, and every mechanism a check
   calls, reads through typed access to the graph: the message, the statements it carries,
   the mandate's rules, the terms. A check MUST NOT read a parsed JSON object, and MUST NOT
-  build a statement by joining strings.
+  build a statement by joining strings. For any other engine the result is what counts: its
+  decisions are the ones the graph supports, however the JSON was laid out.
 - **MW-20. One reader, one writer.** Bytes become a graph in one place and a graph becomes
   bytes in one place. Everything else in the agent handles graphs.
 - **MW-21. What is stored is the graph.** The agent's memory, its policies and its record
@@ -137,6 +190,42 @@ agent needs to know which is in use.
   another MUST NOT change the decision, the reason, or the order of the checks. An
   implementation that changes representation SHOULD keep the sequence of verdicts from
   before and compare.
+
+## The closed lists
+
+Every list of named values in these documents, and how it is published. "Scheme" means a
+SKOS concept scheme in
+[`answerable-registries.ttl`](../../../packages/agent-reference/vocab/answerable-registries.ttl)
+or
+[`answerable-profiles.ttl`](../../../packages/agent-reference/vocab/answerable-profiles.ttl).
+The members of a scheme are the existing `awp:` terms where they exist.
+
+| List | Where it is defined | Published as | Open to additions |
+|---|---|---|---|
+| Reason codes | Answerable Core, section 9 | Scheme `…/ns/reason-codes`, groups as top concepts. Codes added by profiles: `…/ns/reason-codes/reference` | Yes, narrower than a registry concept. On the wire only a code the context lists is sent. An unknown code is read through its known broader concepts and never as a pass (CORE-X-2 to CORE-X-3) |
+| Results of a question | Answerable Core, section 5.3 | Scheme `…/ns/results` | No |
+| Verdicts | Answerable Decision Semantics, section 5.1 | Scheme `…/ns/verdicts`, each narrower than one result | No. Another engine defines its own verdicts, narrower than the results |
+| Outcomes | Answerable Core, section 5.3 | Scheme `…/ns/outcomes` | No |
+| Kinds of message | Answerable Core, section 4.2 | Scheme `…/ns/message-kinds` | Yes, by a domain profile. An unknown kind is `unsupported-kind`; there is no fallback |
+| Checks and trace check identifiers | Answerable Decision Semantics; the reference architecture | Scheme `…/ns/checks`: inbound, outbound, settlement | No |
+| Layers | Answerable Core, section 8.1 | Scheme `…/ns/layers`; settlement is narrower than commitments | No |
+| Profiles | The layer documents | `prof:Profile` descriptions (CORE-L-14). Not a scheme: a profile is a specification, not a value | Yes, by registration (CORE-L-5) |
+| Profile status | The profile tables | Scheme `…/ns/profile-statuses` | No |
+| Configurations | The baseline document; the conformance document | Descriptions in RDF (CORE-L-16) | Yes |
+| Ways of assuring a derived statement | Derived data, section 5 | Scheme `…/ns/assurances` | No |
+| Methods of production | Reliance, `precedence-rules` | Scheme `…/ns/methods`, each with its PROV-O reading | Yes, by a domain profile, narrower than a listed method. An unknown method is never accepted (RL-9) |
+| Provenance terms | Derived data (DER-8); reliance | PROV-O, reused as it is. No scheme | Not ours to extend |
+| Actions in terms of use | Usage control, `odrl-rules` | ODRL 2.2 actions, reused. Scheme `…/ns/uses` holds our names and the mapping, with ODRL's hierarchy. The collection `…/ns/uses/explicit` marks `share` | Yes, narrower than a listed action. Prohibitions follow the hierarchy; a permission never reaches sharing by inheritance (UC-10) |
+| Constraints and duties in terms of use | Usage control, `odrl-rules` | ODRL 2.2 left operands and actions, reused as they are. No scheme | By a usage control profile |
+| Purposes | Usage control; each domain profile | Scheme `…/ns/purposes`, mapped to the Data Privacy Vocabulary. A domain profile adds its own scheme, such as `…/ns/purposes/mortgage` | Yes, narrower than a listed purpose. A prohibition on any broader purpose applies (UC-11) |
+| How content is conveyed: by value, by reference (Answerable Core, section 4.3) | Answerable Core, section 4.3 | Not a list of its own. Each form is a data access profile (`by-value`, `by-reference-solid`), so it has a profile IRI | By registering a data access profile |
+| The basis of a request (`agreement`, `public`, `represented`, `grant`, `invocation`) | The message model | Left as named individuals of the class `awp:BasisKind` in the ontology, with a label and a definition each. The message shape closes the list. No value is broader than another, so a scheme would add nothing | No. A new basis is a new context version |
+| Roles of evidence, kinds of grant, what a proof binds, conclusions about an effect | The message model; derived data (DER-13a) | Left as named individuals of `awp:EvidenceRole`, `awp:GrantKind`, `awp:ProofBinding` and `awp:OutcomeConclusion`, for the same reason | No |
+| Kinds of claim, rules and operations | Each domain profile | Left to the domain profile's own vocabulary (SM-1). They are content, and the shared meaning layer already governs them | By the domain profile |
+| Approval levels | Delegated authority, `mandate-signed` | Left as a list of three in the profile. Its order is not a broader and narrower relation, and lining it up with national schemes is an open question there | No |
+| Maturity of what a profile builds on | The profile tables | Left as prose. The cells combine several standards and are not used by any check | |
+| Parts of an agent and kinds of trace event | Conformance, section 1 | Left as strings of the trace format. They describe the reference architecture, which is not normative | No |
+| Detail codes of a reading failure (`context-not-accepted`, `undefined-term`, `too-many-blank-nodes`) | MW-10 to MW-13 | Left as detail strings. On the wire all three are the reason code `malformed` | No |
 
 ## What a developer sees
 

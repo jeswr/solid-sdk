@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { selectionReducer } from "../../src/apps/tasks/state/selection";
 import { tasksCommand, viewModeShortcut } from "../../src/apps/tasks/state/shortcuts";
@@ -17,6 +18,9 @@ describe("Tasks shortcuts", () => {
     ["d", { type: "due" }],
     ["l", { type: "labels" }],
     ["r", { type: "repeat" }],
+    ["a", { type: "add" }],
+    ["s", { type: "section" }],
+    ["v", { type: "project" }],
     ["Delete", { type: "delete" }],
     ["Backspace", { type: "delete" }],
     ["t", { type: "reschedule", days: 0 }],

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)
@@ -31,7 +32,7 @@ const xsdString = "http://www.w3.org/2001/XMLSchema#string";
 const read = (path: string) => readFileSync(join(root, path), "utf8");
 
 it("checks migration and the pre-migration engine-object digests", () => {
-  expect(checkMigration()).toBe(163);
+  expect(checkMigration()).toBe(164);
 });
 
 it("detects reordering steps appended by a keyed branch patch", async () => {

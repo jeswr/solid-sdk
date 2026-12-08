@@ -11,7 +11,7 @@ import {
 } from "./auxiliary.js";
 import { StorageError, storageErrorFrom } from "./errors.js";
 import { discard, mediaTypeOf, readResultFrom, scoped, send } from "./http.js";
-import { paginate, throwIfAborted } from "./internal.js";
+import { paginate, throwIfAborted, unverifiedCreate } from "./internal.js";
 import { jsonBody, type LwsBackendOptions, linksetOf } from "./lws-backend.js";
 import {
   applyQuadPatch,
@@ -403,9 +403,9 @@ export function lwsWrites(
       try {
         head = await client().head(dest, { signal: opts.signal, revalidate: true });
         throwIfAborted("POST", parent, opts.signal);
-      } catch {
+      } catch (cause) {
         throwIfAborted("POST", parent, opts.signal);
-        throw unverified();
+        throw unverifiedCreate(parent, dest, cause);
       }
       const typeLinks = head.links.get("type") ?? [];
       const types = new Set(typeLinks.map((link) => link.target));

@@ -1,8 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { applyResolvedTheme, readStoredTheme, resolveTheme } from '@jeswr/solid-elements';
 import type { FieldCategory } from '../content/formfill/detect';
 import { FIELD_LABELS } from '../shared/formfill';
 import type { FormFillPreview, FormFillPreviewRequest } from '../shared/messages';
+
+/** Why the Address card is missing; the saved address is never guessed from elsewhere. */
+const ADDRESS_NOTICES: Record<NonNullable<FormFillPreview['addressNotice']>, string> = {
+  unreadable:
+    'No address is offered. The saved facts in your pod could not all be read, so the current address could not be confirmed. Try again later.',
+  'over-budget':
+    'No address is offered. Your pod holds more saved facts than could be checked in time, so the current address could not be confirmed.',
+};
 
 async function main(): Promise<void> {
   applyResolvedTheme(resolveTheme(readStoredTheme() ?? 'system'));
@@ -71,6 +80,7 @@ async function main(): Promise<void> {
     loading = true;
     fill.disabled = true;
     error.hidden = true;
+    document.getElementById('address-notice')!.hidden = true;
     error.textContent = '';
     try {
       const view = (await chrome.runtime.sendMessage({
@@ -138,6 +148,9 @@ async function main(): Promise<void> {
         group.append(list);
         container.append(group);
       }
+      const notice = document.getElementById('address-notice')!;
+      notice.textContent = view.addressNotice ? ADDRESS_NOTICES[view.addressNotice] : '';
+      notice.hidden = !view.addressNotice;
       document.getElementById('empty')!.hidden = view.values.length > 0;
       loading = false;
       updateFill();

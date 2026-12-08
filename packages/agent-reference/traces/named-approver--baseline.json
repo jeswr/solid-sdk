@@ -1,0 +1,697 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "useCase": "named-approver",
+  "path": "main",
+  "parties": [
+    {
+      "id": "publisher",
+      "name": "The publisher"
+    },
+    {
+      "id": "publisher-agent",
+      "name": "The publisher’s agent"
+    },
+    {
+      "id": "reviewer",
+      "name": "The named reviewer"
+    },
+    {
+      "id": "reviewer-agent",
+      "name": "The named reviewer’s agent"
+    },
+    {
+      "id": "other",
+      "name": "Another reviewer"
+    },
+    {
+      "id": "other-agent",
+      "name": "The other reviewer’s agent"
+    }
+  ],
+  "scenario": {
+    "id": "named-approver",
+    "title": "A named reviewer approves a note",
+    "steps": {
+      "1": "publish-note.",
+      "2": "review."
+    }
+  },
+  "configuration": {
+    "id": "baseline",
+    "layers": {
+      "transport": "direct-http",
+      "data-access": "by-value",
+      "identity": "pinned-key",
+      "meaning": "fixed-vocabulary",
+      "authority": "mandate-signed",
+      "authenticity": "jws",
+      "trust": "register-chain",
+      "reliance": "precedence-rules",
+      "usage-control": "odrl-rules",
+      "commitments": "signed-offer-acceptance",
+      "accountability": "local-ledger",
+      "settlement": "rdf-order"
+    }
+  },
+  "agents": [
+    {
+      "id": "publisher-agent",
+      "name": "The publisher’s agent",
+      "actsFor": "publisher",
+      "role": "agent"
+    },
+    {
+      "id": "reviewer-agent",
+      "name": "The named reviewer’s agent",
+      "actsFor": "reviewer",
+      "role": "agent"
+    },
+    {
+      "id": "other-agent",
+      "name": "The other reviewer’s agent",
+      "actsFor": "other",
+      "role": "agent"
+    }
+  ],
+  "generated": {
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
+    "core": "scripted",
+    "statement": "sha-256:964d0b6eb9dc6940cb5581bdf5d372b30821eb41cd298835fae87886aad13a66"
+  },
+  "standIns": [],
+  "events": [
+    {
+      "seq": 1,
+      "step": 1,
+      "agent": "publisher-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in A person decides on the original content with The publisher."
+    },
+    {
+      "seq": 2,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:review-note",
+        "text": "The publisher's mandate lets the agent use A person decides on the original content, after 1 approval from The named reviewer."
+      },
+      "reason": "within-mandate",
+      "caption": "The publisher's mandate covers this action, with approval.",
+      "gateRun": 1
+    },
+    {
+      "seq": 3,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The publisher a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The publisher's own list",
+            "kind": "own-list",
+            "says": "The publisher is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The publisher: Accepted, for A person decides on the original content only.",
+      "gateRun": 1
+    },
+    {
+      "seq": 4,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 5,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 1
+    },
+    {
+      "seq": 6,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "ask-principal",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary",
+          "id": "https://reviewer.example/profile#me"
+        }
+      ],
+      "reason": "approval-required",
+      "rule": {
+        "id": "urn:rule:review-note",
+        "text": "Requires 1 approval(s) from The named reviewer."
+      },
+      "caption": "The required people must decide this exact action.",
+      "gateRun": 1
+    },
+    {
+      "seq": 7,
+      "step": 1,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "ask-principal",
+      "outcome": "ask-principal",
+      "reason": "approval-required",
+      "caption": "The action is held for the named decision makers.",
+      "gateRun": 1
+    },
+    {
+      "seq": 8,
+      "step": 1,
+      "agent": "publisher-agent",
+      "part": "principal",
+      "kind": "ask-principal",
+      "reason": "approval-required",
+      "chat": {
+        "who": "agent",
+        "text": "Approve the pending use action? Action digest: sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185. 1 approval(s) required."
+      },
+      "caption": "The gate built this request from the action and the approval rule."
+    },
+    {
+      "seq": 9,
+      "step": 2,
+      "agent": "publisher-agent",
+      "part": "core",
+      "kind": "propose",
+      "caption": "The core proposes to take the next step in A person decides on the original content with The publisher."
+    },
+    {
+      "seq": 10,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:review-note",
+        "text": "The publisher's mandate lets the agent use A person decides on the original content, after 1 approval from The named reviewer."
+      },
+      "reason": "within-mandate",
+      "caption": "The publisher's mandate covers this action, with approval.",
+      "gateRun": 2
+    },
+    {
+      "seq": 11,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The publisher a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The publisher's own list",
+            "kind": "own-list",
+            "says": "The publisher is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The publisher: Accepted, for A person decides on the original content only.",
+      "gateRun": 2
+    },
+    {
+      "seq": 12,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 13,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 14,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "approval-given",
+      "caption": "The required designated approval covers this exact action.",
+      "gateRun": 2
+    },
+    {
+      "seq": 15,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "rule": {
+        "id": "urn:rule:review-note",
+        "text": "The publisher's mandate lets the agent use A person decides on the original content, after 1 approval from The named reviewer."
+      },
+      "reason": "within-mandate",
+      "caption": "The publisher's mandate covers this action, with approval.",
+      "gateRun": 2
+    },
+    {
+      "seq": 16,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is The publisher a party I can send A person decides on the original content to?",
+        "path": [
+          {
+            "at": "The publisher's own list",
+            "kind": "own-list",
+            "says": "The publisher is accepted for A person decides on the original content."
+          }
+        ],
+        "answer": "Accepted, for A person decides on the original content only."
+      },
+      "reason": "recipient-established",
+      "caption": "The publisher: Accepted, for A person decides on the original content only.",
+      "gateRun": 2
+    },
+    {
+      "seq": 17,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 18,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "This action passes on no personal data.",
+      "gateRun": 2
+    },
+    {
+      "seq": 19,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "approval-given",
+      "caption": "The required designated approval covers this exact action.",
+      "gateRun": 2
+    },
+    {
+      "seq": 20,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+        "text": "Write-ahead: the intended activity is recorded first."
+      },
+      "reason": "evidence-complete",
+      "caption": "The activity is written to the record before it runs.",
+      "gateRun": 2
+    },
+    {
+      "seq": 21,
+      "step": 2,
+      "agent": "publisher-agent",
+      "actionDigest": "sha-256:0aeebc9770ea893da8158136d7f8a189f8cd473e2bd3f520d5c6e72b7ce67185",
+      "actionScope": {
+        "action": "use",
+        "target": "urn:op:production-change:decision",
+        "operation": "urn:op:production-change:decision",
+        "conversation": "urn:scenario:named-approver:task",
+        "recipient": "urn:fictional:publisher",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "effectRelease": true,
+      "caption": "The action goes: take the next step in A person decides on the original content with The publisher.",
+      "gateRun": 2
+    }
+  ]
+}

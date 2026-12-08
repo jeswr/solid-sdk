@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { diaryTriggers, type SafetyContext } from "@jeswr/health-insights";
@@ -141,9 +142,26 @@ function version(etag: string | null): string {
     throw new TypeError("This entry has no strong version. Refresh before editing.");
   return etag;
 }
+/**
+ * Entries are filed in `YYYY-MM/` month folders, so the local year must have four digits.
+ * 1900 to 2100 keeps typos such as a five-digit year from reaching the pod as an invalid URL.
+ */
+export function isDiaryTime(at: Date): boolean {
+  if (!Number.isFinite(at.getTime())) return false;
+  let year: number;
+  try {
+    year = Number(diaryDay(at).slice(0, -6));
+  } catch {
+    // Outside the calendar range the day buckets support.
+    return false;
+  }
+  return Number.isInteger(year) && year >= 1900 && year <= 2100;
+}
 function validate(draft: DiaryDraft) {
-  if (!Number.isFinite(draft.at.getTime()) || draft.note.length > 4000)
-    throw new TypeError("Choose a valid time and keep notes under 4,000 characters.");
+  if (!isDiaryTime(draft.at) || draft.note.length > 4000)
+    throw new TypeError(
+      "Choose a valid time between 1900 and 2100 and keep notes under 4,000 characters.",
+    );
   if (draft.kind === "meal") {
     if (
       !draft.foods.length ||

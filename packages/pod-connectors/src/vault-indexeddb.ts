@@ -71,16 +71,141 @@ async function wrappingKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): P
   }
 }
 
+/**
+ * The Pod owner's WebID, checked: an absolute http(s) IRI without credentials. It is used
+ * verbatim: two spellings of one WebID are two vaults.
+ */
+function vaultOwner(owner: unknown): string {
+  if (
+    typeof owner !== "string" ||
+    owner.length > 2048 ||
+    // No whitespace, control characters or lone surrogates.
+    Array.from(owner).some((char) => {
+      const code = char.charCodeAt(0);
+      return (
+        code <= 0x20 ||
+        (code >= 0x7f && code <= 0x9f) ||
+        (code >= 0xd800 && code <= 0xdfff && char.length === 1)
+      );
+    }) ||
+    !URL.canParse(owner)
+  )
+    throw new ConnectorVaultError();
+  const url = new URL(owner);
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password)
+    throw new ConnectorVaultError();
+  return owner;
+}
+
+const DATABASE_PREFIX = "pod-connectors-vault";
+
+/**
+ * The database of one Pod owner. The name carries the SHA-256 digest of the owner's WebID, so
+ * two owners signed in to the same browser profile never open the same vault and
+ * `indexedDB.databases()` does not list WebIDs in clear. The digest is not a secret: anyone who
+ * already knows a WebID can compute it.
+ */
+async function ownerDatabaseName(owner: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(owner));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0"));
+  return JSON.stringify([DATABASE_PREFIX, 1, hex.join("")]);
+}
+
+/**
+ * The single database every release before owner-scoped vaults opened by default. It may still
+ * hold encrypted refresh credentials and their key.
+ */
+export const LEGACY_VAULT_DATABASE_NAME = "pod-connectors-vault";
+
+/** Options for {@link deleteLegacyVaultDatabases}. */
+export interface LegacyVaultCleanupOptions {
+  /**
+   * Database names the host passed to the earlier `new IndexedDbVaultStore(name)` constructor,
+   * deleted in addition to {@link LEGACY_VAULT_DATABASE_NAME}. At most 64.
+   */
+  readonly names?: readonly string[];
+  readonly factory?: IDBFactory;
+}
+
+/**
+ * Delete the browser vault databases that earlier releases left behind. Those databases were
+ * shared by every Pod owner on the profile; the owner-scoped store cannot open them, so their
+ * ciphertexts and key would otherwise stay in the profile for good.
+ *
+ * Best effort: it never throws. It answers true only when the browser confirmed every deletion
+ * (a database that does not exist counts as deleted). It answers false when a deletion failed,
+ * is blocked by another tab that still has the database open (the browser then deletes it once
+ * that tab closes it), or a name was refused. Names of the current owner-scoped format are
+ * refused, so this never deletes a live vault.
+ *
+ * Deleting does not revoke anything at the provider: the refresh credentials stay valid until
+ * the user reconnects or revokes them there.
+ */
+export async function deleteLegacyVaultDatabases(
+  options: LegacyVaultCleanupOptions = {},
+): Promise<boolean> {
+  try {
+    const factory = options?.factory ?? globalThis.indexedDB;
+    const extra = options?.names ?? [];
+    if (!Array.isArray(extra) || extra.length > 64) return false;
+    const names = new Set<string>([LEGACY_VAULT_DATABASE_NAME]);
+    let complete = true;
+    for (const name of extra) {
+      // The earlier constructor accepted 1 to 256 characters.
+      if (
+        typeof name !== "string" ||
+        !name.length ||
+        name.length > 256 ||
+        name.startsWith(`["${DATABASE_PREFIX}"`)
+      )
+        complete = false;
+      else names.add(name);
+    }
+    const results = await Promise.all(
+      Array.from(
+        names,
+        (name) =>
+          new Promise<boolean>((resolve) => {
+            try {
+              const request = factory.deleteDatabase(name);
+              request.onsuccess = () => resolve(true);
+              request.onerror = request.onblocked = () => resolve(false);
+            } catch {
+              resolve(false);
+            }
+          }),
+      ),
+    );
+    return complete && results.every(Boolean);
+  } catch {
+    return false;
+  }
+}
+
 /** Ciphertexts and a structured-cloned, non-extractable CryptoKey share one database.
- * Use a distinct database name for each host/owner. Without a passphrase, anyone with a copy
+ * Each store belongs to one Pod owner: the constructor requires the signed-in owner's WebID and
+ * fails closed without one. The database name holds a digest of that WebID, computed on first
+ * use. Without a passphrase, anyone with a copy
  * of the browser profile, or script on the same origin, can use the key to decrypt records;
  * non-extractable only prevents exporting the raw key bytes.
  */
 export class IndexedDbVaultStore implements VaultStore {
   private database: Promise<IDBDatabase> | undefined;
+  private readonly owner: string;
+  private named: Promise<string> | undefined;
+  /** The database name, derived from the owner on first use. */
+  private async name(): Promise<string> {
+    try {
+      this.named ??= ownerDatabaseName(this.owner);
+      return await this.named;
+    } catch {
+      this.named = undefined;
+      throw new ConnectorVaultError();
+    }
+  }
   async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     vaultKey(id);
-    const name = JSON.stringify(["pod-connectors-vault", this.name, id]);
+    const name = JSON.stringify(["pod-connectors-vault", await this.name(), id]);
     if (globalThis.navigator?.locks) return globalThis.navigator.locks.request(name, fn);
     let mutex = mutexes.get(this.factory);
     if (!mutex) {
@@ -89,19 +214,23 @@ export class IndexedDbVaultStore implements VaultStore {
     }
     return mutex.withLock(name, fn);
   }
+  /**
+   * @param owner The Pod owner's WebID (an absolute http(s) IRI without credentials). There is
+   *   no default: a missing or malformed owner throws the generic vault error.
+   */
   constructor(
-    private readonly name = "pod-connectors-vault",
+    owner: string,
     private readonly factory: IDBFactory = globalThis.indexedDB,
   ) {
-    if (typeof name !== "string" || !name.length || name.length > 256)
-      throw new ConnectorVaultError();
+    this.owner = vaultOwner(owner);
   }
 
   private async db(): Promise<IDBDatabase> {
     try {
+      const name = await this.name();
       if (!this.database)
         this.database = new Promise((resolve, reject) => {
-          const request = this.factory.open(this.name, 1);
+          const request = this.factory.open(name, 1);
           let rejected = false;
           request.onupgradeneeded = () => {
             try {

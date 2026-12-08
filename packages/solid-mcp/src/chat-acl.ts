@@ -6,7 +6,7 @@ import type { Store } from "n3";
 import { requirePodScopedWriteUrl } from "./auth.js";
 import { parseBoundedRdf } from "./bounded-rdf.js";
 import { requireDataMutationPath, strongWriteEtag } from "./generic-mutation.js";
-import { PodOutput } from "./output.js";
+import { CHAT_ACP_UNSUPPORTED, PodOutput } from "./output.js";
 import type { PodConditions, PodPort } from "./pod-port.js";
 
 const unavailable = () => new Error("Chat protection unavailable");
@@ -28,6 +28,8 @@ export function chatAclAccess(pod: PodPort) {
     const target = scoped(url);
     requireDataMutationPath(target);
     const metadata = await output.head(target);
+    // ACP discovery suppresses the WAC link; name the unsupported model, still without writing.
+    if (!metadata.acl && metadata.acr?.length) throw new Error(CHAT_ACP_UNSUPPORTED);
     if (!metadata.acl || !metadata.auxiliaryResources?.includes(metadata.acl)) throw unavailable();
     const acl = scoped(metadata.acl);
     if (acl === target || /\.(acr|meta)\/*$/iu.test(acl)) throw unavailable();

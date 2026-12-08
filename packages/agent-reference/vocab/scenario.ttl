@@ -1,3 +1,4 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29e)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29c)
@@ -1609,7 +1610,7 @@ awps:person a rdf:Property;
     rdfs:range rdfs:Resource.
 awps:personDecisions a rdf:Property;
     rdfs:label "person decisions";
-    rdfs:comment "Records person decisions in the authored fixture.";
+    rdfs:comment "Records decisions requiring human judgment. The mandate authorizes the approver.";
     rdfs:domain rdfs:Resource;
     rdfs:range rdf:List.
 awps:personMayRelyOn a rdf:Property;

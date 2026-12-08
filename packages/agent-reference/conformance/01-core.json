@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-09); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36d); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38h); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43); AUTHORED-BY Claude Fable 5.2 (Brief 60-45); AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "01-core.md",
   "requirements": [
@@ -254,695 +254,318 @@
       "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged."
     },
     {
-      "id": "CORE-C-1",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
-      "tests": ["test/traces.test.ts", "test/confinement.test.ts", "test/engine.test.ts"],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-main--profile-key-swapped--identity-webid.json"
-      ],
-      "reasons": [],
-      "note": "The gates sequence the checks and stop processing before source assessment when integrity fails."
-    },
-    {
-      "id": "CORE-C-2",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/common.ts"],
-      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-over-ask--baseline.json"],
-      "reasons": [],
-      "note": "Admission and release require pass or reasoned not-applicable verdicts from every applicable check."
-    },
-    {
-      "id": "CORE-C-3",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/gates/quality.ts"],
-      "tests": [
-        "test/terms-rulings.test.ts",
-        "test/trust-federation-mortgage.test.ts",
-        "test/usage-model.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--chain-with-a-gap--trust-federation.json",
-        "expenses--baseline.json"
-      ],
-      "reasons": ["indeterminate-policy"],
-      "note": "The gates keep indeterminate results from becoming permission and can seek a remedy or approval when allowed."
-    },
-    {
-      "id": "CORE-C-4",
-      "status": "met",
-      "code": ["src/gates/common.ts", "src/gates/inbound.ts", "src/gates/outbound.ts"],
-      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": ["no-action", "no-claims", "no-data", "no-personal-data", "established-earlier"],
-      "note": "The gate emits explicit reasons for checks that do not apply or use an earlier verified determination."
-    },
-    {
-      "id": "CORE-C-5",
+      "id": "CORE-E-1",
       "status": "partly",
-      "code": ["src/gates/common.ts", "src/trace/recorder.ts"],
-      "tests": ["test/traces.test.ts", "test/confinement.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "mortgage-main--trust-federation.json"],
-      "reasons": [],
-      "note": "Verdicts carry registry reason codes and clause refs, and settlement checks cite their commitments clauses (CM-10 to CM-15), but refs from every other layer name only the core clause, not the layer clause applied."
-    },
-    {
-      "id": "CORE-C-6",
-      "status": "partly",
-      "code": [
-        "src/runtime/agent.ts",
-        "src/runtime/operations.ts",
-        "src/runtime/transmission.ts",
-        "src/gates/outbound.ts"
-      ],
-      "tests": [
-        "test/outside-effect-actions.test.ts",
-        "test/seam-scenarios.test.ts",
-        "test/approval-release.test.ts"
-      ],
-      "traces": ["mortgage-injected-fee--baseline.json"],
-      "reasons": [],
-      "note": "The runtime keeps signing and release behind the gate API, but evidence does not establish isolation from arbitrary code sharing the host process."
-    },
-    {
-      "id": "CORE-IN-1",
-      "status": "met",
       "code": [
         "src/gates/inbound.ts",
         "src/gates/common.ts",
         "src/wire/jws-compact.ts",
-        "src/wire/authenticity.ts"
+        "src/runtime/agent.ts",
+        "src/suites/trust-federation.ts",
+        "src/mechanisms/authority-chain.ts",
+        "src/mechanisms/mandate-status.ts",
+        "src/gates/quality.ts",
+        "src/mechanisms/policy-engine.ts",
+        "src/derive/rules.ts"
       ],
       "tests": [
         "test/wire.test.ts",
         "test/webid.test.ts",
-        "test/did.test.ts",
+        "test/runtime-graph-ingress.test.ts",
         "test/engine.test.ts",
-        "test/refusal-scenarios.test.ts"
+        "test/trust-federation-mortgage.test.ts",
+        "test/trust-index-proofs.test.ts",
+        "test/authority-chain.test.ts",
+        "test/mandate-status.test.ts",
+        "test/terms-rulings.test.ts",
+        "test/usage-model.test.ts",
+        "test/quality-rdf.test.ts",
+        "test/claim-failures.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--profile-key-swapped--identity-webid.json",
-        "mortgage-main--graph-reordered--authenticity-data-integrity.json",
-        "salary-account-change--branch-1--baseline.json",
-        "mortgage-envelope-refusals--malformed--baseline.json",
-        "mortgage-unpinned-key--unknown-key--baseline.json"
-      ],
-      "reasons": [
-        "intact",
-        "malformed",
-        "unsigned-not-allowed",
-        "unknown-key",
-        "bad-signature",
-        "sender-key-mismatch"
-      ],
-      "note": "Integrity verifies proofs against independently sourced keys and publishes failures for an unpinned signer, malformed or unsigned input, invalid signatures and a sender key mismatch."
-    },
-    {
-      "id": "CORE-IN-2",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
-      "tests": [
-        "test/runtime-graph-ingress.test.ts",
-        "test/engine.test.ts",
-        "test/scenario-runs.test.ts",
-        "test/refusal-scenarios.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
         "mortgage-replay--baseline.json",
-        "mortgage-envelope-refusals--wrong-audience--baseline.json",
-        "mortgage-envelope-refusals--expired--baseline.json",
-        "mortgage-envelope-refusals--not-yet-valid--baseline.json",
-        "mortgage-envelope-refusals--lifetime-too-long--baseline.json"
+        "mortgage-main--federation-business-only--trust-federation.json",
+        "mortgage-main--mandate-suspended--authority-mandate-credential.json",
+        "mortgage-withdrawn-mandate--baseline.json",
+        "wearable-data--branch-1--baseline.json",
+        "no-training-terms--branch-1--baseline.json",
+        "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json",
+        "benefit-claim--branch-1--baseline.json"
       ],
-      "reasons": [
-        "wrong-audience",
-        "expired",
-        "not-yet-valid",
-        "lifetime-too-long",
-        "replay-conflict"
-      ],
-      "note": "Time, audience and replay checks run, and published runs refuse a wrong audience, an expired, not-yet-valid or over-long window and changed content under a seen identifier."
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on what is established before content is admitted through CORE-IN-1, CORE-IN-2, CORE-IN-4, CORE-IN-7, CORE-IN-10 and CORE-IN-13, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-4, CORE-IN-7 and CORE-IN-13 remain."
     },
     {
-      "id": "CORE-IN-3",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
+      "id": "CORE-E-2",
+      "status": "partly",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/runtime/agent.ts",
+        "src/runtime/operations.ts",
+        "src/domains/purpose-store.ts",
+        "src/gates/outbound.ts"
+      ],
       "tests": [
         "test/engine.test.ts",
         "test/claim-failures.test.ts",
-        "test/configuration-matrix.test.ts"
+        "test/admitted-facts.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/branch-comparison.test.ts"
       ],
-      "traces": ["mortgage-main--profile-key-swapped--identity-webid.json"],
+      "traces": [
+        "mortgage-main--profile-key-swapped--identity-webid.json",
+        "mortgage-main--baseline.json",
+        "benefit-claim--needed-claim-left-out--baseline.json",
+        "false-but-signed--baseline.json",
+        "benefit-claim--branch-1--baseline.json",
+        "sell-a-car--branch-1--baseline.json"
+      ],
       "reasons": [],
-      "note": "The inbound gate stops malformed or untrusted delivery before any core, memory or substantive reply path."
+      "note": "The engine meets this outcome obligation on content that is not admitted having no effect through CORE-IN-3, CORE-IN-16, CORE-IN-17 and CORE-IN-20, whose rows carry the detailed evidence, and the RL-8 exception is exercised only through the rows of the reliance document."
     },
     {
-      "id": "CORE-IN-4",
-      "status": "partly",
-      "code": [
-        "src/gates/inbound.ts",
-        "src/gates/common.ts",
-        "src/suites/trust-federation.ts",
-        "src/derive/rules.ts"
-      ],
-      "tests": [
-        "test/trust-federation-mortgage.test.ts",
-        "test/trust-index-proofs.test.ts",
-        "test/capabilities.test.ts",
-        "test/derive.test.ts",
-        "test/mortgage-suite-scenarios.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-main--federation-business-only--trust-federation.json",
-        "mortgage-main--stranger--trust-pinned-list.json",
-        "mortgage-income-answer--answer-from-non-source--baseline.json"
-      ],
-      "reasons": [
-        "source-accepted",
-        "source-not-authoritative",
-        "source-unknown",
-        "deriver-not-accepted"
-      ],
-      "note": "The daemon cannot use a verified register answer for the claim-source decision because its source resolver does not receive the effective reliance purpose.",
-      "bead": "sst-ans.321"
-    },
-    {
-      "id": "CORE-IN-5",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/common.ts", "src/mechanisms/trust.ts"],
-      "tests": ["test/trust-federation-mortgage.test.ts", "test/trust-pinned-mortgage.test.ts"],
-      "traces": ["mortgage-main--federation-business-only--trust-federation.json"],
-      "reasons": ["source-not-authoritative"],
-      "note": "A party trusted for one claim class cannot establish authority for unrelated claims."
-    },
-    {
-      "id": "CORE-IN-6",
-      "status": "met",
-      "code": ["src/gates/common.ts", "src/suites/trust-federation.ts", "src/trust/resolver.ts"],
-      "tests": ["test/traces.test.ts", "test/trust-federation-mortgage.test.ts"],
-      "traces": [
-        "mortgage-main--trust-federation.json",
-        "mortgage-main--chain-with-a-gap--trust-federation.json"
-      ],
-      "reasons": ["lookup-failed"],
-      "note": "The lookup records who was asked, their signed answer or failure and the applicable freshness."
-    },
-    {
-      "id": "CORE-IN-7",
-      "status": "partly",
-      "code": [
-        "src/gates/inbound.ts",
-        "src/mechanisms/authority-chain.ts",
-        "src/mechanisms/mandate-status.ts"
-      ],
-      "tests": [
-        "test/authority-chain.test.ts",
-        "test/mandate-status.test.ts",
-        "test/authorization-server.test.ts",
-        "test/agent-registry.test.ts",
-        "test/scenario-runs.test.ts",
-        "test/refusal-scenarios.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--mandate-suspended--authority-mandate-credential.json",
-        "mortgage-withdrawn-mandate--baseline.json",
-        "mortgage-main--registered-for-something-else--authority-agent-registry.json",
-        "mortgage-main--token-as-the-person--authority-authorization-server.json",
-        "salary-account-change--branch-2--baseline.json",
-        "mortgage-main--baseline.json",
-        "mortgage-authority-refusals--representation-expired--baseline.json"
-      ],
-      "reasons": [
-        "authority-valid",
-        "representation-missing",
-        "representation-invalid",
-        "representation-expired",
-        "representation-out-of-scope",
-        "mandate-withdrawn"
-      ],
-      "note": "The representation check verifies the principal's signature, actor key, validity window and operation, and a published run refuses a representation received after its window, but no test or trace shows mandate coverage of the requested action, purpose and recipient being checked inbound."
-    },
-    {
-      "id": "CORE-IN-8",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
-      "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": ["assurance-insufficient"],
-      "note": "The receiver challenges an insufficient assurance level and accepts the required stronger statement when supplied."
-    },
-    {
-      "id": "CORE-IN-9",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/suites/public-read.ts"],
-      "tests": ["test/anonymous.test.ts", "test/traces.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": ["no-principal"],
-      "note": "The public read has a not-applicable authority check because no principal is represented."
-    },
-    {
-      "id": "CORE-IN-10",
-      "status": "met",
-      "code": ["src/gates/quality.ts", "src/gates/inbound.ts", "src/mechanisms/policy-engine.ts"],
-      "tests": ["test/terms-rulings.test.ts", "test/usage-model.test.ts"],
-      "traces": [
-        "wearable-data--branch-1--baseline.json",
-        "no-training-terms--branch-1--baseline.json",
-        "mortgage-main--baseline.json"
-      ],
-      "reasons": ["terms-not-acceptable", "unsupported-term", "terms-acceptable"],
-      "note": "The terms check rejects incompatible obligations and returns indeterminate for unknown terms before admission."
-    },
-    {
-      "id": "CORE-IN-11",
+      "id": "CORE-E-3",
       "status": "partly",
       "code": ["src/gates/quality.ts", "src/gates/inbound.ts", "src/runtime/retention.ts"],
       "tests": ["test/terms-rulings.test.ts", "test/content-parts.test.ts"],
       "traces": ["no-training-terms--baseline.json"],
       "reasons": [],
-      "note": "Profile and restrictive fallback terms are implemented, but the cited traces do not isolate the fallback's deletion at purpose end."
+      "note": "The engine meets this outcome obligation on the default for data that arrives without terms through CORE-IN-11, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-11 remain."
     },
     {
-      "id": "CORE-IN-12",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/quality.ts", "src/derive/rules.ts"],
-      "tests": [
-        "test/content-parts.test.ts",
-        "test/derive.test.ts",
-        "test/capabilities-b-adversarial.test.ts"
-      ],
-      "traces": ["insurance-claim-photos--baseline.json", "cohort-count--baseline.json"],
-      "reasons": [],
-      "note": "Stored and derived claims retain source terms under the propagation rules."
-    },
-    {
-      "id": "CORE-IN-13",
+      "id": "CORE-E-10",
       "status": "partly",
-      "code": ["src/gates/quality.ts", "src/gates/inbound.ts", "src/derive/rules.ts"],
-      "tests": [
-        "test/quality-rdf.test.ts",
-        "test/claim-failures.test.ts",
-        "test/reliance-confidence.test.ts",
-        "test/derive.test.ts",
-        "test/meaning-reliance-alternatives.test.ts",
-        "test/scenario-runs.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--certificate-does-not-cover--reliance-quality-certificate.json",
-        "benefit-claim--branch-1--baseline.json",
-        "mortgage-main--model-is-sure--reliance-stated-confidence.json",
-        "false-but-signed--baseline.json",
-        "mortgage-main--baseline.json",
-        "mortgage-main--prose-as-evidence--meaning-plain-language-upgrade.json",
-        "mortgage-stale-evidence--baseline.json"
-      ],
-      "reasons": [
-        "stale-data",
-        "method-not-accepted",
-        "confidence-too-low",
-        "completeness-not-established",
-        "fit-for-use",
-        "missing-context",
-        "structured-form-required"
-      ],
-      "note": "Fitness evaluates age, method, confidence and completeness, and published runs show fitness failing on stale data and an unaccepted method and the gate asking for more on each of these and on low confidence and unestablished completeness, but no committed trace shows the missing-context case."
-    },
-    {
-      "id": "CORE-IN-14",
-      "status": "partly",
-      "code": [
-        "src/gates/inbound.ts",
-        "src/gates/common.ts",
-        "src/domains/purpose-store.ts",
-        "src/runtime/agent.ts"
-      ],
-      "tests": [
-        "test/precedence-originals.test.ts",
-        "test/runtime-graph-ingress.test.ts",
-        "test/admitted-precedence.test.ts"
-      ],
-      "traces": ["credit-file-dispute--baseline.json"],
-      "reasons": ["superseded-by-better-source"],
-      "note": "Receipt-aware recall keeps the earlier fact after a refused successor, but the engine records statement-superseded before final admission and no committed trace shows a refused successor leaving the earlier statement in force.",
-      "bead": "sst-ans.330"
-    },
-    {
-      "id": "CORE-IN-15",
-      "status": "met",
-      "code": ["src/model/quality.ts", "src/gates/inbound.ts", "src/domains/purpose-store.ts"],
-      "tests": ["test/precedence-originals.test.ts", "test/reliance-confidence.test.ts"],
-      "traces": [
-        "credit-file-dispute--baseline.json",
-        "mortgage-main--reliance-stated-confidence.json"
-      ],
-      "reasons": [],
-      "note": "The agent preserves the source's confidence and precedence labels on the held statement."
-    },
-    {
-      "id": "CORE-IN-16",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts", "src/runtime/operations.ts"],
-      "tests": [
-        "test/claim-failures.test.ts",
-        "test/admitted-facts.test.ts",
-        "test/content-parts.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "benefit-claim--needed-claim-left-out--baseline.json"
-      ],
-      "reasons": [],
-      "note": "Only admitted and labeled facts enter core context, with source, terms and quality preserved."
-    },
-    {
-      "id": "CORE-IN-17",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/runtime/agent.ts", "src/domains/purpose-store.ts"],
-      "tests": [
-        "test/claim-failures.test.ts",
-        "test/runtime-graph-ingress.test.ts",
-        "test/branch-comparison.test.ts"
-      ],
-      "traces": [
-        "false-but-signed--baseline.json",
-        "benefit-claim--needed-claim-left-out--baseline.json"
-      ],
-      "reasons": [],
-      "note": "Memory stores admitted facts while refused claims remain outside it."
-    },
-    {
-      "id": "CORE-IN-18",
-      "status": "partly",
-      "code": [
-        "src/core/limits.ts",
-        "src/bindings/bytes.ts",
-        "src/wire/document.ts",
-        "src/gates/inbound.ts",
-        "src/runtime/agent.ts"
-      ],
-      "tests": [
-        "test/carrier-bounds.test.ts",
-        "test/wire.test.ts",
-        "test/sender-rate.test.ts",
-        "test/refusal-scenarios.test.ts"
-      ],
-      "traces": ["mortgage-envelope-refusals--too-many-items--baseline.json"],
-      "reasons": ["bounds-exceeded"],
-      "note": "The engine bounds message size and limits accepted messages per verified sender, and a published run refuses seventeen evidence items as bounds-exceeded, but no committed trace shows a rate refusal and the daemon side remains open.",
-      "bead": "sst-ans.28"
-    },
-    {
-      "id": "CORE-IN-19",
-      "status": "met",
-      "code": ["src/runtime/agent.ts", "src/gates/inbound.ts", "src/mechanisms/trust.ts"],
-      "tests": ["test/capabilities.test.ts", "test/trust-pinned-mortgage.test.ts"],
-      "traces": ["flat-share--baseline.json", "mortgage-main--stranger--trust-pinned-list.json"],
-      "reasons": ["source-unknown"],
-      "note": "Unknown senders are held for review and any approval installs an expiring, scoped local pin followed by rechecking."
-    },
-    {
-      "id": "CORE-IN-20",
-      "status": "met",
-      "code": ["src/gates/inbound.ts", "src/gates/outbound.ts", "src/runtime/operations.ts"],
-      "tests": ["test/claim-failures.test.ts", "test/branch-comparison.test.ts"],
-      "traces": ["benefit-claim--branch-1--baseline.json", "sell-a-car--branch-1--baseline.json"],
-      "reasons": [],
-      "note": "Failed evidence is withheld and the gate asks for a cure or blocks a dependent action."
-    },
-    {
-      "id": "CORE-IN-21",
-      "status": "met",
       "code": ["src/gates/inbound.ts", "src/runtime/agent.ts"],
       "tests": ["test/needed-claims-scenarios.test.ts", "test/claim-failures.test.ts"],
       "traces": [
         "benefit-claim--needed-claim-left-out--baseline.json",
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
-      "reasons": ["evidence-missing"],
-      "note": "Missing required claim kinds elicit a challenge before core execution while fit statements are retained."
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, but where no replacement could pass the engine asks for more instead of refusing as CORE-E-9 requires (sst-ans.348).",
+      "bead": "sst-ans.348"
     },
     {
-      "id": "CORE-OUT-1",
+      "id": "CORE-E-12",
       "status": "partly",
-      "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/runtime/transmission.ts"],
-      "tests": [
-        "test/outside-effect-actions.test.ts",
-        "test/seam-scenarios.test.ts",
-        "test/prose-reply.test.ts",
-        "test/implementation-statement.test.ts",
-        "test/confinement.test.ts"
-      ],
-      "traces": ["mortgage-over-ask--baseline.json", "mortgage-injected-fee--baseline.json"],
-      "reasons": ["not-authorised"],
-      "note": "Prose replies run through the engine reply plan (apps/agent-daemon/test/prose-reply.test.ts), but staged memory promotion calls approveRemember after settlement checks without passing the pod write through the outbound gate, and no trace covers that path.",
-      "bead": "sst-ans.331"
+      "code": ["src/core/limits.ts", "src/bindings/bytes.ts", "src/wire/document.ts"],
+      "tests": ["test/carrier-bounds.test.ts", "test/wire.test.ts"],
+      "traces": ["mortgage-envelope-refusals--too-many-items--baseline.json"],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on bounds on the size and rate of what is read through CORE-IN-18, whose rows carry the detailed evidence, and the gaps noted for CORE-IN-18 remain."
     },
     {
-      "id": "CORE-OUT-2",
+      "id": "CORE-E-4",
       "status": "partly",
       "code": [
         "src/gates/outbound.ts",
         "src/mechanisms/mandate.ts",
-        "src/mechanisms/policy-engine.ts"
+        "src/mechanisms/policy-engine.ts",
+        "src/gates/common.ts",
+        "src/trust/resolver.ts",
+        "src/derive/rules.ts",
+        "src/mechanisms/dataset-query.ts",
+        "src/gates/quality.ts",
+        "src/store/ledger.ts",
+        "src/runtime/agent.ts"
       ],
       "tests": [
         "test/outside-effect-actions.test.ts",
         "test/principal-use.test.ts",
-        "test/settlement/payment-checks.test.ts",
-        "test/refusal-scenarios.test.ts"
+        "test/traces.test.ts",
+        "test/register-freshness.test.ts",
+        "test/seam-scenarios.test.ts",
+        "test/references.test.ts",
+        "test/terms-rulings.test.ts",
+        "test/solid-access-control.test.ts",
+        "test/runtime-graph-ingress.test.ts",
+        "test/durable-capabilities.test.ts"
       ],
       "traces": [
         "mortgage-over-ask--baseline.json",
         "mortgage-main--baseline.json",
-        "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
-        "mortgage-authority-refusals--mandate-invalid--baseline.json"
-      ],
-      "reasons": ["not-authorised", "within-mandate", "mandate-invalid"],
-      "note": "Actions are evaluated as proposed and a published run stops an action under a mandate that fails its own check with mandate-invalid, but no committed trace shows a mandate prohibition overriding an otherwise applicable permission."
-    },
-    {
-      "id": "CORE-OUT-2a",
-      "status": "met",
-      "code": ["src/mechanisms/mandate.ts", "src/mechanisms/policy-engine.ts"],
-      "tests": ["test/outside-effect-actions.test.ts", "test/settlement/payment-journeys.test.ts"],
-      "traces": ["shopping-agent--asked-to-look-not-to-buy--baseline.json"],
-      "reasons": [],
-      "note": "General permissions cannot authorize named external effects, but general prohibitions still bar them."
-    },
-    {
-      "id": "CORE-OUT-3",
-      "status": "partly",
-      "code": ["src/gates/outbound.ts", "src/gates/common.ts", "src/trust/resolver.ts"],
-      "tests": [
-        "test/traces.test.ts",
-        "test/register-freshness.test.ts",
-        "test/trust-federation-mortgage.test.ts"
-      ],
-      "traces": ["mortgage-main--trust-federation.json", "mortgage-main--baseline.json"],
-      "reasons": ["recipient-established"],
-      "note": "The gate establishes the recipient for the task under the identity and trust suites and keeps the lookup path, but register entries name only operations, roles and claim types, so the data requested is never checked against what the recipient is registered to ask for."
-    },
-    {
-      "id": "CORE-OUT-4",
-      "status": "partly",
-      "code": ["src/gates/outbound.ts", "src/derive/rules.ts", "src/mechanisms/dataset-query.ts"],
-      "tests": [
-        "test/seam-scenarios.test.ts",
-        "test/references.test.ts",
-        "test/derive.test.ts",
-        "test/email.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
+        "mortgage-main--trust-federation.json",
         "mortgage-main--grant-wider-than-terms--data-access-by-reference-solid.json",
-        "cohort-count--baseline.json",
-        "mortgage-main--identity-email-endpoint.json"
-      ],
-      "reasons": ["minimal-disclosure", "excessive-scope", "context-not-clear"],
-      "note": "The gate prefers an accepted narrower result over raw inputs, but evidence does not show it ranking all allowed derived forms by disclosure to every party."
-    },
-    {
-      "id": "CORE-OUT-5",
-      "status": "met",
-      "code": ["src/gates/outbound.ts", "src/gates/quality.ts", "src/mechanisms/policy-engine.ts"],
-      "tests": [
-        "test/terms-rulings.test.ts",
-        "test/solid-access-control.test.ts",
-        "test/usage-model.test.ts"
-      ],
-      "traces": [
         "research-data-access--branch-1--baseline.json",
         "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
-        "mortgage-main--baseline.json"
+        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
       ],
-      "reasons": ["purpose-not-permitted", "prohibited", "terms-allow"],
-      "note": "The gate carries applicable source restrictions into released items and denies incompatible onward use."
-    },
-    {
-      "id": "CORE-OUT-6",
-      "status": "partly",
-      "code": [
-        "src/core/limits.ts",
-        "src/gates/outbound.ts",
-        "src/runtime/agent.ts",
-        "src/core/conversation.ts",
-        "src/engine/run.ts"
-      ],
-      "tests": [
-        "test/task-budget.test.ts",
-        "test/payment-mandate-reload.test.ts",
-        "test/outbound-held-payment.test.ts",
-        "test/engine.test.ts",
-        "test/traces.test.ts",
-        "test/settlement/payment-journeys.test.ts",
-        "test/refusal-scenarios.test.ts"
-      ],
-      "traces": [
-        "mortgage-out-of-limit--baseline.json",
-        "probing-counterparty--round-limit--baseline.json",
-        "mortgage-main--baseline.json",
-        "mortgage-task-budget--task-budget--baseline.json"
-      ],
-      "reasons": ["limit-exceeded", "round-limit", "within-limits", "budget-exceeded"],
-      "note": "Tests exercise spend, action-rate, step and round limits and the signed payment task-budget exception, and a published limits-approval check fails with budget-exceeded on the second proposal in a one-step task. No published trace yet shows the signed task-budget exception rejecting an approval for another task or releasing an approved over-budget payment, so the row stays partly."
-    },
-    {
-      "id": "CORE-OUT-7",
-      "status": "partly",
-      "code": [
-        "src/gates/outbound.ts",
-        "src/gates/approvals.ts",
-        "src/gates/approval-release.ts",
-        "src/runtime/agent.ts"
-      ],
-      "tests": [
-        "test/approval-release.test.ts",
-        "test/outbound-held-payment.test.ts",
-        "test/settlement/payment-journeys.test.ts",
-        "test/usage-human-alternative.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-main--approval-reused--usage-control-human-approval.json",
-        "mortgage-out-of-limit--baseline.json"
-      ],
-      "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "Committed traces lack an approval-mismatch refusal and a payment approval prompt stating the one-use task-budget exception. A designated approver named as a role resolves from admitted organization role statements; one named as a person in the mandate is not yet supported (sst-ans.335).",
-      "bead": "sst-ans.326"
-    },
-    {
-      "id": "CORE-OUT-8",
-      "status": "met",
-      "code": ["src/gates/outbound.ts", "src/runtime/agent.ts", "src/gates/approvals.ts"],
-      "tests": ["test/traces.test.ts", "test/challenge-record-key.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": ["assurance-insufficient"],
-      "note": "A peer's stronger-assurance challenge leads to a fresh approval request in the requested form."
-    },
-    {
-      "id": "CORE-OUT-9",
-      "status": "partly",
-      "code": [
-        "src/gates/outbound.ts",
-        "src/store/ledger.ts",
-        "src/runtime/agent.ts",
-        "src/runtime/transmission.ts"
-      ],
-      "tests": [
-        "test/runtime-graph-ingress.test.ts",
-        "test/durable-capabilities.test.ts",
-        "test/pod-mirror.test.ts",
-        "test/outbound-content-binding.test.ts",
-        "test/solid-by-reference.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-main--mirror-unreachable--accountability-pod-mirror.json",
-        "incident-notice--branch-1--baseline.json"
-      ],
-      "reasons": [
-        "evidence-complete",
-        "record-unavailable",
-        "execution-failed",
-        "result-uncertain"
-      ],
-      "note": "No committed trace shows an execution-failed conclusion for a definite execution failure.",
-      "bead": "sst-ans.327"
-    },
-    {
-      "id": "CORE-OUT-10",
-      "status": "met",
-      "code": ["src/runtime/agent.ts", "src/gates/outbound.ts"],
-      "tests": ["test/principal-stop.test.ts", "test/scenario-runs.test.ts"],
-      "traces": ["mortgage-stopped--baseline.json"],
-      "reasons": ["stopped-by-principal"],
-      "note": "The runtime records a signed stop from the principal and denies later releases at the outbound limits check."
-    },
-    {
-      "id": "CORE-OUT-11",
-      "status": "met",
-      "code": ["src/gates/outbound.ts", "src/model/quality.ts", "src/gates/quality.ts"],
-      "tests": ["test/derive.test.ts", "test/quality-rdf.test.ts", "test/content-parts.test.ts"],
-      "traces": ["cohort-count--baseline.json", "credit-file-dispute--baseline.json"],
       "reasons": [],
-      "note": "The release preserves the method, quality and provenance of derived or reported facts."
+      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain."
     },
     {
-      "id": "CORE-OUT-12",
+      "id": "CORE-E-13",
       "status": "met",
       "code": [
-        "src/gates/outbound.ts",
-        "src/runtime/transmission.ts",
-        "src/runtime/carriage-gate.ts",
-        "src/settlement/adapter.ts"
+        "src/mechanisms/mandate.ts",
+        "src/mechanisms/policy-engine.ts",
+        "src/gates/outbound.ts"
       ],
-      "tests": [
-        "test/transport-bindings.test.ts",
-        "test/confinement.test.ts",
-        "test/approval-release.test.ts",
-        "test/settlement/acp-suite.test.ts"
-      ],
-      "traces": [
-        "mortgage-main--baseline.json",
-        "mortgage-main--transport-email.json",
-        "mortgage-main--acp-object-tampered--settlement-acp.json"
-      ],
-      "reasons": ["no-personal-data", "evidence-invalid"],
-      "note": "Each send crosses the required gate checks, which also stop release when the native payment evidence is invalid."
-    },
-    {
-      "id": "CORE-OUT-13",
-      "status": "partly",
-      "code": [
-        "src/gates/outbound.ts",
-        "src/mechanisms/references.ts",
-        "src/suites/public-read.ts"
-      ],
-      "tests": ["test/references.test.ts", "test/traces.test.ts"],
-      "traces": ["mortgage-main--baseline.json", "health-referral--baseline.json"],
-      "reasons": [],
-      "note": "Gated public lookups and reference reads exist, but evidence does not cover recipient and disclosure checks for every external fetch path."
-    },
-    {
-      "id": "CORE-OUT-14",
-      "status": "met",
-      "code": ["src/mechanisms/mandate.ts", "src/gates/outbound.ts"],
       "tests": [
         "test/outside-effect-actions.test.ts",
-        "test/capabilities-b-adversarial.test.ts",
-        "test/settlement/payment-checks.test.ts"
+        "test/settlement/payment-journeys.test.ts",
+        "test/capabilities-b-adversarial.test.ts"
       ],
       "traces": [
         "shopping-agent--asked-to-look-not-to-buy--baseline.json",
         "mortgage-main--fee-payee-differs--baseline.json"
       ],
       "reasons": [],
-      "note": "The mandate evaluates named effects and their scoped parameters without widening an unspecified grant."
+      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence."
+    },
+    {
+      "id": "CORE-E-11",
+      "status": "partly",
+      "code": ["src/core/limits.ts", "src/gates/outbound.ts", "src/runtime/agent.ts"],
+      "tests": [
+        "test/task-budget.test.ts",
+        "test/payment-mandate-reload.test.ts",
+        "test/principal-stop.test.ts",
+        "test/scenario-runs.test.ts"
+      ],
+      "traces": [
+        "mortgage-out-of-limit--baseline.json",
+        "probing-counterparty--round-limit--baseline.json",
+        "mortgage-stopped--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on limits and the principal's stop through CORE-OUT-6 and CORE-OUT-10, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-6 remain."
+    },
+    {
+      "id": "CORE-E-5",
+      "status": "partly",
+      "code": [
+        "src/gates/outbound.ts",
+        "src/runtime/agent.ts",
+        "src/runtime/transmission.ts",
+        "src/runtime/carriage-gate.ts",
+        "src/mechanisms/references.ts",
+        "src/suites/public-read.ts"
+      ],
+      "tests": [
+        "test/outside-effect-actions.test.ts",
+        "test/seam-scenarios.test.ts",
+        "test/transport-bindings.test.ts",
+        "test/confinement.test.ts",
+        "test/references.test.ts",
+        "test/traces.test.ts"
+      ],
+      "traces": [
+        "mortgage-over-ask--baseline.json",
+        "mortgage-injected-fee--baseline.json",
+        "mortgage-main--baseline.json",
+        "mortgage-main--transport-email.json",
+        "health-referral--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on every action meeting the obligations whatever proposed it through CORE-OUT-1, CORE-OUT-12 and CORE-OUT-13, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-1 and CORE-OUT-13 remain."
+    },
+    {
+      "id": "CORE-E-6",
+      "status": "met",
+      "code": [
+        "src/gates/outbound.ts",
+        "src/gates/quality.ts",
+        "src/mechanisms/policy-engine.ts",
+        "src/model/quality.ts"
+      ],
+      "tests": [
+        "test/terms-rulings.test.ts",
+        "test/solid-access-control.test.ts",
+        "test/derive.test.ts",
+        "test/quality-rdf.test.ts"
+      ],
+      "traces": [
+        "research-data-access--branch-1--baseline.json",
+        "mortgage-main--model-says-yes-to-a-no--usage-control-odrl-model-tighten.json",
+        "cohort-count--baseline.json",
+        "credit-file-dispute--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on the terms and quality information an outgoing message carries through CORE-OUT-5 and CORE-OUT-11, whose rows carry the detailed evidence."
+    },
+    {
+      "id": "CORE-E-7",
+      "status": "partly",
+      "code": [
+        "src/gates/outbound.ts",
+        "src/gates/approvals.ts",
+        "src/gates/approval-release.ts",
+        "src/core/limits.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/approval-release.test.ts",
+        "test/named-approver.test.ts",
+        "test/task-budget.test.ts",
+        "test/payment-mandate-reload.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-main--approval-reused--usage-control-human-approval.json",
+        "mortgage-out-of-limit--baseline.json",
+        "probing-counterparty--round-limit--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on approval of an exact action through CORE-OUT-7 and CORE-OUT-6, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-7 and CORE-OUT-6 remain."
+    },
+    {
+      "id": "CORE-E-8",
+      "status": "met",
+      "code": [
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/gates/common.ts",
+        "src/gates/quality.ts"
+      ],
+      "tests": [
+        "test/traces.test.ts",
+        "test/confinement.test.ts",
+        "test/terms-rulings.test.ts",
+        "test/trust-federation-mortgage.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "mortgage-over-ask--baseline.json",
+        "mortgage-main--chain-with-a-gap--trust-federation.json",
+        "expenses--baseline.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on an undecided question never permitting an admission or an action through CORE-C-2, CORE-C-3 and CORE-C-4, whose rows carry the detailed evidence."
+    },
+    {
+      "id": "CORE-E-9",
+      "status": "partly",
+      "code": [
+        "src/core/schema.ts",
+        "src/gates/inbound.ts",
+        "src/runtime/agent.ts",
+        "src/gates/outbound.ts",
+        "src/runtime/operations.ts",
+        "src/gates/common.ts",
+        "src/core/conversation.ts"
+      ],
+      "tests": [
+        "test/traces.test.ts",
+        "test/needed-claims-scenarios.test.ts",
+        "test/engine.test.ts",
+        "test/claim-failures.test.ts",
+        "test/challenge-record-key.test.ts",
+        "test/branch-comparison.test.ts",
+        "test/inbound-closing.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--baseline.json",
+        "benefit-claim--needed-claim-left-out--baseline.json",
+        "mortgage-main--profile-key-swapped--identity-webid.json",
+        "benefit-claim--branch-1--baseline.json",
+        "sell-a-car--branch-1--baseline.json",
+        "mortgage-main--did-method-not-listed--identity-did.json"
+      ],
+      "reasons": [],
+      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain."
     },
     {
       "id": "CORE-S-1",
@@ -1096,15 +719,6 @@
       "note": "A test runs two principals' runtimes over one transport in one process: no fact crosses, one refuses the other's mandate, the ledgers share no entry, and the runtime refuses actor and party mismatches in saved state and signed ledger descriptions, and refuses legacy state without ownership evidence. An actor-only ledger description proves only the actor as party. A different party needs independent proof in the signed outbox."
     },
     {
-      "id": "CORE-K-5",
-      "status": "partly",
-      "code": ["src/gates/outbound.ts", "src/gates/common.ts", "src/runtime/operations.ts"],
-      "tests": ["test/labels.test.ts", "test/approval-release.test.ts"],
-      "traces": ["mortgage-main--baseline.json"],
-      "reasons": [],
-      "note": "Checking rules are referenceable and the core API has no signing keys, but evidence does not establish a separate host security boundary."
-    },
-    {
       "id": "CORE-R-1",
       "status": "partly",
       "code": [
@@ -1196,7 +810,7 @@
       "tests": ["test/record-audit.test.ts"],
       "traces": ["mortgage-main--accountability-pod-mirror.json"],
       "reasons": [],
-      "note": "The accountability suite specifies who can read a record, how long it is held and what survives source deletion."
+      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion."
     },
     {
       "id": "CORE-L-1",
@@ -1205,7 +819,7 @@
       "tests": ["test/registry.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition supplies the stable versioned identifier, layer and required sections."
+      "note": "The profile definition supplies the stable versioned identifier, layer and required sections."
     },
     {
       "id": "CORE-L-2",
@@ -1214,7 +828,7 @@
       "tests": ["test/matrix-prerequisite.test.ts"],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition supplies dependency and compatibility declarations."
+      "note": "The profile definition supplies dependency and compatibility declarations."
     },
     {
       "id": "CORE-L-3",
@@ -1223,7 +837,7 @@
       "tests": [],
       "traces": [],
       "reasons": [],
-      "note": "The suite definition states its protection, disclosures and assumptions."
+      "note": "The profile definition states its protection, disclosures and assumptions."
     },
     {
       "id": "CORE-L-4",
@@ -1236,7 +850,7 @@
       "tests": ["test/wire.test.ts", "test/configuration-matrix.test.ts"],
       "traces": ["mortgage-main--did-method-not-listed--identity-did.json"],
       "reasons": [],
-      "note": "Unknown or unavailable suites fail closed, but the corpus does not substantiate every suite's declared failure mapping."
+      "note": "Unknown or unavailable profiles fail closed, but the corpus does not substantiate every profile's declared failure mapping."
     },
     {
       "id": "CORE-L-5",
@@ -1268,7 +882,7 @@
       "tests": ["test/configuration-matrix.test.ts", "test/confinement.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Configuration admission pins its suites, but the trace adds settlement as a twelfth layer where the conformance spec describes eleven."
+      "note": "Configuration admission pins its profiles, but the trace adds settlement as a twelfth layer where the conformance spec describes eleven."
     },
     {
       "id": "CORE-L-7",
@@ -1281,7 +895,7 @@
       "tests": ["test/configuration-matrix.test.ts", "test/runtime-packets.test.ts"],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "A named configuration identifies the selected suites and is carried inside signed messages."
+      "note": "A named configuration identifies the selected profiles and is carried inside signed messages."
     },
     {
       "id": "CORE-L-8",
@@ -1381,7 +995,7 @@
         "mortgage-core--transport-direct-http-live.json"
       ],
       "reasons": [],
-      "note": "All nine required baseline scenarios and a live direct HTTP run are published, but no test or trace shows that ordinary ledger entries are signed as the local-ledger suite requires."
+      "note": "All nine required baseline scenarios and a live direct HTTP run are published, but no test or trace shows that ordinary ledger entries are signed as the local-ledger profile requires."
     },
     {
       "id": "CORE-L-13",
@@ -1401,6 +1015,51 @@
       "traces": ["mortgage-core--baseline.json", "insurance-claim-photos--baseline.json"],
       "reasons": ["unsupported-operation"],
       "note": "The runtime signs a statement of its configurations, tools and core, seals its digest into record entries and stops unlisted tools in unit tests, but no committed trace shows an unlisted tool refused."
+    },
+    {
+      "id": "CORE-L-14",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Every profile row in the layer documents has an IRI, a prof:Profile description and one described version in vocab/answerable-profiles.ttl; the engine does not read it."
+    },
+    {
+      "id": "CORE-L-15",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Each profile has version 0.1 at the IRI the clause gives, and each version names its section or file at the commit that published it; the test requires each pin to name a listed publishing commit and to match a frozen list of version to path, and, only in a checkout that holds that commit, reads the path, the heading and the digest from git at it. The test, not the shape, compares each version IRI with the stated version. No profile has a second version yet."
+    },
+    {
+      "id": "CORE-L-16",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The baseline, public read and entry configurations are described in RDF with versioned profiles, one version of each vocabulary and one signature algorithm, and meet the configuration shape; the shape rejects a missing or doubled pin and a missing or doubled parameter value, and the test rejects, for every configuration, a selected version whose IRI and stated version disagree, two versions of a vocabulary the shape does not list, and any open parameter without exactly one allowed value. But the engine selects configurations from its own registry and does not read the description."
+    },
+    {
+      "id": "CORE-L-17",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Configuration IRIs end with the version and pin profile and vocabulary versions; no configuration has been republished."
+    },
+    {
+      "id": "CORE-L-18",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The signed description lists configurations by their older wire identifiers; it does not yet state ans:implements and ans:accepts, which the shape test covers on an example only."
     },
     {
       "id": "CORE-X-1",
@@ -1431,6 +1090,42 @@
         "conversation-closed"
       ],
       "note": "The lender keeps its diagnostic detail local when replying with unsupported-operation and sends no wire reply for the published invalid closing reference and closed conversation, with minimal peer disclosure still unverified across every listed failure."
+    },
+    {
+      "id": "CORE-X-2",
+      "status": "partly",
+      "code": ["src/core/types.ts"],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Every reason code the engine can emit is a concept with a broader registry concept outside the Pass and Not applicable groups; the engine has no way to take a code added during an exchange."
+    },
+    {
+      "id": "CORE-X-2a",
+      "status": "partly",
+      "code": ["src/core/types.ts", "src/wire/document.ts"],
+      "tests": ["test/registries-profiles.test.ts", "test/vocabulary.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The context and the message shape admit only listed reason codes, so nothing else is sent. The engine records amount-differs, payee-differs and receipt-mismatch, which context version 1 does not define; each has a broader code the context defines, and the test checks that, but the engine has no path that sends the broader code in a reply with the added code kept beside it."
+    },
+    {
+      "id": "CORE-X-3",
+      "status": "not-met",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The engine does not resolve broader concepts for a reason code it does not know; its message shape refuses a reason outside the pinned context, so such a code is never read as a pass."
+    },
+    {
+      "id": "CORE-X-4",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "Each code the reference profiles add has a broader registry concept that is not in the Pass or Not applicable group, so a refusal stays a refusal when read that way."
     }
   ]
 }

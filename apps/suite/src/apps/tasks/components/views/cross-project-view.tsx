@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { type ReactNode, type Ref, useEffect } from "react";
@@ -7,9 +8,11 @@ import type { TaskView } from "../../lib/views/types";
 import { openAddTask } from "../../state/add-focus";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasks } from "../../state/tasks-context";
+import { useViewSearch } from "../../state/view-search";
 import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { TaskList } from "../task-list";
+import { NoTaskMatches } from "../view-search";
 import { ProjectError } from "./project-error";
 /** Shared state handling; smart-view bodies stay in their own replaceable files. */
 export function CrossProjectView({
@@ -40,6 +43,7 @@ export function CrossProjectView({
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const tasks = useTasks();
+  const { query } = useViewSearch();
   useEffect(() => {
     document.title = `${title} · Tasks · Solid Suite`;
   }, [title]);
@@ -87,7 +91,9 @@ export function CrossProjectView({
           loading && rows.length === 0 ? <LoadingSkeleton preset="list" count={8} /> : undefined,
         children: (
           <>
-            {!loading && !rows.length && !failures.length && emptyTitle ? (
+            {!loading && !rows.length && !failures.length && query ? (
+              <NoTaskMatches />
+            ) : !loading && !rows.length && !failures.length && emptyTitle ? (
               <EmptyState
                 icon={emptyIcon}
                 title={emptyTitle}

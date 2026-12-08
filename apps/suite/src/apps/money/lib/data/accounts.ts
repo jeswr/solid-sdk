@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import {
   addAmounts,
   type Balance,
@@ -6,6 +7,7 @@ import {
   MoneyDocument,
   putAccount,
   putBalance,
+  type Transaction,
 } from "@jeswr/solid-money";
 import { MoneyIoError } from "../model";
 import { parseMoney } from "../reports";
@@ -23,6 +25,29 @@ export interface AccountSummary {
   asOf: string;
   currentBalance: string;
 }
+/**
+ * The one balance rule: the latest balance snapshot plus every posting for the account after
+ * it, up to and including today. Shared by `listAccounts` and the snapshot reader.
+ */
+export function currentBalanceOf(
+  accountId: string,
+  balance: Balance,
+  transactions: readonly Transaction[],
+  today: string,
+) {
+  const asOf = balance.asOf ?? "0001-01-01";
+  let currentBalance = balance.amount;
+  for (const row of transactions)
+    if (
+      row.account === accountId &&
+      Date.parse(row.postingTime) > Date.parse(asOf) &&
+      row.postingTime.slice(0, 10) <= today
+    ) {
+      if (row.currency !== balance.currency) throw new Error("Account currency mismatch");
+      currentBalance = addAmounts(currentBalance, row.amount);
+    }
+  return { asOf, currentBalance };
+}
 export async function listAccounts(client: MoneyClient, today: string): Promise<AccountSummary[]> {
   const store = storeOf(client);
   const transactions = await allTransactions(client);
@@ -30,18 +55,12 @@ export async function listAccounts(client: MoneyClient, today: string): Promise<
     (await store.accounts()).map(async (account) => {
       if (!account.balance) throw new Error("This account has no opening balance");
       const document = (await store.read(account.id.slice(0, account.id.indexOf("#")))).document;
-      const asOf = account.balance.asOf ?? "0001-01-01";
-      let currentBalance = account.balance.amount;
-      for (const row of transactions)
-        if (
-          row.account === account.id &&
-          Date.parse(row.postingTime) > Date.parse(asOf) &&
-          row.postingTime.slice(0, 10) <= today
-        ) {
-          if (row.currency !== account.balance.currency)
-            throw new Error("Account currency mismatch");
-          currentBalance = addAmounts(currentBalance, row.amount);
-        }
+      const { asOf, currentBalance } = currentBalanceOf(
+        account.id,
+        account.balance,
+        transactions,
+        today,
+      );
       return {
         ...account,
         balance: account.balance,

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Fable 5.2 (Brief 60-46)",
   "schema": "agent-conformance/0.1",
   "document": "13-shared-meaning.md",
   "requirements": [
@@ -10,7 +10,7 @@
       "tests": ["test/vocabulary.test.ts", "test/meaning-registry.test.ts"],
       "traces": ["mortgage-main--meaning-registry-lookup.json"],
       "reasons": [],
-      "note": "The suite names the publisher and the immutable versioned term definitions."
+      "note": "The profile names the publisher and the immutable versioned term definitions."
     },
     {
       "id": "SM-2",
@@ -58,7 +58,16 @@
       "tests": ["test/meaning-negotiated.test.ts", "test/meaning-reliance-adversarial.test.ts"],
       "traces": ["mortgage-main--agents-agree-between-themselves--meaning-negotiated.json"],
       "reasons": [],
-      "note": "The negotiated suite states who must approve a changed definition and records the precise version it approves."
+      "note": "The negotiated profile states who must approve a changed definition and records the precise version it approves."
+    },
+    {
+      "id": "SM-7",
+      "status": "document-only",
+      "code": [],
+      "tests": ["test/registries-profiles.test.ts"],
+      "traces": [],
+      "reasons": [],
+      "note": "The control vocabularies are concept schemes in vocab/answerable-registries.ttl; no reference profile adds a term to one during an exchange."
     }
   ]
 }

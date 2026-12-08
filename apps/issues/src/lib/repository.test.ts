@@ -796,6 +796,27 @@ describe("dependency enforcement (#75 P1-4): authoritative openBlockers", () => 
     expect(await repo.openBlockers(blocked)).toEqual([]);
   });
 
+  it("replacing blockers and relations removes stored members the live set does not surface (int6 pr502 F7)", async () => {
+    const { impl, store } = fakePod();
+    const repo = new Repository(TRACKER, impl, ME);
+    const blocker = await repo.create({ title: "New blocker", creator: ME });
+    const url = await repo.create({ title: "Dependent", creator: ME });
+    const subject = [...new Parser({ baseIRI: url }).parse(store.get(url)!)].find(
+      (q) => q.predicate.value === "http://purl.org/dc/terms/title",
+    )!.subject.value;
+    store.set(
+      url,
+      `${store.get(url)}\n<${subject}> <http://purl.org/dc/terms/requires> <urn:x:1>, "lit" ; <http://purl.org/dc/terms/relation> <urn:x:2> .\n`,
+    );
+
+    await repo.update(url, { blockedBy: [blocker], relatesTo: [] });
+
+    const quads = new Store(new Parser({ baseIRI: url }).parse(store.get(url)!));
+    const requires = quads.getObjects(subject, "http://purl.org/dc/terms/requires", null).map((t) => t.value);
+    expect(requires).toEqual([blocker]);
+    expect(quads.getObjects(subject, "http://purl.org/dc/terms/relation", null)).toEqual([]);
+  });
+
   it("returns nothing for an issue with no blockers", async () => {
     const { impl } = fakePod();
     const repo = new Repository(TRACKER, impl, ME);

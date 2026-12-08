@@ -630,8 +630,23 @@ There is one grant mechanism with one set of rules, all enforced in the core:
   `manager.fetchFor(webId)`. A reload asks again.
 - Granting a URL inside an existing grant returns that covering grant, so revoking it ends access
   to everything beneath it.
+- Grants are not reference-counted. Every caller (view, tab of the app, queued job) that grants the
+  same URL, or a URL inside an existing grant, receives the same frozen grant object, and one
+  `revokeResource` ends it for all of them: their next credentialed send fails closed and their
+  reads go out without credentials. Revoke only when the user stops sharing that resource
+  everywhere in the app. An app that lets several views hold one grant and release it separately
+  must count its holders itself and revoke when the last one releases it; a released view must
+  not call `revokeResource` on a grant another view still uses.
 - `grants()` lists them. `revokeResource(grant | root)` ends a grant immediately. Each credentialed
-  send checks the current boundary, including retries of requests already in progress.
+  send checks the current boundary, including retries of requests already in progress, synchronously
+  before transport starts: no credentialed send for a grant begins after `revokeResource` returns.
+  A send that had already started before the revoke completes as it is.
+- Redirect confinement is decided by the URL a request starts at. A request that starts in your own
+  storage keeps normal redirect handling: if your own server redirects a safe-method request into
+  a grant, its 401 there is answered with credentials, and that grant's server can redirect it back
+  into your own storage, where a 401 is answered with credentials again (every credentialed hop is
+  inside the account's boundary). A grant's server cannot
+  start this on its own; it needs your own storage to redirect into the grant first.
   `isWithinGrantedScope(url)` checks scope synchronously, and `on('grants', …)` reports every change
   with the new list in `event.grants`. `withinResourceGrants(grants, url)` is the pure matcher.
 

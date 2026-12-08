@@ -326,7 +326,7 @@ it("shows cancellation results while the current wizard is still mounted", async
   expect(mocks.setAccount).toHaveBeenCalledWith("imported");
   await view.unmount();
 });
-it("has a single hidden file picker, a named form and scoped ZIP guidance", async () => {
+it("has a single hidden file picker, a named form and accepts a Takeout ZIP", async () => {
   const view = await mount(h(ImportWizard));
   const form = view.host.querySelector('form[aria-label="Mailbox import"]')!;
   expect(form.querySelectorAll('input[type="file"]')).toHaveLength(1);
@@ -339,8 +339,16 @@ it("has a single hidden file picker, a named form and scoped ZIP guidance", asyn
     value: [new File(["PK"], "Takeout.zip")],
   });
   await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(form.querySelector('[role="alert"]')).toBeNull();
+  expect(view.host.textContent).toContain("Takeout.zip");
+  expect(button(view.host, "Import mailbox").disabled).toBe(false);
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [new File(["notes"], "notes.txt")],
+  });
+  await act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(form.querySelector('[role="alert"]')?.textContent).toBe(
-    "Unzip your Takeout and choose the .mbox file inside",
+    "Choose an .mbox, .mbx or Takeout .zip mailbox export.",
   );
   expect(button(view.host, "Import mailbox").disabled).toBe(true);
   await view.unmount();
@@ -524,4 +532,26 @@ it.each([
   }
   expect(message.labels).toBe(originalLabels);
   expect(message.demoSent).toBe(originalDemoSent);
+});
+// AUTHORED-BY Claude Opus 5.5
+it("leaves a reply draft out of Archive, Mark unread and Star on the thread", async () => {
+  const sent = conversation.messages[0]!;
+  const draft = {
+    ...sent,
+    iri: `${client.root("imported")}messages/draft-1.ttl#it`,
+    read: true,
+    starred: true,
+    draft: true,
+  };
+  conversation.messages.push(draft);
+  const view = await mount(h(ThreadView, { iri: conversation.iri }));
+  await click(view.host.querySelector('[aria-label="Archive thread"]')!);
+  expect(mocks.actions.archive).toHaveBeenCalledWith([sent.iri], conversation.iri);
+  await click(view.host.querySelector('[aria-label="Mark unread"]')!);
+  expect(mocks.actions.markRead).toHaveBeenLastCalledWith([sent.iri], false, conversation.iri);
+  // The draft's own star does not make the thread starred.
+  await click(view.host.querySelector('[aria-label="Star thread"]')!);
+  expect(mocks.actions.star).toHaveBeenCalledWith([sent.iri], true, conversation.iri);
+  expect(view.host.textContent).toContain("Edit draft");
+  await view.unmount();
 });

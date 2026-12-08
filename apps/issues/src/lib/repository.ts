@@ -778,13 +778,16 @@ export class Repository {
     if ("estimate" in patch) issue.estimate = patch.estimate;
     if ("rank" in patch) issue.rank = patch.rank;
     if ("blockedBy" in patch && patch.blockedBy) {
+      // `clear()` removes every stored object of the predicate, including members
+      // the guarded live set does not surface (urn: IRIs, literals); deleting the
+      // iterated members would leave those behind (int6 pr502 F7).
       const set = issue.blockedBy;
-      for (const b of [...set]) set.delete(b);
+      set.clear();
       for (const b of patch.blockedBy) set.add(b);
     }
     if ("relatesTo" in patch && patch.relatesTo) {
       const set = issue.relatesTo;
-      for (const r of [...set]) set.delete(r);
+      set.clear();
       for (const r of patch.relatesTo) set.add(r);
     }
     if (patch.fields) {

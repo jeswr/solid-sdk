@@ -34,8 +34,10 @@ import {
   type CalendarInfo,
   type CalendarView,
   defaultWeekStart,
+  loadWindow,
   localDate,
   type Occurrence,
+  occursIn,
   type Preferences,
   preferencesKey,
   rangeKey,
@@ -387,12 +389,10 @@ export function useEventsInRange(
     calendars.status === "ready"
       ? calendars.calendars.filter((c) => !prefs.hidden.includes(c.url))
       : [];
-  const key = rangeKey(
-    session.webId,
-    visible.map((c) => JSON.stringify([c.url, c.etag, c.title, c.colour])),
-    from,
-    to,
-  );
+  // Load the month-aligned window around the range (two months each side) and filter it here.
+  const identities = visible.map((c) => JSON.stringify([c.url, c.etag, c.title, c.colour]));
+  const loaded = loadWindow(cache.keys(), session.webId, identities, from, to);
+  const key = rangeKey(session.webId, identities, loaded.from, loaded.to);
   const [snapshot, setSnapshot] = useState<{ key: string; state: EventsState }>({
     key: "",
     state: { status: "loading" },
@@ -405,17 +405,21 @@ export function useEventsInRange(
     let request = cache.get(key);
     if (!request) {
       const acknowledged = latestWrites.current.filter((write) => write.confirmation);
-      request = loadRange(session, visible, localDate(from), localDate(to), zone).then(
-        (result) => ({
-          ...result,
-          acknowledged: acknowledged.filter(
-            (write) =>
-              !result.warnings.some((warning) =>
-                write.url.startsWith(eventContainer(warning.calendarUrl)),
-              ),
-          ),
-        }),
-      );
+      request = loadRange(
+        session,
+        visible,
+        localDate(loaded.from),
+        localDate(loaded.to),
+        zone,
+      ).then((result) => ({
+        ...result,
+        acknowledged: acknowledged.filter(
+          (write) =>
+            !result.warnings.some((warning) =>
+              write.url.startsWith(eventContainer(warning.calendarUrl)),
+            ),
+        ),
+      }));
       cache.set(key, request);
     }
     request.then(
@@ -438,14 +442,14 @@ export function useEventsInRange(
     return () => {
       live = false;
     };
-  }, [session, key, revision, calendars.status, cache, from, to, zone]);
+  }, [session, key, revision, calendars.status, cache, zone]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key includes visible calendar metadata
   const state: EventsState = useMemo(() => {
     if (calendars.status === "error") return calendars;
     if (calendars.status !== "ready" || snapshot.key !== key) return { status: "loading" };
     const state = snapshot.state;
     if (state.status !== "ready") return state;
-    let events = state.events;
+    let events = state.events.filter((event) => occursIn(event.data, from, to));
     for (const write of writes) {
       if (state.acknowledged.includes(write)) continue;
       const knownCalendar = events.find((e) => e.url === write.url)?.calendar;

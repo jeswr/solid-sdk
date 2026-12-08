@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
 // AUTHORED-BY Codex GPT-6
 /** Pre-action approval binds the intent and terms; release binds the eventual whole message. */
 import { digestOf } from "../core/canonical.js";
@@ -17,7 +18,7 @@ export interface ApprovalReleaseBinding {
   paymentBudget?: PaymentTaskBudget;
 }
 export function checkApprovalRelease(input: {
-  message: MessageNode;
+  message: Pick<MessageNode, "live">;
   intent: ActionIntentNode;
   binding: ApprovalReleaseBinding;
   termsDigest?: string;

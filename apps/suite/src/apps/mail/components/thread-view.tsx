@@ -23,6 +23,7 @@ import { type MessageView, mailErrorMessage } from "../lib/client";
 import { useFolders, useMail, useMailActions, useThread } from "../state/mail-context";
 import { MailAsync } from "./async";
 import { MailAttachment } from "./attachment";
+import { ReplyActions } from "./reply-actions";
 
 /**
  * The raw .eml lives in the (access-controlled, cross-origin) pod, where a plain link would
@@ -187,6 +188,12 @@ function MessageCard({
               ))}
             </section>
           )}
+          {!message.draft && (
+            <ReplyActions
+              iri={message.iri}
+              others={[message.from, ...message.to, ...message.cc].filter((p) => p !== "me").length}
+            />
+          )}
         </div>
       )}
     </article>
@@ -218,8 +225,11 @@ export function ThreadView({
     <section className="mail-thread" aria-label="Conversation">
       <MailAsync state={state}>
         {(thread) => {
-          const iris = thread.messages.map((m) => m.iri);
-          const starred = thread.messages.some((m) => m.starred);
+          // Thread actions leave reply drafts alone: a draft stays only in Drafts, and its
+          // version stays the one an open Compose holds.
+          const sent = thread.messages.filter((m) => !m.draft);
+          const iris = sent.map((m) => m.iri);
+          const starred = sent.some((m) => m.starred);
           const labels = [...new Set(thread.messages.flatMap((m) => m.labels))];
           const label = async (folderIri: string, on: boolean) => {
             try {

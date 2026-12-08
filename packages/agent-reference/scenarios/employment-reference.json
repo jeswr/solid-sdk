@@ -178,14 +178,15 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:employment-reference:request"
-        },
+        }
+      ],
+      "withApproval": [
         {
           "type": "permission",
           "action": "transfer",
           "target": "urn:op:employment-reference:decision"
         }
-      ],
-      "withApproval": []
+      ]
     }
   ],
   "script": [
@@ -306,7 +307,11 @@
         }
       },
       "params": {
-        "decision": "review-reference"
+        "decision": "review-reference",
+        "originalDigest": "sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84",
+        "support": [
+          "urn:scenario:employment-reference:original"
+        ]
       },
       "activityType": "urn:activity:human-decision"
     }
@@ -448,7 +453,14 @@
               }
             },
             "params": {
-              "decision": "reject-candidate"
+              "decision": "reject-candidate",
+              "originalDigest": "sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84",
+              "support": [
+                "urn:scenario:employment-reference:original",
+                {
+                  "$ref": "steps.score-reference.readings.0.statement.id"
+                }
+              ]
             },
             "activityType": "urn:activity:human-decision"
           }

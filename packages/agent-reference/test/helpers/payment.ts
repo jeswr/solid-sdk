@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-b)
@@ -113,7 +114,7 @@ export async function paymentFixture(
       identifiers: [purpose],
       vocabulary: {
         "terms.service": { type: "term", values: ["Test service"] },
-        "terms.compensation.amount": { type: "term", values: ["400", "500", "501", "600"] },
+        "terms.compensation.amount": { type: "term", values: ["50", "400", "500", "501", "600"] },
         "terms.compensation.currency": { type: "code", values: ["GBP"] },
         "terms.compensation.payee": { type: "identifier" },
         "terms.invoice": { type: "identifier" },

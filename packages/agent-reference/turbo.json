@@ -17,8 +17,11 @@
       // copies instead of storing a second set in the Turbo cache.
       "outputs": []
     },
+    // CI splits the test files across runners with AGENT_REFERENCE_SHARD=<index>/<count>
+    // (Vitest --shard); it is part of the task hash, so each shard caches separately.
     "test": {
-      "dependsOn": ["typecheck", "traces"]
+      "dependsOn": ["typecheck", "traces"],
+      "env": ["AGENT_REFERENCE_SHARD"]
     }
   }
 }

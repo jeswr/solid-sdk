@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { isEmergencySymptomType, SYMPTOM_TYPES, type SymptomType } from "@jeswr/solid-health-diary";
 import {
@@ -15,6 +16,7 @@ import { useRef, useState } from "react";
 import {
   type DiaryDraft,
   type DiaryEntry,
+  isDiaryTime,
   MANUAL_EXPOSURE_NOTE,
   matchDiaryItems,
 } from "../lib/data/diary";
@@ -86,6 +88,8 @@ export function DiarySheet({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
+  // The privacy refusal is already announced by the save toast with the same words (D3).
+  const [failureAnnounced, setFailureAnnounced] = useState(false);
   const title = `${entry ? "Edit" : "Log"} ${kind}`;
   const errorProps = (field: string) => ({
     "aria-invalid": !!errors[field],
@@ -123,6 +127,8 @@ export function DiarySheet({
             if (saving) return;
             const next: Record<string, string> = {};
             if (!Number.isFinite(Date.parse(at))) next.at = "Choose a date and time.";
+            else if (!isDiaryTime(new Date(at)))
+              next.at = "Choose a date between the years 1900 and 2100.";
             if (kind === "meal") {
               if (!foods.trim() || foods.length > 4000)
                 next.foods = "Enter at least one food, up to 4,000 characters.";
@@ -166,6 +172,11 @@ export function DiarySheet({
                                   value.note !== MANUAL_EXPOSURE_NOTE,
                               )
                             : []),
+                          // Another writer's manual `absent` record survives an edit that
+                          // leaves the box unchecked; the suite itself never writes `absent`.
+                          ...(!exposed && selectedExposure?.exposureLevel === "absent"
+                            ? [selectedExposure]
+                            : []),
                           ...(exposed
                             ? [
                                 {
@@ -204,6 +215,7 @@ export function DiarySheet({
               await save(draft, id, entry);
               onClose();
             } catch (error) {
+              setFailureAnnounced(error instanceof DiaryPrivacyError);
               setFailure(
                 error instanceof DiaryPrivacyError
                   ? error.message
@@ -375,7 +387,12 @@ export function DiarySheet({
           <p id="hlt-diary-note-error" role="alert">
             {errors.note}
           </p>
-          {failure && <p role="alert">{failure}</p>}
+          {failure &&
+            (failureAnnounced ? (
+              <p className="hlt-diary-failure">{failure}</p>
+            ) : (
+              <p role="alert">{failure}</p>
+            ))}
           <div className="hlt-form-actions">
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
               Cancel

@@ -101,6 +101,37 @@ export function visibleRange(
     view === "week" ? addDays(key, -((localDate(key).getDay() - weekStart + 7) % 7)) : key;
   return { from, to: addDays(from, view === "week" ? 7 : view === "agenda" ? agendaDays : 1) };
 }
+/**
+ * The month-aligned window loaded for a visible range: two whole months either side, so
+ * stepping nearby (or going offline) reuses one cached load instead of refetching.
+ */
+export function warmWindow(from: string, to: string): { from: string; to: string } {
+  const first = (key: string) => `${key.slice(0, 8)}01`;
+  return { from: addMonths(first(from), -2), to: addMonths(first(addDays(to, -1)), 3) };
+}
+/**
+ * Reuse any loaded window (same account and calendars) that covers [from, to); otherwise
+ * warm a new one. `keys` are `rangeKey` values of the range cache.
+ */
+export function loadWindow(
+  keys: Iterable<string>,
+  webId: string,
+  calendars: string[],
+  from: string,
+  to: string,
+): { from: string; to: string } {
+  const base = JSON.stringify([webId, [...calendars].sort()]);
+  for (const key of keys) {
+    const [owner, loaded, start, end] = JSON.parse(key) as [string, string[], string, string];
+    if (JSON.stringify([owner, loaded]) === base && start <= from && to <= end)
+      return { from: start, to: end };
+  }
+  return warmWindow(from, to);
+}
+/** Whether an event overlaps the half-open civil range [from, to). */
+export function occursIn(event: CalendarEvent, from: string, to: string): boolean {
+  return occursOn(event, from) || (dateKey(event.start) >= from && dateKey(event.start) < to);
+}
 export function stepDate(view: CalendarView, key: string, step: number): string {
   return view === "month"
     ? addMonths(key, step)

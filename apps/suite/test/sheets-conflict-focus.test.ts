@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -410,6 +411,10 @@ it.each([
   const forbidden = status === 401 || status === 403;
   expect(editor.host.textContent).toContain(
     forbidden ? "Couldn't open this spreadsheet" : "This item isn't here any more",
+  );
+  // A refused read is an access problem, not "Can't reach your storage" (pr563 F-1).
+  expect(editor.host.querySelector("[data-category]")?.getAttribute("data-category")).toBe(
+    forbidden ? "forbidden" : "not-found",
   );
   const closing = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(closing);
