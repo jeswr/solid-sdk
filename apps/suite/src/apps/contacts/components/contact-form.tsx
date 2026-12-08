@@ -45,7 +45,8 @@ export function ContactEditor({ contactRef }: { contactRef?: string }) {
   const state = useContact(contactRef ?? "");
   if (state.status === "loading")
     return <LoadingSkeleton preset="detail" label="Loading contact form" />;
-  if (state.status === "error") return <ContactLoadError onRetry={state.retry} />;
+  if (state.status === "error")
+    return <ContactLoadError error={state.error} onRetry={state.retry} />;
   if (!state.book)
     return (
       <EmptyState

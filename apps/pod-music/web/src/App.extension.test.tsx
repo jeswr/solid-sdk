@@ -40,7 +40,13 @@ vi.mock("@jeswr/app-session/react", async (original) => ({
 
 // Stub the music base discovery so the header test resolves a base immediately
 // without driving a live pod fetch.
+// The sign-in core is not under test here: discovery is offered no verified storage.
+vi.mock("./auth/pod-auth", async (original) => ({
+  ...(await original<typeof import("./auth/pod-auth")>()),
+  verifiedStorages: async () => [],
+}));
 vi.mock("./music-base", () => ({
+  discoveryFetch: () => globalThis.fetch,
   discoverMusicBase: () =>
     Promise.resolve({ base: "https://alice.example/music/", isFallback: false }),
 }));

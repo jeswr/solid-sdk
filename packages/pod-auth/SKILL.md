@@ -276,7 +276,9 @@ while `fetchFor(webId)` stays bound to that account. Unknown WebIDs throw `Unkno
 use an unscoped core's all-sessions logout to remove one account. Each scope isolates credentials,
 keys, restore locks and logout fences; metadata/capability caches may be shared by storage ID.
 `restoreAll()` verifies each remembered pointer through its core's locked refresh/key validation,
-isolates failures, and chooses the persisted active account or first restored. The pointer list is
+isolates failures, and chooses the persisted active account or first restored. `rememberedActive()`
+reports the active WebID that restore read before reselecting (null until a restore completes); it is
+optional on the `AccountManager` type, so call it as `manager.rememberedActive?.()`. The pointer list is
 not credential authority. `on('change', handler)` observes manager changes; `on('expired', webId => …)`
 identifies the expired account. `authFor(webId)` exposes the real core; null supplies the anonymous
 adapter. `dispose()` cancels work/releases cores without removing persisted credentials.

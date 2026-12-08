@@ -44,7 +44,7 @@ vi.mock("next/link", () => ({
 
 import { CalendarApp } from "../src/apps/calendar/components/calendar-app";
 import { CalendarScreen, CalendarSearch } from "../src/apps/calendar/components/calendar-views";
-import { CalendarEditorRoute } from "../src/apps/calendar/components/event-editor";
+import { CalendarEditorRoute, CalendarSelect } from "../src/apps/calendar/components/event-editor";
 import { calendarIO } from "../src/apps/calendar/lib/model";
 import {
   CalendarProvider,
@@ -585,6 +585,90 @@ it("creates the first calendar inside the event editor without submitting or los
   );
   expect(events.map((e) => e.data.name)).toEqual(["First plan"]);
 });
+it("does not ask to discard an untouched editor whose calendar was picked for it (PR 616 F5)", async () => {
+  await withoutCalendars();
+  mocks.path = "/calendar/e/new";
+  mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await click(
+    [...editor.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Create calendar"),
+    ) as HTMLElement,
+  );
+  await nameFirstCalendar("Family");
+  expect((editor.querySelector('[aria-label="Calendar"]') as HTMLSelectElement).value).toBe(
+    `${DEMO_ROOT}calendar/family.ttl#it`,
+  );
+  await click(
+    [...editor.querySelectorAll("button")].find((b) => b.textContent === "Cancel") as HTMLElement,
+  );
+  expect(document.body.textContent).not.toContain("Discard changes?");
+  expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
+});
+it("picks the first visible calendar, never a hidden one, and names why the list is empty (PR 616 F5, F6)", async () => {
+  const account = mocks.session as PodSession;
+  let fail = false;
+  mocks.session = {
+    ...account,
+    fetch: async (input, init) => {
+      await gate;
+      if (fail) return new Response(null, { status: 500 });
+      return account.fetch(input, init);
+    },
+  };
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let context!: ReturnType<typeof useCalendarState>;
+  let chosen = "";
+  const picked: string[] = [];
+  function Field() {
+    context = useCalendarState();
+    return h(CalendarSelect, {
+      value: chosen,
+      onChange: (value: string) => picked.push(value),
+    });
+  }
+  const mounted = await mount(h(CalendarProvider, { children: h(Field) }));
+  const select = () => mounted.host.querySelector("select") as HTMLSelectElement;
+  // Still loading: not "Create a calendar first", and no create button.
+  expect(select().options[0]?.textContent).toBe("Loading calendars…");
+  expect(select().disabled).toBe(true);
+  release();
+  await settle();
+  const all = context.calendars.status === "ready" ? context.calendars.calendars : [];
+  expect(all.length).toBeGreaterThan(1);
+  expect(picked).toContain(`${all[0]?.url}#it`);
+  // With the first calendar hidden, the next visible one is picked.
+  picked.length = 0;
+  await act(() => context.setPrefs((prefs) => ({ ...prefs, hidden: [all[0]?.url as string] })));
+  expect(picked).toContain(`${all[1]?.url}#it`);
+  // With every calendar hidden nothing is picked: the person chooses.
+  picked.length = 0;
+  await act(() =>
+    context.setPrefs((prefs) => ({ ...prefs, hidden: all.map((calendar) => calendar.url) })),
+  );
+  expect(picked).toEqual([]);
+  expect(select().options[0]?.textContent).toBe("Choose a calendar");
+  expect(select().value).toBe("");
+  expect(select().disabled).toBe(false);
+  chosen = `${all[0]?.url}#it`;
+  await act(() => context.setPrefs((prefs) => ({ ...prefs })));
+  expect(select().value).toBe(chosen);
+  expect([...select().options].map((option) => option.textContent)).not.toContain(
+    "Choose a calendar",
+  );
+  // A failed reload says so instead of asking for a new calendar.
+  fail = true;
+  await act(() => context.reload());
+  await settle();
+  expect(context.calendars.status).toBe("error");
+  expect(select().options[0]?.textContent).toBe("Calendars could not be loaded");
+  expect(mounted.host.textContent).not.toContain("Create calendar");
+});
 it("imports into the first calendar created from the import dialog", async () => {
   await withoutCalendars();
   await mount(screen());
@@ -653,7 +737,9 @@ it.each([
     ...session,
     fetch: async (input, init) => {
       if (broken) {
-        if (failure === "unreachable") throw new TypeError("private diagnostic details");
+        // A browser's own network failure message; anything else is not a connection problem.
+        if (failure === "unreachable")
+          throw new TypeError("Failed to fetch", { cause: "private diagnostic details" });
         return new Response("private diagnostic details", { status: 500 });
       }
       return session.fetch(input, init);
@@ -676,6 +762,30 @@ it.each([
   await settle();
   expect(mounted.host.querySelector('[role="alert"]')).toBeNull();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+});
+it("names a refused load as an access problem, not a connection one, and still retries (F7)", async () => {
+  const session = mocks.session as PodSession;
+  let broken = true;
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) =>
+      broken
+        ? new Response("private diagnostic details", { status: 403 })
+        : session.fetch(input, init),
+  };
+  const mounted = await mount(screen());
+  await settle();
+  const error = mounted.host.querySelector('[role="alert"]') as HTMLElement;
+  expect(error.textContent).toContain("You don't have access to this");
+  expect(error.textContent).toContain("We couldn't load your calendar.");
+  expect(error.textContent).not.toContain("Check your connection");
+  expect(error.textContent).not.toContain("private diagnostic");
+  broken = false;
+  await click(
+    [...error.querySelectorAll("button")].find((b) => b.textContent === "Retry") as HTMLElement,
+  );
+  await settle();
+  expect(mounted.host.querySelector('[role="alert"]')).toBeNull();
 });
 it("exposes optimistic mutation hooks and refreshes subscriptions without leaking the old account", async () => {
   let latest: ReturnType<typeof useEventsInRange> | undefined;
@@ -855,8 +965,13 @@ it.each([
       : screen(view as CalendarView),
   );
   await settle();
-  expect(mounted.host.querySelectorAll(".cal-warning")).toHaveLength(2);
-  expect(mounted.host.querySelectorAll(".cal-warning button")).toHaveLength(2);
+  // One status region names both calendars and offers a single Retry (PR 616 review F8).
+  const warnings = mounted.host.querySelectorAll(".cal-warning");
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.getAttribute("role")).toBe("status");
+  // The same message for both calendars is said once.
+  expect(warnings[0]?.querySelectorAll("p")).toHaveLength(2);
+  expect(mounted.host.querySelectorAll(".cal-warning button")).toHaveLength(1);
   expect(mounted.host.textContent).not.toContain("Your calendar starts here");
   expect(mounted.host.textContent).not.toContain("No events");
   expect(mounted.host.textContent).not.toContain("No results for");
@@ -1498,6 +1613,47 @@ it("keeps a zoned series when editing its title from a London occurrence", async
     ...event,
     name: "Renamed New York weekly",
   });
+});
+it("shows and saves a zoned time inside the browser's own skipped hour (N2)", async () => {
+  // 01:30 in New York on the night London (the test browser) skips 01:00 to 02:00.
+  const account = mocks.session as PodSession;
+  const url = `${DEMO_ROOT}calendar/work/gap.ttl`;
+  const io = calendarIO(account.fetch, account.storageUrl);
+  await io.saveEvent(
+    url,
+    {
+      name: "Night call",
+      uid: "night-call",
+      start: new Date("2027-03-28T05:30:00Z"),
+      end: new Date("2027-03-28T06:30:00Z"),
+      timeZone: "America/New_York",
+      inCalendar: `${DEMO_ROOT}calendar/work.ttl#it`,
+    },
+    { create: true },
+  );
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  mocks.extra = {};
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(url) }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  const field = (label: string) =>
+    [...editor.querySelectorAll("label")]
+      .find((item) => item.textContent === label)
+      ?.parentElement?.querySelector("input") as HTMLInputElement;
+  expect(field("Start").value).toBe("Sunday, 28 March 2027 at 01:30");
+  expect(field("End").value).toBe("Sunday, 28 March 2027 at 02:30");
+  // A time in the same skipped hour is a real change, saved on New York's clock.
+  await changeField(field("Start"), "28 March 2027 1:45am");
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  await settle();
+  const saved = (await io.loadEvent(url))?.data;
+  if (!saved) throw new Error("Missing saved event");
+  expect((saved.start as Date).toISOString()).toBe("2027-03-28T05:45:00.000Z");
+  expect((saved.end as Date).toISOString()).toBe("2027-03-28T06:30:00.000Z");
 });
 it("loads the series master for editing an occurrence and detaches just that occurrence", async () => {
   const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;

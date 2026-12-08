@@ -45,6 +45,11 @@ vi.mock("@jeswr/pod-photos/ui", () => ({
   PhotoGallery: () => <div data-testid="photo-gallery" />,
 }));
 
+// The sign-in core is not under test here: discovery is offered no verified storage.
+vi.mock("./auth/pod-auth", async (original) => ({
+  ...(await original<typeof import("./auth/pod-auth")>()),
+  verifiedStorages: async () => [],
+}));
 vi.mock("./photos-root", () => ({
   resolvePhotosRoot: () =>
     Promise.resolve({ rootUrl: "https://alice.example/photos/", isFallback: false }),

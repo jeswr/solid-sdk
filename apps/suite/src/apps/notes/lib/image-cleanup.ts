@@ -30,6 +30,8 @@ export interface NoteImageCleanupPlan {
   readonly totalBytes: number;
   /** Unreferenced images kept only because they are too new (or their age is unknown). */
   readonly recent?: number;
+  /** Unreferenced images kept because the storage gives them no strong ETag to delete against. */
+  readonly unversioned?: number;
 }
 
 /** Images changed within this window are never candidates: their note may not be saved yet. */
@@ -326,6 +328,7 @@ export class NoteImageCleanup {
     const unused = await this.unused(files, inUse);
     const images: UnusedNoteImage[] = [];
     let recent = 0;
+    let unversioned = 0;
     for (const url of unused) {
       const head = await this.http(url, { method: "HEAD" });
       if (!head.ok) throw new Error("An image could not be checked. Try scanning again.");
@@ -340,18 +343,19 @@ export class NoteImageCleanup {
       if (length === null || !/^\d+$/.test(length) || !Number.isSafeInteger(bytes))
         throw new Error("An image's size could not be checked");
       const etag = head.headers.get("etag");
-      // Delete is conditional on a strong validator. Without one every delete would fail
-      // after the user confirmed, so say so before offering the delete at all.
-      if (!etag || /^W\//i.test(etag))
-        throw new ImageCleanupBlockedError(
-          "This storage doesn't give images a version tag that makes deleting them safe, so no images were offered for deletion.",
-        );
+      // Delete is conditional on a strong validator. Without one that image's delete would
+      // fail after the user confirmed, so it is kept and reported; the others are still offered.
+      if (!etag || /^W\//i.test(etag)) {
+        unversioned++;
+        continue;
+      }
       images.push({ url, bytes, etag });
     }
     return {
       images,
       totalBytes: images.reduce((total, image) => total + image.bytes, 0),
       recent,
+      ...(unversioned && { unversioned }),
     };
   }
 

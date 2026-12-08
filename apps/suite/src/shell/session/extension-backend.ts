@@ -171,7 +171,7 @@ export class ExtensionBackend implements SessionBackend {
   private leftConnected = false;
   /** Counts sign-outs, so a slow earlier one cannot clear a later one's key. */
   private signOuts = 0;
-  private readonly listeners = new Set<(lost?: SuiteAccount) => void>();
+  private readonly listeners = new Set<(accountId?: string) => void>();
 
   constructor(private readonly deps: ExtensionBackendDeps = {}) {}
 
@@ -396,7 +396,7 @@ export class ExtensionBackend implements SessionBackend {
   }
 
   private notify(lost?: SuiteAccount): void {
-    for (const listener of [...this.listeners]) listener(lost);
+    for (const listener of [...this.listeners]) listener(lost?.id);
   }
 
   /**
@@ -694,8 +694,8 @@ export class ExtensionBackend implements SessionBackend {
     };
   }
 
-  /** `lost` names one replaced account; without it every session of this backend is gone. */
-  onExpired(cb: (lost?: SuiteAccount) => void): () => void {
+  /** An ID names one replaced account; without it every session of this backend is gone. */
+  onExpired(cb: (accountId?: string) => void): () => void {
     this.listeners.add(cb);
     return () => {
       this.listeners.delete(cb);

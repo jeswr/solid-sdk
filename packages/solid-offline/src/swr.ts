@@ -442,7 +442,7 @@ async function finalizeForced(
   // answer or a failed/oversized comparison stream.
   try {
     if (changed && decision.cacheable && previous.cached)
-      changed = !(await sameRepresentation(rl.url, previous, fresh));
+      changed = !(await sameRepresentation(rl.url, previous.record, previous.cached, fresh));
   } finally {
     await purgeAllVariants(rl.url, deps);
   }
@@ -458,14 +458,13 @@ async function finalizeForced(
 
 async function sameRepresentation(
   url: string,
-  previous: { record?: CacheMetadata; cached?: Response },
+  record: CacheMetadata | undefined,
+  cached: Response,
   fresh: Response,
 ): Promise<boolean> {
-  const cached = previous.cached;
-  if (!cached) return false;
   // A changed continuation link evicts the old cursor chain, so it is a listing change
   // even when the first page's bytes are identical.
-  const priorPages = previous.record?.nextPages ?? nextPages(url, cached.headers.get('link'));
+  const priorPages = record?.nextPages ?? nextPages(url, cached.headers.get('link'));
   const freshPages = nextPages(url, fresh.headers.get('link'));
   if (
     priorPages.length !== freshPages.length ||

@@ -471,6 +471,34 @@ describe("partial reads, Integration 14 follow-ups", () => {
     expect(app.host.querySelector('[aria-label="Money read problems"]')).not.toBeNull();
   });
 
+  it("brings a dismissed notice back when the same item fails for a different reason", async () => {
+    const f = fixture();
+    await seed(f);
+    await storeOf(f.session).put("rules.json", JSON.stringify({ rules: [] }), "application/json", {
+      create: true,
+    });
+    let status = 500;
+    f.intercept(
+      vi.fn(async (input, init) =>
+        String(input).endsWith("rules.json")
+          ? new Response(null, { status })
+          : f.pod.fetch(input, init),
+      ),
+    );
+    const app = await render(f.session, h(SearchScreen));
+    await settled();
+    await click(must(app.host.querySelector('[aria-label="Dismiss read problems"]')));
+    status = 503;
+    await act(() => money.refresh());
+    expect(app.host.querySelector('[aria-label="Money read problems"]')).toBeNull();
+    // An access refusal asks for something else (sign in), so it is not the dismissed notice.
+    status = 401;
+    await act(() => money.refresh());
+    expect(money.problems).toHaveLength(1);
+    const notice = must(app.host.querySelector('[aria-label="Money read problems"]'));
+    expect(notice.textContent).toContain("Check your sign-in");
+  });
+
   it("warns on Import that rules are not applied while they are unreadable (M-D)", async () => {
     const f = fixture();
     await seed(f);
@@ -520,7 +548,7 @@ it("shows records with unreadable links as read-only and warns before deleting t
   expect(app.host.textContent).toContain("Deselect read-only transactions");
   await click(button(app.host, "Delete selected"));
   expect(document.body.textContent).toContain(
-    "Some selected transactions hold links Money can't show; deleting removes them too.",
+    "Some selected transactions hold links Money can't read; deleting removes them too.",
   );
 });
 

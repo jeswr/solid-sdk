@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 /**
  * §2 "Cache key" + "Never cache" classifier — pure-function coverage.
  */
@@ -12,9 +13,11 @@ import {
   isCacheableMethod,
   isNeverCacheEndpoint,
   keyRequest,
+  keyRequestFor,
   NEGATIVE_CACHE_TTL_MS,
   type RequestLike,
   type ResponseLike,
+  requestCacheDirective,
 } from '../src/cache-policy.js';
 
 function req(url: string, method = 'GET', headers: Record<string, string> = {}): RequestLike {
@@ -228,5 +231,80 @@ describe('keyRequest — collision-free canonical Cache key', () => {
     expect(keyRequest('https://pod/x', 'accept=text/turtle').url).toBe(
       keyRequest('https://pod/x', 'accept=text/turtle').url,
     );
+  });
+});
+
+describe('coverage of remaining cache-policy decisions', () => {
+  it('refuses to cache a path whose percent-encoding cannot be decoded', () => {
+    expect(isNeverCacheEndpoint('https://pod.example/%E0%A4%A')).toBe(true);
+  });
+
+  it('honours request no-cache and no-store, in that precedence', () => {
+    expect(
+      requestCacheDirective(req('https://p/', 'GET', { 'cache-control': 'max-age=0, no-cache' })),
+    ).toBe('no-cache');
+    expect(
+      requestCacheDirective(req('https://p/', 'GET', { 'cache-control': 'no-cache, no-store' })),
+    ).toBe('no-store');
+    expect(requestCacheDirective(req('https://p/', 'GET', { 'cache-control': 'max-age=5' }))).toBe(
+      'default',
+    );
+  });
+
+  it('does not cache 1xx/3xx responses', () => {
+    expect(classifyResponse(req('https://p/'), res(304))).toEqual({
+      cacheable: false,
+      reason: 'error-status',
+      negative: false,
+    });
+  });
+
+  it('keys a Vary: * response on the raw Accept, or nothing', () => {
+    expect(
+      computeVaryKey(req('https://p/', 'GET', { accept: 'text/html' }), res(200, { vary: '*' })),
+    ).toBe('vary*=text/html');
+    expect(computeVaryKey(req('https://p/'), res(200, { vary: 'Accept, *' }))).toBe('vary*=');
+  });
+
+  it('keys other varied request headers, empty when absent', () => {
+    expect(
+      computeVaryKey(
+        req('https://p/', 'GET', { 'accept-language': 'en' }),
+        res(200, { vary: 'Accept-Language, Accept-Encoding' }),
+      ),
+    ).toBe('accept-encoding=&accept-language=en');
+  });
+
+  it('builds the key request directly from a request/response pair', async () => {
+    const pair = keyRequestFor(req('https://p/doc', 'GET', { accept: 'text/turtle' }), res(200));
+    expect(pair.url).toBe(keyRequest('https://p/doc', `accept=${CANONICAL_RDF_ACCEPT}`).url);
+  });
+
+  it('refuses redirected, partial and credential-varied responses', () => {
+    expect(classifyResponse(req('https://p/'), { ...res(200), redirected: true }).cacheable).toBe(
+      false,
+    );
+    expect(classifyResponse(req('https://p/'), res(206)).reason).toBe('partial-response');
+    expect(
+      classifyResponse(req('https://p/', 'GET', { range: 'bytes=0-1' }), res(200)).reason,
+    ).toBe('partial-response');
+    expect(classifyResponse(req('https://p/'), res(200, { vary: 'Authorization' })).reason).toBe(
+      'unsafe-variant',
+    );
+    expect(computeVaryKey(req('https://p/'), res(200, { vary: 'DPoP' }))).toBe('uncacheable');
+  });
+
+  it('keeps Accept normalisation when only Origin varies', () => {
+    expect(
+      computeVaryKey(
+        req('https://p/', 'GET', { accept: 'application/ld+json' }),
+        res(200, { vary: 'Origin' }),
+      ),
+    ).toBe(`accept=${CANONICAL_RDF_ACCEPT}`);
+  });
+
+  it('maps 404 to not-found and other statuses to ok', () => {
+    expect(aclStatusFor(404)).toBe('not-found');
+    expect(aclStatusFor(500)).toBe('ok');
   });
 });

@@ -1070,8 +1070,8 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
       touch(node.parent);
     }),
 
-    async metadata(url): Promise<Metadata> {
-      begin("GET", url);
+    async metadata(url, opts = {}): Promise<Metadata> {
+      begin("GET", url, opts.signal);
       const node = need("GET", url);
       const links = new Map<string, Map<string, MetadataLink[]>>();
       const add = (anchor: string, rel: string, href: string) => {
@@ -1144,7 +1144,7 @@ export function createMemoryStorage(options: MemoryStorageOptions = {}): MemoryS
     },
 
     setMetadata: serial("PATCH", async (url, ops: readonly MetadataOp[], opts) => {
-      begin("PATCH", metadataUrl(url));
+      begin("PATCH", metadataUrl(url), opts?.signal);
       mutable("PATCH", url);
       const ifMatch = conditional("PATCH", metadataUrl(url), opts?.ifMatch);
       const node = need("PATCH", url);

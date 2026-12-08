@@ -231,7 +231,9 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
     await act(async () => env.push("/contacts"));
     const workingFetch = view.fetch.getMockImplementation();
     if (!workingFetch) throw new Error("Missing pod transport");
-    view.fetch.mockRejectedValue(new TypeError("private transport details"));
+    view.fetch.mockRejectedValue(
+      new TypeError("Failed to fetch", { cause: "private transport details" }),
+    );
     await act(async () => env.refresh());
     const alert = view.host.querySelector('.con-list [role="alert"]') as HTMLElement;
     expect(alert.textContent).toContain("Can't reach your storage");

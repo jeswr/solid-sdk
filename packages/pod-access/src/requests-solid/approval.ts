@@ -197,7 +197,7 @@ async function cas(request: ParsedRequest, fetchFn: typeof fetch): Promise<void>
     throw await conflict(request.entry.id, fetchFn);
 }
 
-function recordsFolder(storage: string): string {
+export function recordsFolder(storage: string): string {
   return new URL("settings/access-records/", storage).href;
 }
 
@@ -261,7 +261,7 @@ async function findSlot(
   throw new Error("This request has been decided too many times");
 }
 
-async function readRecord(
+export async function readRecord(
   url: string,
   id: string,
   fetchFn: typeof fetch,
@@ -283,7 +283,7 @@ async function readRecord(
   };
 }
 
-async function recordBody(
+export async function recordBody(
   url: string,
   id: string,
   outcome: Outcome,

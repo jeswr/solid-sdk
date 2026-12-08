@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.1-Sol
 /**
  * Payment-card number detection (decisions/0004). Personal data may record a card's brand,
  * last four digits, expiry and billing address, never its full number (PAN) or security code.
@@ -120,4 +121,23 @@ function scanRun(
 /** Whether `text` holds what looks like a payment card number. */
 export function containsCardNumber(text: string): boolean {
   return findCardNumbers(text).length > 0;
+}
+
+/** Default marker shared by context readers and other redaction callers. */
+export const CARD_REDACTION = "[card number removed]";
+
+/** Replace merged card spans, preserving the original text outside those spans. */
+export function redactCardNumbers(
+  text: string,
+  marker = CARD_REDACTION,
+): { text: string; count: number } {
+  const spans = findCardNumbers(text);
+  const output: string[] = [];
+  let cursor = 0;
+  for (const [from, to] of spans) {
+    output.push(text.slice(cursor, from), marker);
+    cursor = to;
+  }
+  output.push(text.slice(cursor));
+  return { text: output.join(""), count: spans.length };
 }

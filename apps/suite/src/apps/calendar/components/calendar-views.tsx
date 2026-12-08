@@ -17,6 +17,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -164,7 +165,9 @@ function MonthView({ events }: { events: Occurrence[] }) {
         return day ? { days: dayDistance(from, day), minutes: 0 } : undefined;
       };
     };
-  useEffect(() => {
+  // Before the first paint: a phone must never show (or expose to assistive technology) the
+  // desktop grid's bars and chips, even for one frame (PR 616 review F10).
+  useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
     const resize = () => {
@@ -919,8 +922,10 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
             <LoadingSkeleton preset="grid" label="Loading events" />
           ),
           error:
-            calendars.status === "error" || state.status === "error" ? (
-              <CalendarLoadError retry={state.reload} />
+            calendars.status === "error" ? (
+              <CalendarLoadError error={calendars.error} retry={state.reload} />
+            ) : state.status === "error" ? (
+              <CalendarLoadError error={state.error} retry={state.reload} />
             ) : undefined,
           empty:
             calendars.status === "ready" &&
@@ -962,18 +967,19 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
     </CalendarDragProvider>
   );
 }
+/** One status region for every calendar that failed, with one Retry (PR 616 review F8). */
 function CalendarWarnings({ state }: { state: ReturnType<typeof useEventsInRange> }) {
+  if (state.status !== "ready" || !state.warnings.length) return null;
   return (
-    state.status === "ready" &&
-    state.warnings.map((warning, index) => (
-      <div className="cal-warning" role="status" key={String(index)}>
-        <p>{warning.title}.</p>
-        <p>Some events may be missing. Check your connection and try again.</p>
-        <Button variant="ghost" onClick={state.reload}>
-          Retry
-        </Button>
-      </div>
-    ))
+    <div className="cal-warning" role="status">
+      {[...new Set(state.warnings.map((warning) => warning.title))].map((title) => (
+        <p key={title}>{title}.</p>
+      ))}
+      <p>Some events may be missing. Check your connection and try again.</p>
+      <Button variant="ghost" onClick={state.reload}>
+        Retry
+      </Button>
+    </div>
   );
 }
 export function CalendarSearch() {
@@ -1000,7 +1006,9 @@ export function CalendarSearch() {
       <CalendarWarnings state={state} />
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton />,
-        error: state.status === "error" && <CalendarLoadError retry={state.reload} />,
+        error: state.status === "error" && (
+          <CalendarLoadError error={state.error} retry={state.reload} />
+        ),
         empty: state.status === "ready" && !state.warnings.length && !matches.length && (
           <EmptyState variant="no-results" query={q} />
         ),

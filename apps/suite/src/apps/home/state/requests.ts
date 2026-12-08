@@ -14,6 +14,7 @@ import {
   type DecisionPreview,
   type DecisionResult,
   decide as decideRequest,
+  denyUnreadable as denyUnreadableRequest,
   previewDecision,
   type RequestDecision,
 } from "@jeswr/pod-access/requests-solid";
@@ -28,7 +29,12 @@ import { inStorage } from "../lib/model/rdf";
 import { readTypeIndexes } from "../lib/model/type-index";
 import { type RequestCaps, requestCaps } from "../lib/requests/caps";
 import { listInboxRequests } from "../lib/requests/listing";
-import { type RequestCard, type RequestLists, splitRequests } from "../lib/requests/model";
+import {
+  type RequestCard,
+  type RequestLists,
+  splitRequests,
+  type UnreadableRequest,
+} from "../lib/requests/model";
 
 /** Focus refreshes at most this often (§3). */
 export const FOCUS_REFRESH_MS = 60_000;
@@ -135,6 +141,12 @@ export interface RequestsBinding extends RequestLists {
   /** Whether the note about unreadable inbox items was dismissed in this session. */
   unreadableDismissed: boolean;
   dismissUnreadable(): void;
+  /**
+   * Deny an inbox item that couldn't be read (§5.4) through pod-access `denyUnreadable`, which
+   * records the owner's denial so later listings leave it out. Like `decide`, the item leaves the
+   * list as soon as the denial resolves and the inbox is re-listed whatever the outcome.
+   */
+  denyUnreadable?: (entry: UnreadableRequest) => Promise<void>;
 }
 
 export function useRequests(): RequestsBinding {
@@ -189,6 +201,19 @@ export function useRequests(): RequestsBinding {
     [session],
   );
 
+  const denyUnreadable = useCallback(
+    async (entry: UnreadableRequest) => {
+      try {
+        await denyUnreadableRequest(entry, requestOptions(session));
+        store.answered.add(entry.id);
+        publish(store, { ...store.snapshot });
+      } finally {
+        void refresh();
+      }
+    },
+    [store, session, refresh],
+  );
+
   const dismissUnreadable = useCallback(() => {
     store.unreadableDismissed = true;
     publish(store, { ...store.snapshot });
@@ -202,6 +227,7 @@ export function useRequests(): RequestsBinding {
     preview,
     unreadableDismissed: store.unreadableDismissed,
     dismissUnreadable,
+    denyUnreadable,
   };
 }
 

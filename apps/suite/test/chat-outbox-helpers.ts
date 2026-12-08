@@ -63,6 +63,8 @@ export interface BoxOptions {
   session?: () => unknown;
   /** The saved-message hook (Chat's notification chip). */
   onSaved?: (message: Message) => void;
+  /** Called when a row left the queue because another tab sent or discarded it. */
+  onPeerSettled?: () => void;
 }
 export function box(
   send = sender(),
@@ -88,6 +90,7 @@ export function box(
     options.onSaved,
     options.active,
     options.session,
+    options.onPeerSettled,
   );
   const close = queue.connect();
   stops.push(close);

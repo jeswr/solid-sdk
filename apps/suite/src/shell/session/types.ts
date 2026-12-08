@@ -49,6 +49,8 @@ export interface SessionBackend {
    */
   readonly whenExpired?: "remove";
   restore(): Promise<SuiteAccount | null>;
+  /** Every account this backend can restore at once; backends without it restore one. */
+  restoreAll?(): Promise<SuiteAccount[]>;
   signIn(hint: SignInHint, options?: SignInOptions): Promise<SuiteAccount>;
   signOut(account: SuiteAccount): Promise<SignOutResult>;
   fetchFor(account: SuiteAccount, options?: FetchForOptions): typeof fetch;
@@ -63,10 +65,11 @@ export interface SessionBackend {
    */
   discard?(account: SuiteAccount): void;
   /**
-   * Called when sessions are lost. With `lost`, only that account's session is gone (another
-   * account replaced it); without it, every session of this backend is gone.
+   * `cb(accountId)` ends that account's session only (its grant ended, or another account
+   * replaced it); the backend's other sessions stay. A call without an ID ends every session
+   * this backend holds.
    */
-  onExpired(cb: (lost?: SuiteAccount) => void): () => void;
+  onExpired(cb: (accountId?: string) => void): () => void;
 }
 /** English text for logs and errors; the sign-in page translates by code (`signin.errors`). */
 const signInMessages = en.signin.errors;

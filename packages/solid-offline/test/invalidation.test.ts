@@ -442,3 +442,114 @@ describe('normalized membership changes', () => {
     expect(h.calls[0]?.url).toBe(CONTAINER);
   });
 });
+
+// AUTHORED-BY Claude Opus 5.5
+/** A 200 the browser reports as opaque (a no-cors cross-origin answer). */
+function opaque(body: string): Response {
+  const response = turtleResponse(body, { etag: '"o"' });
+  Object.defineProperty(response, 'type', { value: 'opaque' });
+  return response;
+}
+
+describe('invalidation edges', () => {
+  it('stores a replacement without an ETag and reports none', async () => {
+    const h = await harness([() => turtleResponse('<#new> .')]);
+    await seed(h, DOC, '<#old> .', '"v1"');
+    const outcome = await handleNotification(
+      { type: 'Update', object: DOC, state: '"v2"' },
+      h.deps,
+    );
+    expect(outcome).toEqual({ kind: 'updated', etag: undefined });
+    expect((await h.meta.getByUrl(DOC))[0]?.lastState).toBe('"v2"');
+  });
+
+  it('purges a resource whose revalidation answer is opaque', async () => {
+    const h = await harness([() => opaque('<#x> .')]);
+    await seed(h, DOC, '<#old> .', '"v1"');
+    const outcome = await handleNotification(
+      { type: 'Update', object: DOC, state: '"v2"' },
+      h.deps,
+    );
+    expect(outcome.kind).toBe('deleted');
+    expect(await h.meta.getByUrl(DOC)).toEqual([]);
+  });
+
+  it('purges a listing read through a storage client without HTTP evidence', async () => {
+    const h = await harness([]);
+    const { fetch } = scriptedFetch([() => turtleResponse('<.> ldp:contains <1> .')]);
+    h.deps.storage = createSolidBackend({ fetch, root: 'https://alice.example/' });
+    await seed(h, CONTAINER, '<.> ldp:contains <> .', '"c1"');
+    const outcome = await handleNotification(
+      { type: 'Add', object: `${CONTAINER}1`, target: CONTAINER },
+      h.deps,
+    );
+    expect(outcome.kind).toBe('deleted');
+    expect(await h.meta.getByUrl(CONTAINER)).toEqual([]);
+  });
+
+  it('purges a listing whose answer is opaque', async () => {
+    const h = await harness([() => opaque('<.> ldp:contains <1> .')]);
+    await seed(h, CONTAINER, '<.> ldp:contains <> .', '"c1"');
+    const outcome = await handleNotification(
+      { type: 'Remove', object: `${CONTAINER}1`, target: CONTAINER },
+      h.deps,
+    );
+    expect(outcome.kind).toBe('deleted');
+  });
+
+  it('stores a refreshed listing without an ETag', async () => {
+    const h = await harness([() => turtleResponse('<.> ldp:contains <1> .')]);
+    await seed(h, CONTAINER, '<.> ldp:contains <> .', '"c1"');
+    const outcome = await handleNotification(
+      { type: 'Add', object: `${CONTAINER}1`, target: CONTAINER },
+      h.deps,
+    );
+    expect(outcome.kind).toBe('listing-refreshed');
+    expect((await h.meta.getByUrl(CONTAINER))[0]?.etag).toBeUndefined();
+  });
+
+  it('skips a listing refresh when the backend surfaces a 304', async () => {
+    const h = await harness([]);
+    const { fetch } = scriptedFetch([() => notModifiedResponse()]);
+    // ReadResult.status admits 304; a backend may report one for a listing read.
+    h.deps.storage = await createPolicyStorage((transport) => {
+      const backend = createSolidBackend({ fetch: transport, root: 'https://alice.example/' });
+      return {
+        ...backend,
+        read: async (target: string) => {
+          await transport(target);
+          return {
+            url: target,
+            status: 304,
+            kind: 'container',
+            contentType: null,
+            etag: null,
+            links: new Map(),
+            body: null,
+          } as unknown as Awaited<ReturnType<typeof backend.read>>;
+        },
+      };
+    }, fetch);
+    await seed(h, CONTAINER, '<.> ldp:contains <> .', '"c1"');
+    const outcome = await handleNotification(
+      { type: 'Add', object: `${CONTAINER}1`, target: CONTAINER },
+      h.deps,
+    );
+    expect(outcome.kind).toBe('skipped');
+    expect(await h.meta.getByUrl(CONTAINER)).toHaveLength(1);
+  });
+
+  it('sweeps: skips entries outside the storage and announces reads to beforeChange', async () => {
+    const h = await harness([
+      () => new Response(null, { status: 500 }), // HEAD fails: let the read decide
+      () => turtleResponse('<#new> .', { etag: '"v2"' }),
+    ]);
+    await seed(h, DOC, '<#old> .', '"v1"');
+    await seed(h, 'https://bob.example/x', '<#b> .', '"b1"');
+    const changed: string[] = [];
+    h.deps.beforeChange = (url) => changed.push(url);
+    const result = await resyncSweep(h.deps);
+    expect(result).toMatchObject({ checked: 1, replaced: 1, skipped: 1 });
+    expect(changed).toEqual([DOC]);
+  });
+});

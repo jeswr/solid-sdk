@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { useT } from "@jeswr/suite-i18n/react";
 import {
@@ -19,11 +20,14 @@ import { routeAfterSwitch } from "../lib/account-route";
 import { reportProblemUrl } from "../lib/report-problem";
 import { appForPath } from "../registry";
 import { useAccounts } from "../session/accounts-provider";
+import { useDisplayPreferences } from "../settings/display";
 import { ShortcutHelpSheet } from "../shortcuts/help-sheet";
 import { AccountAvatar, AccountCard } from "./account-card";
 
 export function AccountMenu() {
   const t = useT();
+  // Settings › Advanced › "Show Account IDs in lists" (02 §9).
+  const { accountIds } = useDisplayPreferences();
   const { active, accounts, switchTo, signOut, signOutAll } = useAccounts();
   const pathname = usePathname();
   const router = useRouter();
@@ -35,12 +39,20 @@ export function AccountMenu() {
   if (!active) return null;
   const signout = async (all: boolean) => {
     setOpen(false);
+    // Signing out of the active account leaves the others signed in; the first one takes over.
+    const next = all ? undefined : accounts.find((account) => account.id !== active.id);
+    const current = location.pathname + location.search + location.hash;
     try {
       await (all ? signOutAll() : signOut(active.id));
     } catch {
       toast.error(t("account.signOutError"));
     } finally {
-      if (all || accounts.length === 1) router.replace("/welcome");
+      if (!next) router.replace("/welcome");
+      else {
+        const destination = routeAfterSwitch(current);
+        if (destination !== current) router.replace(destination);
+        toast(t("account.nowUsing", { name: next.name }));
+      }
     }
   };
   return (
@@ -100,6 +112,12 @@ export function AccountMenu() {
                         <span className="block text-xs text-muted-foreground">
                           {new URL(account.storageUrl).host}
                         </span>
+                        {accountIds && (
+                          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            <span className="suite-sr-only">{t("account.id")}: </span>
+                            {account.webId}
+                          </span>
+                        )}
                       </span>
                     </Button>
                   ))}

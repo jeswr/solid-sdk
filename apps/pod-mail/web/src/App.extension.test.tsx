@@ -14,6 +14,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@jeswr/fetch-rdf", () => ({
   fetchRdf: () => Promise.resolve({ dataset: [] }),
 }));
+// The sign-in core is not under test here: discovery is offered no verified storage.
+vi.mock("./auth/pod-auth", async (original) => ({
+  ...(await original<typeof import("./auth/pod-auth")>()),
+  verifiedStorages: async () => [],
+}));
 vi.mock("./mailbox-discovery", () => ({
   conventionalMailbox: (podRoot: string) => ({
     mailboxUrl: `${podRoot}mail/folders/inbox.ttl`,

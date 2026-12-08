@@ -97,8 +97,8 @@ export function skipTask(view: TaskView, tasks: TasksContextValue): Promise<Skip
   return running;
 }
 
-const controllers = new WeakMap<TasksCache, DelayedDeletes>();
-export function pendingDeletes(cache: TasksCache): DelayedDeletes {
+const controllers = new WeakMap<object, DelayedDeletes>();
+export function pendingDeletes(cache: object): DelayedDeletes {
   let controller = controllers.get(cache);
   if (!controller) {
     controller = new DelayedDeletes();
@@ -124,7 +124,11 @@ export async function deleteTask(view: TaskView, tasks: TasksContextValue): Prom
         tasks.cache.hideTask(view.url, false);
         void deleting;
       },
-      () => tasks.cache.hideTask(view.url, false),
+      () => {
+        // Also reached without the toast's own Undo (convert-to-project restores the row).
+        toast.dismiss(toastId);
+        tasks.cache.hideTask(view.url, false);
+      },
     )
   )
     return;

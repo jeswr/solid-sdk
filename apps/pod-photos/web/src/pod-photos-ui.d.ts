@@ -5,7 +5,8 @@
 // tsc must NOT type-check the out-of-root library source (it is type-checked in
 // its own package, against its own node_modules). So we declare ONLY the public
 // surface the host imports — kept in lock-step with the real signatures in
-// ../src/ui/PhotoGallery.tsx and ../src/pod/type-index.ts + ../src/photos/vocab.ts.
+// ../src/ui/PhotoGallery.tsx and ../src/pod/type-index.ts + ../src/photos/vocab.ts (and
+// guarded-fetch's `podScopedUrl`, which the library re-exports).
 // If any of those signatures change, update this declaration in the SAME change
 // (the skill/maintenance rule).
 
@@ -58,6 +59,17 @@ declare module "@jeswr/pod-photos" {
     /** Find the location(s) registered for a class IRI. */
     locate(classIri: string): RegisteredLocation[];
   }
+
+  /**
+   * guarded-fetch's pod-scope filter: the canonical URL when `url` is `base` or below it (same
+   * HTTP(S) origin, segment-boundary path prefix after dot segments are resolved, no userinfo,
+   * no encoded `/` or `\`), otherwise `undefined`. Fail-closed on an unusable base.
+   */
+  export function podScopedUrl(
+    base: string,
+    url: string,
+    options?: { readonly allowRoot?: boolean },
+  ): string | undefined;
 
   /**
    * Fetch + parse a pod RDF document, always revalidating any cached copy.

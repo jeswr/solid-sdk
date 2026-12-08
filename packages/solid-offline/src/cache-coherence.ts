@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
@@ -191,8 +192,8 @@ export async function evictListingPages(
   const pending = [{ url: container, records }];
   const seen = new Set([container]);
   for (let index = 0; index < pending.length; index += 1) {
-    const page = pending[index];
-    if (!page) continue;
+    // `index` stays below `pending.length`, so the element exists.
+    const page = pending[index] as (typeof pending)[number];
     for (const record of page.records) {
       // Legacy records predate nextPages; their cached headers remain usable.
       const cached = record.nextPages

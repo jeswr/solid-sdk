@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Fable 5.2 (private index first, storage confinement, fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (private index first, storage confinement through guarded-fetch,
+// fallback reasons, public fetch for an index outside the verified storages)
 //
 // mailbox-discovery.ts — derive the INBOX MAILBOX DOCUMENT URL the <Inbox
 // mailboxUrl /> component needs, from the authenticated session.
@@ -24,6 +25,7 @@
 // @solid/object accessor, so it is read through a tiny typed `TermWrapper`
 // subclass below (still a typed accessor, not a hand-walked quad).
 import { fetchRdf } from "@jeswr/fetch-rdf";
+import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import { Classes, folderDocument, TypeIndexDataset, WellKnownFolders } from "@jeswr/pod-mail";
 import type { DatasetCore } from "@rdfjs/types";
 import { NamedNodeAs, OptionalFrom, TermWrapper } from "@rdfjs/wrapper";
@@ -64,16 +66,26 @@ export interface DiscoveredMailbox {
 }
 
 /**
- * Whether a registered mail container belongs to the pod at `podRoot`: same HTTP(S) origin,
- * path under the root, no credentials, no percent-encoded dot or separator.
+ * Whether a registered mail container belongs to the pod at `podRoot`. The decision is
+ * guarded-fetch's `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after
+ * dot segments are resolved, no credentials, no percent-encoded separator). Three refusals this
+ * check always made are kept on top of it: a relative reference, the root written without its
+ * trailing slash, and a percent-encoded dot left in the path.
  */
 export function isMailContainerInPod(container: string, podRoot: string): boolean {
-  if (!URL.canParse(container) || !URL.canParse(podRoot)) return false;
-  const pod = new URL(asContainer(podRoot));
-  const mail = new URL(container);
-  if (!/^https?:$/.test(pod.protocol) || mail.origin !== pod.origin) return false;
-  if (mail.username !== "" || mail.password !== "") return false;
-  return mail.pathname.startsWith(pod.pathname) && !/%(2e|2f|5c)/i.test(mail.pathname);
+  const scoped = URL.canParse(container) ? podScopedUrl(podRoot, container) : undefined;
+  if (scoped === undefined) return false;
+  // `https:other.example/x` parses alone as another host but resolves against the root as a
+  // relative path. The address callers go on to use is the one parsed alone, so it must be the
+  // address that was checked.
+  const given = new URL(container);
+  const { origin, pathname } = new URL(scoped);
+  return (
+    given.origin === origin &&
+    given.pathname === pathname &&
+    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
+    !/%2e/i.test(pathname)
+  );
 }
 
 /** Ensure a container URL ends in a single trailing slash. */
@@ -156,13 +168,23 @@ async function mailContainersFromIndex(
  * `profileDataset` is the already-fetched WebID profile dataset (the host reads
  * it once for the session); we read the Type-Index pointer off it via a typed
  * accessor rather than re-fetching. `fetchImpl` is the authenticated fetch (omit
- * to use the public global fetch).
+ * to use the public global fetch). It is used only for an index inside one of
+ * `credentialRoots`: the profile names the indexes, so one anywhere else is read
+ * with `publicFetch` (default: the global fetch), never with the session fetch.
+ *
+ * `credentialRoots` are the storages the sign-in core has verified for this account
+ * (never storages the profile merely claims); it defaults to `podRoot` alone. A
+ * private index on a storage that is not among them counts as unreadable. They
+ * decide only which fetch reads an index: a registered mail container is still
+ * accepted only inside `podRoot`.
  */
 export async function discoverMailbox(
   webId: string,
   podRoot: string,
   profileDataset: DatasetCore,
   fetchImpl?: typeof fetch,
+  publicFetch?: typeof fetch,
+  credentialRoots: readonly string[] = [podRoot],
 ): Promise<DiscoveredMailbox> {
   const pointers = new TypeIndexPointers(webId, profileDataset, DataFactory);
   const indexUrls = [pointers.privateTypeIndex, pointers.publicTypeIndex].filter(
@@ -170,7 +192,12 @@ export async function discoverMailbox(
   );
   let reason: NonNullable<DiscoveredMailbox["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const containers = await mailContainersFromIndex(indexUrl, fetchImpl);
+    const containers = await mailContainersFromIndex(
+      indexUrl,
+      credentialRoots.some((root) => isMailContainerInPod(indexUrl, root))
+        ? fetchImpl
+        : publicFetch,
+    );
     if (containers === "unreadable") {
       reason = "unreadable";
       continue;

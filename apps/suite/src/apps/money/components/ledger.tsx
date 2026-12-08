@@ -515,7 +515,7 @@ export function LedgerScreen({ accountId }: { accountId: string }) {
         title={`Delete ${deleteTargets?.length ?? 0} transactions?`}
         description={`This cannot be undone. Paired transfers cannot be deleted individually.${
           deleteTargets?.some(readOnly)
-            ? " Some selected transactions hold links Money can't show; deleting removes them too."
+            ? " Some selected transactions hold links Money can't read; deleting removes them too."
             : ""
         }`}
       >

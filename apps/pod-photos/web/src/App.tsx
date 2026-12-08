@@ -12,6 +12,7 @@
 // discovery (resolvePhotosRoot — schema:Photograph instanceContainer, else
 // ${podRoot}photos/). Discovery is async, so we show a brief "finding your
 // photos…" state and surface a banner when either fallback is used.
+import { publicFetch } from "@jeswr/app-session";
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { PhotoGallery } from "@jeswr/pod-photos/ui";
@@ -26,6 +27,7 @@ import { PhotoGallery } from "@jeswr/pod-photos/ui";
 // chrome components above.) Plain Vite/CSR React has no SSR step, so the client-only
 // custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
+import { verifiedStorages } from "./auth/pod-auth";
 import { type PhotosRoot, resolvePhotosRoot } from "./photos-root";
 
 export function App() {
@@ -35,7 +37,15 @@ export function App() {
   // fallback is the conventional container, never stranding the gallery on an error.
   const photosRoot: PhotosRoot | null = useSessionResource(
     session,
-    (s) => resolvePhotosRoot({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch }),
+    // An index is read with the session fetch only inside a storage verified for this account.
+    async (s) =>
+      resolvePhotosRoot({
+        webId: s.webId,
+        podRoot: s.podRoot,
+        fetchImpl: fetch,
+        publicFetch,
+        credentialRoots: await verifiedStorages(s.webId),
+      }),
     (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true, reason: "unreadable" }),
     [fetch],
   );

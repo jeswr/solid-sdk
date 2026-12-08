@@ -25,7 +25,8 @@ it.each([
   "not-a-valid-ref!",
   encodeRef("https://pod.example/bob//notes/note.ttl"),
   encodeRef("https://elsewhere.example/notes/a.ttl"),
-  encodeRef("https://alice:secret@pod.example/bob/notes/a.ttl"),
+  // encodeRef refuses userinfo, so build the hostile ref by hand.
+  Buffer.from("https://alice:secret@pod.example/bob/notes/a.ttl").toString("base64url"),
   encodeRef(`${URL}?query=1`),
   encodeRef(`${URL}#it`),
   encodeRef("https://pod.example/bob/notes/a%2Fprivate.ttl"),
@@ -136,6 +137,9 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
 it.each([
   ['user="read",public=""', true],
   ['user="read write",public=""', false],
+  ['user="read append",public="read"', true],
+  ['user="read",public="read"', undefined],
+  ['user="read append",public="read append"', undefined],
   [null, undefined],
 ])("respects WAC-Allow %s for own notes", async (allow, expected) => {
   const fixture = await harness();

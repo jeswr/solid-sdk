@@ -683,3 +683,107 @@ it("shows the seeded app's resolved name and loads its demo logo only after Show
     vi.unstubAllEnvs();
   }
 });
+
+function lineText(host: HTMLElement): string {
+  return host.querySelector(".hm-permission-line-main p")?.textContent ?? "";
+}
+const dated = {
+  ...row,
+  lines: row.lines.map((line) => ({
+    ...line,
+    expiresAt: "2027-01-02T00:00:00.000Z",
+    purpose: { label: "Team backups" },
+  })),
+};
+
+it("labels lines from the grant record while support is unknown, with no Change duration", async () => {
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: dated,
+      binding: binding(),
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  expect(lineText(view.host)).toBe("Files → Team backups · Until Jan 2, 2027");
+  expect(view.host.textContent).not.toContain("Change duration");
+});
+
+it("honours known-false grantPurpose and grantExpiry and explains a disabled Change duration", async () => {
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: dated,
+      binding: { ...binding(), caps: { grantExpiry: false, grantPurpose: false } },
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  expect(lineText(view.host)).toBe("Files → Used by Bob · Until revoked");
+  const change = view.host.querySelector<HTMLButtonElement>(
+    '[aria-label="Change duration of Files for Bob"]',
+  );
+  expect(change?.disabled).toBe(true);
+  expect(
+    view.host.querySelector('[aria-label="Expiring access isn\'t available on this storage"]'),
+  ).not.toBeNull();
+});
+
+it("changes a line's duration through the binding when expiry is supported", async () => {
+  const state = binding();
+  const changeDuration = vi.fn(async () => {});
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: dated,
+      binding: { ...state, caps: { grantExpiry: true }, changeDuration },
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  const change = view.host.querySelector<HTMLButtonElement>(
+    '[aria-label="Change duration of Files for Bob"]',
+  );
+  if (!change) throw new Error("Missing Change duration");
+  expect(change.disabled).toBe(false);
+  await click(change);
+  const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(dialog.textContent).toContain("How long can Bob use your Files?");
+  expect(dialog.textContent).toContain("Now: Until Jan 2, 2027");
+  const revoked = [...dialog.querySelectorAll<HTMLButtonElement>("[role=radio]")].find(
+    (item) => item.textContent === "Until revoked",
+  );
+  if (!revoked) throw new Error("Missing Until revoked chip");
+  await click(revoked);
+  const save = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Save");
+  if (!save) throw new Error("Missing Save");
+  await click(save);
+  expect(changeDuration).toHaveBeenCalledWith(dated.lines[0], undefined);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("disables Change duration with a reason when no writer exists for a supported storage", async () => {
+  const view = await mount(
+    h(PermissionAccessRow, {
+      row: dated,
+      binding: { ...binding(), caps: { grantExpiry: true } },
+      storage: "https://pod.test/",
+      view: "overview",
+      technical: false,
+      alwaysExpanded: true,
+    }),
+  );
+  expect(
+    view.host.querySelector<HTMLButtonElement>('[aria-label="Change duration of Files for Bob"]')
+      ?.disabled,
+  ).toBe(true);
+  expect(
+    view.host.querySelector(
+      '[aria-label="Changing how long access lasts isn\'t available here yet"]',
+    ),
+  ).not.toBeNull();
+});

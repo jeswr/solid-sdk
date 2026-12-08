@@ -1220,7 +1220,7 @@ describe("a grant that goes away", () => {
     // Not during the sign-in: the provider would discard it when the earlier account goes.
     expect(f.expired).not.toHaveBeenCalled();
     await settle();
-    expect(f.expired).toHaveBeenCalledExactlyOnceWith(account);
+    expect(f.expired).toHaveBeenCalledExactlyOnceWith(account.id);
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
     await f.backend.fetchFor(BOB_ACCOUNT)("https://bob.example/");
     expect(f.podFetch).toHaveBeenCalledOnce();
@@ -1233,7 +1233,7 @@ describe("a grant that goes away", () => {
     f.fetchRdf.mockResolvedValue({ dataset: new Store() });
     f.backend.discard(await f.backend.signIn(hint));
     await settle();
-    expect(f.expired).toHaveBeenCalledExactlyOnceWith(account);
+    expect(f.expired).toHaveBeenCalledExactlyOnceWith(account.id);
   });
 
   it("does not name a replaced account that is held again by then", async () => {
@@ -1246,7 +1246,7 @@ describe("a grant that goes away", () => {
     f.grant();
     expect(await f.backend.signIn(hint)).toEqual({ ...account, name: WEBID });
     await settle();
-    expect(f.expired).toHaveBeenCalledExactlyOnceWith(BOB_ACCOUNT);
+    expect(f.expired).toHaveBeenCalledExactlyOnceWith(BOB_ACCOUNT.id);
   });
 
   it("lets go of a session whose sign-in the provider discarded, leaving the binding alone", async () => {

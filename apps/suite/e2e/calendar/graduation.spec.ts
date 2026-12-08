@@ -148,9 +148,8 @@ test("a calendar load failure offers Retry and recovers after storage is repaire
   await open(page);
   const original = await editDemo(page, [{ path: "profile/card", body: "invalid Turtle" }]);
   const error = page.locator(".cal-screen .suite-async-error");
-  await expect(error).toContainText(
-    "We couldn't load your calendar. Check your connection and try again.",
-  );
+  // A profile that cannot be parsed is not a connection problem; the copy depends on the category.
+  await expect(error).toContainText("We couldn't load your calendar.");
   await expect(page.getByRole("heading", { name: "Nothing scheduled", exact: true })).toBeHidden();
   await accessible(page);
   await error.getByRole("button", { name: "Retry", exact: true }).click();

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import type { AppSlug } from "@jeswr/suite-ui";
 
 export interface SearchResult {
@@ -28,6 +29,9 @@ export const searchGroups = [
   ["data", "Data"],
 ] as const;
 export const recentSearchesKey = "suite.recentSearches.v1";
+/** Per-account recent searches; the bare key is kept only where no account is signed in. */
+export const recentSearchesKeyFor = (accountId: string | undefined) =>
+  accountId ? `${recentSearchesKey}.${accountId}` : recentSearchesKey;
 export const searchHintKey = "suite.searchHint.v1";
 
 /** Preserve the source's relevance order within each group, independent of request timing. */
@@ -39,6 +43,24 @@ export function groupSearchResults(results: readonly SearchResult[], cap = 5) {
       results: results.filter((result) => result.type === type).slice(0, Math.max(0, cap)),
     }))
     .filter((group) => group.results.length > 0);
+}
+/**
+ * Forget recent searches on sign-out: one account's list, or every account's (and the retired
+ * device-wide list) on "Sign out of all accounts".
+ */
+export function clearRecentSearches(
+  storage: Pick<Storage, "length" | "key" | "removeItem">,
+  accountId?: string,
+): void {
+  if (accountId !== undefined) {
+    storage.removeItem(recentSearchesKeyFor(accountId));
+    return;
+  }
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index);
+    if (key === recentSearchesKey || key?.startsWith(`${recentSearchesKey}.`))
+      storage.removeItem(key);
+  }
 }
 export function updateRecentSearches(recent: readonly string[], query: string): string[] {
   const trimmed = query.trim();
@@ -65,5 +87,15 @@ export function readRecentSearches(json: string | null): string[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+/** The storage address behind a result, when its id is one (demo and local ids are not). */
+export function technicalAddress(result: Pick<SearchResult, "id">): string | undefined {
+  try {
+    const url = new URL(result.id);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
   }
 }

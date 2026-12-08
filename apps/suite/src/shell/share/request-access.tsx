@@ -1,34 +1,29 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { MAX_PURPOSE_LENGTH } from "@jeswr/pod-access/requests-solid";
 import { Button, Input, Label, RoleSelect, Textarea } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSyncSnapshot } from "../sync/online";
 import styles from "./share.module.css";
 import type { ShareCapabilities, ShareRole, SharingAdapter } from "./types";
 
-export function RequestAccess(props: {
+/** The adapter surface a request form needs; a full SharingAdapter satisfies it. */
+export type AccessRequestAdapter = Pick<SharingAdapter, "requestAccess" | "supportsCommenter">;
+export interface RequestAccessProps {
   url: string;
-  adapter: SharingAdapter;
-  caps: ShareCapabilities;
-  onCopyAccountId: () => void | Promise<void>;
-}) {
+  adapter: AccessRequestAdapter;
+  caps: Pick<ShareCapabilities, "accessRequests" | "grantPurpose" | "managerRole">;
+  /** Offered when requests are unavailable; without it only the advice is shown. */
+  onCopyAccountId?: (() => void | Promise<void>) | undefined;
+}
+export function RequestAccess(props: RequestAccessProps) {
   // Reset the form before displaying another account's adapter or resource.
   const [session, setSession] = useState({ adapter: props.adapter, serial: 0 });
   if (session.adapter !== props.adapter)
     setSession({ adapter: props.adapter, serial: session.serial + 1 });
   return <RequestForm key={`${session.serial}:${props.url}`} {...props} />;
 }
-function RequestForm({
-  url,
-  adapter,
-  caps,
-  onCopyAccountId,
-}: {
-  url: string;
-  adapter: SharingAdapter;
-  caps: ShareCapabilities;
-  onCopyAccountId: () => void | Promise<void>;
-}) {
+function RequestForm({ url, adapter, caps, onCopyAccountId }: RequestAccessProps) {
   const id = useId();
   const [role, setRole] = useState<ShareRole>("viewer");
   const [message, setMessage] = useState("");
@@ -54,22 +49,24 @@ function RequestForm({
     return (
       <div className={styles.section}>
         <p>Ask the owner to share this with you</p>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            const epoch = generation.current;
-            setError("");
-            try {
-              await onCopyAccountId();
-              if (generation.current === epoch) setStatus("Account ID copied");
-            } catch {
-              if (generation.current === epoch)
-                setError("Couldn't copy your Account ID. Try again.");
-            }
-          }}
-        >
-          Copy my Account ID
-        </Button>
+        {onCopyAccountId && (
+          <Button
+            variant="outline"
+            onClick={async () => {
+              const epoch = generation.current;
+              setError("");
+              try {
+                await onCopyAccountId();
+                if (generation.current === epoch) setStatus("Account ID copied");
+              } catch {
+                if (generation.current === epoch)
+                  setError("Couldn't copy your Account ID. Try again.");
+              }
+            }}
+          >
+            Copy my Account ID
+          </Button>
+        )}
         <p role="status">{status}</p>
         {error && <p role="alert">{error}</p>}
       </div>
@@ -129,6 +126,7 @@ function RequestForm({
           <Input
             id={`${id}-purpose`}
             value={purpose}
+            maxLength={MAX_PURPOSE_LENGTH}
             onChange={(event) => setPurpose(event.target.value)}
             disabled={busy || !online}
           />

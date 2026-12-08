@@ -4,7 +4,7 @@
 import { type RoleGrant, readGrants, removeGrant } from "@jeswr/pod-access/roles";
 import type { SharedGroup } from "@jeswr/suite-groups";
 import { Button, PeoplePicker, type SharingPerson, toast } from "@jeswr/suite-ui";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNeedsConnection } from "../sync/requires-online";
 import { type GroupsSession, groupDirectory } from "./client";
 
@@ -15,12 +15,15 @@ export function GroupSharing({
   url,
   disabled,
   onSaved,
+  onBusyChange,
   targets = [url],
 }: {
   session: GroupsSession;
   url: string;
   disabled?: boolean;
   onSaved?(): void;
+  /** AUTHORED-BY Claude Opus 5.5: true while a group grant is being written, false after. */
+  onBusyChange?(busy: boolean): void;
   targets?: string[] | undefined;
 }) {
   const connection = useNeedsConnection();
@@ -32,6 +35,14 @@ export function GroupSharing({
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
+  const busyChange = useRef(onBusyChange);
+  busyChange.current = onBusyChange;
+  // Report each save's start and end; unmounting mid-save releases the hold too.
+  useEffect(() => {
+    if (!saving) return;
+    busyChange.current?.(true);
+    return () => busyChange.current?.(false);
+  }, [saving]);
   const id = useId();
   const [revision, setRevision] = useState(0);
   const targetKey = targets.join("\n");

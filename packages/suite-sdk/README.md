@@ -40,6 +40,76 @@ limits match [pod-access](../pod-access/README.md). No read-state writes are per
 `./testing` re-exports `createNotify` for fixture-fetch tests. Run this package's `lint`, `build`,
 `typecheck` and `test` scripts; tests enforce 100% coverage.
 
+## React façade (`./react`, SDK-APP-01)
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+
+Apps import everything from `@jeswr/suite-sdk/react` under one provider:
+
+```tsx
+import {
+  SuiteSdkProvider, useSession, useAccounts, useCapabilities, useStorage,
+  useResource, useContainer, useSubscription, useProfile, useOutbox, useSearch, useTypeIndex,
+} from "@jeswr/suite-sdk/react";
+
+<SuiteSdkProvider clientId={clientIdUrl} redirectUri={callback} ui={loginUi} idp={suiteIdp}>
+  <App />
+</SuiteSdkProvider>;
+```
+
+The provider creates pod-auth's account manager (or takes `manager={...}`), restores every
+remembered account, and connects the active account's storage (`storageUrl` picks one of
+`account.storages`, default the first). `useAccounts()` and `usePodAuth()` work below it.
+
+| Hook | Returns |
+|---|---|
+| `useSession()` | `{ status, account?, fetch, expired, signIn, signOut, dismissExpired }`; `status` is `restoring`, `signed-out`, `signed-in` or `expired` |
+| `useCapabilities()` | `{ caps?, features?, loading, error?, refresh }`; `caps = deriveSuiteCaps(features, …)` |
+| `useStorage()` | the storage façade: `list`, `listAll` (all pages), `read`, `readRdf`, `head`, `metadata`, `parentOf`, `write`, `writeRdf`, `create`, `delete`, `patch`, `move`, `setMetadata` |
+| `useResource(url, parse)` / `useContainer(url)` | `{ data` / `listing, etag, loading, error?, category?, fromCache, stale, refresh }` |
+| `useSubscription(url, handler, { recursive?, onError?, onResync? })` | live changes; paused while the tab is hidden |
+| `useProfile(webId)` | `{ displayName?, avatarUrl?, loading, error?, refresh }` |
+| `useOutbox()` | the active storage's outbox (`pending`, `conflicts`, `retry`, `resolve`, …) |
+| `useSearch(query)` | search over the active storage (server or local) |
+| `useTypeIndex()` | `find`, `findAll`, `register`, `unregister`, … for the active storage |
+| `useClientId()` | `{ url?, name?, logo? }` |
+
+Expiry is recoverable in place: when the active account expires, `status` is `expired` even if
+another signed-in account was selected by the manager, `session.expired` lists the WebID, and
+nothing is read or written as another account until the user signs in again
+(`signIn({ webId })`), switches explicitly, dismisses the expiry, or signs out. The same holds
+at start-up when the account that was active at the last visit expires during restore: `status`
+is `expired` even when another remembered account restored. (A manager without pod-auth's
+`rememberedActive()` cannot say which account that was, so any restore-time expiry counts.)
+An inactive account expiring only adds it to `session.expired`: the active account's
+connection, data, subscriptions and outbox are kept. Writes through `useStorage()` queue
+offline by default; pass `requiresOnline: true` to send directly.
+
+Following pod-auth's guidance, only the app's own `useStorage()` calls (made from user actions)
+use the account's interactive `fetch`. Everything that fetches on render or in an effect uses its
+`nonInteractiveFetch`, so it never opens a sign-in popup: storage discovery, `useResource`,
+`useContainer`, `useSearch`, outbox replay, notifications, the type index, inbox detection and
+`useProfile` (other people's profiles are read without credentials). Storage discovery runs
+once, over `nonInteractiveFetch`; the interactive client is built from that discovery's own
+responses, so nothing is sent interactively before the app's first `useStorage()` call. A
+render-time read that needs interaction fails `unauthenticated`, and its `ReadState.category` is
+`reauth`: offer a button. While signed in, its handler retries the read with
+`useStorage().read` (the interactive fetch authorizes or asks for consent without a new login);
+while signed out or expired, it calls `useSession().signIn()`.
+
+A call still in flight when the user switches account or signs out rejects `SessionEndedError`
+(`code: "unauthenticated"`, exported from `./errors`), which `classifyError` maps to `unknown`
+rather than `reauth`: nothing needs a sign-in, and UIs normally ignore it.
+
+For unit tests, `createFakeSuite()` from `@jeswr/suite-sdk/testing` gives a `Provider` with
+in-memory storages (Solid or LWS), fake accounts (`manager.expire(webId)`), an offline switch,
+worker cache provenance, fake notifications and profiles read from the memory storage. Each
+account has its own transport, with a distinct `nonInteractiveFetch`; `fake.requests` records
+`{ method, url, account, interactive, headers }`, an account's request into another
+account's storage is answered 403 (`forbidden`), and `requireInteraction(prefix)` makes
+non-interactive requests under `prefix` answer 401 while interactive ones succeed. Install `fake-indexeddb/auto` in the test to
+exercise queued writes.
+
 ## Route refs (`./refs`)
 
 `encodeRef(url)` / `decodeRef(ref)` turn an http(s) URL into a route segment and back; only the

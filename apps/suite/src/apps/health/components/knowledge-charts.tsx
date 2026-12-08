@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   type HealthFact,
@@ -13,10 +14,10 @@ import {
   BELIEFS,
   factKey,
   formatKnowledgeDate,
-  isUncertain,
   KNOWLEDGE_PAGE_SIZE,
   MAX_TIMELINE_ITEMS_PER_LANE,
-  timelineCoordinate,
+  timelineSpan,
+  uncertaintySuffix,
 } from "../lib/knowledge/view-model";
 import { ShowMore, UncertaintyBadge, usePaged } from "./knowledge-paging";
 
@@ -41,9 +42,15 @@ export function KnowledgeTimeline({ view }: { view: HealthGraphView }) {
     0,
   );
   const count = kinds.reduce((n, kind) => n + lanes[kind].length, 0);
+  // The reader's parsed instants place zoned dates too; items carry only the recorded text.
+  const periods = useMemo(
+    () => new Map(view.facts.map((fact) => [`${fact.kind}:${fact.id}`, fact.period])),
+    [view],
+  );
+  const span = (kind: (typeof kinds)[number], item: { id: string; start?: string; end?: string }) =>
+    timelineSpan(item, periods.get(`${kind}:${item.id}`));
   const undated = kinds.reduce(
-    (n, kind) =>
-      n + lanes[kind].filter((item) => timelineCoordinate(item.start) === undefined).length,
+    (n, kind) => n + lanes[kind].filter((item) => span(kind, item).start === undefined).length,
     0,
   );
   return (
@@ -59,19 +66,18 @@ export function KnowledgeTimeline({ view }: { view: HealthGraphView }) {
       <TimelineChart
         title="Assistant knowledge over time"
         formatX={(time) => formatKnowledgeDate(new Date(time).toISOString())}
-        description="Dates recorded in your graph. Partial dates use the first day of that period. Undated facts remain in Facts."
+        description="Dates recorded in your graph. A partial start uses the first day of that period and a partial end its last. Undated facts remain in Facts."
         lanes={kinds.map((kind) => ({
           id: kind,
           label: labels[kind],
           items: lanes[kind].slice(0, MAX_TIMELINE_ITEMS_PER_LANE).flatMap((item, i) => {
-            const start = timelineCoordinate(item.start);
-            const end = timelineCoordinate(item.end);
+            const { start, end } = span(kind, item);
             return start === undefined
               ? []
               : [
                   {
                     id: `${item.id}:${i}`,
-                    label: isUncertain(item) ? `${item.label} (may be out of date)` : item.label,
+                    label: `${item.label}${uncertaintySuffix(item)}`,
                     tone: item.tone,
                     start,
                     ...(end === undefined ? {} : { end }),
@@ -121,7 +127,8 @@ export function KnowledgeResults({
       </p>
       {charts.visible.map((s) => {
         const last = s.points.at(-1);
-        const uncertain = s.points.some(isUncertain);
+        const uncertain = s.points.some((point) => point.affectedBySkipped);
+        const unsourced = s.points.some((point) => point.provenanceUnavailable);
         return (
           <section className="hlt-panel" aria-label={`${s.label} results`} key={s.id}>
             {last && (
@@ -135,6 +142,14 @@ export function KnowledgeResults({
             {uncertain && (
               <p className="hlt-small hlt-muted">
                 <UncertaintyBadge note="A later update to some of these values could not be read." />
+              </p>
+            )}
+            {unsourced && (
+              <p className="hlt-small hlt-muted">
+                <UncertaintyBadge
+                  label="Source details missing"
+                  note="The source details of some of these values could not be read."
+                />
               </p>
             )}
             <LineChart
@@ -164,7 +179,7 @@ export function KnowledgeResults({
             {
               id: "label",
               header: "Observation",
-              accessor: (f) => (isUncertain(f) ? `${f.label} (may be out of date)` : f.label),
+              accessor: (f) => `${f.label}${uncertaintySuffix(f)}`,
               size: 180,
             },
             {

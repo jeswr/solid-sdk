@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 //
 // Account switch and discovery notices, with the real shared session provider and gate.
+import { publicFetch } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
 import { ThemeProvider } from "@jeswr/app-shell";
@@ -14,6 +15,12 @@ const seams = vi.hoisted(() => ({
   discover: vi.fn(),
   inbox: vi.fn(),
   lifecycle: vi.fn(),
+  // The storages the sign-in core has verified for an account (auth/pod-auth.test.ts covers it).
+  storages: vi.fn(),
+}));
+vi.mock("./auth/pod-auth", async (original) => ({
+  ...(await original<typeof import("./auth/pod-auth")>()),
+  verifiedStorages: seams.storages,
 }));
 vi.mock("@jeswr/fetch-rdf", () => ({ fetchRdf: seams.profile }));
 vi.mock("./mailbox-discovery", async (original) => ({
@@ -67,6 +74,9 @@ beforeEach(() => {
   for (const seam of Object.values(seams)) seam.mockReset();
   seams.profile.mockResolvedValue({ dataset: [] });
   seams.discover.mockImplementation(async (_webId: string, root: string) => found(root));
+  seams.storages.mockImplementation(async (webId: string) =>
+    webId === BOB ? [BOB_ROOT] : [POD_ROOT],
+  );
 });
 afterEach(cleanup);
 
@@ -96,7 +106,12 @@ it("mounts a fresh inbox for the second account and never shows it the first one
     BOB_ROOT,
     expect.anything(),
     fake.auth.fetch,
+    // The credential-free fetch, for a Type Index outside the verified storages.
+    publicFetch,
+    // Bob's verified storages, never Alice's.
+    [BOB_ROOT],
   );
+  expect(seams.storages).toHaveBeenLastCalledWith(BOB);
 });
 
 it("drops the first account's discovery when it resolves after the switch", async () => {
@@ -143,4 +158,34 @@ it("reports a failed lookup in plain words, without the error's own text", async
   expect(document.body).not.toHaveTextContent("500");
   expect(document.body).not.toHaveTextContent("secret");
   expect(screen.queryByRole("note")).toBeNull();
+});
+
+it("offers the session fetch for a Type Index on every storage verified for the account, and only those", async () => {
+  const second = "https://second.example/alice/";
+  seams.storages.mockResolvedValue([POD_ROOT, second]);
+  const fake = mount();
+  await screen.findByTestId("inbox");
+  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
+  expect(seams.discover).toHaveBeenLastCalledWith(
+    WEB_ID,
+    POD_ROOT,
+    expect.anything(),
+    fake.auth.fetch,
+    publicFetch,
+    [POD_ROOT, second],
+  );
+});
+
+it("offers the session fetch nowhere when the core verified no storage, the pod root included", async () => {
+  seams.storages.mockResolvedValue([]);
+  const fake = mount();
+  await screen.findByTestId("inbox");
+  expect(seams.discover).toHaveBeenLastCalledWith(
+    WEB_ID,
+    POD_ROOT,
+    expect.anything(),
+    fake.auth.fetch,
+    publicFetch,
+    [],
+  );
 });

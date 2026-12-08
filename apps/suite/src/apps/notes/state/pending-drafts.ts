@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { ResourceWriteError } from "../../docs/lib/model/errors";
 import { NoteConflictError, NotePermissionError } from "../lib/model/errors";
 import type { NotesStore, StoredNote } from "../lib/model/store";
@@ -7,6 +8,11 @@ import type { NotesStore, StoredNote } from "../lib/model/store";
 export type NoteDraft = Pick<StoredNote, "title" | "body" | "labels"> & {
   /** Persist restore intent so retries also retain the replaced content. */
   preserveCurrent?: boolean | undefined;
+  /**
+   * The people the restored version already mentioned. Kept with the restore intent so a save
+   * can tell a mention typed after the restore from one the old version brought back.
+   */
+  restoredMentions?: readonly string[] | undefined;
 };
 export interface PendingDraft {
   note: StoredNote;
@@ -72,7 +78,7 @@ export function createPendingDrafts(seams: {
             seams.saved?.(note.url);
           } else {
             // A saved restore already kept the replaced content; later edits must not repeat it.
-            const { preserveCurrent: _kept, ...rest } = latest.draft;
+            const { preserveCurrent: _kept, restoredMentions: _restored, ...rest } = latest.draft;
             const draft = snapshot.draft.preserveCurrent ? rest : latest.draft;
             entries.set(note.url, { ...latest, draft, note: saved });
           }

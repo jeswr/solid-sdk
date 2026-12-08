@@ -14,6 +14,7 @@ import {
   type SharingInput,
   type SharingSelection,
 } from "../../apps/drive/lib/sharing";
+import { createAccessRequestSender } from "./access-request";
 import {
   type ShareCapabilities,
   ShareError,
@@ -68,6 +69,18 @@ export class WacSharingAdapter implements SharingAdapter {
     if (options.commentsUrl !== undefined && !isContainerUrl(this.url(options.commentsUrl)))
       throw new ShareError("unsupported");
     this.supportsCommenter = !!options.commentsUrl;
+  }
+  /**
+   * Ask the resource's owner for access (shown only when the caller's caps enable
+   * `accessRequests`): the request goes to the owner's inbox on the resource's own origin.
+   */
+  requestAccess(url: string, req: { role: ShareRole; message?: string; purpose?: string }) {
+    // The redirect-refusing session fetch: a session that followed a redirect itself would have
+    // sent its credentials before the sender could refuse the 3xx.
+    return createAccessRequestSender({
+      fetch: this.fetch,
+      webId: this.options.webId,
+    })(url, req);
   }
   private url(value: string) {
     if (safeHttpIri(value) !== value) throw new ShareError("unsupported");

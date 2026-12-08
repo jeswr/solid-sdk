@@ -7,7 +7,11 @@ Normative tokens from `01-design-system` §2.1–2.7 and Amendment 2026-10-25. I
 `styles/theme.css` (Tailwind v4), `styles/density.css`, `styles/components.css`,
 and `styles/collections.css`, in that order. Set `.dark` for dark
 mode and `data-density="comfortable|compact"` for density. Coarse pointers force
-comfortable rows and 44px controls. Reduced motion zeros motion durations.
+comfortable rows and 44px controls. Under `prefers-reduced-motion: reduce` the duration tokens
+become 0ms and nothing moves; overlays (dialogs, sheets, menus, popovers, tooltips, toasts and the
+shell scrim) appear with an 80ms opacity fade instead (§2.6). That media query also defines
+`--duration-fade: 80ms`; write `opacity var(--duration-fade, var(--duration-base))` for a fade
+of your own that should shorten, not vanish, under reduced motion.
 
 `tokens` exports the typed inventory, including both themes and compact values.
 `fonts` exports `onest`, `sourceSerif`, and `sourceCode` for Next.js root layouts;
@@ -55,6 +59,9 @@ A complete single-date phrase is required; ranges and leftovers are rejected.
 Pass `referenceDate` for a deterministic clock; otherwise it is frozen at mount.
 Local wall-time editing follows the host timezone. The caller supplies the account
 locale and handles account timezone conversion. Remount on account changes.
+For a value in a zone the caller owns, pass `wallClock`: `dateTime` is then the wall
+clock written as a UTC instant, shown and read without the host zone, so the host's
+clock changes cannot move a typed time. Text that names a zone is rejected in this mode.
 Invalid drafts are announced and never emitted. Empty input emits `null`.
 `initialText` restores a draft; it is interpreted immediately and emitted on edits.
 
@@ -176,6 +183,14 @@ logos, letter fallback on absence/error); native `Kbd`; labelled live `StatusDot
 `CountBadge count` (nonnegative safe integers, visible zero, 99+ cap, full accessible count).
 App/file icons can be `decorative` beside existing text. File metadata takes precedence
 over filename fallback; unknown JSON is not assumed to be JSON-LD.
+
+`PresenceAvatars people max size labels` stacks the people viewing or editing an item
+(`{ id: webId, name, image?, activity?: "viewing" | "editing" }`). It renders a labelled list,
+one entry per WebID (editing wins over viewing); past `max` (default 4) the last slot becomes
+"+N" and screen readers hear every hidden name. Each avatar's ring uses the collaborator
+colour: `presenceHue(webId)` hashes the WebID (FNV-1a) onto the 15 original app hues, and
+`presenceColour(webId)` returns its `var(--presence-<hue>)` for cursors and selections.
+English copy is the default; pass `labels` for translations.
 
 The dev-only host exposes `/dev/components/primitives`, `/dev/components/atoms`, and
 individual component routes linked from `/dev/components`. `ds-02-components.spec.ts`
