@@ -220,8 +220,9 @@ export function createVersionHistory(options: {
     const present = new Set(members);
     const cutoff = now().getTime() - ORPHAN_AGE;
     let examined = 0;
-    for (const url of members) {
-      const named = url.startsWith(root) ? SNAPSHOT_NAME.exec(url.slice(root.length)) : null;
+    // Only direct members of the versions folder are candidates.
+    for (const url of members.filter((member) => member.startsWith(root))) {
+      const named = SNAPSHOT_NAME.exec(url.slice(root.length));
       const sidecar = url.replace(/\.json$/, ".meta.json");
       if (!named || Number(named[1]) > cutoff || present.has(sidecar) || isProtected(sidecar))
         continue;
@@ -229,7 +230,8 @@ export function createVersionHistory(options: {
       try {
         const snapshot = await request(url, { method: "HEAD" });
         const etag = validator(snapshot.headers.get("etag"));
-        const modified = Date.parse(snapshot.headers.get("last-modified") ?? "");
+        // A missing header parses as NaN, which the comparison below treats as unknown age.
+        const modified = Date.parse(String(snapshot.headers.get("last-modified")));
         if (!(modified <= cutoff)) continue;
         const check = await http(sidecar, { method: "HEAD", cache: "no-store" });
         if (check.status !== 404 && check.status !== 410) continue;
