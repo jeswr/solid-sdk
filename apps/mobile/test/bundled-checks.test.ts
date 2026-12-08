@@ -450,11 +450,14 @@ describe("hostile shares (MOB-07b)", () => {
     expect(checkRefusedShares([control], "control", ["s1", "s2"])).toEqual([]);
     expect(
       checkRefusedShares(
-        [control, { id: "x", items: [{ kind: "text", text: "s1 tag" }] }],
+        [control, { id: "x", items: [{ kind: "text", text: "s2 tag" }] }],
         "control",
-        ["s1"],
+        ["s1", "s2"],
       ),
-    ).toHaveLength(2);
+    ).toEqual([
+      "A refused share's text reached the inbox (share 2)",
+      "Inbox does not hold exactly the control share",
+    ]);
     expect(
       checkRefusedShares(
         [

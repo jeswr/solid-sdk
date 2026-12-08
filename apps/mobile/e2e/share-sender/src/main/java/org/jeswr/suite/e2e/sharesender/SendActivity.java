@@ -81,6 +81,10 @@ public final class SendActivity extends Activity {
             share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             // The grant covers the intent's data and ClipData, not its extras.
             share.setClipData(ClipData.newRawUri(name, uri));
+        } else {
+            // startActivity copies a SEND intent's EXTRA_STREAM into ClipData and adds a read grant
+            // whenever the intent has no ClipData of its own. A ClipData without the URI stops that.
+            share.setClipData(ClipData.newPlainText("", ""));
         }
         // Without a grant the suite must fail to read this non-exported provider and refuse the
         // whole share, text included (another app's content:// it was never given).

@@ -624,8 +624,12 @@ export function checkRefusedShares(
       : [""],
   );
   const failures: string[] = [];
-  if (texts.some((text) => sentinels.some((sentinel) => text.includes(sentinel))))
-    failures.push("A refused share's text reached the inbox");
+  // Which refused shares leaked, by their 1-based position in the scenario (test strings only).
+  const leaked = sentinels.flatMap((sentinel, index) =>
+    texts.some((text) => text.includes(sentinel)) ? [index + 1] : [],
+  );
+  if (leaked.length)
+    failures.push(`A refused share's text reached the inbox (share ${leaked.join(", ")})`);
   if (batches.length !== 1 || texts.length !== 1 || texts[0] !== control)
     failures.push("Inbox does not hold exactly the control share");
   return failures;
