@@ -5,6 +5,7 @@ import {
   apiKey,
   endpoint,
   finish,
+  memoryConfig,
   message,
   origin,
   post,
@@ -17,6 +18,7 @@ import {
 } from "./fixtures.ts";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetModules();
@@ -41,6 +43,7 @@ const malformed = {
   ERRAND_MODEL_CACHE_READ_PRICE: ["1.5"],
   ERRAND_MODEL_CACHE_WRITE_PRICE: ["9007199254740992"],
   UPSTASH_REDIS_REST_URL: [
+    "",
     "https://",
     "redis.example",
     "http://redis.example",
@@ -49,7 +52,7 @@ const malformed = {
     "https://redis.example?x=1",
     "https://redis.example#",
   ],
-  UPSTASH_REDIS_REST_TOKEN: [" ", `\r\n${redisToken}`, "bad,token"],
+  UPSTASH_REDIS_REST_TOKEN: ["", " ", `\r\n${redisToken}`, "bad,token"],
 };
 
 it.each(
@@ -58,7 +61,7 @@ it.each(
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   for (const value of [undefined, ...values]) {
-    stubConfig({ [name]: value });
+    stubConfig({ ERRAND_MODEL_ALLOW_MEMORY_STORES: "1", [name]: value });
     vi.resetModules();
     const { POST, OPTIONS } = await import("../api/model.ts");
     for (const response of [await OPTIONS(preflight()), await POST(post())]) {
@@ -72,6 +75,31 @@ it.each(
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it.each([
+  undefined,
+  "",
+  "0",
+  "true",
+  " 1",
+])("refuses to start without Redis when the memory opt-in is %j", async (optIn) => {
+  stubConfig({ ...memoryConfig, ERRAND_MODEL_ALLOW_MEMORY_STORES: optIn });
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { modelConfigured, OPTIONS, POST } = await import("../api/model.ts");
+  expect(modelConfigured).toBe(false);
+  for (const response of [await OPTIONS(preflight()), await POST(post())]) {
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("Model proxy unavailable");
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("refuses blank Redis credentials even with the memory opt-in", async () => {
+  stubConfig({ ...memoryConfig, UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: "" });
+  const { OPTIONS } = await import("../api/model.ts");
+  expect((await OPTIONS(preflight())).status).toBe(503);
+});
+
 it("keeps the initial configuration for the lifetime of the module", async () => {
   stubConfig();
   const { OPTIONS } = await import("../api/model.ts");
@@ -82,8 +110,11 @@ it("keeps the initial configuration for the lifetime of the module", async () =>
   expect(response.headers.get("access-control-allow-origin")).toBe(origin);
 });
 
-it("registers metering with the invocation context and uses the shared stores and configured limits", async () => {
-  stubConfig({ VERCEL: "1" });
+it.each([
+  undefined,
+  "1",
+])("uses shared stores and registers metering with a memory opt-in of %j", async (optIn) => {
+  stubConfig({ VERCEL: "1", ERRAND_MODEL_ALLOW_MEMORY_STORES: optIn });
   const fetch = stubUpstreams(
     () => new Response(start + finish, { headers: { "content-type": "text/event-stream" } }),
   );
@@ -166,6 +197,69 @@ it.each([
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it("enforces the per-IP memory rate limit and opens a new window after one minute", async () => {
+  stubConfig(memoryConfig);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const fetch = stubUpstreams(() =>
+    Response.json({ usage: { input_tokens: 2, output_tokens: 3 } }),
+  );
+  const { modelConfigured, POST, OPTIONS } = await import("../api/model.ts");
+  expect(modelConfigured).toBe(true);
+  expect((await OPTIONS(preflight())).status).toBe(204);
+
+  const body = { ...message, stream: false };
+  for (let i = 0; i < 20; i++) expect((await POST(post(body))).status).toBe(200);
+  const limited = await POST(post(body, "2001:db8::2"));
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toEqual({ error: "Model rate limit reached." });
+  expect(fetch).toHaveBeenCalledTimes(20);
+  expect((await POST(post(body, "192.0.2.1"))).status).toBe(200);
+
+  vi.advanceTimersByTime(60_000);
+  expect((await POST(post(body))).status).toBe(200);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(
+    Array(22).fill("https://api.anthropic.com/v1/messages"),
+  );
+});
+
+it("enforces the UTC daily memory budget across IPs in the same instance", async () => {
+  stubConfig({ ...memoryConfig, ERRAND_MODEL_DAILY_CAP_MICRODOLLARS: "40000" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-08T23:59:59Z"));
+  // The first request fits. Its actual cost plus the next reservation exceeds the cap.
+  const fetch = stubUpstreams(() =>
+    Response.json({ usage: { input_tokens: 1000, output_tokens: 500 } }),
+  );
+  const { POST } = await import("../api/model.ts");
+  const body = { ...message, stream: false };
+  expect((await POST(post(body))).status).toBe(200);
+  const limited = await POST(post(body, "192.0.2.1"));
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toEqual({ error: "Daily model budget reached." });
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  vi.resetModules();
+  const second = await import("../api/model.ts");
+  expect((await second.POST(post(body))).status).toBe(200);
+  expect((await POST(post(body))).status).toBe(429);
+  vi.setSystemTime(new Date("2026-12-09T00:00:00Z"));
+  expect((await POST(post(body))).status).toBe(200);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("fails closed with a generic error when configured Redis is unavailable", async () => {
+  stubConfig({ ERRAND_MODEL_ALLOW_MEMORY_STORES: "1" });
+  const upstream = vi.fn(() => Response.json({ usage: { input_tokens: 2, output_tokens: 3 } }));
+  stubUpstreams(upstream, () => {
+    throw new Error(redisToken);
+  });
+  const { POST } = await import("../api/model.ts");
+  const response = await POST(post());
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "Model rate limit is unavailable." });
+  expect(upstream).not.toHaveBeenCalled();
+});
+
 it("allows 12 custom tools and rejects extra tools, oversized payloads, and other models", async () => {
   stubConfig();
   const upstream = vi.fn(() => Response.json({ usage: { input_tokens: 2, output_tokens: 3 } }));
@@ -211,16 +305,25 @@ it("caps each instance at eight in-flight calls", async () => {
   }
 });
 
-it("suppresses an API key reflected by the model", async () => {
-  stubConfig();
-  stubUpstreams(() =>
-    Response.json({
-      content: [{ type: "text", text: apiKey }],
-      usage: { input_tokens: 2, output_tokens: 3 },
-    }),
-  );
+it.each([
+  { mode: "Upstash", config: {} },
+  { mode: "memory", config: memoryConfig },
+])("suppresses a reflected API key and upstream exceptions in $mode mode", async ({ config }) => {
+  stubConfig(config);
+  const upstream = vi.fn<() => Response>(() => {
+    throw new Error(apiKey);
+  });
+  const reflected = Response.json({
+    content: [{ type: "text", text: apiKey }],
+    usage: { input_tokens: 2, output_tokens: 3 },
+  });
+  upstream.mockReturnValueOnce(reflected);
+  stubUpstreams(upstream);
   const { POST } = await import("../api/model.ts");
-  const response = await POST(post({ ...message, stream: false }));
-  expect(response.status).toBe(502);
-  expect(await response.text()).not.toContain(apiKey);
+  for (let i = 0; i < 2; i++) {
+    const response = await POST(post({ ...message, stream: false }));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "Model upstream failed." });
+  }
+  expect(upstream).toHaveBeenCalledTimes(2);
 });

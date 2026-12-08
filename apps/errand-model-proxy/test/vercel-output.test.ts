@@ -8,7 +8,16 @@ import { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import { finish, message, origin, start, stubConfig, stubUpstreams } from "./fixtures.ts";
+import {
+  finish,
+  memoryConfig,
+  message,
+  origin,
+  requestContext,
+  start,
+  stubConfig,
+  stubUpstreams,
+} from "./fixtures.ts";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 const bundle = "functions/api/model.func/bundle/server/index.mjs";
@@ -108,8 +117,16 @@ class NodeResponse extends Writable {
   }
 }
 
-it("writes the initial SSE frame before upstream completion", async () => {
-  stubConfig();
+it.each([
+  { mode: "Upstash", config: {} },
+  { mode: "memory", config: memoryConfig },
+])("writes the initial SSE frame before upstream completion in $mode mode", async ({
+  mode,
+  config,
+}) => {
+  stubConfig({ ...config, VERCEL: "1" });
+  const waitUntil = vi.fn<(promise: Promise<void>) => void>();
+  vi.stubGlobal(requestContext, { get: () => ({ waitUntil }) });
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({
@@ -118,7 +135,7 @@ it("writes the initial SSE frame before upstream completion", async () => {
     },
   });
   stubUpstreams(() => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
-  const handler = await loadHandler("stream");
+  const handler = await loadHandler(`stream-${mode}`);
   const response = new NodeResponse();
   const first = new Promise<string>((resolve) => response.once("chunk", resolve));
   const handling = handler(
@@ -139,6 +156,8 @@ it("writes the initial SSE frame before upstream completion", async () => {
     await handling;
   }
   expect(response.chunks.join("")).toBe(start + finish);
+  expect(waitUntil).toHaveBeenCalledExactlyOnceWith(expect.any(Promise));
+  await waitUntil.mock.calls[0]?.[0];
 });
 
 it("enforces a byte cap ahead of either upstream and accepts exactly 64 KiB", async () => {
