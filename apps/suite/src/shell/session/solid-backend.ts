@@ -292,17 +292,20 @@ export class SolidBackend implements SessionBackend {
 
   /**
    * MOB-P4 S12: before a new login for a WebID whose stored grant stayed locked, ask to unlock
-   * it again. A refusal cancels, so a refused unlock never leads to a login over that grant.
+   * it again. Only a successful read lets the login go on: a refusal cancels, so a refused
+   * unlock never leads to a login over that grant. Any other storage failure reports the store
+   * as unavailable once and forgets the record, so the next attempt can sign in.
    */
-  async #unlock(webId: string): Promise<boolean> {
+  async #unlock(webId: string): Promise<void> {
     const grant = this.#locked.get(webId);
-    if (!grant || !this.#tokens) return false;
+    if (!grant || !this.#tokens) return;
     try {
       await this.#tokens.get(grant);
     } catch (error) {
       if (isUnlockRefused(error)) throw new SignInError("cancelled");
+      this.#locked.delete(webId);
+      throw new SignInError("unavailable");
     }
-    return true;
   }
 
   #accounts(): AccountManager {
@@ -703,15 +706,14 @@ export class SolidBackend implements SessionBackend {
         if (revived) return revived;
         attempt.signal.throwIfAborted();
         refused();
-        // Restoring another core while one is live is not possible yet, so an account whose
-        // unlock was refused earlier asks again here. Once unlocked, a restore is tried again.
-        if (await this.#unlock(target.webId)) {
-          attempt.signal.throwIfAborted();
-          const unlocked = await this.#revive(target.webId, attempt.signal);
-          if (unlocked) return unlocked;
-          attempt.signal.throwIfAborted();
-        }
+        // #revive cannot restore one core while another is live (pod-auth's manager restores
+        // every core at once), so an account whose unlock was refused earlier asks again here.
+        // Even once unlocked, it then needs a new login, which replaces its stored grant.
+        await this.#unlock(target.webId);
+        attempt.signal.throwIfAborted();
       }
+      // A provider-address sign-in is an explicit new login: it may land in an account whose
+      // unlock was refused and replace that grant, as signing in from scratch always has.
       this.#authorizing = attempt;
       const identity = await manager.add(
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
