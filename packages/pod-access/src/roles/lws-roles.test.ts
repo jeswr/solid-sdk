@@ -385,3 +385,206 @@ describe("readLwsGrants / setLwsGrants", () => {
     expect(result).toMatchObject({ applied: [s.other], failed: [{ url: s.target, error }] });
   });
 });
+
+describe("readLwsGrants unshown access (sst-hgjz)", () => {
+  const purpose = (value: string) => [
+    { leftOperand: "purpose", operator: "eq", rightOperand: value },
+  ];
+  const carol = { type: "webid", id: CAROL } as const;
+  const entry = (url: string, reason: "comments-only" | "unprojected", agent: object = carol) => ({
+    url,
+    agent,
+    reason,
+  });
+  async function setup() {
+    const s = await lwsSetup();
+    const options = { ...s.options, kind: "document" as const, commentsContainer: s.comments };
+    return { ...s, options, storageOptions: s.options };
+  }
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  /** `[name, seeded policies (one record each), roles shown, reason reported for Carol]`. */
+  const cases: [
+    string,
+    (s: Setup) => unknown[],
+    string[],
+    "comments-only" | "unprojected" | null,
+  ][] = [
+    ["nothing", () => [], [], null],
+    ["a viewer", (s) => [s.policy(CAROL, [s.target], ["read"])], ["viewer"], null],
+    [
+      "a commenter",
+      (s) => [s.policy(CAROL, [s.target], ["read"]), s.policy(CAROL, [s.comments], ["create"])],
+      ["commenter"],
+      null,
+    ],
+    [
+      "a commenter under one purpose",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read"], purpose(PURPOSE)),
+        s.policy(CAROL, [s.comments], ["create"], purpose(PURPOSE)),
+      ],
+      ["commenter"],
+      null,
+    ],
+    [
+      "Append on the comments container only",
+      (s) => [s.policy(CAROL, [s.comments], ["create"])],
+      [],
+      "comments-only",
+    ],
+    [
+      "Read on the comments container only",
+      (s) => [s.policy(CAROL, [s.comments], ["read"])],
+      [],
+      "comments-only",
+    ],
+    [
+      "a viewer who also reads the comments container",
+      (s) => [s.policy(CAROL, [s.target], ["read"]), s.policy(CAROL, [s.comments], ["read"])],
+      ["viewer"],
+      "comments-only",
+    ],
+    [
+      "a viewer with comments Append under another purpose",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read"]),
+        s.policy(CAROL, [s.comments], ["create"], purpose(PURPOSE)),
+      ],
+      ["viewer"],
+      "comments-only",
+    ],
+    [
+      "a viewer with Read and Append on the comments container",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read"]),
+        s.policy(CAROL, [s.comments], ["create"]),
+        s.policy(CAROL, [s.comments], ["read"]),
+      ],
+      ["viewer"],
+      "comments-only",
+    ],
+    [
+      "a commenter with more comments access under another purpose",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read"]),
+        s.policy(CAROL, [s.comments], ["create"]),
+        s.policy(CAROL, [s.comments], ["read"], purpose(PURPOSE)),
+      ],
+      ["commenter"],
+      "comments-only",
+    ],
+    [
+      "an editor with comments Append",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read", "modify", "create"]),
+        s.policy(CAROL, [s.comments], ["create"]),
+      ],
+      ["editor"],
+      "comments-only",
+    ],
+    [
+      "Read and Delete on the resource",
+      (s) => [s.policy(CAROL, [s.target], ["read", "delete"])],
+      [],
+      "unprojected",
+    ],
+    [
+      "Create alone on the resource",
+      (s) => [s.policy(CAROL, [s.target], ["create"])],
+      [],
+      "unprojected",
+    ],
+    [
+      "unprojected resource access and comments access",
+      (s) => [
+        s.policy(CAROL, [s.target], ["read", "delete"]),
+        s.policy(CAROL, [s.comments], ["read"]),
+      ],
+      [],
+      "unprojected",
+    ],
+  ];
+
+  test.each(cases)("%s", async (_name, seeded, roles, reason) => {
+    const s = await setup();
+    await s.seed(s.doc([s.policy(BOB, [s.target], ["read"])]));
+    for (const policy of seeded(s)) await s.seed(s.doc([policy]));
+    const before = writes(s.storage);
+    const snapshot = await readLwsGrants(s.target, s.options);
+    expect(writes(s.storage)).toBe(before);
+    const shown = snapshot.grants.filter((g) => g.agent.type === "webid" && g.agent.id === CAROL);
+    expect([...new Set(shown.map((g) => g.role))]).toEqual(roles);
+    expect(snapshot.unshown).toEqual(reason === null ? [] : [entry(s.target, reason)]);
+    // Sending the rows back unchanged writes nothing and keeps exactly what the read reported.
+    const result = await setLwsGrants([s.target], snapshot.grants, {
+      ...s.options,
+      expected: snapshot,
+    });
+    expect(result.failed).toEqual([]);
+    expect(result.kept).toEqual(snapshot.unshown);
+    expect(writes(s.storage)).toBe(before);
+    // Reporting is a read: the rows and the version are what they were.
+    const again = await readLwsGrants(s.target, s.options);
+    expect(again).toEqual(snapshot);
+  });
+
+  test("an agent with a shown role and unprojected access is reported once", async () => {
+    const s = await setup();
+    await s.seed(s.doc([s.policy(CAROL, [s.target], ["read"])]));
+    await s.seed(s.doc([s.policy(CAROL, [s.target], ["read", "delete"], purpose(PURPOSE))]));
+    await s.seed(s.doc([s.policy(CAROL, [s.comments], ["read"])]));
+    const snapshot = await readLwsGrants(s.target, s.options);
+    expect(snapshot.grants.map((g) => g.role)).toEqual(["viewer"]);
+    expect(snapshot.unshown).toEqual([entry(s.target, "unprojected")]);
+    // The write path still refuses this agent; the read now explains why.
+    const result = await setLwsGrants([s.target], snapshot.grants, {
+      ...s.options,
+      expected: snapshot,
+    });
+    expect(result.failed[0]?.error).toMatchObject({ code: "unsupported" });
+    expect(writes(s.storage)).toBe(0);
+  });
+
+  test("reports the public and each agent separately, in record order", async () => {
+    const s = await setup();
+    await s.seed(s.doc([s.policy(PUBLIC, [s.comments], ["read"])]));
+    await s.seed(s.doc([s.policy(CAROL, [s.target], ["read", "delete"])]));
+    await s.seed(
+      s.doc([s.policy(BOB, [s.comments], ["create"]), s.policy(BOB, [s.comments], ["read"])]),
+    );
+    const snapshot = await readLwsGrants(s.target, s.options);
+    expect(snapshot.grants).toEqual([]);
+    expect(snapshot.unshown).toEqual(
+      expect.arrayContaining([
+        entry(s.target, "comments-only", { type: "public" }),
+        entry(s.target, "unprojected"),
+        entry(s.target, "comments-only", { type: "webid", id: BOB }),
+      ]),
+    );
+    expect(snapshot.unshown).toHaveLength(3);
+  });
+
+  test("covers only the resource read and the comments container named", async () => {
+    const s = await setup();
+    await s.seed(s.doc([s.policy(CAROL, [s.other], ["read", "delete"])]));
+    await s.seed(s.doc([s.policy(CAROL, [s.comments], ["read"])]));
+    // Without a comments container the comments grant is out of scope, as it is for the rows.
+    expect((await readLwsGrants(s.target, s.storageOptions)).unshown).toEqual([]);
+    expect((await readLwsGrants(s.target, s.options)).unshown).toEqual([
+      entry(s.target, "comments-only"),
+    ]);
+    expect(
+      (await readLwsGrants(s.other, { ...s.storageOptions, kind: "document" })).unshown,
+    ).toEqual([entry(s.other, "unprojected")]);
+  });
+
+  test("a hand-built baseline without unshown is still accepted", async () => {
+    const s = await setup();
+    const { url, grants, version } = await readLwsGrants(s.target, s.options);
+    const result = await setLwsGrants([s.target], [row("viewer")], {
+      ...s.options,
+      expected: { url, grants, version },
+    });
+    expect(result.applied).toEqual([s.target]);
+  });
+});

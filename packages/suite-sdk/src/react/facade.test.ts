@@ -337,6 +337,44 @@ describe("expiry (review M1, M2)", () => {
     expect(seen.session.status).toBe("signed-out");
   });
 
+  it("N2: an inactive account expiring during restore does not block the last active one", async () => {
+    const { fake, seen, Probe } = harness({
+      ...TWO,
+      expiredOnRestore: [ALICE],
+      rememberedActive: BOB,
+    });
+    expect(fake.manager.rememberedActive?.()).toBeNull();
+    await mount(createElement(fake.Provider, null, createElement(Probe)));
+    expect(fake.manager.rememberedActive?.()).toBe(BOB);
+    // Bob was active last time and restored: the session carries on as Bob at once.
+    expect(seen.session.status).toBe("signed-in");
+    expect(seen.session.account?.webId).toBe(BOB);
+    // Alice stays listed for a non-blocking re-auth.
+    expect(seen.session.expired).toEqual([ALICE]);
+    expect((await seen.storage.list(BOB_ROOT)).items).toEqual([]);
+  });
+
+  it("N2: the last active account expiring during restore still blocks the restored one", async () => {
+    const { fake, seen, Probe } = harness({
+      ...TWO,
+      expiredOnRestore: [BOB],
+      rememberedActive: BOB,
+    });
+    await mount(createElement(fake.Provider, null, createElement(Probe)));
+    expect(seen.session.status).toBe("expired");
+    expect(seen.session.account).toBeUndefined();
+    expect(seen.session.expired).toEqual([BOB]);
+    expect(seen.accounts.active?.webId).toBe(ALICE);
+    const before = fake.requests.length;
+    await expect(seen.storage.list(ALICE_ROOT)).rejects.toMatchObject({ code: "unauthenticated" });
+    await expect(seen.session.fetch(ALICE_ROOT)).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(fake.requests.length).toBe(before);
+    act(() => seen.session.dismissExpired(BOB));
+    await settle();
+    expect(seen.session.status).toBe("signed-in");
+    expect(seen.session.account?.webId).toBe(ALICE);
+  });
+
   it("L2: switching to the restored account also acknowledges the expiry", async () => {
     const { fake, seen, Probe } = harness({ ...TWO, expiredOnRestore: [ALICE] });
     await mount(createElement(fake.Provider, null, createElement(Probe)));

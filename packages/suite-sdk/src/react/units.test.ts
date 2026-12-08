@@ -44,6 +44,8 @@ import { ExpiryTracker, observedManager, SuiteSdkProvider } from "./provider.js"
 
 const ALICE = "https://alice.example/profile/card#me";
 const ROOT = "https://alice.example/";
+const BOB = "https://bob.example/profile/card#me";
+const CAROL = "https://carol.example/profile/card#me";
 
 let root: Root | undefined;
 beforeEach(() => {
@@ -450,6 +452,65 @@ describe("ExpiryTracker and the observed manager", () => {
     tracker.acknowledge();
     expect(listener).not.toHaveBeenCalled();
     stop();
+  });
+
+  it("N2: after restore only the last active account's expiry is the active one", () => {
+    const remembered = { value: BOB as string | null };
+    const manager = (accounts: Identity[], active: string | null) =>
+      ({
+        ...stubManager(accounts, active),
+        rememberedActive: () => remembered.value,
+      }) as unknown as AccountManager;
+    // Inactive Alice expired while restoring; Bob was active last time and restored.
+    const inactive = new ExpiryTracker(manager([identity(BOB)], BOB));
+    inactive.expired(ALICE);
+    inactive.restored();
+    expect(inactive.snapshot()).toEqual({ expired: [ALICE], activeExpired: null });
+    // Bob was active last time and expired; Alice restored but must not be acted as silently.
+    const lastActive = new ExpiryTracker(manager([identity(ALICE)], ALICE));
+    lastActive.expired(CAROL);
+    lastActive.expired(BOB);
+    lastActive.restored();
+    expect(lastActive.snapshot()).toEqual({ expired: [CAROL, BOB], activeExpired: BOB });
+    // The manager remembered no active account: stay conservative.
+    remembered.value = null;
+    const unknown = new ExpiryTracker(manager([identity(BOB)], BOB));
+    unknown.expired(ALICE);
+    unknown.restored();
+    expect(unknown.snapshot()).toEqual({ expired: [ALICE], activeExpired: ALICE });
+    // A manager without `rememberedActive` behaves the same way.
+    const legacy = new ExpiryTracker(stubManager([identity(BOB)], BOB));
+    legacy.expired(ALICE);
+    legacy.restored();
+    expect(legacy.snapshot()).toEqual({ expired: [ALICE], activeExpired: ALICE });
+    // Nothing expired: nothing is active, whatever was remembered.
+    remembered.value = BOB;
+    const clean = new ExpiryTracker(manager([identity(BOB)], BOB));
+    clean.restored();
+    expect(clean.snapshot()).toEqual({ expired: [], activeExpired: null });
+  });
+
+  it("N2: a live active account expiring during restore stays the active expiry", () => {
+    const manager = {
+      ...stubManager([identity(ALICE)], ALICE),
+      rememberedActive: () => BOB,
+    } as unknown as AccountManager;
+    const tracker = new ExpiryTracker(manager);
+    tracker.expired(ALICE);
+    tracker.restored();
+    expect(tracker.snapshot()).toEqual({ expired: [ALICE], activeExpired: ALICE });
+  });
+
+  it("passes rememberedActive through only when the manager has it", () => {
+    const base = stubManager([], null);
+    expect("rememberedActive" in observedManager(base, () => {})).toBe(false);
+    const manager = {
+      ...base,
+      rememberedActive(this: unknown) {
+        return this === manager ? BOB : null;
+      },
+    } as unknown as AccountManager;
+    expect(observedManager(manager, () => {}).rememberedActive?.()).toBe(BOB);
   });
 
   it("delegates every manager method", async () => {

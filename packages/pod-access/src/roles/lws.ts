@@ -24,15 +24,31 @@ export interface LwsRolesOptions {
   /** The resource's comments container; required for commenters on a document. */
   commentsContainer?: string;
 }
+/** Access on a resource, or on its comments container, that no role row shows. */
+export interface LwsKeptGrant {
+  url: string;
+  agent: AgentRef;
+  /**
+   * `comments-only`: comments-container access that the agent's rows do not account for (no role
+   * on the resource, or more than its role includes); `unprojected`: access on the resource that
+   * no role expresses.
+   */
+  reason: "comments-only" | "unprojected";
+}
 /** Grants on one resource as roles, with an opaque version token over the records read. */
 export interface LwsGrantSnapshot {
   readonly url: string;
   grants: RoleGrant[];
   readonly version: string;
+  /**
+   * Agents holding access that `grants` does not show, one entry per agent: display them beside
+   * the rows so the list is not read as complete. Informational only; `setLwsGrants` ignores it.
+   */
+  readonly unshown: LwsKeptGrant[];
 }
 export interface LwsSetGrantsOptions extends LwsRolesOptions {
   /** Read-modify-write baseline: a snapshot, or a version per selected URL. */
-  expected?: LwsGrantSnapshot | Readonly<Record<string, string>>;
+  expected?: Omit<LwsGrantSnapshot, "unshown"> | Readonly<Record<string, string>>;
   /** The caller's WebID: the notification actor, never notified itself. */
   webId?: string;
   notify?: boolean;
@@ -213,6 +229,38 @@ function project(s: State, options: LwsRolesOptions): RoleGrant[] {
   return rows;
 }
 
+/**
+ * Agents whose access `project` does not show in full. An agent with resource access that fits no
+ * role is `unprojected`; otherwise an agent with comments-container access that is not the Append
+ * of one of its commenter rows is `comments-only`. Reads state only.
+ */
+function unshown(s: State, options: LwsRolesOptions): LwsKeptGrant[] {
+  const kind = options.kind ?? "resource";
+  const result: LwsKeptGrant[] = [];
+  for (const agent of new Set([...s.resource.keys(), ...s.comments.keys()])) {
+    const current = [...(s.resource.get(agent) ?? new Map<string, Group>())];
+    const commentGroups = [...(s.comments.get(agent) ?? new Map<string, Group>())];
+    const partial = current.find(
+      ([key, group]) =>
+        lwsRole(group.modes, kind, commenterGroup(s.comments, agent, key)) === undefined,
+    );
+    if (partial !== undefined) {
+      result.push({ url: s.url, agent: partial[1].agent, reason: "unprojected" });
+      continue;
+    }
+    const extra = commentGroups.find(([key]) => {
+      const group = s.resource.get(agent)?.get(key);
+      return (
+        group === undefined ||
+        lwsRole(group.modes, kind, commenterGroup(s.comments, agent, key)) !== "commenter"
+      );
+    });
+    if (extra !== undefined)
+      result.push({ url: s.url, agent: extra[1].agent, reason: "comments-only" });
+  }
+  return result;
+}
+
 async function load(c: Core, url: string, options: LwsRolesOptions): Promise<State> {
   c.service("accessGrants");
   c.scoped(url);
@@ -223,14 +271,15 @@ async function load(c: Core, url: string, options: LwsRolesOptions): Promise<Sta
 /**
  * Read one resource's LWS grants as roles. Every record targets exact resources, so rows are
  * never inherited; `source` is the grant record. Modes that fit no role (Delete, Create alone,
- * Modify without Create) are omitted, never rounded up.
+ * Modify without Create) are omitted, never rounded up. `unshown` names each agent holding such
+ * access, or comments-container access its rows do not account for.
  */
 export async function readLwsGrants(
   url: string,
   options: LwsRolesOptions,
 ): Promise<LwsGrantSnapshot> {
   const s = await load(core(options), url, options);
-  return { url, grants: project(s, options), version: s.version };
+  return { url, grants: project(s, options), version: s.version, unshown: unshown(s, options) };
 }
 
 interface Desired {
@@ -283,14 +332,10 @@ function selection(grants: readonly RoleGrant[], options: LwsSetGrantsOptions) {
   return desired;
 }
 
-/** Access this call left untouched because no role shows it. */
-export interface LwsKeptGrant {
-  url: string;
-  agent: AgentRef;
-  /** `comments-only`: only comments-container access; `unprojected`: access no role expresses. */
-  reason: "comments-only" | "unprojected";
-}
-/** `kept` lists agents whose access was left as it was; inspect it before claiming exclusivity. */
+/**
+ * `kept` lists agents whose access this call left as it was because no role shows it; inspect it
+ * before claiming exclusivity.
+ */
 export interface LwsSetGrantsResult extends SetGrantsResult {
   kept: LwsKeptGrant[];
 }

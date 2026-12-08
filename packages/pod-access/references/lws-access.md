@@ -32,7 +32,8 @@ unsupported. Never round Delete or partial actions up to a role or delete them s
 before share; refuse deleting records that span other resources or agents; L4: an agent leaving
 the selection also loses its Append-only comments grants, but comments-only agents (no role on
 the resource) are kept and reported, and only changing agents are examined (an unchanged role
-reports extra comments access in `kept`, never replans it). Never grant on the storage's own
+reports extra comments access in `kept`, never replans it). `readLwsGrants().unshown` names the
+same agents at read time (`comments-only`, `unprojected`), so a UI can show them before any write. Never grant on the storage's own
 access services (`reserved-target`, slash and slashless), on non-canonical targets
 (`isCanonicalTarget`, `non-canonical`: also path parameters and Windows aliases; endpoints are
 compared via `endpointPrefix`), or to agent classes (reuse `agentUrl`, http and https).

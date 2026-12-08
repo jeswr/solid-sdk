@@ -50,6 +50,15 @@ export interface AccountManager {
   add(hint?: LoginHint, options?: LoginOptions): Promise<Identity>;
   remove(webId: string): Promise<void>;
   restoreAll(): Promise<Identity[]>;
+  /**
+   * The WebID the most recent completed `restoreAll()` found remembered as active, before it
+   * reselected: null before any restore, when no remembered account was marked active, and after
+   * `dispose()`. It is a remembered pointer, never proof of a session: the account may have failed
+   * to restore. Use it only to tell whether an `expired` event during restore concerns the account
+   * the user was last using. Optional so that existing manager implementations stay valid;
+   * `createAccountManager` always provides it.
+   */
+  rememberedActive?(): string | null;
   /** That account's `fetch`, or with `{ interactive: false }` its `nonInteractiveFetch`. */
   fetchFor(webId: string, options?: { interactive?: boolean }): typeof fetch;
   fetch: typeof fetch;
@@ -88,6 +97,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
   const lifetime = new AbortController();
   let entries = new Map<string, Entry>();
   let active: string | null = null;
+  let rememberedActive: string | null = null;
   let tail: Promise<unknown> = Promise.resolve();
   const ownedAuths = new Set<PodAuth>();
   const listeners = new Map<keyof Events, Set<(value: never) => void>>();
@@ -345,9 +355,14 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
         for (const entry of entries.values()) if (next.get(entry.webId) !== entry) release(entry);
         entries = next;
         active = selected;
+        // Report the pointer only when it names a remembered entry: an orphan names no account.
+        rememberedActive = remembered.entries.some((pointer) => pointer.webId === remembered.active)
+          ? remembered.active
+          : null;
         emit("change", undefined);
         return api.accounts();
       }),
+    rememberedActive: () => rememberedActive,
     on: (event, handler) => {
       const handlers = listeners.get(event) ?? new Set();
       listeners.set(event, handlers);
@@ -362,6 +377,7 @@ export function createAccountManager(options: PodAuthOptions): AccountManager {
       for (const auth of ownedAuths) disposeCore(auth);
       entries.clear();
       active = null;
+      rememberedActive = null;
       listeners.clear();
     },
   };

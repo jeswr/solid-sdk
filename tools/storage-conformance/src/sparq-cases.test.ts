@@ -178,7 +178,6 @@ describe("SQ scenarios on synthetic targets", () => {
       const { grants } = await readGrants(url, {
         fetch: target.fetch,
         root: target.root,
-        webId: target.webId,
         kind: "document",
       });
       return grants.some((grant) => grant.agent.type === "webid" && grant.agent.id === BOB)
