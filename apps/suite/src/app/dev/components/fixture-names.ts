@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 export const primitiveNames = [
   "button",
   "input",
@@ -63,3 +64,13 @@ export const fixtureNames = [
   ...syncFixtureNames,
 ] as const;
 export type FixtureName = (typeof fixtureNames)[number];
+/**
+ * Standalone fixtures with their own route folder (they need page-local context, such as a
+ * stand-in accounts provider). Kept out of `fixtureNames` and the catalog index, which the DS-02
+ * and visual suites iterate ("every catalog link is covered"), so they add no screenshot
+ * baselines until a visual pass adopts them.
+ */
+export const standaloneFixtures = [
+  { name: "account-menu", label: "Account menu (two accounts, one active)" },
+  { name: "presence-avatars", label: "PresenceAvatars (viewing, editing, overflow)" },
+] as const;

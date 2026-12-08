@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 // biome-ignore-all lint/style/noNonNullAssertion: Fixture assertions establish thread identities.
 import { expect, it, vi } from "vitest";
 import { folderIriFromKey, MailClient, type ThreadPage } from "../src/apps/mail/lib/client";
@@ -14,6 +15,8 @@ import {
 } from "../src/apps/mail/state/mail-context";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { AccountsContext } from "../src/shell/session/accounts-context";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { mailboxChunks } from "./fixtures/mail-mbox";
 
@@ -123,6 +126,68 @@ it("keeps the chosen mail account per pod account and dismisses toasts on a pod 
   );
   await settle(() => context.account === "work");
   await back.unmount();
+});
+it("keys the mail account by the active suite account and migrates the older WebID key once", async () => {
+  const { view, pod } = await setup();
+  await view.unmount();
+  const writer = new MailClient(pod.fetch, pod.root);
+  await writer.importMailbox("work", mailboxChunks(1));
+  const webId = `${pod.root}profile/card#me`;
+  localStorage.setItem(mailAccountKey(webId), "work");
+  const session: PodSession = {
+    mode: "demo",
+    webId,
+    displayName: "Reader",
+    storageUrl: pod.root,
+    fetch: pod.fetch,
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const suiteAccount = (id: string, accountWebId = webId) =>
+    ({ id, webId: accountWebId, kind: "solid", name: id, storageUrl: pod.root }) as const;
+  const within = (active: ReturnType<typeof suiteAccount>) =>
+    h(
+      AccountsContext.Provider,
+      { value: { active } as AccountsContextValue },
+      h(MailProvider, { session, children: h(Probe) }),
+    );
+  const first = await mount(within(suiteAccount("one")));
+  await settle(() => context.account === "work");
+  expect(localStorage.getItem(mailAccountKey(webId))).toBeNull();
+  expect(localStorage.getItem(mailAccountKey(webId, "one"))).toBe("work");
+  await first.unmount();
+  // A second suite account on the same WebID does not inherit the migrated choice.
+  const second = await mount(within(suiteAccount("two")));
+  await settle(() => threads.data !== undefined);
+  expect(context.account).toBe("imported");
+  await act(() => context.setAccount("work"));
+  expect(localStorage.getItem(mailAccountKey(webId, "two"))).toBe("work");
+  await second.unmount();
+  // An active account for another WebID (mid-switch) never takes this session's choice, and
+  // with no owning account the choice stays in memory: no WebID-scoped key is read or written.
+  localStorage.setItem(mailAccountKey(webId), "work");
+  const before = { ...localStorage };
+  const stale = await mount(within(suiteAccount("three", "https://other.example/#me")));
+  await settle(() => threads.data !== undefined);
+  expect(context.account).toBe("imported");
+  await act(() => context.setAccount("work"));
+  expect(context.account).toBe("work");
+  expect({ ...localStorage }).toEqual(before);
+  await stale.unmount();
+  // Same WebID, other storage (a Solid and an extension account sharing a WebID mid-switch):
+  // the choice is not written under that account either.
+  const sibling = await mount(
+    within({ ...suiteAccount("extension-one"), storageUrl: "https://other.example/" }),
+  );
+  await settle(() => threads.data !== undefined);
+  await act(() => context.setAccount("imported"));
+  expect(localStorage.getItem(mailAccountKey(webId, "extension-one"))).toBeNull();
+  expect({ ...localStorage }).toEqual(before);
+  await sibling.unmount();
+  // Without a provider the WebID-scoped key is still used.
+  const standalone = await mount(h(MailProvider, { session, children: h(Probe) }));
+  await settle(() => context.account === "work");
+  await standalone.unmount();
 });
 it("keeps a newer star intention visible when an earlier conditional write fails", async () => {
   const { view } = await setup();
