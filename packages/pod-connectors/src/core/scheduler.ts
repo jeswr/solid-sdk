@@ -299,8 +299,9 @@ function trustedCheckpoint(
     connectedAt: Date.parse(checkpoint.connectedAt) > limit ? started : checkpoint.connectedAt,
   };
 }
-/** Callers classify cancellation themselves; this only ever sees a live run's error. */
-function errorClass(error: unknown): ConnectorErrorClass {
+function errorClass(error: unknown, signal: AbortSignal): ConnectorErrorClass {
+  // Host callbacks (clock, random source) run between a caller's own check and this one.
+  if (signal.aborted) return "aborted";
   if (error instanceof ReauthoriseError) return "reauthorise";
   // A source auth that reports a revoked or expired grant (e.g. Google invalid_grant).
   if (error instanceof IntegrationAuthError && error.reason === "reauthorise") return "reauthorise";
@@ -532,18 +533,19 @@ export class ConnectorScheduler {
           if (ran) this.faults.delete(k);
         },
         (error: unknown) => {
-          if (!signal.aborted) this.fault(c, error);
+          if (!signal.aborted) this.fault(c, error, signal);
         },
       )
       .finally(() => {
         this.running.delete(k);
-        this.containers.delete(c.connectorId);
+        // Only this run's own hold: a re-entrant host callback may have replaced the entry.
+        if (this.containers.get(c.connectorId) === task) this.containers.delete(c.connectorId);
         this.pump();
       });
     this.running.set(k, task);
     this.containers.set(c.connectorId, task);
   }
-  private fault(c: ConnectorConnection, error: unknown) {
+  private fault(c: ConnectorConnection, error: unknown, signal: AbortSignal) {
     const k = key(c);
     const failures = Math.min(1_000, (this.faults.get(k)?.failures ?? 0) + 1);
     this.faults.set(k, {
@@ -551,12 +553,14 @@ export class ConnectorScheduler {
       retryAt: this.now() + connectorBackoffMs(failures, this.options.random),
     });
     try {
-      this.options.onRunError?.(c, errorClass(error));
+      this.options.onRunError?.(c, errorClass(error, signal));
     } catch {
       // Observers never change scheduling.
     }
   }
   private async execute(c: ConnectorConnection, signal: AbortSignal): Promise<boolean> {
+    // The host clock runs between pump's checks and this call: no I/O after cancellation.
+    if (!c.enabled || c.status === "needs-reauth" || signal.aborted) return false;
     // The run time limit bounds everything up to the outcome, including the claim.
     const limit = deadline(this.runTimeoutMs);
     try {
@@ -691,7 +695,7 @@ export class ConnectorScheduler {
         this.backOff(c);
         return false;
       }
-      code = signal.aborted ? "aborted" : timeout.aborted ? "timeout" : errorClass(error);
+      code = signal.aborted ? "aborted" : timeout.aborted ? "timeout" : errorClass(error, signal);
       if (error instanceof RateLimitedError) {
         const seconds = error.retryAfterSeconds;
         if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0)
@@ -786,7 +790,7 @@ export class ConnectorScheduler {
           lastRunEndedAt: ended,
           outcome: "failed",
           counts,
-          errorClass: errorClass(error),
+          errorClass: errorClass(error, signal),
           consecutiveFailures: failuresAfter,
           intervalMinutes: interval,
           nextRunAt: new Date(Date.parse(ended) + backoff()).toISOString(),
@@ -1065,7 +1069,7 @@ export class ConnectorScheduler {
       try {
         return await work();
       } finally {
-        this.containers.delete(connectorId);
+        if (this.containers.get(connectorId) === held) this.containers.delete(connectorId);
         release();
         this.pump();
       }
