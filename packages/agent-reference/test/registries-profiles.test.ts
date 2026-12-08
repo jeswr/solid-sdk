@@ -76,7 +76,14 @@ function registryTable(): Map<string, string[]> {
 }
 
 /** The rows of every profile table in the layer documents, with the IRI each row states. */
-function profileRows(): { file: string; id: string; name: string; status: string; iri: string }[] {
+function profileRows(): {
+  file: string;
+  id: string;
+  name: string;
+  status: string;
+  iri: string;
+  proposed: boolean;
+}[] {
   const rows = [];
   for (const file of readdirSync(new URL("../../../docs/specs/agent/", import.meta.url)).sort()) {
     if (!/^1\d[a-z]?-.*\.md$/.test(file)) continue;
@@ -94,7 +101,13 @@ function profileRows(): { file: string; id: string; name: string; status: string
         header = cells;
         continue;
       }
-      if (header[0] !== "Profile" || header[2] !== "Status" || /^-+$/.test(cells[0] ?? ""))
+      // A table headed "Proposed profile" lists profiles that are described but not selectable.
+      const proposed = header[0] === "Proposed profile";
+      if (
+        (header[0] !== "Profile" && !proposed) ||
+        header[2] !== "Status" ||
+        /^-+$/.test(cells[0] ?? "")
+      )
         continue;
       const iri = header.indexOf("IRI");
       rows.push({
@@ -103,6 +116,7 @@ function profileRows(): { file: string; id: string; name: string; status: string
         name: cells[1] ?? "",
         status: (cells[2] ?? "").toLowerCase(),
         iri: (cells[iri] ?? "").replaceAll("`", ""),
+        proposed,
       });
     }
   }
@@ -408,7 +422,19 @@ describe("profiles and configurations in RDF", () => {
 
   it("gives every profile row in the layer documents an IRI that the Turtle describes", () => {
     const rows = profileRows();
-    expect(rows.length).toBe(52);
+    expect(rows.length).toBe(53);
+    // One row is proposed, and the Turtle marks exactly the proposed rows as proposed.
+    const proposed = rows.filter((row) => row.proposed).map((row) => row.iri);
+    expect(proposed).toEqual([`${NS}profile/settlement/x402-onchain`]);
+    expect(
+      profiles.getSubjects(`${RDF}type`, `${ANS}ProposedProfile`, null).map((node) => node.value),
+    ).toEqual(proposed);
+    // A proposed profile is not yet a profile of any Answerable document.
+    for (const iri of proposed)
+      expect(
+        objects(profiles, iri, `${PROF}isProfileOf`).filter((of) => of.startsWith(`${NS}spec/`)),
+        iri,
+      ).toEqual([]);
     const described = profiles
       .getSubjects(`${RDF}type`, `${ANS}LayerProfile`, null)
       .map((node) => node.value);
@@ -1045,13 +1071,18 @@ describe("profiles and configurations in RDF", () => {
   });
 
   /** The commits that have published versions. A pin names one of these and no other. */
-  const Publishing = ["bb5b3766e003942b028640c4c4b5c66c4033e3ce"];
+  const Publishing = [
+    "bb5b3766e003942b028640c4c4b5c66c4033e3ce",
+    "1ad04db61a438067feb01de0bc73560748071479",
+  ];
   /**
    * The commit that published each version, where it is not the first publishing commit.
    * Every version in the frozen list below was published at the first one; a version
    * published later gets an entry here, so a version cannot be repinned to a later commit.
    */
-  const PublishedAt: Record<string, string> = {};
+  const PublishedAt: Record<string, string> = {
+    [`${NS}profile/settlement/x402-onchain/0.1`]: "1ad04db61a438067feb01de0bc73560748071479",
+  };
   const Docs = "docs/specs/agent/";
   const Vocab = "packages/agent-reference/vocab/";
   /**
@@ -1108,6 +1139,7 @@ describe("profiles and configurations in RDF", () => {
     [`${NS}profile/data-access/aggregate-mpc/0.1`]: `${Docs}11-data-access.md#aggregate-mpc`,
     [`${NS}profile/settlement/rdf-order/0.1`]: `${Docs}18-commitments.md#rdf-order`,
     [`${NS}profile/settlement/x402/0.1`]: `${Docs}18-commitments.md#x402`,
+    [`${NS}profile/settlement/x402-onchain/0.1`]: `${Docs}18-commitments.md#x402-onchain`,
     [`${NS}profile/settlement/mpp/0.1`]: `${Docs}18-commitments.md#mpp`,
     [`${NS}profile/settlement/ap2/0.1`]: `${Docs}18-commitments.md#ap2`,
     [`${NS}profile/settlement/acp/0.1`]: `${Docs}18-commitments.md#acp`,
@@ -1222,7 +1254,7 @@ describe("profiles and configurations in RDF", () => {
       profiles.getSubjects(`${RDF}type`, ANS + type, null).map((node) => node.value),
     );
     expect(versions.sort()).toEqual(Object.keys(Pinned).sort());
-    expect(versions).toHaveLength(67);
+    expect(versions).toHaveLength(68);
     expect(pinProblems(profilesTtl)).toEqual([]);
     // The same answer whether or not this checkout holds the commit.
     expect(pinProblems(profilesTtl, () => false)).toEqual([]);
@@ -1271,9 +1303,36 @@ describe("profiles and configurations in RDF", () => {
       `${later}/${Docs}12-identity.md#pinned-key>`,
     );
     expect(repinned).not.toBe(profilesTtl);
-    expect(pinProblems(repinned, () => false, show, [commit, later])).toEqual([
+    expect(pinProblems(repinned, () => false, show, [...Publishing, later])).toEqual([
       `${pinned} is not pinned where the frozen list says`,
     ]);
+    // The same with the second real publishing commit, and the other way round: the version
+    // that commit published cannot be moved back to the first.
+    const second = Publishing[1] as string;
+    expect(
+      pinProblems(
+        profilesTtl.replace(
+          `${commit}/${Docs}12-identity.md#pinned-key>`,
+          `${second}/${Docs}12-identity.md#pinned-key>`,
+        ),
+        () => false,
+      ),
+    ).toEqual([`${pinned} is not pinned where the frozen list says`]);
+    const onchain = `${NS}profile/settlement/x402-onchain/0.1`;
+    const movedBack = profilesTtl.replace(
+      `${second}/${Docs}18-commitments.md#x402-onchain>`,
+      `${commit}/${Docs}18-commitments.md#x402-onchain>`,
+    );
+    expect(movedBack).not.toBe(profilesTtl);
+    expect(pinProblems(movedBack, () => false)).toEqual([
+      `${onchain} is not pinned where the frozen list says`,
+    ]);
+    // Read from git, the section is a heading at the second commit and is absent at the first.
+    if (held(commit) && held(second))
+      expect(pinProblems(movedBack)).toEqual([
+        `${onchain} is not pinned where the frozen list says`,
+        `${onchain} names a section that is not a heading at its commit`,
+      ]);
   });
 
   it("reads the path, the heading and the digest from the pinned commit when it is held", () => {
@@ -1352,7 +1411,7 @@ describe("profiles and configurations in RDF", () => {
       const rest = profilesTtl.slice(at);
       const without = profilesTtl.slice(0, at) + rest.replace(/ {4}ans:definedAt <[^>]+> ;\n/, "");
       expect(parseRdfSync(without).countQuads(version, `${ANS}definedAt`, null, null)).toBe(0);
-      expect(parseRdfSync(without).countQuads(null, `${ANS}definedAt`, null, null)).toBe(66);
+      expect(parseRdfSync(without).countQuads(null, `${ANS}definedAt`, null, null)).toBe(67);
       const missing = await validate(without);
       expect(missing.conforms, version).toBe(false);
       expect(missing.results.map((result) => result.focusNode?.value)).toEqual([version]);
@@ -1369,6 +1428,44 @@ describe("profiles and configurations in RDF", () => {
       expect(objects(profiles, version, `${ANS}sha256`), version).toEqual([
         digestBytes(vocab(files[version] as string)).replace("sha-256:", ""),
       ]);
+  });
+
+  it("refuses a configuration that selects a version of a proposed profile (CORE-L-5)", async () => {
+    const onchain = `${NS}profile/settlement/x402-onchain/0.1`;
+    const depth = `<${Test}/depth> a <https://schema.org/PropertyValue> ;
+        <https://schema.org/propertyID> <${NS}parameter/min-confirmations> ;
+        <https://schema.org/value> "6" .`;
+    // A settlement profile of the layer may be selected.
+    const defined = configuration(`; ans:selects ${eleven}, <${NS}profile/settlement/x402/0.1>`);
+    expect(await conforms(defined)).toBe(true);
+    expect(identifierProblems(defined)).toEqual([]);
+    // The proposed one may not, although its parameter is fixed and nothing else is wrong.
+    const selected = `${configuration(`; ans:selects ${eleven}, <${onchain}> ; ans:parameter <${Test}/depth>`)}\n${depth}`;
+    expect(identifierProblems(selected)).toEqual([]);
+    const report = await validate(selected);
+    expect(report.conforms).toBe(false);
+    expect(report.results.map((result) => result.focusNode?.value)).toEqual([Test]);
+    expect(report.results.map((result) => result.value?.value)).toEqual([
+      `${NS}profile/settlement/x402-onchain`,
+    ]);
+    // The rule follows the mark, not the name: without the mark the same selection passes.
+    const unmarked = selected.replace(
+      "a ans:LayerProfile, ans:ProposedProfile, prof:Profile",
+      "a ans:LayerProfile, prof:Profile",
+    );
+    expect(unmarked).not.toBe(selected);
+    expect(await conforms(unmarked)).toBe(true);
+    // Its parameter is described, with the values the section allows, and the version leaves it open.
+    expect(
+      objects(profiles, `${NS}parameter/min-confirmations`, `${ANS}allowedValue`).sort(),
+    ).toEqual(["1", "12", "3", "32", "6"]);
+    expect(objects(profiles, onchain, `${ANS}leavesOpen`)).toEqual([
+      `${NS}parameter/min-confirmations`,
+    ]);
+    const section = spec("18-commitments.md");
+    expect(section.slice(section.indexOf("**Depth.**"))).toContain("values are 1, 3, 6, 12 and 32");
+    // No published configuration selects it.
+    expect(profiles.countQuads(null, `${ANS}selects`, onchain, null)).toBe(0);
   });
 
   it("refuses a description of an agent with no claims, or that accepts what it does not implement", async () => {

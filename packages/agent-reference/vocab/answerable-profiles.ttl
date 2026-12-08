@@ -70,6 +70,11 @@ ans:ProfileVersion a owl:Class ;
     rdfs:label "Version of a layer profile" ;
     rdfs:comment "One published version of a layer profile. Its IRI is the profile's IRI followed by a slash and the version (CORE-L-15). A configuration selects versions, not profiles." .
 
+ans:ProposedProfile a owl:Class ;
+    rdfs:label "Proposed profile" ;
+    rdfs:comment "A layer profile that is proposed and is not yet a profile of its layer. It is described and has versions so that its text can be named, but no configuration may select a version of it (CORE-L-5)." ;
+    rdfs:subClassOf ans:LayerProfile .
+
 ans:VocabularyVersion a owl:Class ;
     rdfs:label "Version of a vocabulary" ;
     rdfs:comment "One published version of a concept scheme or of the message context. A configuration names the versions it fixes, so that both sides read every term the same way." .
@@ -1481,6 +1486,30 @@ ans:accepts a rdf:Property ;
     dcterms:format "text/markdown" ;
     prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#x402> .
 
+# Proposed (18-commitments.md). It asks for a change to CM-15, so it is not yet a profile of
+# the commitments document, and prof:isProfileOf names only the protocol it builds on.
+<https://answerableagents.org/ns/profile/settlement/x402-onchain> a ans:LayerProfile, ans:ProposedProfile, prof:Profile ;
+    rdfs:label "x402 with a payee receipt and chain evidence" ;
+    dcterms:identifier "x402-onchain" ;
+    ans:layer <https://answerableagents.org/ns/layer/settlement> ;
+    ans:status <https://answerableagents.org/ns/profile-status/sketch> ;
+    dcterms:hasVersion <https://answerableagents.org/ns/profile/settlement/x402-onchain/0.1> ;
+    prof:isProfileOf <https://www.x402.org/> ;
+    prof:hasResource <https://answerableagents.org/ns/profile/settlement/x402-onchain/resource/specification> .
+
+<https://answerableagents.org/ns/profile/settlement/x402-onchain/0.1> a ans:ProfileVersion ;
+    rdfs:label "Version 0.1 of x402-onchain" ;
+    dcterms:isVersionOf <https://answerableagents.org/ns/profile/settlement/x402-onchain> ;
+    ans:leavesOpen <https://answerableagents.org/ns/parameter/min-confirmations> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/1ad04db61a438067feb01de0bc73560748071479/docs/specs/agent/18-commitments.md#x402-onchain> ;
+    owl:versionInfo "0.1" .
+
+<https://answerableagents.org/ns/profile/settlement/x402-onchain/resource/specification> a prof:ResourceDescriptor ;
+    rdfs:label "Specification of x402-onchain" ;
+    prof:hasRole role:specification ;
+    dcterms:format "text/markdown" ;
+    prof:hasArtifact <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/18-commitments.md#x402-onchain> .
+
 <https://answerableagents.org/ns/profile/settlement/mpp> a ans:LayerProfile, prof:Profile ;
     rdfs:label "Machine Payments Protocol" ;
     dcterms:identifier "mpp" ;
@@ -1554,6 +1583,12 @@ ans:accepts a rdf:Property ;
     rdfs:comment "The JWS algorithm a message is signed with. The jws profile allows EdDSA or ES256 and leaves the choice to the configuration." ;
     ans:allowedValue "EdDSA", "ES256" ;
     dcterms:source <https://answerableagents.org/ns/profile/authenticity/jws> .
+
+<https://answerableagents.org/ns/parameter/min-confirmations> a ans:Parameter ;
+    rdfs:label "Minimum confirmations" ;
+    rdfs:comment "The depth a transaction must have on the canonical chain before its receipt is accepted. The block that holds the transaction counts as one. The x402-onchain profile leaves the choice to the configuration. Allowed values are plain strings, as for every parameter, and are compared as written." ;
+    ans:allowedValue "1", "3", "6", "12", "32" ;
+    dcterms:source <https://answerableagents.org/ns/profile/settlement/x402-onchain> .
 
 <https://w3id.org/jeswr/awp/context/v1> a ans:VocabularyVersion ;
     rdfs:label "The Answerable message context, version 1" ;
