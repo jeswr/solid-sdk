@@ -80,7 +80,8 @@ export async function accessible(page: Page) {
   // Best-practice rules are on (review F13) except three the page fails outside Calendar's own
   // markup: the shell and its preferences each mount a toast region with the same label
   // (landmark-unique), the shared load-failure state is an h3 with no h2 above it
-  // (heading-order), and a Radix popper renders outside every landmark (region).
+  // (heading-order), and a Radix popper renders outside every landmark (region). The three
+  // stay off only until that product markup is fixed; turn them back on with the fix.
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "best-practice"])
     .disableRules(["landmark-unique", "heading-order", "region"])

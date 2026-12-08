@@ -58,9 +58,10 @@ test("emailing contacts lists them under Frequently contacted, most contacted fi
   page,
 }) => {
   await openContacts(page);
+  // Cleo twice, then Amir: the count puts Cleo first where the latest contact would put Amir.
+  await email(page, "Cleo Moss");
+  await email(page, "Cleo Moss");
   await email(page, "Amir Vale");
-  await email(page, "Cleo Moss");
-  await email(page, "Cleo Moss");
   await navigateContacts(page, /^Frequently contacted/);
   await expect(frequent(page).locator("[data-collection-item]")).toHaveText([
     /Cleo Moss/,

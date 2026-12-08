@@ -75,6 +75,25 @@ test("Calendar opens in the default view chosen in settings", async ({ page }) =
   await expect(page.getByRole("grid", { name: "Month calendar", exact: true })).toBeVisible();
 });
 
+/** Sets the sidebar's tasks switch; a phone shows the sidebar in a drawer, closed again here. */
+async function showTasks(page: Page, show: boolean) {
+  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
+  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+  const navigation = narrow
+    ? page.getByRole("dialog", { name: "Navigation", exact: true })
+    : page.getByRole("complementary", { name: "Calendar navigation", exact: true });
+  const toggle = navigation.getByRole("checkbox", {
+    name: "Show tasks with due dates",
+    exact: true,
+  });
+  await expect(toggle).toBeChecked({ checked: !show });
+  await toggle.setChecked(show);
+  if (narrow) {
+    await page.keyboard.press("Escape");
+    await expect(navigation).toBeHidden();
+  }
+}
+
 test("the tasks strip lists an open task due in the visible week and links into Tasks", async ({
   page,
 }) => {
@@ -84,8 +103,12 @@ test("the tasks strip lists an open task due in the visible week and links into 
   const task = strip.getByRole("link", { name: /Water the allotment/ });
   await expect(task).toHaveText("Mon 2 Nov, 17:00 Water the allotment in Inbox");
   await expect(task).toHaveAttribute("href", /^\/tasks\/p\/[^?]+\?task=/);
-  await open(page, "/calendar/week?d=2026-11-10");
+  // Move weeks in the same page: the tasks are loaded, so a missing strip is the week filter.
+  await page.getByRole("button", { name: "Next week", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]d=2026-11-09/);
   await expect(strip).toHaveCount(0);
+  await page.getByRole("button", { name: "Previous week", exact: true }).click();
+  await expect(task).toBeVisible();
 });
 
 test("turning off Tasks with due dates in settings hides the tasks strip", async ({ page }) => {
@@ -98,8 +121,16 @@ test("turning off Tasks with due dates in settings hides the tasks strip", async
   await expect(show).toBeChecked();
   await show.uncheck();
   await open(page, "/calendar/week?d=2026-11-02");
-  await expect(page.locator('[data-slot="2026-11-02:20"]')).toBeVisible();
+  // The setting reached this page (showTasks checks the switch is off). Turn it on to see the
+  // strip once the tasks have loaded, then off: only then does a missing strip mean "hidden".
+  await showTasks(page, true);
+  await expect(strip).toBeVisible();
+  await showTasks(page, false);
   await expect(strip).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(/events loaded/)).toBeAttached();
+  await showTasks(page, true);
+  await expect(strip).toBeVisible();
 });
 
 test("choosing an event time zone keeps the typed time and previews it in the viewer's zone", async ({

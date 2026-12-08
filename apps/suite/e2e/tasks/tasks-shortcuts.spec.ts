@@ -25,9 +25,14 @@ test.beforeEach(async ({ page }) => {
 async function sidebar(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
     const drawer = page.getByRole("dialog", { name: "Navigation", exact: true });
-    // An action in the drawer may or may not have closed it.
-    if (!(await drawer.isVisible()))
+    // An action in the drawer may or may not have closed it, and a drawer that is closing is
+    // still visible: its data-state says which way it is going.
+    const open = (await drawer.count()) > 0 && (await drawer.getAttribute("data-state")) === "open";
+    if (!open) {
+      await expect(drawer).toBeHidden();
       await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+      await expect(drawer).toHaveAttribute("data-state", "open");
+    }
     return drawer.getByRole("navigation", { name: "Tasks", exact: true });
   }
   return page.getByRole("navigation", { name: "Tasks", exact: true });

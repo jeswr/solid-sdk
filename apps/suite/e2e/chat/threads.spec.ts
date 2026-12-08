@@ -39,7 +39,9 @@ test("Reply in thread opens the thread at its own address with the reply field f
   const roomUrl = page.url();
   await send(page, "Lunch on Friday?");
   const pane = await openThread(page, "Lunch on Friday?");
-  await expect(page).toHaveURL(new RegExp(`^${roomUrl}/t/[^/?]+$`));
+  await expect(page).toHaveURL(
+    new RegExp(`^${roomUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/t/[^/?]+$`),
+  );
   await expect(pane.getByRole("article").filter({ hasText: "Lunch on Friday?" })).toBeVisible();
   await expect(pane.getByText("No replies yet.", { exact: true })).toBeVisible();
   await expect(pane.getByRole("textbox", { name: "Reply", exact: true })).toBeFocused();
@@ -119,6 +121,7 @@ test("an attached file is linked in the draft and the sent message links to it i
   await expect(composer).toHaveValue(/^Minutes attached\nhttps:\/\/\S+minutes\.txt$/);
   await composer.press("Enter");
   const sent = page.getByRole("article").filter({ hasText: "Minutes attached" });
+  await expect(sent).toBeVisible();
   await expect(sent.getByText("Sending…", { exact: true })).toBeHidden();
   await expect(sent.getByRole("link", { name: "minutes.txt", exact: true })).toHaveAttribute(
     "href",
@@ -135,6 +138,9 @@ test("the room's creator adds a person, who is then counted as a member", async 
   await expect(submit).toBeDisabled();
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(BOB);
+  // Enter in the field, not the "Add person" button: at phone width this dialog recentres
+  // between pointer down and up and the button misses its click (add-people.tsx lacks the
+  // guard new-room.tsx has). chat.spec.ts covers the button in the New conversation dialog.
   await picker.press("Enter");
   await expect(dialog.getByRole("list", { name: "Selected people", exact: true })).toContainText(
     BOB,

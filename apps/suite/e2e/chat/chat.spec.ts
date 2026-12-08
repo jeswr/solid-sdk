@@ -316,12 +316,18 @@ test("demo inbox offers open, join and disappear after leaving through the UI", 
   await invitations.getByRole("link").click();
   await page.getByRole("button", { name: "Join room", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
+  // On a phone the region lives in the drawer: see the drawer open before reading its absence.
+  const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
   await expect(invitations).toBeHidden();
   await page.reload();
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
   await expect(invitations).toBeHidden();
 });
 
