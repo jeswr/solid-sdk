@@ -206,6 +206,48 @@ it("skips an item the Pod refuses as too large and still writes the next one", a
   expect(ports.released).toContain(refused);
 });
 
+it("does not spend the item allowance on an item the Pod refuses as too large", async () => {
+  const ports = memoryPorts();
+  ports.seed("one");
+  ports.seed("two");
+  let refused = false;
+  ports.refuseWrites((doc) => {
+    if (refused || !doc.slug.includes("/purchases/")) return undefined;
+    refused = true;
+    return Object.assign(new Error("too large"), { name: "DocumentTooLargeError" });
+  });
+  const writer = createMailMarkupWriter(ports.ctx, account, { maxUnverifiedItems: 1 });
+  const order = (orderNumber: string) =>
+    jsonLdFixture({ "@type": "Order", orderNumber, seller: "Example Retail" });
+  expect(
+    await writer.add({
+      messageIri: message("one"),
+      html: order("TEST-REFUSED"),
+      sender: "receipts@example.test",
+    }),
+  ).toEqual([]);
+  expect(writer.exhausted).toBe(false);
+  // The single-item allowance is still available to the next message.
+  const items = await writer.add({
+    messageIri: message("two"),
+    html: order("TEST-KEPT"),
+    sender: "receipts@example.test",
+  });
+  expect(items).toHaveLength(1);
+  expect(writer.errors).toEqual(["markup-item-too-large"]);
+  expect(itemWrites(ports.writes)).toHaveLength(1);
+  // The allowance is spent once an item is really written.
+  ports.seed("three");
+  expect(
+    await writer.add({
+      messageIri: message("three"),
+      html: order("TEST-OVER"),
+      sender: "receipts@example.test",
+    }),
+  ).toEqual([]);
+  expect(writer.errors).toContain("markup-item-budget-exceeded");
+});
+
 describe("stored mail re-scan edges", () => {
   it("reports the writer's error codes with the counts", async () => {
     const ports = memoryPorts();
