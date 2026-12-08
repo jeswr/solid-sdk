@@ -398,10 +398,14 @@ async function trustedRun(tlsDir) {
     app.evaluate(`location.pathname.replace(/\\/$/, '') === '/home' &&
       /^Good (morning|afternoon|evening), Mobile$/.test(document.querySelector('.hm-header h1')?.textContent ?? '')`);
   async function navigate(path) {
+    // Mark the current document so a navigation to the path it already shows cannot be mistaken
+    // for the new document before the old one unloads (the CSP recorder only exists in the new one).
+    const token = Math.random().toString(36).slice(2);
+    await app.evaluate(`window.__mob07bLeaving = ${JSON.stringify(token)}`).catch(() => {});
     await app.command("Page.navigate", { url: `https://localhost${path}` });
     await poll("suite route", () =>
       app.evaluate(
-        `location.pathname === ${JSON.stringify(path)} && document.readyState === 'complete'`,
+        `window.__mob07bLeaving !== ${JSON.stringify(token)} && location.pathname === ${JSON.stringify(path)} && document.readyState === 'complete'`,
       ),
     );
   }
@@ -611,6 +615,7 @@ async function trustedRun(tlsDir) {
       socket,
       (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
     );
+    await app.command("Page.enable");
     await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
     await navigate("/signin");
     return { serial, bundledPage: true, freshAppData: true, chromeCertificatePinned: true };
@@ -947,6 +952,7 @@ async function trustedRun(tlsDir) {
       socket,
       (page) => page.type === "page" && page.url.startsWith("https://localhost/"),
     );
+    await app.command("Page.enable");
     await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
     await app.command("Page.navigate", { url: "https://localhost/" });
     const signInLink = `[...document.querySelectorAll('a[href^="/signin"]')].find((a) => a.getClientRects().length)`;
