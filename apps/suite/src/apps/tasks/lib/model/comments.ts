@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+import { wacUserAllow } from "@jeswr/storage-client";
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { ModelError } from "./errors";
 import { RdfIO, type Resource } from "./io";
@@ -155,8 +156,9 @@ export class TaskCommentStore {
       });
       if (response.status === 401 || response.status === 403) return false;
       if (!response.ok) return undefined;
-      const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(response.headers.get("WAC-Allow") ?? "");
-      return user ? /\bwrite\b/i.test(user[1] as string) : undefined;
+      // The anonymous-looking view (`user="read",public="read"`) is unknown, not a denial.
+      const allow = wacUserAllow(response.headers);
+      return allow.state === "known" ? allow.write : undefined;
     } catch {
       return undefined;
     }
