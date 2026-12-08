@@ -29,6 +29,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '../fixtures';
@@ -36,8 +37,8 @@ import { clickClosingControl, performLogin, TEST_WEBID } from './helpers';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SUITE_DIR = path.resolve(__dirname, '../../../suite');
-const SUITE_PORT = Number(process.env.SUITE_E2E_PORT ?? 3211);
-const SUITE = `http://localhost:${SUITE_PORT}`;
+/** Set in `beforeAll`: `SUITE_E2E_PORT` when given, otherwise a port that is free right now. */
+let SUITE = '';
 const POD = 'http://localhost:3000/test-pod/';
 
 /** A real 1x1 PNG followed by every byte value: a UTF-8 or base64 slip corrupts it. */
@@ -49,8 +50,65 @@ const PNG = Buffer.concat([
   Buffer.from(Array.from({ length: 256 }, (_, value) => value)),
 ]);
 
+/** A credential's usual names, a DPoP proof or key, or a JWT (three base64url parts). */
+const CREDENTIAL =
+  /access.?token|refresh.?token|id.?token|bearer|dpop|secret|private.?key|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/i;
+
 let suite: ChildProcess | undefined;
 let suiteLog = '';
+
+/** A port nothing listens on, asked of the system on the wildcard address `next start` binds. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, () => {
+      const { port } = probe.address() as net.AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * Every place a page can keep a credential, as text: all of localStorage and sessionStorage
+ * (keys and values), and each IndexedDB database with its store names, keys and values.
+ */
+async function browserStorageText(): Promise<string[]> {
+  const found: string[] = [];
+  for (const [label, storage] of [
+    ['localStorage', localStorage],
+    ['sessionStorage', sessionStorage],
+  ] as const) {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index) ?? '';
+      found.push(`${label} ${key} = ${storage.getItem(key)}`);
+    }
+  }
+  const settled = <T>(request: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  for (const { name } of await indexedDB.databases()) {
+    if (!name) continue;
+    const db = await settled(indexedDB.open(name));
+    try {
+      found.push(`indexedDB ${name}`);
+      for (const store of Array.from(db.objectStoreNames)) {
+        const objects = db.transaction(store, 'readonly').objectStore(store);
+        const keys = await settled(objects.getAllKeys());
+        const values = await settled(objects.getAll());
+        // Binary values (cached files) serialise as empty objects; a token is always text.
+        found.push(
+          `indexedDB ${name}/${store} ${JSON.stringify(keys)} = ${JSON.stringify(values)}`,
+        );
+      }
+    } finally {
+      db.close();
+    }
+  }
+  return found;
+}
 
 async function reachable(url: string): Promise<boolean> {
   try {
@@ -66,13 +124,15 @@ test.beforeAll(async () => {
       'The suite has no production build. Run `pnpm --filter @jeswr/app-suite build` first.',
     );
   }
-  // A server left on the port would answer the probe with some other build.
+  const port = process.env.SUITE_E2E_PORT ? Number(process.env.SUITE_E2E_PORT) : await freePort();
+  SUITE = `http://localhost:${port}`;
+  // A server left on a requested port would answer the probe with some other build.
   if (await reachable(`${SUITE}/signin`)) {
-    throw new Error(`Port ${SUITE_PORT} is already in use; stop the server holding it first.`);
+    throw new Error(`Port ${port} is already in use; stop the server holding it first.`);
   }
   // Run Next's entry point directly (not through pnpm) so SIGTERM reaches the server itself.
   const next = createRequire(path.join(SUITE_DIR, 'package.json')).resolve('next/dist/bin/next');
-  const child = spawn(process.execPath, [next, 'start', '-p', String(SUITE_PORT)], {
+  const child = spawn(process.execPath, [next, 'start', '-p', String(port)], {
     cwd: SUITE_DIR,
     env: { ...process.env, NODE_ENV: 'production' },
     stdio: 'pipe',
@@ -159,6 +219,10 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     expect.objectContaining({ kind: 'extension', webId: TEST_WEBID, storageUrl: POD }),
   ]);
   expect(session.stored).not.toMatch(/token|dpop|secret/i);
+  // Nor anywhere else the page can keep one: no storage entry names or looks like a credential.
+  const kept = await page.evaluate(browserStorageText);
+  expect(kept.some((entry) => entry.includes('suite.accounts.v1'))).toBe(true);
+  for (const entry of kept) expect(entry).not.toMatch(CREDENTIAL);
 
   const name = `every-byte-${Date.now()}.png`;
   const url = `${POD}${name}`;
