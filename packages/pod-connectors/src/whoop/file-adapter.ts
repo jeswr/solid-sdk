@@ -96,6 +96,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
             if (cells) ctx.skip();
             continue;
           }
+          /* v8 ignore next -- @preserve: cells.length === headers.length was checked just above */
           const row = Object.fromEntries(
             headers.map((header, i) => [header, (cells[i] ?? "").trim()]),
           );
@@ -228,6 +229,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
             Array.from(entry.name).some((char) => char.charCodeAt(0) < 32)
           )
             throw new Error("Unsafe WHOOP ZIP entry path.");
+          /* v8 ignore next -- @preserve: split() never returns an empty array */
           const name = parts.at(-1)?.toLowerCase() ?? "";
           if (!FILES.has(name)) {
             unsupported.add("Unrecognised WHOOP archive entry");
@@ -260,6 +262,7 @@ export function createWhoopFileAdapter(maxRecords = MAX_RECORDS): FileImportAdap
         }
       } else {
         if (/\.zip$/i.test(file.name)) throw new Error("Invalid WHOOP ZIP signature.");
+        /* v8 ignore next -- @preserve: split() never returns an empty array */
         const name = file.name.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
         if (name === "journal_entries.csv") unsupported.add(name);
         else {
