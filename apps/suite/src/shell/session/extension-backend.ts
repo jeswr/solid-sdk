@@ -10,6 +10,7 @@
  * and the accounts provider removes the account (`whenExpired`).
  */
 import type { DatasetCore } from "@jeswr/fetch-rdf";
+import { en } from "@jeswr/suite-i18n";
 import { boundedRead } from "../../lib/session/bounded-read";
 import {
   chooseSession,
@@ -33,6 +34,7 @@ import type {
   SessionBackend,
   SignInHint,
   SignInOptions,
+  SignOutNotice,
   SignOutResult,
   SuiteAccount,
 } from "./types";
@@ -94,9 +96,17 @@ const DOUBT_MS = 1000;
  * binding. localStorage is per origin, as the binding is.
  */
 export const EXTENSION_SIGNED_OUT_KEY = "suite.extension.signed-out.v1";
-/** Shown after such a sign-out; the wording follows the extension's side panel. */
-export const EXTENSION_STILL_CONNECTED_NOTICE =
-  "Signed out here, but the Solid extension has not confirmed that it removed this site's access. To remove it, open the extension's side panel and choose Revoke under \"Sites with access\".";
+/**
+ * Shown, until closed, after such a sign-out. The catalog text (`account.extensionStillConnected`)
+ * follows the extension's side panel, whose button is "Revoke".
+ */
+export const EXTENSION_STILL_CONNECTED_NOTICE: SignOutNotice = {
+  notice: en.account.extensionStillConnected,
+  message: "account.extensionStillConnected",
+  persistent: true,
+};
+/** The whole of a sign-out's disconnect, check and retry: the old single disconnect's bound. */
+const SIGN_OUT_MS = 5000;
 const MAX_GRANTS = 64;
 const MAX_TARGETS = 64;
 
@@ -157,8 +167,10 @@ export class ExtensionBackend implements SessionBackend {
     | undefined;
   private checking: Promise<void> | undefined;
   private again = false;
-  /** The in-memory copy of EXTENSION_SIGNED_OUT_KEY, for when browser storage is blocked. */
+  /** Stands in for EXTENSION_SIGNED_OUT_KEY only while browser storage is blocked. */
   private leftConnected = false;
+  /** Counts sign-outs, so a slow earlier one cannot clear a later one's key. */
+  private signOuts = 0;
   private readonly listeners = new Set<(lost?: SuiteAccount) => void>();
 
   constructor(private readonly deps: ExtensionBackendDeps = {}) {}
@@ -175,22 +187,25 @@ export class ExtensionBackend implements SessionBackend {
     return this.deps.storage ?? localStorage;
   }
 
-  /** True after a sign-out that could not end the extension's binding (see `signOut`). */
+  /**
+   * True after a sign-out whose disconnect the extension has not confirmed (see `signOut`).
+   * Read from storage every time, so tabs agree: another tab's approval clears it here too.
+   */
   private signedOutButConnected(): boolean {
     try {
-      return this.leftConnected || this.storage().getItem(EXTENSION_SIGNED_OUT_KEY) !== null;
+      return this.storage().getItem(EXTENSION_SIGNED_OUT_KEY) !== null;
     } catch {
       return this.leftConnected;
     }
   }
 
   private setSignedOutButConnected(value: boolean): void {
-    this.leftConnected = value;
     try {
       if (value) this.storage().setItem(EXTENSION_SIGNED_OUT_KEY, "1");
       else this.storage().removeItem(EXTENSION_SIGNED_OUT_KEY);
+      this.leftConnected = false;
     } catch {
-      /* Memory-only when browser storage is blocked. */
+      this.leftConnected = value;
     }
   }
 
@@ -348,6 +363,14 @@ export class ExtensionBackend implements SessionBackend {
       kind: "extension",
     };
     // Re-made on the extension's state messages, on focus, and by a timer at `expiresAt` (I4).
+    const unsubscribe = subscribeSolidExtension(() => void this.check(), win);
+    // Another tab signed this origin out of the extension: this tab leaves too, so no tab
+    // keeps (or writes back) an account whose binding is being ended.
+    const onStorage = (event?: unknown) => {
+      const { key, newValue } = event as StorageEvent;
+      if (key === EXTENSION_SIGNED_OUT_KEY && newValue !== null) this.lose(held);
+    };
+    win.addEventListener("storage", onStorage);
     const held: Held = {
       win,
       api,
@@ -355,7 +378,10 @@ export class ExtensionBackend implements SessionBackend {
       grant,
       session,
       token,
-      stop: subscribeSolidExtension(() => void this.check(), win),
+      stop: () => {
+        unsubscribe();
+        win.removeEventListener("storage", onStorage);
+      },
     };
     this.held = held;
     this.arm(held);
@@ -551,6 +577,9 @@ export class ExtensionBackend implements SessionBackend {
     if (!win) return null;
     const remembered = this.remembered();
     if (!remembered.size) return null;
+    // Signed out, whatever the list says (another tab may have written the account back):
+    // a definite answer, so the provider forgets the account. Only `signIn` asks again.
+    if (this.signedOutButConnected()) return null;
     const token = { live: true };
     try {
       if (!(await detectSolidExtension(500, win)) || !(await this.granted(win)))
@@ -575,16 +604,43 @@ export class ExtensionBackend implements SessionBackend {
     }
   }
 
-  /** True unless the extension shows that this origin no longer holds a usable storage grant. */
-  private async stillConnected(held: Held): Promise<boolean> {
-    if (!this.bound(held)) return false;
-    try {
-      return (
-        chooseSession(await this.grants(held.win, held.api, undefined, QUICK_MS)) !== undefined
-      );
-    } catch {
-      // The page still shows the binding and nothing says otherwise.
-      return true;
+  /**
+   * Asks the extension to end this origin's binding and reports whether it is known to be
+   * gone, all within SIGN_OUT_MS. `disconnect` is called on the stub itself, not through the
+   * session: the session refuses once it is stale (an expired grant, a moment without a
+   * binding), and the binding may be there all the same.
+   */
+  private async disconnected(held: Held): Promise<boolean> {
+    const deadline = Date.now() + SIGN_OUT_MS;
+    for (let attempt = 0; ; attempt++) {
+      // No extension, or the binding now belongs to another profile: not ours to end.
+      if (this.binding(held) === "gone") return true;
+      let answer: unknown;
+      try {
+        answer = await boundedRead(
+          async () => held.api.disconnect?.call(held.api),
+          deadline - Date.now(),
+          undefined,
+          held.win,
+        );
+      } catch {
+        /* Unanswered: decided below. */
+      }
+      if (answer === true) return true;
+      const binding = this.binding(held);
+      // `false` is the extension's "there was none", believed when the page shows none either.
+      if (binding === "gone" || (binding === "unset" && answer === false)) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      if (binding === "held") {
+        try {
+          const wait = Math.min(QUICK_MS, left);
+          if (!chooseSession(await this.grants(held.win, held.api, undefined, wait))) return true;
+        } catch {
+          /* The page still shows the binding and nothing says otherwise. */
+        }
+      }
+      if (attempt > 0 || Date.now() >= deadline) return false;
     }
   }
 
@@ -595,33 +651,33 @@ export class ExtensionBackend implements SessionBackend {
    * The suite's account is removed whatever the extension answers, so a disconnect that fails
    * would leave a binding that signs the next person in without a consent window. Sign-out is
    * kept honest in the smallest way that does not need the extension to cooperate:
-   * 1. A failed or unanswered `disconnect` is checked against `listGrants` and tried once more.
-   * 2. If the storage grant is still there, EXTENSION_SIGNED_OUT_KEY is set and the result
-   *    carries a notice that says so and names the side panel's "Revoke" as the way to remove
-   *    it. Nothing claims a disconnect that did not happen.
-   * 3. While the key is set, `connect` skips the already-approved path: signing in again takes
-   *    a new approval in the extension's consent window, which clears the key.
+   * 1. EXTENSION_SIGNED_OUT_KEY is set at once and this returns, so neither the redirect nor
+   *    a following sign-in waits for the extension. While the key is set, `restore` restores
+   *    nothing and `connect` skips the already-approved path: signing in again takes a new
+   *    approval in the extension's consent window, which clears the key.
+   * 2. `disconnect` is always sent while the stub is there, then checked against the page and
+   *    `listGrants` and tried once more (`disconnected`, at most SIGN_OUT_MS in all).
+   * 3. The key is removed only when the binding is known to be gone. Otherwise `later` carries
+   *    a notice that says the extension still has access and names the side panel's "Revoke".
+   *    Nothing claims a disconnect that did not happen.
    */
   async signOut(account: SuiteAccount): Promise<SignOutResult> {
     const held = this.held;
     if (!held || held.account.id !== account.id) return;
     // Stop watching first: the extension's own broadcast must not report this as a loss.
     this.detach(held);
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await boundedRead(() => held.session.disconnect(), READ_MS, undefined, held.win);
-          return;
-        } catch (error) {
-          if (error instanceof ExtensionSessionError && error.code === "stale") return;
-          if (!(await this.stillConnected(held))) return;
-        }
+    held.token.live = false;
+    const signOut = ++this.signOuts;
+    this.setSignedOutButConnected(true);
+    const later = this.disconnected(held).then((gone) => {
+      if (gone) {
+        if (signOut === this.signOuts) this.setSignedOutButConnected(false);
+        return undefined;
       }
-      this.setSignedOutButConnected(true);
-      return { notice: EXTENSION_STILL_CONNECTED_NOTICE };
-    } finally {
-      held.token.live = false;
-    }
+      // A new approval meanwhile made the binding wanted again: nothing left to say.
+      return this.signedOutButConnected() ? EXTENSION_STILL_CONNECTED_NOTICE : undefined;
+    });
+    return { later };
   }
 
   /** The extension's guarded fetch. The worker decides which origins it serves. */

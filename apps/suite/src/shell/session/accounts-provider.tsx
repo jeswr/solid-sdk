@@ -5,6 +5,7 @@
 "use client";
 
 import type { FetchForOptions } from "@jeswr/pod-auth";
+import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
@@ -32,19 +33,41 @@ import {
   SignInError,
   type SignInHint,
   type SignInOptions,
+  type SignOutNotice,
   type SignOutResult,
   type SuiteAccount,
 } from "./types";
+
+/** Rendered by the toaster, which sits inside the language provider this provider is above. */
+function CatalogNotice({ message }: { message: NonNullable<SignOutNotice["message"]> }) {
+  return useT()(message);
+}
+
+function showNotice({ notice, message, persistent }: SignOutNotice): void {
+  const text = message ? <CatalogNotice message={message} /> : notice;
+  // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
+  if (persistent)
+    toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true });
+  else toast(text);
+}
 
 function finishSignOut(
   results: PromiseSettledResult<SignOutResult>[],
   failures: unknown[] = [],
 ): void {
   // Sign-out-all can return the same notice for several accounts; show each message once.
-  const notices = new Set<string>();
-  for (const result of results)
-    if (result.status === "fulfilled" && result.value?.notice) notices.add(result.value.notice);
-  for (const notice of notices) toast(notice);
+  const notices = new Map<string, SignOutNotice>();
+  for (const result of results) {
+    if (result.status !== "fulfilled" || !result.value) continue;
+    const value = result.value;
+    if ("notice" in value) notices.set(value.notice, value);
+    // A backend still checking adds its notice when it knows; sign-out does not wait for it.
+    else
+      void value.later.then((notice) => {
+        if (notice) showNotice(notice);
+      });
+  }
+  for (const notice of notices.values()) showNotice(notice);
   for (const result of results) if (result.status === "rejected") failures.push(result.reason);
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");

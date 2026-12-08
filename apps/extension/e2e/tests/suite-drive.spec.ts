@@ -32,6 +32,7 @@ import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { clickClosingControl, performLogin, TEST_WEBID } from './helpers';
 
@@ -50,9 +51,28 @@ const PNG = Buffer.concat([
   Buffer.from(Array.from({ length: 256 }, (_, value) => value)),
 ]);
 
-/** A credential's usual names, a DPoP proof or key, or a JWT (three base64url parts). */
-const CREDENTIAL =
-  /access.?token|refresh.?token|id.?token|bearer|dpop|secret|private.?key|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/i;
+/**
+ * What a stored credential looks like, by name or by shape:
+ * - a token field: access_token / accessToken, refresh_token, id_token (at a word start, so
+ *   text such as "invalid token" does not match), "bearer", "dpop", "secret", a private key;
+ * - a JWT, which every DPoP-bound access token, ID token and DPoP proof is;
+ * - a private key: a JWK with its private member `d`, or a CryptoKey of type private or
+ *   secret, which `browserStorageText` writes out as `CryptoKey:<type>`.
+ * An opaque token under a neutral name cannot be told from other text and is not caught.
+ */
+const CREDENTIAL_NAME =
+  /\b(access|refresh|id)[_-]?token|\bbearer\b|dpop|secret|private[_-]?key|CryptoKey:(private|secret)/i;
+const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/;
+/** `"kty"` and `"d"` as JSON members, also inside a JSON string (escaped quotes). */
+const JWK_KTY = /\\?"kty\\?"\s*:/;
+const JWK_PRIVATE = /\\?"d\\?"\s*:\s*\\?"/;
+function looksLikeCredential(entry: string): boolean {
+  return (
+    CREDENTIAL_NAME.test(entry) ||
+    JWT.test(entry) ||
+    (JWK_KTY.test(entry) && JWK_PRIVATE.test(entry))
+  );
+}
 
 let suite: ChildProcess | undefined;
 let suiteLog = '';
@@ -98,16 +118,36 @@ async function browserStorageText(): Promise<string[]> {
         const objects = db.transaction(store, 'readonly').objectStore(store);
         const keys = await settled(objects.getAllKeys());
         const values = await settled(objects.getAll());
-        // Binary values (cached files) serialise as empty objects; a token is always text.
-        found.push(
-          `indexedDB ${name}/${store} ${JSON.stringify(keys)} = ${JSON.stringify(values)}`,
+        // Binary values (cached files) serialise as empty objects; a token is always text. A
+        // CryptoKey would too, so it is written out by type: a private or secret key is a find.
+        const text = JSON.stringify(values, (_key, value) =>
+          value instanceof CryptoKey ? `CryptoKey:${value.type}` : value,
         );
+        found.push(`indexedDB ${name}/${store} ${JSON.stringify(keys)} = ${text}`);
       }
     } finally {
       db.close();
     }
   }
   return found;
+}
+
+/**
+ * Reads everything the page stores and fails on any entry that looks like a credential.
+ * The scan is not vacuous: a signed-in suite writes to all three stores (for example
+ * sessionStorage `suite.drive.purged`, and the IndexedDB databases `solid-drive-protection`
+ * and the offline outbox), so each must have been read. Cookies and Cache Storage are not
+ * scanned: the suite sets no cookie, and its caches hold responses, not session state.
+ */
+async function expectNoStoredCredential(page: Page): Promise<string[]> {
+  const kept = await page.evaluate(browserStorageText);
+  expect(kept.filter(looksLikeCredential)).toEqual([]);
+  for (const store of ['localStorage ', 'sessionStorage ', 'indexedDB ']) {
+    expect(kept.filter((entry) => entry.startsWith(store))).not.toEqual([]);
+  }
+  // At least one IndexedDB object store was opened and read, not only database names.
+  expect(kept.some((entry) => /^indexedDB \S+\/\S+ \[/.test(entry))).toBe(true);
+  return kept;
 }
 
 async function reachable(url: string): Promise<boolean> {
@@ -159,6 +199,33 @@ test.afterAll(async () => {
   const exited = new Promise((resolve) => child.once('exit', resolve));
   child.kill('SIGTERM');
   await exited;
+});
+
+test('the credential scan knows a credential when it sees one', () => {
+  for (const credential of [
+    'localStorage session = {"access_token":"opaque-value"}',
+    'localStorage session = {"refreshToken":"opaque-value"}',
+    'sessionStorage oidc = {"id_token":"opaque-value"}',
+    'localStorage auth = Bearer opaque-value',
+    'localStorage dpopKey = 1',
+    'localStorage client = {"client_secret":"s3"}',
+    'localStorage proof = eyJhbGciOiJFUzI1NiJ9.eyJodHUiOiJodHRwczovL3BvZC5leGFtcGxlLyJ9.c2lnbmF0dXJlLWJ5dGVz',
+    'indexedDB keys/pair [1] = [{"kty":"EC","crv":"P-256","x":"eA","y":"eQ","d":"cHJpdmF0ZQ"}]',
+    'localStorage jwk = "{\\"kty\\":\\"EC\\",\\"d\\":\\"cHJpdmF0ZQ\\"}"',
+    'indexedDB keys/pair [1] = [{"publicKey":"CryptoKey:public","privateKey":"CryptoKey:private"}]',
+    'indexedDB keys/hmac [1] = ["CryptoKey:secret"]',
+  ]) {
+    expect(looksLikeCredential(credential), credential).toBe(true);
+  }
+  for (const harmless of [
+    'localStorage suite.accounts.v1 = {"accounts":[{"kind":"extension"}],"activeId":null}',
+    'localStorage last-error = The server said: invalid token',
+    'localStorage note = valid_token_count 3',
+    'indexedDB keys/public [1] = [{"kty":"EC","crv":"P-256","x":"eA","y":"eQ"},"CryptoKey:public"]',
+    'indexedDB shapes/d [1] = [{"d":"M0 0L1 1"}]',
+  ]) {
+    expect(looksLikeCredential(harmless), harmless).toBe(false);
+  }
 });
 
 test('the suite opens Drive on the extension account: list, binary upload, preview, no second sign-out, revoke', async ({
@@ -220,9 +287,8 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
   ]);
   expect(session.stored).not.toMatch(/token|dpop|secret/i);
   // Nor anywhere else the page can keep one: no storage entry names or looks like a credential.
-  const kept = await page.evaluate(browserStorageText);
-  expect(kept.some((entry) => entry.includes('suite.accounts.v1'))).toBe(true);
-  for (const entry of kept) expect(entry).not.toMatch(CREDENTIAL);
+  const kept = await expectNoStoredCredential(page);
+  expect(kept.some((entry) => entry.startsWith('localStorage suite.accounts.v1 '))).toBe(true);
 
   const name = `every-byte-${Date.now()}.png`;
   const url = `${POD}${name}`;
@@ -282,6 +348,9 @@ test('the suite opens Drive on the extension account: list, binary upload, previ
     // 404 when the upload itself failed; anything else would leave state for other specs.
     expect([200, 204, 205, 404]).toContain(removed);
   }
+
+  // The same holds after Drive has listed, uploaded, previewed and deleted.
+  await expectNoStoredCredential(page);
 
   // --- Revoking in the side panel sends the suite to /signin (adaptation 4) ----------------
   const panel = await context.newPage();

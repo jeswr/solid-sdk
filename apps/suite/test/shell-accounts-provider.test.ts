@@ -2,10 +2,14 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+
+import { de } from "@jeswr/suite-i18n";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
+import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
-import type { SessionBackend, SuiteAccount } from "../src/shell/session/types";
+import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
@@ -604,4 +608,45 @@ it("releases the backend's session when a sign-in is discarded, unless an accoun
   await expect(again).rejects.toThrow("The account changed while signing in");
   expect(extension.discard).toHaveBeenCalledOnce();
   expect(accounts.isSignedInAccount?.(two.id)).toBe(true);
+});
+
+it("shows a backend's later sign-out notice until it is closed, in the catalog's words, without waiting for it", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  const extension = backend(two);
+  let finish!: (notice: SignOutNotice | undefined) => void;
+  const later = new Promise<SignOutNotice | undefined>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(extension.signOut).mockResolvedValue({ later });
+  await mount(h(AccountsProvider, { backends: [extension], children: h(Probe) }));
+  // Sign-out is done, and a new sign-in allowed, while the backend is still checking.
+  await act(() => accounts.signOut(two.id));
+  expect(accounts.status).toBe("signed-out");
+  expect(notices.toast).not.toHaveBeenCalled();
+  await act(() => accounts.signInWith("extension", { webId: "" }));
+  expect(accounts.status).toBe("ready");
+
+  await act(async () => finish(EXTENSION_STILL_CONNECTED_NOTICE));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    duration: Number.POSITIVE_INFINITY,
+    closeButton: true,
+    dismissible: true,
+  });
+  // The toaster renders it inside the language provider.
+  const shown = await mount(
+    h(I18nProvider, { locale: "de", children: notices.toast.mock.calls[0]?.[0] }),
+  );
+  expect(shown.host.textContent).toBe(de.account?.extensionStillConnected);
+  expect(shown.host.textContent).toContain("Revoke");
+  await shown.unmount();
+});
+
+it("shows nothing when a backend's later check finds nothing to say", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  const extension = backend(two);
+  vi.mocked(extension.signOut).mockResolvedValue({ later: Promise.resolve(undefined) });
+  await mount(h(AccountsProvider, { backends: [extension], children: h(Probe) }));
+  await act(() => accounts.signOut(two.id));
+  await act(async () => {});
+  expect(notices.toast).not.toHaveBeenCalled();
 });
