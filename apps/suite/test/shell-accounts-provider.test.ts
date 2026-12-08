@@ -69,6 +69,10 @@ beforeEach(() => {
     JSON.stringify({ activeId: "one", accounts: [one, two] }),
   );
   for (const id of ["one", "two", "removed"]) localStorage.setItem(`suite.recent.v1.${id}`, "[]");
+  for (const id of ["one", "two"]) {
+    localStorage.setItem(`suite.docs.starred.v1.${id}`, "[]");
+    localStorage.setItem(`suite.mail.account.v1.${id}`, "imported");
+  }
   localStorage.setItem(
     "suite.outbox.v1.one",
     JSON.stringify({
@@ -211,6 +215,11 @@ it("removes only the signed-out account's history and retains its pending outbox
   expect(accounts.active?.id).toBe("two");
   expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
   expect(localStorage.getItem("suite.recent.v1.two")).toBe("[]");
+  // Per-account app preferences go with the account; the other account keeps its own.
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.mail.account.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.two")).toBe("[]");
+  expect(localStorage.getItem("suite.mail.account.v1.two")).toBe("imported");
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
@@ -284,6 +293,11 @@ it("clears every recent-items key on sign-out-all while preserving unsent change
   expect(accounts.status).toBe("signed-out");
   expect(accounts.accounts).toEqual([]);
   expect(Object.keys(localStorage).filter((key) => key.startsWith("suite.recent.v1."))).toEqual([]);
+  expect(
+    Object.keys(localStorage).filter(
+      (key) => key.startsWith("suite.docs.starred") || key.startsWith("suite.mail.account"),
+    ),
+  ).toEqual([]);
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
@@ -435,6 +449,8 @@ it("forgets a remembered account that its unrenewable backend did not restore", 
   expect(accounts.status).toBe("ready");
   expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
   expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+  expect(localStorage.getItem("suite.docs.starred.v1.two")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBe("[]");
   expect(gone.session.signOut).not.toHaveBeenCalled();
 });
 

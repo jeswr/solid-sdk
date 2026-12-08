@@ -8,6 +8,7 @@ import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
+import { clearAccountPreferences } from "../lib/account-storage";
 import {
   ACCOUNTS_KEY,
   type AccountsAction,
@@ -226,6 +227,7 @@ export function AccountsProvider({
       for (const account of forgotten) {
         try {
           clearRecentItems(localStorage, account.id);
+          clearAccountPreferences(localStorage, account);
         } catch {
           /* Browser storage may be blocked. */
         }
@@ -306,6 +308,7 @@ export function AccountsProvider({
     try {
       clearRecentItems(localStorage, id);
       clearRecentSearches(localStorage, id);
+      clearAccountPreferences(localStorage, account);
     } catch {
       /* Browser storage may be blocked. */
     }
@@ -342,6 +345,7 @@ export function AccountsProvider({
     try {
       clearRecentItems(localStorage);
       clearRecentSearches(localStorage);
+      clearAccountPreferences(localStorage);
     } catch {
       /* Browser storage may be blocked. */
     }
