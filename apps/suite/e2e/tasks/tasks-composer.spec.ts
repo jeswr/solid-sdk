@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
@@ -7,6 +8,7 @@ import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
 import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
@@ -29,6 +31,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__composer-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 async function accessible(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();

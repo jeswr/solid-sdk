@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import {
@@ -120,7 +121,9 @@ test("three-contact vCard warns about a duplicate and an included copy can be me
   await expect(contactCount(page)).toHaveText("3 contacts");
   for (const name of ["Mira Quill copy", "Import Cedar", "Import Willow"])
     await expect(contactRow(page, name)).toBeVisible();
-  // Reload on the unfiltered list: reloading a queried URL hits the Next route-cache bug tracked separately.
+  // The imported-contacts view survives a reload of its own filtered URL.
+  await page.reload();
+  await expect(contactCount(page)).toHaveText("3 contacts");
   await navigateContacts(page, /^All contacts/);
   await expect(contactCount(page)).toHaveText("43 contacts");
   await page.reload();

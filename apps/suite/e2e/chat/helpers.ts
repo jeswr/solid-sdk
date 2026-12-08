@@ -1,0 +1,57 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+import { expect, type Page } from "@playwright/test";
+import { seedDemoSession } from "../demo-session";
+
+/** A fresh demo pod, the demo account remembered, Chat open and clipboard writes observable. */
+export async function resetChatDemo(page: Page) {
+  await page.route("**/__chat-test-reset", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Reset Chat demo</title>",
+    }),
+  );
+  await page.goto("/__chat-test-reset");
+  await page.evaluate(async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("solid-suite-demo");
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error("Demo pod database deletion blocked"));
+    });
+  });
+  await page.unroute("**/__chat-test-reset");
+  await seedDemoSession(page);
+  await page.goto("/chat");
+  await expect(page.getByRole("heading", { name: "Chat", level: 1, exact: true })).toBeVisible();
+  // Observe clipboard writes without requiring a platform clipboard in CI.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          sessionStorage.setItem("chat-test-clipboard", text);
+        },
+      },
+    });
+  });
+}
+export async function createRoom(page: Page, name = "Book club") {
+  await page.goto("/chat/new");
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeHidden();
+  await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+}
+export async function send(page: Page, text: string) {
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill(text);
+  await composer.press("Enter");
+  const article = page.getByRole("article").filter({ hasText: text });
+  await expect(article).toBeVisible();
+  await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
+  return article;
+}
