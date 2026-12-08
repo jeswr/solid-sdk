@@ -151,6 +151,17 @@ export function roomHref(url: string, thread?: string): string {
   const room = `/chat/r/${encodeRef(url)}`;
   return thread === undefined ? room : `${room}/t/${encodeIdentifierRef(thread)}`;
 }
+/** Whether `id` is loaded but the first message of the thread it belongs to is not. */
+function startsUnloaded(loaded: readonly Message[], id: string): boolean {
+  const byId = new Map(loaded.map((message) => [message.id, message]));
+  let current = byId.get(id);
+  for (let step = 0; step < loaded.length && current?.inReplyTo !== undefined; step++) {
+    const parent = byId.get(current.inReplyTo);
+    if (!parent) return true;
+    current = parent;
+  }
+  return false;
+}
 export function RoomView({
   url,
   messageId,
@@ -233,8 +244,12 @@ export function RoomView({
   // old thread opens with its first message and its first replies.
   const [threadHistory, setThreadHistory] = useState<{ thread: string; messages: Message[] }>();
   const refreshed = messages.data;
+  // The same goes for a loaded reply whose first message is not loaded (a link to a recent reply
+  // in an old thread).
+  const orphan = typeof thread === "string" && startsUnloaded(refreshed?.messages ?? [], thread);
+  const needsHistory = typeof thread === "string" && (exhausted === thread || orphan);
   useEffect(() => {
-    if (typeof thread !== "string" || exhausted !== thread || !refreshed) return;
+    if (typeof thread !== "string" || !needsHistory || !refreshed) return;
     const controller = new AbortController();
     void (async () => {
       const found = new Map<string, Message>();
@@ -255,7 +270,7 @@ export function RoomView({
         } catch {
           break;
         }
-        let first = found.get(target);
+        let first = found.get(target) ?? refreshed.messages.find(({ id }) => id === target);
         for (let step = 0; step < found.size && first?.inReplyTo !== undefined; step++) {
           const parent = found.get(first.inReplyTo);
           if (!parent) break;
@@ -267,7 +282,7 @@ export function RoomView({
       if (!controller.signal.aborted) setThreadHistory({ thread, messages: [...found.values()] });
     })();
     return () => controller.abort();
-  }, [client, exhausted, refreshed, thread, url]);
+  }, [client, needsHistory, refreshed, thread, url]);
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
@@ -372,7 +387,7 @@ export function RoomView({
       ? "invalid"
       : rootMessage && rootMessage.inReplyTo === undefined
         ? "ready"
-        : rootMessage || (exhausted === thread && own) || messages.status === "error"
+        : messages.status === "error" || (needsHistory ? own : rootMessage)
           ? "missing"
           : "loading";
   const roomPane = (

@@ -70,7 +70,7 @@ it("an already-open online tab delivers newly broadcast offline intents", async 
   expect((await reopen()).pending()).toEqual([]);
 });
 
-it("tells a tab to reread the timeline when a peer settles its queued row, not for its own sends (#601 F8)", async () => {
+it("tells a tab to reread the timeline when a peer settles its queued row, not for its own sends (PR 601 F8)", async () => {
   const settledA = vi.fn(),
     settledB = vi.fn();
   const a = box(undefined, () => false, undefined, { onPeerSettled: settledA }),

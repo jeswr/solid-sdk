@@ -367,6 +367,43 @@ it("loads the week a thread started in when it is older than the loaded history"
   loads.mockRestore();
 });
 
+it("loads an old thread's first week when a link names a recent reply to it", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Late reply", members: [] });
+  const root: Message = {
+    ...message("root", 0),
+    id: `${room.url}2025/03/04.ttl#root`,
+    published: "2025-03-04T10:00:00.000Z",
+  };
+  // The reply is in the loaded history; the message it answers is not.
+  const late: Message = {
+    ...message("late", 0),
+    id: `${room.url}2026/11/01.ttl#late`,
+    published: "2026-11-01T10:00:00.000Z",
+    inReplyTo: root.id,
+  };
+  const loads = vi
+    .spyOn(ChatClient.prototype, "messages")
+    .mockImplementation(async (_url, options) =>
+      options?.since?.toISOString() === "2025-03-04T00:00:00.000Z"
+        ? { messages: [root], next: null }
+        : { messages: [late], next: null },
+    );
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomView, { url: room.url, thread: late.id }),
+    }),
+  );
+  for (let page = 0; page < 6; page++) await settle();
+  const pane = view.host.querySelector("aside") as HTMLElement;
+  expect(pane.textContent).not.toContain("couldn't be found");
+  expect(articles(pane)).toEqual([root.id, late.id]);
+  await view.unmount();
+  loads.mockRestore();
+});
+
 it("tells a non-member they must join to reply", async () => {
   const pod = createDemoPod({ root: ROOT });
   const owner = new ChatClient(pod.fetch, ROOT, "https://bob.example/#me");

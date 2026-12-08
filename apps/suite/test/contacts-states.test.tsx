@@ -107,7 +107,7 @@ describe("Contacts empty and error states", () => {
     expect(env.retry).toHaveBeenCalledOnce();
   });
 
-  it("moves focus to the main region when Retry replaces the alert that held it (#562 F10)", async () => {
+  it("moves focus to the main region when Retry replaces the alert that held it (PR 562 F10)", async () => {
     const main = document.createElement("main");
     main.id = "main-content";
     main.tabIndex = -1;

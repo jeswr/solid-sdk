@@ -709,6 +709,20 @@ it("removes the empty folder a failed add made, unless it is in use", async () =
   expect(rules(taken, carolFolder).some((rule) => rule.agent.has(CAROL) && rule.canWrite)).toBe(
     true,
   );
+  // Another tab added Carol between the cleanup's look at her folder's ACL and its delete (a folder's
+  // ETag does not move with its ACL, so the delete goes through): her folder is made again.
+  let late = false;
+  const raced = await run(async (pod, url, method) => {
+    if (late || method !== "GET" || url !== carolFolder) return;
+    late = true;
+    await addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL]);
+  });
+  expect(late).toBe(true);
+  expect(raced.has(carolFolder)).toBe(true);
+  expect(rules(raced, carolFolder).some((rule) => rule.agent.has(CAROL) && rule.canWrite)).toBe(
+    true,
+  );
+  expect(granted(raced, [ROOM], CAROL)).not.toEqual([]);
   // A delete that loses its condition (the folder changed since it was listed) leaves it.
   const weak = await run(undefined, (url, method) =>
     method === "DELETE" && url === carolFolder ? new Response(null, { status: 412 }) : undefined,

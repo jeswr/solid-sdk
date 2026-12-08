@@ -585,7 +585,7 @@ it("creates the first calendar inside the event editor without submitting or los
   );
   expect(events.map((e) => e.data.name)).toEqual(["First plan"]);
 });
-it("does not ask to discard an untouched editor whose calendar was picked for it (#616 F5)", async () => {
+it("does not ask to discard an untouched editor whose calendar was picked for it (PR 616 F5)", async () => {
   await withoutCalendars();
   mocks.path = "/calendar/e/new";
   mocks.extra = { start: "2026-11-01", end: "2026-11-02", return: "/calendar/week?d=2026-11-01" };
@@ -607,7 +607,7 @@ it("does not ask to discard an untouched editor whose calendar was picked for it
   expect(document.body.textContent).not.toContain("Discard changes?");
   expect(mocks.router.push).toHaveBeenCalledWith("/calendar/week?d=2026-11-01");
 });
-it("picks the first visible calendar, never a hidden one, and names why the list is empty (#616 F5, F6)", async () => {
+it("picks the first visible calendar, never a hidden one, and names why the list is empty (PR 616 F5, F6)", async () => {
   const account = mocks.session as PodSession;
   let fail = false;
   mocks.session = {

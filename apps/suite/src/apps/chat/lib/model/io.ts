@@ -77,7 +77,10 @@ function checked(response: Response): Response {
   return response;
 }
 function scoped(fetch: typeof globalThis.fetch, base: string) {
-  return createPodScopedFetch(base, { fetch: refuseRedirects(fetch), maxRedirects: 0 });
+  // Never from the HTTP cache: the access recheck decides who keeps access from these reads.
+  const fresh: typeof globalThis.fetch = (input, init) =>
+    fetch(input, { ...init, cache: "no-store" });
+  return createPodScopedFetch(base, { fetch: refuseRedirects(fresh), maxRedirects: 0 });
 }
 function conditions(condition: WriteCondition): Record<string, string> {
   if ("ifMatch" in condition) return { "if-match": strongEtag(condition.ifMatch) };
@@ -990,11 +993,21 @@ async function reconcile(
     }
     const next = await described();
     if (next?.etag === current.etag) {
-      if (confirmed && tidy)
-        for (const [url, owner] of granted)
-          if (owner !== undefined && !listed.has(owner) && !known.has(url))
-            await removeEmptyFolder(fetch, base, url).catch(() => undefined);
-      return confirmed;
+      if (!confirmed || !tidy) return confirmed;
+      let removed = false;
+      for (const [url, owner] of granted)
+        if (owner !== undefined && !listed.has(owner) && !known.has(url)) {
+          await removeEmptyFolder(fetch, base, url).catch(() => undefined);
+          removed = true;
+        }
+      if (!removed) return true;
+      // Another add may have listed that person between the check and the delete (a folder's
+      // ETag does not move with its ACL). Look once more: a changed list gets another sweep,
+      // which makes a listed member's folder again.
+      const after = await described();
+      if (after?.etag === current.etag) return true;
+      current = after;
+      continue;
     }
     current = next;
   }
