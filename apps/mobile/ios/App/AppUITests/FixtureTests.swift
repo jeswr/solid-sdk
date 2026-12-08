@@ -152,6 +152,8 @@ final class FixtureTests: XCTestCase {
         attach(result, name: "e2e-bundled.json")
         // The host applies the bundled-checks.ts verdicts; only the origin is asserted here.
         XCTAssertNil(json["error"])
-        XCTAssertTrue((json["href"] as? String)?.hasPrefix("capacitor://localhost/") ?? false)
+        // WKWebView reports the root of a non-special scheme without a trailing slash.
+        let href = json["href"] as? String ?? ""
+        XCTAssertTrue(href == "capacitor://localhost" || href.hasPrefix("capacitor://localhost/"), href)
     }
 }
