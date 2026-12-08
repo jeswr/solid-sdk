@@ -5,7 +5,6 @@
 import { installPrompt } from "@jeswr/suite-sdk/pwa";
 import { ThemeProvider, useTheme } from "next-themes";
 import { Suspense, useEffect } from "react";
-import { nativeThemeScript } from "@/app/native-theme-script";
 import { NativePreviewCleanup } from "@/components/native-preview-cleanup";
 import { NativeShareLaunch } from "@/components/native-share-launch";
 import { FeedbackDraftCleanup } from "@/feedback/draft-cleanup";
@@ -43,13 +42,7 @@ export function Providers({
 }) {
   useEffect(() => installPrompt.start(window), []);
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme="system"
-      enableSystem
-      enableColorScheme
-      scriptProps={nativeThemeScript}
-    >
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
       <ThemeAttribute />
       <ServiceWorkerRegistration />
       <SuiteEnvironmentContext.Provider value={environment}>

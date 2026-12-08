@@ -346,6 +346,16 @@ describe("bundled origin and CSP (E5, E6)", () => {
       "default-src 'none'; script-src x; worker-src x; object-src 'none'; frame-src 'none'",
       /no style-src/,
     ],
+    [
+      "JavaScript eval",
+      "default-src 'none'; script-src x 'unsafe-eval'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /eval or inline/,
+    ],
+    [
+      "inline script",
+      "default-src 'none'; script-src x 'unsafe-inline'; worker-src x; style-src x; object-src 'none'; frame-src 'none'",
+      /eval or inline/,
+    ],
   ])("rejects a policy with %s", (_label, policy, message) => {
     expect(checkBundledCsp(policy).join("\n")).toMatch(message);
   });

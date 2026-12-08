@@ -405,6 +405,9 @@ export function checkBundledCsp(policy: unknown): string[] {
   if (directives.get("object-src")?.join(" ") !== "'none'")
     failures.push("CSP object-src is not 'none'");
   if (policy.includes("'self'")) failures.push("CSP allows a bare 'self'");
+  // WebAssembly may compile ('wasm-unsafe-eval'); JavaScript eval and inline code may not run.
+  if (directives.get("script-src")?.some((source) => /^'unsafe-(?:eval|inline)'$/.test(source)))
+    failures.push("CSP script-src allows eval or inline script");
   for (const name of ["default-src", "script-src", "worker-src", "style-src"]) {
     const sources = directives.get(name);
     if (name !== "default-src" && !sources) failures.push(`CSP has no ${name}`);

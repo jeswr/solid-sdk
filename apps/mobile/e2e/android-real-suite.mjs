@@ -77,7 +77,8 @@ const CSP_RECORDER = `(() => {
   const inserted = [];
   Object.defineProperty(window, "__mob07bCspDetail", { value: { detail, inserted } });
   document.addEventListener("securitypolicyviolation", (event) => {
-    let source = "inline";
+    // blockedURI is a URL or a keyword ("inline", "eval", "wasm-eval").
+    let source = String(event.blockedURI || "inline");
     try { source = new URL(event.blockedURI).origin; } catch {}
     seen.push(event.effectiveDirective + " " + source);
     // Where it happened, for diagnostics only: paths (no query) and a line number.
