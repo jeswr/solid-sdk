@@ -33,7 +33,7 @@ The public entry points remain `.`, `./elements`, `./registerElements`, and `./s
 - Preserve non-extractable DPoP keys, refresh rotation, session fences and cross-tab locking.
   `ClientCredentialsOptions.generateDpopKey` is the one seam for a caller-supplied pair (pod-auth's
   opt-in Node `sessionStore`): the default stays `generateDPoPKey`, the supplied pair is validated
-  before any request, and its private key should still be non-extractable. Do not add it elsewhere.
+  before any request, and an extractable private key is rejected. Do not add it elsewhere.
 - Preservation-mode refresh rotation replaces the durable record in one write inside its fence commit.
   Never remove it before replacement: unlocked presence readers would observe a false expiry. On a
   failed replacement, remove the consumed credential and propagate the failure.

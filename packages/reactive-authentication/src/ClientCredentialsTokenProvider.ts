@@ -31,8 +31,10 @@ export interface ClientCredentialsOptions {
   /**
    * Supplies the DPoP key pair for each grant, in place of a fresh non-extractable key. For callers that
    * must keep the key outside this process (a Node agent session file): generate it, retain a copy, and
-   * return a pair whose private key is non-extractable. The pair must be a signing `CryptoKeyPair` with an
-   * exportable public key; anything else fails the grant before the token request is sent.
+   * return a pair whose private key is a non-extractable import. The pair must be a signing
+   * `CryptoKeyPair` with a non-extractable private key and an exportable public key; anything else fails
+   * the grant before the token request is sent. Whether the two halves belong together is not checked
+   * here: a mismatched pair is sent and the authorization server rejects its proof.
    */
   readonly generateDpopKey?: (as: oauth.AuthorizationServer) => Promise<CryptoKeyPair>;
 }
@@ -150,6 +152,7 @@ export class ClientCredentialsTokenProvider implements TokenProvider {
       !(privateKey instanceof CryptoKey) ||
       !(publicKey instanceof CryptoKey) ||
       privateKey.type !== "private" ||
+      privateKey.extractable ||
       !privateKey.usages.includes("sign") ||
       publicKey.type !== "public" ||
       !publicKey.extractable

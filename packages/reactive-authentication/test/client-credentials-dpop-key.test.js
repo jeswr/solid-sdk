@@ -150,6 +150,7 @@ test.each([
       return { privateKey: pair.publicKey, publicKey: pair.publicKey };
     },
   ],
+  ["an extractable private key", async () => await signing(true)],
   [
     "a private key that cannot sign",
     async () => {

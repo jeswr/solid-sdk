@@ -19,16 +19,20 @@ export interface ClientCredentialsOptions extends AgentOptions {
   clientId: string;
   clientSecret: string;
   /**
-   * Opt in to keeping the session across processes. The store receives the access token, its
-   * expiry and the private DPoP key (as a JWK), under a key derived from the issuer and client
-   * identifier; it never receives the client secret. Whoever can read the store can use the token
-   * until it expires, so protect it like a credential (`fileSessionStore` does on POSIX).
+   * Opt in to keeping the session across processes. The store receives, under a key derived from
+   * the issuer and client identifier, the access token, its expiry and the private DPoP key,
+   * sealed with a key derived from the client secret; it never receives the secret. A record
+   * someone else wrote or changed does not open, but a writer can delete a record or put back an
+   * earlier one, and whoever has the record and the secret can use the token until it expires
+   * (`logout()` deletes the record; it cannot revoke the token). Protect the store against
+   * writers as well as readers (`fileSessionStore` does on POSIX, in a private directory).
    * Without it, tokens and the non-extractable DPoP key stay in memory, as before.
    */
   sessionStore?: KvStore;
   /**
-   * Called with the store's own error whenever the session store fails. A failed write or
-   * removal never fails a login or a request; the session is then simply not restorable.
+   * Called with the store's own error whenever the session store fails, including a call that
+   * has not settled after five seconds. A failed write or removal never fails a login or a
+   * request; the session is then simply not restorable.
    */
   onSessionStoreError?: (error: unknown) => void;
 }
@@ -116,9 +120,10 @@ export async function forClientCredentials(options: ClientCredentialsOptions): P
 /**
  * Resume the session a previous `forClientCredentials` call left in `sessionStore`, without
  * contacting the token endpoint. Resolves null when the store holds no session for this issuer
- * and client, or holds one that is malformed, expires within 30 seconds or cannot be used (such
- * records are deleted); it never logs in on its own. A failing store read rejects. The credential
- * boundary and identity come from these options exactly as for a new login.
+ * and client, or holds one that does not open with this client secret, is malformed, has less
+ * than 30 seconds or more than 24 hours left, or cannot be used (such records are deleted); it
+ * never logs in on its own. A failing store read rejects. The credential boundary and identity
+ * come from these options exactly as for a new login.
  */
 export async function restoreClientCredentials(
   options: ClientCredentialsOptions,

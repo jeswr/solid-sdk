@@ -230,6 +230,8 @@ export function createAgentProviders(
         store: policy.sessionStore,
         issuer: config.issuer,
         clientId: config.clientId,
+        // Derives the key that seals the stored record; the secret itself is never stored.
+        clientSecret: config.clientSecret,
         clock: policy.clock ?? Date.now,
         onError: policy.onSessionStoreError,
       });

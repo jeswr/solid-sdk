@@ -359,24 +359,35 @@ client-credentials session across processes"). Keep these invariants:
 
 - No `sessionStore`: the engine generates the DPoP key non-extractable and nothing is written. Only
   with a store does `agent-session.ts` generate an extractable ES256 pair, export the private JWK
-  once, hand the engine a non-extractable import through `generateDpopKey`, and drop the JWK once
-  the token is written. This lets a store reader use the token until expiry; say so to users.
-- The record holds issuer, client ID, access token, expiry and the private JWK, keyed by a hash of
-  issuer and client ID. Never the client secret, a CID key, a WebID, roots or "verified" claims.
-- `restoreClientCredentials` never grants: it validates the record against the options (exact
-  issuer and client, shape, more than the engine's 30 s margin left by `clock`, matching key
-  halves), runs discovery, seeds the engine's token cache and upgrades once while the key factory
-  refuses to make a key. No usable session is `null`; bad records are deleted; a failed discovery
-  keeps the record. Identity and boundary come only from the options. Do not add a login fallback
-  or call it from `PodAuth.restore()`.
+  once, hand the engine a non-extractable import through `generateDpopKey`, and drop its copy once
+  the token is written.
+- The record holds issuer and client ID in the clear and, sealed with AES-256-GCM under an
+  HKDF-SHA-256 key derived from the client secret (issuer and client ID bound in), the access
+  token, expiry and private JWK. Keyed by a hash of issuer and client ID. Never the client secret,
+  a CID key, a WebID, roots or "verified" claims. Tokens without an expiry or with more than 24
+  hours left are not stored. Never store an unsealed record or accept one.
+- `restoreClientCredentials` never grants: the record must open with the options' secret (so a
+  planted or changed record, or a wrong secret, is "no session"), be a `b64token` with matching key
+  halves and have between 30 s (the engine's margin) and 24 h left by `clock`. Then discovery, seed
+  the engine's token cache and upgrade once while the key factory refuses to make a key. No usable
+  session is `null`; bad records are deleted; a failed discovery keeps the record. Identity and
+  boundary come only from the options. Do not add a login fallback or call it from
+  `PodAuth.restore()`.
 - The engine cache is the single writer: its `setItem` persists every new token (including
   automatic renewal), `removeItem` deletes a rejected or expired one, `clear` (logout) deletes the
-  record inside the fence supersession. Store failures never break login or fetch
-  (`onSessionStoreError`); a failed read rejects restore and a failed removal rejects `logout()`
-  after cleanup, with the store's own error. Never put token or key text in an error.
-- `fileSessionStore`: 0600 file, 0700 created parents, temp-file-plus-rename writes, refuses links,
-  non-regular files, wider modes, other owners (POSIX), oversized and foreign files, and never
-  overwrites a file it did not write. Windows skips the mode and owner checks (documented).
+  record inside the fence supersession. Store calls are bounded by a 5 s timeout and failures never
+  break login or fetch (`onSessionStoreError`); a failed read rejects restore and a failed removal
+  rejects `logout()` after cleanup, with the store's own error. Never put token or key text in an
+  error.
+- Tell users what the README tells them: `logout()` deletes the record but cannot revoke the
+  token; a store writer can delete or replay an earlier record, not plant one; the secret must be
+  high-entropy because a record allows offline guessing; backups matter until expiry.
+- `fileSessionStore`: private directory required (POSIX: refuses a linked, foreign-owned or
+  group/world-writable non-sticky parent), 0600 file owned by the effective user with one hard
+  link, 0700 created parents, every change is lock file + re-read + temp file + rename (safe for
+  several processes; stale locks are taken over, a writer that lost its lock refuses to write),
+  own leftover temp files are swept, foreign files are refused and not overwritten. Ancestors,
+  ACLs and Windows modes are not checked (documented).
 - CID agents do not persist; `forCid` rejects `sessionStore`.
 
 CID mode, also available through core `lws.subject.cid`, requires a caller-owned non-extractable

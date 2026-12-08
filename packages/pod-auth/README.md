@@ -783,56 +783,98 @@ const agent = (await restoreClientCredentials(options)) ?? (await forClientCrede
 
 **The trade-off.** Resuming means the DPoP private key has to leave the process. With
 `sessionStore`, pod-auth generates the ES256 key pair extractable, exports the private key once as
-a JWK, and from then on signs with a non-extractable import of it. The JWK is held only until the
-token it belongs to has been written to the store. Anyone who can read the store can use the access
-token until it expires (CSS: ten minutes), from any machine, which the non-extractable default
-prevents. Without `sessionStore` nothing changes: the key is never extractable and nothing is
-written anywhere.
+a JWK, and from then on signs with a non-extractable import of it. pod-auth drops its copy of the
+JWK as soon as the token it belongs to has been written. Without `sessionStore` nothing changes:
+the key is never extractable and nothing is written anywhere.
 
 **What is stored.** One record per issuer and client identifier, under a key that is a SHA-256 hash
-of both (two agents can share a store): the issuer, the client identifier, the access token, its
-expiry and the private DPoP key. Never the client secret, a WebID, storage roots or anything else.
-A token the issuer returns without an expiry is not stored.
+of both (several agents can share a store). The issuer and client identifier are in the clear. The
+access token, its expiry and the private DPoP key are sealed with AES-256-GCM under a key derived
+from the client secret (HKDF-SHA-256, with the issuer and client identifier bound in). The client
+secret itself is never stored, and neither is a WebID, storage roots or anything else. A token the
+issuer returns without an expiry, or with one more than 24 hours ahead, is not stored.
+
+**What the sealing does and does not give you.**
+
+- Someone who can read the store, or a backup or snapshot of it, but does not have the client
+  secret cannot use the token or the key.
+- Someone who can write the store cannot plant a session: a record that was not sealed with this
+  client secret, or was changed afterwards, does not open, counts as "no session" and is deleted.
+  So `restoreClientCredentials` with the wrong `clientSecret` resolves `null`.
+- A writer can still delete a record (the agent logs in again) or put back an earlier record of
+  the same agent that it copied, including after a logout. That record works until its token
+  expires. Keep write access as closed as read access.
+- Whoever has both the store and the client secret has the token until it expires, from any
+  machine, which the non-extractable default prevents. They could request tokens anyway.
+- The client secret must be high-entropy, as issuers generate them. A record lets its holder test
+  guesses of the secret offline, so never use this with a short or human-chosen secret.
+
+**`logout()` does not revoke the token.** It ends the session in this process and deletes the
+stored record for this issuer and client, whichever process wrote it. Client-credentials tokens
+cannot be revoked here, so the token stays valid at the issuer until it expires: a copy of the
+record taken earlier, together with the client secret, keeps working until then. Another running
+process that shares the record keeps its in-memory session and stores a new record at its next
+renewal.
 
 **`restoreClientCredentials(options)`** takes the same options as `forClientCredentials` and
 requires `sessionStore`. It resolves a ready `PodAuth`, or `null` when there is no usable session.
 It never requests a token: the only network request it makes is issuer discovery.
 
-- The record must name exactly the issuer and client identifier in the options, hold a well-formed
-  token and ES256 key whose halves match, and have more than 30 seconds left by `clock` (default
-  `Date.now`); the protocol engine applies the same 30 second margin by the wall clock. Anything
-  else is "no session" and the record is deleted. A failed discovery is also `null`, and keeps the
-  record.
+- The record must open with the client secret for exactly the issuer and client identifier in the
+  options, hold a well-formed token (RFC 6750 `b64token`) and an ES256 key whose halves match, and
+  by `clock` (default `Date.now`) have more than 30 seconds and at most 24 hours left. The protocol
+  engine applies the same 30 second margin by the wall clock. Anything else is "no session" and the
+  record is deleted. A failed discovery is also `null`, and keeps the record.
 - The credential boundary and the identity come from the options, exactly as for a new login. The
   record cannot widen the boundary or supply a WebID or storage list: none is read from it.
 - After a restore the agent behaves like any other: when the token is close to expiry or a server
   rejects it, the next request obtains a new one with the client secret and stores it.
-- `logout()` deletes the stored record for this issuer and client, whichever process wrote it.
 
 **Store failures.** A write or removal that fails never fails a login or a request; the session
-is then just not restorable. `onSessionStoreError(error)` is called with the store's own error
-each time. A read that fails makes `restoreClientCredentials` reject with that error, and a removal
-that fails during `logout()` makes it reject after the in-memory session is gone and the `logout`
-event was emitted. pod-auth never puts token or key text in an error; a custom store must not either.
+is then just not restorable. A store call that has not settled after 5 seconds is abandoned and
+treated as failed, so a stalled store delays a login by at most two such waits (an abandoned call
+that completes later still takes effect in the store). `onSessionStoreError(error)` is called with
+the store's own error each time. A read that fails makes `restoreClientCredentials` reject with
+that error, and a removal that fails during `logout()` makes it reject after the in-memory session
+is gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
+custom store must not either.
 
-**`fileSessionStore(path)`** is a `KvStore` in one JSON file for the current user:
+**`fileSessionStore(path)`** is a `KvStore` in one JSON file. Put the file in a directory that
+only the agent's user can write, such as a 0700 directory of its own:
 
 - It creates the file with mode 0600, and a missing parent directory with mode 0700.
-- Each change is written to a temporary file in the same directory and renamed over the old one,
-  so a crash leaves the old file or the new one, never part of either.
+- Several processes, or several store objects, may share the file. Every change takes a lock file
+  (`<file>.lock`, created exclusively), re-reads the file under it, writes a temporary file in the
+  same directory and renames it over the old one. Changes are applied one after another and none
+  is lost, so a logout in one process cannot be undone by a renewal in another that started
+  earlier, and a crash leaves the old file or the new one, never part of either. A change waits up
+  to 3 seconds for the lock and is then refused (reported like any store failure). A lock older
+  than 2 seconds was left by a writer that died and is taken over; a writer that finds its own
+  lock taken refuses to write.
+- On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or is
+  writable by group or others without the sticky bit. In such a directory another user could
+  replace the file between a check and its use.
 - It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
-  file, a file over 256 KiB and, on POSIX, a file with any mode bit outside 0600 or owned by another
-  user. It also refuses a file that is not one of its own session files, and never overwrites or
-  deletes one, so a wrong path cannot destroy another file. An empty file is an empty store.
-- Removing the last entry deletes the file.
-- On Windows there are no POSIX modes or owners: those two checks are skipped and the file inherits
-  its directory's permissions, so keep it in a directory only the service account can read.
-- Changes through one store object are serialized. Separate processes sharing a file do not corrupt
-  it, but the last writer wins.
+  file, a file with a second hard link, a file over 256 KiB and, on POSIX, a file with any mode bit
+  outside 0600 or not owned by the effective user. An empty file is an empty store.
+- It refuses a file that is not one of its own session files and does not overwrite or delete it,
+  so a mistyped path does not destroy another file. This is a check before the write: it holds
+  against other users because the directory is private, not against the same user.
+- Removing the last entry deletes the file. Temporary files left by a crash (which hold a sealed
+  record) are removed by the next change, and by the first use of a store once a minute old.
+- Not covered: ancestors of the directory are not checked, so do not use a path that another user
+  can rename further up; ACLs that grant more than the mode bits show are not seen; lock ages
+  compare file times with this machine's clock, so do not share the file between machines whose
+  clocks differ by seconds; and a session file that is itself a bind mount cannot be renamed over,
+  so nothing is ever stored there (mount the directory instead).
+- On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
+  links are only checked before the open, and the file inherits its directory's permissions. Keep
+  it in a directory only the service account can use.
 
 Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
-it receives a plain JSON object and must be protected like the credential it holds. CID agents
-(`forCid`) do not persist sessions and reject a `sessionStore`.
+it receives a plain JSON object. Protect it against writers as well as readers, and remember that
+its backups hold a usable token for anyone who also has the client secret, until the token
+expires. CID agents (`forCid`) do not persist sessions and reject a `sessionStore`.
 
 The same Node entry exports `createNodeOidcClient`, `ServerAuthorizationState`,
 `exportServerDpopKey`, `importServerDpopKey` and `SERVER_MAX_REPLAY_BODY_BYTES` for trusted

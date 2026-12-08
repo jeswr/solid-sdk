@@ -3,9 +3,13 @@ import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   type AgentSessionRecord,
+  type AgentSessionSecrets,
+  agentSessionSeal,
   createAgentSession,
-  parseAgentSessionRecord,
+  MAX_SESSION_LIFETIME_MS,
+  parseAgentSessionSecrets,
   SESSION_EXPIRY_MARGIN_MS,
+  SESSION_STORE_TIMEOUT_MS,
 } from "./agent-session.js";
 import {
   type ClientCredentialsOptions,
@@ -26,10 +30,17 @@ afterEach(() => {
 });
 
 /** A store whose contents and calls are visible, and whose operations can be made to fail. */
-function recordingStore() {
+function recordingStore(
+  sealing = { issuer: "https://op.example/", ...credentials } as {
+    issuer: string;
+    clientId: string;
+    clientSecret: string;
+  },
+) {
   const values = new Map<string, {}>();
   const calls: string[] = [];
   const failing: { get?: unknown; set?: unknown; remove?: unknown } = {};
+  const seal = agentSessionSeal(sealing);
   const store: KvStore = {
     getItem: async (key) => {
       calls.push("get");
@@ -47,17 +58,28 @@ function recordingStore() {
       values.delete(key);
     },
   };
-  const only = () => {
+  /** The single stored record: as stored (`sealed`) and opened with the right secret (`record`). */
+  const only = async () => {
     expect(values.size).toBe(1);
     const [key, value] = [...values][0]!;
-    return { key, record: value as AgentSessionRecord };
+    const record = await seal.open(value);
+    expect(record).not.toBeNull();
+    return { key, sealed: value as AgentSessionRecord, record: record! };
   };
-  const tamper = (change: (record: Record<string, unknown>) => unknown) => {
-    const { key, record } = only();
-    const copy = structuredClone(record) as unknown as Record<string, unknown>;
+  /** Change the secrets and seal them again, as only a holder of the client secret can. */
+  const tamper = async (change: (record: Record<string, any>) => void) => {
+    const { key, record } = await only();
+    const copy = structuredClone(record) as Record<string, any>;
+    change(copy);
+    values.set(key, await seal.seal(copy as AgentSessionSecrets));
+  };
+  /** Change the stored record itself, as anyone who can write the store can. */
+  const tamperSealed = async (change: (record: Record<string, any>) => unknown) => {
+    const { key, sealed } = await only();
+    const copy = structuredClone(sealed) as Record<string, any>;
     values.set(key, (change(copy) ?? copy) as {});
   };
-  return { store, values, calls, failing, only, tamper };
+  return { store, values, calls, failing, only, tamper, tamperSealed, seal };
 }
 
 function fixture() {
@@ -91,10 +113,15 @@ function proofThumbprint(request: Request) {
   const { crv, kty, x, y } = JSON.parse(Buffer.from(head!, "base64url").toString()).jwk;
   return createHash("sha256").update(JSON.stringify({ crv, kty, x, y })).digest("base64url");
 }
-function storedThumbprint(record: AgentSessionRecord) {
+function storedThumbprint(record: AgentSessionSecrets) {
   const { crv, kty, x, y } = record.dpopKey;
   return createHash("sha256").update(JSON.stringify({ crv, kty, x, y })).digest("base64url");
 }
+/** Replace one character of a base64url string with a different valid one. */
+const flip = (text: string, at = 0) => {
+  const index = at < 0 ? text.length + at : at;
+  return text.slice(0, index) + (text[index] === "A" ? "B" : "A") + text.slice(index + 1);
+};
 const freezeDate = (now: number) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
@@ -105,7 +132,7 @@ test("a second agent restores the stored session with no token request and the s
   const importKey = vi.spyOn(crypto.subtle, "importKey");
   const first = await forClientCredentials(f.options);
   expect(f.tokenPosts()).toBe(1);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   const granted = f.op.requests.find((request) => request.url === f.tokenEndpoint)!;
   expect(proofThumbprint(granted)).toBe(storedThumbprint(record));
 
@@ -140,7 +167,7 @@ test("a second agent restores the stored session with no token request and the s
   expect(f.op.stats.tokens).toBe(1);
   expect(f.refused).toEqual([]);
   // The record is used as stored: restoring does not rewrite it.
-  expect(f.stored.only().record).toEqual(record);
+  expect((await f.stored.only()).record).toEqual(record);
   expect(f.stored.calls.filter((call) => call === "set").length).toBe(1);
   // Every private key this package imported is non-extractable, in both processes.
   const privateImports = importKey.mock.calls.filter(
@@ -154,32 +181,153 @@ test("a second agent restores the stored session with no token request and the s
   }
 });
 
-test("the stored record holds the token and key but never the client secret", async () => {
+test("the stored record is sealed: no client secret, and no readable token or key", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { key, record } = f.stored.only();
-  expect(Object.keys(record).sort()).toEqual([
-    "accessToken",
+  const { key, sealed, record } = await f.stored.only();
+  expect(Object.keys(sealed).sort()).toEqual([
     "clientId",
-    "dpopKey",
-    "expiresAt",
     "issuer",
+    "iv",
     "kind",
+    "sealed",
     "version",
   ]);
-  expect(Object.keys(record.dpopKey).sort()).toEqual(["crv", "d", "kty", "x", "y"]);
-  expect(record).toMatchObject({
-    version: 1,
+  expect(sealed).toMatchObject({
+    version: 2,
     kind: "client-credentials",
     issuer: f.op.issuer,
     clientId: credentials.clientId,
   });
+  expect(sealed.iv).toMatch(/^[A-Za-z0-9_-]{16}$/);
+  // Inside, exactly the token, its expiry and the five private JWK members.
+  expect(Object.keys(record).sort()).toEqual(["accessToken", "dpopKey", "expiresAt"]);
+  expect(Object.keys(record.dpopKey).sort()).toEqual(["crv", "d", "kty", "x", "y"]);
   const serialized = JSON.stringify([...f.stored.values]);
-  expect(serialized).not.toContain(credentials.clientSecret);
-  expect(serialized).not.toContain(Buffer.from(credentials.clientSecret).toString("base64"));
-  expect(serialized).not.toContain("clientSecret");
+  for (const hidden of [
+    credentials.clientSecret,
+    Buffer.from(credentials.clientSecret).toString("base64"),
+    Buffer.from(credentials.clientSecret).toString("base64url"),
+    "clientSecret",
+    record.accessToken,
+    record.dpopKey.d,
+    record.dpopKey.x,
+  ])
+    expect(serialized).not.toContain(hidden);
   // The store key is a hash: it names neither the issuer nor the client.
   expect(key).toMatch(/^pod-auth-agent-session:[0-9a-f]{64}$/);
+  // Every write uses a new nonce, so equal contents never produce equal records.
+  await forClientCredentials(f.options);
+  expect((await f.stored.only()).sealed.iv).not.toBe(sealed.iv);
+});
+
+test("a session does not restore with another client secret, and the record is deleted", async () => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  const restored = await restoreClientCredentials({
+    ...f.options,
+    clientSecret: "not-the-secret-that-sealed-it",
+    fetch: f.noTokenEndpoint,
+  });
+  expect(restored).toBeNull();
+  expect(f.stored.values.size).toBe(0);
+  expect(f.tokenPosts()).toBe(1);
+  expect(f.refused).toEqual([]);
+});
+
+test.each<[string, (record: Record<string, any>, other: Record<string, any>) => unknown]>([
+  ["another issuer", (r) => void Object.assign(r, { issuer: "https://evil.example/" })],
+  [
+    "an issuer differing only in spelling",
+    (r) => void Object.assign(r, { issuer: r.issuer.slice(0, -1) }),
+  ],
+  ["another client", (r) => void Object.assign(r, { clientId: "other-agent" })],
+  ["the unsealed version", (r) => void Object.assign(r, { version: 1 })],
+  ["an unknown version", (r) => void Object.assign(r, { version: 3 })],
+  ["another kind", (r) => void Object.assign(r, { kind: "cid" })],
+  ["a missing nonce", (r) => void Reflect.deleteProperty(r, "iv")],
+  ["a non-string nonce", (r) => void Object.assign(r, { iv: 7 })],
+  ["a short nonce", (r) => void Object.assign(r, { iv: r.iv.slice(1) })],
+  ["a nonce that is not base64url", (r) => void Object.assign(r, { iv: `${r.iv.slice(1)}!` })],
+  ["a changed nonce", (r) => void Object.assign(r, { iv: flip(r.iv) })],
+  ["another record's nonce", (r, other) => void Object.assign(r, { iv: other.iv })],
+  ["a missing ciphertext", (r) => void Reflect.deleteProperty(r, "sealed")],
+  ["a non-string ciphertext", (r) => void Object.assign(r, { sealed: {} })],
+  ["an empty ciphertext", (r) => void Object.assign(r, { sealed: "" })],
+  ["a ciphertext that is not base64url", (r) => void Object.assign(r, { sealed: `${r.sealed}=` })],
+  ["a ciphertext of impossible length", (r) => void Object.assign(r, { sealed: `${r.sealed}A` })],
+  ["an oversized ciphertext", (r) => void Object.assign(r, { sealed: "A".repeat(64 * 1024 + 1) })],
+  [
+    "a changed first ciphertext character",
+    (r) => void Object.assign(r, { sealed: flip(r.sealed) }),
+  ],
+  [
+    "a changed final ciphertext character",
+    (r) => void Object.assign(r, { sealed: flip(r.sealed, -3) }),
+  ],
+  ["a truncated ciphertext", (r) => void Object.assign(r, { sealed: r.sealed.slice(0, -4) })],
+  ["another record's ciphertext", (r, other) => void Object.assign(r, { sealed: other.sealed })],
+  ["corrupted JSON text", () => '{"version":2,"kind":"client-cred'],
+  ["an array", () => []],
+  ["an empty object", () => ({})],
+])("a stored record with %s does not open: no session, and it is deleted", async (_name, change) => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  const other = (await f.stored.only()).sealed;
+  await forClientCredentials(f.options);
+  await f.stored.tamperSealed((record) => change(record, other));
+  const errors: unknown[] = [];
+  const restored = await restoreClientCredentials({
+    ...f.options,
+    fetch: f.noTokenEndpoint,
+    onSessionStoreError: (error) => errors.push(error),
+  });
+  expect(restored).toBeNull();
+  expect(f.stored.values.size).toBe(0);
+  expect(f.tokenPosts()).toBe(2);
+  expect(f.refused).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test.each([
+  ["an unsealed record with a token and key of the writer's choosing", false],
+  ["a record sealed with a key the writer chose", true],
+])("a planted record (%s) is never used", async (_name, sealedByWriter) => {
+  const f = fixture();
+  // The attacker has their own valid session at the same issuer and can write the store.
+  const attacker = { clientId: "attacker-agent", clientSecret: "attacker-credential" };
+  const attackerOp = createMockOp({ clientCredentials: attacker });
+  const theirs = recordingStore({ issuer: f.op.issuer, ...attacker });
+  await forClientCredentials({
+    ...f.options,
+    ...attacker,
+    fetch: attackerOp.fetch,
+    sessionStore: theirs.store,
+  });
+  const planted = (await theirs.only()).record;
+  await forClientCredentials(f.options);
+  const { key } = await f.stored.only();
+  f.stored.values.set(
+    key,
+    sealedByWriter
+      ? await agentSessionSeal({
+          issuer: f.op.issuer,
+          clientId: credentials.clientId,
+          clientSecret: "guessed-wrong",
+        }).seal(planted)
+      : {
+          version: 1,
+          kind: "client-credentials",
+          issuer: f.op.issuer,
+          clientId: credentials.clientId,
+          ...planted,
+        },
+  );
+  const before = f.op.requests.length;
+  expect(await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint })).toBeNull();
+  expect(f.stored.values.size).toBe(0);
+  // Nothing was sent anywhere, so the planted token never left the process.
+  expect(f.op.requests.length).toBe(before);
 });
 
 test.each([
@@ -219,7 +367,7 @@ test("with a session store the key is exported once and the key in use is non-ex
     if (jwk.d !== undefined) privateExports.push(jwk);
   }
   expect(privateExports.length).toBe(1);
-  expect(privateExports[0]!.d).toBe(f.stored.only().record.dpopKey.d);
+  expect(privateExports[0]!.d).toBe((await f.stored.only()).record.dpopKey.d);
 });
 
 test("logout removes the stored session, for the agent that logged in and for a restored one", async () => {
@@ -248,9 +396,9 @@ test("logout removes the stored session, for the agent that logged in and for a 
 test("a normal login replaces the stored session", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const first = f.stored.only().record;
+  const first = (await f.stored.only()).record;
   await forClientCredentials(f.options);
-  const second = f.stored.only().record;
+  const second = (await f.stored.only()).record;
   expect(second.accessToken).not.toBe(first.accessToken);
   expect(second.dpopKey.d).not.toBe(first.dpopKey.d);
   expect(f.tokenPosts()).toBe(2);
@@ -268,7 +416,7 @@ test("agents for different clients or issuers share a store without colliding", 
   const first = await forClientCredentials(f.options);
   await forClientCredentials(otherOptions);
   expect(f.stored.values.size).toBe(2);
-  const tokens = [...f.stored.values.values()].map((v) => (v as AgentSessionRecord).accessToken);
+  const tokens = [...f.stored.values.values()].map((v) => (v as AgentSessionRecord).sealed);
   await expect((await restoreClientCredentials(f.options))!.identity()).resolves.toMatchObject({
     clientId: credentials.clientId,
   });
@@ -280,7 +428,7 @@ test("agents for different clients or issuers share a store without colliding", 
     await restoreClientCredentials({ ...f.options, issuer: "https://elsewhere.example/" }),
   ).toBeNull();
   await first.logout();
-  expect([...f.stored.values.values()].map((v) => (v as AgentSessionRecord).accessToken)).toEqual([
+  expect([...f.stored.values.values()].map((v) => (v as AgentSessionRecord).sealed)).toEqual([
     tokens[1],
   ]);
 });
@@ -288,7 +436,7 @@ test("agents for different clients or issuers share a store without colliding", 
 test("the restored boundary comes from the options, never from the record", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  f.stored.tamper((record) => {
+  await f.stored.tamper((record) => {
     // Claims a record cannot make: none of these members is read.
     record.boundary = ["https://foreign.example/"];
     record.storages = ["https://foreign.example/"];
@@ -316,7 +464,7 @@ test("the restored boundary comes from the options, never from the record", asyn
 test("a session within 30 seconds of expiry is not restored, by the clock option", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   const at = (now: number) =>
     restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint, clock: () => now });
   // One millisecond more than the margin is enough.
@@ -336,7 +484,7 @@ test.each([
 ])("restore at the expiry boundary by wall clock: %s", async (_name, offset, restores) => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   freezeDate(record.expiresAt - SESSION_EXPIRY_MARGIN_MS + offset);
   const restored = await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint });
   expect(restored !== null).toBe(restores);
@@ -348,7 +496,7 @@ test.each([
 test("a token the engine considers expired fails the restore instead of being renewed", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   const errors: unknown[] = [];
   // The agent's clock says the token is fresh; the wall clock the engine uses says it is not.
   freezeDate(record.expiresAt);
@@ -372,37 +520,7 @@ const otherKey = async () =>
       .privateKey,
   );
 
-test.each<[string, (record: Record<string, any>) => unknown]>([
-  [
-    "another issuer",
-    (r) => {
-      r.issuer = "https://evil.example/";
-    },
-  ],
-  [
-    "an issuer differing only in spelling",
-    (r) => {
-      r.issuer = r.issuer.slice(0, -1);
-    },
-  ],
-  [
-    "another client",
-    (r) => {
-      r.clientId = "other-agent";
-    },
-  ],
-  [
-    "an unknown version",
-    (r) => {
-      r.version = 2;
-    },
-  ],
-  [
-    "another kind",
-    (r) => {
-      r.kind = "cid";
-    },
-  ],
+test.each<[string, (record: Record<string, any>) => void]>([
   [
     "a missing token",
     (r) => {
@@ -523,14 +641,53 @@ test.each<[string, (record: Record<string, any>) => unknown]>([
       r.dpopKey.d = "secret-key-material!!";
     },
   ],
-  ["corrupted JSON text", () => '{"version":1,"kind":"client-cred'],
-  ["an array", () => []],
-  ["an empty object", () => ({})],
-])("a stored record with %s means no session and is deleted", async (_name, change) => {
+  [
+    "a token with a comma",
+    (r) => {
+      r.accessToken = "token,other";
+    },
+  ],
+  [
+    "a quoted token",
+    (r) => {
+      r.accessToken = '"token"';
+    },
+  ],
+  [
+    "a token with padding in the middle",
+    (r) => {
+      r.accessToken = "to=ken";
+    },
+  ],
+  [
+    "a token of padding only",
+    (r) => {
+      r.accessToken = "==";
+    },
+  ],
+  [
+    "an expiry further ahead than a day",
+    (r) => {
+      r.expiresAt = Date.now() + MAX_SESSION_LIFETIME_MS + 60_000;
+    },
+  ],
+  [
+    "an absurdly distant expiry",
+    (r) => {
+      r.expiresAt = 1e300;
+    },
+  ],
+  [
+    "a negative expiry",
+    (r) => {
+      r.expiresAt = -1;
+    },
+  ],
+])("a correctly sealed record with %s means no session and is deleted", async (_name, change) => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
-  f.stored.tamper(change);
+  const { record } = await f.stored.only();
+  await f.stored.tamper(change);
   const errors: unknown[] = [];
   const restored = await restoreClientCredentials({
     ...f.options,
@@ -545,14 +702,14 @@ test.each<[string, (record: Record<string, any>) => unknown]>([
   expect(errors).toEqual([]);
   // A login afterwards works and stores a fresh session.
   await forClientCredentials(f.options);
-  expect(f.stored.only().record.accessToken).not.toBe(record.accessToken);
+  expect((await f.stored.only()).record.accessToken).not.toBe(record.accessToken);
 });
 
 test("a stored private key that does not match its public key means no session", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
   const foreign = await otherKey();
-  f.stored.tamper((record) => {
+  await f.stored.tamper((record) => {
     (record.dpopKey as Record<string, unknown>).d = foreign.d;
   });
   expect(await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint })).toBeNull();
@@ -564,7 +721,7 @@ test("extra JWK members in a stored key are ignored, not imported", async () => 
   const f = fixture();
   await forClientCredentials(f.options);
   const importKey = vi.spyOn(crypto.subtle, "importKey");
-  f.stored.tamper((record) => {
+  await f.stored.tamper((record) => {
     Object.assign(record.dpopKey as object, {
       ext: true,
       key_ops: ["sign", "verify"],
@@ -581,14 +738,14 @@ test("extra JWK members in a stored key are ignored, not imported", async () => 
 test("a failed discovery during restore means no session and keeps the record", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   const offline: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.url.includes(".well-known")) throw new TypeError("network down");
     return f.noTokenEndpoint(request);
   };
   expect(await restoreClientCredentials({ ...f.options, fetch: offline })).toBeNull();
-  expect(f.stored.only().record).toEqual(record);
+  expect((await f.stored.only()).record).toEqual(record);
   // An issuer that no longer offers ES256 is equally "no session", without a grant.
   const downgraded: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -598,7 +755,7 @@ test("a failed discovery during restore means no session and keeps the record", 
       : response;
   };
   expect(await restoreClientCredentials({ ...f.options, fetch: downgraded })).toBeNull();
-  expect(f.stored.only().record).toEqual(record);
+  expect((await f.stored.only()).record).toEqual(record);
   const restored = (await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint }))!;
   expect((await restored.fetch(f.op.root + "private")).status).toBe(200);
   expect(f.tokenPosts()).toBe(1);
@@ -608,16 +765,16 @@ test("a failed discovery during restore means no session and keeps the record", 
 test("after a restore the agent renews a rejected or expiring token and stores the new one", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const first = f.stored.only().record;
+  const first = (await f.stored.only()).record;
   // The server no longer knows this token (for example it was revoked there).
-  f.stored.tamper((record) => {
+  await f.stored.tamper((record) => {
     record.accessToken = "revoked-elsewhere";
   });
   const restored = (await restoreClientCredentials(f.options))!;
   expect(f.tokenPosts()).toBe(1);
   expect((await restored.fetch(f.op.root + "private")).status).toBe(200);
   expect(f.tokenPosts()).toBe(2);
-  const second = f.stored.only().record;
+  const second = (await f.stored.only()).record;
   expect(second.accessToken).not.toBe("revoked-elsewhere");
   expect(second.dpopKey.d).not.toBe(first.dpopKey.d);
 
@@ -625,7 +782,7 @@ test("after a restore the agent renews a rejected or expiring token and stores t
   freezeDate(second.expiresAt - 1_000);
   expect((await restored.fetch(f.op.root + "other")).status).toBe(200);
   expect(f.tokenPosts()).toBe(3);
-  const third = f.stored.only().record;
+  const third = (await f.stored.only()).record;
   expect(third.accessToken).not.toBe(second.accessToken);
   expect(third.expiresAt).toBeGreaterThan(second.expiresAt);
   const next = (await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint }))!;
@@ -744,7 +901,7 @@ test("a failed removal at logout rejects after the session is gone and the event
 test("a removal that fails while a bad record is discarded still means no session", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  f.stored.tamper((record) => {
+  await f.stored.tamperSealed((record) => {
     record.version = 99;
   });
   const failure = new Error("cannot delete");
@@ -763,7 +920,7 @@ test("a removal that fails while a bad record is discarded still means no sessio
 test("no error or observer value carries the token, the key or the client secret", async () => {
   const f = fixture();
   await forClientCredentials(f.options);
-  const { record } = f.stored.only();
+  const { record } = await f.stored.only();
   const secrets = [record.accessToken, record.dpopKey.d, credentials.clientSecret];
   const seen: unknown[] = [];
   const observe = (error: unknown) => seen.push(error);
@@ -776,17 +933,20 @@ test("no error or observer value carries the token, the key or the client secret
   };
   const options = { ...f.options, fetch: f.noTokenEndpoint, onSessionStoreError: observe };
   // A key that fails to import, a token that is not a header value, and a failing store.
-  f.stored.tamper((r) => {
+  await f.stored.tamper((r) => {
     (r.dpopKey as Record<string, unknown>).x = "not-a-coordinate";
   });
   await attempt(() => restoreClientCredentials(options));
   await forClientCredentials(f.options);
-  f.stored.tamper((r) => {
+  await f.stored.tamper((r) => {
     r.accessToken = `${r.accessToken}\n`;
   });
   await attempt(() => restoreClientCredentials(options));
   const auth = await forClientCredentials({ ...f.options, onSessionStoreError: observe });
-  secrets.push(f.stored.only().record.accessToken, f.stored.only().record.dpopKey.d);
+  secrets.push(
+    (await f.stored.only()).record.accessToken,
+    (await f.stored.only()).record.dpopKey.d,
+  );
   f.stored.failing.get = new Error("get failed");
   f.stored.failing.set = new Error("set failed");
   f.stored.failing.remove = new Error("remove failed");
@@ -886,7 +1046,7 @@ test("the engine cache mirrors only tokens whose key this session generated", as
   const session = createAgentSession({
     store: stored.store,
     issuer: "https://op.example/",
-    clientId: "test-agent",
+    ...credentials,
     clock: Date.now,
   });
   const foreign = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
@@ -903,7 +1063,7 @@ test("the engine cache mirrors only tokens whose key this session generated", as
   expect(pair.privateKey.extractable).toBe(false);
   const own = { accessToken: "stored-once", dpopKey: pair, expiresAt: Date.now() + 60_000 };
   await session.tokenStore.setItem("k", { generation: 0, value: own });
-  expect(stored.only().record.accessToken).toBe("stored-once");
+  expect((await stored.only()).record.accessToken).toBe("stored-once");
   stored.values.clear();
   await session.tokenStore.setItem("k", { generation: 0, value: own });
   expect(stored.values.size).toBe(0);
@@ -913,26 +1073,175 @@ test("the engine cache mirrors only tokens whose key this session generated", as
   expect(await session.tokenStore.getItem("seeded")).toBeNull();
 });
 
-test("record parsing copies only known members", () => {
-  const record = {
-    version: 1,
-    kind: "client-credentials",
-    issuer: "https://op.example/",
-    clientId: "agent",
-    accessToken: "token",
+test("secrets parsing copies only known members", () => {
+  const secrets = {
+    accessToken: "token.with-all_allowed~chars+/==",
     expiresAt: 1,
     dpopKey: { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d", ext: true },
     clientSecret: "must not survive",
   };
-  expect(parseAgentSessionRecord(record, "https://op.example/", "agent")).toEqual({
-    version: 1,
-    kind: "client-credentials",
-    issuer: "https://op.example/",
-    clientId: "agent",
-    accessToken: "token",
+  expect(parseAgentSessionSecrets(secrets)).toEqual({
+    accessToken: "token.with-all_allowed~chars+/==",
     expiresAt: 1,
     dpopKey: { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" },
   });
   for (const value of [null, undefined, "text", 7, true])
-    expect(parseAgentSessionRecord(value, "https://op.example/", "agent")).toBeNull();
+    expect(parseAgentSessionSecrets(value)).toBeNull();
+});
+
+test("a sealed record opens only for the issuer, client and secret that sealed it", async () => {
+  const binding = { issuer: "https://op.example/", clientId: "agent", clientSecret: "s3cret-one" };
+  const secrets: AgentSessionSecrets = {
+    accessToken: "token",
+    expiresAt: 1,
+    dpopKey: { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" },
+  };
+  const record = await agentSessionSeal(binding).seal(secrets);
+  expect(await agentSessionSeal(binding).open(record)).toEqual(secrets);
+  expect(await agentSessionSeal(binding).open(structuredClone(record))).toEqual(secrets);
+  for (const other of [
+    { ...binding, clientSecret: "s3cret-two" },
+    { ...binding, clientSecret: `${binding.clientSecret} ` },
+    { ...binding, clientId: "agent2" },
+    { ...binding, issuer: "https://op.example/x/" },
+  ]) {
+    // Not with the record as stored, and not with its clear members rewritten to match.
+    expect(await agentSessionSeal(other).open(record)).toBeNull();
+    expect(
+      await agentSessionSeal(other).open({
+        ...record,
+        issuer: other.issuer,
+        clientId: other.clientId,
+      }),
+    ).toBeNull();
+  }
+  // The split between issuer and client cannot be shifted.
+  expect(
+    await agentSessionSeal({
+      ...binding,
+      issuer: 'https://op.example/","agent',
+      clientId: "",
+    }).open({
+      ...record,
+      issuer: 'https://op.example/","agent',
+      clientId: "",
+    }),
+  ).toBeNull();
+  for (const value of [null, undefined, "text", 7])
+    expect(await agentSessionSeal(binding).open(value)).toBeNull();
+  // Sealed contents that are not well-formed secrets do not open either.
+  const nonsense = await agentSessionSeal(binding).seal({ accessToken: 7 } as never);
+  expect(await agentSessionSeal(binding).open(nonsense)).toBeNull();
+});
+
+test("a token the issuer says lives longer than a day is never stored", async () => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  expect(f.stored.values.size).toBe(1);
+  const lifetime =
+    (seconds: number): typeof fetch =>
+    async (input, init) => {
+      const request = new Request(input, init);
+      const response = await f.op.fetch(request);
+      if (request.url !== f.tokenEndpoint) return response;
+      return Response.json({ ...(await response.json()), expires_in: seconds });
+    };
+  const day = MAX_SESSION_LIFETIME_MS / 1000;
+  const long = await forClientCredentials({ ...f.options, fetch: lifetime(day + 3600) });
+  expect((await long.fetch(f.op.root + "private")).status).toBe(200);
+  expect(f.stored.values.size).toBe(0);
+  // Up to a day is stored and restores.
+  await forClientCredentials({ ...f.options, fetch: lifetime(day - 60) });
+  expect(f.stored.values.size).toBe(1);
+  expect(await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint })).not.toBeNull();
+});
+
+test("the longest lifetime accepted on restore is exactly one day by the clock", async () => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  const { record } = await f.stored.only();
+  const at = (now: number) =>
+    restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint, clock: () => now });
+  expect(await at(record.expiresAt - MAX_SESSION_LIFETIME_MS)).not.toBeNull();
+  expect(f.stored.values.size).toBe(1);
+  // One millisecond more could only come from a wrong clock or a forged record.
+  expect(await at(record.expiresAt - MAX_SESSION_LIFETIME_MS - 1)).toBeNull();
+  expect(f.stored.values.size).toBe(0);
+  expect(f.refused).toEqual([]);
+});
+
+/** A store call that never settles, as a stalled network file system or remote store would. */
+const never = () => new Promise<never>(() => {});
+const realSetTimeout = globalThis.setTimeout;
+const fakeTimeouts = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+const settle = async <T>(work: Promise<T>): Promise<T> => {
+  let done = false;
+  const tracked = work.finally(() => {
+    done = true;
+  });
+  tracked.catch(() => {});
+  // Each stalled store call gives up after the timeout; nothing else here waits on a timer.
+  // Real work (key generation, hashing) runs between them, so let the event loop turn as well.
+  for (let round = 0; round < 5000 && !done; round++) {
+    await vi.advanceTimersByTimeAsync(SESSION_STORE_TIMEOUT_MS);
+    await new Promise((resolve) => realSetTimeout(resolve, 2));
+  }
+  expect(done).toBe(true);
+  return await tracked;
+};
+
+test("a store that never answers cannot hang login, renewal or logout", async () => {
+  const f = fixture();
+  const errors: unknown[] = [];
+  const stalled: KvStore = { getItem: never, setItem: never, removeItem: never };
+  const options = {
+    ...f.options,
+    sessionStore: stalled,
+    onSessionStoreError: (error: unknown) => errors.push(error),
+  };
+  fakeTimeouts();
+  const auth = await settle(forClientCredentials(options));
+  expect(await auth.identity()).toMatchObject({ clientId: credentials.clientId });
+  // The removal before the grant and the write after it each timed out and were reported.
+  expect(errors.map((error) => (error as Error).message)).toEqual([
+    "Session store timed out",
+    "Session store timed out",
+  ]);
+  expect((await auth.fetch(f.op.root + "private")).status).toBe(200);
+  // A restore reports the stalled read as a store failure, without a grant.
+  const posts = f.tokenPosts();
+  await expect(settle(restoreClientCredentials(options))).rejects.toThrow(
+    "Session store timed out",
+  );
+  expect(f.tokenPosts()).toBe(posts);
+  // Logout finishes, and says the stored record could not be removed.
+  await expect(settle(auth.logout())).rejects.toThrow("Session store timed out");
+  expect(await auth.identity()).toBeNull();
+});
+
+test("a store call that answers in time is not affected by the timeout, and a late answer is ignored", async () => {
+  const stored = recordingStore();
+  const late = Promise.withResolvers<{} | null>();
+  const session = createAgentSession({
+    store: { ...stored.store, getItem: () => late.promise },
+    issuer: "https://op.example/",
+    ...credentials,
+    clock: Date.now,
+    storeTimeoutMs: 20,
+  });
+  const loading = session.load();
+  await expect(loading).rejects.toThrow("Session store timed out");
+  // The abandoned call settling afterwards, either way, reaches nobody.
+  late.reject(new Error("late failure"));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const prompt = createAgentSession({
+    store: stored.store,
+    issuer: "https://op.example/",
+    ...credentials,
+    clock: Date.now,
+    storeTimeoutMs: 20,
+  });
+  expect(await prompt.load()).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(await prompt.load()).toBeNull();
 });

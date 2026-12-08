@@ -278,10 +278,12 @@ await manager.logout() // aborts in-flight upgrades and fences writes in every t
 
 `ClientCredentialsTokenProvider` generates a fresh non-extractable DPoP key for every grant. A Node
 agent that must resume a session in another process can pass `generateDpopKey(as)` instead: it is
-called once per grant and returns the `CryptoKeyPair` to bind the token to. Keep the private key
-the provider receives non-extractable (generate an extractable pair, retain its JWK, and return a
-non-extractable import, as `importServerDpopKey` does). The pair must be a signing pair with an
-exportable public key; a factory that throws, or returns anything else, fails the grant before the
+called once per grant and returns the `CryptoKeyPair` to bind the token to. Generate an extractable
+pair, retain its JWK, and return a non-extractable import (as `importServerDpopKey` does): the pair
+must be a signing pair with a non-extractable private key and an exportable public key. A factory
+that throws, or returns anything else, fails the grant before the token request is sent. Whether the
+two halves belong together is not checked: a mismatched pair is sent, and the server rejects its
+proof, so the grant fails after the
 token request is sent. Without the option nothing changes. `@jeswr/pod-auth/node` uses this for its
 opt-in `sessionStore`; browser code should not.
 
