@@ -161,6 +161,7 @@ export async function canonicalHash(
         return ["literal", term.value, term.language, term.datatype.value];
       case "DefaultGraph":
         return ["default"];
+      /* v8 ignore next 2 -- @preserve: datasetBytes above already rejected every other term type; this keeps the switch exhaustive */
       default:
         throw new Error("Unsupported sync RDF term.");
     }
