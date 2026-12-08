@@ -86,16 +86,16 @@ export async function requirePrivateDestination(
   url: string,
   guard?: MutationGuard,
 ): Promise<void> {
+  let verified: unknown;
   try {
-    const verified =
+    verified =
       guard && writer.verifyPrivateDestination?.beforeWrite
         ? await writer.verifyPrivateDestination.beforeWrite(url, guard)
         : await writer.verifyPrivateDestination?.(url);
-    if (verified === true) return;
   } catch {
     // Transport and policy errors may contain sensitive values. Refuse without echoing them.
   }
-  throw new PrivateDestinationError(id);
+  if (verified !== true) throw new PrivateDestinationError(id);
 }
 
 /** Confirm a successful write. A refused replacement must preserve earlier records. */

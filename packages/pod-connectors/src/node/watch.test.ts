@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, expect, it, vi } from "vitest";
 import { parseImportArgs } from "./cli.js";
+import { httpStatus, isTransientCause, StateStoreError } from "./errors.js";
 import { watchImports } from "./watch.js";
 
 afterEach(() => vi.useRealTimers());
@@ -67,4 +68,46 @@ it("does not retry an authentication or checkpoint failure", async () => {
     watchImports({ run, minutes: 5, retry: () => false, onError: () => {} }),
   ).rejects.toThrow("safe");
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+// AUTHORED-BY Claude Fable 5.2
+it.each([
+  4,
+  1441,
+  Number.NaN,
+])("refuses a %s minute watch interval before running", async (minutes) => {
+  const run = vi.fn();
+  await expect(watchImports({ minutes, run, onError: vi.fn(), retry: () => true })).rejects.toThrow(
+    "Watch minutes must be between 5 and 1440.",
+  );
+  expect(run).not.toHaveBeenCalled();
+});
+it("jitters the retry delay with the platform random source by default", async () => {
+  const controller = new AbortController();
+  const delays: number[] = [];
+  await expect(
+    watchImports({
+      minutes: 10,
+      signal: controller.signal,
+      run: async () => {
+        throw new Error("transient");
+      },
+      onError: vi.fn(),
+      retry: () => true,
+      sleep: (async (milliseconds: number) => {
+        delays.push(milliseconds);
+        controller.abort(new Error("stopped"));
+      }) as never,
+    }),
+  ).rejects.toThrow("stopped");
+  expect(delays).toHaveLength(1);
+  expect(delays[0]).toBeGreaterThanOrEqual(10 * 0.75 * 60000);
+  expect(delays[0]).toBeLessThanOrEqual(10 * 1.25 * 60000);
+});
+it("classifies untyped values and typed checkpoint failures for retry", () => {
+  expect(httpStatus(null)).toBeUndefined();
+  expect(httpStatus("503")).toBeUndefined();
+  expect(httpStatus({ status: 503 })).toBe(503);
+  expect(isTransientCause(new StateStoreError("checkpoint busy", true))).toBe(true);
+  expect(isTransientCause(new StateStoreError("checkpoint malformed", false))).toBe(false);
 });

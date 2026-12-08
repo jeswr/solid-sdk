@@ -686,3 +686,316 @@ describe("private file vault store", () => {
     await fails(store.list());
   });
 });
+
+describe("file vault store edges (Claude Fable 5.2)", () => {
+  const Message = "Connector vault operation failed.";
+  const errno = (code: string) => Object.assign(new Error(sensitive), { code });
+  const constructFails = (directory: unknown) => {
+    let error: (Error & { cause?: unknown }) | undefined;
+    try {
+      new FileVaultStore(directory as string);
+    } catch (caught) {
+      error = caught as Error;
+    }
+    expect(error).toMatchObject({ name: "ConnectorVaultError", message: Message });
+    expect(error?.cause).toBeUndefined();
+  };
+  const exists = (path: string) =>
+    fs.lstat(path).then(
+      () => true,
+      () => false,
+    );
+  async function withLockFile(stale: boolean) {
+    const f = await fixture();
+    const lock = join(f.directory, `${name}.lock`);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    if (stale) {
+      const old = new Date(Date.now() - 61000);
+      await fs.utimes(lock, old, old);
+    }
+    return { ...f, lock };
+  }
+  /** Reject or pre-empt one fs/promises call when `match` accepts its first argument. */
+  function intercept(
+    method: "lstat" | "open" | "unlink",
+    match: (path: string) => boolean,
+    act: (path: string, call: number) => Promise<void> | void,
+  ) {
+    const original = fs[method] as (...args: unknown[]) => Promise<unknown>;
+    let call = 0;
+    vi.spyOn(fs, method).mockImplementation((async (...args: unknown[]) => {
+      if (match(String(args[0]))) await act(String(args[0]), ++call);
+      return original(...args);
+    }) as never);
+  }
+
+  it("rejects non-string, oversized and over-deep directories without creating anything", async () => {
+    const { root } = await fixture();
+    for (const bad of [7, "x".repeat(4097)]) constructFails(bad);
+    const deep = join(root, ...Array<string>(65).fill("d"));
+    await fs.mkdir(deep, { recursive: true, mode: 0o700 });
+    constructFails(deep);
+    constructFails(join(root, "missing", ...Array<string>(65).fill("n")));
+    expect(await exists(join(root, "missing"))).toBe(false);
+  });
+  it("masks unexpected errors while resolving or creating the directory", async () => {
+    const { root } = await fixture();
+    const target = join(root, "other");
+    vi.spyOn(fsSync, "realpathSync").mockImplementation(() => {
+      throw errno("EACCES");
+    });
+    constructFails(target);
+    vi.restoreAllMocks();
+    vi.spyOn(fsSync, "mkdirSync").mockImplementation(() => {
+      throw errno("EACCES");
+    });
+    constructFails(target);
+    vi.restoreAllMocks();
+    expect(await exists(target)).toBe(false);
+  });
+  it("refuses an existing vault directory that the group can enter", async () => {
+    const { root } = await fixture();
+    const loose = join(root, "loose");
+    await fs.mkdir(loose);
+    await fs.chmod(loose, 0o750);
+    constructFails(loose);
+  });
+  it("bounds the construction-time temp scan and closes the directory", async () => {
+    const { directory } = await fixture();
+    const closeSync = vi.fn();
+    vi.spyOn(fsSync, "opendirSync").mockReturnValue({
+      readSync: () => ({ name: "unrelated" }),
+      closeSync,
+    } as never);
+    constructFails(directory);
+    expect(closeSync).toHaveBeenCalledOnce();
+  });
+  it("tolerates a leftover temp file that vanishes mid-scan, but not an unreadable one", async () => {
+    const { directory } = await fixture();
+    const temp = join(directory, `${name}.${crypto.randomUUID()}.tmp`);
+    await fs.writeFile(temp, "", { mode: 0o600 });
+    const lstatSync = fsSync.lstatSync;
+    let code = "ENOENT";
+    vi.spyOn(fsSync, "lstatSync").mockImplementation(((...args: [string]) => {
+      if (args[0] === temp) throw errno(code);
+      return lstatSync(...args);
+    }) as never);
+    expect(new FileVaultStore(directory)).toBeInstanceOf(FileVaultStore);
+    code = "EACCES";
+    constructFails(directory);
+  });
+
+  it("gives up without running the callback once the lock deadline has passed", async () => {
+    const { store } = await fixture();
+    const base = Date.now();
+    let calls = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (++calls === 1 ? base : base + 70_000));
+    const callback = vi.fn();
+    await fails(store.withLock(id, callback));
+    expect(callback).not.toHaveBeenCalled();
+  });
+  it("gives up on a lock that is still being restored at the deadline, leaving it in place", async () => {
+    const { directory, store, lock } = await withLockFile(false);
+    await fs.link(lock, join(directory, `${name}.lock.${crypto.randomUUID()}.stale`));
+    const base = Date.now();
+    let calls = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (++calls <= 2 ? base : base + 70_000));
+    const callback = vi.fn();
+    await fails(store.withLock(id, callback));
+    expect(callback).not.toHaveBeenCalled();
+    expect(await exists(lock)).toBe(true);
+  });
+  it("masks an unexpected error creating the lock", async () => {
+    const { store } = await fixture();
+    intercept(
+      "open",
+      (path) => path.endsWith(".lock"),
+      () => {
+        throw errno("EACCES");
+      },
+    );
+    await fails(store.withLock(id, async () => "never"));
+  });
+  it("retries at once when the held lock is released before it can be inspected", async () => {
+    const { store, lock } = await withLockFile(false);
+    intercept(
+      "lstat",
+      (path) => path === lock,
+      (path, call) => (call === 1 ? fs.unlink(path) : undefined),
+    );
+    expect(await store.withLock(id, async () => 7)).toBe(7);
+    expect(await exists(lock)).toBe(false);
+  });
+  it("masks an unexpected error inspecting a held lock", async () => {
+    const { store, lock } = await withLockFile(false);
+    intercept(
+      "lstat",
+      (path) => path === lock,
+      () => {
+        throw errno("EACCES");
+      },
+    );
+    await fails(store.withLock(id, async () => "never"));
+    vi.restoreAllMocks();
+    expect(await exists(lock)).toBe(true);
+  });
+  it("retries when a stale lock is removed just before it is claimed, and masks other rename errors", async () => {
+    const { store, lock } = await withLockFile(true);
+    const rename = fs.rename;
+    let code: string | undefined;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to).endsWith(".stale")) {
+        if (code) throw errno(code);
+        await fs.unlink(from);
+      }
+      return rename(from, to);
+    });
+    expect(await store.withLock(id, async () => 7)).toBe(7);
+    const old = new Date(Date.now() - 61000);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    await fs.utimes(lock, old, old);
+    code = "EACCES";
+    await fails(store.withLock(id, async () => "never"));
+    expect(await exists(lock)).toBe(true);
+  });
+  it("retries when the claimed stale file vanishes, and masks other errors inspecting it", async () => {
+    const { directory, store, lock } = await withLockFile(true);
+    let code: string | undefined;
+    intercept(
+      "lstat",
+      (path) => path.endsWith(".stale"),
+      (path) => {
+        if (code) throw errno(code);
+        return fs.unlink(path);
+      },
+    );
+    expect(await store.withLock(id, async () => 7)).toBe(7);
+    expect(await fs.readdir(directory)).toEqual([]);
+    const old = new Date(Date.now() - 61000);
+    await fs.writeFile(lock, "", { mode: 0o600 });
+    await fs.utimes(lock, old, old);
+    code = "EACCES";
+    await fails(store.withLock(id, async () => "never"));
+  });
+  it("masks an unexpected error putting back a live lock it claimed by mistake", async () => {
+    const { store } = await withLockFile(true);
+    const rename = fs.rename;
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      await rename(from, to);
+      // The owner renewed it between the staleness judgement and the claim.
+      if (String(to).endsWith(".stale")) await fs.utimes(to, new Date(), new Date());
+    });
+    vi.spyOn(fs, "link").mockRejectedValue(errno("EACCES"));
+    const callback = vi.fn();
+    await fails(store.withLock(id, callback));
+    expect(callback).not.toHaveBeenCalled();
+  });
+  it("leaves a lock path that no longer names its own lock when releasing", async () => {
+    const { directory, store } = await fixture();
+    const lock = join(directory, `${name}.lock`);
+    const result = await store.withLock(id, async () => {
+      await fs.unlink(lock);
+      await fs.writeFile(lock, "", { mode: 0o600 });
+      return "done";
+    });
+    expect(result).toBe("done");
+    expect(await exists(lock)).toBe(true);
+  });
+
+  it("masks an unexpected error creating the directory chain for an operation", async () => {
+    const { store } = await fixture();
+    vi.spyOn(fs, "mkdir").mockRejectedValue(errno("EACCES"));
+    await fails(store.get(id));
+  });
+  it("refuses a record that grows past the bound while it is read", async () => {
+    const { store, path } = await fixture();
+    await store.put(id, "sealed");
+    const open = fs.open;
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (args[0] === path)
+        vi.spyOn(handle, "read").mockImplementation((async (
+          buffer: Buffer,
+          _o: number,
+          length: number,
+        ) => ({
+          bytesRead: length,
+          buffer,
+        })) as never);
+      return handle;
+    });
+    await fails(store.get(id));
+  });
+  it("bounds directory scans by entries, by lock files and by records", async () => {
+    const { directory, store } = await fixture();
+    const scan = (names: string[]) =>
+      vi.spyOn(fs, "opendir").mockImplementation((async () =>
+        (async function* () {
+          for (const entry of names)
+            yield { name: entry, isSymbolicLink: () => false, isFile: () => true };
+        })()) as never);
+    const temp = `${name}.${crypto.randomUUID()}.tmp`;
+    scan(Array<string>(10_001).fill(temp));
+    await fails(store.list());
+    scan(Array<string>(MAX_VAULT_RECORDS * 2 + 2).fill(`${name}.lock`));
+    await fails(store.list());
+    // Exactly the record cap: listing still works, but a new identity is refused.
+    scan(Array<string>(MAX_VAULT_RECORDS).fill("f".repeat(64)));
+    await fails(store.put(id, "sealed"));
+    vi.restoreAllMocks();
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+  it("lists records while another record's lock file is present", async () => {
+    const { store } = await fixture();
+    await store.put(id, "sealed");
+    expect(await store.withLock(id, () => store.list())).toEqual([id]);
+  });
+  it("masks an unexpected error inspecting a record to delete, and keeps the record", async () => {
+    const { store, path } = await fixture();
+    await store.put(id, "sealed");
+    intercept(
+      "lstat",
+      (candidate) => candidate === path,
+      () => {
+        throw errno("EACCES");
+      },
+    );
+    await fails(store.delete(id));
+    vi.restoreAllMocks();
+    expect(await store.get(id)).toBe("sealed");
+  });
+  it("skips a record deleted during a listing and masks other inspection errors", async () => {
+    const { store, path } = await fixture();
+    await store.put(id, "sealed");
+    let code = "ENOENT";
+    intercept(
+      "lstat",
+      (candidate) => candidate === path,
+      () => {
+        throw errno(code);
+      },
+    );
+    expect(await store.list()).toEqual([]);
+    code = "EACCES";
+    await fails(store.list());
+    vi.restoreAllMocks();
+    // Deleted between the listing's own check and the read.
+    intercept(
+      "lstat",
+      (candidate) => candidate === path,
+      (candidate, call) => (call === 2 ? fs.unlink(candidate) : undefined),
+    );
+    expect(await store.list()).toEqual([]);
+  });
+  it("fails a write whose temporary file cannot be confirmed removed", async () => {
+    const { store } = await fixture();
+    intercept(
+      "unlink",
+      (candidate) => candidate.endsWith(".tmp"),
+      () => {
+        throw errno("EACCES");
+      },
+    );
+    await fails(store.put(id, "sealed"));
+  });
+});

@@ -545,9 +545,10 @@ export async function runTwoWaySync<Op>(
     if (new SyncMetadata(snapshotUrl, dataset, DataFactory).revisionOf !== originalUrl)
       throw new Error("Snapshot revision identity mismatch.");
     const result = copyDataset();
-    for (const quad of dataset)
-      if (quad.subject.termType !== "NamedNode" || quad.subject.value !== snapshotUrl)
-        result.add(quad);
+    for (const quad of dataset) {
+      if (quad.subject.termType === "NamedNode" && quad.subject.value === snapshotUrl) continue;
+      result.add(quad);
+    }
     return result;
   }
   async function snapshotSlug(url: string, version: string, digest: string, trash = false) {
