@@ -6,17 +6,25 @@ import { describe, expect, it } from "vitest";
 import { type MemoryPod, sparseImport, TEST_POD_ROOT } from "./core/testing.js";
 import type { FixtureRoute, IntegrationAdapter } from "./core/types.js";
 import {
+  DigitalDocument,
   MediaItem,
   MusicPlaylist,
   OnlineAccount,
   Organisation,
   SocialMediaPosting,
+  WorkPosition,
 } from "./core/vocab.js";
 import { discordAdapter } from "./discord/adapter.js";
 import { DISCORD_FIXTURES } from "./discord/fixtures.js";
+import { dropboxAdapter } from "./dropbox/adapter.js";
+import { DROPBOX_FIXTURES } from "./dropbox/fixtures.js";
 import { facebookAdapter } from "./facebook/adapter.js";
 import { FACEBOOK_FIXTURES } from "./facebook/fixtures.js";
+import { githubAdapter } from "./github/adapter.js";
+import { GITHUB_FIXTURES } from "./github/fixtures.js";
 import { googlePhotosAdapter } from "./google-photos/adapter.js";
+import { linkedinAdapter } from "./linkedin/adapter.js";
+import { notionAdapter } from "./notion/adapter.js";
 import { pinterestAdapter } from "./pinterest/adapter.js";
 import { PINTEREST_FIXTURES } from "./pinterest/fixtures.js";
 import { redditAdapter } from "./reddit/adapter.js";
@@ -280,5 +288,104 @@ describe("sparse live items", () => {
     const doc = `${root(stravaAdapter)}fitness/activities.ttl`;
     expect(pod.get(doc)).toContain("#activity-7");
     expect(pod.get(doc)).not.toContain("No id");
+  });
+
+  it("Dropbox: counts unusable entries, ignores unknown kinds and keeps a pathless file", async () => {
+    const List = "https://api.dropboxapi.com/2/files/list_folder";
+    const { pod, report } = await sparseImport(
+      dropboxAdapter,
+      DROPBOX_FIXTURES.map((route) =>
+        route.url === List
+          ? {
+              ...route,
+              json: {
+                entries: [
+                  { ".tag": "deleted" },
+                  { ".tag": "folder" },
+                  { ".tag": "symlink", id: "id:link", path_lower: "/link" },
+                  { ".tag": "file", name: "No id.txt", path_lower: "/no id.txt" },
+                  { ".tag": "file", id: "id:pathless", name: "Pathless.txt" },
+                ],
+                cursor: "cursor-1",
+                has_more: false,
+              },
+            }
+          : route,
+      ),
+    );
+    expect(report.skipped).toBe(2);
+    const doc = `${root(dropboxAdapter)}documents/files.ttl`;
+    const subjects = pod
+      .dataset(doc)
+      .getSubjects(null, null, null)
+      .map((subject) => subject.value)
+      .filter((iri) => iri.includes("#file-"));
+    expect(subjects).toHaveLength(1);
+    const file = new DigitalDocument(subjects[0] as string, pod.dataset(doc), DataFactory);
+    expect(file.identifier).toBe("id:pathless");
+    expect(file.name).toBe("Pathless.txt");
+    expect(file.description).toBeUndefined();
+    expect(pod.get(doc)).not.toContain("No id.txt");
+    expect(pod.get(doc)).not.toContain("id:link");
+  });
+
+  it("LinkedIn: a year-only period starts on the first of January", async () => {
+    const { pod } = await sparseImport(linkedinAdapter, [
+      {
+        url: "https://api.linkedin.com/v2/positions",
+        json: {
+          elements: [
+            {
+              id: "p1",
+              title: "Engineer",
+              companyName: "Example Works",
+              description: "",
+              timePeriod: { startDate: { year: 2019 }, endDate: { year: 2021 } },
+            },
+          ],
+        },
+      },
+    ]);
+    const doc = `${root(linkedinAdapter)}work/positions.ttl`;
+    const position = new WorkPosition(`${doc}#position-p1`, pod.dataset(doc), DataFactory);
+    expect(position.startDate).toEqual(new Date("2019-01-01T00:00:00Z"));
+    expect(position.endDate).toEqual(new Date("2021-01-01T00:00:00Z"));
+    expect(description(pod, doc)).toEqual([]);
+  });
+
+  it("Notion: a page whose title property is empty or missing is Untitled", async () => {
+    const page = (id: string, properties: unknown) => ({ object: "page", id, properties });
+    const { pod } = await sparseImport(notionAdapter, [
+      {
+        method: "POST",
+        url: "https://api.notion.com/v1/search",
+        json: {
+          results: [
+            page("a1", { Name: { type: "title", title: [] } }),
+            page("a2", { Name: { type: "title", title: null }, Tags: null }),
+            page("a3", { Name: { type: "title", title: [null, { plain_text: "Named" }] } }),
+          ],
+          has_more: false,
+        },
+      },
+    ]);
+    const doc = `${root(notionAdapter)}documents/pages.ttl`;
+    const names = [...pod.dataset(doc)]
+      .filter((quad) => quad.predicate.value.endsWith("/name"))
+      .map((quad) => quad.object.value)
+      .sort();
+    expect(names).toEqual(["Named", "Untitled", "Untitled"]);
+  });
+
+  it("GitHub: an empty profile body yields an account with no invented identity", async () => {
+    const { pod } = await sparseImport(
+      githubAdapter,
+      withRoute(GITHUB_FIXTURES, "https://api.github.com/user", null),
+    );
+    const doc = `${root(githubAdapter)}work/profile.ttl`;
+    const account = new OnlineAccount(`${doc}#account`, pod.dataset(doc), DataFactory);
+    expect(account.accountServiceHomepage).toBe("https://github.com/");
+    expect(account.accountName).toBeUndefined();
+    expect(account.sourceUrl).toBeUndefined();
   });
 });
