@@ -43,9 +43,9 @@ export default defineConfig({
         "src/whatsapp/**": { branches: 100 },
         "src/youtube/**": { branches: 100 },
         // Ratchet for the whole package (the remaining adapters hold the gap). Measured 98.96%
-        // when set; 98.4 leaves about half a point for adapter work landing from parallel
-        // branches. Raise it as adapter branches are covered, never lower it.
-        branches: 98.4,
+        // (12977/13113) when set; 98.7 leaves about a quarter point for adapter work landing
+        // from parallel branches. Raise it as adapter branches are covered, never lower it.
+        branches: 98.7,
       },
     },
   },
