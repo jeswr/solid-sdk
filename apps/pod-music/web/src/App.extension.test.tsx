@@ -41,6 +41,7 @@ vi.mock("@jeswr/app-session/react", async (original) => ({
 // Stub the music base discovery so the header test resolves a base immediately
 // without driving a live pod fetch.
 vi.mock("./music-base", () => ({
+  discoveryFetch: () => globalThis.fetch,
   discoverMusicBase: () =>
     Promise.resolve({ base: "https://alice.example/music/", isFallback: false }),
 }));

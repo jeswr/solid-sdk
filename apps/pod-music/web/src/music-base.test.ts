@@ -1,7 +1,13 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (discovery fetch)
 import { deriveSession } from "@jeswr/app-session";
-import { describe, expect, it } from "vitest";
-import { discoverMusicBase, isUnderPodRoot, musicBaseFromTracksContainer } from "./music-base";
+import { describe, expect, it, vi } from "vitest";
+import {
+  discoverMusicBase,
+  discoveryFetch,
+  isUnderPodRoot,
+  musicBaseFromTracksContainer,
+} from "./music-base";
 
 describe("musicBaseFromTracksContainer — parent of a registered tracks/ container", () => {
   it("strips a trailing tracks/ segment to yield the music base", () => {
@@ -150,5 +156,58 @@ describe("isUnderPodRoot", () => {
     ["ftp://alice.example/storage/music/", "ftp://alice.example/storage/", false],
   ])("%s under %s → %s", (container, podRoot, expected) => {
     expect(isUnderPodRoot(container, podRoot)).toBe(expected);
+  });
+});
+
+describe("discoveryFetch — the session fetch never leaves the pod root", () => {
+  const root = "https://storage.example/alice/";
+  const routed = () => {
+    const session = vi.fn<typeof fetch>(async () => new Response("session"));
+    const open = vi.fn<typeof fetch>(async () => new Response("public"));
+    return { session, open, fetch: discoveryFetch(root, session, open) };
+  };
+
+  it.each([
+    `${root}settings/publicTypeIndex.ttl`,
+    `${root}profile/card`,
+    root,
+  ])("reads %s with the session fetch", async (url) => {
+    const { session, open, fetch } = routed();
+    const init = { headers: { accept: "text/turtle" } };
+    expect(await (await fetch(url, init)).text()).toBe("session");
+    expect(session).toHaveBeenCalledExactlyOnceWith(url, init);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://evil.example/alice/settings/publicTypeIndex.ttl",
+    "https://storage.example:8443/alice/settings/publicTypeIndex.ttl",
+    "http://storage.example/alice/settings/publicTypeIndex.ttl",
+    "https://storage.example/alice-evil/publicTypeIndex.ttl",
+    "https://storage.example/bob/settings/publicTypeIndex.ttl",
+    "https://storage.example/alice/../bob/publicTypeIndex.ttl",
+    "https://storage.example/alice/%2e%2e/bob/publicTypeIndex.ttl",
+    "https://storage.example/alice/.%2E/bob/publicTypeIndex.ttl",
+    "https://storage.example/alice/x%2F..%2F..%2Fbob/publicTypeIndex.ttl",
+    "https://storage.example/alice/x%5C..%5Cbob/publicTypeIndex.ttl",
+    "https://u:p@storage.example/alice/settings/publicTypeIndex.ttl",
+    "https://storage.example/alice",
+    "/alice/settings/publicTypeIndex.ttl",
+  ])("reads %s with the public fetch", async (url) => {
+    const { session, open, fetch } = routed();
+    expect(await (await fetch(url)).text()).toBe("public");
+    expect(session).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledExactlyOnceWith(url, undefined);
+  });
+
+  it("routes URL and Request inputs by their address", async () => {
+    const { session, open, fetch } = routed();
+    await fetch(new URL(`${root}a.ttl`));
+    await fetch(new Request(`${root}b.ttl`));
+    expect(session).toHaveBeenCalledTimes(2);
+    await fetch(new URL("https://evil.example/a.ttl"));
+    await fetch(new Request("https://evil.example/b.ttl"));
+    expect(session).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
   });
 });

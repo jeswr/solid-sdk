@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Fable 5.2
 //
 // Account switch and discovery notices, with the real shared session provider and gate.
+import { publicFetch } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
 import { ThemeProvider } from "@jeswr/app-shell";
@@ -96,6 +97,8 @@ it("mounts a fresh inbox for the second account and never shows it the first one
     BOB_ROOT,
     expect.anything(),
     fake.auth.fetch,
+    // The credential-free fetch, for a Type Index outside the pod root.
+    publicFetch,
   );
 });
 

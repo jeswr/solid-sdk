@@ -1,5 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
-import type { Profile } from "@jeswr/app-session";
+import { type Profile, publicFetch } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
 import { ThemeProvider } from "@jeswr/app-shell";
@@ -136,6 +136,8 @@ it("passes the shared session fetch through discovery and gallery while preservi
     webId: WEB_ID,
     podRoot: POD_ROOT,
     fetchImpl: fake.auth.fetch,
+    // The credential-free fetch, for a Type Index outside the pod root.
+    publicFetch,
   });
   expect(seams.gallery).toHaveBeenLastCalledWith(
     expect.objectContaining({ fetch: fake.auth.fetch }),

@@ -12,6 +12,7 @@
 // discovery (resolvePhotosRoot — schema:Photograph instanceContainer, else
 // ${podRoot}photos/). Discovery is async, so we show a brief "finding your
 // photos…" state and surface a banner when either fallback is used.
+import { publicFetch } from "@jeswr/app-session";
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { PhotoGallery } from "@jeswr/pod-photos/ui";
@@ -35,7 +36,7 @@ export function App() {
   // fallback is the conventional container, never stranding the gallery on an error.
   const photosRoot: PhotosRoot | null = useSessionResource(
     session,
-    (s) => resolvePhotosRoot({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch }),
+    (s) => resolvePhotosRoot({ webId: s.webId, podRoot: s.podRoot, fetchImpl: fetch, publicFetch }),
     (s) => ({ rootUrl: `${s.podRoot}photos/`, isFallback: true, reason: "unreadable" }),
     [fetch],
   );

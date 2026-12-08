@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (discovery fetch routing)
 import type { Profile } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
@@ -14,6 +15,12 @@ const music = vi.hoisted(() => ({
   stores: vi.fn(),
   findTrackContainers: vi.fn<(webId: string) => Promise<string[]>>(),
   library: undefined as MusicLibraryProps | undefined,
+  publicFetch: vi.fn<typeof fetch>(async () => new Response("public")),
+}));
+// The credential-free fetch the host gives discovery for reads outside the pod root.
+vi.mock("@jeswr/app-session", async (original) => ({
+  ...(await original<typeof import("@jeswr/app-session")>()),
+  publicFetch: music.publicFetch,
 }));
 vi.mock("@jeswr/pod-music", () => ({
   MusicStore: class {
@@ -45,6 +52,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   music.stores.mockClear();
+  music.publicFetch.mockClear();
   music.findTrackContainers.mockReset().mockResolvedValue([`${POD_ROOT}collection/tracks/`]);
   music.library = undefined;
   vi.stubEnv("VITE_HOME_IDP", "https://provider.example/");
@@ -125,7 +133,25 @@ it("restores through the shared provider and passes its fetch to discovery and t
   const { auth } = mount(true);
   await screen.findByText("Your private tracks");
   expect(auth.restore).toHaveBeenCalledTimes(1);
-  expect(music.stores).toHaveBeenCalledWith({ base: `${POD_ROOT}music/`, fetch: auth.fetch });
+  expect(music.stores).toHaveBeenCalledWith({
+    base: `${POD_ROOT}music/`,
+    fetch: expect.any(Function),
+  });
+  // Discovery reads inside the pod root go through the session fetch; a Type Index (or
+  // profile) anywhere else is read without it.
+  const discovery: typeof fetch = music.stores.mock.calls[0][0].fetch;
+  await discovery(`${POD_ROOT}settings/publicTypeIndex.ttl`);
+  expect(auth.fetch).toHaveBeenCalledExactlyOnceWith(
+    `${POD_ROOT}settings/publicTypeIndex.ttl`,
+    undefined,
+  );
+  expect(music.publicFetch).not.toHaveBeenCalled();
+  await discovery("https://elsewhere.example/settings/publicTypeIndex.ttl");
+  expect(auth.fetch).toHaveBeenCalledTimes(1);
+  expect(music.publicFetch).toHaveBeenCalledExactlyOnceWith(
+    "https://elsewhere.example/settings/publicTypeIndex.ttl",
+    undefined,
+  );
   expect(music.findTrackContainers).toHaveBeenCalledWith(WEB_ID);
   expect(music.library).toMatchObject({ base: `${POD_ROOT}collection/`, fetch: auth.fetch });
   expect(globalThis.fetch).toBe(ambient);
@@ -242,6 +268,17 @@ it("drops the first account's pending discovery and library when another account
   expect(music.library).toMatchObject({ base: `${BOB_ROOT}library/` });
   expect(music.stores).toHaveBeenLastCalledWith({
     base: `${BOB_ROOT}music/`,
-    fetch: fake.auth.fetch,
+    fetch: expect.any(Function),
   });
+  // Bob's discovery fetch is confined to Bob's root: Alice's root gets no session fetch.
+  const discovery: typeof fetch = music.stores.mock.lastCall?.[0].fetch;
+  fake.auth.fetch.mockClear();
+  await discovery(`${BOB_ROOT}settings/publicTypeIndex.ttl`);
+  expect(fake.auth.fetch).toHaveBeenCalledTimes(1);
+  await discovery(`${POD_ROOT}settings/publicTypeIndex.ttl`);
+  expect(fake.auth.fetch).toHaveBeenCalledTimes(1);
+  expect(music.publicFetch).toHaveBeenCalledExactlyOnceWith(
+    `${POD_ROOT}settings/publicTypeIndex.ttl`,
+    undefined,
+  );
 });
