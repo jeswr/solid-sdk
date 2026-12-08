@@ -53,6 +53,24 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 const CSP_RECORDER = `(() => {
   if (window.__mob07bCsp) return;
+  // Path trail across documents and client navigations (paths only, never a query or fragment),
+  // printed when a route expectation fails.
+  const trail = (path) => {
+    try {
+      const list = JSON.parse(sessionStorage.getItem("__mob07bTrail") || "[]");
+      list.push(String(path).split(/[?#]/)[0]);
+      sessionStorage.setItem("__mob07bTrail", JSON.stringify(list.slice(-20)));
+    } catch {}
+  };
+  trail(location.pathname);
+  for (const name of ["pushState", "replaceState"]) {
+    const original = history[name].bind(history);
+    history[name] = (state, title, url) => {
+      const result = original(state, title, url);
+      trail(location.pathname);
+      return result;
+    };
+  }
   const seen = [];
   Object.defineProperty(window, "__mob07bCsp", { value: seen });
   document.addEventListener("securitypolicyviolation", (event) => {
@@ -956,6 +974,15 @@ async function trustedRun(tlsDir) {
     await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
     await app.command("Page.navigate", { url: "https://localhost/" });
     const signInLink = `[...document.querySelectorAll('a[href^="/signin"]')].find((a) => a.getClientRects().length)`;
+    report.offlineTrail = { failures: [] };
+    const trailProbe = setInterval(() => {
+      app
+        ?.evaluate(`sessionStorage.getItem("__mob07bTrail")`)
+        .then((value) => {
+          if (typeof value === "string") report.offlineTrail.failures = [`trail ${value}`];
+        })
+        .catch(() => {});
+    }, 2000);
     const start = await poll(
       "offline welcome page",
       () =>
@@ -965,7 +992,8 @@ async function trustedRun(tlsDir) {
           return { path: location.pathname, id: window.__mob07bNav, online: navigator.onLine };
         })()`),
       60000,
-    );
+    ).finally(() => clearInterval(trailProbe));
+    report.offlineTrail = undefined;
     await app.evaluate(`(${signInLink}.click(), true)`);
     const signIn = await poll(
       "offline sign-in card",
