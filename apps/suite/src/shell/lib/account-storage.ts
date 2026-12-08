@@ -42,7 +42,9 @@ export function readAccountPreference(
 
 /**
  * Forget the app preferences of one signed-out account (its legacy WebID-scoped Mail key
- * included), or, with no account, every account's and the device-wide legacy values.
+ * included), or, with no account, every account's values. Either way the device-wide legacy
+ * values go too: they record no owner, so a value no account has claimed by now could
+ * otherwise pass to whoever signs in next.
  */
 export function clearAccountPreferences(
   storage: Pick<Storage, "length" | "key" | "removeItem">,
@@ -51,6 +53,7 @@ export function clearAccountPreferences(
   if (account) {
     for (const base of BASES) storage.removeItem(accountPreferenceKey(base, account.id));
     storage.removeItem(legacyMailAccountKey(account.webId));
+    for (const base of BASES) storage.removeItem(base);
     return;
   }
   for (let index = storage.length - 1; index >= 0; index--) {

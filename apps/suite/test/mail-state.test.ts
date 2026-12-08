@@ -163,13 +163,31 @@ it("keys the mail account by the active suite account and migrates the older Web
   await act(() => context.setAccount("work"));
   expect(localStorage.getItem(mailAccountKey(webId, "two"))).toBe("work");
   await second.unmount();
-  // An active account for another WebID (mid-switch) never takes this session's choice.
+  // An active account for another WebID (mid-switch) never takes this session's choice, and
+  // with no owning account the choice stays in memory: no WebID-scoped key is read or written.
+  localStorage.setItem(mailAccountKey(webId), "work");
+  const before = { ...localStorage };
   const stale = await mount(within(suiteAccount("three", "https://other.example/#me")));
   await settle(() => threads.data !== undefined);
-  await act(() => context.setAccount("imported"));
-  expect(localStorage.getItem(mailAccountKey(webId, "three"))).toBeNull();
-  expect(localStorage.getItem(mailAccountKey(webId))).toBe("imported");
+  expect(context.account).toBe("imported");
+  await act(() => context.setAccount("work"));
+  expect(context.account).toBe("work");
+  expect({ ...localStorage }).toEqual(before);
   await stale.unmount();
+  // Same WebID, other storage (a Solid and an extension account sharing a WebID mid-switch):
+  // the choice is not written under that account either.
+  const sibling = await mount(
+    within({ ...suiteAccount("extension-one"), storageUrl: "https://other.example/" }),
+  );
+  await settle(() => threads.data !== undefined);
+  await act(() => context.setAccount("imported"));
+  expect(localStorage.getItem(mailAccountKey(webId, "extension-one"))).toBeNull();
+  expect({ ...localStorage }).toEqual(before);
+  await sibling.unmount();
+  // Without a provider the WebID-scoped key is still used.
+  const standalone = await mount(h(MailProvider, { session, children: h(Probe) }));
+  await settle(() => context.account === "work");
+  await standalone.unmount();
 });
 it("keeps a newer star intention visible when an earlier conditional write fails", async () => {
   const { view } = await setup();

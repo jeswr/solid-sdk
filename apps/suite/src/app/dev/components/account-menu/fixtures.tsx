@@ -93,7 +93,9 @@ export function AccountMenuFixture() {
       </div>
       <p>
         Two accounts are signed in; {value.active?.name ?? "no account"} is active. Open the menu to
-        switch accounts or sign out. Changes stay on this page.
+        switch accounts or sign out. Switching and signing out change only this fixture's state,
+        never stored accounts, but the menu then navigates as it does in the app (to Home, or to
+        Welcome when no account is left).
       </p>
       <TooltipProvider>
         <div className="fixture-row">

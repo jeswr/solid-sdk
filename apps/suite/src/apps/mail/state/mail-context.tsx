@@ -74,15 +74,22 @@ export function MailProvider({ session, children }: { session: PodSession; child
     versionRef.current++;
     setVersion(versionRef.current);
   }, []);
-  // Only the active account whose WebID this session is for owns the choice (a switch may
-  // publish the new active account a render before the new session arrives).
-  const active = useOptionalAccounts()?.active;
-  const accountId = active && active.webId === session.webId ? active.id : undefined;
-  const accountKey = mailAccountKey(session.webId, accountId);
+  // Only the active account this session is for (same WebID and storage) owns the choice: a
+  // switch may publish the new active account a render before the new session arrives, and a
+  // Solid and an extension account can share a WebID. With a provider but no owning account the
+  // choice stays in memory; the WebID-scoped key is used only without a provider.
+  const accounts = useOptionalAccounts();
+  const active = accounts?.active;
+  const accountId =
+    active && active.webId === session.webId && active.storageUrl === session.storageUrl
+      ? active.id
+      : undefined;
+  const accountKey = accountId || !accounts ? mailAccountKey(session.webId, accountId) : undefined;
   const setAccount = useCallback(
     (value: string) => {
       accountChoice.current++;
       choose(value);
+      if (!accountKey) return;
       try {
         localStorage.setItem(accountKey, value);
       } catch {
@@ -111,7 +118,9 @@ export function MailProvider({ session, children }: { session: PodSession; child
                 legacyMailAccountKey(session.webId),
                 MAIL_ACCOUNT_KEY,
               ])
-            : localStorage.getItem(accountKey);
+            : accountKey
+              ? localStorage.getItem(accountKey)
+              : null;
         } catch {
           /* Use the first account. */
         }

@@ -9,6 +9,8 @@ import {
 } from "@/shell/lib/account-storage";
 import { useOptionalAccounts } from "@/shell/session/accounts-context";
 
+const EMPTY: readonly string[] = [];
+
 function parseStarred(raw: string | null): string[] {
   try {
     const value: unknown = JSON.parse(raw ?? "[]");
@@ -21,42 +23,58 @@ function parseStarred(raw: string | null): string[] {
 }
 
 /**
- * Local adapter until account preferences are available. Stars belong to the active account;
- * without an accounts provider (standalone previews) the device-wide key is used.
+ * Local adapter until account preferences are available. Stars belong to the active account.
+ * Without an accounts provider (standalone previews) the device-wide key is used. With a
+ * provider but no active account (restoring, or mid-switch) stars are kept in memory only, so
+ * no unattributed key is read or written.
  */
 export function useStarred() {
-  const accountId = useOptionalAccounts()?.active?.id;
-  const key = accountId ? accountPreferenceKey(DOCS_STARRED_KEY, accountId) : DOCS_STARRED_KEY;
-  const [starred, setStarred] = useState<readonly string[]>([]);
+  const accounts = useOptionalAccounts();
+  const accountId = accounts?.active?.id;
+  const key = accountId
+    ? accountPreferenceKey(DOCS_STARRED_KEY, accountId)
+    : accounts
+      ? undefined
+      : DOCS_STARRED_KEY;
+  // The list is held with the key it was read for: after a switch, the previous account's
+  // list is never shown or written under the next account's key.
+  // `null` marks a list not yet read; `undefined` is the memory-only state.
+  const [state, setState] = useState<{ key: string | null | undefined; list: readonly string[] }>({
+    key: null,
+    list: [],
+  });
   useEffect(() => {
     const read = () => {
+      let list: string[] = [];
       try {
-        setStarred(
-          parseStarred(
-            accountId
-              ? readAccountPreference(localStorage, DOCS_STARRED_KEY, accountId)
-              : localStorage.getItem(DOCS_STARRED_KEY),
-          ),
-        );
+        if (accountId)
+          list = parseStarred(readAccountPreference(localStorage, DOCS_STARRED_KEY, accountId));
+        else if (key) list = parseStarred(localStorage.getItem(key));
       } catch {
-        setStarred([]);
+        /* Start empty when storage is unavailable. */
       }
+      setState({ key, list });
     };
     read();
+    if (!key) return;
     addEventListener("storage", read);
     return () => removeEventListener("storage", read);
-  }, [accountId]);
+  }, [accountId, key]);
   const toggle = (url: string) =>
-    setStarred((current) => {
-      const next = current.includes(url)
-        ? current.filter((item) => item !== url)
-        : [...current, url];
-      try {
-        localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        /* Memory-only when storage is unavailable. */
+    setState((current) => {
+      // Ignore a toggle until this key's list has been read.
+      if (current.key !== key) return current;
+      const next = current.list.includes(url)
+        ? current.list.filter((item) => item !== url)
+        : [...current.list, url];
+      if (key) {
+        try {
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          /* Memory-only when storage is unavailable. */
+        }
       }
-      return next;
+      return { key, list: next };
     });
-  return { starred, toggle };
+  return { starred: state.key === key ? state.list : EMPTY, toggle };
 }

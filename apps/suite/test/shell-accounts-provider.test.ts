@@ -425,6 +425,20 @@ it("removes an account whose backend cannot renew a lost session, instead of ask
   }
 });
 
+it("drops device-wide legacy preferences when the only account signs out", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: one.id, accounts: [one] }));
+  // Written by an older build and never migrated (Docs and Mail were not opened).
+  localStorage.setItem("suite.docs.starred", '["https://pod.example/private"]');
+  localStorage.setItem("suite.mail.account", "work");
+  await mount(h(AccountsProvider, { backends: [backend(one)], children: h(Probe) }));
+  expect(accounts.status).toBe("ready");
+  await act(() => accounts.signOut(one.id));
+  expect(accounts.accounts).toEqual([]);
+  expect(localStorage.getItem("suite.docs.starred")).toBeNull();
+  expect(localStorage.getItem("suite.mail.account")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBeNull();
+});
+
 it("signs out, rather than expiring, when the only account's unrenewable session is lost", async () => {
   localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
   const only = removable(two);
@@ -443,6 +457,7 @@ it("forgets a remembered account that its unrenewable backend did not restore", 
     "suite.accounts.v1",
     JSON.stringify({ activeId: two.id, accounts: [one, two] }),
   );
+  localStorage.setItem("suite.docs.starred", "[]");
   await mount(h(AccountsProvider, { backends: [first, gone.session], children: h(Probe) }));
   expect(accounts.accounts).toEqual([one]);
   expect(accounts.active).toEqual(one);
@@ -451,6 +466,7 @@ it("forgets a remembered account that its unrenewable backend did not restore", 
   expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
   expect(localStorage.getItem("suite.docs.starred.v1.two")).toBeNull();
   expect(localStorage.getItem("suite.docs.starred.v1.one")).toBe("[]");
+  expect(localStorage.getItem("suite.docs.starred")).toBeNull();
   expect(gone.session.signOut).not.toHaveBeenCalled();
 });
 
