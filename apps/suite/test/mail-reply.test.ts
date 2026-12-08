@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
@@ -170,6 +171,27 @@ describe("own addresses", () => {
     );
     expect(await readOwnerAddresses(client.store, mailRoot)).toHaveLength(MAX_OWNER_ADDRESSES);
   });
+  it("shows the account's own addresses as me in lists, conversations and search", async () => {
+    const { client, thread } = await setup();
+    const inbox = folderIriFromKey(client.root(account), "inbox");
+    const row = (await client.threads(account, inbox)).items.find((item) => item.iri === thread)!;
+    expect(row.participants).toContain("me");
+    expect(row.participants).not.toContain("Sam Owner");
+    const view = await client.thread(thread);
+    expect(view.messages[0]).toMatchObject({
+      from: "Mira Vale <mira@example.org>",
+      to: ["me <sam@example.net>"],
+    });
+    const found = await client.search(account, "rota");
+    expect(found[0]?.participants).toContain("me");
+    // The label is display only: when the account can't be read, names are shown as stored.
+    const load = client.store.load.bind(client.store);
+    vi.spyOn(client.store, "load").mockImplementation(async (url, optional) => {
+      if (url === accountDocument(client.root(account))) throw new MailError("http", 503);
+      return load(url, optional);
+    });
+    expect((await client.thread(thread)).messages[0]?.to).toEqual(["Sam Owner <sam@example.net>"]);
+  });
   it("does not fail an import when own addresses can't be saved", async () => {
     const pod = createDemoPod({ root });
     const client = new MailClient(pod.fetch, root);
@@ -207,6 +229,8 @@ describe("reply prefill", () => {
     const forward = await replyPrefill(client, first, "forward");
     expect(forward).toMatchObject({ to: [], cc: [], subject: "Fwd: Garden rota" });
     expect(forward.inReplyTo).toBeUndefined();
+    expect(forward.carries).toBe(0);
+    expect(one.carries).toBeUndefined();
     expect(forward.text).toContain("Forwarded message");
   });
   it("answers one's own Sent mail to its recipients; unknown aliases stay", async () => {

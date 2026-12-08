@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { describe, expect, it, vi } from "vitest";
 import { MailClient } from "../src/apps/mail/lib/client";
 import {
@@ -57,6 +58,74 @@ describe("draft attachments", () => {
     await client.discardDraft(next);
     expect((await pod.fetch(second?.url as string)).status).toBe(404);
     expect((await pod.fetch(first?.url as string)).status).toBe(404);
+  });
+  it("carries a message's files onto a forward draft, skipping one that can't be read", async () => {
+    const { client, pod, saved } = await setup();
+    let source = await client.attachToDraft(saved, file("notes.txt"));
+    source = await client.attachToDraft(source, file("map.png", "png", "image/png"));
+    const forward = await client.saveDraft(account, { ...input, subject: "Fwd: Photos" });
+    const result = await client.carryAttachments(forward, saved.iri);
+    expect(result).toMatchObject({ carried: 2, skipped: 0 });
+    const copy = await client.draft(forward.iri);
+    expect(copy.etag).toBe(result.draft.etag);
+    expect(copy.attachments).toEqual([
+      expect.objectContaining({ name: "notes.txt", contentType: "text/plain", size: 5 }),
+      expect.objectContaining({ name: "map.png", contentType: "image/png", size: 3 }),
+    ]);
+    // The copies are the draft's own files: the original keeps its files.
+    const original = await client.draft(saved.iri);
+    expect(copy.attachments[0]?.url).not.toBe(original.attachments[0]?.url);
+    expect(await (await pod.fetch(copy.attachments[1]?.url as string)).text()).toBe("png");
+    // A file that is gone is skipped; the others still carry.
+    await pod.fetch(original.attachments[0]?.url as string, { method: "DELETE" });
+    const second = await client.saveDraft(account, input);
+    const partial = await client.carryAttachments(second, saved.iri);
+    expect(partial).toMatchObject({ carried: 1, skipped: 1 });
+    expect((await client.draft(second.iri)).attachments.map((a) => a.name)).toEqual(["map.png"]);
+    // A draft that changed elsewhere stops the copy; another account's message is refused.
+    await expect(client.carryAttachments(second, saved.iri)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    const other = await client.saveDraft("work", input);
+    await expect(client.carryAttachments(other, saved.iri)).rejects.toThrow("same account");
+  });
+  it("sweeps files left behind by a failed attach or removal when the draft is discarded", async () => {
+    const { client, pod, saved } = await setup();
+    const id = saved.iri.split("messages/")[1]?.replace(".ttl#it", "") as string;
+    const name = (index: number) => `${root}mail/attachments/personal/${id}-${index}`;
+    const put = (url: string) =>
+      pod.fetch(url, { method: "PUT", headers: { "content-type": "text/plain" }, body: "old" });
+    // Left by an earlier failed attach (0), the listed file (1), left by a failed removal (2, 3),
+    // and one too far past the listed files to be this draft's leftover by the naming rule (4).
+    await put(name(0));
+    const next = await client.attachToDraft(saved, file("kept.txt"));
+    expect((await client.draft(saved.iri)).attachments[0]?.url).toBe(name(1));
+    for (const index of [2, 3, 4]) await put(name(index));
+    const neighbour = `${root}mail/attachments/personal/${id}x-0`;
+    await put(neighbour);
+    // A leftover that still can't be deleted does not fail the discard.
+    const fetch = pod.fetch;
+    const flaky = new MailClient(
+      async (input, init) =>
+        init?.method === "DELETE" && String(input) === name(2)
+          ? new Response(null, { status: 500 })
+          : fetch(input, init),
+      root,
+      `${root}profile/card#me`,
+      "demo",
+    );
+    await flaky.discardDraft(next);
+    for (const index of [0, 1, 3]) expect((await pod.fetch(name(index))).status).toBe(404);
+    expect((await pod.fetch(name(2))).status).toBe(200);
+    expect((await pod.fetch(name(4))).status).toBe(200);
+    expect((await pod.fetch(neighbour)).status).toBe(200);
+    // A draft with no files still clears a leftover at the first names.
+    const empty = await client.saveDraft(account, input);
+    const emptyId = empty.iri.split("messages/")[1]?.replace(".ttl#it", "") as string;
+    const first = `${root}mail/attachments/personal/${emptyId}-0`;
+    await put(first);
+    await client.discardDraft(empty);
+    expect((await pod.fetch(first)).status).toBe(404);
   });
   it("refuses large files, too many files and stale versions", async () => {
     const { client, saved } = await setup();

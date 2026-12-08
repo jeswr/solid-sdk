@@ -126,6 +126,12 @@ export class ChatOutbox {
      * rebuild) was cut short by the rebuild, not refused: it stays pending.
      */
     private session: () => unknown = () => undefined,
+    /**
+     * A waiting or failed row left the queue without this tab delivering or discarding it:
+     * another tab did. The timeline should be read again, since this tab has no copy of the
+     * message that was sent (#601 F8).
+     */
+    private onPeerSettled?: () => void,
   ) {}
   snapshot = (): Outgoing[] => this.entries;
   subscribe = (listener: () => void): (() => void) => {
@@ -247,6 +253,13 @@ export class ChatOutbox {
     for (const id of this.undecodable) if (!live.has(id)) this.undecodable.delete(id);
     const decoded = new Set(entries.map((entry) => entry?.id));
     for (const id of this.settled) if (!decoded.has(id)) this.settled.delete(id);
+    const settledElsewhere = this.entries.some(
+      (entry) =>
+        entry.queueId !== undefined &&
+        entry.status !== undefined &&
+        !live.has(entry.queueId) &&
+        !this.removing.has(entry.id),
+    );
     const kept = this.entries.filter((entry) => !entry.queueId || !entry.status);
     const byId = new Map(kept.map((entry) => [entry.id, entry]));
     for (const entry of entries)
@@ -258,6 +271,7 @@ export class ChatOutbox {
       )
         byId.set(entry.id, entry);
     this.update([...byId.values()]);
+    if (settledElsewhere) this.onPeerSettled?.();
   }
   /**
    * Whether solid-offline can replay this entry: it replays only within the user's storage, the

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // biome-ignore-all lint/style/noNonNullAssertion: Tests establish fixture entries before use.
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -166,6 +167,67 @@ it("forwards without recipients and shows a plain message for a missing or bad r
     expect(missing.host.textContent).toContain("This message isn't here any more");
     await missing.unmount();
   }
+});
+
+it("carries the original message's files onto a forward when the draft is first saved", async () => {
+  let source = await client.saveDraft("personal", {
+    to: ["bob@example.org"],
+    cc: [],
+    subject: "Plans",
+    text: "See attached.",
+  });
+  source = await client.attachToDraft(source, new File(["a"], "plan.txt", { type: "text/plain" }));
+  source = await client.attachToDraft(source, new File(["bc"], "map.txt", { type: "text/plain" }));
+  const open = async () => {
+    mocks.params = new URLSearchParams({ reply: encodeRef(source.iri), mode: "forward" });
+    const view = await mount(h(ComposePage));
+    await settle();
+    return view;
+  };
+  const savedDraft = () => {
+    const href = mocks.router.replace.mock.calls.at(-1)?.[0] as string;
+    return decodeRef(new URLSearchParams(href.split("?")[1]).get("draft") as string);
+  };
+  const view = await open();
+  expect(view.host.textContent).toContain(
+    "The original message's 2 files are attached when you save this draft.",
+  );
+  await click(button(view.host, "Save draft"));
+  await settle();
+  expect((await client.draft(savedDraft())).attachments.map((file) => file.name)).toEqual([
+    "plan.txt",
+    "map.txt",
+  ]);
+  expect(view.host.textContent).not.toContain("are attached when you save");
+  expect(view.host.textContent).toContain("plan.txt");
+  expect(mocks.toast).not.toHaveBeenCalledWith(expect.stringContaining("couldn't be attached"));
+  await view.unmount();
+  // Files that can't be copied are reported; the draft is still saved.
+  const carry = vi.spyOn(client, "carryAttachments");
+  carry.mockImplementationOnce(async (draft) => ({ draft, carried: 1, skipped: 1 }));
+  const partial = await open();
+  await click(button(partial.host, "Save draft"));
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "1 file from the original message couldn't be attached.",
+  );
+  await partial.unmount();
+  carry.mockRejectedValueOnce(new MailError("http", 500));
+  const failed = await open();
+  await click(button(failed.host, "Save draft"));
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "2 files from the original message couldn't be attached.",
+  );
+  expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
+  await failed.unmount();
+  // One file reads in the singular.
+  await client.detachFromDraft(source, (await client.draft(source.iri)).attachments[1]!.url);
+  const single = await open();
+  expect(single.host.textContent).toContain(
+    "The original message's file is attached when you save this draft.",
+  );
+  await single.unmount();
 });
 
 it("suggests people from recent mail and completes the typed address by keyboard", async () => {

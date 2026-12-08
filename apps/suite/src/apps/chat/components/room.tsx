@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   AlertDialog,
@@ -141,6 +142,10 @@ function MemberAvatar({ webId }: { webId: string }) {
     </li>
   );
 }
+/** Days of a room's history a thread loads from the day it started. */
+const THREAD_HISTORY_DAYS = 7;
+/** Weeks a thread opened from a reply may read while following it to its first message. */
+const THREAD_HISTORY_HOPS = 3;
 /** The route of a room, or of one of its threads. */
 export function roomHref(url: string, thread?: string): string {
   const room = `/chat/r/${encodeRef(url)}`;
@@ -216,6 +221,53 @@ export function RoomView({
     historyRequest.current = true;
     messages.loadOlder();
   }, [seek, messageId, messages.data, messages.status, messages.loadOlder]);
+  // A link to a reply opens the thread it belongs to, which shows the reply in context.
+  const linkedReply =
+    messageId !== undefined &&
+    thread === undefined &&
+    messages.data?.messages.find((message) => message.id === messageId)?.inReplyTo !== undefined;
+  useEffect(() => {
+    if (linkedReply && messageId !== undefined) router.replace(roomHref(url, messageId));
+  }, [linkedReply, messageId, router, url]);
+  // A thread that started before the loaded history loads the week it started in itself, so an
+  // old thread opens with its first message and its first replies.
+  const [threadHistory, setThreadHistory] = useState<{ thread: string; messages: Message[] }>();
+  const refreshed = messages.data;
+  useEffect(() => {
+    if (typeof thread !== "string" || exhausted !== thread || !refreshed) return;
+    const controller = new AbortController();
+    void (async () => {
+      const found = new Map<string, Message>();
+      // Opened from a reply, the message it answers names the day to read next (bounded).
+      let target = thread;
+      for (let hop = 0; hop < THREAD_HISTORY_HOPS; hop++) {
+        const day = /\/(\d{4})\/(\d{2})\/(\d{2})\.ttl#/.exec(target);
+        if (!day) break;
+        const since = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])));
+        try {
+          const page = await client.messages(url, {
+            since,
+            before: new Date(since.getTime() + (THREAD_HISTORY_DAYS - 1) * 86400000),
+            days: THREAD_HISTORY_DAYS,
+            signal: controller.signal,
+          });
+          for (const message of page.messages) found.set(message.id, message);
+        } catch {
+          break;
+        }
+        let first = found.get(target);
+        for (let step = 0; step < found.size && first?.inReplyTo !== undefined; step++) {
+          const parent = found.get(first.inReplyTo);
+          if (!parent) break;
+          first = parent;
+        }
+        if (first?.inReplyTo === undefined) break;
+        target = first.inReplyTo;
+      }
+      if (!controller.signal.aborted) setThreadHistory({ thread, messages: [...found.values()] });
+    })();
+    return () => controller.abort();
+  }, [client, exhausted, refreshed, thread, url]);
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
@@ -305,15 +357,22 @@ export function RoomView({
     setDeleteModeration(message.author !== session.webId);
     setDeleting(message);
   };
+  // The thread pane also sees the thread's own week; the room's timeline stays continuous.
+  const own = threadHistory && threadHistory.thread === thread ? threadHistory.messages : undefined;
+  const threadList = own?.length
+    ? [...new Map([...own, ...list].map((message) => [message.id, message])).values()].sort(
+        (a, b) => (a.published ?? "").localeCompare(b.published ?? "") || a.id.localeCompare(b.id),
+      )
+    : list;
   const threadRoot =
-    typeof thread === "string" ? (threadRoots(list).get(thread) ?? thread) : undefined;
-  const rootMessage = list.find((message) => message.id === threadRoot);
+    typeof thread === "string" ? (threadRoots(threadList).get(thread) ?? thread) : undefined;
+  const rootMessage = threadList.find((message) => message.id === threadRoot);
   const threadState =
     thread === null
       ? "invalid"
       : rootMessage && rootMessage.inReplyTo === undefined
         ? "ready"
-        : rootMessage || exhausted === thread || messages.status === "error"
+        : rootMessage || (exhausted === thread && own) || messages.status === "error"
           ? "missing"
           : "loading";
   const roomPane = (
@@ -505,7 +564,7 @@ export function RoomView({
         key={threadRoot ?? ""}
         url={url}
         root={threadRoot ?? ""}
-        messages={list}
+        messages={threadList}
         outgoing={send.data}
         state={threadState}
         canRewrite={canRewrite}
