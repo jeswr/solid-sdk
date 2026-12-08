@@ -7,6 +7,7 @@ description: Use when integrating @jeswr/pod-auth login, multi-account managers,
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Work with `@jeswr/pod-auth`
 
@@ -30,7 +31,7 @@ refresh CAS and durable retirement. Signing keys are imported non-extractable; b
 | `@jeswr/pod-auth` | `createPodAuth`, credential-bounded fetch, UI hooks and session lifecycle |
 | `@jeswr/pod-auth/react` | Optional `PodAuthProvider` / `usePodAuth` lifecycle mirror |
 | `@jeswr/pod-auth/accounts` | `createAccountManager`, independent account sessions, local switching and restore |
-| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
+| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; opt-in `sessionStore`, `restoreClientCredentials` and `fileSessionStore`; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
 | `@jeswr/pod-auth/testing` | Node-only mock OP, mock LWS AS and memory store |
 | `@jeswr/pod-auth/directory` | Provider metadata, WebID/provider address resolution and recent providers |
 | `@jeswr/pod-auth/registration` | CSS v7 self-registration, previews, progress and typed partial failures |
@@ -350,8 +351,33 @@ Use identity presence for authentication; agent identities may have no WebID.
 
 `forClientCredentials` establishes a DPoP service session; `forCid` resolves an existing LWS CID and
 signs its self-issued subject JWT. Both require non-empty explicit static boundary roots and keep
-credentials in memory. They establish identity before returning. Client credentials report their
+credentials in memory by default. They establish identity before returning. Client credentials report their
 configured client identifier as subject; never infer a WebID from an opaque token.
+
+Client-credentials persistence is strictly opt-in (`sessionStore`, README "Keeping a
+client-credentials session across processes"). Keep these invariants:
+
+- No `sessionStore`: the engine generates the DPoP key non-extractable and nothing is written. Only
+  with a store does `agent-session.ts` generate an extractable ES256 pair, export the private JWK
+  once, hand the engine a non-extractable import through `generateDpopKey`, and drop the JWK once
+  the token is written. This lets a store reader use the token until expiry; say so to users.
+- The record holds issuer, client ID, access token, expiry and the private JWK, keyed by a hash of
+  issuer and client ID. Never the client secret, a CID key, a WebID, roots or "verified" claims.
+- `restoreClientCredentials` never grants: it validates the record against the options (exact
+  issuer and client, shape, more than the engine's 30 s margin left by `clock`, matching key
+  halves), runs discovery, seeds the engine's token cache and upgrades once while the key factory
+  refuses to make a key. No usable session is `null`; bad records are deleted; a failed discovery
+  keeps the record. Identity and boundary come only from the options. Do not add a login fallback
+  or call it from `PodAuth.restore()`.
+- The engine cache is the single writer: its `setItem` persists every new token (including
+  automatic renewal), `removeItem` deletes a rejected or expired one, `clear` (logout) deletes the
+  record inside the fence supersession. Store failures never break login or fetch
+  (`onSessionStoreError`); a failed read rejects restore and a failed removal rejects `logout()`
+  after cleanup, with the store's own error. Never put token or key text in an error.
+- `fileSessionStore`: 0600 file, 0700 created parents, temp-file-plus-rename writes, refuses links,
+  non-regular files, wider modes, other owners (POSIX), oversized and foreign files, and never
+  overwrites a file it did not write. Windows skips the mode and owner checks (documented).
+- CID agents do not persist; `forCid` rejects `sessionStore`.
 
 CID mode, also available through core `lws.subject.cid`, requires a caller-owned non-extractable
 ES256 private key. Resolve without credentials/redirects, authorize the exact same-document

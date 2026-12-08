@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # @jeswr/pod-auth
 
@@ -761,6 +762,78 @@ const agent = await forCid({
 Node factories accept an optional trusted `fetch`, captured at construction without changing
 `globalThis.fetch`. Protocol endpoint and loopback checks still apply on every hop.
 
+### Keeping a client-credentials session across processes (`sessionStore`)
+
+By default a Node agent keeps everything in memory and its DPoP key is generated non-extractable,
+so a new process always requests a new token. Passing `sessionStore` is the opt-in to change that:
+
+```ts
+import {
+  fileSessionStore, forClientCredentials, restoreClientCredentials,
+} from '@jeswr/pod-auth/node';
+
+const options = {
+  issuer: 'https://op.example/', clientId, clientSecret,
+  boundary: ['https://pod.example/agent/'],
+  sessionStore: fileSessionStore('/var/lib/my-agent/session.json'),
+};
+// Resume the stored session if there is one; otherwise log in (which stores the new one).
+const agent = (await restoreClientCredentials(options)) ?? (await forClientCredentials(options));
+```
+
+**The trade-off.** Resuming means the DPoP private key has to leave the process. With
+`sessionStore`, pod-auth generates the ES256 key pair extractable, exports the private key once as
+a JWK, and from then on signs with a non-extractable import of it. The JWK is held only until the
+token it belongs to has been written to the store. Anyone who can read the store can use the access
+token until it expires (CSS: ten minutes), from any machine, which the non-extractable default
+prevents. Without `sessionStore` nothing changes: the key is never extractable and nothing is
+written anywhere.
+
+**What is stored.** One record per issuer and client identifier, under a key that is a SHA-256 hash
+of both (two agents can share a store): the issuer, the client identifier, the access token, its
+expiry and the private DPoP key. Never the client secret, a WebID, storage roots or anything else.
+A token the issuer returns without an expiry is not stored.
+
+**`restoreClientCredentials(options)`** takes the same options as `forClientCredentials` and
+requires `sessionStore`. It resolves a ready `PodAuth`, or `null` when there is no usable session.
+It never requests a token: the only network request it makes is issuer discovery.
+
+- The record must name exactly the issuer and client identifier in the options, hold a well-formed
+  token and ES256 key whose halves match, and have more than 30 seconds left by `clock` (default
+  `Date.now`); the protocol engine applies the same 30 second margin by the wall clock. Anything
+  else is "no session" and the record is deleted. A failed discovery is also `null`, and keeps the
+  record.
+- The credential boundary and the identity come from the options, exactly as for a new login. The
+  record cannot widen the boundary or supply a WebID or storage list: none is read from it.
+- After a restore the agent behaves like any other: when the token is close to expiry or a server
+  rejects it, the next request obtains a new one with the client secret and stores it.
+- `logout()` deletes the stored record for this issuer and client, whichever process wrote it.
+
+**Store failures.** A write or removal that fails never fails a login or a request; the session
+is then just not restorable. `onSessionStoreError(error)` is called with the store's own error
+each time. A read that fails makes `restoreClientCredentials` reject with that error, and a removal
+that fails during `logout()` makes it reject after the in-memory session is gone and the `logout`
+event was emitted. pod-auth never puts token or key text in an error; a custom store must not either.
+
+**`fileSessionStore(path)`** is a `KvStore` in one JSON file for the current user:
+
+- It creates the file with mode 0600, and a missing parent directory with mode 0700.
+- Each change is written to a temporary file in the same directory and renamed over the old one,
+  so a crash leaves the old file or the new one, never part of either.
+- It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
+  file, a file over 256 KiB and, on POSIX, a file with any mode bit outside 0600 or owned by another
+  user. It also refuses a file that is not one of its own session files, and never overwrites or
+  deletes one, so a wrong path cannot destroy another file. An empty file is an empty store.
+- Removing the last entry deletes the file.
+- On Windows there are no POSIX modes or owners: those two checks are skipped and the file inherits
+  its directory's permissions, so keep it in a directory only the service account can read.
+- Changes through one store object are serialized. Separate processes sharing a file do not corrupt
+  it, but the last writer wins.
+
+Any other `KvStore` (the same `getItem`/`setItem`/`removeItem` shape as `storage.sessions`) works;
+it receives a plain JSON object and must be protected like the credential it holds. CID agents
+(`forCid`) do not persist sessions and reject a `sessionStore`.
+
 The same Node entry exports `createNodeOidcClient`, `ServerAuthorizationState`,
 `exportServerDpopKey`, `importServerDpopKey` and `SERVER_MAX_REPLAY_BODY_BYTES` for trusted
 server login brokers. This split callback protocol delegates to reactive-authentication's
@@ -786,8 +859,9 @@ The equivalent core configuration is
 `lws: { subject: { cid: { documentUrl, keyId, privateKey } } }`. CID mode is an agent identity,
 so UI hooks are unused; configuration without a signing key fails closed. CID URLs require HTTPS and
 `keyId` must be an absolute fragment URL in the same document. ES256 is the supported agent algorithm.
-Agent credentials, access tokens and keys stay in memory. `restore()` returns an existing live identity
-or null; `remembered()` is empty. Logout fences outstanding work, clears token caches, and requires
+Agent credentials, access tokens and keys stay in memory unless a client-credentials agent is given a
+`sessionStore` (above). `restore()` on an agent returns its existing live identity or null and never
+reads a store; use `restoreClientCredentials`. `remembered()` is empty. Logout fences outstanding work, clears token caches, and requires
 CID resolution again on the next login. The caller owns provisioning and retention of the signing key.
 Node factories require explicit static roots. Core CID mode also needs configured roots for authenticated
 resource access: a CID subject does not implicitly authorize storage origins.

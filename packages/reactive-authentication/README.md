@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Reactive authentication
 
@@ -272,6 +273,17 @@ await manager.logout() // aborts in-flight upgrades and fences writes in every t
   boundary against same-origin scripts. Non-extractable keys prevent export, not use, by malicious same-origin
   JavaScript ([OAuth 2.0 for Browser-Based Applications](https://www.rfc-editor.org/rfc/rfc10017.html)).
 - Storage failures reject; there is no silent fallback to memory.
+
+### Supplying the client-credentials DPoP key
+
+`ClientCredentialsTokenProvider` generates a fresh non-extractable DPoP key for every grant. A Node
+agent that must resume a session in another process can pass `generateDpopKey(as)` instead: it is
+called once per grant and returns the `CryptoKeyPair` to bind the token to. Keep the private key
+the provider receives non-extractable (generate an extractable pair, retain its JWK, and return a
+non-extractable import, as `importServerDpopKey` does). The pair must be a signing pair with an
+exportable public key; a factory that throws, or returns anything else, fails the grant before the
+token request is sent. Without the option nothing changes. `@jeswr/pod-auth/node` uses this for its
+opt-in `sessionStore`; browser code should not.
 
 ## Service workers
 
