@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Fable 5.2 (which fetch reads a Type Index)
 //
 // Tests for the inbox mailbox-DOCUMENT discovery + the conventional fallback.
 //
@@ -14,7 +15,7 @@
 // layer's own parser path (n3) — no hand-built quads in the assertions either.
 import { folderDocument, WellKnownFolders } from "@jeswr/pod-mail";
 import { Parser, Store } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { conventionalMailbox, discoverMailbox, isMailContainerInPod } from "./mailbox-discovery";
 
 const POD_ROOT = "https://alice.example/pod/";
@@ -211,5 +212,90 @@ describe("isMailContainerInPod", () => {
     ["ftp://alice.example/pod/mail/", "ftp://alice.example/pod/", false],
   ])("%s in %s → %s", (container, pod, expected) => {
     expect(isMailContainerInPod(container, pod)).toBe(expected);
+  });
+});
+
+describe("discoverMailbox — which fetch reads a Type Index", () => {
+  const SOLID_NS = "http://www.w3.org/ns/solid/terms#";
+  const inPod = `${POD_ROOT}settings/privateTypeIndex.ttl`;
+  const profileWith = (privateIndex: string, publicIndex?: string) =>
+    datasetFromTurtle(
+      `<${WEBID}> <${SOLID_NS}privateTypeIndex> <${privateIndex}> ${
+        publicIndex ? `; <${SOLID_NS}publicTypeIndex> <${publicIndex}> ` : ""
+      }.`,
+    );
+  const indexFor = (container: string) => `
+    @prefix solid: <${SOLID_NS}> .
+    <#reg> a solid:TypeRegistration ;
+      solid:forClass <http://schema.org/EmailMessage> ;
+      solid:instanceContainer <${container}> .`;
+  const serving = (body: string, status = 200) =>
+    vi.fn<typeof fetch>(
+      async () => new Response(body, { status, headers: { "content-type": "text/turtle" } }),
+    );
+
+  it("reads an index inside the pod root with the session fetch only", async () => {
+    const session = serving(indexFor(`${POD_ROOT}mail/`));
+    const open = serving("", 500);
+    const mb = await discoverMailbox(WEBID, POD_ROOT, profileWith(inPod), session, open);
+    expect(mb).toMatchObject({
+      mailboxUrl: `${POD_ROOT}mail/folders/inbox.ttl`,
+      isFallback: false,
+    });
+    expect(String(session.mock.calls[0][0])).toBe(inPod);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://evil.example/pod/settings/privateTypeIndex.ttl",
+    "https://alice.example:8443/pod/settings/privateTypeIndex.ttl",
+    "http://alice.example/pod/settings/privateTypeIndex.ttl",
+    "https://alice.example/pod-evil/privateTypeIndex.ttl",
+    "https://alice.example/other/privateTypeIndex.ttl",
+    "https://alice.example/pod/../other/privateTypeIndex.ttl",
+    "https://alice.example/pod/%2e%2e/other/privateTypeIndex.ttl",
+    "https://alice.example/pod/x%2F..%2F..%2Fother/privateTypeIndex.ttl",
+    "https://alice.example/pod/x%5C..%5Cother/privateTypeIndex.ttl",
+    "https://u:p@alice.example/pod/settings/privateTypeIndex.ttl",
+  ])("never offers the session fetch to an index outside the pod root: %s", async (indexUrl) => {
+    const session = serving(indexFor(`${POD_ROOT}mail/`));
+    const open = serving(indexFor(`${POD_ROOT}registered/`));
+    const mb = await discoverMailbox(WEBID, POD_ROOT, profileWith(indexUrl), session, open);
+    expect(session).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(1);
+    // What a public index says is still used when it points inside the pod.
+    expect(mb.mailboxUrl).toBe(`${POD_ROOT}registered/folders/inbox.ttl`);
+  });
+
+  it("treats a private index outside the pod root as unreadable and still reads the next one", async () => {
+    const outside = "https://second.example/settings/privateTypeIndex.ttl";
+    const publicIndex = `${POD_ROOT}settings/publicTypeIndex.ttl`;
+    const session = serving(indexFor("https://evil.example/mail/"));
+    const open = serving("", 401);
+    const mb = await discoverMailbox(
+      WEBID,
+      POD_ROOT,
+      profileWith(outside, publicIndex),
+      session,
+      open,
+    );
+    expect(open.mock.calls.map(([url]) => String(url))).toEqual([outside]);
+    expect(session.mock.calls.map(([url]) => String(url))).toEqual([publicIndex]);
+    expect(mb).toMatchObject({ isFallback: true, reason: "outside" });
+  });
+
+  it("uses the global fetch, not the session fetch, when no public fetch is given", async () => {
+    const outside = "https://second.example/settings/privateTypeIndex.ttl";
+    const ambient = serving("", 403);
+    vi.stubGlobal("fetch", ambient);
+    try {
+      const session = serving(indexFor(`${POD_ROOT}mail/`));
+      const mb = await discoverMailbox(WEBID, POD_ROOT, profileWith(outside), session);
+      expect(session).not.toHaveBeenCalled();
+      expect(ambient).toHaveBeenCalledTimes(1);
+      expect(mb).toMatchObject({ isFallback: true, reason: "unreadable" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

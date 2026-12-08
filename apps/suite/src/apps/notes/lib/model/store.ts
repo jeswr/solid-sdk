@@ -5,6 +5,7 @@ import { normalizePodBase, refuseRedirects } from "@jeswr/guarded-fetch";
 import { documentSubject, type Revision } from "@jeswr/solid-docs/document";
 import { isDirectChild, toSlug } from "@jeswr/solid-docs/layout";
 import { DOCUMENT_CLASS, NS, PREFIXES } from "@jeswr/solid-docs/vocab";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { NamedNodeAs, NamedNodeFrom, SetFrom } from "@rdfjs/wrapper";
 import { AclResource, Container, ContainerDataset } from "@solid/object";
 import { DataFactory, Store } from "n3";
@@ -121,8 +122,9 @@ export class NotesStore {
     let readOnly: boolean | undefined;
     const { dataset, etag } = await readRdf(url, async (input, init) => {
       const response = await this.fetchImpl(input, init);
-      const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(response.headers.get("wac-allow") ?? "");
-      if (user) readOnly = !/\bwrite\b/i.test(user[1] as string);
+      // Unknown (an anonymous-looking header) is not read-only: the server decides on save.
+      const allow = wacAllowOf(response.headers);
+      if (allow) readOnly = !allow.write;
       return response;
     });
     const note = parseNote(url, dataset, location);

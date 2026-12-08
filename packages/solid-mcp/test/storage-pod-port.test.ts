@@ -36,6 +36,8 @@ function fixture(protocol: "solid" | "lws" = "solid", readOnly = false) {
 describe("storage-client PodPort", () => {
   it("refuses advertised access-control writes through the complete storage output path", async () => {
     const { pod, storage, fetch } = fixture();
+    // An empty owner profile (no Type Index) lets context discovery use its fixed path.
+    await storage.write(`${ROOT}profile`, "", { contentType: "text/turtle", ifMatch: "*" });
     const create = vi.spyOn(storage, "create");
     const write = vi.spyOn(storage, "write");
     fetch.mockImplementation(async (input) => {

@@ -81,16 +81,20 @@ describe("public export boundary", () => {
           "isRoleError", "isSealed", "isSecuring", "modesToRole", "movePreservingAccess",
           "readAccessModes", "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant",
           "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants", "unsealAccess",
-          "verifyPrivateDemoAccess",
+          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests", "readLwsRequest",
+          "MAX_LWS_REQUESTS",
+          "readLwsGrants", "setLwsGrants",
         ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");
       const requests = await load("@jeswr/pod-access/requests-solid");
       assert.deepEqual(Object.keys(requests).sort(), [
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
-        "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "RequestConflictError",
+        "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "RequestConflictError",
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "accmTerm", "canonicalizeAccmDataset",
-        "decide", "deriveGrantId", "listRequests", "previewDecision",
+        "decide", "denyUnreadable", "deriveGrantId", "listRequests", "previewDecision", "requestAccess",
         "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
+        "MAX_PURPOSE_LENGTH", "MAX_RECEIPT_RECORDS", "MAX_RECORD_READS", "MAX_REQUEST_TARGETS",
+        "readGrantsWithReceipts", "request", "requestTurtle",
       ].sort());
       for (const entry of entries) {
         assert.equal("RdfNode" in entry, false);
@@ -98,7 +102,7 @@ describe("public export boundary", () => {
         assert.equal("copyDataset" in entry, false);
         for (const [name, value] of Object.entries(entry)) {
           if (typeof value !== "function") continue;
-          if (["UnsupportedAccessModelError", "RequestConflictError", "DecisionPreviewConflictError", "ApprovalRevokedError"].includes(name)) {
+          if (["UnsupportedAccessModelError", "RequestConflictError", "DecisionPreviewConflictError", "ApprovalRevokedError", "AccessRequestError"].includes(name)) {
             assert.ok(value.prototype instanceof Error);
             continue;
           }

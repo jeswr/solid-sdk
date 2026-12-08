@@ -20,23 +20,44 @@ const ICONS: Record<StepStatus, typeof Check> = {
   failed: TriangleAlert,
 };
 
+/** Recovery choices after a failure; the demo offers Retry, and Change my details on the pod step. */
+export interface PanelRecovery {
+  retry?: { label: string } | undefined;
+  changeDetails?: boolean | undefined;
+  /** Finish at the provider's own site. */
+  provider?: { href: string; label: string } | undefined;
+}
+
 export function ProgressPanel({
   progress,
   onRetry,
   onChangeDetails,
+  recovery,
+  signIn,
 }: {
   progress: RegistrationProgress;
   onRetry: () => void;
   onChangeDetails: () => void;
+  recovery?: PanelRecovery | undefined;
+  /** The run is paused until the person presses Sign in (the provider's window needs a click). */
+  signIn?: { message: string; onSignIn: () => void } | undefined;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  const signInButton = useRef<HTMLButtonElement>(null);
   const failed = progress.phase === "failed";
-  // Focus follows the work: the heading while steps run, Retry when one fails.
+  const waiting = signIn !== undefined;
+  const actions: PanelRecovery = recovery ?? {
+    retry: { label: "Retry" },
+    changeDetails: progress.error?.step === "pod",
+  };
+  // Focus follows the work: the heading while steps run, Sign in when it is needed,
+  // and the first recovery action when a step fails.
   useEffect(() => {
-    if (failed) retry.current?.focus();
+    if (failed) (retry.current ?? heading.current)?.focus();
+    else if (waiting) signInButton.current?.focus();
     else heading.current?.focus();
-  }, [failed]);
+  }, [failed, waiting]);
   return (
     <section className={styles.progress} aria-labelledby="signup-progress-title">
       <h2 id="signup-progress-title" ref={heading} tabIndex={-1}>
@@ -56,21 +77,41 @@ export function ProgressPanel({
         })}
       </ol>
       <p role="status" className={styles.status}>
-        {progressAnnouncement(progress)}
+        {signIn ? signIn.message : progressAnnouncement(progress)}
       </p>
+      {signIn && (
+        <div className={styles.actions}>
+          <Button ref={signInButton} onClick={signIn.onSignIn}>
+            Sign in
+          </Button>
+        </div>
+      )}
       {failed && progress.error && (
         <div className={styles.failure}>
           <p role="alert" className={styles.error}>
             {progress.error.message}
           </p>
           <div className={styles.actions}>
-            <Button ref={retry} onClick={onRetry}>
-              Retry
-            </Button>
-            {progress.error.step === "pod" && (
+            {actions.retry && (
+              <Button ref={retry} onClick={onRetry}>
+                {actions.retry.label}
+              </Button>
+            )}
+            {actions.changeDetails && (
               <Button variant="outline" onClick={onChangeDetails}>
                 Change my details
               </Button>
+            )}
+            {actions.provider && (
+              <a
+                href={actions.provider.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.providerLink}
+              >
+                {actions.provider.label}
+                <span className="suite-sr-only"> (opens in a new tab)</span>
+              </a>
             )}
           </div>
         </div>

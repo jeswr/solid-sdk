@@ -735,6 +735,77 @@ describe("reminder scheduler", () => {
     expect(notify).toHaveBeenCalledOnce();
     second.stop();
   });
+  it("does not notify again when a stopped scheduler settles after its successor delivered (remount race)", async () => {
+    const memory = createMemoryFiredStore();
+    let claim: FiredReminderStore["claim"] = (key, legacy) => memory.claim(key, legacy);
+    const store: FiredReminderStore = { claim: (key, legacy) => claim(key, legacy) };
+    const start = (notify: () => void) =>
+      startReminderScheduler({
+        source: new Source(oneHourBefore()),
+        store,
+        notify,
+        now: () => now,
+        intervalMs: 1e6,
+      });
+    // Seed the shared retry list: claimed, then the scheduler stops before delivery.
+    let seed: ReturnType<typeof startReminderScheduler> | undefined;
+    claim = async (key, legacy) => {
+      const won = await memory.claim(key, legacy);
+      seed?.stop();
+      return won;
+    };
+    seed = start(vi.fn());
+    await seed.tick();
+    // A is stopped while its tick is still collecting; B then delivers from the same list.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hold = true;
+    claim = async (key, legacy) => {
+      if (hold) {
+        hold = false;
+        await held;
+      }
+      return memory.claim(key, legacy);
+    };
+    const notifyA = vi.fn();
+    const a = start(notifyA);
+    const settling = a.tick();
+    for (let turn = 0; hold && turn < 50; turn += 1) await Promise.resolve();
+    expect(hold).toBe(false);
+    a.stop();
+    const notifyB = vi.fn();
+    const b = start(notifyB);
+    await b.tick();
+    expect(notifyB).toHaveBeenCalledOnce();
+    release();
+    await settling;
+    expect(notifyA).not.toHaveBeenCalled();
+    // A reported the delivered event as undelivered; B must not notify it a second time.
+    await b.tick();
+    expect(notifyB).toHaveBeenCalledOnce();
+    b.stop();
+  });
+  it("forgets delivered tags once they leave the retry window", async () => {
+    const store = createMemoryFiredStore();
+    let at = now;
+    const notify = vi.fn();
+    const scheduler = startReminderScheduler({
+      source: new Source(oneHourBefore()),
+      store,
+      notify,
+      now: () => at,
+      intervalMs: 1e6,
+    });
+    await scheduler.tick();
+    expect(notify).toHaveBeenCalledOnce();
+    // A day later the tag is pruned; the claim itself still prevents a repeat.
+    at = new Date(now.getTime() + 86400000);
+    await scheduler.tick();
+    expect(notify).toHaveBeenCalledOnce();
+    scheduler.stop();
+  });
   it("ticks immediately when tasks are already loaded and serializes forced ticks", async () => {
     const notify = vi.fn();
     const scheduler = startReminderScheduler({

@@ -16,12 +16,22 @@ import {
 } from "@jeswr/suite-ui";
 import { Check, Circle } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useReducer, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
+import { providerProgress, signInPrompt } from "../lib/registration-provider";
 import {
   displayNameFromUsername,
+  displayNameProblem,
   isValidUsername,
   PASSWORD_MIN,
+  passwordProblem,
   passwordStrength,
   type UsernameCheck,
   usernameProblem,
@@ -36,7 +46,8 @@ import {
   stepFailureMessage,
 } from "../lib/registration-steps";
 import { useSyncSnapshot } from "../sync/online";
-import { ProgressPanel } from "./progress-panel";
+import { type PanelRecovery, ProgressPanel } from "./progress-panel";
+import { activeProviderRun, type ProviderRegistration } from "./provider-run";
 import styles from "./registration.module.css";
 import { RegistrationError, type RegistrationMethod, type RegistrationRequest } from "./types";
 import {
@@ -56,13 +67,23 @@ export function SignupFlow() {
   const registration = useRegistration();
   const router = useRouter();
   const [finished] = useState(registrationJustFinished);
+  // Signing in remounts this page for the new account; a provider run carries on across that.
+  const [resumed, setResumed] = useState(activeProviderRun);
   useEffect(() => {
+    if (resumed) return;
     if (finished) {
       clearRegistrationFinished();
       router.replace(ONBOARDING_PATH);
     } else if (registration.ready && !registration.available)
       router.replace(`/signin?${SIGNUP_UNAVAILABLE_PARAM}=unavailable`);
-  }, [finished, registration.ready, registration.available, router]);
+  }, [resumed, finished, registration.ready, registration.available, router]);
+  if (resumed)
+    return (
+      <>
+        <h1 className={styles.title}>Create your account</h1>
+        <ProviderProgress run={resumed} onChangeDetails={() => setResumed(undefined)} />
+      </>
+    );
   if (finished)
     return (
       <>
@@ -72,7 +93,93 @@ export function SignupFlow() {
     );
   if (!registration.ready || !registration.available)
     return <LoadingSkeleton preset="detail" count={3} label="Loading account creation" />;
+  if (registration.mode === "hand-off" && registration.handOffUrl && registration.providerHost)
+    return <HandOff host={registration.providerHost} href={registration.handOffUrl} />;
   return <Signup registration={registration} />;
+}
+
+/** The provider has no account API the suite can drive: create the account on its own page. */
+function HandOff({ host, href }: { host: string; href: string }) {
+  return (
+    <>
+      <h1 className={styles.title}>Create your account</h1>
+      <div className={styles.handOff}>
+        <p>
+          Your account and pod are created at {host}. Its sign-up page opens in a new tab; when
+          you've finished there, come back and sign in.
+        </p>
+        <Button asChild>
+          <a href={href} target="_blank" rel="noopener noreferrer">
+            Create an account at {host}
+            <span className="suite-sr-only"> (opens in a new tab)</span>
+          </a>
+        </Button>
+        <p className="shell-public-footer">
+          Already created it? <a href="/signin">Sign in</a>
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** Progress of an account being created at a real provider, with its recovery choices. */
+function ProviderProgress({
+  run,
+  onChangeDetails,
+  onRestart,
+}: {
+  run: ProviderRegistration;
+  onChangeDetails: () => void;
+  /** Start again with the same details; without it (after a remount) Retry means changing them. */
+  onRestart?: (() => void) | undefined;
+}) {
+  const router = useRouter();
+  const state = useSyncExternalStore(run.subscribe, run.getSnapshot, run.getSnapshot);
+  useEffect(() => {
+    if (state.phase !== "done") return;
+    run.reset();
+    router.replace(ONBOARDING_PATH);
+  }, [state.phase, run, router]);
+  const phase = state.phase === "idle" ? "done" : state.phase;
+  const progress = providerProgress(phase, state.step, state.failure?.message ?? null);
+  const failure = state.failure;
+  const recovery: PanelRecovery | undefined = failure
+    ? {
+        retry: failure.recovery.includes("sign-in")
+          ? { label: "Sign in" }
+          : failure.recovery.includes("retry") && onRestart
+            ? { label: "Retry" }
+            : undefined,
+        changeDetails:
+          failure.recovery.includes("change-details") ||
+          (failure.recovery.includes("retry") && !onRestart),
+        provider: failure.recovery.includes("provider")
+          ? { href: run.provider, label: `Go to ${run.host}` }
+          : undefined,
+      }
+    : undefined;
+  return (
+    <ProgressPanel
+      progress={progress}
+      recovery={recovery}
+      signIn={
+        state.phase === "awaiting-sign-in"
+          ? {
+              message: signInPrompt({ host: run.host, loginId: state.loginId }),
+              onSignIn: () => run.continueSignIn(),
+            }
+          : undefined
+      }
+      onRetry={() => {
+        if (failure?.recovery.includes("sign-in")) void run.retrySignIn();
+        else onRestart?.();
+      }}
+      onChangeDetails={() => {
+        run.reset();
+        onChangeDetails();
+      }}
+    />
+  );
 }
 
 type Field = "username" | "displayName" | "password" | "consent";
@@ -104,6 +211,7 @@ function Signup({ registration }: { registration: Registration }) {
   const [submitting, setSubmitting] = useState(false);
   const [request, setRequest] = useState<RegistrationRequest | null>(null);
   const [progress, dispatch] = useReducer(progressReducer, initialProgress);
+  const [providerStarted, setProviderStarted] = useState(false);
   const step = activeStep(progress);
   const latest = useRef(registration);
   useEffect(() => {
@@ -175,9 +283,10 @@ function Signup({ registration }: { registration: Registration }) {
     const found: Errors = {};
     const problem = usernameProblem(username);
     if (problem) found.username = problem;
-    if (displayName.trim().length === 0) found.displayName = "Enter a display name.";
-    if (method === "password" && !passwordStrength(password).acceptable)
-      found.password = `Use at least ${PASSWORD_MIN} characters.`;
+    const nameProblem = displayNameProblem(displayName);
+    if (nameProblem) found.displayName = nameProblem;
+    const secretProblem = method === "password" ? passwordProblem(password) : null;
+    if (secretProblem) found.password = secretProblem;
     if (!consent) found.consent = "Confirm you've read how your data is stored.";
     let availability = check;
     if (!problem && (check === "idle" || check === "checking")) {
@@ -200,12 +309,19 @@ function Signup({ registration }: { registration: Registration }) {
       focusField(first);
       return;
     }
-    setRequest({
+    const next: RegistrationRequest = {
       username,
       displayName: displayName.trim(),
       method,
       ...(method === "password" ? { password } : {}),
-    });
+    };
+    if (registration.run) {
+      setRequest(next);
+      setProviderStarted(true);
+      registration.run.start(next);
+      return;
+    }
+    setRequest(next);
     dispatch({ type: "start" });
   };
 
@@ -213,12 +329,17 @@ function Signup({ registration }: { registration: Registration }) {
   const status = usernameStatus(username, check);
   const preview = isValidUsername(username) ? registration.previewUrls(username) : null;
   const strength = passwordStrength(password, [username, displayName]);
-  const showForm = progress.phase === "idle";
+  const showForm = progress.phase === "idle" && !providerStarted;
+  const notice =
+    registration.notice ??
+    (registration.providerHost
+      ? `Your account and pod are created at ${registration.providerHost}.`
+      : undefined);
 
   return (
     <>
       <h1 className={styles.title}>Create your account</h1>
-      {registration.notice && <p className="shell-public-note">{registration.notice}</p>}
+      {notice && <p className="shell-public-note">{notice}</p>}
       <form noValidate className={styles.form} onSubmit={submit} hidden={!showForm}>
         {/* Locked while the submit-time availability check runs, so the request is built
             from exactly what the person sees. */}
@@ -434,7 +555,20 @@ function Signup({ registration }: { registration: Registration }) {
           Already have an account? <a href="/signin">Sign in</a>
         </p>
       </form>
-      {!showForm && (
+      {providerStarted && registration.run && (
+        <ProviderProgress
+          run={registration.run}
+          onRestart={() => {
+            if (request) registration.run?.start(request);
+          }}
+          onChangeDetails={() => {
+            setRequest(null);
+            setProviderStarted(false);
+            requestAnimationFrame(() => focusField("username"));
+          }}
+        />
+      )}
+      {!showForm && !providerStarted && (
         <ProgressPanel
           progress={progress}
           onRetry={() => dispatch({ type: "retry" })}

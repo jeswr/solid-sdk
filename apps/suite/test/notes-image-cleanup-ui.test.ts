@@ -202,6 +202,20 @@ it("uses current connectivity during deletion and keeps partial counts visible o
   expect(mocks.scan).toHaveBeenCalledTimes(2);
 });
 
+it("reports images kept because the storage gives them no version tag", async () => {
+  mocks.scan.mockResolvedValueOnce({ ...plan, unversioned: 1 });
+  await mount(h(NotesSidebar));
+  await open();
+  expect(text()).toContain(
+    "1 unused image was kept because your storage gives it no version tag, so deleting it here isn't safe.",
+  );
+  mocks.scan.mockResolvedValueOnce({ images: [], totalBytes: 0, unversioned: 3 });
+  await click(button("Scan again"));
+  expect(text()).toContain(
+    "No unused images found. 3 unused images were kept because your storage gives them no version tag, so deleting them here isn't safe.",
+  );
+});
+
 it("says why images added in the last day were kept, and surfaces the cause of a blocked scan", async () => {
   mocks.scan.mockResolvedValueOnce({ ...plan, recent: 2 });
   await mount(h(NotesSidebar));

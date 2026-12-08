@@ -17,6 +17,7 @@ import {
   type DiaryDraft,
   type DiaryEntry,
   isDiaryTime,
+  keepsDiaryTime,
   MANUAL_EXPOSURE_NOTE,
   matchDiaryItems,
 } from "../lib/data/diary";
@@ -127,7 +128,7 @@ export function DiarySheet({
             if (saving) return;
             const next: Record<string, string> = {};
             if (!Number.isFinite(Date.parse(at))) next.at = "Choose a date and time.";
-            else if (!isDiaryTime(new Date(at)))
+            else if (!isDiaryTime(new Date(at)) && !keepsDiaryTime(new Date(at), entry))
               next.at = "Choose a date between the years 1900 and 2100.";
             if (kind === "meal") {
               if (!foods.trim() || foods.length > 4000)

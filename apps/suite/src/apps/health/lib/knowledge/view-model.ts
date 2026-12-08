@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import {
   type Belief,
   type BodySystem,
@@ -6,6 +7,7 @@ import {
   type HealthFact,
   type HealthFactKind,
   type HealthGraphView,
+  type HealthPeriod,
   observationSeries,
 } from "@jeswr/pkg-health";
 import type { TemporalValue } from "@jeswr/pkg-memory";
@@ -27,6 +29,22 @@ type Flagged = { affectedBySkipped?: true; provenanceUnavailable?: true };
 /** True when a later update could not be read or the source records are missing. */
 export const isUncertain = (fact: Flagged): boolean =>
   !!fact.affectedBySkipped || !!fact.provenanceUnavailable;
+/**
+ * The short caveat for a flagged fact. The two flags mean different things: an unread later
+ * update may have changed the fact, while missing source records leave the fact itself intact.
+ */
+export function uncertaintyLabel(fact: Flagged): string {
+  return fact.affectedBySkipped
+    ? "May be out of date"
+    : fact.provenanceUnavailable
+      ? "Source details missing"
+      : "";
+}
+/** {@link uncertaintyLabel} as a suffix for a label that has no room for a badge. */
+export function uncertaintySuffix(fact: Flagged): string {
+  const label = uncertaintyLabel(fact);
+  return label ? ` (${label.charAt(0).toLowerCase()}${label.slice(1)})` : "";
+}
 export function uncertaintyNote(fact: Flagged): string {
   return [
     fact.affectedBySkipped ? "A later update to this could not be read." : "",
@@ -49,6 +67,48 @@ export function timelineCoordinate(value?: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The first instant after an inclusive end. A day, month or year ends with its whole period; a
+ * date-time ends at itself. `time` is the first instant of the period `value` names.
+ */
+function inclusiveEnd(value: string, time: number): number {
+  if (value.includes("T")) return time;
+  const end = new Date(time);
+  if (/^\d{4}-\d{2}-\d{2}/.test(value)) end.setUTCDate(end.getUTCDate() + 1);
+  else if (/^\d{4}-\d{2}/.test(value)) end.setUTCMonth(end.getUTCMonth() + 1);
+  else end.setUTCFullYear(end.getUTCFullYear() + 1);
+  return end.getTime();
+}
+/**
+ * Where a timeline item is drawn. The instants the reader already parsed are used when they
+ * belong to this item, so zoned dates are placed too; a partial end covers its whole period, so
+ * an item that starts mid-month and ends "that month" keeps its end after its start.
+ */
+export function timelineSpan(
+  item: { start?: string | undefined; end?: string | undefined },
+  period?: HealthPeriod,
+): { start?: number; end?: number } {
+  const parsed = (value: string | undefined, known: string | undefined, time: number | undefined) =>
+    (value !== undefined && value === known ? time : undefined) ?? timelineCoordinate(value);
+  const start = parsed(item.start, period?.start, period?.startTime);
+  const end = parsed(item.end, period?.end, period?.endTime);
+  return {
+    ...(start === undefined ? {} : { start }),
+    ...(end === undefined ? {} : { end: inclusiveEnd(item.end as string, end) }),
+  };
+}
+/**
+ * True when an entered end lies wholly before the start. Values are compared as instants, with
+ * a partial end covering its whole period: March 2025 to 2025 is in order. Values that cannot
+ * be placed are left to the date validation.
+ */
+export function endsBeforeStart(start: string, end: string): boolean {
+  const from = timelineCoordinate(start);
+  const to = timelineCoordinate(end);
+  if (from === undefined || to === undefined) return false;
+  return end.includes("T") ? to < from : inclusiveEnd(end, to) <= from;
 }
 
 export const BELIEFS: { id: Belief; label: string }[] = [
@@ -99,9 +159,10 @@ export function formatKnowledgeDate(value?: string): string {
     date.getUTCDate() !== Number(day)
   )
     return value;
-  const time = value.length === 7 ? date : new Date(timelineCoordinate(value) ?? Number.NaN);
-  if (!Number.isFinite(time.getTime())) return value;
-  return time.toLocaleDateString("en-GB", {
+  // A value with a time (and perhaps an offset) is shown as the calendar day that was recorded,
+  // not the day that instant falls on in UTC. The whole value must still be a valid date-time.
+  if (value.length !== 7 && timelineCoordinate(value) === undefined) return value;
+  return date.toLocaleDateString("en-GB", {
     ...(value.length === 7 ? {} : { day: "numeric" }),
     month: "short",
     year: "numeric",
@@ -122,7 +183,8 @@ export function factPeriod(fact: HealthFact): string {
 }
 export function knowledgeStats(view: HealthGraphView) {
   const current = view.facts.filter(
-    (f) => f.belief === "definitely" && f.validity === "Current" && !isUncertain(f),
+    // Only an unread later update can make a claim stale; missing source records cannot.
+    (f) => f.belief === "definitely" && f.validity === "Current" && !f.affectedBySkipped,
   );
   return {
     conditions: current.filter((f) => f.kind === "condition").length,
@@ -191,8 +253,24 @@ export function correctionBlocker(fact: HealthFact): string {
   if (fact.kind === "medication") {
     if (fact.doseSchedule !== undefined && !fact.dose) return reason;
     if (fact.dose && !/^\d+(?:\.\d+)?$/.test(fact.dose.value.trim())) return reason;
+    // The replacement writes the product's ATC code only. A code of the medication's own is
+    // projected in its place, so anything other than that ATC code would be dropped.
+    if (
+      fact.code &&
+      (fact.code.iri !== undefined ||
+        fact.code.system !== "atc" ||
+        fact.code.value !== fact.product.atcCode)
+    )
+      return reason;
   }
   return "";
+}
+/**
+ * The product node a medication correction writes. It is derived from the whole subject, so two
+ * medications that differ only in their fragment never share a product.
+ */
+export function correctionProductIri(subject: string): string {
+  return subject.includes("#") ? `${subject}-product` : `${subject}#product`;
 }
 export function filterFacts(
   view: HealthGraphView,

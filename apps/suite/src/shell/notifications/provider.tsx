@@ -28,6 +28,7 @@ import type { StoredDigest } from "./digest-store";
 import { localNotificationSource } from "./local-store";
 import { createPodNotificationSource } from "./pod-source";
 import { createNotificationReadState } from "./read-state";
+import { createAccessRequestSource } from "./request-source";
 import { useDigest } from "./use-digest";
 
 const NotificationsContext = createContext<NotificationsController | null>(null);
@@ -38,18 +39,22 @@ type AccountPodSource = {
   key: string;
   source: NotificationSource | null;
   agent?: NotificationSource | undefined;
+  requests?: NotificationSource | undefined;
 };
 
 /** Only this producer remounts on session changes; editors below the provider keep their state. */
 function PodNotificationSource({
   account,
   ready,
+  accessRequests,
   sessionKey,
   latest,
   onSource,
 }: {
   account: SuiteAccount | null;
   ready: boolean;
+  /** Read real pending access requests for the owner (capability `accessRequests`). */
+  accessRequests: boolean;
   sessionKey: string;
   latest: RefObject<AccountsContextValue>;
   onSource: (source: AccountPodSource) => void;
@@ -91,12 +96,20 @@ function PodNotificationSource({
               },
             }
           : undefined,
+      requests:
+        pod && account && accessRequests
+          ? createAccessRequestSource({
+              webId: account.webId,
+              storageUrl: account.storageUrl,
+              fetch,
+            })
+          : undefined,
     });
     return () => {
       disposed = true;
       pod?.dispose();
     };
-  }, [account, ready, sessionKey, latest, onSource]);
+  }, [account, ready, accessRequests, sessionKey, latest, onSource]);
   return null;
 }
 
@@ -185,6 +198,7 @@ function AccountNotifications({
   // Hide the retired source synchronously, before the new producer's effect runs.
   const agentSource = pod?.key === sessionKey ? pod.agent : undefined;
   const podSource = pod?.key === sessionKey ? pod.source : null;
+  const requestSource = pod?.key === sessionKey ? pod.requests : undefined;
   const [synthetic] = useState(() =>
     demo ? createDemoNotificationSource(demoNotificationDate(accountId), true) : undefined,
   );
@@ -196,16 +210,18 @@ function AccountNotifications({
         ...(synthetic ? [synthetic] : []),
         ...(podSource ? [podSource] : []),
         ...(agentSource ? [agentSource] : []),
+        ...(requestSource ? [requestSource] : []),
       ],
       decider: decider ?? synthetic,
     };
-  }, [sources, decider, synthetic, accountId, podSource, agentSource]);
+  }, [sources, decider, synthetic, accountId, podSource, agentSource, requestSource]);
   return (
     <>
       <PodNotificationSource
         key={sessionKey}
         account={accounts.active}
         ready={accounts.status === "ready"}
+        accessRequests={capabilities.accessRequests === true}
         sessionKey={sessionKey}
         latest={latest}
         onSource={setPod}

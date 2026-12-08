@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { CalendarEvent } from "../src/apps/calendar/lib/model";
 import {
+  editedInstant,
   eventZoneTime,
   localZone,
   SKIPPED_TIME,
@@ -107,5 +108,28 @@ describe("editor fields in the event's zone", () => {
     expect(() => zoneInstant(new Date(2027, 2, 14, 2, 30), "America/New_York")).toThrow(
       SKIPPED_TIME,
     );
+  });
+  it("keeps the stored instant of an untouched field in the browser's clock-change gap (N2)", () => {
+    // 01:30 in New York on the night the browser's zone (Europe/London) skips 01:00 to 02:00.
+    const stored = new Date("2027-03-28T05:30:00Z");
+    const zone = "America/New_York";
+    const field = zoneFieldDate(stored, zone);
+    // The browser-local carrier cannot hold 01:30 that night: read back, it is an hour late.
+    expect(zoneInstant(field, zone).toISOString()).toBe("2027-03-28T06:30:00.000Z");
+    expect(editedInstant(field, zone, stored, zone)).toBe(stored);
+    expect(editedInstant(new Date(+field), zone, stored, zone)).toBe(stored);
+    // An edited field, a changed zone, or a value that was not an instant is read as typed.
+    const edited = new Date(2027, 2, 28, 9, 0);
+    expect(editedInstant(edited, zone, stored, zone).toISOString()).toBe(
+      "2027-03-28T13:00:00.000Z",
+    );
+    expect(editedInstant(field, "Asia/Tokyo", stored, zone).toISOString()).toBe(
+      "2027-03-27T17:30:00.000Z",
+    );
+    expect(editedInstant(field, zone, "2027-03-28", zone).toISOString()).toBe(
+      "2027-03-28T06:30:00.000Z",
+    );
+    expect(editedInstant("2027-03-28", zone, stored, zone)).toBe("2027-03-28");
+    expect(editedInstant(undefined, zone, stored, zone)).toBeUndefined();
   });
 });

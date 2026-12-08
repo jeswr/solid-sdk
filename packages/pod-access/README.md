@@ -644,7 +644,13 @@ no live service is needed. Run `pnpm run gate` after the package checks.
 their documented types (`Role`, `ResourceKind`, `AgentRef`,
 `RoleGrant`, `GrantSnapshot`, `RoleModes`, `RoleContext`, `RoleError`, `RolesOptions`,
 `GrantMutationOptions`, `SetGrantsOptions`, `SetGrantsResult`, `PrincipalModes`,
-`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`). It does not
+`AccessModesSnapshot`, `RemoveCopiedGrantsOptions`, `RemoveCopiedGrantsResult`, `ShareDelivery`).
+For LWS it adds `readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`,
+`dismissLwsRequest`, `readLwsRequest`, `MAX_LWS_REQUESTS` and their types (`LwsRolesOptions`, `LwsGrantSnapshot`,
+`LwsSetGrantsOptions`, `LwsSetGrantsResult`, `LwsKeptGrant`, `LwsRequestListing`,
+`LwsRequestEntry`, `LwsRequestedTarget`, `LwsDecision`, `LwsDecideOptions`, `LwsDecisionGrant`,
+`LwsDecisionResult`). The LWS decision is deliberately not called `decide`, which is the Solid
+pipeline in `./requests-solid`; see "LWS roles and access-request decisions" below. It does not
 change the offline root API.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -691,8 +697,10 @@ generic "unverified, ask the owner" warning instead of refusing Keep).
 `isGrantableTarget(target, storage, reserved?)` is the shared check behind request approvals:
 false for anything outside storage, the storage root (with or without its slash), `settings/` and
 any extra top-level folder named in `reserved`, with everything under them, `.acl`/`.acr`/`.meta`
-documents, queries, fragments, empty segments, ambiguous percent-encodings and Windows aliases,
-compared case-insensitively by decoded path.
+documents, queries, fragments, empty segments, path parameters (a raw `;`, including `..;/`;
+an encoded `%3B` is a literal character and allowed), ambiguous percent-encodings and Windows
+aliases (a segment ending in a dot or space, raw or `%20`, and `::`), compared case-insensitively
+by decoded path.
 
 ```ts
 import { readGrants, setGrants } from "@jeswr/pod-access/roles";
@@ -899,8 +907,25 @@ substitute for the caller's own identity in this guard.
 The batch and resource/comments documents are **not transactional**. A failed URL can have
 an earlier successful auxiliary write; inspect failures and re-read before retrying. There
 is no automatic retry or rollback. Revalidation reduces races but cannot atomically lock
-ancestor documents together with an own ACL/ACR PUT. `notify` and `message` are accepted and
-recorded in `result.notification`, with `delivered: false`; SDK-APP-07 will add delivery.
+ancestor documents together with an own ACL/ACR PUT.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+**Share notifications (SDK-APP-07).** With `notify: true`, `setGrants` and `addGrant` announce
+each WebID whose effective role on a resource changed (a new role or a different one; an
+unchanged selection, a constraint-only change, public/group/app selectors and the caller's own
+`webId` are silent). Delivery runs once every write of the batch has run, only for URLs in
+`applied`, one `shareNotification(url, role)` per (agent, resource), with `message` as the
+activity's `content`. It never changes the writes: each outcome is a value in
+`result.notification.deliveries` (`{ url, agent, role, result: NotifyResult }`, a throwing
+notifier becomes `reason: "network"`), and `notification.delivered` is true only when at least one
+announcement was sent and all were delivered. `notify: true` requires an explicit `notifier`
+(`createNotify` from `./notify`, or `useNotify()` in suite-sdk) and throws `TypeError` before any
+I/O without one: no default is built from the roles `fetch`, because delivery reads each
+recipient's WebID profile and POSTs to the inbox it names, on origins the recipient chooses, and
+that fetch may carry the session's credentials. Build the notifier from a transport that is safe
+on foreign origins. Behaviour change: `notify: true` used to be record-only.
+`movePreservingAccess` never notifies (a move is not a share), and `removeGrant` and
+`setScopedGrants` only record the flags.
 
 All requests use the required injected guarded/authenticated fetch, disable redirects and
 caching, and restrict discovery to `root` (default the origin root). Supply the actual pod
@@ -908,6 +933,128 @@ root when a host serves several pods. Access RDF is limited to 1 MiB, 10,000 qua
 64-step ancestor walk; remote JSON-LD contexts and named graphs are refused. No group or
 app identifier is fetched. RDF edits use typed wrappers and n3.Writer. The roles tests use
 in-memory HTTP fixtures only.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+### LWS roles and access-request decisions
+
+The same roles over LWS ODRL access grants (SDK-APP-04), through the public `StorageClient`
+only (`storage`, plus the canonical `storageId`, as for `createAccessClient`):
+
+```ts
+import {
+  decideLwsRequest, listLwsRequests, readLwsGrants, setLwsGrants,
+} from "@jeswr/pod-access/roles";
+
+const options = { storage, storageId: description.id };
+const snapshot = await readLwsGrants(resourceUrl, options);
+const result = await setLwsGrants([resourceUrl], [...snapshot.grants,
+  { agent: { type: "webid", id: friendWebId }, role: "viewer", inherited: false, source: "" },
+], { ...options, expected: snapshot });
+
+const { requests, truncated } = await listLwsRequests(options);
+const [entry] = requests;
+if (entry?.status === "pending") {
+  // Show entry.agent and entry.targets, then pass the SAME entry back.
+  const decision = await decideLwsRequest(entry, { approve: true, role: "viewer" }, options);
+  // decision.grants: [{ target, url, agent, role, modes, expiresAt, purpose?, reused }]
+}
+```
+
+| Role | LWS actions on the resource | comments container |
+| --- | --- | --- |
+| viewer | `read` | |
+| commenter | `read` | `create` (needs `commentsContainer`; required for documents) |
+| editor | `read`, `modify`, `create` (chatroom: `read`, `create`) | |
+| manager | refused (`unsupported`): ODRL grants cannot express Control | |
+
+`readLwsGrants(url, options)` projects every grant record targeting `url` per agent and per
+(purpose, expiry): a group's combined actions become a role only when they match the table
+exactly, so Delete, Create alone or Modify without Create never round up and are omitted. Rows are
+never inherited (targets are exact), `source` is the grant record, and `purpose`/`expiresAt`
+come from the record's constraints. One row is returned per contributing record. `version` is an
+opaque token over the ids and ETags of the records touching `url` and the comments container.
+
+`setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
+public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,
+`acl:AuthenticatedAgent`, `foaf:Agent` and `odrl:All`, under `http:` or `https:`, are refused as
+WebIDs; so are trailing-dot hosts), canonical targets only (no query, fragment, empty or dot
+segment, path parameter such as `;x` or `..;/`, segment ending in a dot or space, `::`, or
+percent-encoded unreserved character, `%`, `/` or `\`: another spelling could name a different
+resource), never the storage's own access grant or request service (with or without its trailing
+slash, or anything under it, compared case-insensitively against the advertised endpoint with its
+query, fragment and path parameters dropped and unreserved escapes decoded) as a target or comments container, no manager, no inherited rows, valid purpose IRIs and expiry dates, one role and
+constraint set per agent (identical repeated rows are fine), and with `notify` a `notifier` and
+`webId`. Each URL is then read, checked against `expected` (a snapshot or `{ [url]: version }`;
+`conflict` otherwise), planned and written before the next URL. An agent whose role and
+constraints are unchanged sends no write and is not examined further; comments-container access
+its role does not account for (more than Append, or Append under other constraints) is left as it
+is and reported in `kept` (`comments-only`). A changed or removed agent's records are deleted with their own ETags (Delete with
+If-Match; a missing or wildcard ETag is `precondition-required`) before the new record is
+created, so a failure part-way leaves less access, never more. A record that also covers another
+resource or agent cannot be deleted here (`unsupported`). Only agents this call changes are
+examined. An agent whose access fits no role and is not selected is left untouched and listed in
+`result.kept` (`reason: "unprojected"`), and so is an agent holding only comments-container
+access and no role on the resource (`comments-only`); selecting such an agent, or removing one
+that has both a shown role and unprojected access, is refused. When an agent with a role on the
+resource leaves the selection or stops being a commenter, its Append-only comments-container
+grants are revoked too; a comments grant with more than Append is refused rather than discarded.
+Failures are reported per URL in `failed`.
+Notifications work as on Solid but need an explicit `notifier` (LWS storage exposes no session
+fetch). Use one comments container per call: version tokens include its records.
+
+`listLwsRequests(options)` returns `{ requests, truncated }`, reading at most `MAX_LWS_REQUESTS`
+(100) members of the access request service (`truncated` when more are listed; duplicates are
+skipped). Because anyone may post there, a member that cannot be read or decoded is listed as
+`{ status: "unreadable", reason: "malformed" }` instead of failing the listing, as are nested
+containers (`container`), envelopes naming several agents (`multiple-agents`), the public
+(`public`) or an agent class (`agent-class`), envelopes with a non-canonical target
+(`non-canonical`: a query, empty or dot segment, path parameter, Windows alias, or
+percent-encoded unreserved character),
+envelopes targeting the access grant or request
+service or anything under them (`reserved-target`: a grant there could mint further grants), and
+envelopes asking for one target under different constraints (`conflicting-constraints`). A pending entry carries `agent`, `targets` (`{ target, modes,
+purpose?, expiresAt? }` per resource, modes merged) and optional `inbox`. Every entry carries a
+`version` binding the record ETag and its decoded content. When `truncated`, a request known by
+id (for example from an LDN notification) is still reachable: `readLwsRequest(id, options)`
+reads only that member of the service and returns its entry, classified as the listing would, or
+`undefined` when the service does not list it; pass the entry to `decideLwsRequest`.
+`createAccessClient().requests()`
+keeps its strict, fail-closed behaviour.
+
+`decideLwsRequest(entry, { approve, role?, expiresAt? }, options)` finds the record in the service
+listing, reads only that record, and refuses with `conflict` unless it is still listed with the
+same `version`, so an approval grants exactly
+what the owner reviewed (a record rewritten after listing is never approved). Without
+`version` it throws `TypeError` before any I/O. Approval refuses unreadable entries; `role` may be
+`viewer` or `editor` and must be fully within each target's requested actions (otherwise
+`unsupported`); without `role` each target gets the highest role its request fully asks for. The
+role mapping uses each target's kind: `options.kinds[target]`, else `folder` for a URL ending in
+`/`, else `options.kind` when the request has a single target, else `resource`. Passing `kind`
+for a request with several targets throws `TypeError` (it would label every target alike), so do
+not reuse one options object carrying `kind` across list, set and decide calls: use `kinds`.
+Delete and Control are never granted. Expiry defaults to the request's own; a decision
+`expiresAt` later than the request's, or an effective expiry not in the future (`now` is
+injectable), throws `RangeError` before any write. Every target is planned before the first
+write. Each grant reuses an existing identical record of that agent (same target, actions,
+purpose and expiry; `reused: true`), so a retried approval converges. If a write fails after
+earlier targets were granted, `decide` throws a `RoleError` with code `partial-approval`, the
+written `grants` and the original `cause`; a failure on the first target is rethrown unchanged.
+After all grants are written the request record is deleted with its ETag (`requestRemoved`;
+a failed delete leaves the grants standing and `requestRemoved: false`). Results always name the
+`agent` and the effective `expiresAt` (`null` without one) of each grant. Denial deletes the
+record, readable or not. `dismissLwsRequest(id, options)` deletes a listed member by URL and
+ETag (a container's from HEAD) without decoding it, reading only that member (false when the id
+is not listed).
+
+Ancestors of the access services (such as the storage root) stay grantable: the SDK treats LWS
+grants as exact, and this assumes the server does not inherit grants from a container to its
+members.
+
+Deviations from SDK-APP-04 and the LWS access-request draft: the grant envelope has no field to
+reference its request, so grants do not point back at it; instead the approved request is
+deleted from the service. A denial (or dismissal) deletes only the request: it does not revoke
+grants an earlier partial approval wrote, so revoke those (named in the `partial-approval`
+error) if the request should end. LWS requests are not announced to the requester (no LDN).
 
 ### Moves that preserve sharing
 
@@ -991,6 +1138,35 @@ are automatic. Native moves retain the existing storage backend path unchanged.
 
 ### Solid access requests
 
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Unreadable members: `denyUnreadable({ id }, listOptions)` records the owner's denial of an inbox
+member that `listRequests()` reports as `unreadable`, and later listings leave it out. It refuses
+before any write unless `id` is a listed member of the owner's inbox inside `storage` and still
+can't be read as a request (readable requests go through `decide()`). The denial is a create-only
+record in the sealed `settings/access-records/` folder, named from the records key and the member
+URL; the member is not changed, nobody is notified, and repeating the call returns the same
+`{ status: "denied", recordUrl }`. A listing that can't check the records keeps the item listed.
+
+Requester side: `requestAccess({ fetch, webId, target, modes, owner?, inbox?, publicFetch?,
+purpose?, message?, requesterName?, now?, signal? })` POSTs one ODRL Offer (Turtle, the request
+as the relative `<>`) to the owner's `ldp:inbox`, in the shape `listRequests()` lists. The inbox
+is `inbox`, else the single NamedNode `ldp:inbox` of `owner`'s profile, else of the target
+storage description's `solid:owner`. The session `fetch` reads storage discovery on the target's
+origin, and reads the owner profile and POSTs only inside the target's storage root as its storage
+description establishes it (never an assumed origin root, so another pod on a shared origin gets
+no credentials). An owner profile or inbox elsewhere is reached only through `publicFetch`
+(credentials omitted, public HTTPS), and without it the call refuses. Limits: without an explicit `owner` or
+`inbox`, discovery needs a storage description; and to use the session at all, the target's storage
+root must be found (an ancestor advertising `rel="type"` pim:Storage within the storage-description
+walk, at most 8 ancestors). On servers that send no pim:Storage Link header, or for targets deeper
+than that walk, the profile and inbox can only be reached through `publicFetch`, so a caller without
+one gets `no-inbox` with no fallback. The suite's WAC sharing adapter passes no `publicFetch`. Failures throw `AccessRequestError`
+with `code`: `invalid` (requester, target with query/fragment, modes without read or write, text
+over `MAX_REQUEST_TEXT`), `no-inbox` (discovery), `forbidden` (inbox 401/403) or `failed`; only
+`failed` can follow a write attempt. Returns `{ inbox, url }` (`url` only for a Location inside
+the inbox). Known limit: `decide()` resolves data types through the owner's Type Index, so a
+single-resource request is listed and can be denied but not yet approved.
+
 ```ts
 import { listRequests, previewDecision, decide, accessModel } from "@jeswr/pod-access/requests-solid";
 
@@ -1019,7 +1195,8 @@ elsewhere is read only through `publicFetch` (never the session), and is skipped
 including streamed responses. Results can be incomplete at these caps. A malformed, oversized,
 missing, or non-request member becomes `{ id, status: "unreadable" }`; containers and ACLs are skipped.
 Other statuses are `pending`, `approving`, `approved`, and `denied`. Entries carry `requester`,
-notification-local `requesterName?`, `purpose?` (IRI or label), `dataTypes`, `modes`
+notification-local `requesterName?`, `purpose?` (IRI or label), `message?` (the requester's
+`dct:description` note), `dataTypes`, `modes`
 (`read`, `write`, `append`), `modesByType` (a rule targeting a data type applies to that type
 only; a rule with any other target applies to every requested type), `requestedDuration?`, `expiresAt?`, `created?`, `decidedAt?`,
 and `recorded?`. Foreign dates and durations retain lexical strings. Listing never dereferences requesters or purposes.
@@ -1176,6 +1353,41 @@ refused; remove the notification (and revoke the earlier grant if it should end)
 Every document the pipeline writes back (including the requester-authored request during CAS) is
 serialised with regenerated blank-node labels, validated language tags and no named graphs, so a
 foreign JSON-LD label or tag cannot inject Turtle.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+**Sending a request.** `request(req, { publicFetch, inbox?, now?, signal? })` POSTs an access
+request to the owner's LDN inbox, in the shape `listRequests` reads back: an ODRL `Offer` (also
+typed `as:Offer`, with `as:actor`) whose subject is the created document itself (`<>`), one
+permission per data class or target and mode with the requester as assignee, `accm:dataClass`
+per class, `accm:status accm:Pending`, `dct:created` and optional `foaf:name` for the requester.
+`req` is `{ owner, requester, requesterName?, dataTypes?, targets?, modes, purpose?, expiresAt? }`.
+A purpose IRI becomes an ODRL `purpose eq` constraint, other purpose text `dpv:hasPurpose` (both
+at most `MAX_PURPOSE_LENGTH`, 500 characters, as is `requesterName`); `expiresAt` must be in the
+future and becomes `dateTime lteq`. At most `MAX_REQUEST_TARGETS` (100) classes plus targets.
+Everything is validated before any I/O. The inbox is discovered from the owner's public profile
+(exactly one `ldp:inbox`) and must be public HTTPS without query or fragment. Profile and POST use
+only `publicFetch`, forced to `credentials: "omit"` and `redirect: "error"`, so the inbox must
+accept public Append (Solid inboxes do); the requester's session never reaches the owner's
+server. The result is `{ inbox, url? }`: `url` is the server's `Location` only when it resolves
+inside that inbox; any other Location is dropped, never followed. `requestTurtle(req, now)` returns
+the same body for apps that deliver it themselves.
+
+**Purpose on role rows.** `readGrantsWithReceipts(url, { ...rolesOptions, storage, signal? })`
+returns `readGrants(url)` (same `version`) plus `truncated`, with `purpose` and `expiresAt`
+(receipt metadata, not enforced) on a direct WebID row only when a live receipt in
+`settings/access-records/` covers it: the `grant-<64 hex>.ttl` record is not revoked, grants that
+recipient modes on exactly `url` that map (as in `roleFor`) to the row's current role, and its
+`receipt-` twin points back at it (`accm:grantRef`), names the same recipient, says
+`dpv:ConsentGiven` and is not revoked. A role changed since the approval therefore shows no
+purpose. The ACL does not record which grant record produced an entry, so access revoked by hand
+in the ACL (not through the record) and later re-shared by hand **with the same role** still shows
+the old receipt's purpose and end date; revoke through the records (`accm:revokedAt`) to avoid
+that. The annotation is display only and never changes access. The newest receipt (by `dct:created`, then URL) wins. Reads are
+bounded: at most `MAX_RECORD_READS` (1000) grant records, at most `MAX_RECEIPT_RECORDS` (200)
+live records for the resource (revoked and unrelated records do not count), six at a time,
+256 KiB each, no redirects, direct children only. `truncated` is true when a cap was hit or the
+folder could not be read; failures leave rows unannotated. Annotated rows carry purpose/expiry,
+which WAC/ACP `setGrants` refuses, so pass plain `readGrants` rows back when editing.
 
 `accessModel({ fetch, storage, target?, signal? })` returns `wac`, `acp`, or `unknown`. Both `acl` and ACP
 `accessControl` links are checked against the advertised RDF. ACP servers such as ESS also advertise their access control

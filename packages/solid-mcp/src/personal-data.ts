@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { NanopubStore } from "@jeswr/pkg-memory";
-import { PROTECTED_AGENT_CONTAINERS } from "./agent-layout.js";
+import {
+  INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS,
+  PROTECTED_AGENT_CONTAINERS,
+} from "./agent-layout.js";
 import { podScopedUrlOrUndefined, requirePodScopedUrl } from "./auth.js";
 import type { PodPort } from "./pod-port.js";
 
@@ -96,7 +99,7 @@ export async function governingAuxiliaries(pod: PodPort): Promise<ReadonlySet<st
     const profile = pod.webId && podScopedUrlOrUndefined({ podRoot: pod.root }, pod.webId);
     const areas = [
       personalDataRoot(pod),
-      ...PROTECTED_AGENT_CONTAINERS.map((path) => new URL(path, root).href),
+      ...INDEPENDENTLY_GOVERNED_AGENT_CONTAINERS.map((path) => new URL(path, root).href),
       ...(profile ? [profile] : []),
     ];
     const targets = new Set([root.href]);
@@ -190,6 +193,32 @@ export function requireGenericPodAccess(
             (mutation && prefix.startsWith(`${path}/`)) ||
             // An ancestor's ACL/ACR/metadata governs the protected subtree by inheritance.
             (mutation && auxiliaryGovernsPrefix(path, prefix)),
+        )
+      )
+        throw new Error();
+    }
+  } catch {
+    throw new Error(PERSONAL_DATA_DENIED);
+  }
+}
+
+/** Current private discovery controls generic mutations too: models cannot replace the
+ * context, its ACL, an ancestor, or the pointers that select it. Values never enter errors.
+ */
+export function requireContextMutationAccess(
+  pod: PodPort,
+  url: string,
+  protectedUrls: readonly string[],
+): void {
+  try {
+    const target = new URL(url, pod.root);
+    for (const protectedUrl of protectedUrls) {
+      const protectedTarget = new URL(protectedUrl);
+      if (target.origin !== protectedTarget.origin) continue;
+      const prefixes = pathAliases(protectedTarget);
+      if (
+        pathAliases(target).some((path) =>
+          prefixes.some((prefix) => within(path, prefix) || prefix.startsWith(`${path}/`)),
         )
       )
         throw new Error();

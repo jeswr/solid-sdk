@@ -10,8 +10,9 @@ description: Use when maintaining @jeswr/pod-access Solid WAC/ACP or LWS ODRL sh
 This package implements Solid WAC/ACP and LWS ODRL sharing via `createAccessClient` (T-050/T-051),
 the offline ACL translation core extracted from Pod Migrator, and notification delivery.
 `./testing` remains reserved. The `./roles` subpath owns the injected-fetch Solid role client
-from SDK-APP-04 (role/mode mapping, `readGrants`, `setGrants`, `addGrant`, `removeGrant`). The `./requests-solid` entry adds Solid request
-listing and decisions ported from Access Manager, granting through `./roles`. Sharing uses `AccessGrant`; the existing neutral policy `Grant`
+from SDK-APP-04 (role/mode mapping, `readGrants`, `setGrants`, `addGrant`, `removeGrant`) plus
+the LWS ODRL role path (`readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `decideLwsRequest`). The `./requests-solid` entry adds Solid request
+listing, `request()`, receipt-annotated grants and decisions ported from Access Manager, granting through `./roles`. Sharing uses `AccessGrant`; the existing neutral policy `Grant`
 keeps its Set-based modes, conditions, scope and provenance for translation consumers.
 Design of record:
 SDK core ADR-001 D4 and `ADR-003-storage-client.md` §9 in `solid-suite-planning/specs/sdk-core/`.
@@ -99,28 +100,18 @@ On LWS, `effective()` instead summarizes active grants for the injected caller i
 public grants, excluding purpose constraints. It returns null for absent/anonymous or changed
 identity. Testing fakes remain reserved.
 
-LWS uses available AccessGrantService/AccessRequestService feature endpoints advertising
-`lws:AccessProfile`. Request services work independently of grant discovery; grant operations
-also require `odrl-grants`. Require an explicit canonical `storageId` (description.id), which
-can differ from storage.root, and an `identity: () => string | null` callback for effective().
-Use only storage.create/read/listAll/delete. Every service, target, member and Location must
-pass storage.isWithinStorage. Never guess endpoints or reach into backends.
+LWS access grants and requests (`createAccessClient`) and the LWS role layer (`./roles`:
+`readLwsGrants`, `setLwsGrants`, `listLwsRequests`, `readLwsRequest`, `decideLwsRequest`,
+`dismissLwsRequest`) are security critical. Read the
+[LWS access protocol details](references/lws-access.md) before changing any of them: endpoint
+discovery, envelope encoding, revocation, role projection, reserved or non-canonical targets,
+agent classes, request listing caps or approval binding.
 
-Build with @jeswr/solid-odrl policyToJsonLd and project its permissions into the LWS
-AccessGrant/AccessRequest envelope with the fixed LWS context and application/lws+json.
-Read maps to read; write maps only to modify; append maps to create; explicit delete maps to
-delete. The builder's add-only append is deliberately converted to LWS create. Control,
-inheritance, authenticated and group selectors are unsupported. Solid rejects delete mode.
-Purpose maps to eq and expiry to inclusive dateTime lteq. Never drop an unknown restriction:
-reject context overrides, unknown fields, unsupported matchers/operators and malformed records.
-No remote JSON-LD context loading. Read only timezone-qualified dateTimes representable by Date.
-
-AccessRequest extends AccessGrant with target and optional inbox; server resource URLs become ids.
-Listing can project multiple entries from one envelope. Revoke resolves ids/selectors through
-the grant listing and conditionally deletes each record with its own safe ETag. Validate all
-selected records before any deletion; refuse envelopes spanning other resources, or co-agents
-for agent/public selector revocation. Preserve public/modify/create/delete distinctions and
-snapshot mutable inputs before the first await. No retry or automatic request approval.
+Share notifications: `setGrants`/`addGrant` `notify` delivers after all writes, for applied URLs
+and changed WebID roles only, never throwing (`notification.deliveries`). `notify: true` requires
+an explicit `notifier`; never build one from the session fetch (foreign origins).
+`./requests-solid` `request()` posts only through `publicFetch` and returns a Location only inside
+the inbox; `readGrantsWithReceipts` annotates only rows whose current role matches a live receipt.
 
 This package is security critical. Keep coverage thresholds at 100% and add behavioral and
 adversarial tests with implementation changes. Tests use the public memory storage backend
@@ -298,6 +289,9 @@ a preview is not a server transaction.
 Finishing a half-applied approval refuses with exported `ApprovalRevokedError` when its grant
 record or receipt says it was revoked; the check runs before the first target and before each
 later one. A finish racing a revoke can still re-apply one target: revoke again afterwards.
+
+`requestAccess` (session only inside a described pim:Storage root, else `publicFetch` or `no-inbox`)
+and `denyUnreadable` are detailed in README; `decide()` cannot yet approve single-resource requests.
 
 Public profile UIs reuse exported `publicHttpsUrl(url)` and `publicTransport(publicFetch, signal?)`.
 The former validates public HTTPS URLs (URL classification only; DNS-checking fetch is required in

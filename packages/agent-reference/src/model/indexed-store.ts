@@ -82,6 +82,11 @@ export class IndexedStore extends Store {
         )
       : super.getSubjects(predicate, object, null);
   }
+  countObjects(subject: Term, predicate: string): number {
+    // Reads the index without counting toward building it, as `countQuads` always has.
+    const bucket = this.indexes?.objects.get(id(subject))?.get(predicate);
+    return this.indexes ? (bucket?.length ?? 0) : super.countQuads(subject, predicate, null, null);
+  }
   containsObject(subject: Term, predicate: string, object: Term): boolean {
     const index = this.index();
     return index
@@ -94,6 +99,18 @@ export function objectsAt(dataset: Store, subject: Term, predicate: string): Ter
   return dataset instanceof IndexedStore
     ? dataset.objects(subject, predicate)
     : dataset.getQuads(subject, predicate, null, null).map((quad) => quad.object);
+}
+/** Lexical ids of the objects at one subject and predicate. */
+export function objectIdsAt(dataset: Store, subject: Term, predicate: string): Set<string> {
+  return new Set(objectsAt(dataset, subject, predicate).map(id));
+}
+/** The lexical id that `objectIdsAt` holds for a term. */
+export const termId: (term: Term) => string = id;
+/** How many objects one subject and predicate have; constant time once the index exists. */
+export function countObjectsAt(dataset: Store, subject: Term, predicate: string): number {
+  return dataset instanceof IndexedStore
+    ? dataset.countObjects(subject, predicate)
+    : dataset.countQuads(subject, predicate, null, null);
 }
 export function subjectsAt(dataset: Store, predicate: string, object: Term): Term[] {
   return dataset instanceof IndexedStore

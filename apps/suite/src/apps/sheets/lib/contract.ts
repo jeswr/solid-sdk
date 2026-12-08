@@ -331,6 +331,8 @@ export interface MountEngineOptions {
   readonly dark: boolean;
   /** Narrow viewport (< 640 px): no ribbon toolbar; formula bar, grid and sheet tabs only. */
   readonly compact: boolean;
+  /** A link the user entered was refused: only web and email addresses are accepted. */
+  readonly onLinkRefused?: () => void;
 }
 
 export type MountEngine = (

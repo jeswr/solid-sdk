@@ -36,11 +36,23 @@ function isChatMessageUrl(archive: string, target: string): boolean {
   );
 }
 
-/** Adapt chat persistence with owner-only WAC provisioning through the current guarded port. */
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort {
-  const currentPod = pod ?? createFetchPodPort(config);
+/** Chat storage settings. A PodPort-only server (such as storage-client) has no raw fetch. */
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & { fetch?: typeof fetch };
+
+/**
+ * Adapt chat persistence with owner-only WAC provisioning through the current guarded port.
+ * Without `config.fetch`, `pod` is required; chat ACLs are always discovered through the
+ * port's `head` (see chat-acl.ts), so a port without `head` refuses chat writes.
+ */
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort {
+  const direct = config.fetch;
+  const currentPod = pod ?? (direct ? createFetchPodPort({ ...config, fetch: direct }) : undefined);
+  if (!currentPod) throw new TypeError("Chat storage requires a fetch or a PodPort");
+  if (!currentPod.head) throw new TypeError("Chat ACL discovery requires PodPort.head");
   const aclAccess = chatAclAccess(currentPod);
-  const fetch = scopedFetch(config);
+  const fetch: typeof globalThis.fetch = direct
+    ? scopedFetch({ podRoot: config.podRoot, fetch: direct })
+    : () => Promise.reject(new TypeError("Chat listing requires a fetch or a PodPort"));
   async function portOperation<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -65,7 +77,8 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
   }
   // Container parsing must not let a foreign JSON-LD context bypass pod scope.
   const rdfFetch: typeof globalThis.fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    // Only reached without a PodPort, so the direct fetch exists.
+    const response = await scopedFetch({ ...config, fetch: direct as typeof fetch })(input, init);
     if (!response.ok) return response;
     requireChatRdf(response.headers.get("content-type") ?? "text/turtle");
     return response;
@@ -117,7 +130,9 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
         const protectedWrite = await aclAccess.write(target, body, contentType, cond);
         if (protectedWrite) return protectedWrite;
         try {
-          return await new PodOutput(currentPod).write(url, body, contentType, cond);
+          // ChatWriter owns these create-only conversation/ACL targets; it never accepts a
+          // model-supplied resource URL, so the shared-context mutation guard is not needed.
+          return await new PodOutput(currentPod, false, false).write(url, body, contentType, cond);
         } catch (error) {
           // Discovery already established that the create-only target exists.
           // Preserve ChatWriter's 412 replay handling without a redundant mutation.
@@ -145,17 +160,16 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
       if (!isChatMessageUrl(new URL("private/chats/", currentPod.root).href, target))
         throw new Error("Chat deletes are limited to chat message resources");
       return portOperation(() =>
-        new PodOutput(currentPod).delete(target, { ifMatch: cond.ifMatch }),
+        new PodOutput(currentPod, false, false).delete(target, { ifMatch: cond.ifMatch }),
       );
     },
   };
 }
 
-export function registerChatTools(
-  server: McpServer,
-  config: SolidMcpConfig,
-  pod: PodPort = createFetchPodPort(config),
-): void {
+export function registerChatTools(server: McpServer, config: ChatPodConfig, port?: PodPort): void {
+  const fetch = config.fetch;
+  const pod = port ?? (fetch ? createFetchPodPort({ ...config, fetch }) : undefined);
+  if (!pod) throw new TypeError("Chat tools require a fetch or a PodPort");
   const writer = () => new ChatWriter(createChatPodPort(config, pod));
   const result = async (value: unknown) => ({
     content: [

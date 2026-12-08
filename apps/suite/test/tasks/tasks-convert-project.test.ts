@@ -20,7 +20,7 @@ for (const name of [
   vi.stubGlobal(name, window[name]);
 vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
-const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/tasks/inbox",
   useSearchParams: () => new URLSearchParams(),
@@ -47,9 +47,11 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
+import { deleteTask, pendingDeletes } from "../../src/apps/tasks/state/actions";
 import {
   type ConvertCache,
   conversionLosses,
+  conversionSubtasks,
   convertToProject,
   descendantUrls,
 } from "../../src/apps/tasks/state/convert-project";
@@ -95,6 +97,8 @@ function base(): ConvertCache {
     updateTask: real.updateTask.bind(cache),
     moveTaskToProject: real.moveTaskToProject.bind(cache),
     deleteTask: real.deleteTask.bind(cache),
+    hiddenTaskViews: real.hiddenTaskViews.bind(cache),
+    hideTask: real.hideTask.bind(cache),
   };
 }
 function viewOf(url: string) {
@@ -254,4 +258,68 @@ it("keeps every sub-task nested when a step fails, and skips sub-tasks deleted e
   expect(skipped).toMatchObject({ moved: 2, total: 3, complete: false });
   expect(frame.pod.files.has(parent.url)).toBe(true);
   expect(viewOf(second.url).projectUrl).toBe(frame.inbox.url);
+});
+
+it("stops before moving or deleting anything when the description copy fails (N1)", async () => {
+  const { parent, child } = await family();
+  const failed = await convertToProject(
+    { ...base(), updateProject: async () => undefined },
+    viewOf(parent.url),
+  );
+  expect(failed).toMatchObject({ moved: 0, total: 3, complete: false });
+  expect(failed?.project.tracker.description).toBeUndefined();
+  expect(frame.pod.files.has(parent.url)).toBe(true);
+  expect(viewOf(parent.url).projectUrl).toBe(frame.inbox.url);
+  expect(viewOf(child.url).projectUrl).toBe(frame.inbox.url);
+  expect(viewOf(child.url).parentId).toBe(parent.task.id);
+});
+
+it("says the task was kept when a conversion with no sub-tasks cannot finish", async () => {
+  const solo = await cache.createTask(frame.inbox, { title: "Solo", description: "Keep me" });
+  if (!solo) throw new Error("Missing task");
+  vi.spyOn(cache, "updateProject").mockImplementationOnce(async () => undefined);
+  await click(button(await openConvert(solo.url), "Convert"));
+  await act(() => vi.waitFor(() => expect(toasts.error).toHaveBeenCalled()));
+  expect(toasts.error).toHaveBeenCalledWith(
+    "Couldn't finish converting 'Solo'. The task was kept.",
+    expect.anything(),
+  );
+  const call = toasts.error.mock.calls[0] as unknown as [string, { action: { onClick(): void } }];
+  call[1].action.onClick();
+  expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/tasks\/p\//));
+  expect(frame.pod.files.has(solo.url)).toBe(true);
+});
+
+it("carries sub-tasks hidden by a pending delete-with-Undo", async () => {
+  const { parent, child, grandchild, second } = await family();
+  if (!grandchild) throw new Error("Missing grandchild");
+  expect(cache.hiddenTaskViews()).toEqual([]);
+  const context = { cache } as never;
+  // One hidden through the delete toast, one hidden directly (no pending delete to undo).
+  await deleteTask(viewOf(child.url), context);
+  cache.hideTask(second.url, true);
+  expect(cache.getSnapshot().views.some((task) => task.url === child.url)).toBe(false);
+  expect(
+    cache
+      .hiddenTaskViews()
+      .map((task) => task.title)
+      .sort(),
+  ).toEqual(["Book van", "Pack"]);
+  const subtasks = conversionSubtasks(cache, parent.task.id);
+  expect(subtasks.urls).toHaveLength(3);
+  expect(subtasks.hidden.sort()).toEqual([child.url, second.url].sort());
+  const dialog = await openConvert(parent.url);
+  expect(dialog.textContent).toContain("Its 3 sub-tasks move into the new project.");
+  const done = await convertToProject(cache, viewOf(parent.url));
+  expect(done).toMatchObject({ moved: 3, total: 3, complete: true });
+  // The restore dismissed the delete toast, and its expiry no longer deletes anything.
+  expect(toasts.dismiss).toHaveBeenCalled();
+  pendingDeletes(cache).flush();
+  await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+  const moved = cache.getSnapshot().views.filter((task) => task.projectUrl === done?.project.url);
+  expect(moved.map((task) => task.title).sort()).toEqual(["Book van", "Buy boxes", "Pack"]);
+  const pack = moved.find((task) => task.title === "Pack");
+  expect(pack?.parentId).toBeUndefined();
+  expect(moved.find((task) => task.title === "Buy boxes")?.parentId).toBe(pack?.id);
+  expect(cache.hiddenTaskViews()).toEqual([]);
 });

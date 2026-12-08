@@ -1,14 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { refuseRedirects } from "@jeswr/guarded-fetch";
+import { parseContainerMembers } from "@jeswr/ldp-container";
 import { checkOwnerOnly, createOwnerOnlyDestinationVerifier } from "@jeswr/pod-access";
 import type { StorageClient } from "@jeswr/storage-client";
 import { uploadPodImage } from "../../docs/lib/editor/image-upload";
 import { buildDocument, parseDocument } from "../../docs/lib/model/document";
 import { ResourceWriteError } from "../../docs/lib/model/errors";
 import { DOCS_SLUG, docContainerUrls, isDirectChild } from "../../docs/lib/model/layout";
-import { writeRdf } from "../../docs/lib/model/rdf-io";
+import { deleteRdf, readRdf, writeRdf } from "../../docs/lib/model/rdf-io";
 import {
   type CreatePreparation,
   createDocsStore,
@@ -93,6 +95,8 @@ interface Upload {
   id: string;
   file?: Blob;
   src?: string;
+  /** ETag of the file when this converter created it; unset for a file it only adopted. */
+  created?: string | null;
 }
 interface Conversion {
   document?: StoredDocument;
@@ -100,6 +104,35 @@ interface Conversion {
   body?: string;
   preparation?: CreatePreparation;
   uploads: Map<string, Upload>;
+  running?: boolean;
+  abandoned?: boolean;
+  /** Remove what the unfinished copy left in Docs, with the last run's fetch. */
+  cleanup?: () => Promise<void>;
+}
+
+/**
+ * Best-effort removal of what an unfinished copy reserved in Docs (pr539 D2): the images this
+ * converter created, each only while unchanged, then each reserved folder only while it is
+ * empty and unchanged. Anything else stops the clean-up and is left in place.
+ */
+async function removeLeftovers(conversion: Conversion, fetchImpl: typeof fetch, podRoot: string) {
+  const reservation = conversion.preparation?.reservation;
+  if (!reservation) return;
+  try {
+    // A publication whose acknowledgement was lost is a real document: leave its folders alone.
+    const published = await fetchImpl(reservation.url, { method: "HEAD" });
+    if (published.status !== 404) return;
+    const layout = docContainerUrls(reservation.url);
+    for (const upload of conversion.uploads.values())
+      if (upload.src && upload.created) await deleteRdf(upload.src, fetchImpl, upload.created);
+    for (const container of [layout.comments, layout.updateLog, layout.assets, layout.container]) {
+      const { dataset, etag } = await readRdf(container, fetchImpl);
+      if (parseContainerMembers(dataset, container, { scope: podRoot }).length) return;
+      await deleteRdf(container, fetchImpl, etag);
+    }
+  } catch {
+    // The leftovers are private and unlisted; a failed clean-up never fails the copy's error.
+  }
 }
 
 /** The distinct images of this pod's Notes media that a note body embeds (the ones copied). */
@@ -137,15 +170,15 @@ export async function copyNoteImages(
 /** One editor/card owns this retry cache. Successful actions start a fresh copy next time. */
 export function createNoteDocsConverter() {
   const conversions = new Map<string, Conversion>();
-  return async function convert(
+  async function attempt(
     note: StoredNote,
     mode: NoteDocsMode,
     dependencies: Dependencies,
+    key: string,
+    conversion: Conversion,
+    fetchImpl: typeof fetch,
   ): Promise<StoredDocument> {
-    const { podRoot, webId, assertMovable, trash, destinationIsOwnerOnly, noteTreatedAsPrivate } =
-      dependencies;
-    const fetchImpl = refuseRedirects(dependencies.fetchImpl);
-    if (mode === "move") await assertMovable(note);
+    const { podRoot, webId, trash, destinationIsOwnerOnly, noteTreatedAsPrivate } = dependencies;
     // A private note's text and images may only go to a verified owner-only destination. Never
     // loosen an ACL to pass this: refuse. An unverifiable note or destination counts as exposed;
     // only a note that is verifiably public-readable may go to a Docs that is not owner-only.
@@ -169,12 +202,6 @@ export function createNoteDocsConverter() {
       isPublic ??= await contentIsPublic();
       if (!isPublic) throw new CopyToDocsPrivacyError();
     };
-    const key = JSON.stringify([webId, podRoot, note.url]);
-    let conversion = conversions.get(key);
-    if (!conversion) {
-      conversion = { uploads: new Map() };
-      conversions.set(key, conversion);
-    }
     const { uploads } = conversion;
     let preparedBody = note.body;
     const prepare = async (assets: string) => {
@@ -193,7 +220,10 @@ export function createNoteDocsConverter() {
             if (!response.ok) throw new Error("Image unavailable");
             upload.file = await readCappedImage(response);
           }
-          upload.src = await uploadPodImage(upload.file, assets, fetchImpl, upload.id);
+          const pending = upload;
+          upload.src = await uploadPodImage(upload.file, assets, fetchImpl, upload.id, (etag) => {
+            pending.created = etag;
+          });
         }
         return upload.src;
       });
@@ -229,9 +259,12 @@ export function createNoteDocsConverter() {
         };
       } catch (error) {
         if (!(error instanceof ResourceWriteError && error.status === 412)) throw error;
-        // Preserve someone else's edit and give the current note a fresh destination.
+        // Preserve someone else's edit and give the current note a fresh destination. The
+        // images already copied stay with that document: forget them, so a later clean-up of
+        // the fresh destination can never remove a file the stored document may reference.
         delete conversion.document;
         delete conversion.preparation;
+        uploads.clear();
       }
     }
     if (!conversion.document) {
@@ -251,7 +284,7 @@ export function createNoteDocsConverter() {
       ) {
         conversion.title = conversion.document.data.title;
         conversion.body = conversion.document.data.body;
-        return convert(note, mode, dependencies);
+        return attempt(note, mode, dependencies, key, conversion, fetchImpl);
       }
     }
     conversion.title = note.title;
@@ -260,5 +293,51 @@ export function createNoteDocsConverter() {
     const document = conversion.document;
     conversions.delete(key);
     return document;
+  }
+  /** Forget an unpublished copy that will not be retried, and remove what it reserved. */
+  const discard = async (key: string, conversion: Conversion) => {
+    // A published document is kept for the retry that updates it.
+    if (conversion.document) return;
+    conversions.delete(key);
+    await conversion.cleanup?.();
   };
+  async function convert(
+    note: StoredNote,
+    mode: NoteDocsMode,
+    dependencies: Dependencies,
+  ): Promise<StoredDocument> {
+    const { podRoot, webId } = dependencies;
+    const fetchImpl = refuseRedirects(dependencies.fetchImpl);
+    if (mode === "move") await dependencies.assertMovable(note);
+    const key = JSON.stringify([webId, podRoot, note.url]);
+    let conversion = conversions.get(key);
+    if (!conversion) {
+      conversion = { uploads: new Map() };
+      conversions.set(key, conversion);
+    }
+    const current = conversion;
+    current.cleanup = () => removeLeftovers(current, fetchImpl, podRoot);
+    current.running = true;
+    try {
+      return await attempt(note, mode, dependencies, key, current, fetchImpl);
+    } catch (error) {
+      // A privacy refusal cannot succeed on retry as things stand, and an abandoned copy has no
+      // one left to retry it: neither may leave its reserved folders and images behind.
+      if (error instanceof CopyToDocsPrivacyError || current.abandoned) await discard(key, current);
+      throw error;
+    } finally {
+      current.running = false;
+    }
+  }
+  /**
+   * The owner is going away (its card or dialog closed): clean up every copy that failed and was
+   * never finished. A copy still running is cleaned up only if it then fails.
+   */
+  convert.abandon = async () => {
+    for (const [key, conversion] of [...conversions]) {
+      if (conversion.running) conversion.abandoned = true;
+      else await discard(key, conversion);
+    }
+  };
+  return convert;
 }

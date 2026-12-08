@@ -1,0 +1,8 @@
+[
+  {
+    "test": "start",
+    "status": "skip",
+    "feature": null,
+    "reason": "target-unavailable:SPARQ_LWS_BIN"
+  }
+]

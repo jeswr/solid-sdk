@@ -35,6 +35,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
 import { type DurationSelection, expiresAtFor, initialDuration } from "../../lib/requests/duration";
 import {
   ADD_ONLY_TEXT,
@@ -46,6 +47,7 @@ import {
   headline,
   initialSelection,
   isShareable,
+  messageText,
   type ReadableRequest,
   type RequestCard,
   type ReviewError,
@@ -59,7 +61,7 @@ import {
 import { useCardSummaries, useRequestCaps, useRequests } from "../../state/requests";
 import { PreviewPanel } from "./decision-preview";
 
-export const EXPIRY_UNAVAILABLE = "Expiring access isn't available on this storage";
+export { EXPIRY_UNAVAILABLE } from "../../lib/permissions/caps";
 /** Shown once an approval failed: it may already be pinned, so its choices can't change. */
 export const FROZEN_NOTE =
   "Approving may have already started, so these choices stay as you sent them.";
@@ -232,6 +234,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   const caps = useRequestCaps();
   const name = requesterName(entry);
   const host = requesterHost(entry);
+  const message = messageText(entry.message);
   // The request claims an interrupted approval: resume whatever the owner's records pinned.
   const finishing = entry.status === "approving";
   const cards = useMemo(() => requestCards(entry), [entry]);
@@ -456,6 +459,11 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
                 : "Choose what to share. You can revoke access at any time."}
           </DialogDescription>
           {host && host !== name && <p className="hm-request-muted">Request from {host}</p>}
+          {message && (
+            <p className="hm-request-message">
+              {name} wrote: “{message}”
+            </p>
+          )}
         </DialogHeader>
         {!unknownChoices && (
           <>

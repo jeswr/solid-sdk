@@ -147,6 +147,7 @@ it("uses the shell dialog with a memory adapter, WebID grants and an explicit im
       role: "viewer",
     }),
   );
+  await vi.waitFor(() => expect(button("Done").disabled).toBe(false));
   await click(button("Done"));
   expect(close).toHaveBeenCalledOnce();
 });

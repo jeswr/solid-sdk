@@ -8,6 +8,7 @@ import {
   EmptyState,
   ErrorState,
   FilterChips,
+  Input,
   LoadingSkeleton,
   ProvenanceBadge,
   Tooltip,
@@ -20,9 +21,11 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { StartSomethingNew } from "@/components/templates/start-something-new";
 import { SharedCard } from "@/lib/shared/shared-card";
-import { domainItemKey } from "../lib/model/discovery";
+import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
 import "@/lib/shared/shared.css";
+import { encodeRef } from "../../../lib/refs";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
+import { useHomeCaps } from "../state/caps";
 import { useConnectors } from "../state/connectors";
 import {
   connectedSources,
@@ -33,6 +36,7 @@ import {
   serializeTypes,
 } from "../state/presentation";
 import { useDomainItems } from "../state/use-domain-items";
+import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
@@ -72,7 +76,21 @@ export function HomePage({ domain }: { domain: string }) {
   const [page, setPage] = useState({ domain, filter: search.get("types"), limit: 24 });
   const limit = page.domain === domain && page.filter === search.get("types") ? page.limit : 24;
   const items = data.items.filter((item) => item.domain.id === entry.id);
-  const sections = sectionsFor(entry, items, selected, limit).map((section) => ({
+  const caps = useHomeCaps(session);
+  const [searchText, setSearchText] = useState({ domain, text: "" });
+  const query = searchText.domain === domain ? searchText.text : "";
+  const found = useDomainSearch({
+    domain: entry,
+    items,
+    views: data.views,
+    query,
+    serverSearch: caps.serverSearch,
+    storage: caps.storage,
+    storageUrl: session.storageUrl,
+    fetch: session.fetch,
+  });
+  const domainLabel = labels.domain(entry);
+  const sections = sectionsFor(entry, found.items, selected, limit).map((section) => ({
     ...section,
     label: labels.type(section),
   }));
@@ -171,11 +189,34 @@ export function HomePage({ domain }: { domain: string }) {
           value={selected}
           onChange={filter}
           resultCount={
-            items.filter(
+            found.items.filter(
               (item) => !entry.dataTypes.length || selected.includes(item.dataType?.id ?? ""),
             ).length
           }
         />
+        {items.length || query ? (
+          <search className="hm-domain-search">
+            <Input
+              type="search"
+              aria-label={
+                found.mode === "server" ? `Search ${domainLabel}` : `Filter ${domainLabel}`
+              }
+              placeholder={found.mode === "server" ? `Search ${domainLabel}` : "Filter these items"}
+              value={query}
+              onChange={(event) => setSearchText({ domain, text: event.target.value })}
+            />
+            <span className="suite-sr-only" role="status" aria-live="polite">
+              {query.trim() && !found.searching
+                ? `${found.items.length + found.unloaded.length} ${found.items.length + found.unloaded.length === 1 ? "match" : "matches"}`
+                : ""}
+            </span>
+            {found.failed ? (
+              <p className="hm-notice" role="status">
+                Search isn't available right now, so these items were filtered instead.
+              </p>
+            ) : null}
+          </search>
+        ) : null}
         {connectorsForDomain(entry.id).length ? (
           <div className="hm-sources">
             {sources.length ? <span className="hm-muted">Connected</span> : null}
@@ -250,12 +291,24 @@ export function HomePage({ domain }: { domain: string }) {
                   ) : undefined
                 }
               />
-            ) : !sections.length ? (
-              <EmptyState
-                variant="filtered-empty"
-                title={t("home.noMatches")}
-                onClearFilters={() => filter(entry.dataTypes.map((type) => type.id))}
-              />
+            ) : !sections.length && !found.unloaded.length ? (
+              query.trim() ? (
+                found.searching ? (
+                  <LoadingSkeleton preset="grid" count={3} label="Searching" />
+                ) : (
+                  <EmptyState
+                    variant="filtered-empty"
+                    query={query.trim()}
+                    onClearFilters={() => setSearchText({ domain, text: "" })}
+                  />
+                )
+              ) : (
+                <EmptyState
+                  variant="filtered-empty"
+                  title={t("home.noMatches")}
+                  onClearFilters={() => filter(entry.dataTypes.map((type) => type.id))}
+                />
+              )
             ) : (
               sections
                 .filter((section) => section.items.length)
@@ -290,6 +343,24 @@ export function HomePage({ domain }: { domain: string }) {
                   </section>
                 ))
             )}
+            {found.unloaded.length ? (
+              <section className="hm-section" aria-labelledby="hm-section-more-matches">
+                <div className="hm-section-heading">
+                  <h3 id="hm-section-more-matches">More matches in your pod</h3>
+                </div>
+                <ul className="hm-search-more">
+                  {found.unloaded.map((match) => (
+                    <li key={match.url}>
+                      <Link href={`/home/${entry.id}/i/${encodeRef(match.url)}`}>
+                        {match.title.trim() && !/http/i.test(match.title)
+                          ? match.title
+                          : nameFromUrl(match.url)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {sections.some((section) => section.hasMore) ? (
               <Button
                 variant="outline"

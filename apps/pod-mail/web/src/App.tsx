@@ -5,6 +5,7 @@
 // App — shared sign-in and chrome around the local Inbox. Pod reads receive
 // pod-auth's bounded fetch explicitly; global fetch stays public. Mailbox discovery
 // uses the Type Index, falling back to mail/folders/inbox.ttl with a visible note.
+import { publicFetch } from "@jeswr/app-session";
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { fetchRdf } from "@jeswr/fetch-rdf";
@@ -42,7 +43,10 @@ export function App() {
     async (s): Promise<Discovery> => {
       // Read the profile and Type Index through the session credential boundary.
       const { dataset } = await fetchRdf(s.webId, { fetch });
-      return { mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch), failed: false };
+      return {
+        mailbox: await discoverMailbox(s.webId, s.podRoot, dataset, fetch, publicFetch),
+        failed: false,
+      };
     },
     // Discovery failed entirely (e.g. the profile re-fetch threw before discoverMailbox could
     // apply its own fallback). Fall back to the conventional inbox document AND surface the

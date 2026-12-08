@@ -38,7 +38,8 @@ provider explicitly.
 
 The core restores once on mount, including React StrictMode replay, and owns all
 credentials, persistence and logout. `auth.fetch` is passed explicitly to
-`PhotoGallery` and Type Index discovery; global fetch stays public. The default automatic credential
+`PhotoGallery` and Type Index discovery; global fetch stays public. A Type Index outside the
+pod root is read with the public fetch, never with `auth.fetch`. The default automatic credential
 boundary uses only the authenticated WebID's advertised storage roots. Public
 profile reads for the display name, avatar and pod root use the pristine public
 transport.

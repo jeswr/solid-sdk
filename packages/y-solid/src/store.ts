@@ -51,6 +51,7 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
+import { logPayload } from "./apply.js";
 
 /** The media type every update resource is stored with. */
 export const UPDATE_CONTENT_TYPE = "application/octet-stream";
@@ -306,7 +307,11 @@ export class SolidUpdateStore {
     }
     // Size-cap the read: never buffer an unbounded body from a hostile/buggy
     // server into memory.
-    return readBodyCapped(res, this.maxUpdateBytes, scoped);
+    const body = await readBodyCapped(res, this.maxUpdateBytes, scoped);
+    // A v2 writer (YSolidProvider) frames each body with a 16-byte JYU1/JYS1
+    // header; strip it when the framed payload decodes, so v1 readers share a
+    // container with v2 writers. Headerless v1 bodies are returned unchanged.
+    return logPayload(body);
   }
 
   /**

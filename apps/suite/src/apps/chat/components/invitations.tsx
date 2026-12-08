@@ -227,8 +227,11 @@ export function Invitations() {
     ),
     overflow.length > 0 && !showAll && (
       <div key="more">
-        <p className="chat-hint" role="status">
-          {overflow.length} more unverified invitations are hidden.
+        {/* The count changes with every dismissal, so it stays out of the live region: the
+            announcement is the same sentence throughout and is made once. */}
+        <p className="chat-hint">{overflow.length} more unverified invitations are hidden.</p>
+        <p className="sr-only" role="status">
+          More unverified invitations are hidden.
         </p>
         <Button variant="ghost" size="sm" onClick={() => setShowAll(session.webId)}>
           Show all

@@ -264,6 +264,12 @@ export const REMINDER_INTERVAL = 5 * 60_000;
  * on the same store retries the delivery instead of losing it (int10 584-3).
  */
 const pendingDelivery = new WeakMap<FiredReminderStore, ReminderEvent[]>();
+/**
+ * Tags delivered through each store, with their fire times. A scheduler stopped mid-tick
+ * reports its events as undelivered when it settles, even those its successor delivered
+ * meanwhile from the shared list; these tags keep them out of the next retry.
+ */
+const deliveredTags = new WeakMap<FiredReminderStore, Map<string, number>>();
 
 /** Ticks once tasks have loaded, every interval, and on becoming visible. Ticks run serially. */
 export function startReminderScheduler(options: ReminderSchedulerOptions): ReminderScheduler {
@@ -278,14 +284,23 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
       if (stopped || !remindersReady(snapshot) || options.canDeliver?.() === false)
         return undefined;
       const retry = pendingDelivery.get(store) ?? [];
-      const result = await runReminderTick(snapshot, now(), store, notify, {
+      const at = now();
+      const result = await runReminderTick(snapshot, at, store, notify, {
         retry,
         active: () => !stopped,
       });
+      const sent = deliveredTags.get(store) ?? new Map<string, number>();
+      deliveredTags.set(store, sent);
+      for (const event of result.delivered) sent.set(event.tag, event.fireTime.getTime());
+      // A retry older than the window is dropped anyway, so its tag need not be kept.
+      for (const [tag, fired] of sent) if (fired <= at.getTime() - WINDOW) sent.delete(tag);
       // Keep events another scheduler on this store added while this tick ran.
       const handled = new Set(retry);
       const added = (pendingDelivery.get(store) ?? []).filter((event) => !handled.has(event));
-      pendingDelivery.set(store, [...added, ...result.undelivered]);
+      pendingDelivery.set(
+        store,
+        [...added, ...result.undelivered].filter((event) => !sent.has(event.tag)),
+      );
       if (result.errors.length) options.onError?.(result.errors);
       return result;
     });

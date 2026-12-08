@@ -212,26 +212,75 @@ export function linksOf(
 
 const WAC_MODES = ["read", "write", "append", "control"] as const;
 
+type WacAllowGrant = NonNullable<ReadResult["allow"]>;
+
+/** What a `WAC-Allow` header says about the signed-in agent; see {@link wacUserAllow}. */
+export type WacUserAllow =
+  | { state: "absent" }
+  | { state: "unknown" }
+  | ({ state: "known" } & WacAllowGrant);
+
+/** The header's value from a string or anything with a `get` (any realm's `Headers`). */
+function wacAllowValue(
+  header: Pick<Headers, "get"> | string | null | undefined,
+): string | null | undefined {
+  if (typeof header === "string") return header;
+  return typeof header?.get === "function" ? header.get("wac-allow") : null;
+}
+
 /**
- * The caller's WAC-Allow `user` permissions, or null when the header is absent, malformed or
- * cannot speak for the signed-in agent.
+ * Classify a `WAC-Allow` header for the signed-in agent.
  *
  * `user` describes whoever sent the request. Reactive authentication sends credentials only after
  * a 401, so a publicly readable resource is answered to an anonymous request and its `user` group
- * is the anonymous view (CSS: `user="read",public="read"` even for the owner). A response proves
- * an identified requester only when `user` grants a mode beyond `public` (an absent `public`
- * group grants nothing). Without that proof, withheld modes are unknown rather than denied, so
- * the result is null unless every mode is granted.
+ * is the anonymous view (CSS: `user="read",public="read"` even for the owner). A header proves an
+ * identified requester only when `user` grants a mode beyond `public` (an absent `public`
+ * group grants nothing), or grants every mode.
+ *
+ * - `known`: proven; a `false` mode is a real denial.
+ * - `unknown`: `user` grants something but cannot speak for the signed-in agent. Callers must not
+ *   treat it as a denial.
+ * - `absent`: no header, a malformed header, or no `user` grant at all (missing or empty group).
+ *   Callers decide what that means for an action; a present header that grants `user` nothing is
+ *   at most a hint of no grant, and the server still enforces every write.
  */
-export function allowOf(response: Response): ReadResult["allow"] {
-  const value = response.headers.get("wac-allow");
-  const parsed = value === null ? undefined : parseWacAllow(value);
-  if (!parsed) return null;
+export function wacUserAllow(
+  header: Pick<Headers, "get"> | string | null | undefined,
+): WacUserAllow {
+  const value = wacAllowValue(header);
+  const parsed = value === null || value === undefined ? undefined : parseWacAllow(value);
+  if (!parsed || parsed.user.length === 0) return { state: "absent" };
   const has = (mode: (typeof WAC_MODES)[number]) => parsed.user.includes(mode);
   const complete = WAC_MODES.every(has);
   const identified = parsed.user.some((mode) => !parsed.public.includes(mode));
-  if (!complete && !identified) return null;
-  return { read: has("read"), write: has("write"), append: has("append"), control: has("control") };
+  if (!complete && !identified) return { state: "unknown" };
+  return {
+    state: "known",
+    read: has("read"),
+    write: has("write"),
+    append: has("append"),
+    control: has("control"),
+  };
+}
+
+/**
+ * The requester's WAC-Allow `user` permissions, or null when {@link wacUserAllow} does not find
+ * them `known` (absent, malformed, or the possibly anonymous view). Without proof of an
+ * identified requester, withheld modes are unknown rather than denied, so the result is null
+ * unless every mode is granted. A `false` mode is a real denial; null is unknown.
+ */
+export function wacAllowOf(
+  header: Pick<Headers, "get"> | string | null | undefined,
+): WacAllowGrant | null {
+  const result = wacUserAllow(header);
+  if (result.state !== "known") return null;
+  const { state: _state, ...allow } = result;
+  return allow;
+}
+
+/** The response's WAC-Allow as {@link wacAllowOf} reads it. */
+export function allowOf(response: Response): ReadResult["allow"] {
+  return wacAllowOf(response.headers);
 }
 
 /** A valid HTTP-date, or null. */

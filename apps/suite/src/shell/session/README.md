@@ -1,60 +1,73 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
-# Shell session retirement
+# Shell sessions
 
-The Solid backend retains the accepted pod-auth Identity, including its public `grantId`,
-beside the shell account. Rejected identities, expired-session cleanup and sign-out pass
-that snapshot to `retireIfOwnedBy`; ownership checks and credential cleanup remain in pod-auth.
+## Several Solid accounts at once (SH-03)
 
-Reauthentication of an expired account whose snapshot this tab holds blocks on
-`owner-changed` and `grant-changed` with `account-active`, preserving the other tab's grant.
-On `missing-grant` or `no-grant`, login can continue when `remembered()` is empty or matches
-the expired snapshot's WebID and issuer. A different remembered legacy account still blocks
-login. This permits recovery after another tab signs out. Missing grant metadata produces a
-warning; ownership changes produce an informational diagnostic. An expiry without an
-accepted snapshot, such as a cold restore that emits `expired`, holds no account row and has
-no grant to retire, so its sign-in uses the no-account gate below.
+`SolidBackend` runs on pod-auth's account manager (`@jeswr/pod-auth/accounts`). Each account
+has its own pod-auth core with its own session scope, DPoP key, refresh lock and credential
+boundary, so signing in to a second account never signs the first one out.
 
-After an explicit sign-out retirement attempt, this tab always clears its account, identity
-and restore promise, advances both session counters and aborts any sign-in attempt, including
-when retirement skips or throws. Automatic restore stays suppressed in this backend until
-an explicit sign-in succeeds. A skip leaves shared credentials untouched. Only `owner-changed`
-and `grant-changed` skips return a notice, which the accounts provider displays once through
-the shell's toast mechanism, even when sign-out-all skips several accounts: a session in
-another tab may remain active. Existing fetch handles and delayed restore or sign-in results
-cannot revive the removed shell session.
+Credential isolation rules:
 
-A sign-in while this backend holds no account, including after a skipped sign-out or a
-snapshot-less expiry (whose pointer may survive), never
-calls login over another account's live session, because a new grant would replace that
-tab's stored owner. Login proceeds when `remembered()` is empty. A remembered session is
-restored and returned without login only when a WebID hint names its WebID exactly. If that
-session cannot be restored (pod-auth keeps the pointer after refresh failures other than
-`invalid_grant`, such as `invalid_client`), login proceeds only while the pointer is gone or
-still names that WebID. The same account then signs in with pod-auth's `reauthorize`, which
-authorizes instead of retrying the unusable refresh credential and replaces that grant. An
-expiry emitted during that restore does not cancel the sign-in.
+- Every request names its account. `fetchFor(account)` sends through
+  `manager.fetchFor(webId, { interactive: false })`. Only a request to one of the build-time
+  extra origins (the push relay) goes through that account's core `fetchFor`; an empty list,
+  and every other URL on a relay-scoped handle, takes the non-interactive path, because the
+  core's scoped fetch sends those URLs through the account's interactive fetch. Nothing in the
+  shell uses the manager's `fetch`, which follows whichever account is active when it is called.
+- A handle is bound to the exact grant (WebID, issuer, grant ID) that was live when it was made.
+  If that account signs out, expires, or signs in again, the old handle fails with "Sign in to
+  continue" instead of using the new grant. An unknown account or a missing session fails closed.
+- Requests never start sign-in. Only an explicit sign-in owns the popup or native auth session
+  (one attempt at a time), and restore's `prompt=none` is refused, so one account's request
+  cannot open a login for another. All cores share one `getCode`: it serves the window once, to
+  the attempt that is authorizing, and the window closes when that attempt ends. A second code
+  flow during the same attempt (another account's core) is refused.
 
-Every login carries the `remembered()` result its decision used as `expectRemembered`, including
-reauthentication of an expired account (read after its retirement attempt). Pod-auth compares
-that pointer and the stored grant owner under its namespace mutation lock immediately before
-publishing the new grant and the pointer. If another tab signed in while this tab's popup was
-open, pod-auth discards only this attempt's grant and rejects with `OwnershipChangedError`,
-which the backend maps to `session-elsewhere`; the other tab's session is untouched.
+Lifecycle:
 
-A provider hint cannot identify the account, so it is refused whenever a session is
-remembered, even on a shared issuer: an explicit sign-in never lands in a different account.
-These refusals, and a WebID hint for a different remembered account, use the
-`session-elsewhere` code rather than `account-active`, because this tab shows no account to
-sign out. Its message asks the user to sign in with that account's WebID or sign out in the
-other tab.
+- `restoreAll()` restores every remembered account on load; the shell keeps its own
+  active-account pointer.
+- `signIn({ webId })` for an account with a live session returns it without authorization
+  (switching). A grant the manager already holds for that WebID is accepted without
+  authorization. When no account is live, a remembered account that did not restore at
+  start-up (offline, say) is restored again before any window opens. While another account is
+  live this retry does not run: the manager restores every remembered core at once, and
+  restoring a live core starts a new session epoch for it, which fails its in-flight and
+  relay-scoped requests. Signing in then authorizes again. A relay-scoped handle that fails is
+  rebuilt on its next request. Any other sign-in adds an account in a fresh scope; a failed or cancelled attempt
+  leaves the other accounts alone. Switching accounts while the window is open does not discard
+  the sign-in: the backend has already committed the session, so the shell records it and makes
+  it active. A sign-out or a newer sign-in during the attempt still discards it.
+- `signOut(account)` removes that account's scope (revocation, credentials, key) only.
+- Expiry is per account: `onExpired(accountId)` reports the account whose grant pod-auth
+  dropped, or whose own storage answered its credentials with 401. The reauthentication dialog
+  signs in again with that account's WebID, never a provider hint, so it cannot land in a
+  different account.
+- A 401 from the account's own storage ends only the shell's session for that account. The
+  manager keeps the grant (only an explicit sign-out revokes it) and its stored refresh token is
+  unchanged. This tab never revives that grant: signing in again authorizes afresh. After a
+  reload, `restoreAll()` brings the account back if its refresh still works; a 401 that
+  persists ends it again on the first request to its storage. A 401 outside the account's
+  storage is that resource's answer and ends nothing.
+- An identity without exactly one verified storage is refused, and only its new grant is
+  removed.
 
-The policy for explicitly signing out a remembered row without an accepted Identity snapshot
-is unchanged: the backend passes the row's WebID and issuer to pod-auth without inventing a
-grant ID. Pod-auth retains responsibility for deciding whether those fields authorize
-retirement of a matching stored owner. This change neither adds nor removes that authority;
-any change to that policy requires a maintainer decision. In the current pod-auth implementation,
-an omitted grant ID returns `missing-grant`.
+Sessions from the earlier single-account backend are in pod-auth's unscoped namespace, which
+the account manager does not read: after this change each person signs in once more. On the
+first start, the backend purges that namespace once with an unscoped legacy core's `logout()`
+(revocation plus local deletion; it never prompts and has its own storage namespace, so the
+manager's sessions are untouched). Success sets `suite.auth.legacy-purged.v1` in
+`localStorage`; a failure is logged, never shown, and retried on a later start.
+
+The app pod session (`lib/session/shell-pod-session.tsx`) sends through
+`fetchFor(account)` for its own account, never the provider's active-account `fetch`.
+
+## Sign-out cleanup
+
+`beforeSignOut` handlers run while the account's session is still live, through a fetch
+confined to that account's storage origin.
 
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 ## Native refresh token and unlock (MOB-P4 S12)

@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
-import { notifySavedHtml } from "@jeswr/suite-sdk/chips";
+import { htmlChipRefs, notifySavedChips, notifySavedHtml } from "@jeswr/suite-sdk/chips";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePodSessionState } from "@/lib/session/pod-session";
 import { NoteConflictError } from "../lib/model/errors";
@@ -55,14 +56,30 @@ export function useNoteDraft(
     setModified(note.modified ?? note.created);
   }, [note, pending, adopt]);
   const save = useCallback<NotesStore["save"]>(
-    async (...args) => {
-      const saved = await store.save(...args);
+    async (note, changes: Parameters<NotesStore["save"]>[1] & Partial<NoteDraft>, etag) => {
+      // The record of restored mentions belongs to the draft, not to the stored note.
+      const { restoredMentions, ...input } = changes;
+      const saved = await store.save(note, input, etag);
+      if (!session) return saved;
       // A restore brings back old chips nobody typed (a collaborator may have written them):
-      // never deliver mention notifications for them from this user's session.
-      if (session && !args[1].preserveCurrent)
-        void notifySavedHtml(session, saved.url, args[0].body, saved.body, saved.title).catch(
+      // never deliver mention notifications for them from this user's session. A mention typed
+      // after the restore, in the same unsaved draft, is new and is still delivered; a restore
+      // whose old mentions are not on record delivers nothing.
+      if (!input.preserveCurrent)
+        void notifySavedHtml(session, saved.url, note.body, saved.body, saved.title).catch(
           () => {},
         );
+      else if (restoredMentions)
+        void notifySavedChips(
+          session,
+          saved.url,
+          [
+            ...htmlChipRefs(note.body),
+            ...restoredMentions.map((iri) => ({ iri, kind: "person" as const, label: "" })),
+          ],
+          htmlChipRefs(saved.body),
+          saved.title,
+        ).catch(() => {});
       return saved;
     },
     [store, session],
@@ -105,11 +122,15 @@ export function useNoteDraft(
   }, [pending, flush, note.url, store, adopt]);
   const change = (patch: Partial<NoteDraft>) => {
     if (note.readOnly || status === "read-only") return;
-    pending.change(
-      baseline.current,
-      { ...current.current, ...patch, labels: [...(patch.labels ?? current.current.labels)] },
-      save,
-    );
+    const next = {
+      ...current.current,
+      ...patch,
+      labels: [...(patch.labels ?? current.current.labels)],
+    };
+    // A restore records who the restored version already mentions; later edits keep the record.
+    if (patch.preserveCurrent)
+      next.restoredMentions = htmlChipRefs(next.body).map((ref) => ref.iri);
+    pending.change(baseline.current, next, save);
   };
   // A failed write waits for Retry or reconnect; edits restart the debounce.
   // biome-ignore lint/correctness/useExhaustiveDependencies: every draft edit restarts the debounce

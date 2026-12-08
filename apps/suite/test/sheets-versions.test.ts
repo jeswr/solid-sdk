@@ -69,7 +69,7 @@ describe("JSON spreadsheet versions", () => {
     const first = await h.history.beforeSave(h.book.version.snapshotEtag);
     await h.history.beforeSave(h.book.version.snapshotEtag);
     expect(await h.history.list()).toHaveLength(1);
-    expect(first()).toBe(true);
+    expect(first()).toBe((await h.history.list())[0]?.url);
     expect(first()).toBe(false);
     expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(false);
     expect(await h.history.list()).toHaveLength(1);
@@ -77,7 +77,9 @@ describe("JSON spreadsheet versions", () => {
     expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(false);
     expect(await h.history.list()).toHaveLength(1);
     h.setDate(new Date(NOW.getTime() + 30 * 60 * 1000));
-    expect((await h.history.beforeSave(h.book.version.snapshotEtag))()).toBe(true);
+    // An accepted save is told which version it captured, so its prune can protect it.
+    const acknowledged = (await h.history.beforeSave(h.book.version.snapshotEtag))();
+    expect(acknowledged).toBe((await h.history.list()).find((v) => !v.name)?.url);
     expect(await h.history.list()).toHaveLength(2);
     (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
     expect(await h.history.list()).toHaveLength(3);
@@ -328,6 +330,39 @@ describe("workbook save hooks", () => {
     expect(versions.at(-1)?.created).toBe(new Date(NOW.getTime() - 86_400_000).toISOString());
     // The newest regular version survives; the oldest regular one went instead.
     expect(versions.some((v) => v.created === new Date(NOW.getTime()).toISOString())).toBe(false);
+  });
+
+  it("keeps both copies when a second capture lands while a prune is still listing (pr564 F6)", async () => {
+    const h = await fixture();
+    for (let i = 0; i < 50; i++) {
+      h.setDate(new Date(NOW.getTime() + i * 1000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    }
+    // A device whose clock is a day behind captures a copy and starts the background prune.
+    h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000));
+    const first = (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    assert(first !== false);
+    let second: Promise<unknown> | undefined;
+    h.setHook(async (call) => {
+      if (call.method !== "GET" || call.url !== h.root || second) return;
+      // Two more captures finish before the first prune has read the listing.
+      h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000 + 1000));
+      second = h.history.beforeSave(h.book.version.snapshotEtag, true).then((ack) => ack());
+      await second;
+      h.setDate(new Date(NOW.getTime() - 24 * 60 * 60 * 1000 + 2000));
+      (await h.history.beforeSave(h.book.version.snapshotEtag, true))();
+    });
+    await h.history.prune(first);
+    const created = (await h.history.list()).map((v) => v.created);
+    expect(created).toHaveLength(50);
+    for (const offset of [0, 1000, 2000])
+      expect(created).toContain(new Date(NOW.getTime() - 86_400_000 + offset).toISOString());
+    // Later prunes protect only what they are told about and what is newest.
+    h.setHook(() => undefined);
+    await h.history.prune();
+    expect((await h.history.list()).map((v) => v.created)).toContain(
+      new Date(NOW.getTime() - 86_400_000 + 2000).toISOString(),
+    );
   });
 
   it("preserves the session baseline and throttles, restarts sessions, and captures restore's current state", async () => {

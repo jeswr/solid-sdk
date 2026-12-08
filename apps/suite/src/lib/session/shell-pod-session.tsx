@@ -29,6 +29,30 @@ export const SessionContext = createContext<SessionState>({
 const publicFetch: typeof fetch = (input, init) =>
   globalThis.fetch(input, { ...init, credentials: "omit" });
 
+/**
+ * Send as exactly this account: its own account-bound fetch, never the provider's active-account
+ * fetch, so a switch can never move a request onto another account's credentials. Older preview
+ * adapters without `fetchFor` keep their single-account fetch.
+ */
+function accountFetch(
+  latest: { current: AccountsContextValue },
+  account: NonNullable<AccountsContextValue["active"]>,
+): typeof fetch {
+  let bound: typeof fetch | undefined;
+  return async (input, init) => {
+    const accounts = latest.current;
+    if (!accounts.fetchFor) return await accounts.fetch(input, init);
+    // A handle that has ended (sign-out, expiry, new sign-in) is replaced by the current one.
+    bound ??= accounts.fetchFor(account);
+    try {
+      return await bound(input, init);
+    } catch (error) {
+      bound = undefined;
+      throw error;
+    }
+  };
+}
+
 export function ShellPodSessionProvider({
   accounts,
   children,
@@ -77,9 +101,10 @@ export function ShellPodSessionProvider({
       // The rendered state can lag a switch or sign-out that React has not committed yet, while
       // AccountsProvider.fetch picks credentials from live state: check the live account too.
       latest.current.isActiveAccount(account.id, accounts.sessionVersion);
+    const sendAsAccount = accountFetch(latest, account);
     const authenticatedFetch: typeof globalThis.fetch = async (input, init) => {
       if (!usable()) throw new Error("Sign in to continue");
-      const response = await latest.current.fetch(input, init);
+      const response = await sendAsAccount(input, init);
       if (!usable()) throw new Error("Sign in to continue");
       return response;
     };
@@ -178,7 +203,7 @@ export function ShellPodSessionProvider({
       webId: account.webId,
       storageRoot: account.storageUrl,
       usable,
-      fetch: (input, init) => latest.current.fetch(input, init),
+      fetch: accountFetch(latest, account),
       onEvent: (event) => {
         if (event.event === "updated" && usable())
           for (const listener of nativeListeners.current) listener(event.url);

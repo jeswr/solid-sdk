@@ -250,7 +250,22 @@ export function SessionProvider({
     // The core's verified roots: the only places credentials attach.
     const verified = verifiedStorages ? verifiedStorages.split("\n") : [];
     // Another account's session never survives; the same account keeps its tree while re-read.
-    setSession((previous) => (previous?.webId === webId ? previous : null));
+    // When that account's verified storages changed, the pod root moves to the new first one at
+    // once (name and avatar kept), so nothing is written to a root the core no longer credentials
+    // while the profile read, which then only refreshes the display fields, is pending.
+    setSession((previous) => {
+      if (previous?.webId !== webId) return null;
+      if (!verified.length) return previous;
+      const { podRoot } = deriveSession({
+        webId,
+        name: webId,
+        storages: verified,
+        oidcIssuers: [],
+      });
+      return previous.podRoot === podRoot && !previous.podRootIsFallback
+        ? previous
+        : { ...previous, podRoot, podRootIsFallback: false };
+    });
     // A stalled WebID host must not hold the gate on "Loading" for ever; abort also on cleanup.
     const controller = new AbortController();
     const { signal } = controller;

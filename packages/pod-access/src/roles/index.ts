@@ -15,7 +15,31 @@ export {
 } from "./client.js";
 export type { RemoveCopiedGrantsOptions, RemoveCopiedGrantsResult } from "./copies.js";
 export { removeCopiedGrants } from "./copies.js";
+export type {
+  LwsDecideOptions,
+  LwsDecision,
+  LwsDecisionGrant,
+  LwsDecisionResult,
+  LwsRequestEntry,
+  LwsRequestedTarget,
+  LwsRequestListing,
+} from "./decide.js";
+export {
+  decideLwsRequest,
+  dismissLwsRequest,
+  listLwsRequests,
+  MAX_LWS_REQUESTS,
+  readLwsRequest,
+} from "./decide.js";
 export { isRoleError } from "./errors.js";
+export type {
+  LwsGrantSnapshot,
+  LwsKeptGrant,
+  LwsRolesOptions,
+  LwsSetGrantsOptions,
+  LwsSetGrantsResult,
+} from "./lws.js";
+export { readLwsGrants, setLwsGrants } from "./lws.js";
 export { modesToRole, rolesToModes } from "./mapping.js";
 export type {
   MovePreservingAccessError,
@@ -44,4 +68,5 @@ export type {
   ScopedGrantSnapshot,
   SetGrantsOptions,
   SetGrantsResult,
+  ShareDelivery,
 } from "./types.js";

@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Fable 5.2 (private index first, storage confinement, fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (private index first, storage confinement, fallback reasons,
+// public fetch for an index outside the pod root)
 //
 // mailbox-discovery.ts — derive the INBOX MAILBOX DOCUMENT URL the <Inbox
 // mailboxUrl /> component needs, from the authenticated session.
@@ -156,13 +157,17 @@ async function mailContainersFromIndex(
  * `profileDataset` is the already-fetched WebID profile dataset (the host reads
  * it once for the session); we read the Type-Index pointer off it via a typed
  * accessor rather than re-fetching. `fetchImpl` is the authenticated fetch (omit
- * to use the public global fetch).
+ * to use the public global fetch). It is used only for an index inside `podRoot`:
+ * the profile names the indexes, so one outside the pod root is read with
+ * `publicFetch` (default: the global fetch), never with the session fetch. A
+ * private index kept on another storage therefore counts as unreadable.
  */
 export async function discoverMailbox(
   webId: string,
   podRoot: string,
   profileDataset: DatasetCore,
   fetchImpl?: typeof fetch,
+  publicFetch?: typeof fetch,
 ): Promise<DiscoveredMailbox> {
   const pointers = new TypeIndexPointers(webId, profileDataset, DataFactory);
   const indexUrls = [pointers.privateTypeIndex, pointers.publicTypeIndex].filter(
@@ -170,7 +175,10 @@ export async function discoverMailbox(
   );
   let reason: NonNullable<DiscoveredMailbox["reason"]> = "unregistered";
   for (const indexUrl of indexUrls) {
-    const containers = await mailContainersFromIndex(indexUrl, fetchImpl);
+    const containers = await mailContainersFromIndex(
+      indexUrl,
+      isMailContainerInPod(indexUrl, podRoot) ? fetchImpl : publicFetch,
+    );
     if (containers === "unreadable") {
       reason = "unreadable";
       continue;

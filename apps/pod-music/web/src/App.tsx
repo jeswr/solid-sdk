@@ -13,6 +13,7 @@
 // `tracks/` container), falling back to the conventional `${podRoot}music/` and
 // surfacing a banner when no registration is found (see music-base.ts).
 
+import { publicFetch } from "@jeswr/app-session";
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, AppMain, useSessionResource } from "@jeswr/app-shell";
 import { MusicStore } from "@jeswr/pod-music";
@@ -29,7 +30,7 @@ import { MusicLibrary } from "@jeswr/pod-music/ui";
 // so the client-only custom elements need no mount-gating here.
 import { Loading } from "@jeswr/solid-elements/react";
 import { APP_NAME } from "./auth/pod-auth";
-import { discoverMusicBase, type MusicBase } from "./music-base";
+import { discoverMusicBase, discoveryFetch, type MusicBase } from "./music-base";
 
 export function App() {
   const { session, logout, fetch } = useSession();
@@ -38,7 +39,14 @@ export function App() {
   // WebID); seed it with the conventional path so the constructor's container assertion passes.
   const musicBase: MusicBase | null = useSessionResource(
     session,
-    (s) => discoverMusicBase(new MusicStore({ base: `${s.podRoot}music/`, fetch }), s),
+    (s) =>
+      discoverMusicBase(
+        new MusicStore({
+          base: `${s.podRoot}music/`,
+          fetch: discoveryFetch(s.podRoot, fetch, publicFetch),
+        }),
+        s,
+      ),
     (s) => ({ base: `${s.podRoot}music/`, isFallback: true, reason: "unreadable" }),
     [fetch],
   );
