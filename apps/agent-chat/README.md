@@ -101,7 +101,6 @@ opt-in shell.
 ```bash
 export PATH=/opt/node24/bin:$PATH
 VITE_ERRAND_REAL_ORIGIN=http://localhost:4173 \
-VITE_ERRAND_POD_ORIGIN=http://localhost:3000 \
 VITE_ERRAND_SHOP_ORIGIN=http://localhost:4191 \
 VITE_ERRAND_RPC_URL=https://localhost:4193 \
 VITE_ERRAND_MODEL_PROXY=http://localhost:4192/api/model \
@@ -114,12 +113,15 @@ the browser can apply its dedicated CSP. Adding `demo=1` selects demo and its or
 policy. The real build writes to `.real-deploy/dist`. Standard, Pages and standalone artifact
 builds exclude the mode.
 
-The real build accepts these public configuration values. Use HTTPS, or HTTP on
-loopback for local fixtures. The RPC requires HTTPS, including local fixtures. Keep credentials and API keys out of Vite environment
-values. The page's policy allows the configured service origins. The worker is loaded
-from a same-origin script with a separate response CSP that allows connections to the
-test shop and RPC. Configure the shop and RPC on origins separate from the pod and
-identity provider. The model proxy runs in the window.
+Sign in with a WebID or provider URL, or choose a known provider. Errand requires exactly
+one eligible storage for the signed-in WebID. Pod-auth attaches Solid credentials only
+within verified storage roots and excludes the test shop, RPC and model proxy.
+
+Use HTTPS for these public configuration values. Local HTTP builds also allow loopback
+HTTP for local fixtures. The RPC always requires HTTPS. Keep credentials and API keys
+out of Vite environment values. By default, test-real accepts any HTTPS pod. Its page may
+connect to any HTTPS origin, while the worker holding the testnet wallet key can reach
+only the test shop and RPC.
 
 | Variable | Value |
 | --- | --- |
@@ -131,8 +133,13 @@ identity provider. The model proxy runs in the window.
 | `VITE_ERRAND_MODEL` | Optional model identifier for the proxy adapter |
 | `VITE_ERRAND_RPC_URL` | Required Base Sepolia JSON-RPC endpoint over HTTPS |
 | `VITE_ERRAND_MIN_CONFIRMATIONS` | Minimum sequencer confirmation depth. Use 1, 3, 6, 12 or 32. Defaults to 1. |
-| `VITE_ERRAND_POD_ORIGIN` | Required origin allowed for the tester’s pod storage |
-| `VITE_ERRAND_OIDC_ORIGIN` | Additional connection origin for a separate identity provider or WebID host |
+| `VITE_ERRAND_POD_ORIGIN` | Optional exact-origin pin for pod storage and a co-located identity provider |
+| `VITE_ERRAND_OIDC_ORIGIN` | Optional exact-origin pin for a separate identity provider or WebID host |
+
+Leave both pins unset for any-pod sign-in. Setting either limits the page to exact
+configured origins. With only the pod pin, the issuer must share that origin. With
+only the OIDC pin, both storage and issuer must use the OIDC origin. With both pins,
+storage must use the pod origin and the issuer may use either pinned origin.
 
 Set both shop identity pins for a shared deployment. Obtain the payee address and receipt
 key thumbprint from the shop operator. Errand checks both configured pins before signing.
@@ -162,12 +169,11 @@ ID before writing `.real-deploy/.vercel/project.json` from the supplied IDs. It
 removes the staging link if deployment fails. Add `--prod` only for an approved
 production deployment on the test-real project.
 
-The worker checks for an enforced `connect-src` block on the pod and identity
-provider before opening the session. Set `VITE_ERRAND_OIDC_ORIGIN` when the
-provider has a separate origin. The signed-in issuer must match the pod or the
-configured identity-provider origin. If your host sets a CSP header on `test-real.html`,
-allow the configured service origins and same-origin workers. The worker and
-window share access to same-origin IndexedDB.
+Before opening a session, the worker verifies enforced `connect-src` blocks on the
+app origin, the configured model proxy and any pinned Solid origins. If your host
+sets a CSP header on `test-real.html`, allow the same connection sources as the
+generated page and allow same-origin workers. The worker and window share access to
+same-origin IndexedDB.
 
 Reconcile a held payment using its original quote, shop identity and confirmation
 depth. If a configuration change prevents recovery, Errand lists the held order IDs.

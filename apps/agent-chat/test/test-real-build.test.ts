@@ -22,6 +22,17 @@ const testRealCode =
   /["']test-real["']|api\/catalogue|ANSWERABLE-ORDER|x402:wallet|x402:quote:|errand-worker-csp-probe|Reconcile test payment|Abandon this hold|Record as spent, unverified|Sign in with your pod|errand-auth-callback|This device's saved session|errand-spend-(?:intent|outcome)/;
 const policyMeta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)" \/>/;
 
+function connectSources(html: string) {
+  return html
+    .match(policyMeta)?.[1]
+    ?.match(/(?:^|; )connect-src ([^;]+)/)?.[1]
+    ?.split(" ");
+}
+
+function workerPolicy(outDir: string) {
+  return readFileSync(join(outDir, "_headers"), "utf8").split("\n")[1];
+}
+
 it("compiles test-real out of public and artifact builds and scopes its CSP on a real build", async () => {
   const root = mkdtempSync(join(tmpdir(), "errand-test-real-build-"));
   const model = "https://model.example/messages";
@@ -183,6 +194,45 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
         expect(readdirSync(root)).not.toContain(".vercel");
       }
     }
+    const realOutDir = join(root, ".real-deploy/dist");
+    const pinnedPolicy = workerPolicy(realOutDir);
+    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", undefined);
+    vi.stubEnv("VITE_ERRAND_OIDC_ORIGIN", undefined);
+    await build({ mode: "real", root, configFile, logLevel: "error" });
+    expect(connectSources(readFileSync(join(realOutDir, "test-real.html"), "utf8"))).toEqual([
+      "'self'",
+      "https://model.example",
+      shop,
+      "https://rpc.example",
+      "https:",
+    ]);
+    expect(workerPolicy(realOutDir)).toBe(pinnedPolicy);
+    const unpinnedVercel = JSON.parse(
+      readFileSync(join(root, ".real-deploy/.vercel/output/config.json"), "utf8"),
+    );
+    expect(
+      `  Content-Security-Policy: ${unpinnedVercel.routes[0].headers["Content-Security-Policy"]}`,
+    ).toBe(pinnedPolicy);
+    vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", "http://localhost:4173");
+    await build({ mode: "real", root, configFile, logLevel: "error" });
+    expect(connectSources(readFileSync(join(realOutDir, "test-real.html"), "utf8"))).toEqual([
+      "'self'",
+      "https://model.example",
+      shop,
+      "https://rpc.example",
+      "https:",
+      "http://localhost:*",
+      "http://127.0.0.1:*",
+      "http://[::1]:*",
+    ]);
+    expect(workerPolicy(realOutDir)).toBe(pinnedPolicy);
+    vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", origin);
+    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", "http://localhost:3000");
+    await expect(build({ mode: "real", root, configFile, logLevel: "silent" })).rejects.toThrow(
+      /^Invalid VITE_ERRAND_POD_ORIGIN\./,
+    );
+    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", undefined);
+
     await expect(
       build({ mode: "real", logLevel: "silent", build: { outDir: join(root, "production") } }),
     ).rejects.toThrow(/dedicated \.real-deploy\/dist/);
@@ -200,15 +250,15 @@ it("compiles test-real out of public and artifact builds and scopes its CSP on a
       /^Invalid VITE_ERRAND_REAL_ORIGIN\./,
     );
     vi.stubEnv("VITE_ERRAND_REAL_ORIGIN", origin);
-    vi.stubEnv("VITE_ERRAND_POD_ORIGIN", "");
-    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
-      "Set VITE_ERRAND_POD_ORIGIN for the test-real build.",
-    );
     vi.stubEnv("VITE_ERRAND_POD_ORIGIN", pod);
-    vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", pod);
-    await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
-      "The test-real worker origins must be separate from the pod and identity provider.",
-    );
+    const issuer = "https://issuer.example";
+    vi.stubEnv("VITE_ERRAND_OIDC_ORIGIN", issuer);
+    for (const blocked of [origin, new URL(model).origin, pod, issuer]) {
+      vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", blocked);
+      await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
+        "The test-real worker origins must be separate",
+      );
+    }
     vi.stubEnv("VITE_ERRAND_SHOP_ORIGIN", "");
     await expect(build({ mode: "real", logLevel: "silent" })).rejects.toThrow(
       "Set VITE_ERRAND_SHOP_ORIGIN",

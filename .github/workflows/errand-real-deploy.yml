@@ -213,8 +213,8 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter "@jeswr/app-agent-chat..."
       - name: Build test-real Errand as a prebuilt Vercel output
         run: |
-          test -n "$VITE_ERRAND_POD_ORIGIN" || { echo "errand.podOrigin is not set"; exit 1; }
           # An unset optional pin must be absent, not empty, for the build's validation.
+          [ -n "$VITE_ERRAND_POD_ORIGIN" ] || unset VITE_ERRAND_POD_ORIGIN
           [ -n "$VITE_ERRAND_OIDC_ORIGIN" ] || unset VITE_ERRAND_OIDC_ORIGIN
           [ -n "$VITE_ERRAND_SHOP_RECEIPT_KID" ] || unset VITE_ERRAND_SHOP_RECEIPT_KID
           pnpm exec turbo run build --filter="@jeswr/app-agent-chat^..."

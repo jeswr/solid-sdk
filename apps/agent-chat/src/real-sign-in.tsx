@@ -1,27 +1,23 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-wire)
-import { createPodAuth, type Identity } from "@jeswr/pod-auth";
+import { AmbiguousIssuerError, type Identity } from "@jeswr/pod-auth";
+import { classifyLoginInput, KNOWN_PROVIDERS } from "@jeswr/pod-auth/directory";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { BoundCounter } from "./engine/pod-counter.js";
+import {
+  allowsRealPodIssuer,
+  createRealPodLogin,
+  type RealPodIdentity,
+  realPodIdentity,
+} from "./real-pod-auth.js";
 import { createRealPodCounter } from "./real-pod-counter.js";
 import "./real-pod.css";
 
-export interface RealPodIdentity {
-  readonly webId: string;
-  readonly storage: string;
-}
+export type { RealPodIdentity } from "./real-pod-auth.js";
 
 const callbackPath = "errand-auth-callback.html";
-const signInFailed = "Could not sign in to your pod. Check your WebID and try again.";
-const noStorage = "Your WebID must identify one Solid storage on the configured pod server.";
-
-/** The worker proves a CSP block for these configured origins on startup. */
-export function isTestModeIssuer(issuer: string, podOrigin: string, configuredOrigin?: string) {
-  const origin = URL.parse(issuer)?.origin;
-  return (
-    origin !== undefined &&
-    (origin === podOrigin || origin === URL.parse(configuredOrigin ?? "")?.origin)
-  );
-}
+const signInFailed =
+  "Could not sign in to your pod. Check your WebID or provider URL and try again.";
+const noStorage = "Your WebID must identify exactly one eligible Solid storage.";
 
 export function waitForCode(popup: Window, authorization: URL, callback: URL, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
@@ -79,14 +75,13 @@ export function realPodSignIn(
       </main>
     );
 
-  const allowedPodOrigin = new URL(import.meta.env.VITE_ERRAND_POD_ORIGIN ?? "").origin;
   const callback = new URL(callbackPath, base);
+  const providers = KNOWN_PROVIDERS.filter((provider) => allowsRealPodIssuer(provider.issuer));
   let popup: Window | null = null;
-  const auth = createPodAuth({
+  const { auth, login } = createRealPodLogin({
     clientId: loopback ? { dynamicRegistration: true } : new URL("clientid.jsonld", base).href,
     redirectUri: callback.href,
     allowInsecureLoopback: loopback,
-    boundary: { eligible: (url) => url.origin === allowedPodOrigin },
     ui: {
       getWebId: async () => {
         throw new Error(signInFailed);
@@ -105,33 +100,30 @@ export function realPodSignIn(
     const [session, setSession] = useState<ReactNode>();
 
     const openSession = useCallback(async (identity: Identity) => {
-      const [storage] = identity.storages;
-      if (
-        !identity.webId ||
-        identity.protocol !== "solid-oidc" ||
-        !storage ||
-        identity.storages.length !== 1
-      ) {
-        setMessage(noStorage);
-        return;
-      }
-      if (
-        !isTestModeIssuer(
-          identity.issuer,
-          allowedPodOrigin,
-          import.meta.env.VITE_ERRAND_OIDC_ORIGIN,
-        )
-      ) {
-        setMessage("The signed-in identity provider must match the configured test mode origin.");
+      const pod = realPodIdentity(identity);
+      if (!pod) {
+        if (
+          identity.storageDiscovery?.source === "none" &&
+          identity.storageDiscovery.reason === "discovery-failed"
+        ) {
+          setMessage("Could not check your Solid storage. Reload to try again.");
+          return;
+        }
+        await auth.retireIfOwnedBy(identity);
+        setMessage(
+          allowsRealPodIssuer(identity.issuer)
+            ? noStorage
+            : "Use the configured Solid identity provider.",
+        );
         return;
       }
       const counter = await createRealPodCounter({
         fetch: auth.nonInteractiveFetch,
-        storageRoot: storage,
-        url: new URL("errand-test-real-counter.ttl", storage).href,
-        writer: identity.webId,
+        storageRoot: pod.storage,
+        url: new URL("errand-test-real-counter.ttl", pod.storage).href,
+        writer: pod.webId,
       });
-      setSession(renderSession({ webId: identity.webId, storage }, counter));
+      setSession(renderSession(pod, counter));
     }, []);
 
     useEffect(() => {
@@ -144,20 +136,10 @@ export function realPodSignIn(
         .finally(() => setBusy(false));
     }, [openSession]);
 
-    async function signIn(webId: string) {
-      const address = URL.parse(webId.trim());
-      if (
-        !address ||
-        address.username ||
-        address.password ||
-        (address.protocol !== "https:" &&
-          !(
-            loopback &&
-            address.protocol === "http:" &&
-            ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname)
-          ))
-      ) {
-        setMessage("Enter a valid WebID URL.");
+    async function signIn(address: string, selection: "address" | "issuer" = "address") {
+      if (busy || popup) return;
+      if (classifyLoginInput(address, { allowInsecureLoopback: loopback }) === "invalid") {
+        setMessage("Enter a valid WebID or provider URL.");
         return;
       }
       popup = window.open("about:blank", "_blank", "popup=yes,width=480,height=760");
@@ -168,11 +150,13 @@ export function realPodSignIn(
       setBusy(true);
       setMessage("");
       try {
-        await openSession(
-          await auth.login({ webId: address.href }, { signal: AbortSignal.timeout(300_000) }),
+        await openSession(await login(address, AbortSignal.timeout(300_000), selection));
+      } catch (error) {
+        setMessage(
+          error instanceof AmbiguousIssuerError
+            ? "This WebID lists multiple providers. Enter a provider URL to choose one."
+            : signInFailed,
         );
-      } catch {
-        setMessage(signInFailed);
       } finally {
         popup?.close();
         popup = null;
@@ -188,11 +172,11 @@ export function realPodSignIn(
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            const webId = new FormData(event.currentTarget).get("webId");
-            if (typeof webId === "string" && !busy) void signIn(webId);
+            const address = new FormData(event.currentTarget).get("webId");
+            if (typeof address === "string") void signIn(address);
           }}
         >
-          <label htmlFor="errand-webid">WebID</label>{" "}
+          <label htmlFor="errand-webid">WebID or provider URL</label>{" "}
           <input
             id="errand-webid"
             name="webId"
@@ -205,6 +189,21 @@ export function realPodSignIn(
             Sign in
           </button>
         </form>
+        {providers.length > 0 && (
+          <fieldset className="pod-providers" disabled={busy}>
+            <legend>Solid providers</legend>
+            {providers.map((provider) => (
+              <button
+                key={provider.id}
+                type="button"
+                className="btn"
+                onClick={() => void signIn(provider.issuer, "issuer")}
+              >
+                {provider.name}
+              </button>
+            ))}
+          </fieldset>
+        )}
         {busy && <p role="status">Checking your pod sign-in…</p>}
         {message && <p role="alert">{message}</p>}
       </main>

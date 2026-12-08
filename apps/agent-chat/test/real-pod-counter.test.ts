@@ -50,6 +50,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps counters independent across pods and refuses a different WebID on the same pod", async () => {
+  const { options } = fixture();
+  const otherRoot = "https://other-pod.example/bob/";
+  const otherWriter = `${otherRoot}profile/card#me`;
+  const alice = await createRealPodCounter(options);
+  const bob = await createRealPodCounter({
+    storage: createMemoryStorage({ root: otherRoot }),
+    url: new URL("counter.ttl", otherRoot).href,
+    writer: otherWriter,
+  });
+  const bobAtAlicesPod = await createRealPodCounter({ ...options, writer: otherWriter });
+  const aliceBindingAtBobsPod = await createRealPodCounter({
+    ...options,
+    url: new URL("counter.ttl", otherRoot).href,
+  });
+  expect(alice.binding).toMatch(/^sha-256:[a-f0-9]{64}$/);
+  expect(alice.binding).not.toBe(bobAtAlicesPod.binding);
+  expect(alice.binding).not.toBe(aliceBindingAtBobsPod.binding);
+
+  await expect(alice.request("check", zero)).resolves.toBe("missing");
+  await expect(alice.request("advance", first)).resolves.toBe("in-sync");
+  await expect(bobAtAlicesPod.request("check", first)).resolves.toBe("unverifiable");
+  await expect(bobAtAlicesPod.request("advance", second)).resolves.toBe("unverifiable");
+
+  const bobsFirst = { ...first, commitment: digest("b") };
+  await expect(bob.request("check", zero)).resolves.toBe("missing");
+  await expect(bob.request("advance", bobsFirst)).resolves.toBe("in-sync");
+  await expect(alice.request("check", first)).resolves.toBe("in-sync");
+  await expect(bob.request("check", bobsFirst)).resolves.toBe("in-sync");
+});
+
 async function openMarket(
   storage: ReturnType<typeof sessionStorage>,
   options: ReturnType<typeof fixture>["options"],
