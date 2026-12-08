@@ -108,9 +108,7 @@ describe("generic CSV compatibility", () => {
       { date: undefined, description: "Credit", amount: "3.4" },
       { date: undefined, description: "Transaction", amount: "-1" },
     ]);
-    expect(parseBankCsv("Date,Amount\n2026-02-30,1")[0]?.date?.toISOString()).toBe(
-      "2026-03-02T00:00:00.000Z",
-    );
+    expect(parseBankCsv("Date,Amount\n2026-02-30,1")[0]?.date).toBeUndefined();
   });
 
   it("keeps known-bank precedence, explicit format constraints and explicit-only HSBC", () => {

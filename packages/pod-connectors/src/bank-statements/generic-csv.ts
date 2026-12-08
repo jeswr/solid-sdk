@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 /** Preserve the original generic CSV value and date policies, including legacy IDs. */
+import { utcDate } from "../core/calendar-date.js";
 import type { Transaction } from "./csv.js";
 
 const DATE_HEADERS = ["date", "transaction date", "posting date", "posted date", "value date"];
@@ -79,8 +80,7 @@ export function parseGenericDate(raw: string | undefined): Date | undefined {
   const trimmed = raw.trim();
   const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) {
-    const d = new Date(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   const parts = trimmed.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$/);
   if (parts) {
@@ -91,9 +91,8 @@ export function parseGenericDate(raw: string | undefined): Date | undefined {
     let month = Number(parts[2]);
     if (month > 12 && day <= 12) [day, month] = [month, day];
     if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
-    const d = new Date(Date.UTC(year, month - 1, day));
-    /* v8 ignore next -- @preserve: year, month and day were range-checked above, so Date.UTC is finite */
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    // A day the month does not have (31 February) is no date, not a date in March.
+    return utcDate(year, month, day);
   }
   return undefined;
 }

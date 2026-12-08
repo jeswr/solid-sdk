@@ -5,8 +5,10 @@
  * Generic CSV and OFX/QFX keep the original shared Finance Invoice document. Known-bank CSV
  * exports write Suite Money's generated model per account and month (money-documents.ts).
  */
+
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Store } from "n3";
+import { utcDate } from "../core/calendar-date.js";
 import {
   type FileImportAdapter,
   type FileImportContext,
@@ -342,9 +344,7 @@ export function parseOfxDate(raw: string | undefined): Date | undefined {
   if (!raw) return undefined;
   const m = raw.trim().match(/^(\d{4})(\d{2})(\d{2})/);
   if (!m) return undefined;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  /* v8 ignore next -- @preserve: Date.UTC of a 4-digit year and 2-digit month and day is always finite */
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  return utcDate(Number(m[1]), Number(m[2]), Number(m[3]));
 }
 
 /** Parse ISO, `D/M/Y` or `M/D/Y` dates leniently. */
@@ -353,8 +353,7 @@ export function parseFlexibleDate(raw: string | undefined): Date | undefined {
   const trimmed = raw.trim();
   const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) {
-    const d = new Date(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   const parts = trimmed.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})$/);
   if (parts) {
@@ -365,9 +364,8 @@ export function parseFlexibleDate(raw: string | undefined): Date | undefined {
     let month = Number(parts[2]);
     if (month > 12 && day <= 12) [day, month] = [month, day];
     if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
-    const d = new Date(Date.UTC(year, month - 1, day));
-    /* v8 ignore next -- @preserve: year, month and day were range-checked above, so Date.UTC is finite */
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    // A day the month does not have (31 February) is no date, not a date in March.
+    return utcDate(year, month, day);
   }
   return undefined;
 }

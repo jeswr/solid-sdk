@@ -15,7 +15,9 @@
  * `dateCreated`. System lines without a `Sender:` (e.g. "Messages and calls are
  * end-to-end encrypted") are skipped.
  */
+
 import { DataFactory, Store } from "n3";
+import { utcDate } from "../core/calendar-date.js";
 import { ChunkSlices } from "../core/chunk-slices.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { fileText, textLines } from "../core/file-stream.js";
@@ -221,7 +223,6 @@ function buildDate(
     if (hour === 12) hour = pm ? 12 : 0;
     else if (pm) hour += 12;
   }
-  const d = new Date(Date.UTC(year, month - 1, day, hour, Number(mi), s ? Number(s) : 0));
-  /* v8 ignore next -- @preserve: every part is a short digit string matched above, so Date.UTC is finite */
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  // An impossible day or clock (31 February, 25:61) is no time, not a neighbouring one.
+  return utcDate(year, month, day, hour, Number(mi), s ? Number(s) : 0);
 }

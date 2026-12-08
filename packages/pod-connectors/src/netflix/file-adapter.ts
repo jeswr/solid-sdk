@@ -13,7 +13,9 @@
  * emits; we parse it leniently and only set `startTime` when we get a valid
  * date, never guessing.
  */
+
 import { DataFactory, Store } from "n3";
+import { utcDate } from "../core/calendar-date.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { csvRows } from "../core/file-stream.js";
 import { recordFragment } from "../core/slug.js";
@@ -86,7 +88,6 @@ export function parseNetflixDate(raw: string): Date | undefined {
   let day = Number(b);
   if (month > 12 && day <= 12) [month, day] = [day, month];
   if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
-  const d = new Date(Date.UTC(year, month - 1, day));
-  /* v8 ignore next -- @preserve: year, month and day were range-checked above, so Date.UTC is finite */
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  // A day the month does not have (31 February) is no date, not a date in March.
+  return utcDate(year, month, day);
 }
