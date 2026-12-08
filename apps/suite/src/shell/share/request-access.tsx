@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { MAX_PURPOSE_LENGTH } from "@jeswr/pod-access/requests-solid";
 import { Button, Input, Label, RoleSelect, Textarea } from "@jeswr/suite-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSyncSnapshot } from "../sync/online";
@@ -125,6 +126,7 @@ function RequestForm({ url, adapter, caps, onCopyAccountId }: RequestAccessProps
           <Input
             id={`${id}-purpose`}
             value={purpose}
+            maxLength={MAX_PURPOSE_LENGTH}
             onChange={(event) => setPurpose(event.target.value)}
             disabled={busy || !online}
           />
