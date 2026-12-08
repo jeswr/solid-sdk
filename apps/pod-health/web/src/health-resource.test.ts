@@ -150,3 +150,44 @@ describe("isInPod", () => {
     expect(isInPod(url, pod)).toBe(expected);
   });
 });
+
+describe("isInPod — guarded-fetch decides, the earlier refusals stay (sst-gy6b)", () => {
+  it.each([
+    [`${POD}health/../records/mine.ttl`, POD, true],
+    [`${POD}./health/record.ttl`, POD, true],
+    [`${POD}health/../../bob/record.ttl`, POD, false],
+    [`${POD}.%2E/bob/record.ttl`, POD, false],
+    [`${POD}%2e%2e%2fbob/record.ttl`, POD, false],
+    ["https://storage.example/alice\\..\\bob/record.ttl", POD, false],
+    [`${POD}health/2026%2E05.ttl`, POD, false],
+    ["https://storage.example.evil.example/alice/health/record.ttl", POD, false],
+    ["https://storage.example/alice-evil/record.ttl", POD, false],
+    ["https://storage.example/", POD, false],
+    ["http://storage.example/alice/health/record.ttl", POD, false],
+    ["https://storage.example/alice?x=/alice/", POD, false],
+    ["//storage.example/alice/health/record.ttl", POD, false],
+    ["", POD, false],
+    // A root that is not a plain container address is refused whole.
+    [`${POD}health/record.ttl`, "https://u:p@storage.example/alice/", false],
+    [`${POD}health/record.ttl`, "https://storage.example/a%2Fb/", false],
+    ["https://storage.example/alicex/record.ttl", "https://storage.example/alice?x", false],
+    [`${POD}health/record.ttl`, "", false],
+  ])("%s in %s → %s", (url, pod, expected) => {
+    expect(isInPod(url, pod)).toBe(expected);
+  });
+});
+
+// A scheme with no "//" parses alone as another host, but resolves against the root as a path.
+describe("isInPod — a scheme-only address on another host (round 3 review F1)", () => {
+  it.each([
+    "https:evil.example/mail/",
+    "https:evil.example/",
+    "https:/evil.example/x/",
+    "https:pod.example/elsewhere/",
+  ])("refuses %s", (address) => {
+    expect(isInPod(address, "https://pod.example/alice/")).toBe(false);
+  });
+  it("still accepts an address inside the root", () => {
+    expect(isInPod("https://pod.example/alice/data/", "https://pod.example/alice/")).toBe(true);
+  });
+});

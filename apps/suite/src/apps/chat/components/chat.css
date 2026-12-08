@@ -599,6 +599,28 @@
 .chat-thread-empty {
   padding: 0 var(--space-6) var(--space-3);
 }
+.chat-thread-partial,
+.chat-access-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+}
+.chat-thread-partial p,
+.chat-access-check p {
+  margin: 0;
+}
+.chat-thread .chat-state button {
+  align-self: flex-start;
+}
+.chat-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .chat-thread-summary {
   justify-self: start;
   padding-inline: 0;

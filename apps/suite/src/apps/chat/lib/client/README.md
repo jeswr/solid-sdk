@@ -71,7 +71,12 @@ preference transport is isolated in `preferences-store.ts` until the SDK prefere
   rewritten). After any ACL was touched, access is rechecked against the member list on the pod;
   when that cannot be confirmed the call rejects with `access-unverified`, and
   `repairAccess(room)` runs the recheck again (the Add people dialog offers it as "Check
-  access"). A failed add removes the empty folder it made. (Claude Fable 5.2)
+  access"). A failed add removes the empty folder it made. The recheck manages only the folders
+  under `members/` that carry a member-container name (32 hex digits), and writes an ACL only
+  at an address inside the room or member folder it governs. The room is marked "access needs
+  checking" in local state (per account and room, in localStorage) before an add or a recheck
+  starts and until one confirms, so its creator sees a "Check access" prompt in the room after a
+  cancelled dialog, a reload, or a tab that closed part-way. (Claude Fable 5.2)
 - `invitations({ signal? })` reads the current WebID's LDN inbox through pod-access and the
   session fetch and returns `{ invitations, truncated, ownUnchecked }`. It reads at most 300
   inbox children (in listing order), keeps Offers with HTTP(S) room containers or canonical index

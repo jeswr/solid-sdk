@@ -1,6 +1,8 @@
 // AUTHORED-BY GPT-6.1 Sol
-// AUTHORED-BY Claude Fable 5.2 (storage confinement, fallback reasons, discovery fetch)
+// AUTHORED-BY Claude Fable 5.2 (storage confinement through guarded-fetch, fallback reasons,
+// discovery fetch over the verified storages)
 import type { DerivedSession } from "@jeswr/app-session";
+import { normalizePodBase, podScopedUrl } from "@jeswr/guarded-fetch";
 import type { MusicStore } from "@jeswr/pod-music";
 
 /** The resolved music library container `base` + how it was discovered. */
@@ -21,31 +23,45 @@ export interface MusicBase {
 }
 
 /**
- * Whether a discovered container lies in the session's pod root: same HTTP(S) origin and a
- * path below the root, with no credentials and no percent-encoded dots or separators.
+ * Whether a discovered container lies in the session's pod root. The decision is guarded-fetch's
+ * `podScopedUrl` (same HTTP(S) origin, path prefix on a segment boundary after dot segments are
+ * resolved, no credentials, no percent-encoded separator). Three refusals this check always made
+ * are kept on top of it: a relative reference, the root written without its trailing slash, and
+ * a percent-encoded dot left in the path.
  */
 export function isUnderPodRoot(container: string, podRoot: string): boolean {
-  if (!URL.canParse(container) || !URL.canParse(podRoot)) return false;
-  const root = new URL(asContainer(podRoot));
-  const candidate = new URL(container);
-  if (root.protocol !== "https:" && root.protocol !== "http:") return false;
-  if (candidate.origin !== root.origin || candidate.username || candidate.password) return false;
-  return candidate.pathname.startsWith(root.pathname) && !/%(2e|2f|5c)/i.test(candidate.pathname);
+  const scoped = URL.canParse(container) ? podScopedUrl(podRoot, container) : undefined;
+  if (scoped === undefined) return false;
+  // `https:other.example/x` parses alone as another host but resolves against the root as a
+  // relative path. The address callers go on to use is the one parsed alone, so it must be the
+  // address that was checked.
+  const given = new URL(container);
+  const { origin, pathname } = new URL(scoped);
+  return (
+    given.origin === origin &&
+    given.pathname === pathname &&
+    pathname.startsWith(new URL(normalizePodBase(podRoot)).pathname) &&
+    !/%2e/i.test(pathname)
+  );
 }
 
 /**
  * The fetch for discovery reads (the WebID profile and the Type Index it names): the session
- * fetch for an address inside the pod root, the public fetch for anything else. The profile
- * decides where its index lives, so an index elsewhere is never read with the session fetch.
+ * fetch for an address inside one of `credentialRoots`, the public fetch for anything else. The
+ * profile decides where its index lives, so an index elsewhere is never read with the session
+ * fetch. `credentialRoots` is the pod root, or the list of storages the sign-in core has verified
+ * for this account (never storages the profile merely claims).
  */
 export function discoveryFetch(
-  podRoot: string,
+  credentialRoots: string | readonly string[],
   sessionFetch: typeof fetch,
   publicFetch: typeof fetch,
 ): typeof fetch {
+  const roots = typeof credentialRoots === "string" ? [credentialRoots] : credentialRoots;
   return (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return (isUnderPodRoot(url, podRoot) ? sessionFetch : publicFetch)(input, init);
+    const inside = roots.some((root) => isUnderPodRoot(url, root));
+    return (inside ? sessionFetch : publicFetch)(input, init);
   };
 }
 
@@ -83,7 +99,7 @@ export function musicBaseFromTracksContainer(tracksContainer: string): string | 
  * therefore accepted only inside `session.podRoot`.
  *
  * `store` is a `MusicStore` whose `fetch` is the host's {@link discoveryFetch}: pod-auth's
- * `auth.fetch` inside the pod root, the public fetch elsewhere. The store's own `base` is irrelevant
+ * `auth.fetch` inside the account's verified storages, the public fetch elsewhere. The store's own `base` is irrelevant
  * here — `findTrackContainers` reads the type index off the WebID, not the base.
  */
 export async function discoverMusicBase(

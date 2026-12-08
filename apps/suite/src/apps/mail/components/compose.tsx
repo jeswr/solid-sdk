@@ -225,14 +225,31 @@ function ComposeForm({
     if (!saved && carry) {
       // The draft exists now; a file that can't be copied is reported, not fatal.
       setCarry(undefined);
-      const result = await client.carryAttachments(next, carry.from).catch(() => undefined);
+      let conflict: unknown;
+      const result = await client.carryAttachments(next, carry.from).catch((failure: unknown) => {
+        if (failure instanceof MailError && failure.code === "conflict") conflict = failure;
+        return undefined;
+      });
+      if (result?.conflict) conflict = new MailError("conflict", 412);
       const skipped = result ? result.skipped : carry.count;
-      if (result) {
-        setSaved(result.draft);
-        await client.draft(next.iri).then(
-          (draft) => setFiles(draft.attachments),
-          () => undefined,
-        );
+      let current = result?.draft ?? next;
+      if (result) setSaved(current);
+      if (result || conflict) {
+        const stored = await client.draft(next.iri).catch(() => undefined);
+        if (stored) setFiles(stored.attachments);
+        if (stored && conflict) {
+          // The draft changed elsewhere while its files were copied. Later saves start from the
+          // stored version, and its fields count as the saved ones, so the next save or send
+          // writes what this form shows instead of failing on a version that is gone.
+          current = { iri: stored.iri, etag: stored.etag };
+          setSaved(current);
+          setSavedFields({
+            to: stored.to.join(", "),
+            cc: stored.cc.join(", "),
+            subject: stored.subject,
+            text: stored.text,
+          });
+        }
       }
       if (skipped)
         toast(
@@ -241,7 +258,9 @@ function ComposeForm({
             : `${skipped} files from the original message couldn't be attached.`,
         );
       invalidate();
-      return result?.draft ?? next;
+      // Said plainly instead of going on to send a version this form does not show.
+      if (conflict) throw conflict;
+      return current;
     }
     invalidate();
     return next;

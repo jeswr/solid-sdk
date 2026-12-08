@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
-import { IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
+import { Button, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Message } from "../lib/client";
@@ -11,8 +12,9 @@ import { Timeline } from "./timeline";
 
 /**
  * The side pane of `/chat/r/[ref]/t/[msgRef]`: a thread's first message, its replies and a reply
- * composer. Messages come from the room's timeline, so opening a thread never refetches. Key it
- * by the root so an edit in progress never carries over to another thread.
+ * composer. Messages come from the room's timeline (plus, for an old thread, the weeks it started
+ * in). `partial` says days between those weeks and the loaded history were not read, so replies
+ * may be missing. Key it by the root so an edit in progress never carries over to another thread.
  */
 export function ThreadPane({
   url,
@@ -20,6 +22,9 @@ export function ThreadPane({
   messages,
   outgoing,
   state,
+  partial = false,
+  loadOlder,
+  reload,
   canRewrite,
   canModerate,
   disabledReason,
@@ -37,6 +42,12 @@ export function ThreadPane({
   outgoing: Outgoing[];
   /** "loading" while the room's history is searched for the thread's first message. */
   state: "loading" | "ready" | "missing" | "invalid";
+  /** Replies between the thread's first weeks and the loaded history may not be shown. */
+  partial?: boolean | undefined;
+  /** Loads another page of the room's history (shown with `partial`). */
+  loadOlder?: (() => void) | undefined;
+  /** Reads the thread's own history again (shown when it could not be found). */
+  reload?: (() => void) | undefined;
   canRewrite: boolean;
   canModerate: boolean;
   disabledReason: string | undefined;
@@ -92,13 +103,32 @@ export function ThreadPane({
       {state === "loading" ? (
         <LoadingSkeleton preset="list" label="Loading thread" />
       ) : !ready ? (
-        <p className="chat-state" role="status">
-          {state === "invalid"
-            ? "This thread link isn't valid."
-            : "This thread couldn't be found in the loaded history."}
-        </p>
+        <div className="chat-state">
+          <p role="status">
+            {state === "invalid"
+              ? "This thread link isn't valid."
+              : "This thread couldn't be found in the loaded history."}
+          </p>
+          {state === "missing" && reload && (
+            <Button variant="outline" size="sm" onClick={reload}>
+              Try again
+            </Button>
+          )}
+        </div>
       ) : (
         <>
+          {partial && (
+            <div className="chat-thread-partial">
+              <p className="chat-hint" role="note">
+                Some replies between the start of this thread and recent messages may be missing.
+              </p>
+              {loadOlder && (
+                <Button variant="outline" size="sm" onClick={loadOlder}>
+                  Load older messages
+                </Button>
+              )}
+            </div>
+          )}
           <Timeline
             url={url}
             thread={root}

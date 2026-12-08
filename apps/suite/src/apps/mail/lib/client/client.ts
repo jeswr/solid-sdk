@@ -8,6 +8,7 @@ import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { sanitizeMessageHtml } from "../mime";
 import {
   archive,
+  attachmentStore,
   attachToDraft,
   createDraft,
   type Draft,
@@ -20,6 +21,7 @@ import {
   loadFolders,
   loadThread,
   loadThreads,
+  MAX_DRAFT_ATTACHMENT_BYTES,
   MailError,
   MailStore,
   type Message,
@@ -55,6 +57,30 @@ import type {
   ThreadView,
 } from "./types";
 
+/**
+ * A response body of at most `limit` bytes, or undefined when it is larger. A declared length
+ * over the limit is refused before any of the body is read; otherwise reading stops at the limit.
+ */
+async function cappedBlob(response: Response, limit: number): Promise<Blob | undefined> {
+  const body = response.body;
+  if (!body) return new Blob([]);
+  if (Number(response.headers.get("content-length")) > limit) {
+    await body.cancel();
+    return undefined;
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    size += chunk.value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(chunk.value);
+  }
+  return new Blob(chunks);
+}
 function address(iri: string): string {
   return decodeURIComponent(iri.replace(/^mailto:/i, ""));
 }
@@ -384,30 +410,45 @@ export class MailClient {
   }
   /**
    * Copies the files attached to a message of the same account onto a saved draft, for a
-   * forward. A file that cannot be read or stored is counted in `skipped` and the rest still
-   * carry; a draft that changed elsewhere fails with `conflict`.
+   * forward. Only a file in the account's own attachment store is copied (a message document
+   * could list any address), and none larger than a draft may hold, checked before its body is
+   * read. A file that cannot be copied is counted in `skipped` and the rest still carry.
+   *
+   * A draft that changed elsewhere fails with `conflict` when nothing was copied yet. Once files
+   * were copied the copy stops instead and the result says so (`conflict`), with the version
+   * those files were saved under and the files left out counted in `skipped`.
    */
   async carryAttachments(
     draft: SavedDraft,
     messageIri: string,
-  ): Promise<{ draft: SavedDraft; carried: number; skipped: number }> {
-    if (this.rootOf(messageIri) !== this.rootOf(draft.iri))
+  ): Promise<{ draft: SavedDraft; carried: number; skipped: number; conflict?: true }> {
+    const root = this.rootOf(messageIri);
+    if (root !== this.rootOf(draft.iri))
       throw new TypeError("Attachments must belong to the same account");
+    const store = attachmentStore(root);
     let next = draft;
     let carried = 0;
     let skipped = 0;
-    for (const attachment of await mailAttachments(this.store, messageIri)) {
+    const attachments = await mailAttachments(this.store, messageIri);
+    for (const attachment of attachments) {
       try {
-        const response = await this.binaryFetch(attachment.url);
+        const source = new URL(attachment.url);
+        if (source.search || source.hash || !source.href.startsWith(store))
+          throw new MailError("forbidden", 403);
+        const response = await this.binaryFetch(source.href);
         if (!response.ok) throw new MailError("http", response.status);
-        const data = await response.blob();
+        const data = await cappedBlob(response, MAX_DRAFT_ATTACHMENT_BYTES);
+        if (!data) throw new MailError("http", 413);
         next = await this.attachToDraft(
           next,
           new File([data], attachment.name, { type: attachment.contentType }),
         );
         carried++;
       } catch (error) {
-        if (error instanceof MailError && error.code === "conflict") throw error;
+        if (error instanceof MailError && error.code === "conflict") {
+          if (!carried) throw error;
+          return { draft: next, carried, skipped: attachments.length - carried, conflict: true };
+        }
         skipped++;
       }
     }

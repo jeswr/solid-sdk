@@ -37,6 +37,7 @@ import { DataFactory, Store } from "n3";
 import { diaryDay } from "../diary-time";
 import { emptyHealthDocument, HealthIoError, type Range } from "../model";
 import { createPrivateWriteConfirmer, type DiaryPrivacyError } from "./diary-confirm";
+import { sameQuadsByValue } from "./quad-value";
 import { createHealthDataStore } from "./store";
 
 interface CommonDraft {
@@ -569,9 +570,8 @@ export function createDiaryStore(fetch: typeof globalThis.fetch, storage: string
       const stored = [...actual.document].filter(
         (quad) => quad.predicate.value !== `${NS.DCT}created`,
       );
-      return (
-        stored.length === intended.length && intended.every((quad) => actual.document.has(quad))
-      );
+      // A server may store a literal in another form of the same value (D2 follow-up).
+      return sameQuadsByValue(intended, stored);
     };
     let written: Response | undefined;
     try {

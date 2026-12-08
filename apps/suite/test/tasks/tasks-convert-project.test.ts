@@ -183,7 +183,8 @@ it("names a single sub-task, leaves out the description line, and cancels", asyn
   if (!parent) throw new Error("Missing parent");
   await cache.createTask(frame.inbox, { title: "Only child", parent: parent.task.id });
   const dialog = await openConvert(parent.url);
-  expect(dialog.textContent).toContain("Its 1 sub-task move");
+  expect(dialog.textContent).toContain("Its 1 sub-task moves into the new project.");
+  expect(dialog.textContent).not.toContain("you just deleted");
   expect(dialog.textContent).not.toContain("description");
   await click(button(dialog, "Cancel"));
   expect(cache.getSnapshot().projects.some((item) => item.tracker.title === "Solo")).toBe(false);
@@ -290,7 +291,7 @@ it("says the task was kept when a conversion with no sub-tasks cannot finish", a
   expect(frame.pod.files.has(solo.url)).toBe(true);
 });
 
-it("carries sub-tasks hidden by a pending delete-with-Undo", async () => {
+it("finishes a pending delete-with-Undo first, so that sub-task is not carried (S3)", async () => {
   const { parent, child, grandchild, second } = await family();
   if (!grandchild) throw new Error("Missing grandchild");
   expect(cache.hiddenTaskViews()).toEqual([]);
@@ -306,20 +307,54 @@ it("carries sub-tasks hidden by a pending delete-with-Undo", async () => {
       .sort(),
   ).toEqual(["Book van", "Pack"]);
   const subtasks = conversionSubtasks(cache, parent.task.id);
-  expect(subtasks.urls).toHaveLength(3);
+  // Only the deleted sub-task's own child still moves.
+  expect(subtasks.urls).toEqual([grandchild.url]);
   expect(subtasks.hidden.sort()).toEqual([child.url, second.url].sort());
+  expect([...subtasks.detached].sort()).toEqual(
+    [parent.task.id, child.task.id, second.task.id].sort(),
+  );
   const dialog = await openConvert(parent.url);
-  expect(dialog.textContent).toContain("Its 3 sub-tasks move into the new project.");
+  expect(dialog.textContent).toContain("Its 1 sub-task moves into the new project.");
+  expect(dialog.textContent).toContain("Sub-tasks you just deleted stay deleted.");
   const done = await convertToProject(cache, viewOf(parent.url));
-  expect(done).toMatchObject({ moved: 3, total: 3, complete: true });
-  // The restore dismissed the delete toast, and its expiry no longer deletes anything.
+  expect(done).toMatchObject({ moved: 1, total: 1, complete: true });
+  // The delete toast is gone, and its expiry has nothing left to delete.
   expect(toasts.dismiss).toHaveBeenCalled();
   pendingDeletes(cache).flush();
   await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
+  expect(frame.pod.files.has(child.url)).toBe(false);
+  expect(frame.pod.files.has(second.url)).toBe(false);
+  const titles = cache.getSnapshot().views.map((task) => task.title);
+  expect(titles.sort()).toEqual(["Buy boxes", "Unrelated"]);
   const moved = cache.getSnapshot().views.filter((task) => task.projectUrl === done?.project.url);
-  expect(moved.map((task) => task.title).sort()).toEqual(["Book van", "Buy boxes", "Pack"]);
-  const pack = moved.find((task) => task.title === "Pack");
-  expect(pack?.parentId).toBeUndefined();
-  expect(moved.find((task) => task.title === "Buy boxes")?.parentId).toBe(pack?.id);
+  // Its parent was deleted, so it becomes a top-level task of the project.
+  expect(moved.map((task) => [task.title, task.parentId])).toEqual([["Buy boxes", undefined]]);
   expect(cache.hiddenTaskViews()).toEqual([]);
+});
+
+it("creates nothing when a pending sub-task delete fails", async () => {
+  const { parent, child } = await family();
+  await deleteTask(viewOf(child.url), { cache } as never);
+  const createProject = vi.fn(async () => undefined);
+  const failed = await convertToProject(
+    { ...base(), deleteTask: async () => false, createProject },
+    viewOf(parent.url),
+  );
+  expect(failed).toBeUndefined();
+  expect(createProject).not.toHaveBeenCalled();
+  // The pending delete was cancelled, so the sub-task is visible again under its parent.
+  expect(viewOf(child.url).parentId).toBe(parent.task.id);
+  expect(frame.pod.files.has(child.url)).toBe(true);
+});
+
+it("reports 0 of N in the dialog when the description copy fails with sub-tasks (N1)", async () => {
+  const { parent } = await family();
+  vi.spyOn(cache, "updateProject").mockImplementationOnce(async () => undefined);
+  await click(button(await openConvert(parent.url), "Convert"));
+  await act(() => vi.waitFor(() => expect(toasts.error).toHaveBeenCalled()));
+  expect(toasts.error).toHaveBeenCalledWith(
+    expect.stringMatching(/^Couldn't finish converting: 0 of 3 sub-tasks moved to /),
+    expect.anything(),
+  );
+  expect(frame.pod.files.has(parent.url)).toBe(true);
 });

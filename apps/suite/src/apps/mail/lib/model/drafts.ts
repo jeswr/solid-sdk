@@ -352,9 +352,13 @@ const LEFTOVER_PROBE = 2;
  * account root `mail/<account>/` (the same layout as `attachmentUrl`).
  */
 export function draftAttachmentPrefix(root: string, draftIri: string): string {
-  const account = new URL(root).pathname.split("/").at(-2) as string;
   const id = draftIri.slice(`${root}messages/`.length, -".ttl#it".length);
-  return new URL(`../attachments/${account}/${id}-`, root).href;
+  return `${attachmentStore(root)}${id}-`;
+}
+/** The container an account's attachment files are stored in: `mail/attachments/<account>/`. */
+export function attachmentStore(root: string): string {
+  const account = new URL(root).pathname.split("/").at(-2) as string;
+  return new URL(`../attachments/${account}/`, root).href;
 }
 export const MAX_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_DRAFT_ATTACHMENTS = 20;

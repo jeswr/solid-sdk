@@ -457,10 +457,11 @@ for (const view of ["week", "search"]) {
       })),
     );
     await page.goto(`/calendar/${view}?d=${DATE}&q=missing`);
-    await expect(page.locator(".cal-warning")).toHaveCount(2);
+    // One status region covers both calendars, with a single Retry.
+    await expect(page.locator(".cal-warning")).toHaveCount(1);
     await expect(
       page.locator(".cal-warning").getByRole("button", { name: "Retry", exact: true }),
-    ).toHaveCount(2);
+    ).toHaveCount(1);
     await expect(page.getByText("Your calendar starts here", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/No results for/)).toHaveCount(0);
   });

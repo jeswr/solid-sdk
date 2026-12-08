@@ -54,7 +54,9 @@ export function ContactDetail({ contactRef, onClose }: { contactRef: string; onC
       </Button>
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton preset="detail" />,
-        error: state.status === "error" && <ContactLoadError onRetry={state.retry} />,
+        error: state.status === "error" && (
+          <ContactLoadError error={state.error} onRetry={state.retry} />
+        ),
         empty: !person && (
           <EmptyState
             title="Contact not found"

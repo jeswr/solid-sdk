@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import type {
   Belief,
   EpistemicStatus,
@@ -19,7 +20,12 @@ export type HealthFactKind =
   | "note"
   | "document";
 export interface HealthCode {
+  /** The coding IRI used for display and classification: `exactMatch`, else `concept`. */
   iri?: string;
+  /** The IRI of the recorded concept node itself; absent when the node is blank. */
+  concept?: string;
+  /** The IRI the concept node links with skos:exactMatch, exactly as recorded. */
+  exactMatch?: string;
   value?: string;
   system?: "snomed" | "loinc" | "icd10" | "atc" | "dmd" | "other";
 }
@@ -58,7 +64,8 @@ export type HealthFact =
   | (HealthFactBase & { kind: "allergy"; substance?: string })
   | (HealthFactBase & {
       kind: "medication";
-      product: { name: string; atcCode?: string };
+      /** `iri` is the recorded product node; absent when the node is blank or missing. */
+      product: { iri?: string; name: string; atcCode?: string };
       dose?: { value: string; unit: string; frequency?: string };
       doseSchedule?: string;
     })

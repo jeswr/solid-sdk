@@ -4,6 +4,8 @@ import {
   type Belief,
   type BodySystem,
   classifyBodySystem,
+  endInstant,
+  type HealthCode,
   type HealthFact,
   type HealthFactKind,
   type HealthGraphView,
@@ -70,18 +72,6 @@ export function timelineCoordinate(value?: string): number | undefined {
 }
 
 /**
- * The first instant after an inclusive end. A day, month or year ends with its whole period; a
- * date-time ends at itself. `time` is the first instant of the period `value` names.
- */
-function inclusiveEnd(value: string, time: number): number {
-  if (value.includes("T")) return time;
-  const end = new Date(time);
-  if (/^\d{4}-\d{2}-\d{2}/.test(value)) end.setUTCDate(end.getUTCDate() + 1);
-  else if (/^\d{4}-\d{2}/.test(value)) end.setUTCMonth(end.getUTCMonth() + 1);
-  else end.setUTCFullYear(end.getUTCFullYear() + 1);
-  return end.getTime();
-}
-/**
  * Where a timeline item is drawn. The instants the reader already parsed are used when they
  * belong to this item, so zoned dates are placed too; a partial end covers its whole period, so
  * an item that starts mid-month and ends "that month" keeps its end after its start.
@@ -96,7 +86,7 @@ export function timelineSpan(
   const end = parsed(item.end, period?.end, period?.endTime);
   return {
     ...(start === undefined ? {} : { start }),
-    ...(end === undefined ? {} : { end: inclusiveEnd(item.end as string, end) }),
+    ...(end === undefined ? {} : { end: endInstant(item.end as string, end) }),
   };
 }
 /**
@@ -108,7 +98,7 @@ export function endsBeforeStart(start: string, end: string): boolean {
   const from = timelineCoordinate(start);
   const to = timelineCoordinate(end);
   if (from === undefined || to === undefined) return false;
-  return end.includes("T") ? to < from : inclusiveEnd(end, to) <= from;
+  return end.includes("T") ? to < from : endInstant(end, to) <= from;
 }
 
 export const BELIEFS: { id: Belief; label: string }[] = [
@@ -249,7 +239,8 @@ export function correctionBlocker(fact: HealthFact): string {
     if (preserveTemporal(bound) === "unsupported") return reason;
   if (fact.kind === "allergy" && fact.substance !== undefined && fact.substance !== fact.label)
     return reason;
-  if (fact.kind === "condition" && fact.code && !(fact.code.iri && fact.code.value)) return reason;
+  // The code is rewritten on its own concept node; a blank concept cannot be named again.
+  if (fact.kind === "condition" && fact.code && !correctionCode(fact.code)) return reason;
   if (fact.kind === "medication") {
     if (fact.doseSchedule !== undefined && !fact.dose) return reason;
     if (fact.dose && !/^\d+(?:\.\d+)?$/.test(fact.dose.value.trim())) return reason;
@@ -266,11 +257,37 @@ export function correctionBlocker(fact: HealthFact): string {
   return "";
 }
 /**
- * The product node a medication correction writes. It is derived from the whole subject, so two
- * medications that differ only in their fragment never share a product.
+ * The product node a medication correction writes: the recorded one when the fact has it and it
+ * is another node of the subject's own document, so the correction keeps describing the same
+ * product. A recorded node anywhere else (another document, the subject itself) is not reused:
+ * the correction would state facts about a node that is not this medication's product.
+ * Otherwise it is derived from the whole subject, so two medications that differ only in their
+ * fragment never share a product.
  */
-export function correctionProductIri(subject: string): string {
+export function correctionProductIri(subject: string, recorded?: string): string {
+  const document = (iri: string) => iri.split("#", 1)[0];
+  if (
+    recorded !== undefined &&
+    recorded !== subject &&
+    recorded.includes("#") &&
+    document(recorded) === document(subject)
+  )
+    return recorded;
   return subject.includes("#") ? `${subject}-product` : `${subject}#product`;
+}
+/**
+ * The code a condition correction writes: the recorded concept node, its value and its
+ * exactMatch link, each as recorded. Undefined when the concept cannot be written back whole.
+ */
+export function correctionCode(
+  code: HealthCode,
+): { id: string; value: string; exactMatch?: string } | undefined {
+  if (!code.concept || !code.value) return undefined;
+  return {
+    id: code.concept,
+    value: code.value,
+    ...(code.exactMatch === undefined ? {} : { exactMatch: code.exactMatch }),
+  };
 }
 export function filterFacts(
   view: HealthGraphView,

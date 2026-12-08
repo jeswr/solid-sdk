@@ -711,7 +711,11 @@ export async function createRoom(
   if (etag === null && resume) return loadChat(fetch, base, url);
   return { url, dataset, etag };
 }
-/** The ACL a container advertises, read with HEAD; never guessed. */
+/**
+ * The ACL a container advertises, read with HEAD; never guessed. It must lie inside the pod and
+ * inside the container it governs (as `<container>.acl` does), so a recheck of one room or member
+ * folder never writes rules into a document elsewhere in the pod.
+ */
 async function advertisedAcl(
   fetch: typeof globalThis.fetch,
   base: string,
@@ -720,7 +724,8 @@ async function advertisedAcl(
   const response = checked(await scoped(fetch, base)(container, { method: "HEAD" }));
   const ref = aclLink(response.headers.get("link"));
   if (!ref) throw new ChatModelError("invalid-input");
-  return assertWithinPodScope(base, new URL(ref, container).href);
+  const acl = assertWithinPodScope(base, new URL(ref, container).href);
+  return assertWithinPodScope(container, acl);
 }
 /** The rules Chat owns in a room or member-container ACL; every other rule belongs to the owner. */
 const MANAGED_RULES = ["owner", "members", "writer"] as const;
@@ -734,12 +739,12 @@ async function syncAcl(
   fetch: typeof globalThis.fetch,
   base: string,
   container: string,
-  build: (acl: string, current: Store) => Store,
+  build: (acl: string, current: Store) => Store | Promise<Store>,
 ): Promise<boolean> {
   const acl = await advertisedAcl(fetch, base, container);
   const { document, condition } = await optionalCondition(fetch, base, acl);
   const owned = new Set<string>(MANAGED_RULES.map((name) => `${acl}#${name}`));
-  const built = build(acl, document.dataset);
+  const built = await build(acl, document.dataset);
   const kept = new Store();
   let stale = 0;
   let same = 0;
@@ -752,10 +757,24 @@ async function syncAcl(
   await saveChat(fetch, base, acl, new Store([...kept, ...built]), condition);
   return true;
 }
-/** The agent an ACL's `#writer` rule names, when it names exactly one. */
-function aclWriter(acl: string, dataset: Store): string | undefined {
-  const agents = [...new Authorization(`${acl}#writer`, dataset, DataFactory).agent];
-  return agents.length === 1 ? agents[0] : undefined;
+/** The folder names Chat gives member containers (see `memberContainer`): 32 hex digits. */
+const MEMBER_FOLDER = /^[a-f0-9]{32}\/$/;
+/**
+ * The owner of a member folder the descriptor does not name: the agent its `#writer` rule names
+ * who is listed and whose own member container this folder is. A folder's name is derived from
+ * its owner's WebID, so at most one agent qualifies however many the rule names; every other
+ * agent of the rule is dropped.
+ */
+async function folderOwner(
+  room: string,
+  folder: string,
+  acl: string,
+  dataset: Store,
+  listed: ReadonlySet<string>,
+): Promise<string | undefined> {
+  for (const agent of new Authorization(`${acl}#writer`, dataset, DataFactory).agent)
+    if (listed.has(agent) && (await memberContainer(room, agent)) === folder) return agent;
+  return undefined;
 }
 const notFound = (error: unknown) => error instanceof ChatIoError && error.status === 404;
 /** The most people one call may add, so a single request cannot fan out without bound. */
@@ -879,7 +898,11 @@ async function addOnce(
   const etag = await saveChat(fetch, base, index.url, dataset, { ifMatch });
   return { document: { url: index.url, dataset, etag }, added };
 }
-/** The folders directly under the room's `members/`, as the pod lists them. */
+/**
+ * The member folders directly under the room's `members/`, as the pod lists them. Only names
+ * Chat itself gives a member container count: a folder the owner made there for another purpose
+ * is not Chat's to manage.
+ */
 async function memberFolders(
   fetch: typeof globalThis.fetch,
   base: string,
@@ -889,7 +912,7 @@ async function memberFolders(
   const listing = await loadChat(fetch, base, folder);
   return [...new Container(folder, listing.dataset, DataFactory).contains]
     .map((child) => child.id)
-    .filter((url) => url.startsWith(folder) && /^[^/]+\/$/.test(url.slice(folder.length)));
+    .filter((url) => url.startsWith(folder) && MEMBER_FOLDER.test(url.slice(folder.length)));
 }
 /**
  * Delete the folder a failed add made for someone who is still not listed, when it is empty and
@@ -917,7 +940,8 @@ async function removeEmptyFolder(
  * grants) and brings the Chat-owned rules of every ACL to the people it lists: the given ACLs,
  * the room's, every listed member container's, and every other folder under `members/` (left by
  * an earlier add whose cleanup failed). A member container's owner keeps Write only while listed;
- * for a folder whose owner is not known, the agent its `#writer` rule names stands in. An ACL
+ * for a folder whose owner is not known, the listed agent of its `#writer` rule whose member
+ * container it is stands in (see `folderOwner`). An ACL
  * that already matches is not written. A listed member's container that is missing is created
  * again. When the descriptor changed during the sweep, it runs again with the new list (bounded).
  *
@@ -963,8 +987,9 @@ async function reconcile(
       confirmed = false;
     }
     const sync = (url: string, owner: string | undefined | null) =>
-      syncAcl(fetch, base, url, (acl, existing) => {
-        const writer = owner === null ? aclWriter(acl, existing) : owner;
+      syncAcl(fetch, base, url, async (acl, existing) => {
+        const writer =
+          owner === null ? await folderOwner(container, url, acl, existing, listed) : owner;
         return buildRoomAcl(
           url,
           acl,

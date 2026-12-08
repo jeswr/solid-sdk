@@ -97,13 +97,19 @@ export class ExpiryTracker {
   }
 
   /**
-   * After start-up restore, an account that expired while restoring is the active expiry, even
-   * when another account restored (review L2). pod-auth does not say which account was active
-   * last time, so the user chooses: sign in again, switch, or dismiss. Nothing is read or written
-   * as the other account until then.
+   * After start-up restore, the account that was active last time is the active expiry when it
+   * expired while restoring, even when another account restored (review L2): the user chooses to
+   * sign in again, switch, or dismiss, and nothing is read or written as the other account until
+   * then. An inactive account expiring during restore is only listed (review N2). When the
+   * manager cannot say which account was active last time, any restore-time expiry is treated as
+   * the active one.
    */
   restored(): void {
-    if (this.#records.size > 0) this.#active = this.#records.keys().next().value as string;
+    if (this.#records.size > 0) {
+      const remembered = this.manager.rememberedActive?.() ?? null;
+      if (remembered === null) this.#active = this.#records.keys().next().value as string;
+      else if (this.#records.has(remembered)) this.#active = remembered;
+    }
     this.#publish();
   }
 
@@ -123,6 +129,7 @@ export class ExpiryTracker {
 
 /** The manager the accounts boundary sees: explicit actions acknowledge an active expiry. */
 export function observedManager(manager: AccountManager, acknowledge: () => void): AccountManager {
+  const remembered = manager.rememberedActive;
   return {
     accounts: () => manager.accounts(),
     active: () => manager.active(),
@@ -140,6 +147,7 @@ export function observedManager(manager: AccountManager, acknowledge: () => void
       acknowledge();
     },
     restoreAll: () => manager.restoreAll(),
+    ...(remembered === undefined ? {} : { rememberedActive: () => remembered.call(manager) }),
     fetchFor: (webId, options) => manager.fetchFor(webId, options),
     fetch: (input, init) => manager.fetch(input, init),
     nonInteractiveFetch: (input, init) => manager.nonInteractiveFetch(input, init),

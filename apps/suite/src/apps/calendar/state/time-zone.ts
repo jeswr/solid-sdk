@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { type CalendarDate, type CalendarEvent, fromWallClock, wallClock } from "../lib/model";
 import { secondaryZoneDisplay } from "../lib/tz";
 
@@ -7,21 +8,24 @@ export function localZone(): string {
 }
 
 /**
- * The editor's date-time fields show and accept wall-clock time in the event's zone. The
- * field holds an instant whose browser-local reading is that wall clock. Dates (all-day)
- * and events without a zone pass through unchanged.
+ * The editor's date-time fields show and accept wall-clock time in the event's zone (the
+ * viewer's zone when the event names none). The field holds that wall clock as a string
+ * written as a UTC instant (`…T01:30:00.000Z` is 01:30 on the wall), so the browser's own
+ * clock changes never move it (review N2). Dates (all-day) pass through unchanged.
  */
 export function zoneFieldDate<T extends CalendarDate | undefined>(date: T, zone?: string): T {
-  if (!(date instanceof Date) || !zone) return date;
-  const wall = wallClock(date, zone);
-  return new Date(
-    wall.getUTCFullYear(),
-    wall.getUTCMonth(),
-    wall.getUTCDate(),
-    wall.getUTCHours(),
-    wall.getUTCMinutes(),
-    wall.getUTCSeconds(),
-  ) as T;
+  if (!(date instanceof Date)) return date;
+  return wallClock(date, zone ?? localZone()) as T;
+}
+
+/** The calendar day a field value shows. */
+export function fieldDay(field: CalendarDate): string {
+  return typeof field === "string" ? field : field.toISOString().slice(0, 10);
+}
+
+/** Midnight on the wall for an all-day field value that becomes a timed one. */
+export function fieldMidnight(day: string): Date {
+  return new Date(`${day}T00:00:00.000Z`);
 }
 
 /** The error for a typed time that a clock change skips in the event's zone. */
@@ -30,19 +34,9 @@ export const SKIPPED_TIME =
 
 /** Read a field's wall-clock time in the event's zone; throws `SKIPPED_TIME` in a DST gap. */
 export function zoneInstant<T extends CalendarDate | undefined>(field: T, zone?: string): T {
-  if (!(field instanceof Date) || !zone) return field;
-  const wall = new Date(
-    Date.UTC(
-      field.getFullYear(),
-      field.getMonth(),
-      field.getDate(),
-      field.getHours(),
-      field.getMinutes(),
-      field.getSeconds(),
-    ),
-  );
+  if (!(field instanceof Date)) return field;
   try {
-    return fromWallClock(wall, zone) as T;
+    return fromWallClock(field, zone ?? localZone()) as T;
   } catch {
     throw new Error(SKIPPED_TIME);
   }
@@ -50,9 +44,8 @@ export function zoneInstant<T extends CalendarDate | undefined>(field: T, zone?:
 
 /**
  * Read a field on save, keeping the stored instant when neither the field nor the zone
- * changed. The field holds the wall clock as a browser-local instant, so a wall time inside
- * the browser's own clock-change gap comes back an hour later: opening and saving such an
- * event untouched must not move it (review N2).
+ * changed. A wall time that occurs twice (clocks going back) reads as its first occurrence:
+ * opening and saving an event at the second one untouched must not move it.
  */
 export function editedInstant<T extends CalendarDate | undefined>(
   field: T,

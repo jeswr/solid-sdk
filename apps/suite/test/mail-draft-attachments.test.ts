@@ -89,6 +89,110 @@ describe("draft attachments", () => {
     const other = await client.saveDraft("work", input);
     await expect(client.carryAttachments(other, saved.iri)).rejects.toThrow("same account");
   });
+  it("stops a carry the draft's change elsewhere interrupts, and says what was copied", async () => {
+    const { client, saved } = await setup();
+    let source = await client.attachToDraft(saved, file("notes.txt"));
+    source = await client.attachToDraft(source, file("map.png", "png", "image/png"));
+    source = await client.attachToDraft(source, file("more.txt"));
+    const forward = await client.saveDraft(account, { ...input, subject: "Fwd: Photos" });
+    // After the first file is copied, the draft is saved from somewhere else.
+    const attach = client.attachToDraft.bind(client);
+    let copied: SavedDraft | undefined;
+    vi.spyOn(client, "attachToDraft").mockImplementation(async (draft, data) => {
+      const next = await attach(draft, data);
+      if (!copied) {
+        copied = next;
+        await client.saveDraft(account, { ...input, text: "Edited elsewhere" }, next);
+      }
+      return next;
+    });
+    const result = await client.carryAttachments(forward, saved.iri);
+    // One file was copied and two were not; the version is the one that file was saved under.
+    expect(result).toEqual({ draft: copied, carried: 1, skipped: 2, conflict: true });
+    expect(result.draft.etag).not.toBe(forward.etag);
+    const stored = await client.draft(forward.iri);
+    expect(stored.attachments.map((a) => a.name)).toEqual(["notes.txt"]);
+    expect(stored.text).toBe("Edited elsewhere");
+  });
+  it("copies only files in the account's attachment store, and none over the size limit", async () => {
+    const pod = createDemoPod({ root });
+    const store = `${root}mail/attachments/personal/`;
+    const big = 26 * 1024 * 1024;
+    const reads = new Map<string, { pulls: number; cancelled: boolean }>();
+    const endless = (url: string, headers: Record<string, string> = {}) => {
+      const state = { pulls: 0, cancelled: false };
+      reads.set(url, state);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            state.pulls++;
+            controller.enqueue(new Uint8Array(1024 * 1024));
+          },
+          cancel() {
+            state.cancelled = true;
+          },
+        }),
+        { headers },
+      );
+    };
+    const fetched: string[] = [];
+    const client = new MailClient(
+      async (target, init) => {
+        const url = String(target);
+        if ((init?.method ?? "GET") === "GET") fetched.push(url);
+        if (url === `${store}declared-0`) return endless(url, { "content-length": String(big) });
+        if (url === `${store}streamed-0`) return endless(url);
+        if (url === `${store}empty-0`) return new Response(null);
+        return pod.fetch(target, init);
+      },
+      root,
+      `${root}profile/card#me`,
+      "demo",
+    );
+    const saved = await client.saveDraft(account, input);
+    const source = await client.attachToDraft(saved, file("notes.txt"));
+    const secret = `${root}private/secret.txt`;
+    await pod.fetch(secret, {
+      method: "PUT",
+      headers: { "content-type": "text/plain" },
+      body: "s",
+    });
+    // A message document can list any address as an attachment.
+    const listed = [
+      secret,
+      `${store}../../private/secret.txt`,
+      `${root}mail/attachments/work/other-0`,
+      `${store}declared-0?download=1`,
+      `${store}declared-0#part`,
+      `${store}declared-0`,
+      `${store}streamed-0`,
+      `${store}empty-0`,
+    ];
+    const loaded = await client.store.load(saved.iri.replace("#it", ""));
+    for (const url of listed) loaded.mailbox.message(saved.iri).attachments.add(url);
+    await client.store.save(loaded);
+    expect(source.etag).not.toBe(loaded.etag);
+    const forward = await client.saveDraft(account, { ...input, subject: "Fwd: Photos" });
+    fetched.length = 0;
+    const result = await client.carryAttachments(forward, saved.iri);
+    expect(result).toMatchObject({ carried: 2, skipped: 7 });
+    const copy = await client.draft(forward.iri);
+    expect(copy.attachments.map((a) => [a.name, a.size])).toEqual([
+      ["notes.txt", 5],
+      ["attachment", 0],
+    ]);
+    // Nothing outside the account's attachment store was even requested.
+    expect(fetched.filter((url) => !url.startsWith(`${root}mail/personal/`))).toEqual([
+      (await client.draft(saved.iri)).attachments[0]?.url,
+      `${store}declared-0`,
+      `${store}streamed-0`,
+      `${store}empty-0`,
+    ]);
+    // A declared length over the limit is refused unread; an undeclared one stops at the limit.
+    expect(reads.get(`${store}declared-0`)).toEqual({ pulls: 1, cancelled: true });
+    expect(reads.get(`${store}streamed-0`)?.cancelled).toBe(true);
+    expect(reads.get(`${store}streamed-0`)?.pulls).toBeLessThanOrEqual(27);
+  });
   it("sweeps files left behind by a failed attach or removal when the draft is discarded", async () => {
     const { client, pod, saved } = await setup();
     const id = saved.iri.split("messages/")[1]?.replace(".ttl#it", "") as string;

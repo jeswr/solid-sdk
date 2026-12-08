@@ -221,6 +221,53 @@ it("carries the original message's files onto a forward when the draft is first 
   );
   expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
   await failed.unmount();
+  // The draft changed elsewhere part-way through the copy: the conflict is said plainly with
+  // the real count, and the next save starts from the stored version instead of failing again.
+  mocks.toast.mockClear();
+  let moved = "";
+  carry.mockImplementationOnce(async (draft) => {
+    moved = draft.iri;
+    await client.saveDraft(
+      "personal",
+      { to: ["bob@example.org"], cc: [], subject: "Fwd: Plans", text: "Edited elsewhere" },
+      draft,
+    );
+    return { draft, carried: 1, skipped: 1, conflict: true };
+  });
+  const conflicted = await open();
+  await click(button(conflicted.host, "Save draft"));
+  await settle();
+  expect(conflicted.host.querySelector('[role="alert"]')?.textContent).toBe(
+    "This mail changed elsewhere. Refresh and try again.",
+  );
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "1 file from the original message couldn't be attached.",
+  );
+  expect(mocks.toast).not.toHaveBeenCalledWith("Draft saved");
+  expect((await client.draft(moved)).text).toBe("Edited elsewhere");
+  await click(button(conflicted.host, "Save draft"));
+  await settle();
+  expect(mocks.toast).toHaveBeenCalledWith("Draft saved");
+  expect(conflicted.host.querySelector('[role="alert"]')).toBeNull();
+  expect((await client.draft(moved)).text).not.toBe("Edited elsewhere");
+  expect(carry).toHaveBeenCalledTimes(3);
+  await conflicted.unmount();
+  // The same when the draft had already changed before the first file, or can't be read back.
+  mocks.toast.mockClear();
+  carry.mockRejectedValueOnce(new MailError("conflict", 412));
+  const unread = vi.spyOn(client, "draft").mockRejectedValueOnce(new MailError("http", 500));
+  const early = await open();
+  await click(button(early.host, "Save draft"));
+  await settle();
+  unread.mockRestore();
+  expect(early.host.querySelector('[role="alert"]')?.textContent).toBe(
+    "This mail changed elsewhere. Refresh and try again.",
+  );
+  expect(mocks.toast).toHaveBeenCalledWith(
+    "2 files from the original message couldn't be attached.",
+  );
+  expect(mocks.toast).not.toHaveBeenCalledWith("Draft saved");
+  await early.unmount();
   // One file reads in the singular.
   await client.detachFromDraft(source, (await client.draft(source.iri)).attachments[1]!.url);
   const single = await open();

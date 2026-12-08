@@ -28,8 +28,11 @@ const profileOf = (webId: string, storages: string[]): Profile => ({
 });
 
 let value: SessionContextValue;
+// The pod root of every render of the observer, oldest first (null while there is no session).
+const renderedRoots: (string | null)[] = [];
 function Observer() {
   value = useSession();
+  renderedRoots.push(value.session?.podRoot ?? null);
   return null;
 }
 const lifecycle = vi.fn();
@@ -351,7 +354,27 @@ describe("identity snapshots and account switches", () => {
     expect(reader).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the session as it is while re-reading after the core verifies no storage any more", async () => {
+  it("never renders the previous root once the verified storages changed (review N4)", async () => {
+    const next = deferred<Profile>();
+    const reader = vi
+      .fn<Reader>()
+      .mockResolvedValueOnce(profileOf(WEB_ID, [POD_ROOT]))
+      .mockReturnValueOnce(next.promise);
+    const fake = mount(fakePodAuth(), { readProfile: reader });
+    await screen.findByTestId("content");
+    const moved = "https://storage.example/alice-2/";
+    renderedRoots.length = 0;
+    await act(async () => fake.emit("login", { ...identity, storages: [moved] }));
+    // Every render since the new snapshot arrived, the first one included, names the new root.
+    expect(renderedRoots.length).toBeGreaterThan(0);
+    expect(new Set(renderedRoots)).toEqual(new Set([moved]));
+    renderedRoots.length = 0;
+    await act(async () => next.resolve(profileOf(WEB_ID, [POD_ROOT])));
+    expect(new Set(renderedRoots)).toEqual(new Set([moved]));
+    expect(lifecycle.mock.calls).toEqual([["mount", WEB_ID]]);
+  });
+
+  it("flags the previous root as a fallback while re-reading after the core verifies no storage any more (review N5)", async () => {
     const next = deferred<Profile>();
     const reader = vi
       .fn<Reader>()
@@ -360,13 +383,34 @@ describe("identity snapshots and account switches", () => {
     const fake = mount(fakePodAuth(), { readProfile: reader });
     await screen.findByTestId("content");
     const before = value.session;
+    expect(before).toMatchObject({ podRoot: POD_ROOT, podRootIsFallback: false });
     await act(async () => fake.emit("login", { ...identity, storages: [] }));
-    // Nothing verified to derive from: the public profile decides once it is read.
-    expect(value.session).toBe(before);
+    // Nothing verified to derive from: the root stays until the public profile is read, but it
+    // is no longer shown as a storage the core vouches for. Name and tree are kept.
+    expect(value.session).toEqual({ ...before, podRootIsFallback: true });
+    const flagged = value.session;
+    // A further snapshot that still verifies nothing changes nothing.
+    await act(async () => fake.emit("login", { ...identity, storages: [] }));
+    expect(value.session).toBe(flagged);
     const elsewhere = "https://storage.example/alice-3/";
     await act(async () => next.resolve(profileOf(WEB_ID, [elsewhere])));
-    expect(value.session?.podRoot).toBe(elsewhere);
+    expect(value.session).toMatchObject({ podRoot: elsewhere, podRootIsFallback: false });
     expect(lifecycle.mock.calls).toEqual([["mount", WEB_ID]]);
+  });
+
+  it("leaves a root that was settled with nothing verified as the profile read derived it", async () => {
+    const fake = mount(fakePodAuth(), {
+      restored: { ...identity, storages: [] },
+      readProfile: async (webId) => profileOf(webId, ["https://public.example/alice"]),
+    });
+    await signedIn();
+    const before = value.session;
+    expect(before).toMatchObject({
+      podRoot: "https://public.example/alice/",
+      podRootIsFallback: false,
+    });
+    await act(async () => fake.emit("login", { ...identity, storages: [] }));
+    expect(value.session).toBe(before);
   });
 
   it("never carries a pod root from one account to the next when storages change with it", async () => {

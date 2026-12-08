@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   type Body,
   type CreateOptions,
@@ -1000,6 +1001,7 @@ export function createOutbox(options: {
   }
 
   async function save(record: StoredItem): Promise<void> {
+    let written = true;
     if (record.order === undefined) {
       record.order = Number(await transaction('readwrite', (store) => store.put(record)));
     } else {
@@ -1007,13 +1009,16 @@ export function createOutbox(options: {
       await transaction('readwrite', (store) => {
         const request = store.get(record.order as number);
         request.onsuccess = () => {
-          if (request.result !== undefined) store.put(record);
+          written = request.result !== undefined;
+          if (written) store.put(record);
         };
         return request;
       });
     }
     await refresh();
-    notify(record.conflict ? 'conflict' : 'change');
+    // Nothing was stored for a discarded record, so there is nothing to announce: the
+    // discard already did, and a late 412 must not raise a `conflict` nobody can see.
+    if (written) notify(record.conflict ? 'conflict' : 'change');
   }
 
   async function drop(record: StoredItem): Promise<void> {

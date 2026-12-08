@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 // Set up the DOM before Radix chooses its browser layout effects.
 import "./drive-ui-dom";
 
@@ -118,6 +119,45 @@ it("K3: a medication with a non-numeric dose is not rewritten", async () => {
   );
   expect(control(dialog(), "Correct").disabled).toBe(true);
   expect(dialog().textContent).toContain("would lose data");
+});
+
+it("K3: correcting a coded condition keeps its concept node and its exactMatch link", async () => {
+  ctx.correct.mockResolvedValueOnce(true as never);
+  const concept = "https://example.org/fictional/codes/local";
+  const exactMatch = "http://snomed.info/id/195967001";
+  await open(condition(1, { code: { iri: exactMatch, concept, exactMatch, value: "EX" } }));
+  await click(control(dialog(), "Correct"));
+  await fill("hlt-correction-name", "Fictional renamed condition");
+  await submit();
+  const replacement = (ctx.correct.mock.calls[0] as unknown as [HealthFact, unknown])[1] as {
+    value: Record<string, unknown>;
+  };
+  expect(replacement.value.code).toEqual({ id: concept, value: "EX", exactMatch });
+});
+
+// A fact with no recorded product node (a blank node in the file) gets one of its own.
+it.each([
+  ["reuses its recorded product node", "https://example.org/fictional/meds#product"],
+  ["with no recorded product node mints one from its subject", undefined],
+] as const)("K12: correcting a medication %s", async (_title, iri) => {
+  ctx.correct.mockResolvedValueOnce(true as never);
+  await open(
+    condition(1, {
+      kind: "medication",
+      label: "Fictional medicine",
+      subject: "https://example.org/fictional/meds#a",
+      product: { ...(iri ? { iri } : {}), name: "Fictional medicine" },
+    } as never),
+  );
+  await click(control(dialog(), "Correct"));
+  await fill("hlt-correction-name", "Fictional renamed medicine");
+  await submit();
+  const replacement = (ctx.correct.mock.calls[0] as unknown as [HealthFact, unknown])[1] as {
+    value: { medication: { id: string } };
+  };
+  expect(replacement.value.medication.id).toBe(
+    iri ?? "https://example.org/fictional/meds#a-product",
+  );
 });
 
 it("K5: the sheet does not print epoch milliseconds or internal fields", async () => {

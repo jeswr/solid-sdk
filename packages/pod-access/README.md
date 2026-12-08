@@ -973,6 +973,11 @@ exactly, so Delete, Create alone or Modify without Create never round up and are
 never inherited (targets are exact), `source` is the grant record, and `purpose`/`expiresAt`
 come from the record's constraints. One row is returned per contributing record. `version` is an
 opaque token over the ids and ETags of the records touching `url` and the comments container.
+`unshown` lists, once per agent, `{ url, agent, reason }` for access the rows do not show:
+`unprojected` when the agent's access on the resource fits no role, otherwise `comments-only` when
+it holds comments-container access that is not the Append of one of its commenter rows. These are
+the agents an unchanged round-trip through `setLwsGrants` reports in `kept`; show them beside the
+rows so the list is not read as complete. `setLwsGrants` ignores `unshown` in `expected`.
 
 `setLwsGrants(urls, grants, options)` validates the whole selection before any I/O: WebIDs and the
 public only (agent classes such as `acp:PublicAgent`, `acp:AuthenticatedAgent`,

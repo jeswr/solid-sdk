@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
@@ -20,7 +21,7 @@ import {
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
 import { ChatClient, classifyChatError, type JoinedRoom, type Message } from "../lib/client";
-import type { ReadPreferences } from "../lib/model";
+import { ChatModelError, type ReadPreferences } from "../lib/model";
 import { ChatLocalState, INVITATIONS_JOINED } from "./local-state";
 import { ChatOutbox, chatOutboxNamespace, type Outgoing } from "./outbox";
 
@@ -53,7 +54,7 @@ interface ChatContextValue {
   send: (room: string, text: string, inReplyTo?: string) => void;
   retrySend: (id: string) => void;
   discard: (id: string) => void;
-  acknowledge: (ids: ReadonlySet<string>) => void;
+  acknowledge: (ids: ReadonlySet<string>, stored?: readonly Message[]) => void;
   details: boolean;
   setDetails: (open: boolean) => void;
   currentRoom: string | undefined;
@@ -317,7 +318,8 @@ export function useMessages(url: string, since?: string) {
     resource,
   );
   useEffect(() => {
-    if (result.data) acknowledge(new Set(result.data.messages.map((message) => message.id)));
+    if (result.data)
+      acknowledge(new Set(result.data.messages.map((message) => message.id)), result.data.messages);
   }, [result.data, acknowledge]);
   const loadOlder = useCallback(() => setPaging({ url, pages: pages + 1 }), [url, pages]);
   return { ...result, loadOlder };
@@ -364,8 +366,17 @@ export function useReadPreferences() {
     ),
   );
 }
+/** Whether this room's access still has to be checked against its member list (see local state). */
+export function useAccessUnchecked(url: string): boolean {
+  const { local } = useChat();
+  return useSyncExternalStore(
+    local.subscribe,
+    () => local.accessUnchecked(url),
+    () => false,
+  );
+}
 export function useChatActions() {
-  const { client, invalidate } = useChat();
+  const { client, local, invalidate } = useChat();
   return useMemo(
     () => ({
       status: "ready" as const,
@@ -380,16 +391,30 @@ export function useChatActions() {
         invalidate();
       },
       async addMembers(url: string, people: readonly string[]) {
+        // Marked before the first write and kept until the outcome is known to be confirmed, so
+        // a cancelled dialog or a tab that closes part-way still leaves a prompt to check access.
+        const marked = local.accessUnchecked(url);
+        local.setAccessUnchecked(url, true);
+        let confirmed = !marked;
         try {
           return await client.addMembers(url, people);
+        } catch (error) {
+          if (error instanceof ChatModelError && error.code === "access-unverified")
+            confirmed = false;
+          throw error;
         } finally {
+          // A room already marked stays marked: only a recheck that confirms clears it.
+          if (confirmed) local.setAccessUnchecked(url, false);
           // Also after a failure: the member list on the pod may have changed.
           invalidate();
         }
       },
       async repairAccess(url: string) {
+        local.setAccessUnchecked(url, true);
         try {
-          return await client.repairAccess(url);
+          const room = await client.repairAccess(url);
+          local.setAccessUnchecked(url, false);
+          return room;
         } finally {
           invalidate();
         }
@@ -423,6 +448,6 @@ export function useChatActions() {
         invalidate();
       },
     }),
-    [client, invalidate],
+    [client, local, invalidate],
   );
 }

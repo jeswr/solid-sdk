@@ -59,6 +59,9 @@ A complete single-date phrase is required; ranges and leftovers are rejected.
 Pass `referenceDate` for a deterministic clock; otherwise it is frozen at mount.
 Local wall-time editing follows the host timezone. The caller supplies the account
 locale and handles account timezone conversion. Remount on account changes.
+For a value in a zone the caller owns, pass `wallClock`: `dateTime` is then the wall
+clock written as a UTC instant, shown and read without the host zone, so the host's
+clock changes cannot move a typed time. Text that names a zone is rejected in this mode.
 Invalid drafts are announced and never emitted. Empty input emits `null`.
 `initialText` restores a draft; it is interpreted immediately and emitted on edits.
 

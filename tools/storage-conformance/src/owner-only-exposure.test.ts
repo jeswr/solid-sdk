@@ -62,7 +62,9 @@ function pod(acl: string, publicRead: boolean) {
     capabilities: [],
     sources: ["probe"],
     fetchedAt: 0,
+    maxAgeMs: 3_600_000,
     etag: null,
+    verificationMethods: [],
   });
   return createSolidBackend({
     fetch,

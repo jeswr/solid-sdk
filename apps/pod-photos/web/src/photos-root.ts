@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
-// AUTHORED-BY Claude Fable 5.2 (storage confinement through guarded-fetch, fallback reasons)
+// AUTHORED-BY Claude Fable 5.2 (storage confinement through guarded-fetch, fallback reasons,
+// session fetch for an index on any verified storage)
 //
 // photos-root.ts — derive the gallery ROOT container <PhotoGallery rootUrl> needs
 // from the authenticated session.
@@ -22,7 +23,8 @@
 //
 // Reads go through the library's `freshRdf` with the host's explicit pod-auth
 // fetch. Omitting it uses the unauthenticated global fetch. A Type Index outside
-// the pod root is never read with the session fetch: it gets the public fetch.
+// the account's verified storages is never read with the session fetch: it gets
+// the public fetch.
 
 import {
   freshRdf,
@@ -56,8 +58,16 @@ export interface PhotosRoot {
  */
 export function isInsidePodRoot(url: string, root: string): boolean {
   const scoped = URL.canParse(url) ? podScopedUrl(root, url) : undefined;
+  if (scoped === undefined) return false;
+  // `https:other.example/x` parses alone as another host but resolves against the root as a
+  // relative path. The address callers go on to use is the one parsed alone, so it must be the
+  // address that was checked.
+  const given = new URL(url);
+  const { origin, pathname } = new URL(scoped);
   return (
-    scoped !== undefined && new URL(scoped).pathname.startsWith(new URL(asContainer(root)).pathname)
+    given.origin === origin &&
+    given.pathname === pathname &&
+    pathname.startsWith(new URL(asContainer(root)).pathname)
   );
 }
 
@@ -84,22 +94,27 @@ function conventionalRoot(podRoot: string): string {
  * then reads it with the session's authenticated fetch under the title "Your
  * photos". It is therefore accepted only inside `podRoot`.
  *
- * The same boundary applies to the indexes themselves: the profile names them, so
- * one outside `podRoot` is read with `publicFetch`, never with the session fetch.
- * A private index kept on another storage therefore counts as unreadable.
+ * The indexes themselves are named by the profile, so one is read with the session
+ * fetch only inside one of `credentialRoots`; anywhere else it is read with
+ * `publicFetch`. A private index on a storage that is not among them counts as
+ * unreadable. `credentialRoots` decide only which fetch reads an index: a located
+ * container is still accepted only inside `podRoot`.
  *
  * @param opts.fetchImpl - authenticated transport for the profile and for index
- *   documents inside the pod root; omit to use the unauthenticated global fetch.
- * @param opts.publicFetch - credential-free transport for index documents outside
- *   the pod root; omit to use the unauthenticated global fetch.
+ *   documents inside `credentialRoots`; omit to use the unauthenticated global fetch.
+ * @param opts.publicFetch - credential-free transport for every other index
+ *   document; omit to use the unauthenticated global fetch.
+ * @param opts.credentialRoots - the storages the sign-in core has verified for this
+ *   account (never storages the profile merely claims); defaults to `podRoot` alone.
  */
 export async function resolvePhotosRoot(opts: {
   webId: string;
   podRoot: string;
   fetchImpl?: typeof fetch;
   publicFetch?: typeof fetch;
+  credentialRoots?: readonly string[];
 }): Promise<PhotosRoot> {
-  const { webId, podRoot, fetchImpl, publicFetch } = opts;
+  const { webId, podRoot, fetchImpl, publicFetch, credentialRoots = [podRoot] } = opts;
   const fallback = (reason: NonNullable<PhotosRoot["reason"]>): PhotosRoot => ({
     rootUrl: conventionalRoot(podRoot),
     isFallback: true,
@@ -121,7 +136,7 @@ export async function resolvePhotosRoot(opts: {
   for (const indexUrl of indexUrls) {
     const located = await locatePhotographContainer(
       indexUrl,
-      isInsidePodRoot(indexUrl, podRoot) ? fetchImpl : publicFetch,
+      credentialRoots.some((root) => isInsidePodRoot(indexUrl, root)) ? fetchImpl : publicFetch,
     );
     if (located === "unreadable") {
       reason = "unreadable";

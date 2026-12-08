@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import {
   correctionBlocker,
+  correctionCode,
   correctionProductIri,
   endsBeforeStart,
   isUncertain,
@@ -149,4 +150,54 @@ it("K12: medications that differ only in their fragment get different product no
   expect(correctionProductIri("https://example.org/fictional/meds/a")).toBe(
     "https://example.org/fictional/meds/a#product",
   );
+});
+
+it("K12: a correction reuses the recorded product node and mints one only when none is recorded", () => {
+  expect(
+    correctionProductIri(
+      "https://example.org/fictional/meds#a",
+      "https://example.org/fictional/meds#recorded",
+    ),
+  ).toBe("https://example.org/fictional/meds#recorded");
+  expect(correctionProductIri("https://example.org/fictional/meds#a", undefined)).toBe(
+    "https://example.org/fictional/meds#a-product",
+  );
+});
+
+it("K3: a condition's code is written back on its concept node with its exactMatch", () => {
+  const concept = "https://example.org/fictional/codes/local";
+  const exactMatch = "http://snomed.info/id/195967001";
+  expect(correctionCode({ iri: exactMatch, concept, exactMatch, value: "EX" })).toEqual({
+    id: concept,
+    value: "EX",
+    exactMatch,
+  });
+  expect(correctionCode({ iri: concept, concept, value: "EX" })).toEqual({
+    id: concept,
+    value: "EX",
+  });
+  // A blank concept node (no `concept`) or a code without a value cannot be written back whole.
+  expect(correctionCode({ iri: exactMatch, exactMatch, value: "EX" })).toBeUndefined();
+  expect(correctionCode({ iri: concept, concept })).toBeUndefined();
+  expect(correctionBlocker(condition(1, { code: { iri: concept, concept, value: "EX" } }))).toBe(
+    "",
+  );
+  expect(
+    correctionBlocker(condition(1, { code: { iri: exactMatch, exactMatch, value: "EX" } })),
+  ).not.toBe("");
+});
+
+it("F2: a correction does not reuse a product node outside the medication's own document", () => {
+  const subject = "https://example.org/fictional/meds#a";
+  const derived = "https://example.org/fictional/meds#a-product";
+  expect(correctionProductIri(subject, "https://example.org/fictional/meds#p1")).toBe(
+    "https://example.org/fictional/meds#p1",
+  );
+  for (const recorded of [
+    subject,
+    "https://example.org/profile/card#me",
+    "https://other.example/drug#x",
+    "https://example.org/fictional/meds",
+  ])
+    expect(correctionProductIri(subject, recorded)).toBe(derived);
 });

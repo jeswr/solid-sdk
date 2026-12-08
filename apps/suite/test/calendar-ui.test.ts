@@ -737,7 +737,9 @@ it.each([
     ...session,
     fetch: async (input, init) => {
       if (broken) {
-        if (failure === "unreachable") throw new TypeError("private diagnostic details");
+        // A browser's own network failure message; anything else is not a connection problem.
+        if (failure === "unreachable")
+          throw new TypeError("Failed to fetch", { cause: "private diagnostic details" });
         return new Response("private diagnostic details", { status: 500 });
       }
       return session.fetch(input, init);
@@ -760,6 +762,30 @@ it.each([
   await settle();
   expect(mounted.host.querySelector('[role="alert"]')).toBeNull();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+});
+it("names a refused load as an access problem, not a connection one, and still retries (F7)", async () => {
+  const session = mocks.session as PodSession;
+  let broken = true;
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) =>
+      broken
+        ? new Response("private diagnostic details", { status: 403 })
+        : session.fetch(input, init),
+  };
+  const mounted = await mount(screen());
+  await settle();
+  const error = mounted.host.querySelector('[role="alert"]') as HTMLElement;
+  expect(error.textContent).toContain("You don't have access to this");
+  expect(error.textContent).toContain("We couldn't load your calendar.");
+  expect(error.textContent).not.toContain("Check your connection");
+  expect(error.textContent).not.toContain("private diagnostic");
+  broken = false;
+  await click(
+    [...error.querySelectorAll("button")].find((b) => b.textContent === "Retry") as HTMLElement,
+  );
+  await settle();
+  expect(mounted.host.querySelector('[role="alert"]')).toBeNull();
 });
 it("exposes optimistic mutation hooks and refreshes subscriptions without leaking the old account", async () => {
   let latest: ReturnType<typeof useEventsInRange> | undefined;
@@ -939,8 +965,13 @@ it.each([
       : screen(view as CalendarView),
   );
   await settle();
-  expect(mounted.host.querySelectorAll(".cal-warning")).toHaveLength(2);
-  expect(mounted.host.querySelectorAll(".cal-warning button")).toHaveLength(2);
+  // One status region names both calendars and offers a single Retry (PR 616 review F8).
+  const warnings = mounted.host.querySelectorAll(".cal-warning");
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.getAttribute("role")).toBe("status");
+  // The same message for both calendars is said once.
+  expect(warnings[0]?.querySelectorAll("p")).toHaveLength(2);
+  expect(mounted.host.querySelectorAll(".cal-warning button")).toHaveLength(1);
   expect(mounted.host.textContent).not.toContain("Your calendar starts here");
   expect(mounted.host.textContent).not.toContain("No events");
   expect(mounted.host.textContent).not.toContain("No results for");
@@ -1582,6 +1613,47 @@ it("keeps a zoned series when editing its title from a London occurrence", async
     ...event,
     name: "Renamed New York weekly",
   });
+});
+it("shows and saves a zoned time inside the browser's own skipped hour (N2)", async () => {
+  // 01:30 in New York on the night London (the test browser) skips 01:00 to 02:00.
+  const account = mocks.session as PodSession;
+  const url = `${DEMO_ROOT}calendar/work/gap.ttl`;
+  const io = calendarIO(account.fetch, account.storageUrl);
+  await io.saveEvent(
+    url,
+    {
+      name: "Night call",
+      uid: "night-call",
+      start: new Date("2027-03-28T05:30:00Z"),
+      end: new Date("2027-03-28T06:30:00Z"),
+      timeZone: "America/New_York",
+      inCalendar: `${DEMO_ROOT}calendar/work.ttl#it`,
+    },
+    { create: true },
+  );
+  mocks.path = `/calendar/e/${encodeRef(url)}`;
+  mocks.extra = {};
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(url) }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  const field = (label: string) =>
+    [...editor.querySelectorAll("label")]
+      .find((item) => item.textContent === label)
+      ?.parentElement?.querySelector("input") as HTMLInputElement;
+  expect(field("Start").value).toBe("Sunday, 28 March 2027 at 01:30");
+  expect(field("End").value).toBe("Sunday, 28 March 2027 at 02:30");
+  // A time in the same skipped hour is a real change, saved on New York's clock.
+  await changeField(field("Start"), "28 March 2027 1:45am");
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  await settle();
+  const saved = (await io.loadEvent(url))?.data;
+  if (!saved) throw new Error("Missing saved event");
+  expect((saved.start as Date).toISOString()).toBe("2027-03-28T05:45:00.000Z");
+  expect((saved.end as Date).toISOString()).toBe("2027-03-28T06:30:00.000Z");
 });
 it("loads the series master for editing an occurrence and detaches just that occurrence", async () => {
   const url = `${DEMO_ROOT}calendar/work/stand-up.ttl`;

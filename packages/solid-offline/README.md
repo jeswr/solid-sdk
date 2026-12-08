@@ -267,7 +267,11 @@ conflict ID) and deletes that intent in any status, including a conflict, which 
 `conflicts()`. It does not wait for the replay lock, so another tab's in-flight replay, retry or
 `'mine'`/`'both'` resolution cannot be cancelled: an already-started request may still complete.
 A late status update from that request never resurrects the discarded record, and a late
-success removes nothing else.
+success removes nothing else. A late result for a discarded record raises no `change` or
+`conflict` event either: the discard already announced the change.
+
+`discard` is a required member of the `Outbox` interface. Code that implements or hand-mocks
+`Outbox` against an older pin must add it when it moves to a pin that has it.
 
 For application policy checks, pass `guard: { tag, assertions? }` to `enqueue` or to the
 decorated `write`, `writeRdf`, `create`, and `delete` options alongside `offline: 'queue'`:

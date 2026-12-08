@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 "use client";
+import { classifyError } from "@jeswr/suite-sdk/errors";
 import { Button, EmptyState, ErrorState } from "@jeswr/suite-ui";
 import { CalendarDays } from "lucide-react";
 import Link from "next/link";
@@ -38,10 +40,22 @@ export function CalendarEmptyRange({ from, to }: { from: string; to: string }) {
   );
 }
 
-export function CalendarLoadError({ retry }: { retry: () => void }) {
+/**
+ * A failed load, named by its category: only a network failure is described as a connection
+ * problem (PR 616 review F7). Retry is always offered, since a reload can fix any of them.
+ */
+export function CalendarLoadError({ error, retry }: { error: unknown; retry: () => void }) {
+  const category = classifyError(error);
+  if (category === "unreachable" || category === "offline")
+    return (
+      <ErrorState error="unreachable" actions={{ retry }}>
+        <p>We couldn't load your calendar. Check your connection and try again.</p>
+      </ErrorState>
+    );
   return (
-    <ErrorState error="unreachable" actions={{ retry }}>
-      <p>We couldn't load your calendar. Check your connection and try again.</p>
+    <ErrorState error={category}>
+      <p>We couldn't load your calendar.</p>
+      <Button onClick={retry}>Retry</Button>
     </ErrorState>
   );
 }
