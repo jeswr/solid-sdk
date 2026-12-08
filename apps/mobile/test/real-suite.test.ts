@@ -6,6 +6,7 @@ import {
   checkPrivateRead,
   checkShare,
   type LoginEvidence,
+  REAL_SUITE_STEPS,
   redactLogcat,
   reportStatus,
   SHARE_SENDER,
@@ -48,7 +49,7 @@ describe("real-suite authentication evidence", () => {
     expect(checkPrivateRead({} as LoginEvidence, 401, body, body)).toHaveLength(5);
   });
   test("partial, running, deferred and timed-out reports never pass", () => {
-    const passed = Array.from({ length: 7 }, () => ({ status: "passed" }));
+    const passed = Array.from({ length: REAL_SUITE_STEPS }, () => ({ status: "passed" }));
     expect(reportStatus(passed)).toBe("passed");
     expect(reportStatus([])).toBe("failed");
     expect(reportStatus(passed.slice(1))).toBe("failed");

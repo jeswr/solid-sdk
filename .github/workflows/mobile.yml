@@ -303,7 +303,7 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && !(needs.scope.result == 'success' && needs.scope.outputs.run == 'false') }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       SUITE_URL: http://localhost:4173
       MOBILE_DEBUG: "1"
@@ -373,6 +373,15 @@ jobs:
         env:
           TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
         run: node apps/mobile/e2e/ios-e2e.mjs
+      # MOB-P3c / MOB-07b: re-sync the Debug shell in bundled mode with a fixture export and probe
+      # capacitor://localhost (startup features, build-time CSP, hostile device files). It runs even
+      # when the remote fixture step failed (once a simulator was selected), so both verdicts reach
+      # the log.
+      - name: Exercise the bundled origin with hostile local files
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        env:
+          TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
+        run: node apps/mobile/e2e/ios-bundled.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
