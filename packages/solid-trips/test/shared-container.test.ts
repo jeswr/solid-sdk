@@ -556,6 +556,80 @@ ${rule(url, BOB, "acl:Write", false)}`,
     expect(loaded(`${own}o.ttl`)?.origin).toBeUndefined();
   });
 
+  // Int3 delta-4 N1: an accessTo-only grant on a container lets Bob create a child while the
+  // defaults that child inherits stay owner-only, so only the immediate-container check sees it.
+  const appendOnContainerOnly = (target: string) =>
+    `${ownerOnly(target)}\n${rule(target, BOB, "acl:Append", false)}`;
+
+  it("distrusts a scanned connector booking whose container grants accessTo-only Append", async () => {
+    const { memory, storage } = await server("solid");
+    const mail = `${POD}mail/`;
+    const url = await plant(memory, mail, "a.ttl", {}, appendOnContainerOnly(mail));
+    // The document inherits owner-only defaults: on its own it verifies as private.
+    const check = verifiedOwnerOnly(storage, OWNER, sealer(memory, []));
+    await expect(check(url, false, false)).resolves.toBeUndefined();
+    await expect(check(mail, true, false)).rejects.toMatchObject({ reason: "shared" });
+    const store = await scanning(memory, storage, [url]);
+    const { reservations } = await store.scan([]);
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]).toMatchObject({ trust: "unverified" });
+    expect(reservations[0]?.origin).toBeUndefined();
+    expect(isTrusted(reservations[0] as never)).toBe(false);
+  });
+
+  it("distrusts a linked booking in a reservations/ sub-folder that grants accessTo-only Append", async () => {
+    const { memory, storage } = await server("solid");
+    const { store } = open(storage, sealer(memory, []));
+    await store.initialise();
+    const sub = `${POD}trips/reservations/sub/`;
+    await memory.create(`${POD}trips/reservations/`, null, { name: "sub", kind: "container" });
+    await memory.create(sub, appendOnContainerOnly(sub), {
+      name: ".acl",
+      contentType: "text/turtle",
+    });
+    await memory.create(sub, await planted(`${sub}s.ttl`), {
+      name: "s.ttl",
+      contentType: "text/turtle",
+    });
+    await memory.create(
+      `${POD}trips/`,
+      await serializeTrip({
+        ...newTrip,
+        id: `${POD}trips/x.ttl#it`,
+        reservations: [`${sub}s.ttl#it`],
+      }),
+      { name: "x.ttl", contentType: "text/turtle" },
+    );
+    const check = verifiedOwnerOnly(storage, OWNER, sealer(memory, []));
+    await expect(check(`${sub}s.ttl`, false, false)).resolves.toBeUndefined();
+    const loaded = (await store.load()).reservations.find((item) => item.id === `${sub}s.ttl#it`);
+    expect(loaded).toMatchObject({ trust: "unverified" });
+    expect(loaded?.origin).toBeUndefined();
+    expect(isTrusted(loaded as never)).toBe(false);
+    // reservations/ itself is still private; only sub/ is not.
+    expect(store.sharedFolders).toEqual([]);
+  });
+
+  // Int3 delta-4 N2: the folder's sharing state follows every load, with or without documents.
+  it("refreshes sharedFolders for an empty reservations/ shared, then made private, after opening", async () => {
+    const { memory, storage, aclWrites } = await server("solid");
+    const { store } = open(storage, sealer(memory, []));
+    await store.initialise();
+    expect((await store.load()).reservations).toEqual([]);
+    expect(store.sharedFolders).toEqual([]);
+    await rewriteAcl(memory, Manual, sharedWithBob(Manual));
+    aclWrites.length = 0;
+    expect(await store.load()).toMatchObject({
+      reservations: [],
+      notice: { skipped: 0, capped: false },
+    });
+    expect(store.sharedFolders).toEqual([Manual]);
+    expect(aclWrites).toEqual([]);
+    await rewriteAcl(memory, Manual, ownerOnly(Manual));
+    await store.load();
+    expect(store.sharedFolders).toEqual([]);
+  });
+
   it("clears a folder from sharedFolders once a later write verifies it private", async () => {
     const { memory, storage } = await server("solid");
     await memory.create(POD, null, { name: "trips", kind: "container" });

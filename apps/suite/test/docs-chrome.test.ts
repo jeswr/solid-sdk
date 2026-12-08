@@ -726,9 +726,13 @@ it("disables File > Share for read-only documents with an accessible explanation
   expect(options.share).not.toHaveBeenCalled();
 });
 
-it("keeps one provenance marker on the shared dialog styles", () => {
+it("keeps one provenance marker on Drive's scoped sharing list styles", () => {
   const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
-  const sharingStyles = css.slice(css.indexOf("/* AUTHORED-BY Codex GPT-6.1: Drive and Docs"));
+  const start = css.indexOf(
+    "/* AUTHORED-BY Codex GPT-6.1: Drive's scope-aware sharing editor lists. */",
+  );
+  expect(start).toBeGreaterThanOrEqual(0);
+  const sharingStyles = css.slice(start, css.indexOf(".drv-share-person {", start));
   expect(sharingStyles.match(/AUTHORED-BY/g)).toHaveLength(1);
 });
 

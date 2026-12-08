@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import type { Outbox, OutboxItem } from "@jeswr/suite-sdk/offline";
@@ -60,6 +61,12 @@ const invalidDestination = (error: unknown) =>
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
+/** The client options that deliver an entry under its own ID and time, in its thread. */
+const sendOptions = (item: Outgoing) => ({
+  id: item.localId,
+  at: item.at,
+  ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
+});
 /**
  * Chat presentation and delivery policy over the SDK's durable, cross-tab queue. Without a
  * working IndexedDB (no factory, or one that cannot open) rows are held in memory and sent
@@ -75,6 +82,8 @@ export class ChatOutbox {
   private enqueuing = new Map<string, Promise<unknown>>();
   /** Decoded intents by queue item ID; an intent's bytes never change. */
   private intents = new Map<string, Outgoing>();
+  /** Queue item IDs whose stored bytes are not a chat intent: never read again. */
+  private undecodable = new Set<string>();
   private storages = new WeakMap<ChatOutboxConnection, Promise<StorageClient>>();
   /** Storage discovery failed while online: waiting rows show Retry until it succeeds. */
   private unreachable = false;
@@ -131,8 +140,15 @@ export class ChatOutbox {
     if (this.entries.some((entry) => entry.id === id))
       this.update(this.entries.map((entry) => (entry.id === id ? change(entry) : entry)));
   }
-  private outgoing(room: string, draft: string, localId: string, at: Date): Outgoing {
+  private outgoing(
+    room: string,
+    draft: string,
+    localId: string,
+    at: Date,
+    inReplyTo?: string,
+  ): Outgoing {
     return {
+      ...(inReplyTo !== undefined ? { inReplyTo } : {}),
       id: messageSubject(room, at, localId),
       localId,
       at,
@@ -158,10 +174,17 @@ export class ChatOutbox {
       typeof value.room !== "string" ||
       typeof value.draft !== "string" ||
       typeof value.localId !== "string" ||
-      typeof value.at !== "string"
+      typeof value.at !== "string" ||
+      (value.inReplyTo !== undefined && typeof value.inReplyTo !== "string")
     )
       throw new TypeError("Invalid chat intent");
-    const item = this.outgoing(value.room, value.draft, value.localId, new Date(value.at));
+    const item = this.outgoing(
+      value.room,
+      value.draft,
+      value.localId,
+      new Date(value.at),
+      value.inReplyTo,
+    );
     if (item.id.split("#")[0] !== url) throw new TypeError("Chat intent destination mismatch");
     return item;
   }
@@ -174,12 +197,21 @@ export class ChatOutbox {
     item: OutboxItem,
   ): Promise<Outgoing | undefined> {
     const known = this.intents.get(item.id);
-    if (known) return known;
+    if (known || this.undecodable.has(item.id)) return known;
+    let body: Uint8Array | null;
     try {
-      const decoded = this.decode(await connection.outbox.localBody(item.id), item.url);
+      body = await connection.outbox.localBody(item.id);
+    } catch {
+      return undefined;
+    }
+    try {
+      const decoded = this.decode(body, item.url);
       this.intents.set(item.id, decoded);
       return decoded;
     } catch {
+      // The bytes never change, so the answer never does: remember it instead of opening a
+      // transaction for this record on every refresh.
+      this.undecodable.add(item.id);
       return undefined;
     }
   }
@@ -212,6 +244,7 @@ export class ChatOutbox {
     if (this.connection !== connection || revision !== this.revision) return;
     const live = new Set(pending.map((item) => item.id));
     for (const id of this.intents.keys()) if (!live.has(id)) this.intents.delete(id);
+    for (const id of this.undecodable) if (!live.has(id)) this.undecodable.delete(id);
     const decoded = new Set(entries.map((entry) => entry?.id));
     for (const id of this.settled) if (!decoded.has(id)) this.settled.delete(id);
     const kept = this.entries.filter((entry) => !entry.queueId || !entry.status);
@@ -247,6 +280,7 @@ export class ChatOutbox {
         draft: item.draft,
         localId: item.localId,
         at: item.at.toISOString(),
+        ...(item.inReplyTo !== undefined ? { inReplyTo: item.inReplyTo } : {}),
       }),
       contentType: "application/vnd.solid-suite.chat-intent+json",
       label: "Send chat message",
@@ -358,8 +392,11 @@ export class ChatOutbox {
   }
   private delivered(item: Outgoing, message: Message) {
     this.forget(item);
+    // A record the SDK could not drop is replayed again and reports the same duplicate: the
+    // message was already announced once.
+    const announced = this.settled.has(item.id);
     if (message.id !== item.id) this.settled.add(item.id);
-    this.onSaved?.(message);
+    if (!announced) this.onSaved?.(message);
     this.patch(item.id, (entry) => ({
       ...entry,
       ...message,
@@ -387,14 +424,23 @@ export class ChatOutbox {
     }
     if (this.resend.delete(item.id)) void this.flush();
   }
+  /** A direct send or retry: a row left waiting on an unusable session gets the resume timer. */
+  private async deliverDirect(item: Outgoing): Promise<void> {
+    await this.deliver(item);
+    this.waitForSession();
+  }
   private async attempt(item: Outgoing): Promise<void> {
     // Discarded while waiting for its turn: never post it.
     if (!this.entries.some((entry) => entry.id === item.id)) return;
     const started = this.session();
     try {
+      // The same fence as the queued path: never call a client while the account is unusable.
+      // (The provider is keyed by account, so `client` cannot be another account's; this does
+      // not rely on that.)
+      if (!this.active()) throw new Error("The session is not active");
       let message: Message = item;
       try {
-        message = await this.client.send(item.room, item.draft, { id: item.localId, at: item.at });
+        message = await this.client.send(item.room, item.draft, sendOptions(item));
       } catch (error) {
         if (!isDuplicate(error)) {
           if (this.session() !== started) {
@@ -419,7 +465,6 @@ export class ChatOutbox {
   }
   /** Open storage and register the delegate only after React commits. */
   connect = (): (() => void) => {
-    this.closed = false;
     const close = (): void => {
       this.closed = true;
       this.stopWaiting();
@@ -433,6 +478,7 @@ export class ChatOutbox {
     } catch {
       // No IndexedDB (blocked site data, some embedded webviews): deliver directly.
       this.connection = undefined;
+      this.closed = false;
       this.holdLegacy();
       this.ready = Promise.resolve();
       return close;
@@ -441,6 +487,8 @@ export class ChatOutbox {
       connection.outbox.close();
       throw new Error("Chat outbox identity mismatch");
     }
+    // Only a queue that connected is open: a refused one returns no cleanup to clear a timer.
+    this.closed = false;
     this.connection = connection;
     const chatRoot = `${roomContainer(this.client.storageUrl)}chat/`;
     const stops = [
@@ -463,10 +511,7 @@ export class ChatOutbox {
         const started = this.session();
         let message: Message = item;
         try {
-          message = await this.client.send(item.room, item.draft, {
-            id: item.localId,
-            at: item.at,
-          });
+          message = await this.client.send(item.room, item.draft, sendOptions(item));
         } catch (error) {
           if (!isDuplicate(error)) {
             // Offline, or the account left (or this queue was retired) mid-replay: the SDK keeps
@@ -523,14 +568,15 @@ export class ChatOutbox {
     if (!this.active()) return this.waitForSession();
     if (!this.unreachable && this.online() && this.deliverable(connection)) void this.flush();
   }
-  send = async (room: string, draft: string): Promise<void> => {
-    const item = this.outgoing(room, draft, crypto.randomUUID(), new Date());
+  /** Queue a message; `inReplyTo` makes it a reply in that message's thread. */
+  send = async (room: string, draft: string, inReplyTo?: string): Promise<void> => {
+    const item = this.outgoing(room, draft, crypto.randomUUID(), new Date(), inReplyTo);
     // Never enqueued: solid-offline could store it but never replay it (the SDK scope check).
     if (!this.queueable(item)) item.unsaved = true;
     this.update([...this.entries, item]);
     await this.ready;
     const connection = this.connection;
-    if (!connection || item.unsaved) return this.deliver(item);
+    if (!connection || item.unsaved) return this.deliverDirect(item);
     let queued: OutboxItem;
     try {
       const enqueue = this.enqueue(connection, item);
@@ -541,7 +587,7 @@ export class ChatOutbox {
       queued = await enqueue.finally(() => this.enqueuing.delete(item.id));
     } catch {
       // A quota or storage error after opening: this entry is sent directly instead.
-      return this.deliver(item);
+      return this.deliverDirect(item);
     }
     this.patch(item.id, (entry) => ({ ...entry, queueId: queued.id }));
     await this.refresh(connection);
@@ -634,7 +680,7 @@ export class ChatOutbox {
     const item = this.entries.find((entry) => entry.id === id);
     if (!item) return;
     const connection = this.connection;
-    if (!connection || !item.queueId) return this.deliver(item);
+    if (!connection || !item.queueId) return this.deliverDirect(item);
     const queueId = item.queueId;
     try {
       // Replay first so retry has a client; it also delivers rows left waiting.

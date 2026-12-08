@@ -42,9 +42,9 @@
     "@rdfjs/types": "2.0.1",
     "@types/n3": "1.26.1",
     "@types/node": "25.9.5",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.11",
     "typescript": "6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.11"
   },
   "engines": {
     "node": ">=24"

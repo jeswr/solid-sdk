@@ -7,6 +7,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A full run of every task (no `--affected`). It also refills the Turbo caches that pull
+  # requests restore, which pushes to main only fill with the tasks each push affected.
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 # A new push to a PR supersedes its queued or running gate; every push to main runs its gate.
 concurrency:
@@ -14,64 +22,82 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
-  # One runner used to run every affected task. Four heavy Vitest suites then shared four
-  # cores for up to two hours, tests timed out under the load and the runner sometimes
-  # lost contact with GitHub. Each heavy suite now has a runner to itself and `rest` takes
-  # everything else, so no suite competes with another for cores.
-  #
-  # `--affected` and `--filter` intersect: a shard whose packages are unaffected runs no
-  # tasks. A package added to a heavy shard's `filter` must also be excluded from `rest`.
-  shard:
-    name: gate (${{ matrix.name }})
+  # AUTHORED-BY Claude Opus 5.5
+  # Which shards have any task to run, and whether the native Suite export is affected
+  # (scripts/gate-plan.mjs). A shard with nothing to run is not started, which keeps
+  # runners free for the jobs that do; the shard list lives in that script.
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: suite
-            filter: --filter=@jeswr/app-suite
-          - name: agent-reference
-            filter: --filter=@jeswr/agent-reference
-          - name: agent-chat
-            filter: --filter=@jeswr/app-agent-chat
-          - name: agents
-            filter: >-
-              --filter=@jeswr/personal-agent
-              --filter=@jeswr/app-agent-daemon
-              --filter=@jeswr/agent-gate-adapter
-          - name: rest
-            root: true
-            filter: >-
-              --filter=!@jeswr/app-suite
-              --filter=!@jeswr/agent-reference
-              --filter=!@jeswr/app-agent-chat
-              --filter=!@jeswr/personal-agent
-              --filter=!@jeswr/app-agent-daemon
-              --filter=!@jeswr/agent-gate-adapter
-    env:
-      TURBO_TELEMETRY_DISABLED: 1
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      native: ${{ steps.plan.outputs.native }}
+      suite: ${{ steps.plan.outputs.suite }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # diff-aware --affected needs history
-      # turbo --affected reads GITHUB_BASE_REF ("main") on pull_request events, but a
-      # PR checkout has no local `main` ref (only origin/main + the merge ref), so base
-      # resolution fails and turbo falls back to running EVERY task. Pin the documented
-      # TURBO_SCM_BASE override to the PR's base SHA — always resolvable under
-      # fetch-depth: 0. On a push to main, turbo takes the base from the push event's
-      # `before` commit, so the run covers what that push changed.
+          fetch-depth: 2
       - name: Resolve --affected base (pull requests)
         if: github.event_name == 'pull_request'
-        run: echo "TURBO_SCM_BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
+        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Plan shards
+        id: plan
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: node scripts/gate-plan.mjs ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--full' || '' }}
+
+  # AUTHORED-BY Claude Fable 5.2 (shards, Turbo cache, time limits)
+  # One runner used to run every affected task. Four heavy Vitest suites then shared four
+  # cores for up to two hours, tests timed out under the load and the runner sometimes
+  # lost contact with GitHub. Each heavy suite now has a runner to itself (agent-reference
+  # has four) and `rest` takes everything else, so no suite competes with another for cores.
+  #
+  # `--affected` and `--filter` intersect. A package added to a heavy shard's filter must
+  # also be excluded from `rest` (both in scripts/gate-plan.mjs).
+  shard:
+    needs: [plan]
+    name: gate (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    # The nightly and manual full runs start cold and run every task, so every shard gets
+    # 120 minutes there.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' && 60) || 120 }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+      # agent-reference's suite ran close to an hour on one runner; four runners each take
+      # a quarter of its test files (Vitest --shard, see its package.json).
+      AGENT_REFERENCE_SHARD: ${{ matrix.shard }}
+      # The Suite's tests run as three shards; see apps/suite/package.json and the
+      # suite-coverage job below.
+      SUITE_TEST_SHARD: ${{ matrix.suiteShard }}
+      AFFECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && ' ' || '--affected' }}
+    steps:
+      # Two commits are enough for `--affected`: a pull request is checked out as its merge
+      # with the base, so the base is HEAD^1.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # turbo --affected reads GITHUB_BASE_REF ("main") on pull_request events, but the
+      # checkout has no local `main` ref, so base resolution fails and turbo falls back to
+      # running EVERY task. Pin the documented TURBO_SCM_BASE override to the merge
+      # commit's first parent. On a push to main, turbo takes the base from the push
+      # event's `before` commit (HEAD^1 for a merged pull request); when that commit is
+      # not in the two fetched, turbo runs every task.
+      - name: Resolve --affected base (pull requests)
+        if: github.event_name == 'pull_request'
+        run: echo "TURBO_SCM_BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4 # reads packageManager from package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      # Turbo's local cache, per shard. Runs on main save it; pull requests only restore
-      # it, so a task whose inputs match main's (most dependency builds) is replayed
+      # Turbo's local cache, per shard. Runs on main (pushes and the full runs) save it;
+      # pull requests only restore it, so a task whose inputs match main's (most dependency builds) is replayed
       # instead of run, and pull requests cannot evict main's entries.
       - name: Restore Turbo cache
         uses: actions/cache/restore@v4
@@ -81,49 +107,58 @@ jobs:
           restore-keys: turbo-${{ matrix.name }}-
       - run: pnpm install --frozen-lockfile
       # The root checks and every affected package's lint run once, on `rest`. `--only`
-      # stops each lint task from running `//#lint:root` a second time.
+      # (below) stops each lint task from running `//#lint:root` a second time.
       - name: Root checks
         if: matrix.root
         run: pnpm run lint:root
+      - name: Build and typecheck
+        run: pnpm exec turbo run build typecheck $AFFECTED ${{ matrix.filter }} --concurrency=4
+      # After the build: some lint scripts bundle with esbuild and resolve workspace
+      # dependencies through dist/ (solid-seed and synthetic-rdf, see their turbo.json).
       - name: Lint affected packages
         if: matrix.root
-        run: pnpm exec turbo run lint --affected --only --concurrency=4
-      - name: Build and typecheck
-        run: pnpm exec turbo run build typecheck --affected ${{ matrix.filter }} --concurrency=4
+        run: pnpm exec turbo run lint $AFFECTED --only --concurrency=4
       # Vitest starts one worker per core, so more than two suites at once oversubscribes
       # the four-core runner.
       - name: Test
         run: >-
           pnpm exec turbo run test ${{ matrix.root && 'test:root' || '' }}
-          --affected ${{ matrix.filter }} --concurrency=2
+          $AFFECTED ${{ matrix.filter }} --concurrency=2
+      # A Suite shard's blob report (test results and coverage) for suite-coverage.
+      - name: Upload the Suite shard's blob report
+        if: matrix.suiteShard
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-blob-${{ matrix.name }}
+          path: apps/suite/.vitest-reports/
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 1
       # Turbo never evicts, so drop entries older than a week before saving; a still-valid
       # one is rebuilt and saved again by the next run that needs it.
       - name: Prune Turbo cache
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name != 'pull_request'
         run: |
           mkdir -p .turbo/cache
           find .turbo/cache -type f -mtime +7 -delete
       - name: Save Turbo cache
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4
         with:
           path: .turbo/cache
-          key: turbo-${{ matrix.name }}-${{ github.sha }}
+          # The run id keeps the key unique: a nightly run on main's head would otherwise
+          # reuse the key its push run already saved, and cache/save keeps the first entry.
+          key: turbo-${{ matrix.name }}-${{ github.sha }}-${{ github.run_id }}
 
-  # The single result for the whole gate: green only when every shard is.
-  gate:
-    needs: [shard]
-    if: always()
+  # AUTHORED-BY Claude Opus 5.5
+  # The Suite holds every file in its coverage include to 100%. Each shard covers a third
+  # of the tests, so this job merges the shards' blob reports and applies the thresholds.
+  suite-coverage:
+    needs: [plan, shard]
+    if: needs.plan.outputs.suite == 'true' && needs.shard.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every shard to pass
-        run: test "${{ needs.shard.result }}" = "success"
-
-  # AUTHORED-BY Codex GPT-6
-  suite-native:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -132,6 +167,70 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suite-blob-*
+          path: apps/suite/.vitest-reports
+          merge-multiple: true
+      - name: Merge the shards and check coverage thresholds
+        run: pnpm --filter @jeswr/app-suite exec vitest run --merge-reports --coverage
+
+  # The single result for the whole gate: green only when every planned job is.
+  gate:
+    needs: [plan, shard, suite-native, suite-coverage]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # suite-coverage and suite-native may be skipped only when the plan said the Suite or
+      # its native export is unaffected. Each check sets `failed` explicitly: bash's errexit
+      # does not stop on a failing test inside an `||` list, which once let a red
+      # suite-coverage through as a green gate.
+      - name: Require the plan, every planned shard and the Suite checks to pass
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SHARD: ${{ needs.shard.result }}
+          COVERAGE: ${{ needs.suite-coverage.result }}
+          NATIVE: ${{ needs.suite-native.result }}
+          PLANNED_SUITE: ${{ needs.plan.outputs.suite }}
+          PLANNED_NATIVE: ${{ needs.plan.outputs.native }}
+        run: |
+          failed=0
+          require() { if [ "$2" != success ]; then echo "::error::$1 is $2"; failed=1; fi; }
+          optional() {
+            if [ "$2" = skipped ] && [ "$3" = false ]; then return; fi
+            require "$1" "$2"
+          }
+          require plan "$PLAN"
+          require shard "$SHARD"
+          optional suite-coverage "$COVERAGE" "$PLANNED_SUITE"
+          optional suite-native "$NATIVE" "$PLANNED_NATIVE"
+          exit "$failed"
+
+  # AUTHORED-BY Codex GPT-6
+  suite-native:
+    needs: [plan]
+    # Skipped when neither the Suite, its dependencies nor a root file it uses changed.
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TURBO_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The `suite` shard builds the same dependencies, so its cache serves this job too.
+      - name: Restore Turbo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .turbo/cache
+          key: turbo-suite-1-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: turbo-suite-1-
       - name: Build Suite workspace dependencies
         run: pnpm exec turbo run build --filter='@jeswr/app-suite^...'
       - name: Export native Suite (manifest and per-page CSP)

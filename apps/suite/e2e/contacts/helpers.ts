@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
@@ -15,11 +16,16 @@ export const contactRow = (page: Page, name: string) =>
   page.getByRole("row", { name, exact: true });
 export const contactCount = (page: Page) => page.locator(".con-list-heading").getByRole("status");
 
-export async function openContacts(page: Page, seed?: "contacts-empty" | "contacts-no-book") {
+/** `count` is the seed's size: the default demo seed holds 40 contacts, the others none. */
+export async function openContacts(
+  page: Page,
+  seed?: "contacts-empty" | "contacts-no-book",
+  count = seed ? 0 : 40,
+) {
   await page.goto(`/contacts${seed ? `?seed=${seed}` : ""}`);
   await expect(page.getByRole("heading", { name: "All contacts", exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
-  await expect(contactCount(page)).toHaveText(`${seed ? 0 : 40} contacts`);
+  await expect(contactCount(page)).toHaveText(count === 1 ? "1 contact" : `${count} contacts`);
 }
 
 export async function navigateContacts(page: Page, name: RegExp) {
@@ -47,5 +53,9 @@ export async function accessible(page: Page) {
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
   expect(result.violations).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const { scrollWidth, viewport } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    viewport: innerWidth,
+  }));
+  expect(scrollWidth, "the page scrolls horizontally").toBeLessThanOrEqual(viewport);
 }

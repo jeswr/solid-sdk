@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Claude Fable 5.2 (storage confinement and fallback reasons)
 import type { DerivedSession } from "@jeswr/app-session";
 import type { MusicStore } from "@jeswr/pod-music";
 
@@ -11,6 +12,25 @@ export interface MusicBase {
    * a Type-Index registration for `mo:Track`. Drives the host's discovery banner.
    */
   isFallback: boolean;
+  /**
+   * Why the fallback was used: nothing usable is registered (`unregistered`), the profile or
+   * its index could not be read (`unreadable`), or the only registrations point outside the
+   * session's pod root (`outside`). Absent when the base was discovered.
+   */
+  reason?: "unregistered" | "unreadable" | "outside";
+}
+
+/**
+ * Whether a discovered container lies in the session's pod root: same HTTP(S) origin and a
+ * path below the root, with no credentials and no percent-encoded dots or separators.
+ */
+export function isUnderPodRoot(container: string, podRoot: string): boolean {
+  if (!URL.canParse(container) || !URL.canParse(podRoot)) return false;
+  const root = new URL(asContainer(podRoot));
+  const candidate = new URL(container);
+  if (root.protocol !== "https:" && root.protocol !== "http:") return false;
+  if (candidate.origin !== root.origin || candidate.username || candidate.password) return false;
+  return candidate.pathname.startsWith(root.pathname) && !/%(2e|2f|5c)/i.test(candidate.pathname);
 }
 
 /** Ensure a container URL ends in a single trailing slash. */
@@ -36,10 +56,15 @@ export function musicBaseFromTracksContainer(tracksContainer: string): string | 
  * Resolve the music library `base` for the session. Tries the user's Type Index
  * first (via the data layer's `findTrackContainers`), deriving the music base as
  * the PARENT of a registered `tracks/` container; falls back to the conventional
- * `${podRoot}music/` when there is no usable registration (and flags it so the
- * host can show a banner). A discovery read that throws (no profile link, a
- * 401/403/404, a parse error) is treated as "no registration" — the conventional
- * fallback always yields a usable base, never an error to the user.
+ * `${podRoot}music/` when there is no usable registration and records why, so the
+ * host's banner can say what happened. A discovery read that throws (a 401/403,
+ * a server or parse error) is `unreadable`, not "no registration". The fallback
+ * always yields a usable base, never an error to the user.
+ *
+ * The registered container comes from the PUBLIC Type Index, which other apps
+ * (or, with a loose ACL, other people) can write, and the library then reads it
+ * with the session's authenticated fetch as "Your music library". A base is
+ * therefore accepted only inside `session.podRoot`.
  *
  * `store` is a `MusicStore` whose `fetch` is the authenticated session fetch (passed
  * explicitly by the host as pod-auth's `auth.fetch`). The store's own `base` is irrelevant
@@ -49,21 +74,23 @@ export async function discoverMusicBase(
   store: Pick<MusicStore, "findTrackContainers">,
   session: DerivedSession,
 ): Promise<MusicBase> {
-  const conventional: MusicBase = {
+  const conventional = (reason: NonNullable<MusicBase["reason"]>): MusicBase => ({
     base: asContainer(`${session.podRoot}music/`),
     isFallback: true,
-  };
+    reason,
+  });
+  let containers: string[];
   try {
-    const containers = await store.findTrackContainers(session.webId);
-    for (const container of containers) {
-      const base = musicBaseFromTracksContainer(container);
-      if (base) {
-        return { base, isFallback: false };
-      }
-    }
+    containers = await store.findTrackContainers(session.webId);
   } catch {
-    // No type index / no profile link / read failure → conventional fallback.
-    return conventional;
+    return conventional("unreadable");
   }
-  return conventional;
+  let reason: NonNullable<MusicBase["reason"]> = "unregistered";
+  for (const container of containers) {
+    const base = musicBaseFromTracksContainer(container);
+    if (!base) continue;
+    if (isUnderPodRoot(base, session.podRoot)) return { base, isFallback: false };
+    reason = "outside";
+  }
+  return conventional(reason);
 }

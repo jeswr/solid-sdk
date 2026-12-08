@@ -1,15 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { mailtos as addresses, SYSTEM_FOLDERS } from "@jeswr/pod-connectors/mail";
 import { DataFactory, Store } from "n3";
 import PostalMime, { decodeWords } from "postal-mime";
 import { Attachment } from "./attachment.js";
 import { MailContact } from "./client-support.js";
+import { hasStoredValue } from "./helpers.js";
 import { mailBodyText } from "./htmlText.js";
 import type { MailStore } from "./io.js";
 import { MailboxDataset } from "./mailbox.js";
 import { attachmentUrl, mailDocument, mailRoot, systemFolderDocument } from "./paths.js";
-import { SCHEMA } from "./vocab.js";
+import { Predicates, SCHEMA } from "./vocab.js";
 
 /** One message at a time; the enclosing mailbox is never buffered. Input is RFC 4155 mboxrd. */
 export async function* splitMbox(
@@ -133,6 +135,8 @@ export interface ImportedMail {
   /** The stored HTML-derived body is capped; full HTML and raw source remain available. */
   bodyTruncated?: true;
   attachments: { url: string; name: string; contentType: string; content: ArrayBuffer }[];
+  /** Bare addresses from Delivered-To headers: the mailbox owner's own addresses. */
+  deliveredTo: string[];
 }
 /** MIME decoding is delegated to the browser-safe postal-mime parser. HTML remains inert data. */
 export async function parseEmail(
@@ -229,6 +233,10 @@ export async function parseEmail(
     raw,
     ...(body.truncated ? { bodyTruncated: true as const } : {}),
     attachments,
+    deliveredTo: email.headers
+      .filter((h) => h.key === "delivered-to")
+      .map((h) => h.value.trim().replace(/^<(.*)>$/, "$1"))
+      .filter((value) => /^[^\s@<>]+@[^\s@<>]+$/.test(value)),
   };
 }
 /** Takeout's extracted .mbox uses the same streaming path, including X-Gmail-Labels. */
@@ -299,7 +307,8 @@ export async function persistImportedMail(store: MailStore, item: ImportedMail):
   });
   const threadDoc = await store.load(item.thread.split("#")[0] as string, true);
   const thread = threadDoc.mailbox.createThread(item.thread);
-  if (thread.title === undefined) thread.title = message.subjectLine;
+  // A title the model cannot read (tagged, duplicated) is still a title: leave it alone.
+  if (!hasStoredValue(thread, Predicates.title)) thread.title = message.subjectLine;
   thread.addMessage(item.message);
   const mergedDocuments = [];
   for (const previous of item.mergedThreads ?? []) {

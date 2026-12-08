@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (per-account FileBrowser key)
 
 import { EnvLoginScreen, SessionGate, useSession } from "@jeswr/app-session/react";
 import { AppFrame, ErrorBoundary } from "@jeswr/app-shell";
@@ -31,7 +32,15 @@ function AppContent() {
           storageNote={{ product: "Drive", kind: "files" }}
         >
           <main className="app-main">
-            <FileBrowser rootUrl={session.podRoot} fetch={fetch} title="Your files" />
+            {/* Keyed like the sibling apps: the browser holds per-account state (current
+                folder, listing, selection) that must never carry over to another account,
+                even if the session were ever replaced without a signed-out step. */}
+            <FileBrowser
+              key={JSON.stringify([session.webId, session.podRoot])}
+              rootUrl={session.podRoot}
+              fetch={fetch}
+              title="Your files"
+            />
           </main>
         </AppFrame>
       )}

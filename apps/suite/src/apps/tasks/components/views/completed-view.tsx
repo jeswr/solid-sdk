@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, FilterChips } from "@jeswr/suite-ui";
 import { CircleCheck } from "lucide-react";
@@ -11,6 +12,7 @@ import { compareTasks } from "../../lib/views/project-groups";
 import { useNow } from "../../state/clock";
 import { useTasksPreferences } from "../../state/preferences";
 import { useTasks } from "../../state/tasks-context";
+import { useSearchedViews } from "../../state/view-search";
 import { DeleteCompletedButton } from "../delete-completed";
 import { CrossProjectView } from "./cross-project-view";
 import { DateRangeControl, useTaskDateRange } from "./date-range-control";
@@ -28,7 +30,7 @@ export function CompletedView() {
   const [pagination, setPagination] = useState({ page: 0, from: range.from, to: range.to });
   const page = pagination.from === range.from && pagination.to === range.to ? pagination.page : 0;
   const setPage = (page: number) => setPagination({ page, from: range.from, to: range.to });
-  const ranged = filterDateRange(tasks.views, range, "completed").filter(
+  const ranged = filterDateRange(useSearchedViews(), range, "completed").filter(
     (task) => !projectUrl || task.projectUrl === projectUrl,
   );
   const project = tasks.projects.find((item) => item.url === projectUrl);
@@ -71,7 +73,7 @@ export function CompletedView() {
       emptyTitle="Nothing completed yet"
       emptyBody="Completed tasks will show up here"
       emptyIcon={<CircleCheck size={24} strokeWidth={1.5} aria-hidden="true" />}
-      actions={project && <DeleteCompletedButton project={project} />}
+      actions={project && <DeleteCompletedButton project={project} shown={count} />}
       toolbar={
         <>
           <DateRangeControl kind="completed" now={now} range={range} onChange={change} />

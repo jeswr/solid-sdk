@@ -9,12 +9,14 @@ import { DataFactory, type Store } from "n3";
 import { entities, type TaskWrapper } from "./generated/model.js";
 import { httpIriOrUndefined, isHttpIri } from "./iri.js";
 import {
+  hasStoredValue,
   httpObjects,
   malformedDate,
   normalizePriority,
   orderTaskStore,
   scalarDates,
   scalarIris,
+  storedHttpIri,
   unparseableHttpIri,
 } from "./task-policy.js";
 import type { TaskData, TaskPriority, TaskState } from "./task-types.js";
@@ -71,9 +73,10 @@ export class Task extends Wrapper {
     this.mark();
     this.types.add(value === "closed" ? WF_CLOSED : WF_OPEN);
     this.types.delete(value === "closed" ? WF_OPEN : WF_CLOSED);
-    // Read the generated (guarded) value: a malformed stored completion time is replaced.
+    // Stamp only when nothing is stored. A completion time this model cannot read (an
+    // `xsd:date` written by another client, a malformed literal) is kept, not replaced.
     if (value === "closed") {
-      if (view(this).endedAt === undefined) this.endedAt = new Date();
+      if (!hasStoredValue(this, scalarDates.endedAt)) this.endedAt = new Date();
     } else this.endedAt = undefined;
   }
   get isOpen(): boolean {
@@ -84,14 +87,20 @@ export class Task extends Wrapper {
 // Direct accessors keep the original wrapper's observable reads where the generated guard
 // would silently drop a value consumers rely on detecting: an ill-typed xsd:dateTime reads
 // as an Invalid Date, and an unparseable but lexically safe http(s) IRI keeps its spelling.
+// A scalar IRI the generated guard did read is returned in its stored spelling (`exact`).
 // Writes stay the generated guarded setters; parseTask keeps its own stricter policy.
-function restoreRead(name: string, fallback: (doc: TermWrapper) => unknown): void {
+function restoreRead(
+  name: string,
+  fallback: (doc: TermWrapper) => unknown,
+  exact: (doc: TermWrapper, read: unknown) => unknown = (_doc, read) => read,
+): void {
   const generated = Object.getOwnPropertyDescriptor(task.Wrapper.prototype, name);
   const { get, set } = generated ?? {};
   if (!get || !set) throw new TypeError(`missing generated Task accessor: ${name}`);
   Object.defineProperty(Task.prototype, name, {
     get(this: Task) {
-      return get.call(this) ?? fallback(this);
+      const read: unknown = get.call(this);
+      return read === undefined ? fallback(this) : exact(this, read);
     },
     set,
     enumerable: false,
@@ -99,7 +108,11 @@ function restoreRead(name: string, fallback: (doc: TermWrapper) => unknown): voi
   });
 }
 for (const [name, predicate] of Object.entries(scalarIris)) {
-  restoreRead(name, (doc) => unparseableHttpIri(doc, predicate));
+  restoreRead(
+    name,
+    (doc) => unparseableHttpIri(doc, predicate),
+    (doc, read) => storedHttpIri(doc, predicate, read as string),
+  );
 }
 for (const [name, predicate] of Object.entries(scalarDates)) {
   restoreRead(name, (doc) => malformedDate(doc, predicate));

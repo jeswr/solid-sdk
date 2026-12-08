@@ -44,6 +44,7 @@ import {
   validateEvent,
 } from "../lib/model";
 import { useCalendarState, useEventMutations } from "../state/calendar-context";
+import { useDefaultReminder, withDefaultReminder } from "../state/default-reminder";
 import {
   applySeriesPlan,
   decodeEventRef,
@@ -55,9 +56,11 @@ import {
   type SeriesReplacement,
   withSourceCalendar,
 } from "../state/editing";
+import { localZone, zoneFieldDate, zoneInstant } from "../state/time-zone";
 import { type CalendarInfo, calendarHref, dateKey, eventDateRange, localDate } from "../state/view";
 import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
 import { CalendarScreen } from "./calendar-views";
+import { EventTimeZoneField } from "./event-time-zone";
 import { SeriesScopeDialog } from "./series-scope-dialog";
 
 interface Quick {
@@ -196,7 +199,8 @@ function QuickCreate({
   const [calendar, setCalendar] = useState(quick.data.inCalendar ?? "");
   const [parsed, setParsed] = useState<CalendarEvent>();
   const [error, setError] = useState("");
-  const { calendars } = useCalendarState();
+  const { calendars, session } = useCalendarState();
+  const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const mutations = useEventMutations();
   const router = useRouter();
@@ -247,7 +251,7 @@ function QuickCreate({
               editing?.remember(target.url);
               void mutations
                 .create(new URL(`${crypto.randomUUID()}.ttl`, target.container).href, {
-                  ...data,
+                  ...withDefaultReminder(data, defaultReminder),
                   uid: crypto.randomUUID(),
                 })
                 .catch(() => {});
@@ -342,6 +346,7 @@ function modelRule(value: UiRule | null, data: CalendarEvent) {
 }
 export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
   const { session, calendars, writes, prefs } = useCalendarState();
+  const [defaultReminder] = useDefaultReminder(session.webId);
   const editing = useCalendarEditing();
   const { view: backgroundView } = useCalendarNavigation();
   const params = useSearchParams();
@@ -375,7 +380,7 @@ export function CalendarEditorRoute({ eventRef }: { eventRef: string }) {
         if (data.end !== undefined) asDate(data.end);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey(data.start)))
           throw new Error("Invalid event dates");
-        setLoaded({ url: "", etag: null, data });
+        setLoaded({ url: "", etag: null, data: withDefaultReminder(data, defaultReminder) });
         editing?.consumeDraft();
       } else {
         const url = decodeEventRef(eventRef, session.storageUrl, calendars.calendars);
@@ -455,8 +460,9 @@ function EventEditor({
   const initial = snapshot.data;
   const [data, setData] = useState(initial);
   const [allDay, setAllDay] = useState(typeof initial.start === "string");
-  const [start, setStart] = useState(fieldValue(initial.start));
-  const [end, setEnd] = useState(fieldValue(initial.end));
+  // Fields show and accept wall-clock time in the event's own zone (state/time-zone.ts).
+  const [start, setStart] = useState(fieldValue(zoneFieldDate(initial.start, initial.timeZone)));
+  const [end, setEnd] = useState(fieldValue(zoneFieldDate(initial.end, initial.timeZone)));
   const [rule, setRule] = useState(uiRule(initial));
   const [ruleError, setRuleError] = useState("");
   const [error, setError] = useState("");
@@ -467,8 +473,8 @@ function EventEditor({
   const originalSignature = useRef(
     JSON.stringify({
       data: initial,
-      start: fieldValue(initial.start),
-      end: fieldValue(initial.end),
+      start: fieldValue(zoneFieldDate(initial.start, initial.timeZone)),
+      end: fieldValue(zoneFieldDate(initial.end, initial.timeZone)),
       rule: uiRule(initial),
     }),
   );
@@ -491,8 +497,8 @@ function EventEditor({
       : undefined;
   function assembled(): CalendarEvent {
     if (snapshot.error) throw new Error(snapshot.error);
-    const begin = modelDate(start, allDay);
-    const finish = modelDate(end, allDay);
+    const begin = zoneInstant(modelDate(start, allDay), data.timeZone);
+    const finish = zoneInstant(modelDate(end, allDay), data.timeZone);
     if (!begin || !finish) throw new Error("Enter a start and end date.");
     if (+new Date(finish) <= +new Date(begin)) throw new Error("End must be after start.");
     if (ruleError) throw new Error(ruleError);
@@ -501,7 +507,7 @@ function EventEditor({
       name: data.name.trim(),
       start: begin,
       end: finish,
-      recurrence: editorRecurrence(data.recurrence, begin, zone),
+      recurrence: editorRecurrence(data.recurrence, begin, data.timeZone ?? localZone()),
     };
     validateEvent(result);
     if (!calendar) throw new Error("Choose a calendar.");
@@ -600,7 +606,14 @@ function EventEditor({
           value={data.inCalendar ?? ""}
           onChange={(inCalendar) => setData({ ...data, inCalendar })}
         />
-        {data.timeZone && <p>Time zone: {data.timeZone}</p>}
+        {!allDay && (
+          <EventTimeZoneField
+            event={data}
+            start={modelDate(start, allDay)}
+            end={modelDate(end, allDay)}
+            onChange={(timeZone) => setData({ ...data, timeZone })}
+          />
+        )}
         <RecurrenceEditor
           locale="en-GB"
           value={rule}

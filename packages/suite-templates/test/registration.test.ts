@@ -178,24 +178,74 @@ describe.each(["solid", "lws"] as const)("%s Type Index registration", (protocol
       expect(create).not.toHaveBeenCalled();
       expect(index.register).not.toHaveBeenCalled();
     });
+    // Int3 delta-4 R1: content saved after an incomplete lookup is unregistered, so the caller
+    // is told (`failed` plus onRegistrationError) instead of the store staying silent.
+    const reporting = (storage: ReturnType<typeof pod>) => {
+      const failures: string[] = [];
+      const store = createTemplateStore({
+        storage,
+        profile,
+        ensurePrivateAccess: async () => true,
+        onRegistrationError: (reason) => failures.push(reason),
+      });
+      return { store, failures };
+    };
     it.each([
       "forbidden",
       "not-rdf",
       "invalid-response",
-    ] as const)("does not register after a degraded lookup (%s), and registers on a retry after a clean lookup", async (code) => {
+    ] as const)("does not register after a degraded lookup (%s) but reports it, and registers on a retry after a clean lookup", async (code) => {
       const index = fakeIndex(async () => undefined);
       index.find.mockRejectedValue(new StorageError(code, { method: "GET", url: root }));
       const storage = pod();
-      const store = open(storage);
+      const { store, failures } = reporting(storage);
       await store.save(input);
       expect(index.register).not.toHaveBeenCalled();
-      expect(store.registration).toEqual({ state: "unavailable" });
-      // Still degraded: the retry neither registers nor changes the outcome.
-      expect(await store.retryRegistration()).toEqual({ state: "unavailable" });
+      expect(store.registration).toEqual({ state: "failed", reason: code });
+      // Reported once for the session, not once per save.
+      await store.save(input);
+      expect(failures).toEqual([code]);
+      // Still degraded: the retry does not register, and reports why.
+      index.find.mockRejectedValue(new StorageError("not-rdf", { method: "GET", url: root }));
+      expect(await store.retryRegistration()).toEqual({ state: "failed", reason: "not-rdf" });
+      index.find.mockRejectedValue(new TypeError("offline"));
+      expect(await store.retryRegistration()).toEqual({ state: "failed", reason: "unknown" });
+      expect(failures).toEqual([code, "not-rdf", "unknown"]);
       expect(index.register).not.toHaveBeenCalled();
       index.find.mockResolvedValue([]);
       expect(await store.retryRegistration()).toEqual({ state: "registered" });
       expect(index.register).toHaveBeenCalledOnce();
+      expect(failures).toHaveLength(3);
+      expect(await store.list()).toHaveLength(2);
+    });
+    it("reports a retry that finds another collection registered, and keeps this one unregistered", async () => {
+      const index = fakeIndex(async () => undefined);
+      index.find.mockRejectedValue(new StorageError("forbidden", { method: "GET", url: root }));
+      const storage = pod();
+      const { store, failures } = reporting(storage);
+      await store.save(input);
+      const used = await store.container();
+      index.find.mockResolvedValue([`${root}my-templates/`] as never);
+      const outcome = { state: "failed", reason: "registered-elsewhere" };
+      expect(await store.retryRegistration()).toEqual(outcome);
+      expect(store.registration).toEqual(outcome);
+      expect(failures).toEqual(["forbidden", "registered-elsewhere"]);
+      expect(index.register).not.toHaveBeenCalled();
+      // Nothing moved: the session keeps the folder it wrote to, and its content stays readable.
+      expect(await store.container()).toBe(used);
+      expect(await store.list()).toHaveLength(1);
+      // Once the index lists this collection (or nothing), the retry registers it.
+      index.find.mockResolvedValue([`${root}my-templates/`, used] as never);
+      expect(await store.retryRegistration()).toEqual({ state: "registered" });
+      expect(index.register).toHaveBeenCalledOnce();
+    });
+    it("does not report a degraded lookup that only lists or reads", async () => {
+      const index = fakeIndex(async () => undefined);
+      index.find.mockRejectedValue(new StorageError("forbidden", { method: "GET", url: root }));
+      const { store, failures } = reporting(pod());
+      expect(await store.list()).toEqual([]);
+      expect(store.registration).toEqual({ state: "pending" });
+      expect(failures).toEqual([]);
     });
     it.each([
       "not-found",

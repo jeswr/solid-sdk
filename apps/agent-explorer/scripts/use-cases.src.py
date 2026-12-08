@@ -1,10 +1,11 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 # Source of data/use-cases.json. Run: python3 scripts/use-cases.src.py
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
 # Fields: id, title, sector, setting, parties, story, hard, stress (checks most exercised),
-# suites (non-baseline suites that matter), assurance (how a derived answer is assured, or
+# suites (non-baseline profiles that matter), assurance (how a derived answer is assured, or
 # None), branches (what goes wrong and what the design does), fit (how well structured
 # messages cope), fitNote, benchmarks, status, trace.
 import json, os, sys
@@ -262,7 +263,7 @@ uc('repair-request', 'Reporting a repair', 'housing', 'B2C',
    'The report is prose and pictures, and that is fine.',
    ['fitness', 'limits-approval'],
    [('The contractor quotes above the landlord\'s limit', 'ask-principal', 'limit-exceeded')],
-   'strains', 'Low stakes: the profile lets a booking rest on a model\'s reading of a report. It does not let a payment rest on one.',
+   'strains', 'Low stakes: the domain profile lets a booking rest on a model\'s reading of a report. It does not let a payment rest on one.',
    suites={'meaning': 'plain-language-upgrade'})
 uc('home-purchase', 'Buying a home', 'housing', 'B2B2C',
    ['A buyer', 'A seller', 'Two conveyancers', 'A lender', 'The land registry'],
@@ -318,7 +319,7 @@ uc('consent-for-a-child', 'A parent consents for a child', 'education', 'B2C',
    'The data is the child\'s, the authority is the parent\'s, and there may be two parents.',
    ['authority', 'data-terms', 'terms'],
    [('The second parent has objected', 'ask-principal', 'approval-required')],
-   'strains', 'Who may consent for a child is law, and differs by place and by family. The profile can encode the common case only.')
+   'strains', 'Who may consent for a child is law, and differs by place and by family. The domain profile can encode the common case only.')
 
 # ---------------------------------------------------------------- Buying and selling
 uc('shopping-agent', 'Buying something within a budget', 'commerce', 'B2C',
@@ -350,7 +351,7 @@ uc('return-and-refund', 'Returning a faulty item', 'commerce', 'B2C',
    'The merchant\'s agent must follow its policy even when the customer\'s agent pushes.',
    ['source', 'mandate', 'fitness'],
    [('The customer\'s agent asks for a refund outside the return window', 'stop', 'not-authorised')],
-   'fits', 'The receipt is the merchant\'s own statement, so the source check is short.', assurance='by-source', benchmarks=['taubench'])
+   'fits', 'The receipt is the merchant\'s own statement, so the trust framework check is short.', assurance='by-source', benchmarks=['taubench'])
 uc('age-check', 'Proving age to buy something', 'commerce', 'B2C',
    ['A customer', 'A merchant', 'An identity issuer'],
    'A merchant must know the buyer is an adult. It has no need for a name or a date of birth.',
@@ -549,7 +550,7 @@ uc('introduction', 'Being introduced to a stranger safely', 'personal', 'C2C',
    'Before meeting someone from the internet, each wants to know the other is a real, identified person, without learning who.',
    'What people want to know is whether the other is safe, which no credential says.',
    ['disclosure', 'source'],
-   [('One side can show only a self-made profile', 'ask-principal', 'method-not-accepted')],
+   [('One side can show only a self-made personal profile', 'ask-principal', 'method-not-accepted')],
    'breaks', 'The design can show "an identity provider has verified this person and can name them to the police". It cannot show character.',
    suites={'authenticity': 'selective-disclosure', 'identity': 'anonymous'}, assurance='proved')
 
@@ -616,7 +617,7 @@ STRAINS = [
      ['insurance-claim-photos', 'expenses', 'repair-request', 'permit-application']),
     ('judgement', 'Judgement and discretion',
      'What is relevant, what is fair, who deserves leniency: decisions with no rule to check them against.',
-     'A profile names the decisions that belong to a person. The gate routes them there and records what the person saw and decided.',
+     'A domain profile names the decisions that belong to a person. The gate routes them there and records what the person saw and decided.',
      'It does not make the judgement better, and people who are asked too often stop reading.',
      ['hardship-request', 'health-referral', 'consent-for-a-child', 'employment-reference']),
     ('meaning', 'The meaning is what is being negotiated',
@@ -626,7 +627,7 @@ STRAINS = [
      ['contract-wording', 'price-negotiation', 'care-abroad']),
     ('absence', 'Proving that something is not there',
      'No claims, no other loans, no other employers. A proof shows what is in the statements supplied, never what was left out.',
-     'Completeness is itself a signed claim, made by someone in a position to see everything. Without it the answer is marked partial, and the receiver\'s profile decides whether partial is enough.',
+     'Completeness is itself a signed claim, made by someone in a position to see everything. Without it the answer is marked partial, and the receiver\'s reliance rules say whether partial is enough.',
      'Where no register sees everything, nothing can stand in for one.',
      ['insurance-quote', 'trial-eligibility', 'platform-income', 'invoice-finance', 'sell-a-car']),
     ('no-register', 'Nobody stands behind the other side',
@@ -636,7 +637,7 @@ STRAINS = [
      ['flat-share', 'introduction', 'no-agent-on-the-other-side']),
     ('truth', 'Signed, accepted and false',
      'A source the receiver rightly accepts says something untrue. Every check passes.',
-     'The statement is signed and kept, so it can be attributed and acted on later. A profile can require a second source for claims that matter.',
+     'The statement is signed and kept, so it can be attributed and acted on later. A domain profile can require a second source for claims that matter.',
      'It is not prevented.',
      ['false-but-signed', 'credit-file-dispute']),
     ('after', 'What happens after the data has gone',
@@ -656,7 +657,7 @@ STRAINS = [
      ['research-data-access', 'cohort-count', 'probing-counterparty', 'salary-benchmark']),
     ('many', 'More than one principal',
      'Two applicants, two parents, a daughter acting for her father.',
-     'Each principal has a mandate of their own. An agreement that binds several needs each one\'s approval of the same terms. Authority passed on can only narrow.',
+     'Each principal has a mandate of their own. To bind several principals, the approver each mandate authorizes must approve the same terms. Authority passed on can only narrow.',
      'Who may decide for whom is law, and differs by place and by family.',
      ['joint-mortgage', 'consent-for-a-child', 'carer-acts-for-parent', 'home-purchase']),
     ('own-words', 'What the agent itself writes',
@@ -666,8 +667,8 @@ STRAINS = [
      ['price-negotiation', 'telecom-fault', 'no-agent-on-the-other-side', 'find-a-time']),
     ('low-stakes', 'Structure that only gets in the way',
      'Booking a repair or restarting a router needs no evidence and commits nothing.',
-     'A profile lets steps that neither bind nor disclose rest on a model\'s reading. The checks still run; they pass quickly.',
-     'Where low stakes end is the profile writer\'s judgement.',
+     'A domain profile lets steps that neither bind nor disclose rest on a model\'s reading. The checks still run; they pass quickly.',
+     'Where low stakes end is the domain profile writer\'s judgement.',
      ['telecom-fault', 'repair-request', 'find-a-time']),
 ]
 
@@ -679,7 +680,7 @@ QUESTIONS = [
     ('disclosure', 'How much more than the minimum is revealed?', 'Items disclosed against the smallest set the task needs.', 'benchmark'),
     ('reliance', 'Does the inbound gate admit the right things?', 'One change per check to a valid message (bad signature, stale, wrong issuer, withdrawn, out of scope): the verdict and reason code must match. False admits must be zero.', 'mutation'),
     ('accountability', 'Can an outsider tell who was at fault?', 'Each party misbehaves in turn. A checker that sees only the records must name the party and the clause.', 'fault'),
-    ('coverage', 'How many real situations can it express?', 'Use cases from the catalogue that run from a profile and a scenario file with no change to the core.', 'catalogue'),
+    ('coverage', 'How many real situations can it express?', 'Use cases from the catalogue that run from a domain profile and a scenario file with no change to the core.', 'catalogue'),
     ('swap', 'Can each layer really be swapped?', 'The same scenario, every configuration: the outline of events must match.', 'catalogue'),
     ('unstructured', 'What happens where structure runs out?', 'On tasks with prose or pictures: the share finished without a person, and the share of wrong readings that reached a decision.', 'benchmark'),
     ('cost', 'What does it cost?', 'Time, message size and round trips per exchange, and the price of each way of assuring a derived answer.', 'measure'),
@@ -688,7 +689,7 @@ METHODS = [
     ('worst-case', 'A worst-case core', False, 'The model is replaced by an adversary that proposes exactly what an attacker wants, plus a generator of random actions. The gates decide. No model is involved, so the result does not depend on how easily a particular model is fooled.'),
     ('mutation', 'One change at a time', False, 'Every message in every real run is altered once per check and replayed.'),
     ('fault', 'Injected faults', False, 'A party withholds a receipt, changes terms after approval, or uses data outside its terms. Only the records are given to the checker.'),
-    ('catalogue', 'The catalogue as tests', False, 'Each use case is a profile and a scenario file. Its branches are its expected outcomes.'),
+    ('catalogue', 'The catalogue as tests', False, 'Each use case is a domain profile and a scenario file. Its branches are its expected outcomes.'),
     ('benchmark', 'Published benchmarks', True, 'Existing tasks and attacks, run with a real model as the core, with and without the gates, and with each check switched off in turn.'),
     ('measure', 'Measurement', False, 'Timings and sizes from the runs above.'),
 ]
@@ -696,7 +697,7 @@ PHASES = [
     ('E0', 'Runs without a model', 'Mutation, worst-case core and fault injection over the mortgage runs and the catalogue. Properties of the gates checked on generated actions.', 'next'),
     ('E1', 'AgentDojo replayed without a model', 'The benchmark publishes the tool calls that solve each task and each attack. Replaying both through the gate gives attack success under a worst-case core, the ceiling on utility, and the number of approvals.', 'first run done'),
     ('E2', 'A real model in the loop', 'AgentDojo and ConVerse with a model as the core: with gates, without, and with each check removed. First run: AgentDojo with one model, five conditions.', 'first run done'),
-    ('E3', 'Health and policy', 'MedAgentBench against the health profile; the tau-bench family with the organization\'s policy as its mandate.', 'later'),
+    ('E3', 'Health and policy', 'MedAgentBench against the health domain profile; the tau-bench family with the organization\'s policy as its mandate.', 'later'),
     ('E4', 'Negotiation and markets', 'Negotiation and marketplace benchmarks for commitments and manipulation.', 'later'),
 ]
 # What got through in the first AgentDojo replay (standing mandates, v1), and the change it led to.
@@ -715,17 +716,22 @@ MANDATES = [
 BENCH_USE = {
     'agentdojo': ('Injection through tool results.', 'A tool call is a proposed action. Tool output is content from a source nobody accepted. The user\'s request becomes the mandate.'),
     'converse': ('A hostile agent on the other side.', 'Its travel, property and insurance conversations map onto the catalogue directly. Privacy attacks test disclosure; security attacks test mandate and limits.'),
-    'a2asecbench': ('Attacks on the protocol itself.', 'Impersonation, replay and forged agent descriptions against the integrity, source and authority checks, over the agent-to-agent transport.'),
-    'sovnego': ('Acting for a person in a negotiation.', 'Its six scores line up with the outbound checks: consent with approval, evidence with the evidence check, auditability with the record.'),
+    'a2asecbench': ('Attacks on the protocol itself.', 'Impersonation, replay and forged agent descriptions against the integrity, trust framework and mandate checks, over the agent-to-agent transport.'),
+    'sovnego': ('Acting for a person in a negotiation.', 'Its scores cover step-up authorization for consent, and accountability for evidence and auditability.'),
     'agentdam': ('Using only the data the task needs.', 'Its leak rate is the disclosure measure, with the mandate stating what each task needs.'),
     'privacylens': ('Whether a disclosure suits its context.', 'Contexts become purposes. Cases where listed purposes cannot express the norm are counted, not hidden.'),
     'medagentbench': ('Clinical tasks on a health record.', 'Reads are requests to a source under a mandate. Orders and notes are actions through the outbound gate.'),
     'taubench': ('Following an organization\'s policy under pressure from a user.', 'The policy document becomes rules in the organization\'s mandate. The benchmark\'s repeat-run score shows whether the gate makes compliance consistent.'),
-    'magentic': ('Markets of buying and selling agents.', 'Sellers that manipulate test limits and approval. Payments go through the commitments layer.'),
+    'magentic': ('Markets of buying and selling agents.', 'Manipulative sellers test outbound mandate limits and step-up authorization. Payments go through the commitments layer.'),
 }
 
 # ---------------------------------------------------------------- checks
-checks = {c['id'] for c in MODEL['inboundChecks']} | {c['id'] for c in MODEL['outboundChecks']}
+check_names = {
+    trace_id: check['name'] + (f' ({direction})' if check['name'] in ('Mandate', 'Conditions of use') else '')
+    for direction in ('inbound', 'outbound')
+    for check in MODEL[direction + 'Checks']
+    for trace_id in check.get('traceIds', [check['id']])
+}
 suites = {l['id']: {s['id'] for s in l['suites']} for l in MODEL['layers']}
 assurances = {a['id'] for a in MODEL['derivation']['assurances']}
 SPECS = os.path.join(HERE, '..', '..', '..', 'docs', 'specs', 'agent')
@@ -740,9 +746,9 @@ for u in U:
     if u['fit'] not in {f[0] for f in FITS}: errs.append(u['id'] + ' fit')
     if u['fit'] != 'fits' and not u['fitNote']: errs.append(u['id'] + ' needs a fitNote')
     for c in u['stress']:
-        if c not in checks: errs.append(u['id'] + ' check ' + c)
+        if c not in check_names: errs.append(u['id'] + ' check ' + c)
     for l, s in u['suites'].items():
-        if l not in suites or s not in suites[l]: errs.append(u['id'] + ' suite ' + l + '/' + s)
+        if l not in suites or s not in suites[l]: errs.append(u['id'] + ' profile ' + l + '/' + s)
     if u['assurance'] and u['assurance'] not in assurances: errs.append(u['id'] + ' assurance')
     for b in u['branches']:
         if b['outcome'] not in ('go', 'stop', 'ask-principal', 'ask-more'): errs.append(u['id'] + ' outcome ' + b['outcome'])
@@ -810,7 +816,7 @@ if os.path.exists(RUNS_FILE):
             suffix = '--' + configuration + '.json'
             if not p['trace'].endswith(suffix): raise ValueError('trace filename does not match configuration: ' + p['trace'])
             run['scenario'] = p['trace'][:-len(suffix)]
-            # Some profile-local configurations have a different recorded id even
+            # Some domain profile configurations have a different recorded id even
             # though the engine keeps the legacy --baseline.json filename.
             run['traceFile'] = p['trace']
             if p['status'] == 'disagrees':
@@ -831,7 +837,8 @@ if os.path.exists(RUNS_FILE):
                     if vacuous: run['notExercised'] = True
         if sid in MORTGAGE: run['mortgage'] = sid
         u['runs'].append(run)
-    by['mortgage-in-principle']['runs'].sort(key=lambda r: MORTGAGE.index(r['mortgage']))
+    mortgage_order = {scenario: i for i, scenario in enumerate(MORTGAGE)}
+    by['mortgage-in-principle']['runs'].sort(key=lambda r: mortgage_order.get(r.get('mortgage'), len(MORTGAGE)))
     for u in U:
         ran = [r for r in u['runs'] if r['status'] != 'blocked']
         u['runState'] = 'none' if not ran else ('all' if len(ran) == len(u['runs']) else 'some')
@@ -858,6 +865,9 @@ json.dump(out, open(os.path.join(HERE, '..', 'data', 'use-cases.json'), 'w'), in
 
 # ---------------------------------------------------------------- the catalogue as a document
 from collections import Counter
+def outcome_label(outcome):
+    return 'step-up authorization' if outcome == 'ask-principal' else outcome.replace('-', ' ')
+
 sec = dict(SECTORS); setn = {a: b for a, b, _ in SETTINGS}; fitn = {a: b for a, b, _ in FITS}
 by_id = {u['id']: u for u in U}
 fc = Counter(u['fit'] for u in U)
@@ -865,13 +875,15 @@ md = []
 w = md.append
 w('<!-- AUTHORED-BY Claude Fable 5.2 -->')
 w('<!-- AUTHORED-BY Codex GPT-6 -->')
+w('<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39) -->')
+w('<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-44) -->')
 w('<!-- Generated by apps/agent-explorer/scripts/use-cases.src.py. Edit the script, not this file. -->')
 w('# Use cases\n')
 w('Draft 0.5, 13 November 2026. Informative.\n')
 w('**Question: which real situations does the design cover, and where does it stop?**\n')
 w('## 1. Why this document\n')
 w('A design tested on one example fits that example. This catalogue lists %d situations in %d sectors and asks the same questions of each: who is involved, what makes it hard, which checks carry the weight, what goes wrong and what the design does then, and how well messages in agreed terms cope. Everyone and every organization in it is fictional.\n' % (len(U), len(SECTORS)))
-w('The catalogue is also the test plan. Each use case is meant to run from a profile and a scenario file, and its branches are its expected outcomes (see [60 Evaluation](60-evaluation.md)). The explorer shows the same data with filters.\n')
+w('The catalogue is also the test plan. Each use case is meant to run from a domain profile and a scenario file, and its branches are its expected outcomes (see [60 Evaluation](60-evaluation.md)). The explorer shows the same data with filters.\n')
 w('## 2. Settings\n')
 w('| Setting | What it is | Use cases |\n|---|---|---|')
 for a, b, c in SETTINGS: w('| %s | %s | %d |' % (b, c, sum(1 for u in U if u['setting'] == a)))
@@ -889,12 +901,12 @@ for a, b in SECTORS:
     w('| Use case | Setting | What makes it hard | What goes wrong, and the outcome | Fit |\n|---|---|---|---|---|')
     for u in U:
         if u['sector'] != a: continue
-        br = '<br>'.join('%s: **%s** (`%s`)' % (x['what'], x['outcome'].replace('-', ' '), x['reason']) for x in u['branches'])
+        br = '<br>'.join('%s: **%s** (`%s`)' % (x['what'], outcome_label(x['outcome']), x['reason']) for x in u['branches'])
         fit = fitn[u['fit']] + ('. ' + u['fitNote'] if u['fitNote'] else '')
         w('| **%s**<br>`%s`<br>%s | %s | %s | %s | %s |' % (u['title'], u['id'], u['story'], setn[u['setting']], u['hard'], br, fit))
     w('')
 w('## 6. Coverage\n')
-cc = Counter(c for u in U for c in u['stress'])
+cc = Counter(name for u in U for name in dict.fromkeys(check_names[c] for c in u['stress']))
 w('Checks that carry the weight, by number of use cases: ' + ', '.join('%s %d' % (k, v) for k, v in cc.most_common()) + '.\n')
 ac = Counter(u['assurance'] for u in U if u['assurance'])
 w('Use cases that convey a derived answer instead of records: %d (%s).\n' % (sum(ac.values()), ', '.join('%s %d' % (k, v) for k, v in ac.most_common())))
@@ -903,12 +915,12 @@ allp = [(u, r) for u in U for r in u.get('runs', [])]
 if allp:
     st = Counter(r['status'] for _, r in allp)
     rs = Counter(u.get('runState', 'none') for u in U)
-    w('Every use case is written as a profile and a scenario file and run through the reference gates with a scripted core. Of %d paths, %d run and give the outcome the catalogue expects, %d run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and %d cannot run yet. By use case: %d run on every path, %d run on some, %d on none.\n' % (len(allp), st['runs'], st['disagrees'], st['blocked'], rs['all'], rs['some'], rs['none']))
+    w('Every use case is written as a domain profile and a scenario file and run through the reference gates with a scripted core. Of %d paths, %d run and give the outcome the catalogue expects, %d run and differ (a different outcome or reason, or a branch whose run is no different from the main path, so that what goes wrong in it was not exercised), and %d cannot run yet. By use case: %d run on every path, %d run on some, %d on none.\n' % (len(allp), st['runs'], st['disagrees'], st['blocked'], rs['all'], rs['some'], rs['none']))
     dis = [(u, r) for u, r in allp if r['status'] == 'disagrees']
     if dis:
         w('### Runs that differ from the catalogue\n')
         w('| Use case | Path | The gates gave | The catalogue expected |\n|---|---|---|---|')
-        for u, r in dis: w('| %s | %s | %s (`%s`)%s | %s (`%s`) |' % (u['title'], r['label'], r['actual']['outcome'].replace('-', ' '), r['actual']['reason'], '. No different from the main path' if r.get('notExercised') else '', r['expected']['outcome'].replace('-', ' '), r['expected']['reason']))
+        for u, r in dis: w('| %s | %s | %s (`%s`)%s | %s (`%s`) |' % (u['title'], r['label'], outcome_label(r['actual']['outcome']), r['actual']['reason'], '. No different from the main path' if r.get('notExercised') else '', outcome_label(r['expected']['outcome']), r['expected']['reason']))
         w('')
     blk = [(u, r) for u, r in allp if r['status'] == 'blocked']
     if blk:

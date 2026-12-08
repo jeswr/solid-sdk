@@ -71,9 +71,9 @@
     }
   ],
   "generated": {
-    "commit": "03229688a2695664e2dc531309fe71b26f2e5c48",
+    "commit": "3dbdabd587402c6cf8cd01bb34eef6ac80c0f5e7",
     "core": "scripted",
-    "statement": "sha-256:bf1879d756ed8d1a0fa67a30f246bf55a70ecdb2ed7dfe6cd22f4c62371cb0ab"
+    "statement": "sha-256:24e7b5fe64a9d2271b2131aa3717b8b93767dcfb70d8964dfc20b35a82bab95a"
   },
   "standIns": [
     {
@@ -243,7 +243,7 @@
       "caption": "The first fictional company's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:65e28a6624f86ef597dfe28816a054ba219b2319e327a4b8c2db7cb0743d032e"
+        "sha-256:712a2fe0632b2ed8ff8d94b6eb7b49a7a62fa8df1fa6f38cb0c8f71cda767b54"
       ]
     },
     {
@@ -269,7 +269,7 @@
       },
       "caption": "The first fictional company's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:7def5c76d1f81fbd3f60210891d64faa4f09d25bd2257aa12c535cb395f62b08"
+        "sha-256:58aff05942315360ccb390dbd745fc65636624046d466ff542b90088a1ca5cc8"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The first fictional company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1707cadb6f6e61c52b59532f6ffe8e3c020c70683ff652cf97cd414f343294f9"
+        "sha-256:6d02cc81ce5fb75d12010bb3e24e741bf2e2cf1a8bfb604794ce660b69a2d4d9"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:dccdc5ff255fe87d3b2f7796928e1fdd8935a81d6bf109579b9a907c82290f68"
+        "sha-256:9135b395121fe165c1f61c46705c6d209eb4421353cc730b1ef5620b1549868c"
       ]
     },
     {
@@ -1389,7 +1389,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5da705ab8f33c06ff1580bd441a0c26a5fbea3f18ed7abfb6bcbfde99af86426"
+        "sha-256:47ec38554e3ab1e685f0e21ca77b07ecdeab1dbc79a6428dcb1e63118c2340ea"
       ]
     },
     {
@@ -1937,7 +1937,7 @@
       "caption": "The invoke message goes to The second fictional company’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2bf70e8b2e45230e03e1fb34aaa1394ec386341e7aa9fbf883896d91e179006d"
+        "sha-256:4b82075986470225423b38388d52c7a85d06d95626d45a855017e9facd14f1ac"
       ]
     },
     {
@@ -2540,7 +2540,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:929b843d2ea5cb8bcf54f053afc967a245132a0adbab41ec1e2c897703b526f5"
+        "sha-256:080f7d109f3069596e87682964ff5e175807596c2f4e8e96ba94fdcb325bd358"
       ]
     },
     {
@@ -2566,7 +2566,7 @@
       },
       "caption": "The first fictional company's unstructured content statement is stored with its source, how it was produced, its date and its terms.",
       "linked": [
-        "sha-256:d9745abe8028108d8e07561d78dbbe80f0b7c097aacb3d9644e31f374634aa63"
+        "sha-256:2c40f67e5481b68da085b7b7736dcad55f9587a82ee215365c8b999784744afe"
       ]
     },
     {
@@ -2584,7 +2584,7 @@
         }
       ],
       "linked": [
-        "sha-256:40769eafc55c2ab811f871fe32c48ba76d34f29429b3ca6af238b1f188c2a963"
+        "sha-256:447c07b841ab7242a804a6cfb5df321b08d67b289f33938a8ed826c32c47c938"
       ]
     },
     {
@@ -2595,7 +2595,7 @@
       "kind": "store",
       "caption": "Model-output reading of unstructured data sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0; claim content opinion.",
       "linked": [
-        "sha-256:74dbf1f282b9e3596d605c9d93069a44b1e15330db1d40a199962252dc577d50"
+        "sha-256:3c9d314d37b836995985c159d6227df76858a00b45296573dbf74c1fdb243955"
       ]
     },
     {
@@ -2610,7 +2610,7 @@
       "seq": 69,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2637,14 +2637,14 @@
         }
       ],
       "reason": "within-mandate",
-      "caption": "The second fictional company's mandate covers this action.",
+      "caption": "The second fictional company's mandate covers this action, with approval.",
       "gateRun": 2
     },
     {
       "seq": 70,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2692,7 +2692,7 @@
       "seq": 71,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2721,7 +2721,7 @@
       "seq": 72,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2750,7 +2750,7 @@
       "seq": 73,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2773,7 +2773,7 @@
       ],
       "reason": "approval-required",
       "rule": {
-        "id": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+        "id": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
         "text": "Requires 1 approval(s) from the principal."
       },
       "caption": "The required people must decide this exact action.",
@@ -2783,7 +2783,7 @@
       "seq": 74,
       "step": 8,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2801,7 +2801,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c2615f7918aaf0a226026aff1e306680e0ff3eb9dcda162f0e3de6726393e363"
+        "sha-256:34b7b8bd45c07ef70899ad3b412b06cd6d35b5ba689f0674721ab2e1e257f5c8"
       ]
     },
     {
@@ -2813,7 +2813,7 @@
       "reason": "approval-required",
       "chat": {
         "who": "agent",
-        "text": "The second fictional company asks me to take the next step in A person decides on the original content with The second fictional company for Contract wording. May I go ahead? Action digest: sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5. Parameters: {\"decision\":\"accept-clause\",\"originalDigest\":\"sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0\",\"support\":[\"urn:scenario:contract-wording:original\"]}"
+        "text": "The second fictional company asks me to take the next step in A person decides on the original content with The second fictional company for Contract wording. May I go ahead? Action digest: sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827. Parameters: {\"decision\":\"accept-clause\",\"originalDigest\":\"sha-256:953355b5544819a7d2dfb690bb0a1d3cb61b31675c454f26781549076fe2d5b0\",\"support\":[\"urn:scenario:contract-wording:original\"]}"
       },
       "caption": "The gate built this request from the action and the approval rule."
     },
@@ -2823,7 +2823,7 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "principal-reply",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "approvalDecision": "deny",
       "chat": {
         "who": "principal",
@@ -2835,7 +2835,7 @@
       "seq": 77,
       "step": 9,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:cfa6495f6ac39dc31f224cb3de5586cfa027396f11aaa22abd20f62c5ffdb4b5",
+      "actionDigest": "sha-256:03e9f63f200f1b95402fe4f9117e85d4ad9a57c61ce26e0735f730054f8f1827",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:contract-wording:decision",
@@ -2853,7 +2853,7 @@
       "caption": "The second fictional company declined; the action is stopped.",
       "gateRun": 3,
       "linked": [
-        "sha-256:bda7e604ff9ca28f82ad313fb27607866167a7dec967af76615c03c82f744a25"
+        "sha-256:0809b7f29c4d1c79ff2c4c3d6c0ec8c11038a8bda7afe97c77f4f74f6facd24f"
       ]
     }
   ],

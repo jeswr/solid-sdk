@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Opus 5.5
 //
 // §10 MERGE-NOT-REPLACE round-trip — THE correctness invariant. shacl-form's
 // `toRDF()` emits ONLY the shaped node's triples, so a naive `toRDF() → PUT` would
@@ -146,6 +147,37 @@ describe("§10 task merge — preserves untouched triples + the dual-predicate c
       if (previous === undefined) delete process.env.TZ;
       else process.env.TZ = previous;
     }
+  });
+
+  it("keeps a stored zoneless due date the form only re-emitted (int6 review D6)", () => {
+    const run = (stored: string, emitted: string) => {
+      const prefixes = `@prefix wf: <${WF}> . @prefix dct: <${DCT}> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .`;
+      const existing = parseTurtle(
+        `${prefixes} <${TASK_SUBJ}> a wf:Task ; dct:title "Old" ; wf:dateDue ${stored} .`,
+        TASK_URL,
+      );
+      const formGraph = parseTurtle(
+        `${prefixes} <urn:m> a wf:Task ; dct:title "New" ; wf:dateDue ${emitted} .`,
+        TASK_URL,
+      );
+      (document.createElement("test-task-form") as TestTaskForm).runMerge(
+        formGraph,
+        existing,
+        TASK_URL,
+      );
+      expect(existing.getObjects(TASK_SUBJ, `${DCT}title`, null).map((o) => o.value)).toEqual([
+        "New",
+      ]);
+      return existing.getObjects(TASK_SUBJ, `${WF}dateDue`, null).map((o) => o.value);
+    };
+    const zoneless = '"2026-03-01T10:00:00"^^xsd:dateTime';
+    // Unchanged: the foreign literal stays exactly as stored, whatever the host zone.
+    expect(run(zoneless, zoneless)).toEqual(["2026-03-01T10:00:00"]);
+    // Changed: the new zoneless value is converted to an instant with an explicit Z.
+    const changed = run(zoneless, '"2026-03-02T10:00:00"^^xsd:dateTime');
+    expect(changed).toEqual([new Date("2026-03-02T10:00:00").toISOString()]);
+    // A plain string that merely looks like a dateTime is not written as a due date.
+    expect(run(zoneless, '"2026-03-01T10:00:00"')).toEqual([]);
   });
 
   it("does NOT do a naive replace: a foreign predicate the shape ignores is kept", () => {

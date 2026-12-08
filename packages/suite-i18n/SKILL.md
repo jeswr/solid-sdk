@@ -39,10 +39,12 @@ the account stores that as `"auto"`. The root layout inlines `localeBootScript()
 paint already has the right direction; it validates the stored value exactly like
 `readDeviceLocale` and negotiates browser languages like `negotiateLocale`.
 
-String parameters are bidi-safe: embedded U+202A-U+202E and U+2066-U+2069 are stripped, and a
-value is wrapped in FSI...PDI only when it holds a right-to-left letter or runs against the
-locale's direction. A missing parameter renders an empty isolated value (and warns outside
-production), never the key or a `{name}` placeholder.
+String parameters are bidi-safe: embedded U+202A-U+202E, U+2066-U+2069 and the marks U+200E,
+U+200F and U+061C are stripped, and a value is wrapped in FSI...PDI when it holds a
+right-to-left character (in every locale) or, in a right-to-left locale, any letter or digit.
+So in Arabic nearly every substituted value carries U+2068/U+2069, and an exact-text lookup
+has to include them. A missing parameter renders an empty isolated value, never the key or a
+`{name}` placeholder; it warns on every call in development and once per key in production.
 
 Keep one copy of this package in the host and `@jeswr/suite-ui` (`workspace:*`); a duplicate
 gives suite-ui its own context and its components fall back to English. Store error and status

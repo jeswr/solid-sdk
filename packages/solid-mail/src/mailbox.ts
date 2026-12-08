@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
-// AUTHORED-BY Codex GPT-6.1-Sol
 // Ported from apps/pod-mail; original author credited below.
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Claude Opus 5.5 (indexed find* lookups)
@@ -9,9 +8,9 @@
  * Messages, threads and folders are *sibling subjects* in a document (not
  * objects reachable from one root subject), so the document itself must be the
  * wrapper that enumerates them — exactly as the type-index skill prescribes for
- * `solid:TypeRegistration`. `instancesOf` is a protected helper on
- * `DatasetWrapper`, callable only from a subclass, which is why this class
- * exists rather than scanning quads by hand.
+ * `solid:TypeRegistration`. Enumeration matches the explicit `rdf:type` quads
+ * of each class directly (see `usableInstancesOf`), so a subject the generated
+ * wrapper refuses is skipped instead of aborting the listing.
  */
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DatasetWrapper } from "@rdfjs/wrapper";

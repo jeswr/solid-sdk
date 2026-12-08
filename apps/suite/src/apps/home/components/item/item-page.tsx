@@ -110,7 +110,13 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
             : candidates[0]?.dataType?.id === "files"
               ? candidates[0].subject.value
               : candidates[0] && primarySubject(candidates[0].dataset, url)?.value);
-        const cached = candidates.find((item) => item.subject.value === cachedSubject);
+        // The Identity and Contact details cards share the profile's URL and subject: the
+        // link's `view` says which one was opened, whichever sorts first.
+        const sameSubject = candidates.filter((item) => item.subject.value === cachedSubject);
+        const cached =
+          sameSubject.find(
+            (item) => (item.dataType?.id === "contact-details") === contactDetails,
+          ) ?? sameSubject[0];
         let read: ItemRead;
         const offline = !navigator.onLine;
         if (offline && cached)

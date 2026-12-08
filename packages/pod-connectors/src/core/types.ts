@@ -459,6 +459,11 @@ export interface IntegrationAdapter {
   readonly oauth?: OAuthAppConfig;
   /** Optional provider-specific session transport, selected by the Node CLI after login. */
   createSourceAuth?(config: OAuthAppConfig, token: TokenSet, sourceFetch: typeof fetch): SourceAuth;
+  /**
+   * The HTTPS origins that may receive this source's bearer token. When present it replaces the
+   * fixture-derived default in every generic session, including the vault-backed one.
+   */
+  readonly apiOrigins?: readonly string[];
   /** Static headers every live API call needs (e.g. Twitch `Client-Id`). */
   readonly apiHeaders?: Readonly<Record<string, string>>;
   /** Recorded API fixtures — power demo mode AND the contract tests. */

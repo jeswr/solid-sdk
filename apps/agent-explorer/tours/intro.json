@@ -28,21 +28,21 @@
       "state": "scenario=mortgage-main&config=baseline&step=10&level=checks&focus=sams-agent.check.fitness",
       "target": "stage.inbound-gate",
       "title": "Five checks on the way in",
-      "text": "Integrity, source, authority, terms and fitness, always in that order. Each gives its own verdict, and the gate fills up as you step. Here a payroll figure wins over Sam's own note of income."
+      "text": "Integrity, trust framework, mandate, conditions of use and reliance, always in that order. Each gives its own verdict, and the gate fills up as you step. Here a payroll figure wins over Sam's own note of income."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=baseline&step=8&level=checks&focus=bank.check.source",
       "target": "inspector.resolution",
       "title": "Trust is looked up",
-      "text": "The trust store is not one list. It checks its own short list first, then follows a chain from a root to the register that can answer, like a name lookup. The inspector shows the path each answer came from."
+      "text": "The trust anchor store holds the principal’s own list with pinned keys, accepted roots, and cached lookup answers. For other parties, the agent follows a chain from an accepted root to the register that can answer. The inspector shows the path each answer came from."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.check.evidence",
       "target": "stage.outbound-gate",
-      "title": "Six checks on the way out",
-      "text": "Mandate, recipient, disclosure, data terms, limits and approval, evidence. Only the income figure and a balance summary leave, with their terms and provenance attached."
+      "title": "Five checks on the way out",
+      "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Only the income figure and a balance summary leave, with their terms and provenance attached."
     },
     {
       "view": "explore",
@@ -62,15 +62,15 @@
       "view": "explore",
       "state": "scenario=mortgage-main&config=baseline&step=11&level=checks&focus=sams-agent.ask-principal",
       "target": "chat",
-      "title": "An approval",
-      "text": "Sharing Sam's statements with the lender needs Sam's say-so, so the outbound gate asks first. The request says who wants them, what for and for how long, and the approval is bound to exactly that."
+      "title": "Step-up authorization",
+      "text": "Sharing Sam's statements with the lender requires step-up authorization, so the outbound gate asks Sam first. The request says who wants them, what for and for how long, and the approval is bound to exactly that."
     },
     {
       "view": "explore",
       "state": "scenario=mortgage-main&config=transport-email&step=11&level=checks&focus=sams-agent.message-out",
       "target": "config.transport",
       "title": "Switch a layer",
-      "text": "Each selector picks one suite for one layer. Here the transport is email. The checks give the same answers, and the timeline marks the steps whose outline changed."
+      "text": "Each selector picks one profile for one layer. Here the transport is email. The checks give the same answers, and the timeline marks the steps whose outline changed."
     },
     {
       "view": "explore",

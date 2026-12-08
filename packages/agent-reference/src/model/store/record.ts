@@ -1,3 +1,5 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 // AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
@@ -143,6 +145,7 @@ const approval: PayloadSpec = {
     ),
     issuer: iri(VC + "issuer", true),
     proofDigest: text("approvalProofDigest", true),
+    detail: text("detail", true),
     jws: text(APPROVAL_JWS, true),
     at: field("time", "at", true),
   },
@@ -159,6 +162,19 @@ export const configurationEvictionFields = Object.fromEntries(
     field(kind === "iri" ? "iri" : "time", predicate, !minCount),
   ]),
 );
+const subjectQueryEntity = entities.SubjectQueryRecord;
+const subjectQueryShape = model.manifest.entities.find(
+  ({ name }) => name === subjectQueryEntity.name,
+);
+if (!subjectQueryShape || subjectQueryShape.kind === "composite")
+  throw new TypeError("Expected a flat subject query record model");
+const subjectQueryFields = Object.fromEntries(
+  subjectQueryShape.fields.map(({ name, predicate, minCount }) => [
+    name,
+    name === "reason" ? reason : text(predicate, !minCount),
+  ]),
+);
+
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
   "offer-withdrawn": {
@@ -382,7 +398,12 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     className: evictionEntity.name,
     fields: configurationEvictionFields,
   },
+  "subject-query-consent": {
+    className: subjectQueryEntity.name,
+    fields: subjectQueryFields,
+  },
   "approval-requested": approval,
+  "approval-handoff-held": approval,
   approval,
   ...formerlyUntypedPayloads,
   "ledger-checkpoint": {

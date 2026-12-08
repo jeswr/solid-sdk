@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
 // AUTHORED-BY Codex GPT-6
@@ -22,6 +23,7 @@
 import { configurationAtLeast } from "../profile/configurations.js";
 import { digestOf } from "./canonical.js";
 import type { PilotLimits } from "./limits.js";
+import { instantBefore } from "./schema.js";
 import type {
   AnyMessage,
   Basis,
@@ -347,7 +349,7 @@ export function transition(
           request.by === by &&
           message.inReplyTo === message.body.ref
         ) {
-          if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
+          if (!instantBefore(event.at, message.body.needs.expiresAt))
             return fail("expired", "challenge expired");
           next = {
             ...base,
@@ -365,7 +367,7 @@ export function transition(
       }
       if (!state.invocation || message.body.ref !== state.invocation)
         return fail("protocol-violation", "challenge must refer to the current invocation");
-      if (Date.parse(message.body.needs.expiresAt) <= Date.parse(event.at))
+      if (!instantBefore(event.at, message.body.needs.expiresAt))
         return fail("expired", "challenge expired");
       next = {
         ...base,
@@ -445,7 +447,7 @@ export function transition(
           })
         )
           return fail("protocol-violation", "retry changed the challenged request");
-        if (Date.parse(challenge.expiresAt) <= Date.parse(event.at))
+        if (!instantBefore(event.at, challenge.expiresAt))
           return fail("expired", "challenge expired");
       } else if (message.body.challenge)
         return fail("protocol-violation", "no challenge is pending in this conversation");

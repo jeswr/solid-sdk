@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
@@ -48,6 +49,7 @@ import {
   type ReadableRequest,
   type RequestCard,
   type ReviewError,
+  recordedMessage,
   requestCards,
   requesterHost,
   requesterName,
@@ -69,8 +71,8 @@ export const FINISHING_ONLY_TEXT = "This request says an approval was started. F
 const RECORDED =
   "Approving this request already started with choices recorded then. Finish approving applies those recorded choices, which may differ from what you picked here";
 /**
- * An approval is pinned that this sheet didn't send (or can't show): finishing applies the choices
- * recorded when it started, which the SDK doesn't expose, so no cards are shown for it.
+ * The editable cards may differ from the owner's pinned choices. Finish passes the listed
+ * choices back to the SDK, and the toast uses the choices the SDK reports it applied.
  */
 export const RECORDED_TEXT = `${RECORDED}, or deny it.`;
 /** RECORDED_TEXT once denying was refused for good. */
@@ -146,7 +148,7 @@ function CardItem({
 
 /**
  * share: the editable choices; retry: the frozen payload again; finish: the pinned approval, sent
- * as the frozen payload when that is what this sheet pinned, else with no choices at all.
+ * as the frozen payload when that is what this sheet pinned, otherwise with the listed choices.
  */
 type Attempt = "share" | "retry" | "finish" | "deny";
 
@@ -162,7 +164,7 @@ interface FrozenApproval {
 /**
  * Whose choices a pinned approval holds. "frozen": possibly this sheet's own failed approval, so
  * finishing resends that exact payload (the SDK refuses it if the pin differs). "recorded": choices
- * this sheet can't know, so finishing sends none and the cards are hidden.
+ * from the owner's decision record, so finishing uses the listing and the editable cards are hidden.
  */
 type PinnedChoices = "frozen" | "recorded";
 
@@ -271,6 +273,18 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
   };
   // The choices can't change once an approval failed or is known to be pinned.
   const fixed = frozen !== undefined || pinned !== undefined;
+  // A concurrent pin can first appear in the inbox refresh after Share was refused.
+  const pin =
+    entry.recorded ??
+    requests.pending.find(
+      (listed) => listed.id === entry.id && listed.requester === entry.requester,
+    )?.recorded;
+  const finishDecision: RequestDecision = {
+    approve: true,
+    ...(pin && { dataTypes: pin.dataTypes }),
+    ...(pin?.role && { role: pin.role }),
+    ...(pin?.expiresAt && { expiresAt: pin.expiresAt }),
+  };
   const shareTypes = selectedDataTypes(cards, selected);
   // A choice-less finish resumes the pinned decision exactly as it was recorded; the frozen
   // choices are accepted only if they match the pin, so what the cards show is what is applied.
@@ -298,7 +312,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
       plan =
         pinned === "frozen" && frozen
           ? { key: "finish-frozen", build: () => frozen }
-          : { key: "finish", build: () => undefined };
+          : { key: JSON.stringify(["finish", pin ?? null]), build: () => undefined };
   } else if (frozen?.retry) plan = { key: "retry", build: () => frozen };
   const planKey = plan?.key;
   const current =
@@ -309,7 +323,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
     if (!plan) return;
     const controller = new AbortController();
     const approval = plan.build();
-    const decision: RequestDecision = approval ? approval.decision : { approve: true };
+    const decision: RequestDecision = approval ? approval.decision : finishDecision;
     const base = { key: plan.key, check, approval, decision };
     requests.preview(entry, decision, controller.signal).then(
       (preview) => {
@@ -358,15 +372,21 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
     setError(undefined);
     try {
       const result = await requests.decide(entry, decision, expected);
+      // An approval reports the choices it applied, which another tab may have made: word the
+      // message from those, not from what this sheet sent.
+      const recorded = attempt === "deny" ? undefined : result.choices;
       let message =
         attempt === "deny"
           ? deniedMessage(name, result.notified)
-          : approval
-            ? approvedMessage(name, cards, approval.selected, result.notified)
-            : finishedMessage(name, result.notified);
-      // A choice-less finish can't know whether the recorded choices had an end date: say it
-      // whenever the result doesn't promise to enforce one.
-      const endDate = approval ? approval.decision.expiresAt !== undefined : attempt === "finish";
+          : recorded
+            ? recordedMessage(name, cards, recorded, result.notified)
+            : approval
+              ? approvedMessage(name, cards, approval.selected, result.notified)
+              : finishedMessage(name, result.notified);
+      // With no result choices or listed pin, an interrupted approval's end date is unknown.
+      const endDate = recorded
+        ? recorded.expiresAt !== undefined
+        : decision.expiresAt !== undefined || (attempt === "finish" && !approval && !pin);
       if (endDate && !result.expiryEnforced) message = `${message} ${EXPIRY_NOT_ENFORCED}`;
       toast.success(message);
       finish(attempt === "deny" ? "denied" : "approved");
@@ -401,7 +421,7 @@ export function RequestReview({ entry, onDone }: RequestReviewProps) {
 
   const chosen = selected.filter((id) => shareable.some((card) => card.id === id));
   const allChecked = shareable.length > 0 && chosen.length === shareable.length;
-  // The pinned choices aren't known here: show no cards, as for an interrupted approval.
+  // The editable cards don't represent an approval pinned outside this sheet.
   const unknownChoices = finishing || pinned === "recorded";
   const locked = saving || fixed;
   const durationProps = !caps.grantExpiry

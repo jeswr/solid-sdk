@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -143,7 +144,12 @@ export function MusicProvider({ session, children }: { session: PodSession; chil
       const report = (failure: MusicReadFailure) => failures.push(failure);
       let libraryError: unknown;
       const [library, history, preferences] = await Promise.all([
-        loadLibrary(session.fetch, session.storageUrl, report).catch((error: unknown): Library => {
+        loadLibrary(
+          session.fetch,
+          session.storageUrl,
+          report,
+          baseline.current?.library.documents,
+        ).catch((error: unknown): Library => {
           libraryError = error;
           report({ url: musicRoot(session.storageUrl), error, area: "library" });
           return (

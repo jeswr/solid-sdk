@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
@@ -51,11 +52,13 @@ import {
   useEventMutations,
   useEventsInRange,
 } from "../src/apps/calendar/state/calendar-context";
+import { SKIPPED_TIME } from "../src/apps/calendar/state/time-zone";
 import {
   type CalendarView,
   type Occurrence,
   PALETTE,
   rangeKey,
+  warmWindow,
 } from "../src/apps/calendar/state/view";
 import { encodeRef } from "../src/lib/refs";
 
@@ -131,6 +134,10 @@ it("renders week recurrence, filters Work everywhere and persists visibility per
   await settle();
   expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(0);
   expect(mounted.host.querySelectorAll('.cal-month [role="gridcell"]')).toHaveLength(42);
+  // On desktop a cell is named by its date alone, however many bars and chips it holds.
+  expect(
+    mounted.host.querySelector('.cal-month [data-day="2026-11-01"]')?.getAttribute("aria-label"),
+  ).toBe("Sunday, 1 November 2026");
 });
 it("moves month focus, handles date navigation and opens quick-create", async () => {
   mocks.path = "/calendar/month";
@@ -309,6 +316,10 @@ it("shows two phone indicators, opens the tapped day's agenda and preserves grid
   ) as HTMLElement;
   await click(monday.querySelector(".cal-month-open") as HTMLElement);
   expect(agenda.getAttribute("aria-label")).toBe("Events on Monday, 2 November 2026");
+  // Tapping a day leaves focus on its grid cell, so the arrow keys keep working.
+  expect(document.activeElement).toBe(monday);
+  // The phone cell is named by its content (the "Show events" button), not by a label.
+  expect(monday.getAttribute("aria-label")).toBeNull();
   expect(buttons(agenda, "Three-day trip,")).toHaveLength(1);
   expect(buttons(agenda, "Team stand-up,")).toHaveLength(1);
   expect(monday.querySelectorAll(".cal-month-dot")).toHaveLength(1);
@@ -1230,8 +1241,8 @@ it("surfaces rejected cached ranges, retries them and ignores late failure after
     return rangeKey(
       context.session.webId,
       context.calendars.calendars.map((c) => JSON.stringify([c.url, c.etag, c.title, c.colour])),
-      "2026-11-01",
-      "2026-11-02",
+      warmWindow("2026-11-01", "2026-11-02").from,
+      warmWindow("2026-11-01", "2026-11-02").to,
     );
   };
   const error = new Error("cached range failed");
@@ -1464,7 +1475,10 @@ it("keeps a zoned series when editing its title from a London occurrence", async
   await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: encodeRef(url) }) }));
   await settle();
   const editor = document.querySelector(".cal-editor-page") as HTMLElement;
-  expect(editor.textContent).toContain("Time zone: America/New_York");
+  expect((editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement).value).toBe(
+    "America/New_York",
+  );
+  expect(editor.textContent).toContain("Sun 1 Nov, 14:00–15:00 London time (5 hours ahead)");
   await changeField(
     editor.querySelector('[aria-label="Title"]') as HTMLInputElement,
     "Renamed New York weekly",
@@ -2349,4 +2363,101 @@ it("retries pending recovery on a journal storage event and shows conflicts with
   expect((await io.loadEvent(replacementUrl))?.data.name).toBe("Remote copy");
   expect(document.body.textContent).toContain("you may see duplicate occurrences");
   expect(mounted.host.querySelector(".cal-toolbar")).not.toBeNull();
+});
+it("reuses the warmed two-month window when stepping between weeks", async () => {
+  const session = mocks.session as PodSession;
+  const reads: string[] = [];
+  mocks.session = {
+    ...session,
+    fetch: async (input, init) => {
+      // Only calendar reads count; the tasks lane reads Tasks for each visible range.
+      if ((init?.method ?? "GET") === "GET" && String(input).includes("/calendar/"))
+        reads.push(String(input));
+      return session.fetch(input, init);
+    },
+  } as PodSession;
+  const mounted = await mount(screen());
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,")).toHaveLength(3);
+  const before = reads.length;
+  mocks.date = "2026-11-15";
+  await mounted.render(screen());
+  await settle();
+  expect(buttons(mounted.host, "Team stand-up,").length).toBeGreaterThan(0);
+  mocks.date = "2026-12-27";
+  await mounted.render(screen());
+  await settle();
+  expect(reads.length).toBe(before);
+  // Leaving the window loads the next one.
+  mocks.date = "2027-06-06";
+  await mounted.render(screen());
+  await settle();
+  expect(reads.length).toBeGreaterThan(before);
+});
+it.each([
+  ["winter, New York", "2027-01-04T09:00:00.000Z", "America/New_York", "2027-01-04T14:00:00.000Z"],
+  ["summer, New York", "2027-07-05T08:00:00.000Z", "America/New_York", "2027-07-05T13:00:00.000Z"],
+  // US clocks have changed, UK clocks have not.
+  [
+    "US DST only, New York",
+    "2027-03-16T09:00:00.000Z",
+    "America/New_York",
+    "2027-03-16T13:00:00.000Z",
+  ],
+  ["ahead, Tokyo", "2027-01-04T09:00:00.000Z", "Asia/Tokyo", "2027-01-04T00:00:00.000Z"],
+])("reads typed times in the chosen event time zone (%s)", async (_, typed, zone, saved) => {
+  mocks.path = "/calendar/e/new";
+  const name = `Zoned ${zone} ${typed}`;
+  mocks.extra = {
+    start: typed,
+    end: new Date(Date.parse(typed) + 3_600_000).toISOString(),
+    cal: `${DEMO_ROOT}calendar/work.ttl#it`,
+    return: "/calendar/week?d=2027-01-04",
+  };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, name);
+  await changeField(editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement, zone);
+  expect(editor.querySelector(".cal-field [role=status]")?.textContent).toContain("London time");
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  await settle();
+  const account = mocks.session as PodSession;
+  const events = await calendarIO(account.fetch, account.storageUrl).eventsInRange(
+    `${DEMO_ROOT}calendar/work/`,
+    new Date(Date.parse(saved) - 86_400_000),
+    new Date(Date.parse(saved) + 86_400_000),
+  );
+  const created = events.find((e) => e.data.name === name);
+  if (!created) throw new Error("Missing zoned event");
+  expect((created.data.start as Date).toISOString()).toBe(saved);
+  expect(+(created.data.end as Date) - +(created.data.start as Date)).toBe(3_600_000);
+  expect(created.data.timeZone).toBe(zone);
+});
+it("refuses a typed time that the event zone's clock change skips", async () => {
+  mocks.path = "/calendar/e/new";
+  mocks.extra = {
+    start: "2027-03-14T02:30:00.000Z",
+    end: "2027-03-14T03:30:00.000Z",
+    cal: `${DEMO_ROOT}calendar/work.ttl#it`,
+  };
+  await mount(h(CalendarApp, { children: h(CalendarEditorRoute, { eventRef: "new" }) }));
+  await settle();
+  const editor = document.querySelector(".cal-editor-page") as HTMLElement;
+  await changeField(editor.querySelector('[aria-label="Title"]') as HTMLInputElement, "Gap");
+  await changeField(
+    editor.querySelector('[aria-label="Time zone"]') as HTMLSelectElement,
+    "America/New_York",
+  );
+  expect(editor.querySelector(".cal-field [role=status]")?.textContent).toBe(SKIPPED_TIME);
+  await act(() =>
+    editor
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(editor.querySelector('[role="alert"]')?.textContent).toBe(SKIPPED_TIME);
 });

@@ -26,12 +26,12 @@
     "@jeswr/pod-auth": "workspace:*"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
     "@solid/community-server": "8.0.0-alpha.3",
     "@types/n3": "^1.26.1",
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.11",
     "@types/node": "^25.9.2"
   }
 }

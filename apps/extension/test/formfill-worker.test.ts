@@ -194,6 +194,48 @@ describe('form-fill worker boundary and consent', () => {
     await decide(again.requestId, '1', []);
     expect(await again.response).toEqual({ values: [] });
   });
+  it('passes only a reason code to the preview when the address was withheld', async () => {
+    const withheld = (id: string) => ({
+      data: {
+        contact: data(id).contact,
+        address: {
+          streetAddress: null,
+          extendedAddress: null,
+          locality: null,
+          region: null,
+          postalCode: null,
+          countryName: null,
+        },
+        addressWithheld: id === '1' ? ('unreadable' as const) : ('over-budget' as const),
+      },
+      current,
+    });
+    load.mockImplementation(async (id: string) => withheld(id));
+    const { response, requestId } = await open();
+    const first = await read(requestId);
+    expect(first?.addressNotice).toBe('unreadable');
+    expect(first?.values).toEqual([{ field: 'name', category: 'contact', value: 'Person 1' }]);
+    expect((await read(requestId, '2'))?.addressNotice).toBe('over-budget');
+    // The page never learns the reason: only approved values are returned.
+    await decide(requestId, '2', ['contact', 'address']);
+    expect(await response).toEqual({
+      origin,
+      values: [{ field: 'name', category: 'contact', value: 'Person 2' }],
+    });
+
+    // A form with no address fields gets no notice, and ordinary data carries none.
+    const contactOnly = worker.request({ ...request, fields: [request.fields[0]] }, sender);
+    await vi.waitFor(() => expect(created).toHaveLength(2));
+    const id = new URL(created.at(-1)!.url).searchParams.get('requestId')!;
+    expect(await read(id)).not.toHaveProperty('addressNotice');
+    await decide(id, '1', []);
+    await contactOnly;
+    load.mockImplementation(async (profile: string) => ({ data: data(profile), current }));
+    const ordinary = await open();
+    expect(await read(ordinary.requestId)).not.toHaveProperty('addressNotice');
+    await decide(ordinary.requestId, '1', []);
+    await ordinary.response;
+  });
   it('pins the remembered profile despite default changes, and switches data only through the picker', async () => {
     storage['solid:formfill-grants'] = [grant('2')];
     const { response, requestId } = await open();

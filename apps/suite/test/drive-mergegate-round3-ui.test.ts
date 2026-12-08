@@ -151,7 +151,16 @@ it.each([
     value: { writeText: vi.fn() },
   });
   await act(async () => actions.copyLink(item));
-  expect(mocks.toast).toHaveBeenLastCalledWith("Link copied", { description: label });
+  // 04-drive §4.13: only a link confirmed private says so, and offers Share.
+  expect(mocks.toast).toHaveBeenLastCalledWith(
+    "Link copied",
+    label === "Only you"
+      ? {
+          description: "Only you can open this link",
+          action: { label: "Share", onClick: expect.any(Function) },
+        }
+      : { description: label },
+  );
 });
 
 it("Details clears stale private access on selection and ignores a late policy response", async () => {

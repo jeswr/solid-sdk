@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
@@ -26,6 +27,8 @@ import {
 } from "@jeswr/suite-ui";
 import {
   AppWindow,
+  Check,
+  Circle,
   Copy,
   Download,
   FileText,
@@ -34,6 +37,7 @@ import {
   Info,
   Link2,
   type LucideIcon,
+  Palette,
   Pencil,
   RotateCcw,
   Share2,
@@ -45,6 +49,7 @@ import {
 import type { DriveItem } from "../lib/client/client";
 import { isOwnStorage } from "../lib/client/ownership";
 import { isWorkbookLike } from "../lib/client/workbook";
+import { FOLDER_COLOURS, type FolderColour } from "../lib/model/prefs";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
 import { useOpenWithSheets } from "../state/open-with-sheets";
@@ -58,8 +63,10 @@ export interface MenuItemEntry {
   shortcut?: string;
   destructive?: boolean;
   disabled?: boolean;
-  /** Why a disabled item is unavailable, shown under its label. */
+  /** A note shown under the label, e.g. why a disabled item is unavailable. */
   hint?: string;
+  /** Tint the icon with a folder colour token. */
+  tone?: FolderColour;
   onSelect: () => void;
 }
 
@@ -158,6 +165,15 @@ export function useItemMenu(
         onSelect: () => void actions.download(first),
       });
     }
+    if (first.kind === "folder" && !hasWorkbook) {
+      entries.push({
+        id: "download",
+        label: "Download",
+        icon: Download,
+        hint: "As a ZIP file",
+        onSelect: () => void actions.downloadZip(targets),
+      });
+    }
     entries.push("separator");
     if (!hasWorkbook)
       entries.push({
@@ -169,6 +185,15 @@ export function useItemMenu(
         onSelect: () => ui.openDialog({ kind: "rename", item: first }),
       });
   }
+  // A workbook is a container of Sheets' internal files: as for one, never zipped.
+  if (!single && !hasWorkbook)
+    entries.push({
+      id: "download",
+      label: "Download",
+      icon: Download,
+      hint: "As a ZIP file",
+      onSelect: () => void actions.downloadZip(targets),
+    });
   if (!hasWorkbook)
     entries.push({
       id: "move",
@@ -194,6 +219,29 @@ export function useItemMenu(
     shortcut: "S",
     onSelect: () => actions.toggleStar(targets),
   });
+  if (single && first.kind === "folder" && !hasWorkbook) {
+    const current = actions.colours?.[first.url];
+    entries.push({
+      id: "colour",
+      label: "Folder colour",
+      icon: Palette,
+      submenu: [
+        {
+          id: "colour-none",
+          label: "No colour",
+          icon: current ? Circle : Check,
+          onSelect: () => actions.setFolderColour(targets, undefined),
+        },
+        ...FOLDER_COLOURS.map((colour) => ({
+          id: `colour-${colour}`,
+          label: `${colour[0]?.toUpperCase()}${colour.slice(1)}`,
+          icon: current === colour ? Check : Circle,
+          tone: colour,
+          onSelect: () => actions.setFolderColour(targets, colour),
+        })),
+      ],
+    });
+  }
   entries.push("separator");
   entries.push({
     id: "details",
@@ -263,7 +311,11 @@ function DropdownItems({ entries }: { entries: readonly MenuEntry[] }) {
         disabled={entry.disabled ?? false}
         variant={entry.destructive ? "destructive" : "default"}
       >
-        <entry.icon aria-hidden="true" size={16} />
+        <entry.icon
+          aria-hidden="true"
+          size={16}
+          {...(entry.tone ? { className: `drv-colour-${entry.tone}` } : {})}
+        />
         <ItemLabel entry={entry} />
         {entry.shortcut ? <DropdownMenuShortcut>{entry.shortcut}</DropdownMenuShortcut> : null}
       </DropdownMenuItem>
@@ -301,7 +353,11 @@ function ContextItems({ entries }: { entries: readonly MenuEntry[] }) {
         disabled={entry.disabled ?? false}
         variant={entry.destructive ? "destructive" : "default"}
       >
-        <entry.icon aria-hidden="true" size={16} />
+        <entry.icon
+          aria-hidden="true"
+          size={16}
+          {...(entry.tone ? { className: `drv-colour-${entry.tone}` } : {})}
+        />
         <ItemLabel entry={entry} />
         {entry.shortcut ? <ContextMenuShortcut>{entry.shortcut}</ContextMenuShortcut> : null}
       </ContextMenuItem>

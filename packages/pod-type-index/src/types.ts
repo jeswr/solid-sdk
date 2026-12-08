@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import type { Features } from "@jeswr/storage-capabilities";
 import type { CreateOptions, StorageClient } from "@jeswr/storage-client";
 
@@ -12,6 +13,14 @@ export interface TypeLocation {
 /** Solid defaults to the private index. */
 export interface RegistrationOptions {
   index?: "private" | "public";
+  /** Cancels the registration (including its conflict retries); never extends the 30 s limit. */
+  signal?: AbortSignal;
+}
+
+/** Options shared by the read-only Type Index methods. */
+export interface TypeIndexReadOptions {
+  /** Cancels the request chain; rejects with a non-retryable `network` StorageError. */
+  signal?: AbortSignal;
 }
 
 /** Spread into storage.create options to declare an LWS resource's class. */
@@ -42,10 +51,11 @@ export interface TypeIndexOptions {
 export type TypeSource = "private" | "public" | "lws-search";
 
 /** Restrict discovery. Excluded documents and services are never requested. */
-export interface FindOptions {
+export interface FindOptions extends TypeIndexReadOptions {
   /**
    * Default: every source. `[]` returns nothing without any request. Unknown values, sparse
-   * arrays, non-plain options and unknown option keys throw `TypeError` before any I/O.
+   * arrays, non-plain options and unknown option keys throw `TypeError` before any I/O. `signal`
+   * (from {@link TypeIndexReadOptions}) is an accepted key.
    */
   sources?: readonly TypeSource[];
 }
@@ -91,5 +101,5 @@ export interface TypeIndex {
     options?: RegistrationOptions,
   ): Promise<void>;
   /** Enumerate server-advertised types through LWS TypeIndexService. */
-  listClasses(): Promise<string[]>;
+  listClasses(options?: TypeIndexReadOptions): Promise<string[]>;
 }

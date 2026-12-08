@@ -78,7 +78,7 @@
     "@zazuko/env-node": "^3.1.0",
     "rdf-validate-shacl": "^0.6.5",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.11"
   },
   "engines": {
     "node": ">=20"

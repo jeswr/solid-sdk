@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import type { Category, Range, Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
@@ -24,7 +25,12 @@ import { type ReadProblem, readMoneySnapshot } from "./read-snapshot";
 export interface Snapshot {
   problems?: ReadProblem[];
   /** True per area when figures were derived from a partial read. */
-  incomplete?: { transactions: boolean; accounts: boolean; budgets: boolean };
+  incomplete?: {
+    transactions: boolean;
+    accounts: boolean;
+    budgets: boolean;
+    categories: boolean;
+  };
   accounts: AccountSummary[];
   transactions: Transaction[];
   categories: Category[];
@@ -97,7 +103,8 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
       baseline.current = retainUnread(next, baseline.current);
       paint();
       setError(undefined);
-      setStatus(next.accounts.length ? "ready" : "empty");
+      // Same source as `mutate`: retained accounts still count as data on screen.
+      setStatus(baseline.current.accounts.length ? "ready" : "empty");
     } catch (failure) {
       if (alive.current && request === generation.current && !pending.current.length) {
         setError(failure);
@@ -237,7 +244,16 @@ export function useIncompleteFigures() {
   const stale = status === "error";
   return {
     balances: stale || !!(incomplete?.transactions || incomplete?.accounts),
-    reports: stale || !!(incomplete?.transactions || incomplete?.accounts),
-    budgets: stale || !!(incomplete?.transactions || incomplete?.budgets),
+    reports:
+      stale || !!(incomplete?.transactions || incomplete?.accounts || incomplete?.categories),
+    // Budget currencies come from accounts and envelopes from categories.
+    budgets:
+      stale ||
+      !!(
+        incomplete?.transactions ||
+        incomplete?.budgets ||
+        incomplete?.accounts ||
+        incomplete?.categories
+      ),
   };
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import { Bell, Image, Link as LinkIcon, ListChecks, X } from "lucide-react";
@@ -7,6 +8,7 @@ import { useId, useState } from "react";
 import type { Note } from "../lib/model/note";
 import { NoteColour } from "../lib/model/prefs";
 import {
+  httpUrl,
   matchesNoteSearch,
   type NoteSearchContext,
   type NoteSearchFilters,
@@ -28,20 +30,24 @@ export function SearchFilters({
   notes,
   labels,
   context,
+  sharingPending = false,
 }: {
   filters: NoteSearchFilters;
   notes: readonly Note[];
   labels: readonly string[];
   context: NoteSearchContext;
+  /** Sharing discovery is still running, so "none shared" is not known yet. */
+  sharingPending?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const browsing = !serializeNoteSearch(filters);
   const available = notes.filter((note) => note.location !== "trashed");
   const colours = new Set(available.map((note) => context.prefs.colours[note.url] ?? "default"));
-  const people = [
-    ...new Set(available.flatMap((note) => context.collaborators[note.url] ?? [])),
-  ].sort();
+  // Only agents the URL parser accepts get a tile; any other would be a dead filter.
+  const people = [...new Set(available.flatMap((note) => context.collaborators[note.url] ?? []))]
+    .filter(httpUrl)
+    .sort();
   const shared = available.some((note) => context.sharedNotes[note.url] === true);
   const chips = [
     { key: "q", label: filters.q ? `Search: ${filters.q}` : undefined },
@@ -156,7 +162,9 @@ export function SearchFilters({
                     <Link href={noteSearchHref({ ...filters, shared: webId })}>{webId}</Link>
                   </Button>
                 ))}
-                {!shared && <p>No shared notes found</p>}
+                {!shared && (
+                  <p>{sharingPending ? "Checking shared notes…" : "No shared notes found"}</p>
+                )}
               </div>
             </section>
           </div>

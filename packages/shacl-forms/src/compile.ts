@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   assertWritableQuads,
   type ClassWalkBudget,
@@ -47,6 +48,15 @@ const FOREIGN = {
   group: new Set(DISPLAY),
   declaration: new Set([`${RDF}type`]),
 } as const;
+/** Display text that SHACL allows once per language; one value is chosen, never several. */
+const LOCALISED = new Set(["name", "description", "message"]);
+const rank = (field: FieldDescriptor): number => field.order ?? Number.POSITIVE_INFINITY;
+/**
+ * Order in which colliding field keys take their `_2`, `_3` suffixes: `sh:order`, then
+ * the predicate IRI. Quad order never decides a key, so a re-serialised graph keeps its keys.
+ */
+export const keyOrder = (a: FieldDescriptor, b: FieldDescriptor): number =>
+  rank(a) - rank(b) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 /** Issue keys use `.` and `[i]` as separators, so field keys must not contain them. */
 const AMBIGUOUS_KEY = /[.[\]]/;
 export const compiledForms = new WeakSet<FormModel>();
@@ -95,6 +105,27 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       reject(predicate, subject.value, "expected xsd:string");
     return term.value;
   };
+  /**
+   * Display text: at most one value per language. The plain literal wins, then `en`,
+   * then the lowest language tag, so the choice does not depend on quad order.
+   */
+  const label = (subject: Term, predicate: string): string | undefined => {
+    const byLanguage = new Map<string, string>();
+    for (const term of all(subject, predicate)) {
+      if (term.termType !== "Literal" || (!term.language && term.datatype.value !== `${XSD}string`))
+        reject(predicate, subject.value, "expected xsd:string or a language-tagged string");
+      const language = term.language.toLowerCase();
+      if (byLanguage.has(language))
+        reject(predicate, subject.value, "multiple values for one language");
+      byLanguage.set(language, term.value);
+    }
+    const chosen = byLanguage.has("")
+      ? ""
+      : byLanguage.has("en")
+        ? "en"
+        : [...byLanguage.keys()].sort()[0];
+    return chosen === undefined ? undefined : byLanguage.get(chosen);
+  };
   const number = (subject: Term, component: string, count = false): number | undefined => {
     const term = one(subject, SH + component);
     if (!term) return undefined;
@@ -141,14 +172,19 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       focus = DataFactory.namedNode(`${focus.value}:next`);
     for (const type of all(subject, `${RDF}type`)) put(classGraph, focus, `${RDF}type`, type);
     const doc = new TermWrapper(focus, classGraph, DataFactory);
+    const readsBefore = classBudget.reads;
     const implicit = hasDatasetClass(
       doc,
       focus.value,
       [`${RDFS}Class`, "http://www.w3.org/2002/07/owl#Class"],
       classBudget,
     );
-    // An exhausted budget makes the walk answer false; treat that as unknown and reject.
-    if (classBudget.reads > classBudget.limit)
+    // An exhausted budget makes the walk answer false, and so does model-runtime's own
+    // per-walk cap. Either way the answer is unknown, so reject instead of admitting.
+    if (
+      classBudget.reads > classBudget.limit ||
+      (!implicit && classBudget.reads - readsBefore >= LIMIT.classWalk)
+    )
       reject("class walk limit", subject.value, "subclass graph exceeds the read budget");
     if (implicit) reject("implicit class target", subject.value);
     const property =
@@ -167,6 +203,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       property: PROPERTY,
       node: NODE,
     }[role];
+    const checked = new Set<string>();
     for (const q of store.getQuads(subject, null, null, null)) {
       if (!q.predicate.value.startsWith(SH)) {
         if (!FOREIGN[role].has(q.predicate.value)) reject(q.predicate.value, subject.value);
@@ -174,7 +211,11 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       }
       const component = q.predicate.value.slice(SH.length);
       if (!allowed.has(component)) reject(q.predicate.value, subject.value);
-      if (component !== "property" && component !== "declare") one(subject, q.predicate.value);
+      // Check each parameter once per subject, however many values it has.
+      if (component === "property" || component === "declare" || checked.has(component)) continue;
+      checked.add(component);
+      if (LOCALISED.has(component)) label(subject, q.predicate.value);
+      else one(subject, q.predicate.value);
     }
     if (property) {
       const datatype = iri(subject, `${SH}datatype`);
@@ -239,8 +280,8 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
     const next = new Set(ancestors).add(id);
     const form: FormModel = { shape: id, fields: [], groups: [], prefixes: { ...prefixes } };
     form.targetClass = iri(subject, `${SH}targetClass`);
-    form.label = text(subject, `${RDFS}label`) ?? text(subject, `${SH}name`);
-    form.description = text(subject, `${SH}description`);
+    form.label = label(subject, `${RDFS}label`) ?? label(subject, `${SH}name`);
+    form.description = label(subject, `${SH}description`);
     const paths = new Set<string>();
     const keys = new Set<string>();
     const groups = new Map<string, GroupDescriptor>();
@@ -253,7 +294,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
       if (path === `${RDF}type` || paths.has(path))
         reject(`${SH}path`, id, "reserved or duplicate predicate");
       paths.add(path);
-      const name = text(prop, `${SH}name`);
+      const name = label(prop, `${SH}name`);
       const base = name ?? localName(path);
       if (!base || base.length > 4096 || ["__proto__", "prototype", "constructor"].includes(base))
         reject(`${SH}name`, prop.value, "unsafe field key");
@@ -308,9 +349,9 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
             [`${SH}Info`]: "info",
           } as const
         )[iri(prop, `${SH}severity`) ?? `${SH}Violation`] as FieldDescriptor["severity"],
-        label: text(prop, `${RDFS}label`) ?? name,
-        description: text(prop, `${SH}description`),
-        message: text(prop, `${SH}message`),
+        label: label(prop, `${RDFS}label`) ?? name,
+        description: label(prop, `${SH}description`),
+        message: label(prop, `${SH}message`),
         order: number(prop, "order"),
         group: iri(prop, `${SH}group`),
       };
@@ -390,7 +431,7 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
           options.push({
             value: member.value,
             termType: isIri ? "NamedNode" : "Literal",
-            label: member.termType === "NamedNode" ? text(member, `${RDFS}label`) : undefined,
+            label: member.termType === "NamedNode" ? label(member, `${RDFS}label`) : undefined,
           });
           cell = rest;
         }
@@ -417,17 +458,15 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
           reject(`${SH}group`, prop.value, "missing PropertyGroup declaration");
         groups.set(field.group, {
           iri: field.group,
-          label: text(term, `${RDFS}label`),
+          label: label(term, `${RDFS}label`),
           order: number(term, "order"),
         });
       }
       form.fields.push(field);
     }
-    form.fields.sort(
-      (a, b) => (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY),
-    );
+    form.fields.sort((a, b) => rank(a) - rank(b));
     keys.clear();
-    for (const field of form.fields) {
+    for (const field of [...form.fields].sort(keyOrder)) {
       const base = field.name ?? localName(field.path);
       let key = base;
       for (let suffix = 2; keys.has(key); suffix++) key = `${base}_${suffix}`;
@@ -442,6 +481,33 @@ export function compileForm(shapes: DatasetCore, shapeIri: string): FormModel {
     return form;
   };
   const form = readNode(shapeIri, new Set());
+  // build() types its output with these classes; each maps to the shapes that validate the
+  // nodes it types so. A shape that targets one of them applies to all those nodes, so it
+  // must be the one shape that validates every one of them: neither a shape outside the form
+  // nor another of the form's own shapes (a nested link's `sh:class` naming the root's target
+  // class, say) can be enforced on a node it did not validate.
+  const written = new Map<string, Set<string>>();
+  const claim = (model: FormModel, linked?: string): void => {
+    for (const type of [model.targetClass, linked]) {
+      if (!type) continue;
+      const shapes = written.get(type) ?? new Set<string>();
+      written.set(type, shapes.add(model.shape));
+    }
+    for (const field of model.fields) if (field.form) claim(field.form, field.hasClass);
+  };
+  claim(form);
+  for (const q of store.match(null, DataFactory.namedNode(`${SH}targetClass`))) {
+    const shapes = written.get(q.object.value);
+    if (
+      shapes &&
+      !(q.subject.termType === "NamedNode" && shapes.size === 1 && shapes.has(q.subject.value))
+    )
+      reject(
+        "competing class target",
+        q.subject.value,
+        "a shape targets a class this form writes on a node it does not validate",
+      );
+  }
   const freeze = (value: unknown): void => {
     if (value && typeof value === "object") {
       for (const child of Object.values(value)) freeze(child);

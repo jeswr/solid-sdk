@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 import { describe, it, expect } from "vitest";
 import { Store, Parser } from "n3";
 import { parseTask, isAssignedTo } from "@jeswr/solid-task-model/task";
@@ -795,6 +796,27 @@ describe("dependency enforcement (#75 P1-4): authoritative openBlockers", () => 
     expect(await repo.openBlockers(blocked)).toEqual([]);
   });
 
+  it("replacing blockers and relations removes stored members the live set does not surface (int6 pr502 F7)", async () => {
+    const { impl, store } = fakePod();
+    const repo = new Repository(TRACKER, impl, ME);
+    const blocker = await repo.create({ title: "New blocker", creator: ME });
+    const url = await repo.create({ title: "Dependent", creator: ME });
+    const subject = [...new Parser({ baseIRI: url }).parse(store.get(url)!)].find(
+      (q) => q.predicate.value === "http://purl.org/dc/terms/title",
+    )!.subject.value;
+    store.set(
+      url,
+      `${store.get(url)}\n<${subject}> <http://purl.org/dc/terms/requires> <urn:x:1>, "lit" ; <http://purl.org/dc/terms/relation> <urn:x:2> .\n`,
+    );
+
+    await repo.update(url, { blockedBy: [blocker], relatesTo: [] });
+
+    const quads = new Store(new Parser({ baseIRI: url }).parse(store.get(url)!));
+    const requires = quads.getObjects(subject, "http://purl.org/dc/terms/requires", null).map((t) => t.value);
+    expect(requires).toEqual([blocker]);
+    expect(quads.getObjects(subject, "http://purl.org/dc/terms/relation", null)).toEqual([]);
+  });
+
   it("returns nothing for an issue with no blockers", async () => {
     const { impl } = fakePod();
     const repo = new Repository(TRACKER, impl, ME);
@@ -902,5 +924,37 @@ describe("automation rules — repository round-trip through Turtle (#112)", () 
     expect(overdue?.action).toBe("SetPriority");
     expect(overdue?.actionValue).toBe("high");
     expect(rules.every((r) => r.enabled === false)).toBe(true); // seeded disabled (legacy default)
+  });
+});
+
+// Reactive authentication answers a public issue without credentials, so CSS sends the anonymous
+// requester's modes as WAC-Allow `user` (user="read",public="read") even to the owner.
+describe("Repository canWrite under reactive authentication", () => {
+  async function listWith(header: string) {
+    const { impl } = fakePod();
+    await new Repository(TRACKER, impl).create({ title: "Public", creator: ME });
+    const wrapped = (async (url: string, init?: RequestInit) => {
+      const response = await impl(url, init);
+      const issue = String(url).startsWith(CONTAINER) && !String(url).endsWith("/");
+      if (issue && (init?.method ?? "GET") === "GET") response.headers.set("wac-allow", header);
+      return response;
+    }) as unknown as typeof fetch;
+    const { issues } = await new Repository(TRACKER, wrapped).list();
+    return issues[0].canWrite;
+  }
+
+  it("does not mark a public issue read-only from the anonymous view", async () => {
+    expect(await listWith('user="read",public="read"')).toBe(true);
+    expect(await listWith('user="read",public="read write"')).toBe(true);
+  });
+
+  it("still honours an identified requester's read-only grant", async () => {
+    expect(await listWith('user="read",public=""')).toBe(false);
+    expect(await listWith('user="read control",public="read"')).toBe(false);
+  });
+
+  it("reports write or append grants as writable", async () => {
+    expect(await listWith('user="read write",public="read"')).toBe(true);
+    expect(await listWith('user="read append",public="read"')).toBe(true);
   });
 });

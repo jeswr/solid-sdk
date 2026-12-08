@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Fable 5.2
 import { Parser } from "n3";
 import { expect, it, vi } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
-import { MAX_SCAN_REQUESTS } from "../src/apps/chat/lib/client/invitations";
+import { deliveryFetch, MAX_SCAN_REQUESTS } from "../src/apps/chat/lib/client/invitations";
+import { MAX_ROOM_URL_LENGTH } from "../src/lib/chat-invitation-room";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 // Public IPs exercise the real pod-access guards without DNS or live networking.
@@ -64,7 +66,11 @@ async function inboxFixture(items: string[], status = 200) {
     String(input) === INBOX && status !== 200
       ? Promise.resolve(new Response(null, { status }))
       : fetch(input, init);
-  return { pod, client: status === 200 ? client : new ChatClient(transport, ROOT, ME), fetch };
+  return {
+    pod,
+    client: status === 200 ? client : new ChatClient(transport, ROOT, ME, transport),
+    fetch,
+  };
 }
 const FOREIGN = "https://8.8.4.4/";
 /** The rows of one scan. */
@@ -109,7 +115,7 @@ it("reports missing, forbidden and down inboxes without failing creation", async
       return new Response(null, { status: url.includes("1.1.1.1") ? 403 : 503 });
     return fetch(input, init);
   };
-  const client = new ChatClient(transport, ROOT, ME);
+  const client = new ChatClient(transport, ROOT, ME, transport);
   const room = await client.createRoom({ name: "Failures", members });
   expect(room.invitations).toEqual(
     expect.arrayContaining(
@@ -130,10 +136,10 @@ it("sends nothing on failed creation, failed join or pre-abort", async () => {
         ? Promise.resolve(new Response(null, { status: 503 }))
         : fetch(input, init);
     await expect(
-      new ChatClient(transport, ROOT, ME).createRoom({ name: failAt, members: [BOB] }),
+      new ChatClient(transport, ROOT, ME, transport).createRoom({ name: failAt, members: [BOB] }),
     ).rejects.toMatchObject({ status: 503 });
   }
-  const client = new ChatClient(fetch, ROOT, ME);
+  const client = new ChatClient(fetch, ROOT, ME, fetch);
   const signal = AbortSignal.abort();
   await expect(
     client.createRoom({ name: "Aborted", members: [BOB], signal }),
@@ -168,7 +174,7 @@ it("bounds delivery to four and aborts without failing a completed creation", as
     active--;
     throw new DOMException("Aborted", "AbortError");
   };
-  const result = await new ChatClient(transport, ROOT, ME).createRoom({
+  const result = await new ChatClient(transport, ROOT, ME, transport).createRoom({
     name: "Abort",
     members,
     signal: controller.signal,
@@ -210,7 +216,8 @@ it("filters kinds, unsafe objects and joined rooms, deduplicating newest first",
   ]);
   await client.join(joined);
   expect(await rows(client)).toEqual([
-    { room, actor: ME, name: "New", verified: true },
+    // The newer Offer claims the user's own WebID, which never verifies a row: Bob's does.
+    { room, actor: BOB, name: "New", verified: true },
     { room: "http://pod.example/chat/rooms/other/", verified: false },
   ]);
   expect(fetch.mock.calls.some(([url]) => String(url).includes("elsewhere"))).toBe(false);
@@ -408,7 +415,7 @@ it("handles missing inboxes, surfaces read errors and cancels reads", async () =
 it("finishes all bounded deliveries and exposes cancellation during inbox discovery", async () => {
   const { fetch, posts } = fixture();
   const members = Array.from({ length: 7 }, (_, i) => `https://8.8.4.4/member${i}#me`);
-  const result = await new ChatClient(fetch, ROOT, ME).createRoom({ name: "Many", members });
+  const result = await new ChatClient(fetch, ROOT, ME, fetch).createRoom({ name: "Many", members });
   expect(result.invitations.every((item) => item.delivered)).toBe(true);
   expect(posts).toHaveLength(7);
   const controller = new AbortController();
@@ -417,7 +424,7 @@ it("finishes all bounded deliveries and exposes cancellation during inbox discov
     return fetch(input, init);
   };
   await expect(
-    new ChatClient(transport, ROOT, ME).invitations({ signal: controller.signal }),
+    new ChatClient(transport, ROOT, ME, transport).invitations({ signal: controller.signal }),
   ).rejects.toMatchObject({ name: "AbortError" });
 });
 
@@ -436,7 +443,7 @@ it("finishes room ACL, index and owner join after cancellation once writes have 
     if (String(input).endsWith("/.acl") && init?.method === "PUT") controller.abort();
     return response;
   };
-  const client = new ChatClient(transport, ROOT, ME);
+  const client = new ChatClient(transport, ROOT, ME, transport);
   const room = await client.createRoom({
     name: "Finish writes",
     members: [BOB],
@@ -480,7 +487,7 @@ it("ignores own-pod Offers for rooms whose index fails with a 4xx, and checks ea
       ? Promise.resolve(new Response(null, { status }))
       : fetch(input, init);
   };
-  const reader = new ChatClient(transport, ROOT, ME);
+  const reader = new ChatClient(transport, ROOT, ME, transport);
   await reader.fetch(`${ROOT}chat/rooms/empty/index.ttl`, {
     method: "PUT",
     headers: { "content-type": "text/turtle" },
@@ -563,7 +570,7 @@ it("shares one scan between concurrent callers, isolating each caller's cancella
     }
     return fetch(input, init);
   };
-  const client = new ChatClient(transport, ROOT, ME);
+  const client = new ChatClient(transport, ROOT, ME, transport);
   const a = new AbortController();
   const first = client.invitations({ signal: a.signal });
   const second = client.invitations({ signal: new AbortController().signal });
@@ -594,7 +601,7 @@ it("aborts the shared scan once every caller leaves, then starts a fresh one", a
     }
     return fetch(input, init);
   };
-  const client = new ChatClient(transport, ROOT, ME);
+  const client = new ChatClient(transport, ROOT, ME, transport);
   const a = new AbortController();
   const b = new AbortController();
   const first = client.invitations({ signal: a.signal });
@@ -671,7 +678,7 @@ it.each([
     String(input) === LISTING && (init?.method ?? "GET") === "GET"
       ? Promise.resolve(failure())
       : owner.fetch(input, init);
-  const found = await new ChatClient(transport, ROOT, ME).invitations();
+  const found = await new ChatClient(transport, ROOT, ME, transport).invitations();
   expect(found.ownUnchecked).toBe(true);
   expect(found.invitations.find((item) => item.room === ghost)).toStrictEqual({
     room: ghost,
@@ -688,4 +695,112 @@ it("builds the rooms listing URL from a storage root without a trailing slash", 
   const found = await new ChatClient(fetch, storage, ME).invitations();
   expect(found.ownUnchecked).toBe(false);
   expect(fetch.mock.calls.some(([url]) => String(url) === `${storage}/chat/rooms/`)).toBe(true);
+});
+
+it("does not accept the user's own WebID as a verifying sender claim", async () => {
+  const { client } = await inboxFixture([]);
+  const { url: room } = await client.createRoom({ name: "Left", members: [BOB] });
+  await client.leave(room);
+  // Anyone can write the owner's WebID as actor; the owner is a listed member of the room.
+  await writeInbox(client, [offer(room, `; as:actor <${ME}>${published(5)}`)]);
+  expect(await rows(client)).toEqual([]);
+  await writeInbox(client, [
+    offer(room, `; as:actor <${ME}>${published(5)}`),
+    offer(room, `; as:actor <${BOB}>${published(1)}`),
+  ]);
+  expect(await rows(client)).toEqual([{ room, actor: BOB, name: "Left", verified: true }]);
+});
+
+it("shows no single sender when Offers for one unverified room claim different senders", async () => {
+  const { client } = await inboxFixture([]);
+  const room = `${FOREIGN}chat/rooms/shared/`;
+  const forger = "https://9.9.9.9/profile#me";
+  await writeInbox(client, [
+    offer(room, `; as:actor <${BOB}>${published(1)}`),
+    // Newer, forged: before, it won the dedupe and replaced Bob as the sender shown.
+    offer(room, `; as:actor <${forger}>${published(20)}`),
+  ]);
+  expect(await rows(client)).toEqual([{ room, senders: 2, verified: false }]);
+  await writeInbox(client, [
+    offer(room, `; as:actor <${BOB}>${published(1)}`),
+    offer(room, `; as:actor <${forger}>${published(20)}`),
+    offer(room, published(21)),
+    offer(`${room}index.ttl#it`, `; as:actor <${BOB}>${published(22)}`),
+  ]);
+  expect(await rows(client)).toEqual([{ room, senders: 3, verified: false }]);
+});
+
+it("counts sender claims for an own room whose index is unreachable", async () => {
+  const { client: owner } = await inboxFixture([]);
+  const { url: room } = await owner.createRoom({ name: "Down", members: [BOB] });
+  await owner.leave(room);
+  await writeInbox(owner, [
+    offer(room, `; as:actor <${BOB}>${published(1)}`),
+    offer(room, `; as:actor <https://9.9.9.9/profile#me>${published(9)}`),
+  ]);
+  const transport: typeof globalThis.fetch = (input, init) =>
+    String(input) === `${room}index.ttl`
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : owner.fetch(input, init);
+  const found = await new ChatClient(transport, ROOT, ME, transport).invitations();
+  expect(found.invitations).toEqual([{ room, senders: 2, verified: false }]);
+});
+
+it("drops own-pod claims when the rooms listing is missing, without marking them unchecked", async () => {
+  const { client } = await inboxFixture([]);
+  const foreign = `${FOREIGN}chat/rooms/far/`;
+  await writeInbox(client, [offer(`${ROOT}chat/rooms/ghost/`), offer(foreign)]);
+  const transport: typeof globalThis.fetch = (input, init) =>
+    String(input) === LISTING
+      ? Promise.resolve(new Response(null, { status: 404 }))
+      : client.fetch(input, init);
+  const found = await new ChatClient(transport, ROOT, ME, transport).invitations();
+  expect(found).toEqual({
+    invitations: [{ room: foreign, verified: false }],
+    truncated: false,
+    ownUnchecked: false,
+  });
+});
+
+it("drops an Offer whose room URL is longer than the display bound", async () => {
+  const { client } = await inboxFixture([]);
+  const prefix = `${FOREIGN}${"a".repeat(MAX_ROOM_URL_LENGTH)}`.slice(
+    0,
+    MAX_ROOM_URL_LENGTH - "/chat/rooms/x/".length,
+  );
+  const longest = `${prefix}/chat/rooms/x/`;
+  expect(longest).toHaveLength(MAX_ROOM_URL_LENGTH);
+  await writeInbox(client, [offer(longest), offer(`${prefix}a/chat/rooms/x/`)]);
+  expect(await rows(client)).toEqual([{ room: longest, verified: false }]);
+});
+
+it("reads other people's profiles without credentials and posts through the session", async () => {
+  const { fetch, posts } = fixture();
+  const session = vi.fn<typeof globalThis.fetch>((input, init) => fetch(input, init));
+  const open = vi.fn<typeof globalThis.fetch>((input, init) => fetch(input, init));
+  const client = new ChatClient(session, ROOT, ME, open, "Alice");
+  const room = await client.createRoom({ name: "Split", members: [BOB] });
+  expect(room.invitations).toEqual([{ webId: BOB, delivered: true }]);
+  expect(posts).toHaveLength(1);
+  const foreign = (calls: typeof session.mock.calls) =>
+    calls.filter(([url]) => !String(url).startsWith(ROOT));
+  // The session transport reaches the foreign origin for the inbox POST only.
+  expect(foreign(session.mock.calls).map(([, init]) => init?.method)).toEqual(["POST"]);
+  const discovery = foreign(open.mock.calls);
+  expect(discovery.length).toBeGreaterThan(0);
+  for (const [url, init] of discovery) {
+    expect(String(url)).toBe(BOB.split("#")[0]);
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.credentials).toBe("omit");
+  }
+});
+
+it("treats a request with no explicit POST as a credential-free read", async () => {
+  const session = vi.fn<typeof globalThis.fetch>(async () => new Response("session"));
+  const open = vi.fn<typeof globalThis.fetch>(async () => new Response("open"));
+  const fetch = deliveryFetch(session, open);
+  expect(await (await fetch("https://8.8.4.4/profile")).text()).toBe("open");
+  expect(open).toHaveBeenLastCalledWith("https://8.8.4.4/profile", { credentials: "omit" });
+  expect(await (await fetch("https://8.8.4.4/inbox/", { method: "post" })).text()).toBe("session");
+  expect(session).toHaveBeenCalledTimes(1);
 });

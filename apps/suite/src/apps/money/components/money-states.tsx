@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, ErrorState, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { X } from "lucide-react";
@@ -22,15 +23,26 @@ export function MoneyOpening() {
 }
 
 /** Persistent, text-only marker for figures derived from a partial read; it cannot be dismissed. */
-export function IncompleteNotice({ figures }: { figures: "balances" | "budgets" | "reports" }) {
+export function IncompleteNotice({
+  figures,
+  spending = false,
+}: {
+  figures: "balances" | "budgets" | "reports";
+  /** The page also shows spending totals next to the withheld balances. */
+  spending?: boolean;
+}) {
   const incomplete = useIncompleteFigures();
   if (!incomplete[figures]) return null;
   return (
     <p className="mon-hint mon-incomplete" role="status">
       Incomplete: some of your Money data couldn't be read, so{" "}
       {figures === "balances"
-        ? "balances are not shown"
-        : `these ${figures === "budgets" ? "budget" : "report"} figures may be wrong`}{" "}
+        ? spending
+          ? "balances are not shown and spending totals may be wrong"
+          : "balances are not shown"
+        : figures === "budgets"
+          ? "amounts available to spend are not shown and other budget figures may be wrong"
+          : "these report figures may be wrong"}{" "}
       until it can be.
     </p>
   );
@@ -58,11 +70,11 @@ export function MoneyContent({ children }: { children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null);
   const [retrying, setRetrying] = useState(false);
   const focusAfterRetry = useRef(false);
-  const [dismissed, setDismissed] = useState<{
-    problems: ReadProblem[] | undefined;
-    error: unknown;
-  }>();
+  // Keyed on what failed, not on array identity, so a dismissed notice stays dismissed across
+  // saves and refreshes until a different set of problems appears.
+  const [dismissed, setDismissed] = useState<string>();
   const problems = money.problems;
+  const signature = problemSignature(money.status, problems);
   const incompleteFigures = useIncompleteFigures();
   const partialFigures =
     incompleteFigures.balances || incompleteFigures.budgets || incompleteFigures.reports;
@@ -167,10 +179,7 @@ export function MoneyContent({ children }: { children: ReactNode }) {
       ) : (
         <>
           {(money.status === "error" || issueCount > 0) &&
-            (partialFigures ||
-              dismissed?.problems !== problems ||
-              dismissed?.error !== money.error ||
-              !dismissed) && (
+            (partialFigures || dismissed !== signature) && (
               <div
                 className="mon-rules-warning mon-read-notice"
                 role="status"
@@ -196,7 +205,7 @@ export function MoneyContent({ children }: { children: ReactNode }) {
                     label="Dismiss read problems"
                     variant="ghost"
                     onClick={() => {
-                      setDismissed({ problems, error: money.error });
+                      setDismissed(signature);
                       focusMoneyHeading();
                     }}
                   >
@@ -210,6 +219,14 @@ export function MoneyContent({ children }: { children: ReactNode }) {
       )}
     </div>
   );
+}
+
+/** A stable description of the current read problems, independent of object identity. */
+export function problemSignature(status: string, problems: readonly ReadProblem[] | undefined) {
+  return [
+    status === "error" ? "refresh-failed" : "",
+    ...(problems ?? []).map((problem) => `${problem.kind} ${problem.url}`).sort(),
+  ].join("\n");
 }
 
 function accessDenied(error: unknown) {

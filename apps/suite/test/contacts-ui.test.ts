@@ -73,6 +73,7 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
 import { toast } from "@jeswr/suite-ui";
 import { ContactEditor } from "../src/apps/contacts/components/contact-form";
 import { ContactImport } from "../src/apps/contacts/components/contact-import";
+import { insideStorage } from "../src/apps/contacts/components/contact-profile";
 import { ContactsApp } from "../src/apps/contacts/components/contacts-app";
 import { ContactsModel } from "../src/apps/contacts/lib/model/book";
 import { useAddressBook } from "../src/apps/contacts/state/contacts-context";
@@ -159,8 +160,11 @@ async function fill(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
-async function setup(count = 40) {
-  const files = await buildDemoSeed(1000);
+async function setup(
+  count = 40,
+  transform: (files: Awaited<ReturnType<typeof buildDemoSeed>>) => typeof files = (files) => files,
+) {
+  const files = transform(await buildDemoSeed(1000));
   const seed =
     count === 40
       ? files
@@ -186,6 +190,23 @@ async function setup(count = 40) {
   const view = await mount(h(ContactsApp, null, h(ContactRoute)));
   await settle(() => expect(view.host.querySelector("[data-collection-item]")).not.toBeNull());
   return { ...view, fetch };
+}
+// AUTHORED-BY Claude Opus 5.5
+/** The virtual list scrolls a re-ordered view through the jsdom window's own frame clock. */
+function withFrames() {
+  const view = self as unknown as {
+    requestAnimationFrame?: unknown;
+    cancelAnimationFrame?: unknown;
+  };
+  const had = "requestAnimationFrame" in view;
+  view.requestAnimationFrame ??= (callback: FrameRequestCallback) => setTimeout(callback, 0);
+  view.cancelAnimationFrame ??= (id: number) => clearTimeout(id);
+  return () => {
+    if (!had) {
+      delete view.requestAnimationFrame;
+      delete view.cancelAnimationFrame;
+    }
+  };
 }
 function findRow(host: HTMLElement, name: string) {
   const element = [...host.querySelectorAll<HTMLElement>("[data-collection-item]")].find(
@@ -550,5 +571,244 @@ describe("Contacts rendered behavior with the existing Drive DOM harness", () =>
       false,
     );
     await view.unmount();
+  });
+  // AUTHORED-BY Claude Opus 5.5
+  it("lists contacts reached from their card under Frequently contacted, most used first", async () => {
+    const view = await setup();
+    const restoreFrames = withFrames();
+    // Contact links would navigate away; the test only needs their click handlers.
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    try {
+      await act(async () => env.push("/contacts/frequent"));
+      await settle(() =>
+        expect(view.host.querySelector(".con-list h3")?.textContent).toBe(
+          "No frequent contacts yet",
+        ),
+      );
+      expect(view.host.textContent).toContain(
+        "People you email, call or visit from their card appear here.",
+      );
+      expect(view.host.querySelector('.con-list a[href="/contacts/import"]')).toBeNull();
+      await act(async () => env.push("/contacts"));
+      await settle(() => expect(findRow(view.host, "Ada Fern")).not.toBeNull());
+      for (const name of ["Ada Fern", "Bob Meadow"]) {
+        const row = findRow(view.host, name);
+        row.focus();
+        await key(row, "Enter");
+        await settle(() =>
+          expect(view.host.querySelector(".con-detail-header")?.textContent).toContain(name),
+        );
+        const detail = view.host.querySelector(".con-detail") as HTMLElement;
+        const links = detail.querySelectorAll<HTMLAnchorElement>(
+          '.con-contact-points a[href^="mailto:"], .con-contact-points a[href^="tel:"], .con-profile a',
+        );
+        expect(links.length).toBeGreaterThan(0);
+        const times = name === "Bob Meadow" ? 2 : 1;
+        for (let i = 0; i < times; i++) await click(links[0] as Element);
+        await click(button(detail, "Back to contacts"));
+      }
+      const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
+      expect(nav.textContent).toBe("Frequently contacted2");
+      await click(nav);
+      await settle(() =>
+        expect(view.host.querySelector("#con-list-title")?.textContent).toBe(
+          "Frequently contacted",
+        ),
+      );
+      const rows = [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+        row.getAttribute("aria-label"),
+      );
+      expect(rows).toEqual(["Bob Meadow", "Ada Fern"]);
+      // Search keeps the most-used-first order.
+      await act(async () => env.push("/contacts/frequent?q=ada"));
+      await settle(() =>
+        expect(
+          [...view.host.querySelectorAll("[data-collection-item]")].map((row) =>
+            row.getAttribute("aria-label"),
+          ),
+        ).toEqual(["Ada Fern"]),
+      );
+      const stored = JSON.parse(
+        localStorage.getItem(`solid-suite:contacts:usage:${DEMO_WEBID}`) ?? "[]",
+      );
+      expect(stored.map((entry: [string, { count: number }]) => entry[1].count)).toEqual([2, 1]);
+    } finally {
+      document.removeEventListener("click", stay);
+      await view.unmount();
+      restoreFrames();
+    }
+  });
+
+  it("still opens contact links when this browser cannot store usage counts", async () => {
+    const view = await setup();
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    const save = localStorage.setItem.bind(localStorage);
+    // A Storage instance turns assigned properties into items: spy on its prototype.
+    const setItem = vi
+      .spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (key.includes(":usage:")) throw new Error("quota");
+        save(key, value);
+      });
+    try {
+      const row = findRow(view.host, "Ada Fern");
+      row.focus();
+      await key(row, "Enter");
+      await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
+      await click(
+        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element,
+      );
+      expect(toast.error).not.toHaveBeenCalled();
+      const nav = view.host.querySelector('a[href="/contacts/frequent"]') as HTMLElement;
+      expect(nav.textContent).toBe("Frequently contacted0");
+    } finally {
+      setItem.mockRestore();
+      document.removeEventListener("click", stay);
+      await view.unmount();
+    }
+  });
+
+  it("looks up another site's public profile only on request, without credentials", async () => {
+    const view = await setup();
+    await click(button(view.host.querySelector(".con-migration") as Element, "Move them"));
+    await settle(() => expect(view.host.querySelector(".con-migration")).toBeNull());
+    const remote = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          `@prefix v: <http://www.w3.org/2006/vcard/ns#>.
+           <https://bob.demo.pod/profile/card#me> <http://xmlns.com/foaf/0.1/name> "Bob M.";
+             v:organization-name "Meadow Works"; v:role <https://example.org/not-text>;
+             v:hasEmail [ v:value <mailto:bob@meadow.example> ]; v:hasTelephone [ v:value "+1 555" ].`,
+          { headers: { "content-type": "text/turtle" } },
+        ),
+    );
+    const pageFetch = globalThis.fetch;
+    globalThis.fetch = remote as typeof fetch;
+    try {
+      const bob = findRow(view.host, "Bob Meadow");
+      bob.focus();
+      await key(bob, "Enter");
+      const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
+      await settle(() => expect(profile()).not.toBeNull());
+      expect(remote).not.toHaveBeenCalled();
+      expect(profile().textContent).toContain("This reads the profile from bob.demo.pod.");
+      await click(button(profile(), "Look up public profile"));
+      await settle(() =>
+        expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile: Bob M."),
+      );
+      expect(profile().querySelector("button")).toBeNull();
+      const card = profile().querySelector('[aria-label="Public profile of Bob Meadow"]');
+      expect(card?.textContent).toContain("Meadow Works");
+      expect(card?.textContent).toContain("bob@meadow.example");
+      // A role given as a link and a phone without tel: are left out.
+      expect(card?.textContent).not.toContain("Role");
+      expect(card?.textContent).not.toContain("555");
+      expect(String(remote.mock.calls[0]?.[0])).toBe("https://bob.demo.pod/profile/card");
+      expect(remote.mock.calls[0]?.[1]?.credentials).toBe("omit");
+      expect(view.fetch.mock.calls.some((call) => String(call[0]).includes("bob.demo.pod"))).toBe(
+        false,
+      );
+      // A profile without a name says so and can be asked again.
+      remote.mockResolvedValue(
+        new Response(
+          "<https://bob.demo.pod/profile/card#me> a <http://xmlns.com/foaf/0.1/Person> .",
+          {
+            headers: { "content-type": "text/turtle" },
+          },
+        ),
+      );
+      await click(button(view.host.querySelector(".con-detail") as Element, "Back to contacts"));
+      const again = findRow(view.host, "Bob Meadow");
+      again.focus();
+      await key(again, "Enter");
+      await settle(() => expect(profile()?.querySelector("button")).not.toBeNull());
+      await click(button(profile(), "Look up public profile"));
+      await settle(() =>
+        expect(profile().textContent).toContain("No public details found at bob.demo.pod."),
+      );
+      expect(profile().querySelector("a")?.textContent).toBe("Open Solid profile");
+    } finally {
+      globalThis.fetch = pageFetch;
+      await view.unmount();
+    }
+  });
+  it("reads a profile in the user's own storage automatically and shows its public details", async () => {
+    const view = await setup(40, (files) =>
+      files.map((file) =>
+        file.path.startsWith("contacts/") && typeof file.body === "string"
+          ? {
+              ...file,
+              body: file.body.replaceAll("https://bob.demo.pod/profile/card#me", DEMO_WEBID),
+            }
+          : file,
+      ),
+    );
+    const bob = findRow(view.host, "Bob Meadow");
+    bob.focus();
+    await key(bob, "Enter");
+    const profile = () => view.host.querySelector(".con-profile") as HTMLElement;
+    await settle(() =>
+      expect(profile()?.querySelector("a")?.textContent).toMatch(/^Open Solid profile: \S/),
+    );
+    expect(profile().querySelector("button")).toBeNull();
+    expect(profile().querySelector(".suite-typed-view")).not.toBeNull();
+    await view.unmount();
+  });
+  it("keeps usage counts another tab saved meanwhile", async () => {
+    const view = await setup();
+    const stay = (event: Event) => event.preventDefault();
+    document.addEventListener("click", stay);
+    const storeKey = `solid-suite:contacts:usage:${DEMO_WEBID}`;
+    try {
+      const row = findRow(view.host, "Ada Fern");
+      row.focus();
+      await key(row, "Enter");
+      await settle(() => expect(view.host.querySelector(".con-detail-header")).not.toBeNull());
+      const mail = () =>
+        view.host.querySelector('.con-detail a[href="mailto:ada.fern@example.org"]') as Element;
+      await click(mail());
+      // Another tab records Bob without this tab seeing a storage event.
+      const stored = JSON.parse(localStorage.getItem(storeKey) ?? "[]");
+      localStorage.setItem(
+        storeKey,
+        JSON.stringify([...stored, ["https://elsewhere.example/bob#this", { count: 5, last: 1 }]]),
+      );
+      await click(mail());
+      expect(new Map(JSON.parse(localStorage.getItem(storeKey) ?? "[]"))).toEqual(
+        new Map([
+          ["https://elsewhere.example/bob#this", { count: 5, last: 1 }],
+          [expect.stringContaining("#this"), { count: 2, last: expect.any(Number) }],
+        ]),
+      );
+    } finally {
+      document.removeEventListener("click", stay);
+      await view.unmount();
+    }
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("Contacts own-storage profile check", () => {
+  it("matches the fetch guard's storage-root containment, so a sibling pod on the same host is not local", () => {
+    expect(
+      insideStorage("https://host.example/alice/profile/card#me", "https://host.example/alice/"),
+    ).toBe(true);
+    expect(
+      insideStorage("https://host.example/alice/profile/card#me", "https://host.example/alice"),
+    ).toBe(true);
+    expect(
+      insideStorage("https://host.example/alice2/profile/card#me", "https://host.example/alice"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://host.example/alice2/profile/card#me", "https://host.example/alice/"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://host.example/alice/../bob/card#me", "https://host.example/alice/"),
+    ).toBe(false);
+    expect(
+      insideStorage("https://other.example/alice/card#me", "https://host.example/alice/"),
+    ).toBe(false);
   });
 });

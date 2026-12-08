@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { CellValueType, type ICellData, type IWorkbookData, LocaleType } from "@univerjs/core";
 import { getCellValue } from "@univerjs/sheets";
-import { cellLinkUrls, linkPlainText } from "../hyperlinks";
+import { linkedCellCsvText, linkPlainText } from "../hyperlinks";
 import { parseCsv, serializeCsv } from "./csv";
 
 export interface CsvSheet {
@@ -72,8 +72,27 @@ export function csvToWorkbook(
   return data;
 }
 
+/** Text that a spreadsheet application would run as a formula when it opens a CSV file. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+export interface CsvExportOptions {
+  /**
+   * For a file the user downloads (not the pod's projection, which must round-trip): prefix
+   * text cells that start with `=`, `+`, `-`, `@`, tab or CR with `'`, so Excel or
+   * LibreOffice shows them as text instead of running them (OWASP CSV injection guidance).
+   * Number and boolean cells are written unchanged, so negative numbers stay numbers.
+   */
+  readonly escapeFormulas?: boolean;
+}
+
 /** CSV is a value projection: cached formulas, plain rich text, no style metadata. */
-export function workbookToCsv(snapshot: IWorkbookData, sheetId: string): string {
+export function workbookToCsv(
+  snapshot: IWorkbookData,
+  sheetId: string,
+  { escapeFormulas = false }: CsvExportOptions = {},
+): string {
+  const text = (value: string) =>
+    escapeFormulas && FORMULA_START.test(value) ? `'${value}` : value;
   if (!Object.hasOwn(snapshot.sheets, sheetId)) throw new RangeError("Unknown sheet ID");
   const sheet = snapshot.sheets[sheetId];
   if (!sheet) throw new TypeError("Missing sheet data");
@@ -95,15 +114,17 @@ export function workbookToCsv(snapshot: IWorkbookData, sheetId: string): string 
     Array.from({ length: height }, (_, r) =>
       Array.from({ length: width }, (_, c) => {
         const cell = cells[r]?.[c];
-        const urls = cell ? cellLinkUrls(cell) : [];
-        if (urls.length) return urls.join(" ");
+        const linked = cell ? linkedCellCsvText(cell) : undefined;
+        if (linked !== undefined) return linked;
         const richText = cell?.p?.body?.dataStream;
-        if (richText) return linkPlainText(richText);
+        if (richText) return text(linkPlainText(richText));
         if (cell?.v != null) {
           if (cell.t === CellValueType.BOOLEAN) {
             return getCellValue(CellValueType.BOOLEAN, cell) ? "true" : "false";
           }
-          return String(cell.v);
+          return typeof cell.v === "string" && cell.t !== CellValueType.NUMBER
+            ? text(cell.v)
+            : String(cell.v);
         }
         return "";
       }),

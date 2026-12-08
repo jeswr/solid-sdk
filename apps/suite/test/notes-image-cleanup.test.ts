@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2-Astra
 import { Container, Resource } from "@solid/object";
@@ -393,6 +394,29 @@ it("keeps a changed image on 412 and continues deleting the rest of the batch", 
   expect((await pod.fetch(IMAGE)).status).toBe(200);
 });
 
+it.each([
+  'W/"weak"',
+  null,
+] as const)("says before offering delete that a %s image ETag can't be deleted safely (C5)", async (etag) => {
+  const { store, http, override } = await fixture();
+  expect((await store.imageCleanup.scan()).images).toHaveLength(1);
+  override.mockImplementation(async (url, init) => {
+    if (url !== IMAGE || init?.method !== "HEAD") return undefined;
+    return new Response(null, {
+      headers: {
+        "content-length": "5",
+        "last-modified": new Date(0).toUTCString(),
+        ...(etag ? { etag } : {}),
+      },
+    });
+  });
+  await expect(store.imageCleanup.scan()).rejects.toMatchObject({
+    name: "ImageCleanupBlockedError",
+    message: expect.stringContaining("version tag"),
+  });
+  expect(deletes(http)).toHaveLength(0);
+});
+
 it.each([404, 410])("continues after an already missing image (%s)", async (status) => {
   const { store, http, put, override } = await fixture();
   await put(`${MEDIA}second.png`);
@@ -784,7 +808,8 @@ it("stops before reading a 2,001st history file", async () => {
   const listing = await listingBody(trash, files);
   override.mockImplementation(async (url) => {
     if (url === trash) return new Response(listing, { headers: { "content-type": "text/turtle" } });
-    if (url.startsWith(trash)) return new Response(null);
+    // An empty file still has a (zero-length) body stream; a null body is unreadable (E1).
+    if (url.startsWith(trash)) return new Response("");
     return undefined;
   });
   await expect(store.imageCleanup.scan()).rejects.toThrow("too much Docs history");

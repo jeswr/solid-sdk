@@ -1,3 +1,7 @@
+# AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 5)
+# AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 1)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38e)
 # AUTHORED-BY Claude Opus 5.5 (lead fix after the 60-38e review)
@@ -165,6 +169,7 @@ awp:ApprovalRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:approvalDecision; sh:name "approvalDecision"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path vc:issuer; sh:name "issuer"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:approvalProofDigest; sh:name "approvalProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:detail; sh:name "detail"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:approvalJws; sh:name "approvalJws"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:approvalJwsDigest; sh:name "approvalJwsDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:name "at"; sh:maxCount 1; sh:datatype xsd:dateTime ];
@@ -387,6 +392,8 @@ awp:MemoryItemShape a sh:NodeShape;
     sh:property [ sh:path rdfs:label; sh:name "label"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:claimType; sh:name "claimType"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path prov:wasAttributedTo; sh:name "wasAttributedTo"; sh:maxCount 1; sh:minCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];
+    sh:property [ sh:path awp:supportingAuthorities; sh:name "supportingAuthorities"; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
+    sh:property [ sh:path awp:provenanceVersion; sh:name "provenanceVersion"; sh:maxCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:compactProofDigest; sh:name "compactProofDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:subject; sh:name "subject"; sh:maxCount 1; sh:or ( [ sh:nodeKind sh:IRI ] [ sh:nodeKind sh:Literal ] ) ];
@@ -681,3 +688,11 @@ awp:MandateRevokedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:digest; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:at; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
+
+awp:SubjectQueryRecordShape a sh:NodeShape;
+    sh:targetClass awp:SubjectQueryRecord;
+    sh:name "SubjectQueryRecord";
+    sh:property [ sh:path awp:queryGrantDigest; sh:name "grant"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:subjectConsentDigest; sh:name "consent"; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:subjectConsentApprovalLevel; sh:name "approvalLevel"; sh:maxCount 1; sh:datatype xsd:string ];
+    sh:property [ sh:path awp:reason; sh:name "reason"; sh:maxCount 1; sh:nodeKind sh:IRI ] .

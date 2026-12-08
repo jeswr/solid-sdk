@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { canonicalizeTaskDataset } from "./canonical-vocab";
 import { Store, DataFactory, Writer } from "n3";
@@ -185,13 +186,27 @@ function dirOf(url: string): string {
   return url.slice(0, url.lastIndexOf("/") + 1);
 }
 
+/**
+ * Whether WAC-Allow lets the caller change the issue; true when it doesn't say. `user` describes
+ * whoever sent the request, and the auth-patched fetch sends credentials only after a 401, so a
+ * public issue is answered to an anonymous request (CSS: user="read",public="read", even to the
+ * owner). A missing write/append is a denial only when `user` grants a mode beyond `public`,
+ * which proves an identified requester; otherwise the server decides when we save.
+ */
 function wacAllowsWrite(response: Response): boolean {
   const header = response.headers.get("wac-allow");
   if (!header) return true;
-  const user = /user\s*=\s*"([^"]*)"/i.exec(header);
-  if (!user) return true;
-  const modes = user[1].toLowerCase().split(/\s+/);
-  return modes.includes("write") || modes.includes("append");
+  const group = (name: string) =>
+    new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*"([^"]*)"`, "i")
+      .exec(header)?.[1]
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((mode) => ["read", "write", "append", "control"].includes(mode));
+  const modes = group("user");
+  if (!modes) return true;
+  if (modes.includes("write") || modes.includes("append")) return true;
+  const open = group("public") ?? [];
+  return !modes.some((mode) => !open.includes(mode));
 }
 
 function serialize(dataset: DatasetCore): Promise<string> {
@@ -773,13 +788,16 @@ export class Repository {
     if ("estimate" in patch) issue.estimate = patch.estimate;
     if ("rank" in patch) issue.rank = patch.rank;
     if ("blockedBy" in patch && patch.blockedBy) {
+      // `clear()` removes every stored object of the predicate, including members
+      // the guarded live set does not surface (urn: IRIs, literals); deleting the
+      // iterated members would leave those behind (int6 pr502 F7).
       const set = issue.blockedBy;
-      for (const b of [...set]) set.delete(b);
+      set.clear();
       for (const b of patch.blockedBy) set.add(b);
     }
     if ("relatesTo" in patch && patch.relatesTo) {
       const set = issue.relatesTo;
-      for (const r of [...set]) set.delete(r);
+      set.clear();
       for (const r of patch.relatesTo) set.add(r);
     }
     if (patch.fields) {

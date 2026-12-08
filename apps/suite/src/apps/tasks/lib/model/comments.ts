@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 import { isDirectChild } from "../../../docs/lib/model/layout";
 import { ModelError } from "./errors";
 import { RdfIO, type Resource } from "./io";
@@ -39,9 +40,13 @@ function iri(subject: Node, predicate: string): string {
   if (value.termType !== "NamedNode") throw new TypeError("Malformed comment.");
   return requireHttp(value.value);
 }
-function text(subject: Node, predicate: string): string {
+function text(subject: Node, predicate: string, tagged = false): string {
   const value = only(subject, predicate);
-  if (value.termType !== "Literal" || value.datatype.value !== `${NS.XSD}string`)
+  if (
+    value.termType !== "Literal" ||
+    (value.datatype.value !== `${NS.XSD}string` &&
+      !(tagged && value.datatype.value === `${NS.RDF}langString`))
+  )
     throw new TypeError("Malformed comment.");
   return value.value;
 }
@@ -63,7 +68,8 @@ function readComment(resource: Resource): TaskComment {
     ![`${OA}commenting`, `${OA}replying`].includes(motivation)
   )
     throw new TypeError("Malformed comment.");
-  const value = text(body, `${NS.RDF}value`);
+  // A language-tagged body from another Web Annotation client is valid text (int10 590-F13).
+  const value = text(body, `${NS.RDF}value`, true);
   if (!value.trim() || value.length > MAX_COMMENT_LENGTH) throw new TypeError("Malformed comment.");
   return {
     url: resource.url,
@@ -165,8 +171,15 @@ export class TaskCommentStore {
     for (const url of await this.io.list(this.container)) {
       if (!isDirectChild(url, this.container) || !url.endsWith(".ttl")) continue;
       if (!strict && ++read > MAX_LISTED_COMMENTS) break;
-      // Transport/redirect failures must abort a move, even when they are TypeErrors.
-      const resource = strict ? await this.io.read(url) : undefined;
+      // Transport/redirect failures must abort a move, even when they are TypeErrors. A comment
+      // deleted after the listing has nothing to move and must not block it (int10 590-F8).
+      let resource: Resource | undefined;
+      try {
+        resource = strict ? await this.io.read(url) : undefined;
+      } catch (error) {
+        if (error instanceof ModelError && (error.status === 404 || error.status === 410)) continue;
+        throw error;
+      }
       try {
         entries.push(resource ? this.parse(resource) : await this.read(url));
       } catch (error) {
@@ -299,11 +312,17 @@ export class TaskCommentStore {
     await this.io.container(this.container);
     return readComment(await this.io.write(url, dataset, { create: true }));
   }
-  private async own(entry: TaskComment) {
+  private async own(entry: TaskComment, orphanedReply = false) {
     const current = await this.read(entry.url);
     if (current.comment.kind === "reply") {
-      const parent = (await this.read(current.comment.target.slice(0, -3))).comment;
-      if (parent.kind !== "root") throw new TypeError("Invalid reply target.");
+      try {
+        const parent = (await this.read(current.comment.target.slice(0, -3))).comment;
+        if (parent.kind !== "root") throw new TypeError("Invalid reply target.");
+      } catch (error) {
+        // A reply whose root resource is gone can still be deleted by its author (int10 590-F11).
+        const gone = error instanceof ModelError && (error.status === 404 || error.status === 410);
+        if (!(orphanedReply && gone)) throw error;
+      }
     }
     if (current.comment.creator !== this.webId)
       throw new TypeError("You can only edit or delete your own comments.");
@@ -329,7 +348,7 @@ export class TaskCommentStore {
     await this.io.write(current.url, current.dataset, { etag: current.etag });
   }
   async delete(entry: TaskComment, now = new Date()) {
-    const current = await this.own(entry);
+    const current = await this.own(entry, true);
     if (current.comment.kind === "root")
       await this.replaceBody(current, DELETED_COMMENT, now, true);
     else await this.io.remove(entry.url, current.etag);

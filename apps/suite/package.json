@@ -10,7 +10,7 @@
     "start": "next start -p 3210",
     "lint": "biome check src test e2e scripts *.ts *.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --coverage",
+    "test": "vitest run --coverage ${SUITE_TEST_SHARD:+--shard=$SUITE_TEST_SHARD --reporter=default --reporter=blob}",
     "test:e2e": "pnpm --filter @jeswr/suite-ui run build && playwright test",
     "test:e2e:css": "playwright test -c playwright.css.config.ts",
     "test:visual": "pnpm --filter @jeswr/suite-ui run build && playwright test -c playwright.visual.config.ts",
@@ -123,7 +123,7 @@
     "marked": "17.0.6",
     "music-metadata": "12.3.2",
     "n3": "2.0.3",
-    "next": "16.4.3",
+    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "postal-mime": "4.1.4",
     "rdf-isomorphic": "2.0.1",
@@ -153,12 +153,12 @@
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "@types/sanitize-html": "2.16.2",
-    "@vitest/coverage-v8": "4.1.10",
+    "@vitest/coverage-v8": "4.1.11",
     "esbuild": "0.28.1",
     "fast-check": "^4.10.2",
     "jsdom": "29.1.1",
     "tailwindcss": "^4",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.11"
   }
 }

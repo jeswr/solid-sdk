@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
@@ -109,13 +110,31 @@ export class PresentedFederationResolver extends TrustResolver {
   }
   async present(evidence: readonly EvidenceItem[], at: string) {
     this.checked = await verifyFederationChain(evidence, this.policy, at);
-    return this.checked;
+    const block = this.chainBlock("May the agent rely on this presented federation chain?", at);
+    return block
+      ? { ...this.checked, ok: false, reason: "source-not-authoritative" as const, block }
+      : { ...this.checked, block: undefined };
   }
+
+  private chainBlock(question: string, at: string): Resolution | undefined {
+    if (!this.checked?.ok) return undefined;
+    for (const party of new Set(this.checked.path)) {
+      if (party === this.policy.subject) continue; // Source and recipient resolution check the leaf.
+      const block = this.blockedBy(party, `${question} Federation party: ${party}.`, at);
+      if (block) return block;
+    }
+  }
+
   private result(question: string, at: string, scope: boolean): Resolution {
     const ok =
       this.checked?.ok === true && scope && Date.parse(at) < (this.checked.expires ?? 0) * 1000;
+    if (ok) {
+      const block = this.chainBlock(question, at);
+      if (block) return block;
+    }
     return {
       question,
+      ...(ok ? { authorities: [...new Set(this.checked?.path)] } : {}),
       path: [
         {
           at: "The principal’s federation anchor",

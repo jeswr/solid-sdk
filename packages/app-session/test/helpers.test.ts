@@ -77,6 +77,23 @@ it("reads a minimal public profile without a display name or photo", async () =>
   expect(fetch).toHaveBeenCalled();
 });
 
+it.each([
+  ["https://images.example/a.png", "https://images.example/a.png"],
+  ["http://images.example/a.png", undefined],
+  ["https://user:pass@images.example/a.png", undefined],
+  ["https://user@images.example/a.png", undefined],
+  ["data:image/png;base64,AAAA", undefined],
+  ["javascript:alert(1)", undefined],
+  ["not a url", undefined],
+  [null, undefined],
+])("accepts only an absolute HTTPS avatar without credentials: %s", async (photo, expected) => {
+  vi.spyOn(Agent.prototype, "photoUrl", "get").mockReturnValue(photo);
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response("", { headers: { "content-type": "text/turtle" } }),
+  );
+  expect((await readProfile(WEB_ID, fetch)).avatarUrl).toBe(expected);
+});
+
 it("normalizes a storage root without a slash and omits a missing display name", () => {
   expect(
     deriveSession({
@@ -121,6 +138,9 @@ it("the public testing helper supports subscriptions, empty events, transport an
   expect(first).toHaveBeenCalledTimes(1);
   expect(await fake.auth.identity()).toBeNull();
   expect(await (await fake.auth.fetch("https://storage.example/")).text()).toBe("private files");
+  expect(await (await fake.auth.nonInteractiveFetch("https://storage.example/")).text()).toBe(
+    "private files",
+  );
   // Account-pinned reads use the same transport mock as the default fetch.
   const pinned = fake.auth.fetchFor({ webId: WEB_ID, issuer: identity.issuer });
   expect(pinned).toBe(fake.auth.fetch);
