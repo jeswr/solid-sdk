@@ -386,7 +386,8 @@ export function createLinkStore(
     if (previous.pendingCreate && byKey.get(previous.pendingCreate.key)?.podUrl === url)
       byKey.delete(previous.pendingCreate.key);
     byPod.delete(url);
-    // byPod and docOf are always set and cleared together.
+    // byPod and docOf are set and cleared together; a missing entry is still a no-op here
+    // (the lookup of an absent document yields no member set).
     docMembers.get(docOf.get(url) as string)?.delete(url);
     docOf.delete(url);
   }
