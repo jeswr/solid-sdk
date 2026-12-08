@@ -50,6 +50,8 @@ export type {
   LoginOptions,
   PodAuth,
   PodAuthOptions,
+  RefreshTokenGrant,
+  RefreshTokenStore,
   StorageDiscovery,
 } from "./types.js";
 export {

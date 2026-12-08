@@ -16,11 +16,16 @@ import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
   MOBILE_REDIRECT_URI,
+  refreshTokenGrantKey,
+  SecureStoreError,
+  type SecureStorePlugin,
   USER_CANCELLED,
 } from "@jeswr/suite-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_ID_URL } from "../src/lib/urls";
 import {
+  NATIVE_UNLOCK_KEY,
+  nativeUnlockEnabled,
   SolidBackend,
   type SolidBackendOptions,
   signInDiagnostic,
@@ -40,7 +45,39 @@ const nativeBindings = vi.hoisted(() => {
               new Error(`"SuiteAuthSession.${String(property)}()" is not implemented on android`),
             ),
   });
-  return { authSessionPlugin };
+  // The same proxy shape for SuiteSecureStore, over an in-memory store with S3 versions.
+  const items = new Map<string, { value: string; version: number; userPresence: boolean }>();
+  const store = {
+    takeMigrationNotice: vi.fn(async () => ({ signInAgain: false })),
+    status: vi.fn(async () => ({ available: true, userPresence: true, hardwareBacked: true })),
+    get: vi.fn(async ({ key }: { key: string }) => ({
+      value: items.get(key)?.value ?? null,
+      version: items.get(key)?.version ?? 0,
+    })),
+    set: vi.fn(
+      async (options: { key: string; value: string; userPresence: boolean; version: number }) => {
+        const version = options.version + 1;
+        items.set(options.key, { ...options, version });
+        return { version };
+      },
+    ),
+    remove: vi.fn(async ({ key }: { key: string }) => {
+      items.delete(key);
+      return {};
+    }),
+    clear: vi.fn(async () => ({})),
+    cancel: vi.fn(async () => ({})),
+  };
+  const secureStorePlugin = new Proxy(store, {
+    get: (target, property) =>
+      property in target
+        ? target[property as keyof typeof target]
+        : () =>
+            Promise.reject(
+              new Error(`"SuiteSecureStore.${String(property)}()" is not implemented on android`),
+            ),
+  });
+  return { authSessionPlugin, secureStorePlugin, secureItems: items, secureStore: store };
 });
 vi.mock("@jeswr/suite-native/capacitor", () => nativeBindings);
 
@@ -406,6 +443,100 @@ describe("native Solid shell over pod-auth", () => {
     expect(h.auth.logout).not.toHaveBeenCalled();
   });
 
+  describe("refresh token in the platform secure store (MOB-P4 S12)", () => {
+    const grant = {
+      issuer: alice.issuer,
+      webId: alice.webId,
+      clientId: CLIENT_ID_URL,
+      grant: "c".repeat(64),
+    };
+    const storeOf = (h: ReturnType<typeof harness>) => {
+      h.backend.restore();
+      const tokens = h.config().refreshTokens;
+      if (!tokens) throw new Error("Expected a refresh-token store");
+      return tokens;
+    };
+
+    it("hands pod-auth a store over the registered SuiteSecureStore binding", async () => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", { getItem: () => null });
+      nativeBindings.secureItems.clear();
+      const tokens = storeOf(nativeHarness());
+      await tokens.set(grant, "refresh-token");
+      const key = await refreshTokenGrantKey(grant);
+      expect([...nativeBindings.secureItems.keys()]).toEqual([key]);
+      expect(nativeBindings.secureItems.get(key)).toMatchObject({ userPresence: false });
+      expect(await tokens.get(grant)).toBe("refresh-token");
+      await tokens.delete(grant);
+      expect(nativeBindings.secureStore.remove).toHaveBeenCalledWith({ key });
+      expect(nativeBindings.secureItems.size).toBe(0);
+    });
+
+    it.each([
+      ["on", true],
+      ["off", false],
+      [null, false],
+    ])("gates the token when the unlock preference is %s", async (preference, gated) => {
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => (key === NATIVE_UNLOCK_KEY ? preference : null),
+      });
+      nativeBindings.secureItems.clear();
+      await storeOf(nativeHarness()).set(grant, "refresh-token");
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        gated,
+      );
+    });
+
+    it("treats unreadable preference storage as unlock off", () => {
+      vi.stubGlobal("localStorage", {
+        getItem: () => {
+          throw new Error("blocked");
+        },
+      });
+      expect(nativeUnlockEnabled()).toBe(false);
+    });
+
+    it("loads the binding once, on first use, and retries a failed load", async () => {
+      const plugin = { ...nativeBindings.secureStore };
+      const load = vi
+        .fn<() => Promise<SecureStorePlugin>>()
+        .mockRejectedValueOnce(new Error("not yet"))
+        .mockResolvedValue(plugin);
+      const h = nativeHarness({ loadSecureStorePlugin: load, unlockEnabled: () => true });
+      const tokens = storeOf(h);
+      expect(load).not.toHaveBeenCalled();
+      nativeBindings.secureItems.clear();
+      await expect(tokens.set(grant, "refresh-token")).rejects.toMatchObject({ code: "failed" });
+      expect(nativeBindings.secureItems.size).toBe(0);
+      await tokens.set(grant, "refresh-token");
+      expect(await tokens.get(grant)).toBe("refresh-token");
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(nativeBindings.secureItems.get(await refreshTokenGrantKey(grant))?.userPresence).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      "cancelled",
+      "background",
+      "lockout",
+    ] as const)("a %s unlock during sign-in keeps the stored session and never logs in", async (code) => {
+      const h = nativeHarness();
+      h.auth.restore.mockRejectedValue(new Error("storage", { cause: new SecureStoreError(code) }));
+      await expect(h.backend.signIn({ webId: alice.webId })).rejects.toMatchObject({
+        code: "cancelled",
+      });
+      expect(h.auth.login).not.toHaveBeenCalled();
+      expect(h.auth.logout).not.toHaveBeenCalled();
+      expect(h.auth.retireIfOwnedBy).not.toHaveBeenCalled();
+      // Unlocking on the next attempt restores the same session.
+      h.auth.restore.mockResolvedValue(alice);
+      expect((await h.backend.restore())?.webId).toBe(alice.webId);
+      expect(h.auth.login).not.toHaveBeenCalled();
+    });
+  });
+
   it("keeps the web popup path without loading native bindings", async () => {
     const h = nativeHarness({ isNativeApp: () => false });
     h.auth.login.mockImplementation(async (_hint, options) => {
@@ -422,6 +553,7 @@ describe("native Solid shell over pod-auth", () => {
       allowInsecureLoopback: false,
     });
     expect(h.config()).not.toHaveProperty("nativeRedirect");
+    expect(h.config()).not.toHaveProperty("refreshTokens");
     expect(h.openPopup).toHaveBeenCalledExactlyOnceWith("https://suite.example/auth/callback.html");
     expect(h.popup.getCode).toHaveBeenCalledOnce();
     expect(h.popup.close).toHaveBeenCalledOnce();

@@ -4,6 +4,7 @@
 "use client";
 
 import type { FetchForOptions } from "@jeswr/pod-auth";
+import { isUnlockRefused } from "@jeswr/suite-native";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
@@ -339,9 +340,26 @@ export function AccountsProvider({
     }
   };
   const active = state.accounts.find((a) => a.id === state.activeId) ?? null;
-  const reauth = () => {
+  const reauth = async () => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
-    if (!account) return Promise.reject(new SignInError("unavailable"));
+    if (!account) throw new SignInError("unavailable");
+    const backend = backends.find((item) => item.kind === account.kind);
+    if (backend && !sessions.current.has(account.id) && retiring.current.size === 0) {
+      // Unlock: a cold restore that could not finish (an unlock refused on native, MOB-P4 S12,
+      // or a transient failure) is retried first, so the stored session returns without a new
+      // authorization. A refused unlock stops here, never signing in over the stored session.
+      const revision = generation.current;
+      const restored = await backend.restore().catch((error: unknown) => {
+        if (isUnlockRefused(error)) throw new SignInError("cancelled");
+        return null;
+      });
+      if (restored?.id === account.id && revision === generation.current) {
+        ++generation.current;
+        sessions.current.set(restored.id, backend);
+        dispatch({ type: "remember", account: restored });
+        return restored;
+      }
+    }
     return signInWith(
       account.kind,
       account.issuer ? { issuer: account.issuer } : { webId: account.webId },

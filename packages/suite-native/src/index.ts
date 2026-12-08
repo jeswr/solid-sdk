@@ -47,6 +47,14 @@ export {
   validatePredecessorOrigins,
 } from "./predecessor-origins.js";
 export {
+  createRefreshTokenStore,
+  isUnlockRefused,
+  type RefreshTokenGrant,
+  type RefreshTokenStore,
+  type RefreshTokenStoreOptions,
+  refreshTokenGrantKey,
+} from "./refresh-tokens.js";
+export {
   createSecureStore,
   type RefreshTokenIdentity,
   refreshTokenKey,

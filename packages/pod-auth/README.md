@@ -687,6 +687,42 @@ and storage failures reject after cleanup has been attempted and the event emitt
 outside the auth namespace is preserved. Local logout does not sign out the OP browser session.
 Listen for `logout` to clear application capability caches. A subsequent login can select another account.
 
+### Refresh tokens in a separate store (`refreshTokens`, MOB-P4 S12)
+
+A native app passes `refreshTokens: { get, set, delete }` (for the Capacitor suite,
+`createRefreshTokenStore` from `@jeswr/suite-native`, over the platform secure store). Each call
+receives a `RefreshTokenGrant`: `{ issuer, webId, clientId }` plus `grant`, the lowercase hex SHA-256
+of the stored credential tuple, which separates independent grants of one account and survives
+rotation. Without the option nothing changes: records keep their refresh token, as on the web.
+
+With it, every record in `storage.sessions` is written without `refreshToken`. The token is written
+first, then the record, so a failed write never leaves a record whose token belongs to another write.
+The DPoP key pair is validated before the token is read, and only reads that need a refresh read it:
+`remembered()` and the restore presence check never do, so a refused unlock prompts at most once per
+restore.
+
+Records that still carry a token (written before the option was set) are moved once per instance,
+before the first read (presence checks included). The move covers every catalogued grant, including
+superseded grants and other login contexts that are never restored, so no token stays beside its
+DPoP key in `storage.sessions`. For each record it checks the store for that grant: a token already
+there wins over the record's copy (left by an interrupted earlier move, or a rotation that
+committed first). Otherwise it writes the record's token. Either way it then rewrites the record
+without the token. The check reads that grant's own, normally empty, entry, so it prompts only after
+an interrupted move of a gated token. A record that cannot move keeps its token, and the read that
+needs it retries the move and reports any failure. Logout reads a token in place without moving it.
+
+If the token store cannot write a rotated token, the session ends, exactly as a failed
+`storage.sessions` write does: the issuer has already consumed the old token. Signing out revokes
+each grant, so it must read the token: a native store may ask to unlock first, and a cancelled
+unlock purges the grant locally without revoking it.
+
+A token store error propagates as a storage failure (`restore()` rejects with the store's own error)
+and deletes nothing: the pointer, record and token stay, and no `expired` event fires, so the user is
+signed out but can unlock and restore later. Logout and retirement still purge a grant whose token
+cannot be read, without revoking it. `get` resolving `null` means the token is gone: that grant is
+discarded like any unusable credential. Deleting a grant (logout, `invalid_grant`, a rejected login,
+an invalid record) deletes its token too.
+
 Use `retireIfOwnedBy(identity)` when rejecting an earlier login/restore result. Pass the original
 credential-free identity snapshot (or its `{ webId, issuer, grantId }` fields): an account comparison
 alone cannot distinguish a newer sign-in for the same WebID. OIDC identities now include an opaque

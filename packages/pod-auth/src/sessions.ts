@@ -8,7 +8,7 @@ import {
   type RefreshSessionRecord,
   withLock,
 } from "@jeswr/reactive-authentication";
-import { protectStore, scopedStore } from "./kv.js";
+import { protectStore, protectTokens, scopedStore } from "./kv.js";
 import { secureUrl } from "./options.js";
 import type {
   GrantOwner,
@@ -16,6 +16,8 @@ import type {
   KvStore,
   LoginHint,
   PodAuthOptions,
+  RefreshTokenGrant,
+  RefreshTokenStore,
 } from "./types.js";
 
 /** Public metadata only. The engine key locates the credential; it contains no token or key material. */
@@ -53,6 +55,8 @@ interface Install {
   key: string;
   grantId?: string;
   credential?: string;
+  /** The installed credential's account, so a rejection also deletes its refresh token. */
+  account?: Pick<Account, "webId" | "issuer" | "clientId">;
   previous?: Account;
   alias?: string;
 }
@@ -92,6 +96,36 @@ export function memoryStore<T extends {} = {}>(): KvStore<T> {
 /** Scope grants by issuer/WebID/client and DPoP key; contexts alias only the same grant. */
 export function sessionStorage(raw: KvStore, namespace: string, options: PodAuthOptions) {
   const store = protectStore(scopedStore(raw, namespace + ":sessions"));
+  /** MOB-P4 S12: with a token store, stored records omit `refreshToken`; the store holds it. */
+  const tokens =
+    options.refreshTokens === undefined ? undefined : protectTokens(options.refreshTokens);
+  type Stored = Pick<Account, "credential" | "webId" | "issuer" | "clientId">;
+  const tokenGrant = async (account: Stored): Promise<RefreshTokenGrant> => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(account.credential),
+    );
+    return {
+      issuer: account.issuer,
+      webId: account.webId,
+      clientId: account.clientId,
+      grant: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+        "",
+      ),
+    };
+  };
+  /** Deletes a stored credential and, with a token store, its refresh token. */
+  const drop = async (account: Stored) => {
+    await store.removeItem(account.credential);
+    if (tokens !== undefined) await tokens.delete(await tokenGrant(account));
+  };
+  /** Token first: a record without its token reads as missing, never as another grant's. */
+  const persist = async (account: Stored, record: RefreshSessionRecord) => {
+    if (tokens === undefined) return await store.setItem(account.credential, record);
+    await tokens.set(await tokenGrant(account), record.refreshToken);
+    const { refreshToken: _token, ...rest } = record;
+    await store.setItem(account.credential, rest);
+  };
   const transient = new Map<string, RefreshSessionRecord>();
   const cache = memoryStore<DPoPTokenCacheEntry>();
   const knownGrants = new Set<string>();
@@ -213,8 +247,9 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         privateKey.extractable ||
         !es256(publicKey, "public", "verify") ||
         !publicKey.extractable ||
-        typeof record.refreshToken !== "string" ||
-        record.refreshToken.length === 0 ||
+        // A token-store record carries no token, unless it predates the store (migrated on read).
+        ((tokens === undefined || record.refreshToken !== undefined) &&
+          (typeof record.refreshToken !== "string" || record.refreshToken.length === 0)) ||
         record.identity?.webId !== account.webId ||
         record.identity.issuer !== account.issuer ||
         record.authorizationServer.issuer !== account.issuer ||
@@ -240,23 +275,100 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       return false;
     }
   };
-  const sessions: KvStore<RefreshSessionRecord> = {
-    getItem: async (key) => {
-      // Reauthorization authorizes instead of redeeming the one stored credential it replaces.
-      if (rawReads === 0 && attempt?.bypass === key) return null;
-      const memory = transient.get(key);
-      if (memory !== undefined) return memory;
-      const account = (await catalog()).find((a) => a.key === key);
-      if (account === undefined) return null;
-      const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
-      if (record === null) return null;
-      if (!(await valid(record, account))) {
-        await store.removeItem(account.credential);
-        return null;
+  /**
+   * Moves a token stored before the token store existed there, then deletes it here. A token the
+   * store already holds for that grant wins (an interrupted earlier move, or a rotation that
+   * committed first). Returns the token now in force.
+   */
+  const migrate = async (
+    to: RefreshTokenStore,
+    account: Stored,
+    record: RefreshSessionRecord,
+  ): Promise<string> => {
+    const grant = await tokenGrant(account);
+    let token = await to.get(grant);
+    if (token === null) {
+      token = record.refreshToken;
+      await to.set(grant, token);
+    }
+    const { refreshToken: _token, ...rest } = record;
+    await store.setItem(account.credential, rest);
+    return token;
+  };
+  let migration: Promise<void> | undefined;
+  /**
+   * Review M1: once per instance, before the first native read, move every catalogued record's
+   * legacy token, including superseded grants and other contexts that are never restored, so no
+   * refresh token stays beside its DPoP key in `storage.sessions`. A record that cannot move now
+   * keeps its token, and the read that needs it moves it (or reports why not).
+   */
+  const migrateAll = async (to: RefreshTokenStore) => {
+    migration ??= withLock(namespace + ":catalog", async () => {
+      const seen = new Set<string>();
+      for (const account of await catalog()) {
+        if (seen.has(account.credential)) continue;
+        seen.add(account.credential);
+        const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
+        if (record?.refreshToken === undefined || !(await valid(record, account))) continue;
+        try {
+          await migrate(to, account, record);
+        } catch {
+          // Left in place for the read that needs it.
+        }
       }
-      knownGrants.add(await grantOf(record));
-      return record;
-    },
+    });
+    try {
+      await migration;
+    } catch {
+      // The catalog could not be read: the read that follows reports it; the next one retries.
+      migration = undefined;
+    }
+  };
+  /**
+   * Loads a stored grant. `unlock: false` checks presence only: it never reads the token store, so
+   * a presence check cannot prompt for (or be refused) an unlock.
+   */
+  const load = async (key: string, unlock: boolean): Promise<RefreshSessionRecord | null> => {
+    if (tokens !== undefined && rawReads === 0) await migrateAll(tokens);
+    // Reauthorization authorizes instead of redeeming the one stored credential it replaces.
+    if (rawReads === 0 && attempt?.bypass === key) return null;
+    const memory = transient.get(key);
+    if (memory !== undefined) return memory;
+    const account = (await catalog()).find((a) => a.key === key);
+    if (account === undefined) return null;
+    const record = (await store.getItem(account.credential)) as RefreshSessionRecord | null;
+    if (record === null) return null;
+    if (!(await valid(record, account))) {
+      await drop(account);
+      return null;
+    }
+    knownGrants.add(await grantOf(record));
+    if (tokens === undefined || !unlock) return record;
+    const grant = await tokenGrant(account);
+    if (record.refreshToken !== undefined) {
+      // The eager move could not move this one: retry, reporting a failure this time.
+      // Logout and retirement only revoke, so they read it in place.
+      if (rawReads > 0) return record;
+      return { ...record, refreshToken: await migrate(tokens, account, record) };
+    }
+    let token: string | null;
+    try {
+      token = await tokens.get(grant);
+    } catch (error) {
+      // Logout and retirement still purge a grant whose token cannot be read (a cancelled unlock),
+      // only without revoking it. Every other read keeps the grant and reports the failure.
+      if (rawReads > 0) return null;
+      throw error;
+    }
+    if (token === null) {
+      // The token store lost the token (S8): this grant can never refresh again.
+      await store.removeItem(account.credential);
+      return null;
+    }
+    return { ...record, refreshToken: token };
+  };
+  const sessions: KvStore<RefreshSessionRecord> = {
+    getItem: async (key) => await load(key, true),
     setItem: async (key, record) =>
       await withLock(namespace + ":catalog", async () => {
         const webId = record.identity?.webId;
@@ -298,6 +410,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
             key,
             grantId,
             credential,
+            account: { webId, issuer, clientId },
             ...(previous === undefined ? {} : { previous }),
             ...(alias === undefined ? {} : { alias }),
           });
@@ -305,7 +418,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         accounts.set(key, { ...account, credential });
         // Catalog first: a failed credential write is discoverable for later cleanup, never usable.
         await store.setItem("accounts", [...accounts.values()]);
-        await store.setItem(credential, record);
+        await persist({ ...account, credential }, record);
         knownGrants.add(grantId);
         transient.delete(key);
       }),
@@ -325,7 +438,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
         attempt.installs.push({ key, previous: account, alias });
         return;
       }
-      await store.removeItem(account.credential);
+      await drop(account);
     },
   };
   /** Removes only this attempt's grants and restores what they displaced. Caller holds the lock. */
@@ -337,7 +450,8 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
       // Memory copies only; a durable record the attempt displaced is restored below.
       transient.delete(install.key);
       await cache.removeItem(install.key);
-      if (install.credential !== undefined) await store.removeItem(install.credential);
+      if (install.credential !== undefined)
+        await drop({ ...install.account!, credential: install.credential });
       if (install.credential !== undefined || install.previous !== undefined) {
         // Another context may have replaced this key since; never restore over its newer grant.
         // The displaced grant's cleanup alias goes only once the grant is reachable by its key again.
@@ -435,7 +549,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
           entry.superseded !== true &&
           entry.webId === account.webId &&
           entry.issuer === account.issuer &&
-          (await sessions.getItem(entry.key)) !== null
+          (await load(entry.key, false)) !== null
         )
           return true;
       }
@@ -456,7 +570,7 @@ export function sessionStorage(raw: KvStore, namespace: string, options: PodAuth
     keys: async () => (await catalog()).map((a) => a.key),
     clear: async () => {
       transient.clear();
-      for (const account of await catalog()) await store.removeItem(account.credential);
+      for (const account of await catalog()) await drop(account);
       await store.removeItem("accounts");
       await store.removeItem("active");
       await store.removeItem("owner");

@@ -55,3 +55,17 @@ grant ID. Pod-auth retains responsibility for deciding whether those fields auth
 retirement of a matching stored owner. This change neither adds nor removes that authority;
 any change to that policy requires a maintainer decision. In the current pod-auth implementation,
 an omitted grant ID returns `missing-grant`.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+## Native refresh token and unlock (MOB-P4 S12)
+
+On native builds the backend passes pod-auth `refreshTokens`, suite-native's adapter over the
+`SuiteSecureStore` plugin (loaded lazily on first use). The web keeps IndexedDB. The token is
+gated behind Face ID, a fingerprint or the passcode when the device supports user presence and
+the `suite:native-unlock` preference is `on` (default off; no settings toggle exists yet).
+
+A refused unlock (`cancelled`, `background`, `lockout`) makes the cold restore reject, so the
+remembered row shows as expired and nothing is signed out. "Sign in again" (`reauth`) first
+retries the restore for that row, which shows the unlock prompt again and adopts the stored
+session without a new authorization; a second refusal rejects with `cancelled` and never
+falls through to a login over the stored grant. Any other outcome continues to sign-in.
