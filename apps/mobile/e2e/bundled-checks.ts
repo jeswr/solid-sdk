@@ -531,7 +531,7 @@ export function checkClientNavigation(step: ClientNavigation, label: string): st
 export interface OfflineStart {
   airplaneMode: string;
   reverseRemoved: boolean;
-  /** navigator.onLine on the welcome page; must be false. */
+  /** navigator.onLine on the cold-start page; must be false. */
   onLine: unknown;
   /** Outcome of a page fetch to an outside origin and to the pod server; both must fail. */
   externalFetch: unknown;
@@ -540,10 +540,15 @@ export interface OfflineStart {
   signInPath: string;
   webIdForm: boolean;
   updateScreen: boolean;
-  sameDocument: boolean;
+  /** The cold-start page rendered its signed-out state from the bundle. */
+  startRendered: boolean;
 }
 
-/** E4 §6: a cold start with networking disabled reaches the sign-in card, with no update screen. */
+/**
+ * E4 §6: a cold start with networking disabled renders the native entry (`/` redirects to
+ * `/drive/my/` in the native build, see apps/suite/scripts/build-native.mjs) from the bundle, and
+ * the sign-in card loads offline too, with no update screen.
+ */
 export function checkOfflineStart(value: OfflineStart): string[] {
   const failures: string[] = [];
   if (value.airplaneMode !== "1" || !value.reverseRemoved)
@@ -551,12 +556,11 @@ export function checkOfflineStart(value: OfflineStart): string[] {
   if (value.onLine !== false) failures.push("The WebView still reported navigator.onLine");
   if (value.externalFetch !== "failed" || value.podFetch !== "failed")
     failures.push("A network fetch succeeded during the offline cold start");
-  if (!/^\/welcome\/?$/.test(value.startPath))
-    failures.push("Cold start did not reach the welcome page");
+  if (!/^\/drive\/my\/?$/.test(value.startPath) || !value.startRendered)
+    failures.push("Cold start did not render the native entry page");
   if (!/^\/signin\/?$/.test(value.signInPath) || !value.webIdForm)
     failures.push("Offline cold start did not reach the sign-in card");
   if (value.updateScreen) failures.push("Startup check showed the update screen");
-  if (!value.sameDocument) failures.push("Reaching sign-in reloaded the document");
   return failures;
 }
 

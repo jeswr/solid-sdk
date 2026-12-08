@@ -346,9 +346,11 @@ MOB-P3c and the hostile local-file tests of MOB-07b (P3-BUNDLED-EXPORT E4-E6, §
    refusals come from the native sub-frame 403 and media-only MIME filter alone.
 10. **Offline cold start** (before sign-in). Remove the 8443 reverse (confirmed absent from
     `adb reverse --list`), enable airplane mode (confirmed by `airplane_mode_on`), clear the
-    app's data and launch it. From `/` the bundle must reach `/welcome`, and its "Sign in" link
-    must reach the WebID sign-in card (its form present) in the same document, with no update
-    screen and no CSP violation. The WebView must report `navigator.onLine === false`, and
+    app's data and launch it. From `/` the bundle must reach the native entry, `/drive/my/`
+    (the native build's `/` redirects there; see `apps/suite/scripts/build-native.mjs`), and
+    render its signed-out state. That page has no sign-in link, so the driver then loads
+    `/signin`, which must show the WebID sign-in card (its form present) with no update screen
+    and no CSP violation. The WebView must report `navigator.onLine === false`, and
     `no-cors` fetches of `https://example.com/` and the pod origin must both fail. The driver
     then turns airplane mode off, restores the reverse and returns to `/signin` before sign-in.
     The spec's "You're offline. Connect to sign in." copy is not implemented in the suite yet, so

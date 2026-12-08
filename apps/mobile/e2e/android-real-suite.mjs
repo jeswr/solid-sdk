@@ -973,7 +973,6 @@ async function trustedRun(tlsDir) {
     await app.command("Page.enable");
     await app.command("Page.addScriptToEvaluateOnNewDocument", { source: CSP_RECORDER });
     await app.command("Page.navigate", { url: "https://localhost/" });
-    const signInLink = `[...document.querySelectorAll('a[href^="/signin"]')].find((a) => a.getClientRects().length)`;
     report.offlineTrail = { failures: [] };
     const trailProbe = setInterval(() => {
       app
@@ -984,17 +983,18 @@ async function trustedRun(tlsDir) {
         .catch(() => {});
     }, 2000);
     const start = await poll(
-      "offline welcome page",
+      "offline native entry page",
       () =>
         app.evaluate(`(() => {
-          if (!/^\\/welcome\\/?$/.test(location.pathname) || !${signInLink}) return false;
-          window.__mob07bNav = Math.random().toString(36).slice(2);
-          return { path: location.pathname, id: window.__mob07bNav, online: navigator.onLine };
+          if (!/^\\/drive\\/my\\/?$/.test(location.pathname)) return false;
+          const rendered = [...document.querySelectorAll('h1')].some((h) => h.textContent.trim() === 'Sign in to open your Drive');
+          return rendered && { path: location.pathname, rendered, online: navigator.onLine };
         })()`),
       60000,
     ).finally(() => clearInterval(trailProbe));
     report.offlineTrail = undefined;
-    await app.evaluate(`(${signInLink}.click(), true)`);
+    // The native entry has no sign-in link of its own; the sign-in route must also load offline.
+    await navigate("/signin");
     const signIn = await poll(
       "offline sign-in card",
       () =>
@@ -1003,7 +1003,6 @@ async function trustedRun(tlsDir) {
           return /^\\/signin\\/?$/.test(location.pathname) && !!form && {
             form: !!form,
             path: location.pathname,
-            id: window.__mob07bNav ?? null,
             updateScreen: !!document.querySelector('.native-update'),
             violations: window.__mob07bCsp ?? null,
           };
@@ -1032,7 +1031,7 @@ async function trustedRun(tlsDir) {
         signInPath: signIn.path,
         webIdForm: signIn.form === true,
         updateScreen: signIn.updateScreen,
-        sameDocument: start.id === signIn.id,
+        startRendered: start.rendered === true,
       }),
       ...checkNoViolations(signIn.violations, "the offline cold start"),
     ];
