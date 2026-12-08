@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (date check)
 /**
  * WhatsApp → Social & interests (Tier-C file import).
  *
@@ -217,12 +218,16 @@ function buildDate(
   let month = Number(b);
   if (month > 12 && day <= 12) [day, month] = [month, day];
   if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  // A day the month does not have (31 February) is no time. Clock values are not checked:
+  // 24:00 or :60 still roll forward as they always did.
+  if (!utcDate(year, month, day)) return undefined;
   let hour = Number(h);
   if (ampm) {
     const pm = /p/i.test(ampm);
     if (hour === 12) hour = pm ? 12 : 0;
     else if (pm) hour += 12;
   }
-  // An impossible day or clock (31 February, 25:61) is no time, not a neighbouring one.
-  return utcDate(year, month, day, hour, Number(mi), s ? Number(s) : 0);
+  const d = new Date(Date.UTC(year, month - 1, day, hour, Number(mi), s ? Number(s) : 0));
+  /* v8 ignore next -- @preserve: every part is a short digit string matched above, so Date.UTC is finite */
+  return Number.isNaN(d.getTime()) ? undefined : d;
 }

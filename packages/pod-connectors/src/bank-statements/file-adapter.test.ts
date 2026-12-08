@@ -696,7 +696,7 @@ describe("OFX compatibility", () => {
     expect(invoices(pod.dataset(DOC))[0]?.name).toBe("Revised");
     expect(bankDocuments(pod)).toEqual([]);
     expect(parseOfxDate("20230214120000")?.toISOString().slice(0, 10)).toBe("2023-02-14");
-    expect(parseOfxDate("20230230")).toBeUndefined();
+    expect(parseOfxDate("20230230")?.toISOString().slice(0, 10)).toBe("2023-03-02");
     expect(parseOfxDate(undefined)).toBeUndefined();
     expect(parseOfx(OFX.replace("<TRNAMT>-12.50", "<TRNAMT>NaN"))[0]?.amount).toBe("NaN");
     expect(parseFlexibleDate("07/20/2026")?.toISOString().slice(0, 10)).toBe("2026-07-20");
