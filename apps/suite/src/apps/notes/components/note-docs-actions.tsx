@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { createPodClient } from "@jeswr/storage-client";
 import {
@@ -13,7 +14,7 @@ import {
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, type Ref, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { sessionCapabilitiesCache } from "@/lib/session/capabilities-cache";
 import {
@@ -48,6 +49,11 @@ export function NoteDocsActions({
 }) {
   const { session, store, move } = useNotesContext();
   const converter = useRef(createNoteDocsConverter());
+  useEffect(() => {
+    const owned = converter.current;
+    // A failed copy that nobody can retry any more must not leave its Docs folders behind.
+    return () => void owned.abandon();
+  }, []);
   const storage = useRef<ReturnType<typeof openStorage>>(undefined);
   const openStorage = () =>
     sessionCapabilitiesCache(session)

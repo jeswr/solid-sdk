@@ -286,7 +286,11 @@ save has finished, cleanup runs in the background and conditionally deletes olde
 versions, keeping the newest 50; the version the same save just captured is never deleted,
 even when a skewed device clock dates it oldest. Naming a
 version protects it from cleanup. Interrupted uploads or cleanup may leave unlisted JSON
-files; cleanup is best effort and never fails a published workbook save.
+files; cleanup is best effort and never fails a published workbook save. Each cleanup also
+removes up to twenty such orphans: a file named as a capture names its snapshot, with no
+sidecar in the listing or on a second look, whose name and `Last-Modified` are both at least
+seven days old, deleted only against its strong ETag. A pod that reports no `Last-Modified`
+keeps them.
 
 File > Version history opens a side panel (a dialog on phones) with independent read-only engine previews.
 Viewers can browse and copy into a new spreadsheet. Editors can name current or earlier

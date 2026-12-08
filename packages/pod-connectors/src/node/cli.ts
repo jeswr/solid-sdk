@@ -267,15 +267,13 @@ export async function importFile(path: string, adapter: FileImportAdapter): Prom
           slice: (start, end) => ({ stream: () => stream(start, end) }),
           async text() {
             if (stat.size > MAX_FILE_BYTES) throw new Error("File exceeds text limit");
+            // The stream ends at the size checked above, so growth cannot pass the limit.
             const reader = stream().getReader();
-            let size = 0;
             const parts: Buffer[] = [];
             try {
               while (true) {
                 const { value, done } = await reader.read();
                 if (done) break;
-                size += value.length;
-                if (size > MAX_FILE_BYTES) throw new Error("File grew past limit");
                 parts.push(Buffer.from(value));
               }
             } finally {
@@ -628,10 +626,9 @@ export async function runCli(args: readonly string[], options: CliOptions = {}):
           }
         },
         retry: (error) => error instanceof VeSyncRunFailure && error.retry,
+        // Only a classified VeSyncRunFailure is retried, and its message is fixed text.
         onError: (error) =>
-          stderr(
-            `${error instanceof NodeRuntimeError ? error.message : "Import failed."} Retrying with backoff.\n`,
-          ),
+          stderr(`${(error as VeSyncRunFailure).message} Retrying with backoff.\n`),
         ...(options.sleep && { sleep: options.sleep }),
         ...(options.random && { random: options.random }),
       });

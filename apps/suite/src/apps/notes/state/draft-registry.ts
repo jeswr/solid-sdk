@@ -9,6 +9,7 @@ const draft = z.object({
   body: z.string(),
   labels: z.array(z.string()),
   preserveCurrent: z.boolean().optional(),
+  restoredMentions: z.array(z.string()).optional(),
 });
 const optionalText = z.string().optional();
 const stored = draft.extend({

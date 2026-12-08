@@ -1,10 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// AUTHORED-BY Claude Fable 5.2
+
+import { de } from "@jeswr/suite-i18n";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsProvider, useAccounts } from "../src/shell/session/accounts-provider";
+import { EXTENSION_STILL_CONNECTED_NOTICE } from "../src/shell/session/extension-backend";
 import { onBeforeSignOut } from "../src/shell/session/sign-out-cleanup";
-import type { SessionBackend, SuiteAccount } from "../src/shell/session/types";
+import type { SessionBackend, SignOutNotice, SuiteAccount } from "../src/shell/session/types";
 import { OfflineProvider } from "../src/shell/sync/offline-provider";
 import { act, h, mount } from "./drive-ui-dom";
 
@@ -14,6 +19,12 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: notices.toast,
 }));
 
+const nativeCache = vi.hoisted(() => ({ purge: vi.fn() }));
+vi.mock("../src/lib/session/native-pod-cache", async (original) => {
+  const actual = await original<typeof import("../src/lib/session/native-pod-cache")>();
+  nativeCache.purge.mockImplementation(actual.purgeNativePodCache);
+  return { ...actual, purgeNativePodCache: nativeCache.purge };
+});
 vi.mock("next/navigation", () => ({ usePathname: () => "/search" }));
 // Supplied backends own these session tests; demo seeding loads unrelated application services.
 vi.mock("../src/shell/session/demo-backend", () => ({
@@ -63,12 +74,17 @@ function backend(account: SuiteAccount): SessionBackend {
 }
 beforeEach(() => {
   notices.toast.mockClear();
+  nativeCache.purge.mockClear();
   localStorage.clear();
   localStorage.setItem(
     "suite.accounts.v1",
     JSON.stringify({ activeId: "one", accounts: [one, two] }),
   );
   for (const id of ["one", "two", "removed"]) localStorage.setItem(`suite.recent.v1.${id}`, "[]");
+  for (const id of ["one", "two"]) {
+    localStorage.setItem(`suite.docs.starred.v1.${id}`, "[]");
+    localStorage.setItem(`suite.mail.account.v1.${id}`, "imported");
+  }
   localStorage.setItem(
     "suite.outbox.v1.one",
     JSON.stringify({
@@ -211,6 +227,11 @@ it("removes only the signed-out account's history and retains its pending outbox
   expect(accounts.active?.id).toBe("two");
   expect(localStorage.getItem("suite.recent.v1.one")).toBeNull();
   expect(localStorage.getItem("suite.recent.v1.two")).toBe("[]");
+  // Per-account app preferences go with the account; the other account keeps its own.
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.mail.account.v1.one")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.two")).toBe("[]");
+  expect(localStorage.getItem("suite.mail.account.v1.two")).toBe("imported");
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
@@ -284,6 +305,11 @@ it("clears every recent-items key on sign-out-all while preserving unsent change
   expect(accounts.status).toBe("signed-out");
   expect(accounts.accounts).toEqual([]);
   expect(Object.keys(localStorage).filter((key) => key.startsWith("suite.recent.v1."))).toEqual([]);
+  expect(
+    Object.keys(localStorage).filter(
+      (key) => key.startsWith("suite.docs.starred") || key.startsWith("suite.mail.account"),
+    ),
+  ).toEqual([]);
   expect(localStorage.getItem("suite.outbox.v1.one")).toBe(outbox);
 });
 
@@ -368,7 +394,7 @@ it.each(
 });
 
 function removable(account: SuiteAccount, restored: SuiteAccount | null = account) {
-  let expire = () => {};
+  let expire: (accountId?: string) => void = () => {};
   const session: SessionBackend = {
     ...backend(account),
     whenExpired: "remove",
@@ -380,8 +406,10 @@ function removable(account: SuiteAccount, restored: SuiteAccount | null = accoun
       };
     },
   };
-  return { session, expire: () => expire() };
+  return { session, expire: (accountId?: string) => expire(accountId) };
 }
+const tasksCacheKey = (account: SuiteAccount) =>
+  `suite.tasks.cache.v1.${account.webId}\u0000${account.storageUrl}`;
 
 it("removes an account whose backend cannot renew a lost session, instead of asking to sign in again", async () => {
   const first = backend(one);
@@ -411,6 +439,20 @@ it("removes an account whose backend cannot renew a lost session, instead of ask
   }
 });
 
+it("drops device-wide legacy preferences when the only account signs out", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: one.id, accounts: [one] }));
+  // Written by an older build and never migrated (Docs and Mail were not opened).
+  localStorage.setItem("suite.docs.starred", '["https://pod.example/private"]');
+  localStorage.setItem("suite.mail.account", "work");
+  await mount(h(AccountsProvider, { backends: [backend(one)], children: h(Probe) }));
+  expect(accounts.status).toBe("ready");
+  await act(() => accounts.signOut(one.id));
+  expect(accounts.accounts).toEqual([]);
+  expect(localStorage.getItem("suite.docs.starred")).toBeNull();
+  expect(localStorage.getItem("suite.mail.account")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBeNull();
+});
+
 it("signs out, rather than expiring, when the only account's unrenewable session is lost", async () => {
   localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
   const only = removable(two);
@@ -429,12 +471,16 @@ it("forgets a remembered account that its unrenewable backend did not restore", 
     "suite.accounts.v1",
     JSON.stringify({ activeId: two.id, accounts: [one, two] }),
   );
+  localStorage.setItem("suite.docs.starred", "[]");
   await mount(h(AccountsProvider, { backends: [first, gone.session], children: h(Probe) }));
   expect(accounts.accounts).toEqual([one]);
   expect(accounts.active).toEqual(one);
   expect(accounts.status).toBe("ready");
   expect(localStorage.getItem("suite.recent.v1.two")).toBeNull();
   expect(localStorage.getItem("suite.recent.v1.one")).toBe("[]");
+  expect(localStorage.getItem("suite.docs.starred.v1.two")).toBeNull();
+  expect(localStorage.getItem("suite.docs.starred.v1.one")).toBe("[]");
+  expect(localStorage.getItem("suite.docs.starred")).toBeNull();
   expect(gone.session.signOut).not.toHaveBeenCalled();
 });
 
@@ -477,4 +523,418 @@ it("offers grants only for an active account whose backend supports them, and fe
     "Sign in to continue",
   );
   expect(grant).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["a lost session", false],
+  ["a manual sign-out", true],
+])("keeps the WebID-keyed caches another account of the same person still uses after %s", async (_name, manual) => {
+  // The same person through the extension and through a Solid sign-in.
+  const twin: SuiteAccount = { ...one, id: `extension:${one.webId}`, kind: "extension" };
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: one.id, accounts: [one, twin] }),
+  );
+  localStorage.setItem(tasksCacheKey(one), "cached");
+  localStorage.setItem(`suite.recent.v1.${twin.id}`, "[]");
+  const solid = backend(one);
+  const extension = removable(twin);
+  await mount(h(AccountsProvider, { backends: [solid, extension.session], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([one, twin]);
+  if (manual) await act(() => accounts.signOut(twin.id));
+  else await act(async () => extension.expire());
+  expect(accounts.accounts).toEqual([one]);
+  expect(localStorage.getItem(`suite.recent.v1.${twin.id}`)).toBeNull();
+  expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
+  expect(nativeCache.purge).not.toHaveBeenCalled();
+  // The last account of that person takes the caches with it.
+  await act(() => accounts.signOut(one.id));
+  expect(localStorage.getItem(tasksCacheKey(one))).toBeNull();
+  expect(nativeCache.purge).toHaveBeenCalledWith(one.webId);
+});
+
+it("keeps the WebID-keyed caches of a live account when its twin was not restored", async () => {
+  const twin: SuiteAccount = { ...one, id: `extension:${one.webId}`, kind: "extension" };
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: one.id, accounts: [one, twin, two] }),
+  );
+  localStorage.setItem(tasksCacheKey(one), "cached");
+  localStorage.setItem(tasksCacheKey(two), "cached");
+  const gone: SessionBackend = { ...removable(twin, null).session };
+  await mount(h(AccountsProvider, { backends: [backend(one), gone], children: h(Probe) }));
+  // Both extension accounts are forgotten; only the one nobody else uses loses its caches.
+  expect(accounts.accounts).toEqual([one]);
+  expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
+  expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
+  expect(nativeCache.purge).toHaveBeenCalledExactlyOnceWith(two.webId);
+});
+
+it("removes only the account a backend names as lost", async () => {
+  const other: SuiteAccount = { ...two, id: "three", webId: "https://example.net/three#me" };
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: two.id, accounts: [two, other] }),
+  );
+  // One backend that holds two accounts: the first restored, the second signed in.
+  const shared = removable(two);
+  shared.session.signIn = async () => other;
+  const view = await mount(h(AccountsProvider, { backends: [shared.session], children: h(Probe) }));
+  await act(() => accounts.signInWith("extension", { webId: "" }));
+  expect(accounts.accounts).toEqual([two, other]);
+  await act(async () => shared.expire(two.id));
+  expect(accounts.accounts).toEqual([other]);
+  expect(accounts.status).toBe("ready");
+  expect(shared.session.signOut).toHaveBeenCalledExactlyOnceWith(two);
+  // Without a name, every session of the backend is gone.
+  await act(async () => shared.expire());
+  expect(accounts.accounts).toEqual([]);
+  await view.unmount();
+});
+
+it("releases the backend's session when a sign-in is discarded, unless an account still uses it", async () => {
+  const solid = backend(one);
+  const extension = { ...backend(two), discard: vi.fn() };
+  let finish!: (account: SuiteAccount) => void;
+  const pendingSignIn = () =>
+    new Promise<SuiteAccount>((resolve) => {
+      finish = resolve;
+    });
+  // Two remembered Solid accounts with no session here: signing one out is the account change.
+  const spare = (id: string): SuiteAccount => ({
+    ...one,
+    id,
+    webId: `https://example.org/${id}#me`,
+    storageUrl: `https://example.org/${id}/`,
+  });
+  const [first, second] = [spare("spare-a"), spare("spare-b")];
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: one.id, accounts: [first, second, one] }),
+  );
+  extension.restore = async () => null as never;
+  await mount(h(AccountsProvider, { backends: [solid, extension], children: h(Probe) }));
+  expect(accounts.accounts).toEqual([first, second, one]);
+
+  // An account is signed out while the extension's consent window is open. (A switch no longer
+  // discards a sign-in; the next test pins that.)
+  extension.signIn = vi.fn(pendingSignIn);
+  const discarded = accounts.signInWith("extension", { webId: "" });
+  await act(() => accounts.signOut(first.id));
+  finish(two);
+  await expect(discarded).rejects.toThrow("The account changed while signing in");
+  expect(extension.discard).toHaveBeenCalledExactlyOnceWith(two);
+  expect(accounts.accounts).toEqual([second, one]);
+
+  // Two sign-ins share the backend's one session: the earlier, discarded one leaves it to the later.
+  const finishers: ((account: SuiteAccount) => void)[] = [];
+  extension.signIn = vi.fn(
+    () =>
+      new Promise<SuiteAccount>((resolve) => {
+        finishers.push(resolve);
+      }),
+  );
+  const earlier = accounts.signInWith("extension", { webId: "" });
+  const later = accounts.signInWith("extension", { webId: "" });
+  for (const resolve of finishers) resolve(two);
+  await expect(earlier).rejects.toThrow("The account changed while signing in");
+  await act(async () => {
+    expect(await later).toEqual(two);
+  });
+  expect(extension.discard).toHaveBeenCalledOnce();
+  expect(accounts.accounts).toEqual([second, one, two]);
+
+  // A discarded re-sign-in of an account the provider lists keeps that account's session.
+  extension.signIn = vi.fn(pendingSignIn);
+  const again = accounts.signInWith("extension", { webId: "" });
+  await act(() => accounts.signOut(second.id));
+  finish(two);
+  await expect(again).rejects.toThrow("The account changed while signing in");
+  expect(extension.discard).toHaveBeenCalledOnce();
+  expect(accounts.isSignedInAccount?.(two.id)).toBe(true);
+  expect(accounts.accounts).toEqual([one, two]);
+});
+
+it("keeps an extension sign-in that completes after a switch, and releases nothing", async () => {
+  const other: SuiteAccount = { ...one, id: "other", webId: "https://example.org/other#me" };
+  const solid = backend(one);
+  solid.restoreAll = async () => [one, other];
+  const extension = { ...backend(two), discard: vi.fn() };
+  extension.restore = async () => null as never;
+  let finish!: (account: SuiteAccount) => void;
+  extension.signIn = vi.fn(
+    () =>
+      new Promise<SuiteAccount>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: one.id, accounts: [one, other] }),
+  );
+  await mount(h(AccountsProvider, { backends: [solid, extension], children: h(Probe) }));
+  const kept = accounts.signInWith("extension", { webId: "" });
+  // The person switches Solid accounts while the extension's consent window is open.
+  await act(() => accounts.switchTo(other.id));
+  expect(accounts.active?.id).toBe(other.id);
+  await act(async () => {
+    finish(two);
+    expect(await kept).toEqual(two);
+  });
+  expect(extension.discard).not.toHaveBeenCalled();
+  expect(accounts.accounts).toEqual([one, other, two]);
+  expect(accounts.active?.id).toBe(two.id);
+  for (const account of [one, other, two])
+    expect(accounts.isSignedInAccount?.(account.id)).toBe(true);
+});
+
+it("ends only the named account's session across a Solid backend and the extension", async () => {
+  // Two Solid accounts and one extension account, all signed in at once.
+  const other: SuiteAccount = { ...one, id: "other", webId: "https://example.org/other#me" };
+  let expireSolid: (accountId?: string) => void = () => {};
+  const solid: SessionBackend = {
+    ...backend(one),
+    restoreAll: async () => [one, other],
+    onExpired: (cb) => {
+      expireSolid = cb;
+      return () => {};
+    },
+  };
+  const extension = removable(two);
+  localStorage.setItem(
+    "suite.accounts.v1",
+    JSON.stringify({ activeId: two.id, accounts: [one, other, two] }),
+  );
+  localStorage.setItem(tasksCacheKey(one), "cached");
+  localStorage.setItem(tasksCacheKey(two), "cached");
+  await mount(h(AccountsProvider, { backends: [solid, extension.session], children: h(Probe) }));
+  expect(accounts.status).toBe("ready");
+  for (const account of [one, other, two])
+    expect(accounts.isSignedInAccount?.(account.id)).toBe(true);
+
+  // A Solid account expires: it stays listed for reauthentication; the others are untouched.
+  await act(async () => expireSolid(other.id));
+  expect(accounts.accounts).toEqual([one, other, two]);
+  expect(accounts.isSignedInAccount?.(other.id)).toBe(false);
+  expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+  expect(accounts.isSignedInAccount?.(two.id)).toBe(true);
+  expect(accounts.status).toBe("ready");
+
+  // A backend can only end its own accounts: another backend's ID is not acted on.
+  await act(async () => extension.expire(one.id));
+  await act(async () => expireSolid(two.id));
+  expect(accounts.accounts).toEqual([one, other, two]);
+  expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+  expect(accounts.isSignedInAccount?.(two.id)).toBe(true);
+  expect(extension.session.signOut).not.toHaveBeenCalled();
+
+  // The extension account is lost: it alone is removed, with its own caches.
+  await act(async () => extension.expire(two.id));
+  expect(accounts.accounts).toEqual([one, other]);
+  expect(extension.session.signOut).toHaveBeenCalledExactlyOnceWith(two);
+  expect(solid.signOut).not.toHaveBeenCalled();
+  expect(localStorage.getItem(tasksCacheKey(two))).toBeNull();
+  expect(localStorage.getItem(tasksCacheKey(one))).toBe("cached");
+  // Purged for the account leaving and again by its sign-out; never for another person.
+  expect(nativeCache.purge).toHaveBeenCalledWith(two.webId);
+  expect(nativeCache.purge).not.toHaveBeenCalledWith(one.webId);
+  expect(nativeCache.purge).not.toHaveBeenCalledWith(other.webId);
+  expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+});
+
+it("shows a backend's later sign-out notice until it is closed, in the catalog's words, without waiting for it", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  const extension = backend(two);
+  let finish!: (notice: SignOutNotice | undefined) => void;
+  const later = new Promise<SignOutNotice | undefined>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(extension.signOut).mockResolvedValue({ later });
+  await mount(h(AccountsProvider, { backends: [extension], children: h(Probe) }));
+  // Sign-out is done, and a new sign-in allowed, while the backend is still checking.
+  await act(() => accounts.signOut(two.id));
+  expect(accounts.status).toBe("signed-out");
+  expect(notices.toast).not.toHaveBeenCalled();
+  await act(() => accounts.signInWith("extension", { webId: "" }));
+  expect(accounts.status).toBe("ready");
+
+  await act(async () => finish(EXTENSION_STILL_CONNECTED_NOTICE));
+  expect(notices.toast).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    duration: Number.POSITIVE_INFINITY,
+    closeButton: true,
+    dismissible: true,
+  });
+  // The toaster renders it inside the language provider.
+  const shown = await mount(
+    h(I18nProvider, { locale: "de", children: notices.toast.mock.calls[0]?.[0] }),
+  );
+  expect(shown.host.textContent).toBe(de.account?.extensionStillConnected);
+  expect(shown.host.textContent).toContain("Revoke");
+  await shown.unmount();
+});
+
+it("shows nothing when a backend's later check finds nothing to say", async () => {
+  localStorage.setItem("suite.accounts.v1", JSON.stringify({ activeId: two.id, accounts: [two] }));
+  const extension = backend(two);
+  vi.mocked(extension.signOut).mockResolvedValue({ later: Promise.resolve(undefined) });
+  await mount(h(AccountsProvider, { backends: [extension], children: h(Probe) }));
+  await act(() => accounts.signOut(two.id));
+  await act(async () => {});
+  expect(notices.toast).not.toHaveBeenCalled();
+});
+
+describe("several accounts from one backend (SH-03)", () => {
+  const three: SuiteAccount = {
+    id: "three",
+    kind: "solid",
+    name: "Kit Moss",
+    webId: "https://example.net/three#me",
+    storageUrl: "https://example.net/three/",
+  };
+  function multi(initial: SuiteAccount[]) {
+    let expire: (accountId?: string) => void = () => {};
+    const signIn = vi.fn(async (hint: { webId: string } | { issuer: string }) => {
+      const found = initial.find((account) => "webId" in hint && account.webId === hint.webId);
+      if (!found) throw new Error("unknown");
+      return found;
+    });
+    const solid: SessionBackend = {
+      kind: "solid",
+      restore: async () => initial[0] ?? null,
+      restoreAll: vi.fn(async () => initial),
+      signIn,
+      signOut: vi.fn(async () => {}),
+      fetchFor: (account) => async () => new Response(account.id),
+      onExpired: (cb) => {
+        expire = cb;
+        return () => {};
+      },
+    };
+    return { solid, signIn, expire: (id?: string) => expire(id) };
+  }
+
+  it("restores every account, keeps the remembered active one, and ends only the expired one", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: three.id, accounts: [solidOne, three] }),
+    );
+    const m = multi([solidOne, three]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    expect(accounts.status).toBe("ready");
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+    // The inactive account expires: the active one stays ready.
+    await act(() => m.expire(one.id));
+    expect(accounts.status).toBe("ready");
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    expect(() => accounts.fetchFor?.(one)).toThrow("Sign in to continue");
+    expect(await (await accounts.fetch(three.storageUrl)).text()).toBe(three.id);
+    // Switching to it asks for reauthentication of that account only.
+    await act(() => accounts.switchTo(one.id));
+    expect(accounts.status).toBe("expired");
+    await act(() => accounts.switchTo(three.id));
+    expect(accounts.status).toBe("ready");
+    // The active account expires: only its session and its handles end.
+    const before = accounts.sessionVersion ?? 0;
+    await act(() => m.expire(three.id));
+    expect(accounts.status).toBe("expired");
+    expect(accounts.isActiveAccount(three.id, before)).toBe(false);
+    await expect(accounts.fetch(three.storageUrl)).rejects.toThrow("Sign in to continue");
+    // Reauthentication names the expired account's WebID, never a provider.
+    await act(async () => {
+      await accounts.reauth();
+    });
+    expect(m.signIn).toHaveBeenLastCalledWith({ webId: three.webId }, undefined);
+    expect(accounts.status).toBe("ready");
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+  });
+
+  it("adds an account while another stays signed in, and an expiry without an ID ends them all", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne] }),
+    );
+    const m = multi([solidOne, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    await act(async () => {
+      await accounts.add({ webId: three.webId });
+    });
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id, three.id]);
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(true);
+    await act(() => m.expire());
+    expect(accounts.isSignedInAccount?.(one.id)).toBe(false);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(false);
+    expect(accounts.status).toBe("expired");
+  });
+
+  it("keeps a sign-in that completes after a switch made while its window was open", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne, two] }),
+    );
+    const m = multi([solidOne, two, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne, two]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    let finish: (account: SuiteAccount) => void = () => {};
+    m.signIn.mockImplementationOnce(
+      () =>
+        new Promise<SuiteAccount>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let added: Promise<SuiteAccount> | undefined;
+    await act(async () => {
+      added = accounts.add({ webId: three.webId });
+    });
+    // The person switches accounts while the provider's window is still open.
+    await act(() => accounts.switchTo(two.id));
+    expect(accounts.active?.id).toBe(two.id);
+    await act(async () => {
+      finish(three);
+      await expect(added).resolves.toBe(three);
+    });
+    // The backend committed the session; the shell records it instead of reporting a failure.
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id, two.id, three.id]);
+    expect(accounts.active?.id).toBe(three.id);
+    expect(accounts.isSignedInAccount?.(three.id)).toBe(true);
+    expect(accounts.status).toBe("ready");
+    expect(m.solid.signOut).not.toHaveBeenCalled();
+  });
+
+  it("still discards a sign-in that completes after a sign-out", async () => {
+    const solidOne = { ...one };
+    localStorage.setItem(
+      "suite.accounts.v1",
+      JSON.stringify({ activeId: one.id, accounts: [solidOne, two] }),
+    );
+    const m = multi([solidOne, two, three]);
+    m.solid.restoreAll = vi.fn(async () => [solidOne, two]);
+    await mount(h(AccountsProvider, { backends: [m.solid], children: h(Probe) }));
+    let finish: (account: SuiteAccount) => void = () => {};
+    m.signIn.mockImplementationOnce(
+      () =>
+        new Promise<SuiteAccount>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let added: Promise<SuiteAccount> | undefined;
+    await act(async () => {
+      added = accounts.add({ webId: three.webId });
+    });
+    await act(async () => {
+      await accounts.signOut(two.id);
+    });
+    await act(async () => {
+      finish(three);
+      await expect(added).rejects.toThrow("The account changed while signing in");
+    });
+    expect(accounts.accounts.map((account) => account.id)).toEqual([one.id]);
+  });
 });

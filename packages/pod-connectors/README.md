@@ -2,6 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.2 -->
+<!-- AUTHORED-BY Claude Fable 5.2 (date policy notes) -->
 # @jeswr/pod-connectors
 
 > Experimental — AI-agent-generated. Security-critical; private until conformance is gate-green.
@@ -1284,7 +1285,10 @@ replacement is refused. New documents use create-only writes.
 the import (date-only values at UTC midnight). Rows outside the window are skipped and
 counted in `report.skipped`, so a corrupt export cannot spread rows across thousands of
 months (dates may otherwise use any year 0001-9999). Generic CSV and OFX keep their original
-date handling.
+date handling, including rolling a day the month does not have into the next month
+(`2026-02-30` is stored as 2 March), so their `#txn-` ids are unchanged. The one exception:
+an OFX date that rolls past year 9999 (`99999999`) has no `xsd:dateTime` form and is stored
+without a date.
 
 **Omitted bank fields.** solid-money's model has no fields for these, so they are not
 written (no hand-written accessors are added): Monzo Transaction ID (it still keys the
@@ -1665,7 +1669,10 @@ an appropriate term. The Apple Health document is a `health:HealthRecord`;
 workouts remain `schema:ExerciseAction` because the sector has no workout event
 class. Financial lines are `fin:TransactionRecord`, viewing events are
 `media:ListeningActivity`, books/games/conversation documents are
-`media:CreativeWork`, and WhatsApp messages are `social:Note`. Uber journey types
+`media:CreativeWork`, and WhatsApp messages are `social:Note`. Amazon order, Netflix
+viewing and WhatsApp message dates naming a day that does not exist (30 February, month 13)
+are stored without a date, never rolled into the next month; WhatsApp clock values are not
+checked. Uber journey types
 and all existing category/Type Index registration classes are preserved. See
 root `QUESTIONS.md` for conservative mappings where the spec leaves terms open.
 Sector mappings also carry the required shape properties: creative works have

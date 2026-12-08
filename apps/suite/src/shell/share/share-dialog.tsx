@@ -34,7 +34,7 @@ import {
   TooltipProvider,
   toast,
 } from "@jeswr/suite-ui";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { GroupsSession } from "../groups/client";
 import { GroupSharing } from "../groups/group-sharing";
 import {
@@ -43,7 +43,9 @@ import {
   shareRoleOptions,
   shareSubtitle,
 } from "../lib/share-options";
+import { useDisplayPreferences } from "../settings/display";
 import { RequiresOnline, useNeedsConnection } from "../sync/requires-online";
+import { RequestAccess } from "./request-access";
 import styles from "./share.module.css";
 import {
   type ShareCapabilities,
@@ -71,8 +73,54 @@ export interface ShareDialogProps {
   additionalAction?: { label: string; run: () => Promise<void> };
   onPeopleAdded?: (count: number) => void;
   useProfile?: (webId: string) => SharingProfile;
+  /**
+   * Called after a write that changed who has access (people, general access, groups or the
+   * additional action), even when the reload that follows fails, so callers can refresh
+   * listings. Not called for writes that were rejected before changing anything.
+   */
+  onSaved?: (change: ShareSaveEvent) => void;
+  /** The signed-in account's WebID: its row reads "(you)". */
+  selfWebId?: string;
+}
+/** AUTHORED-BY Claude Opus 5.5: what an `onSaved` notification changed. */
+export interface ShareSaveEvent {
+  url: string;
+  change: "people" | "general" | "group" | "additional";
 }
 const emptyProfile = () => ({ loading: false });
+/** AUTHORED-BY Claude Opus 5.5: how long the reload that confirms a write may take. */
+export const SAVE_RELOAD_TIMEOUT_MS = 15_000;
+/**
+ * The confirming reload after a write, bounded: a hung reload would otherwise hold the dialog
+ * open (the save guard blocks closing) and lock every control. Rejects on timeout even when the
+ * adapter ignores the abort signal.
+ */
+async function reloadWithin(adapter: SharingAdapter, url: string): Promise<SharingState> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Sharing reload timed out"));
+    }, SAVE_RELOAD_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([adapter.load(url, controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+/**
+ * Writes in flight, owned by the dialog (not by the content, whose load effect re-runs on Retry
+ * or after a group save): each write releases only its own hold, and group saves hold it too.
+ */
+interface SaveGuard {
+  busy(): boolean;
+  acquire(): () => void;
+  setGroupBusy(busy: boolean): void;
+}
+const focusable =
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
 export function ShareDialog(props: ShareDialogProps) {
   // Reset account-scoped rows before committing a render with a replacement adapter.
@@ -81,6 +129,35 @@ export function ShareDialog(props: ShareDialogProps) {
     setSession({ adapter: props.adapter, serial: session.serial + 1 });
   const [mobile, setMobile] = useState(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  // A save in flight holds the dialog open: closing would abandon it before it is confirmed.
+  const writes = useRef(0);
+  const groupBusy = useRef(false);
+  const [blocked, setBlocked] = useState(false);
+  const guard = useMemo<SaveGuard>(() => {
+    const sync = () => setBlocked(writes.current > 0 || groupBusy.current);
+    return {
+      busy: () => writes.current > 0 || groupBusy.current,
+      acquire() {
+        writes.current += 1;
+        sync();
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          writes.current -= 1;
+          sync();
+        };
+      },
+      setGroupBusy(busy) {
+        groupBusy.current = busy;
+        sync();
+      },
+    };
+  }, []);
+  const onOpenChange = (next: boolean) => {
+    if (!next && guard.busy()) return;
+    props.onOpenChange(next);
+  };
   useEffect(() => {
     const query = matchMedia("(max-width: 767px)");
     const update = () => setMobile(query.matches);
@@ -97,7 +174,7 @@ export function ShareDialog(props: ShareDialogProps) {
   const Content = mobile ? SheetContent : DialogContent;
   return (
     <TooltipProvider>
-      <Root open={props.open} onOpenChange={props.onOpenChange}>
+      <Root open={props.open} onOpenChange={onOpenChange}>
         <Content
           {...(mobile ? { side: "bottom" as const } : {})}
           className={styles.dialog}
@@ -107,7 +184,14 @@ export function ShareDialog(props: ShareDialogProps) {
           }}
         >
           {props.open && (
-            <SharingContent key={`${session.serial}:${props.url}`} {...props} mobile={mobile} />
+            <SharingContent
+              key={`${session.serial}:${props.url}`}
+              {...props}
+              onOpenChange={onOpenChange}
+              mobile={mobile}
+              guard={guard}
+              blocked={blocked}
+            />
           )}
         </Content>
       </Root>
@@ -130,8 +214,17 @@ function SharingContent({
   mobile,
   notice,
   additionalAction,
-}: ShareDialogProps & { mobile: boolean }) {
+  onSaved,
+  selfWebId,
+  guard,
+  blocked,
+}: ShareDialogProps & { mobile: boolean; guard: SaveGuard; blocked: boolean }) {
   const id = useId();
+  const { accountIds } = useDisplayPreferences();
+  const header = useRef<HTMLElement>(null);
+  const saved = useRef(onSaved);
+  saved.current = onSaved;
+  const [announcement, setAnnouncement] = useState("");
   const online = !useNeedsConnection().disabled;
   const [state, setState] = useState<SharingState>();
   const [error, setError] = useState("");
@@ -147,7 +240,6 @@ function SharingContent({
   const [saving, setSaving] = useState("");
   const [expiryRevision, setExpiryRevision] = useState(0);
   const [copied, setCopied] = useState(false);
-  const busy = useRef(false);
   const alive = useRef(true);
   const generation = useRef(0);
   const toasts = useRef<(string | number)[]>([]);
@@ -161,11 +253,50 @@ function SharingContent({
     document.getElementById(focusAfterSave)?.focus();
     setFocusAfterSave("");
   }, [focusAfterSave, saving]);
+  // AUTHORED-BY Claude Opus 5.5: a save disables (or removes) the control that started it, so
+  // the browser drops focus. Once the save settles, return focus to that control (when it sits in
+  // the changed row), else to the row's first control, else to the "People with access" heading.
+  const refocus = useRef<{ origin: Element | null; row: string } | undefined>(undefined);
+  const [settled, setSettled] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per settled save.
+  useEffect(() => {
+    const target = refocus.current;
+    if (!target || saving) return;
+    refocus.current = undefined;
+    const dialog = header.current?.closest<HTMLElement>('[role="dialog"]');
+    if (!dialog) return;
+    const active = document.activeElement;
+    const row = [...dialog.querySelectorAll<HTMLElement>("[data-share-row]")].find(
+      (element) => element.dataset.shareRow === target.row,
+    );
+    // Leave focus that is still on the control, still in its row, or that moved out of the
+    // dialog (a toast's Undo). Focus on the body, or parked elsewhere in the dialog by its focus
+    // trap while the control was disabled, comes back.
+    const kept =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.isConnected &&
+      !(active as HTMLButtonElement).disabled &&
+      (!dialog.contains(active) || active === target.origin || !!row?.contains(active)) &&
+      active !== dialog;
+    if (kept) return;
+    const usable = (element: Element | null | undefined): element is HTMLElement =>
+      element instanceof HTMLElement &&
+      element.isConnected &&
+      dialog.contains(element) &&
+      !(element as HTMLButtonElement).disabled;
+    const candidate = [
+      row?.contains(target.origin) ? target.origin : null,
+      row?.matches(focusable) ? row : row?.querySelector(focusable),
+      dialog.querySelector<HTMLElement>("[data-share-people-heading]"),
+    ].find(usable);
+    candidate?.focus();
+  }, [settled, saving]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A retry explicitly reloads the same resource.
   useEffect(() => {
     alive.current = true;
     generation.current += 1;
-    busy.current = false;
+    setAnnouncement("");
     setSaving("");
     setSelected([]);
     const controller = new AbortController();
@@ -192,7 +323,7 @@ function SharingContent({
     };
   }, [adapter, url, attempt]);
   const readOnly = !online || state?.readOnly || !state?.canManage;
-  const disabled = !!readOnly || !!saving;
+  const disabled = !!readOnly || !!saving || blocked;
   const grants = sharingGrantPolicy(state);
   const grantsDisabled = disabled || grants.disabled;
   const warning =
@@ -208,9 +339,11 @@ function SharingContent({
     row: string,
     write: () => Promise<void>,
     success?: (loaded: SharingState) => void,
+    /** For writes that change several grants: whether any of them landed before a failure. */
+    partial?: () => boolean,
   ) {
     if (
-      busy.current ||
+      guard.busy() ||
       !alive.current ||
       !navigator.onLine ||
       !online ||
@@ -220,34 +353,52 @@ function SharingContent({
       return;
     const epoch = generation.current;
     const active = () => alive.current && generation.current === epoch;
-    busy.current = true;
+    const release = guard.acquire();
+    refocus.current = { origin: document.activeElement, row };
     setSaving(row);
     setError("");
+    setAnnouncement("");
+    let wrote = false;
     try {
       await write();
-      const loaded = await adapter.load(url, new AbortController().signal);
+      wrote = true;
+      const loaded = await reloadWithin(adapter, url);
       if (!active()) return;
       setState(loaded);
       if (loaded.readOnly)
         throw new ShareError(loaded.readOnly === "forbidden" ? "forbidden" : "network");
       success?.(loaded);
+      setAnnouncement("Saved");
     } catch (cause) {
       if (!active()) return;
-      setError(cause instanceof ShareError ? cause.message : "Couldn't change sharing. Try again.");
+      setError(
+        cause instanceof ShareError
+          ? cause.message
+          : wrote
+            ? "Access was saved, but the latest sharing couldn't be loaded. Try again."
+            : "Couldn't change sharing. Try again.",
+      );
       if (cause instanceof ShareError && cause.code === "forbidden")
         setState((before) => before && { ...before, readOnly: "forbidden" });
       else {
         try {
-          const loaded = await adapter.load(url, new AbortController().signal);
+          const loaded = await reloadWithin(adapter, url);
           if (active()) setState(loaded);
         } catch {
           /* Keep last confirmed access visible. */
         }
       }
     } finally {
+      if (wrote || partial?.())
+        saved.current?.({
+          url,
+          change: row === "general" || row === "additional" ? row : "people",
+        });
+      // Only this write's own hold is released, whether or not the content reloaded meanwhile.
+      release();
       if (active()) {
-        busy.current = false;
         setSaving("");
+        setSettled((value) => value + 1);
       }
     }
   }
@@ -324,11 +475,12 @@ function SharingContent({
               );
           });
       },
+      () => added.length > 0,
     );
   }
   return (
     <>
-      <header className={styles.header}>
+      <header className={styles.header} ref={header}>
         <FileTypeIcon
           name={name}
           contentType={kind === "folder" ? "folder" : kind === "document" ? "pd:document" : ""}
@@ -363,8 +515,15 @@ function SharingContent({
               <p role="status">You can't change who has access to this</p>
             )
           )}
+          {online &&
+            state.readOnly === "forbidden" &&
+            caps.accessRequests &&
+            adapter.requestAccess && (
+              // §6: someone who can't change sharing can ask the owner for (more) access.
+              <RequestAccess url={url} adapter={adapter} caps={caps} />
+            )}
           {state.grantDisabledReason && <p role="status">{state.grantDisabledReason}</p>}
-          <section aria-label="Add people" className={styles.section}>
+          <section aria-label="Add people" className={styles.section} data-share-row="add">
             <fieldset disabled={grantsDisabled} className={styles.section}>
               <legend className="sr-only">Add people</legend>
               <PeoplePicker
@@ -418,7 +577,9 @@ function SharingContent({
             </fieldset>
           </section>
           <section className={styles.section} aria-label="People with access">
-            <h2>People with access</h2>
+            <h2 tabIndex={-1} data-share-people-heading="">
+              People with access
+            </h2>
             <ul className={styles.people}>
               {[...state.people]
                 .sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner"))
@@ -426,7 +587,12 @@ function SharingContent({
                   <li
                     key={person.webId}
                     className={styles.person}
-                    aria-label={person.name ?? person.webId}
+                    data-share-row={person.webId}
+                    aria-label={
+                      person.webId === selfWebId
+                        ? `${person.name ?? person.webId} (you)`
+                        : (person.name ?? person.webId)
+                    }
                   >
                     <Avatar>
                       <AvatarImage src={person.photoUrl} alt="" />
@@ -435,8 +601,19 @@ function SharingContent({
                       </AvatarFallback>
                     </Avatar>
                     <div className={styles.identity}>
-                      <strong>{person.name ?? person.webId}</strong>
-                      <span className={styles.account}>Account ID: {person.webId}</span>
+                      <strong title={person.webId}>
+                        {person.name ?? person.webId}
+                        {person.webId === selfWebId && " (you)"}
+                      </strong>
+                      {/* 02 §6: every named row has a secondary line so two people with the
+                          same name stay distinguishable (also for keyboard users): the full
+                          Account ID when "Show Account IDs in lists" (02 §9) is on, else the
+                          host. A row without a name already shows its Account ID as the name. */}
+                      {person.name && (
+                        <span className={styles.account}>
+                          {accountIds ? `Account ID: ${person.webId}` : accountHost(person.webId)}
+                        </span>
+                      )}
                       {person.inherited && (
                         <a href={person.inherited.from} rel="noopener noreferrer">
                           Inherited from {person.inherited.fromName}
@@ -565,10 +742,15 @@ function SharingContent({
               url={url}
               targets={groupTargets}
               disabled={disabled}
-              onSaved={() => setAttempt((value) => value + 1)}
+              onBusyChange={guard.setGroupBusy}
+              onSaved={() => {
+                saved.current?.({ url, change: "group" });
+                setAnnouncement("Saved");
+                setAttempt((value) => value + 1);
+              }}
             />
           )}
-          <section className={styles.section} aria-label="General access">
+          <section className={styles.section} aria-label="General access" data-share-row="general">
             <Label htmlFor={`${id}-general`}>General access</Label>
             <Select
               value={state.general.mode}
@@ -675,6 +857,7 @@ function SharingContent({
       {additionalAction && (
         <Button
           disabled={grantsDisabled}
+          data-share-row="additional"
           onClick={() => {
             if (!sharingGrantPolicy(current.current).disabled)
               void act("additional", additionalAction.run);
@@ -698,9 +881,23 @@ function SharingContent({
           Copy link
         </Button>
         <span role="status">{copied ? "Link copied" : ""}</span>
-        <Button onClick={() => onOpenChange(false)}>Done</Button>
+        <span role="status" className="suite-sr-only">
+          {announcement}
+        </span>
+        {/* A save in flight must finish (or fail) before the dialog can close. */}
+        <Button disabled={!!saving || blocked} onClick={() => onOpenChange(false)}>
+          Done
+        </Button>
       </footer>
       <Toaster />
     </>
   );
+}
+
+function accountHost(webId: string): string {
+  try {
+    return new URL(webId).host;
+  } catch {
+    return webId;
+  }
 }

@@ -1,0 +1,120 @@
+// AUTHORED-BY Claude Opus 5.5
+/** Page cache edges: resource watches racing close or failing, HEAD without a store, start. */
+import {
+  createNotifications,
+  type NotificationsClient,
+  type Subscription,
+} from '@jeswr/pod-notifications';
+import { createSolidBackend } from '@jeswr/storage-client/solid';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, expect, it, vi } from 'vitest';
+import { cacheProvenance } from '../src/cache-policy.js';
+import { createPageCache, type PageCache } from '../src/page-cache.js';
+
+vi.mock('@jeswr/storage-client', async (original) => ({
+  ...(await original<typeof import('@jeswr/storage-client')>()),
+  createPodClient: vi.fn(async (options: { storage: string; fetch: typeof globalThis.fetch }) => ({
+    storage: createSolidBackend({ root: options.storage, fetch: options.fetch }),
+  })),
+}));
+
+vi.mock('@jeswr/pod-notifications', async (original) => {
+  const actual = await original<typeof import('@jeswr/pod-notifications')>();
+  return { ...actual, createNotifications: vi.fn(actual.createNotifications) };
+});
+
+const root = 'https://pod.example/alice/';
+const url = `${root}doc`;
+const webId = `${root}profile#me`;
+const cleanups: PageCache[] = [];
+afterEach(() => {
+  for (const cache of cleanups.splice(0)) cache.close();
+  vi.restoreAllMocks();
+});
+
+function subscription(close = vi.fn(async () => {})): Subscription {
+  return { on: () => () => {}, close } as unknown as Subscription;
+}
+function make(options: { client?: NotificationsClient; idb?: IDBFactory } = {}) {
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response('body', { headers: { etag: 'v1', 'content-type': 'text/turtle' } }),
+  );
+  const cache = createPageCache({
+    webId,
+    storageRoot: root,
+    fetch,
+    usable: () => true,
+    indexedDB: options.idb ?? new IDBFactory(),
+    isOnline: () => true,
+    ...(options.client ? { notificationsClient: options.client } : {}),
+  });
+  cleanups.push(cache);
+  return { cache, fetch };
+}
+
+it('closes a resource subscription that opens after the cache closed', async () => {
+  const lateClose = vi.fn(async () => {});
+  let release: ((value: Subscription) => void) | undefined;
+  const subscribe = vi
+    .fn()
+    .mockResolvedValueOnce(subscription())
+    .mockImplementationOnce(
+      () =>
+        new Promise<Subscription>((resolve) => {
+          release = resolve;
+        }),
+    );
+  const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+  await cache.start();
+  await cache.fetch(url);
+  await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
+  cache.close();
+  release?.(subscription(lateClose));
+  await vi.waitFor(() => expect(lateClose).toHaveBeenCalledOnce());
+});
+
+it('retries a resource watch whose subscription failed', async () => {
+  const subscribe = vi
+    .fn()
+    .mockResolvedValueOnce(subscription())
+    .mockRejectedValueOnce(new Error('refused'))
+    .mockResolvedValue(subscription());
+  const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+  await cache.start();
+  await cache.fetch(url);
+  await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
+  // The failed topic is forgotten, so the next read watches it again.
+  await vi.waitFor(async () => {
+    await cache.fetch(url);
+    expect(subscribe).toHaveBeenCalledTimes(3);
+  });
+});
+
+it('passes a HEAD through without provenance when IndexedDB is unavailable', async () => {
+  const idb = new IDBFactory();
+  vi.spyOn(idb, 'open').mockImplementation(() => {
+    throw new Error('Unavailable');
+  });
+  const { cache, fetch } = make({ idb });
+  const response = await cache.fetch(url, { method: 'HEAD' });
+  expect(response.status).toBe(200);
+  expect(cacheProvenance(response)).toBeNull();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('shares one start between concurrent callers', async () => {
+  const subscribe = vi.fn(async () => subscription());
+  const { cache } = make({ client: { subscribe } as unknown as NotificationsClient });
+  await Promise.all([cache.start(), cache.start()]);
+  expect(subscribe).toHaveBeenCalledOnce();
+});
+
+it('builds its own notifications client over the authenticated transport', async () => {
+  const { cache } = make();
+  await expect(cache.start()).resolves.toBeUndefined();
+  expect(createNotifications).toHaveBeenCalledOnce();
+  expect(createNotifications).toHaveBeenCalledWith({
+    storage: expect.objectContaining({ read: expect.any(Function) }),
+    fetch: expect.any(Function),
+  });
+});

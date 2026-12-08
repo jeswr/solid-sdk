@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { buildMeal, buildProtocol, buildSymptom, parseMealTtl } from "@jeswr/solid-health-diary";
 import { NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
 import { Authorization } from "@solid/object";
@@ -15,6 +16,7 @@ import {
   diaryLabel,
   diaryPatterns,
   isDiaryTime,
+  keepsDiaryTime,
   matchDiaryItems,
 } from "../src/apps/health/lib/data/diary";
 import { createDiaryPreferencesStore } from "../src/apps/health/lib/data/diary-preferences";
@@ -480,6 +482,114 @@ describe("private Health diary on the demo pod", () => {
       expect(pod.has(first.url)).toBe(true);
       expect(pod.has(`${diary.base}2026-12/mover.ttl`)).toBe(false);
     });
+    const withoutPutEtag = async (response: Response, init: RequestInit | undefined) => {
+      if (init?.method !== "PUT") return response;
+      const headers = new Headers(response.headers);
+      headers.delete("etag");
+      return new Response(response.body, { status: response.status, headers });
+    };
+    /** Another writer replaces the entry straight after our PUT, before any later HEAD. */
+    const replaceAfterPut =
+      (pod: ReturnType<typeof createDemoPod>, name: string): Interceptor =>
+      async (input, init, fetch) => {
+        const response = await fetch(input, init);
+        if (init?.method === "PUT" && String(input).endsWith(name) && response.ok)
+          await pod.fetch(input, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: await toTurtle(
+              buildMeal(String(input), { startTime: at, items: [{ name: "Someone else's" }] }),
+            ),
+          });
+        return withoutPutEtag(response, init);
+      };
+    it("reports a conflict when the entry was replaced before a HEAD could bind it (D2)", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const { diary } = fixtureOn(pod, replaceAfterPut(pod, "raced-head.ttl"));
+      await expect(diary.save(meal, "raced-head")).rejects.toMatchObject({ status: 412 });
+      // The other writer's entry is untouched, and was never returned as ours.
+      const stored = await fixtureOn(pod).diary.read(`${diary.base}2026-11/raced-head.ttl`);
+      expect(stored.kind === "meal" && stored.foods).toEqual(["Someone else's"]);
+    });
+    it("saves an ordinary in-place edit when PUT returns no ETag (C6)", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const first = await fixtureOn(pod).diary.save(meal, "plain-edit");
+      const { diary } = fixtureOn(pod, async (input, init, fetch) =>
+        withoutPutEtag(await fetch(input, init), init),
+      );
+      const edited = await diary.save({ ...first, note: "Edited note" }, "plain-edit", first);
+      expect(edited).toMatchObject({ url: first.url, note: "Edited note", foods: meal.foods });
+      expect(edited.etag).not.toBe(first.etag);
+      expect((await fixtureOn(pod).diary.read(first.url)).note).toBe("Edited note");
+    });
+    /** A server that stores dateTime literals without their zero milliseconds. */
+    const reserialise =
+      (pod: ReturnType<typeof createDemoPod>, name: string, rewrite: (body: string) => string) =>
+      async (
+        input: RequestInfo | URL,
+        init: RequestInit | undefined,
+        fetch: typeof globalThis.fetch,
+      ) => {
+        const response = await fetch(input, init);
+        if (init?.method === "PUT" && String(input).endsWith(name) && response.ok) {
+          const body = await (await pod.fetch(input)).text();
+          const rewritten = rewrite(body);
+          expect(rewritten).not.toBe(body);
+          await pod.fetch(input, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: rewritten,
+          });
+        }
+        return withoutPutEtag(response, init);
+      };
+    it("saves and edits when the server stores a dateTime in another form of the same instant", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const { diary } = fixtureOn(
+        pod,
+        reserialise(pod, "reformatted.ttl", (body) => body.replaceAll(".000Z", "Z")),
+      );
+      const saved = await diary.save(meal, "reformatted");
+      expect(saved.at.getTime()).toBe(at.getTime());
+      expect(await (await pod.fetch(saved.url)).text()).not.toContain(".000Z");
+      const edited = await diary.save({ ...saved, note: "Edited note" }, "reformatted", saved);
+      expect(edited).toMatchObject({ url: saved.url, note: "Edited note" });
+    });
+    it("still reports a conflict when the stored dateTime names another instant", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const { diary } = fixtureOn(
+        pod,
+        reserialise(pod, "shifted.ttl", (body) => body.replaceAll("12:00:00.000Z", "12:00:01Z")),
+      );
+      await expect(diary.save(meal, "shifted")).rejects.toMatchObject({ status: 412 });
+    });
+    it("finishes a refused move when the new copy cannot be removed, so the entry is not listed twice (D4)", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const first = await fixtureOn(pod).diary.save(meal, "stays");
+      const loosen = loosenAfterPut(pod, "stays.ttl");
+      const { diary } = fixtureOn(pod, async (input, init, fetch) =>
+        withoutPutEtag(await loosen(input, init, fetch), init),
+      );
+      await expect(
+        diary.save({ ...meal, at: new Date("2026-12-05T12:00:00Z") }, "stays", first),
+      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: false });
+      expect(pod.has(`${diary.base}2026-12/stays.ttl`)).toBe(true);
+      expect(pod.has(first.url)).toBe(false);
+    });
+    it("keeps the source of a refused move when the new copy is no longer this save's (D4)", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const first = await fixtureOn(pod).diary.save(meal, "kept");
+      const loosen = loosenAfterPut(pod, "kept.ttl");
+      const replace = replaceAfterPut(pod, "2026-12/kept.ttl");
+      const { diary } = fixtureOn(pod, (input, init, fetch) =>
+        replace(input, init, (next, nextInit) => loosen(next, nextInit, fetch)),
+      );
+      await expect(
+        diary.save({ ...meal, at: new Date("2026-12-05T12:00:00Z") }, "kept", first),
+      ).rejects.toMatchObject({ name: "DiaryPrivacyError", removed: false });
+      expect(pod.has(first.url)).toBe(true);
+      expect(pod.has(`${diary.base}2026-12/kept.ttl`)).toBe(true);
+    });
     it("retries storage discovery on the next write after a transient failure", async () => {
       const pod = createDemoPod({ root: ROOT });
       let down = false;
@@ -888,5 +998,35 @@ describe("diary years (F14)", () => {
       diary.save({ ...meal, at: new Date("+020266-11-01T09:30:00Z") }, "far"),
     ).rejects.toThrow("between 1900 and 2100");
     expect(puts).toEqual([]);
+  });
+
+  it("keeps an entry dated outside the range editable in place, and its delete undoable", async () => {
+    const { diary, health } = fixture();
+    const first = await diary.save(meal, "old");
+    // Another app (or an older build) stored a time this app would not file under.
+    const old = new Date("1850-06-01T12:00:00Z");
+    await health.write(
+      first.url,
+      buildMeal(first.url, { startTime: old, items: [{ name: "Oats" }] }),
+      { etag: first.etag as string },
+    );
+    const current = await diary.read(first.url);
+    expect(current.at).toEqual(old);
+    // The sheet uses the same rule: an untouched old time passes, a typed one does not.
+    expect(keepsDiaryTime(new Date(old), current)).toBe(true);
+    expect(keepsDiaryTime(new Date("1851-06-01T12:00:00Z"), current)).toBe(false);
+    expect(keepsDiaryTime(old, undefined)).toBe(false);
+    const edited = await diary.save({ ...current, note: "Corrected" }, "old", current);
+    expect(edited).toMatchObject({ url: first.url, at: old, note: "Corrected" });
+    // A new time still has to be in range, and an in-range one moves the entry to its month.
+    await expect(
+      diary.save({ ...edited, at: new Date("1851-06-01T12:00:00Z") }, "old", edited),
+    ).rejects.toThrow("between 1900 and 2100");
+    await diary.remove(edited);
+    const restored = await diary.restore(edited);
+    expect(restored).toMatchObject({ url: first.url, at: old, note: "Corrected" });
+    const moved = await diary.save({ ...restored, at }, "old", restored);
+    expect(moved.url).toBe(first.url);
+    expect(moved.at).toEqual(at);
   });
 });

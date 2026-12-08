@@ -299,9 +299,10 @@ export async function runTwoWaySync<Op>(
   const skipKey = (item: Pick<SyncSkip, "direction" | "remoteId" | "podUrl">) =>
     JSON.stringify([item.direction, item.direction === "inbound" ? item.remoteId : item.podUrl]);
   function skip(item: SyncSkip): void {
-    if (item.direction === "inbound" ? !item.remoteId : !item.podUrl) {
+    // Every outbound outcome names its pod URL; only an inbound one can lack its identity.
+    if (item.direction === "inbound" && !item.remoteId) {
       unkeyed++;
-      if (item.direction === "inbound") inboundUnkeyed = true;
+      inboundUnkeyed = true;
       return;
     }
     if (item.remoteId && item.direction === "inbound") resolvedInbound.delete(item.remoteId);
@@ -328,10 +329,10 @@ export async function runTwoWaySync<Op>(
   }
   function pendingAfterRun(): SyncSkip[] {
     const result = new Map<string, SyncSkip>();
-    if (linksLoaded)
-      for (const item of links.pending())
-        if (item.direction === "inbound" && item.remoteId && !resolvedInbound.has(item.remoteId))
-          result.set(skipKey(item), item);
+    // Only called once the link store has loaded.
+    for (const item of links.pending())
+      if (item.direction === "inbound" && item.remoteId && !resolvedInbound.has(item.remoteId))
+        result.set(skipKey(item), item);
     for (const [key, item] of skips) result.set(key, item);
     // Inbound items carry retry state; list them first so a cap never drops one silently.
     return [...result.values()].sort((a, b) =>
@@ -544,9 +545,10 @@ export async function runTwoWaySync<Op>(
     if (new SyncMetadata(snapshotUrl, dataset, DataFactory).revisionOf !== originalUrl)
       throw new Error("Snapshot revision identity mismatch.");
     const result = copyDataset();
-    for (const quad of dataset)
-      if (quad.subject.termType !== "NamedNode" || quad.subject.value !== snapshotUrl)
-        result.add(quad);
+    for (const quad of dataset) {
+      if (quad.subject.termType === "NamedNode" && quad.subject.value === snapshotUrl) continue;
+      result.add(quad);
+    }
     return result;
   }
   async function snapshotSlug(url: string, version: string, digest: string, trash = false) {
@@ -600,15 +602,8 @@ export async function runTwoWaySync<Op>(
   }
   /** Duplicate identities never wedge: keep the pod resource as a manual conflict-only record. */
   async function recordDuplicate(link: SyncLink, remote: RemoteResult): Promise<void> {
-    let snapshotUrl = link.pendingCreate?.resourceUrl;
-    if (!snapshotUrl) {
-      const stored = await current(link.podUrl);
-      if (!stored) {
-        await links.delete(link.podUrl);
-        return;
-      }
-      snapshotUrl = await snapshot(link.podUrl, stored.dataset, strongEtag(stored.etag));
-    }
+    // Only a create intent reaches here, and it already holds the pod version's snapshot.
+    const snapshotUrl = (link.pendingCreate as NonNullable<SyncLink["pendingCreate"]>).resourceUrl;
     await links.put({
       podUrl: link.podUrl,
       pendingCreate: link.pendingCreate,
@@ -641,8 +636,8 @@ export async function runTwoWaySync<Op>(
   }
   /** Stop treating a create as open: keep its intent and snapshot as a manual conflict. */
   async function retireCreate(link: SyncLink): Promise<void> {
-    const intent = link.pendingCreate;
-    if (!intent) return;
+    // Callers pass open creates only.
+    const intent = link.pendingCreate as NonNullable<SyncLink["pendingCreate"]>;
     await links.put({
       ...link,
       pendingCreate: { ...intent, attempts: undefined },
@@ -760,6 +755,7 @@ export async function runTwoWaySync<Op>(
           remoteVersion: identity.remoteVersion,
           needsInbound: undefined,
         });
+      // An adopted intent always ends here: adoption requires the intent's own hash.
       if (adopted) unresolvedCreates.delete(url);
       return false;
     }
@@ -781,7 +777,6 @@ export async function runTwoWaySync<Op>(
         pendingDelete: true,
         needsInbound: undefined,
       });
-      if (adopted) unresolvedCreates.delete(url);
       return false;
     }
     if (stored && localHash === incomingHash) {
@@ -795,7 +790,6 @@ export async function runTwoWaySync<Op>(
         needsInbound: undefined,
         conflict: undefined,
       });
-      if (adopted) unresolvedCreates.delete(url);
       return false;
     }
     let conflict: SyncLink["conflict"];
@@ -828,7 +822,6 @@ export async function runTwoWaySync<Op>(
           needsInbound: undefined,
           ...(resolution === "pod" && !settings.writeBack ? { lastSyncedHash: incomingHash } : {}),
         });
-        if (adopted) unresolvedCreates.delete(url);
         return false;
       }
     }
@@ -854,7 +847,6 @@ export async function runTwoWaySync<Op>(
       pendingCreate: undefined,
       needsInbound: undefined,
     });
-    if (adopted) unresolvedCreates.delete(url);
     return false;
   }
   async function remoteDelete(remoteId: string, remoteVersion: string): Promise<void> {
@@ -890,6 +882,7 @@ export async function runTwoWaySync<Op>(
     if (ok && id) succeeded(id);
   }
   async function settleCreate(link: SyncLink): Promise<SyncLink> {
+    // A stored record may hold both an intent and an identity: nothing is left to look up.
     if (!isOpenCreate(link) || !link.pendingCreate) return link;
     request();
     const found = await adapter.findByIdempotencyKey(
@@ -903,7 +896,7 @@ export async function runTwoWaySync<Op>(
     if (other && other.podUrl !== link.podUrl) {
       await recordDuplicate(link, identity);
       unresolvedCreates.delete(link.podUrl);
-      return links.byPodUrl(link.podUrl) ?? link;
+      return links.byPodUrl(link.podUrl) as SyncLink; // recordDuplicate just stored it.
     }
     const updated: SyncLink = {
       ...link,
@@ -919,8 +912,8 @@ export async function runTwoWaySync<Op>(
   }
   /** Remote-wins resolution of a retained manual conflict from its remote snapshot. */
   async function resolveFromSnapshot(link: SyncLink, stage: Stage): Promise<void> {
-    const conflict = link.conflict;
-    if (!conflict) return;
+    // The caller checked the manual conflict.
+    const conflict = link.conflict as NonNullable<SyncLink["conflict"]>;
     stage.value = "read-failed";
     const stored = await current(link.podUrl);
     if (!stored) return;
@@ -1234,9 +1227,9 @@ export async function runTwoWaySync<Op>(
     for (const arrival of open) {
       const refs = [...arrival.refs].filter((ref) => !usedOld.has(ref));
       if (!refs.length) continue;
-      const [ref] = refs;
-      const old = ref === undefined ? undefined : vanished.get(ref);
-      if (refs.length !== 1 || !old || referrers.get(old.podUrl) !== 1) {
+      // refs is non-empty and holds only vanished link URLs.
+      const old = vanished.get(refs[0] as string) as SyncLink;
+      if (refs.length !== 1 || referrers.get(old.podUrl) !== 1) {
         ambiguousMove = true;
         continue;
       }
@@ -1264,6 +1257,7 @@ export async function runTwoWaySync<Op>(
         ...link,
         conflict: {
           snapshotUrl,
+          // A stored tombstone from another writer may carry no remote identity.
           remoteVersion: link.remoteVersion ?? version,
           resolution: "manual",
         },
@@ -1277,7 +1271,9 @@ export async function runTwoWaySync<Op>(
         { direction: "outbound", podUrl: stale.podUrl },
         { value: "write-failed" },
         async () => {
-          const mover = stale.remoteId ? links.byRemoteId(stale.remoteId) : undefined;
+          // A stale move shares its identity with the record that replaced it, but an earlier
+          // iteration may have re-read a document a concurrent host removed that record from.
+          const mover = links.byRemoteId(stale.remoteId as string);
           await links.delete(stale.podUrl);
           links.resolved(stale.podUrl);
           if (mover?.movedFrom) await links.put({ ...mover, movedFrom: undefined });
@@ -1300,8 +1296,9 @@ export async function runTwoWaySync<Op>(
             pendingCreate: duplicate.pendingCreate,
             conflict: {
               snapshotUrl,
-              remoteVersion: duplicate.remoteVersion ?? strongEtag(stored.etag),
-              ...(duplicate.remoteId ? { remoteId: duplicate.remoteId } : {}),
+              // Duplicates are grouped by remote identity, so both halves are present.
+              remoteVersion: duplicate.remoteVersion as string,
+              remoteId: duplicate.remoteId,
               resolution: "manual",
             },
           });

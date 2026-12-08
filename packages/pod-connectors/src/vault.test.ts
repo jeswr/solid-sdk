@@ -10,6 +10,7 @@ import {
   type VaultRecord,
   type VaultStore,
   vaultId,
+  vaultKey,
 } from "./vault.js";
 
 const key = { connectorId: "spotify", account: "synthetic-owner" };
@@ -382,3 +383,85 @@ describe("vault key helpers", () => {
     }
   });
 });
+
+describe("vault validation edges (Claude Fable 5.2)", () => {
+  it("rejects identities that are not plain own data properties", async () => {
+    const { vault } = await fixture();
+    const accessor = {
+      account: key.account,
+      get connectorId() {
+        return "spotify";
+      },
+    };
+    for (const invalid of [{ account: key.account }, { connectorId: key.connectorId }, accessor]) {
+      expect(() => vaultId(invalid as typeof key)).toThrow(ConnectorVaultError);
+      await fails(vault.get(invalid as typeof key));
+    }
+  });
+  it("parses only canonical stored identities", () => {
+    expect(vaultKey(vaultId(key))).toEqual(key);
+    for (const invalid of [
+      7,
+      `["spotify","${"x".repeat(2048)}"]`,
+      '"spotify"',
+      '["spotify"]',
+      '["spotify","a","b"]',
+      ' ["spotify","a"]',
+      '["spotify", "a"]',
+    ])
+      expect(() => vaultKey(invalid as string)).toThrow(ConnectorVaultError);
+  });
+  it("bounds provider metadata by total names, total text and encoded bytes", async () => {
+    const { vault } = await fixture();
+    const names = Object.fromEntries(
+      Array.from({ length: 50 }, (_, index) => [`${index}`.padEnd(100, "n"), 1]),
+    );
+    for (const providerMeta of [
+      names,
+      { a: "x".repeat(3000), b: "x".repeat(3000) },
+      // Within the character bound, over the byte bound.
+      { a: "€".repeat(2000) },
+    ])
+      await fails(vault.put(key, { ...value, providerMeta }));
+    await vault.put(key, { ...value, providerMeta: { a: "€".repeat(1000) } });
+  });
+  it("rejects a hidden accessor on a record field and an oversized encoded record", async () => {
+    const { vault } = await fixture();
+    const hidden = Object.defineProperty({ ...value, scope: undefined }, "scope", {
+      enumerable: false,
+      get() {
+        throw new Error(secret);
+      },
+    });
+    await fails(vault.put(key, hidden as VaultRecord));
+    // 16,384 characters pass the field bound but encode to more than the plaintext cap.
+    await fails(vault.put(key, { ...value, refreshToken: "€".repeat(16 * 1024) }));
+  });
+  it("rejects sealed fields with non-canonical base64url padding bits", async () => {
+    const { vault, store } = await fixture();
+    await vault.put(key, value);
+    const [version, iv, ciphertext] = present(await store.get(vaultId(key))).split(".");
+    // Same decoded bytes, different trailing bits: 12 IV bytes leave no spare bits, so pad one.
+    const last = present(ciphertext).at(-1) as string;
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const spare = { 0: 0, 2: 4, 3: 2 }[present(ciphertext).length % 4] ?? 0;
+    expect(spare).toBeGreaterThan(0);
+    const twisted = alphabet[alphabet.indexOf(last) ^ 1];
+    await store.put(vaultId(key), `${version}.${iv}.${present(ciphertext).slice(0, -1)}${twisted}`);
+    await fails(vault.get(key));
+  });
+  it("refuses to list an identity whose record is missing", async () => {
+    const cryptoKey = await generateBrowserVaultKey();
+    const vault = new ConnectorTokenVault(cryptoKey, {
+      get: async () => undefined,
+      put: async () => undefined,
+      delete: async () => undefined,
+      list: async () => [vaultId(key)],
+    });
+    await fails(vault.list());
+  });
+});
+function present<T>(value: T | undefined | null): T {
+  if (value == null) throw new Error("Missing expected fixture value.");
+  return value;
+}

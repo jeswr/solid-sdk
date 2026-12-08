@@ -1169,14 +1169,20 @@ it.each([
   "ftp://example.org/",
   "java\nscript:alert(1)",
 ])("refuses %s on insert/update and strips it from pasted rich text and loaded snapshots", async (url) => {
-  const f = await mount(snapshot("Label"));
+  const onLinkRefused = vi.fn();
+  const f = await mount(snapshot("Label"), { onLinkRefused });
   const cell = () => f.sheet().getRange("A1");
   try {
     expect(await cell().setHyperLink(url, "Unsafe")).toBe(false);
     expect(cell().getHyperLinks()).toEqual([]);
+    // The user's own refused link is announced (pr554 F2); an accepted one is not.
+    expect(onLinkRefused).toHaveBeenCalledTimes(1);
     await cell().setHyperLink("https://example.org/", "Safe");
+    expect(onLinkRefused).toHaveBeenCalledTimes(1);
     expect(await cell().updateHyperLink(url, "Unsafe")).toBe(false);
     expect(cell().getHyperLinks()[0]?.url).toBe("https://example.org/");
+    expect(onLinkRefused).toHaveBeenCalledTimes(2);
+    onLinkRefused.mockClear();
     expect(
       f.commands.syncExecuteCommand("sheets.mutation.update-rich-hyper-link", {
         unitId: "original",
@@ -1197,6 +1203,8 @@ it.each([
         }),
       ).toBe(false);
     }
+    // A refused mutation is a replay, not something this user typed: it is not announced.
+    expect(onLinkRefused).toHaveBeenCalledTimes(2);
     const unsafe = structuredClone(cell().getCellData()) as ICellData;
     const range = unsafe.p?.body?.customRanges?.[0];
     if (!range) throw new Error("Missing hyperlink range");

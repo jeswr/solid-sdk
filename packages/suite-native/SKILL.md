@@ -112,7 +112,23 @@ Read `solid-suite-planning/specs/mobile/P4-SECURE-STORE.md` completely before ch
   WebCrypto SHA-256 of `JSON.stringify([issuer, webId, clientId])`, without URL normalisation.
   Store only refresh tokens. Gate them when user presence is supported and unlock is enabled.
 - Keep the root pure and `secureStorePlugin` in `./capacitor`. There is no web fallback;
-  off native, keep IndexedDB. pod-auth wiring belongs to MOB-06 after T-031 lands.
+  off native, keep IndexedDB.
+- `createRefreshTokenStore(store, { unlock })` is pod-auth's `refreshTokens` seam. Each grant's
+  token is the whole value of its own key, `refreshTokenGrantKey(grant)` = `pod-auth:refresh:` +
+  hex SHA-256 of `JSON.stringify([issuer, webId, clientId, grant])`. This deliberately deviates
+  from S12's per-account key, so that a write never reads (unlocks) sibling grants (S2), a
+  delete never touches siblings, and no value grows with reauthorizations. Two accounts still
+  never share a key. Keep `refreshTokenKey` for the spec's per-account form.
+  - S3 versions are threaded in memory: one prompt per grant read on a cold start, none per
+    rotation. `stale` drops the memory copy.
+  - A grant this instance deleted is refused on write.
+  - Gating (`status().userPresence && unlock()`) is decided once per instance and cached. Never
+    add a bridge call between the issuer's rotation and the token write.
+  - Never delete on a read error.
+  - `isUnlockRefused` (also through `cause`) marks the codes that mean "stay signed out, offer
+    Unlock".
+  - The README lists the known limits (page-writable unlock preference, logout prompt).
+  - apps/suite wires the store in `solid-backend.ts`, on native only.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 ## Predecessor-session notice (MOB-P3d)

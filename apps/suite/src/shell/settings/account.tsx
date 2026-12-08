@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { AccountAvatar, AccountCard } from "../account/account-card";
 import { useSuiteEnvironment } from "../environment";
 import { useAccounts } from "../session/accounts-provider";
+import { useDisplayPreferences } from "./display";
 
 export function AccountSettings() {
   const { active, accounts } = useAccounts();
   const { NEXT_PUBLIC_SUITE_IDP_ACCOUNT_URL: provider } = useSuiteEnvironment();
+  const { accountIds, technicalDetails } = useDisplayPreferences();
   if (!active) return null;
   return (
     <>
@@ -19,6 +22,9 @@ export function AccountSettings() {
         <ul>
           <li>
             {new URL(active.storageUrl).host} · <a href="/settings/storage">What it supports</a>
+            {technicalDetails && (
+              <code className="settings-technical-value">{active.storageUrl}</code>
+            )}
           </li>
         </ul>
       </section>
@@ -42,6 +48,12 @@ export function AccountSettings() {
               <span>
                 {account.name} · {new URL(account.storageUrl).host}
                 {account.id === active.id && " · Active"}
+                {accountIds && (
+                  <span className="settings-account-id">
+                    <span className="sr-only">Account ID: </span>
+                    {account.webId}
+                  </span>
+                )}
               </span>
             </li>
           ))}

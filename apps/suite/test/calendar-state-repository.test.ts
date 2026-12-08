@@ -566,6 +566,19 @@ describe("Calendar creation privacy", () => {
       () => undefined,
     );
     expect(other?.warnings ?? []).toEqual([]);
+    // Removed by the user and created again, now confirmed private: it is listed without a
+    // reload (lane5 part 1 delta N4).
+    expect((await account.fetch(url, { method: "DELETE" })).ok).toBe(true);
+    expect(
+      await createCalendar(
+        { ...account, privateDestination: { verify: async () => true, confirm: async () => true } },
+        "Held",
+        PALETTE[0] as string,
+      ),
+    ).toBe(url);
+    const again = await discoverCalendars({ ...account });
+    expect(again.calendars.map((calendar) => calendar.url)).toContain(url);
+    expect(again.warnings).toEqual([]);
   });
   it.each([
     ['W/"weak"', "a weak validator"],

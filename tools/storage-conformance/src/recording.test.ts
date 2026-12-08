@@ -35,7 +35,7 @@ test.each([
         expect(fixtures).toHaveLength(1);
         expect(JSON.stringify(fixtures)).not.toContain("test-only");
         const replay = createReplayFetch(fixtures);
-        expect(await (await replay(fixtures[0]?.request.url)).text()).toBe("public fixture");
+        expect(await (await replay(fixtures[0]?.request.url ?? "")).text()).toBe("public fixture");
         replay.assertDone();
       }
     }

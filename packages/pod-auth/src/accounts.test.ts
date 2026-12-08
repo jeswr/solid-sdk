@@ -200,6 +200,88 @@ test("restoreAll restores both scopes under distinct rotating refresh locks and 
   expect(f.alice.stats.refreshes + f.bob.stats.refreshes).toBe(refreshes);
 });
 
+test("rememberedActive reports the active pointer the last restore read, before it reselected", async () => {
+  const f = fixture();
+  const first = f.load();
+  expect(first.rememberedActive?.()).toBeNull();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  await first.switchTo(f.alice.webId!);
+  // Only a completed restore sets it: sign-in and switching do not.
+  expect(first.rememberedActive?.()).toBeNull();
+  first.dispose();
+  f.alice.failRefresh("invalid_grant");
+  const manager = f.load();
+  const seen: (string | null | undefined)[] = [];
+  manager.on("expired", () => seen.push(manager.rememberedActive?.()));
+  manager.on("change", () => seen.push(manager.rememberedActive?.()));
+  expect((await manager.restoreAll()).map((i) => i.webId)).toEqual([f.bob.webId]);
+  // Unknown while the restore is running, known by the time `change` is emitted.
+  expect(seen).toEqual([null, f.alice.webId]);
+  // Alice was active last time and expired; Bob was selected instead, and the pointer says so.
+  expect(manager.active()?.webId).toBe(f.bob.webId);
+  expect(manager.rememberedActive?.()).toBe(f.alice.webId);
+  // It names no session: nothing can be fetched or looked up as the remembered account.
+  expect(() => manager.fetchFor(f.alice.webId!)).toThrow(UnknownAccountError);
+  expect(() => manager.authFor(f.alice.webId!)).toThrow(UnknownAccountError);
+  await manager.switchTo(f.bob.webId!);
+  expect(manager.rememberedActive?.()).toBe(f.alice.webId);
+  // The next restore reads the pointer the previous one rewrote.
+  await manager.restoreAll();
+  expect(manager.rememberedActive?.()).toBe(f.bob.webId);
+  manager.dispose();
+  expect(manager.rememberedActive?.()).toBeNull();
+});
+
+test("rememberedActive is the restored active account when it restores", async () => {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  await first.add({ webId: f.bob.webId });
+  first.dispose();
+  f.alice.failRefresh("invalid_grant");
+  const manager = f.load();
+  const expired = vi.fn();
+  manager.on("expired", expired);
+  await manager.restoreAll();
+  // Inactive Alice expired; Bob was active last time and still is.
+  expect(expired.mock.calls).toEqual([[f.alice.webId]]);
+  expect(manager.rememberedActive?.()).toBe(f.bob.webId);
+  expect(manager.active()?.webId).toBe(f.bob.webId);
+});
+
+test.each([
+  ["no active pointer", null],
+  ["an active pointer that names no remembered entry", "https://id.example/mallory#me"],
+])("rememberedActive is null for %s", async (_name, pointer) => {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  first.dispose();
+  const [key, remembered] = [...f.values.entries()].find(
+    ([key]) => JSON.parse(key)[1] === "remembered",
+  )! as [string, { entries: { webId: string; scope: string }[]; active: string | null }];
+  remembered.active = pointer;
+  f.values.set(key, remembered);
+  const manager = f.load();
+  expect((await manager.restoreAll()).map((i) => i.webId)).toEqual([f.alice.webId]);
+  expect(manager.rememberedActive?.()).toBeNull();
+  expect(manager.active()?.webId).toBe(f.alice.webId);
+});
+
+test("rememberedActive keeps its value when a restore fails to persist", async () => {
+  const f = fixture();
+  const first = f.load();
+  await first.add({ webId: f.alice.webId });
+  first.dispose();
+  const manager = f.load();
+  await manager.restoreAll();
+  expect(manager.rememberedActive?.()).toBe(f.alice.webId);
+  f.storage.sessions.setItem.mockRejectedValue(new Error("Session storage failed"));
+  await expect(manager.restoreAll()).rejects.toThrow("Session storage failed");
+  expect(manager.rememberedActive?.()).toBe(f.alice.webId);
+});
+
 test.each([
   "expired",
   "transient",

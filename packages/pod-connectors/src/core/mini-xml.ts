@@ -71,7 +71,7 @@ export function* extractElements(
   // Bounded regex exec loop; assignments deliberately advance the parser.
   // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
   while (count < limit && (m = re.exec(xml)) !== null) {
-    yield parseAttrs(m[1] ?? "");
+    yield parseAttrs(m[1] as string);
     count++;
   }
 }
@@ -103,7 +103,7 @@ export function* extractBlocks(
   // Bounded regex exec loop; assignments deliberately advance the parser.
   // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
   while (count < limit && (m = open.exec(xml)) !== null) {
-    const attrs = parseAttrs(m[1] ?? "");
+    const attrs = parseAttrs(m[1] as string);
     if (m[0].endsWith("/>")) {
       yield { attrs, inner: "" };
       count++;
@@ -144,9 +144,8 @@ export function parseAttrs(chunk: string): XmlAttrs {
   // Bounded regex exec loop; assignments deliberately advance the parser.
   // biome-ignore lint/suspicious/noAssignInExpressions: standard regex exec iteration
   while ((m = ATTR_RE.exec(chunk)) !== null) {
-    const name = m[1] ?? m[3];
-    const value = m[2] ?? m[4] ?? "";
-    if (name) out[name] = decodeXmlEntities(value);
+    // Exactly one alternative matched: its name and value groups are both strings.
+    out[(m[1] ?? m[3]) as string] = decodeXmlEntities((m[2] ?? m[4]) as string);
   }
   return out;
 }

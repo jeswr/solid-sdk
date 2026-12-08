@@ -498,7 +498,18 @@ it("moves focus to the first revealed row after Show all, with the button outsid
   const view = await mount(content());
   const show = button(view.host, "Show all");
   expect(show.closest('[role="status"]')).toBeNull();
-  expect(view.host.querySelector('[role="status"]')?.textContent).toContain("5 more unverified");
+  // The count is shown but not announced: it changes with every dismissal (G7 b).
+  const status = view.host.querySelector('[role="status"]') as HTMLElement;
+  expect(status.textContent).toBe("More unverified invitations are hidden.");
+  expect(view.host.textContent).toContain("5 more unverified invitations are hidden.");
+  await click(
+    Array.from(view.host.querySelectorAll("button")).find(
+      (node) => node.textContent === "Dismiss",
+    ) as HTMLElement,
+  );
+  expect(view.host.textContent).toContain("4 more unverified invitations are hidden.");
+  expect(view.host.querySelector('[role="status"]')).toBe(status);
+  expect(status.textContent).toBe("More unverified invitations are hidden.");
   show.focus();
   await click(show);
   const first = view.host.querySelector(".chat-invitations-more li button") as HTMLElement;

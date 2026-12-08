@@ -220,6 +220,7 @@ export function letterboxdCsvKind(
   fileName: string,
   headers: readonly string[],
 ): LetterboxdKind | undefined {
+  /* v8 ignore next -- @preserve: split always returns at least one element, so pop() is defined */
   const base = (fileName.split(/[/\\]/).pop() ?? "").toLowerCase();
   const named = KINDS.find((kind) => base === `${kind}.csv`);
   if (named) return named;

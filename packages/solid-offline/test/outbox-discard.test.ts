@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { StorageError } from '@jeswr/storage-client';
 import { createMemoryStorage } from '@jeswr/storage-client/memory';
 import { IDBFactory } from 'fake-indexeddb';
@@ -130,6 +131,50 @@ it.each([
     expect(reopened.pending()).toEqual([]);
     reopened.close();
   } finally {
+    a.close();
+    b.close();
+  }
+});
+
+it('a 412 for a record discarded in flight raises no conflict event (PR 601 review F12)', async () => {
+  const idb = new IDBFactory();
+  const a = createOutbox({ webId: 'https://pod.example/#me', idb });
+  const b = createOutbox({ webId: a.webId, idb });
+  const storage = createMemoryStorage({ root: 'https://pod.example/', protocol: 'solid' });
+  const step = gate();
+  let discardedInFlight = true;
+  vi.spyOn(storage, 'write').mockImplementation(async (url) => {
+    step.started();
+    if (discardedInFlight) await step.done;
+    throw precondition(url);
+  });
+  const conflicts = vi.fn();
+  const off = a.on('conflict', conflicts);
+  try {
+    const enqueue = () =>
+      a.enqueue({
+        op: 'write',
+        url: 'https://pod.example/file',
+        body: 'text',
+        contentType: 'text/plain',
+      });
+    const item = await enqueue();
+    const replay = a.replay(storage);
+    await step.active;
+    await b.discard(item.id);
+    step.finish();
+    await replay;
+    expect(a.conflicts()).toEqual([]);
+    expect(a.pending()).toEqual([]);
+    expect(conflicts).not.toHaveBeenCalled();
+    // A record that is still there does raise it.
+    discardedInFlight = false;
+    await enqueue();
+    await a.replay(storage);
+    expect(a.conflicts()).toHaveLength(1);
+    expect(conflicts).toHaveBeenCalled();
+  } finally {
+    off();
     a.close();
     b.close();
   }

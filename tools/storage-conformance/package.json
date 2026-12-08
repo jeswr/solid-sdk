@@ -27,7 +27,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "biome check .",
     "test": "vitest run",
     "conformance": "node dist/cli.js",
@@ -46,14 +46,17 @@
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/pod-access": "workspace:*",
-    "@jeswr/pod-media-store": "workspace:*",
     "@jeswr/pod-auth": "workspace:*",
+    "@jeswr/pod-media-store": "workspace:*",
+    "@jeswr/pod-notifications": "workspace:*",
     "@jeswr/pod-type-index": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
+    "@jeswr/y-solid": "workspace:*",
     "@solid/community-server": "7.2.0",
-    "@sparq-org/solid-server": "0.1.6",
-    "n3": "^2.0.3"
+    "@sparq-org/solid-server": "0.1.8",
+    "n3": "^2.0.3",
+    "yjs": "13.6.27"
   }
 }

@@ -92,7 +92,8 @@ export function ContactImport() {
   };
   if (state.status === "loading")
     return <LoadingSkeleton preset="detail" label="Loading import wizard" />;
-  if (state.status === "error") return <ContactLoadError onRetry={state.retry} />;
+  if (state.status === "error")
+    return <ContactLoadError error={state.error} onRetry={state.retry} />;
   if (!state.book)
     return (
       <EmptyState

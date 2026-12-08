@@ -247,7 +247,14 @@ function refusal(account: CalendarAccount, url: string, error: unknown, removed:
   holdUnconfirmed(account, url);
   return new CalendarUnconfirmedError();
 }
-/** Creates (or resumes creating) a calendar and returns its document URL. */
+/**
+ * Creates (or resumes creating) a calendar and returns its document URL.
+ *
+ * A refusal can leave two harmless things behind, neither holding private data: the empty
+ * `calendar/` container, which the privacy check creates when it is missing before it can
+ * judge the access the document would inherit, and (when the events folder is refused) the
+ * Type Index setup that had already run (review B9).
+ */
 export async function createCalendar(
   account: CalendarAccount,
   title: string,
@@ -282,6 +289,8 @@ export async function createCalendar(
     } catch (error) {
       throw refusal(account, url, error, await removeCreated(account, url, etag));
     }
+    // A document held back earlier was removed and has now been created afresh and confirmed.
+    unconfirmed.get(accountKey(account))?.delete(url);
     // Recorded only once confirmed: an identical call made meanwhile (a double submit) takes
     // the checks itself and stops at the conditional create, instead of skipping them.
     creation = { etag: etag ?? null };

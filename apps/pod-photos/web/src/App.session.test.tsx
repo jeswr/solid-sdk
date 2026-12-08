@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-6.1 Sol
-import type { Profile } from "@jeswr/app-session";
+// AUTHORED-BY Claude Fable 5.2 (verified storages passed to discovery)
+import { type Profile, publicFetch } from "@jeswr/app-session";
 import { SessionProvider } from "@jeswr/app-session/react";
 import { deferred, fakePodAuth, identity, POD_ROOT, WEB_ID } from "@jeswr/app-session/testing";
 import { ThemeProvider } from "@jeswr/app-shell";
@@ -11,7 +12,16 @@ import { App } from "./App";
 import { getPodAuth, legacyCredentials } from "./auth/pod-auth";
 import type { PhotosRoot } from "./photos-root";
 
-const seams = vi.hoisted(() => ({ gallery: vi.fn(), discover: vi.fn() }));
+const seams = vi.hoisted(() => ({
+  gallery: vi.fn(),
+  discover: vi.fn(),
+  // The storages the sign-in core has verified for an account (auth/pod-auth.test.ts covers it).
+  storages: vi.fn<(webId: string) => Promise<string[]>>(),
+}));
+vi.mock("./auth/pod-auth", async (original) => ({
+  ...(await original<typeof import("./auth/pod-auth")>()),
+  verifiedStorages: seams.storages,
+}));
 vi.mock("@jeswr/pod-photos/ui", () => ({
   PhotoGallery: (props: PhotoGalleryProps) => {
     seams.gallery(props);
@@ -55,6 +65,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   seams.gallery.mockReset();
+  seams.storages.mockReset().mockResolvedValue([POD_ROOT]);
   seams.discover
     .mockReset()
     .mockResolvedValue({ rootUrl: `${POD_ROOT}photos/`, isFallback: false });
@@ -136,7 +147,11 @@ it("passes the shared session fetch through discovery and gallery while preservi
     webId: WEB_ID,
     podRoot: POD_ROOT,
     fetchImpl: fake.auth.fetch,
+    // The credential-free fetch, for a Type Index outside the verified storages.
+    publicFetch,
+    credentialRoots: [POD_ROOT],
   });
+  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
   expect(seams.gallery).toHaveBeenLastCalledWith(
     expect.objectContaining({ fetch: fake.auth.fetch }),
   );
@@ -250,5 +265,31 @@ it("never shows the first account's discovered root to the next account", async 
     expect(props.rootUrl).toBe("https://storage.example/bob/photos/");
   expect(seams.discover).toHaveBeenLastCalledWith(
     expect.objectContaining({ webId: bob, podRoot: "https://storage.example/bob/" }),
+  );
+});
+
+it("offers the session fetch for a Type Index on every storage verified for the account, and only those", async () => {
+  const second = "https://second.example/alice/";
+  seams.storages.mockResolvedValue([POD_ROOT, second]);
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue(identity);
+  // The public profile also claims a storage the core never verified: it is not passed on.
+  mount(fake, [POD_ROOT, "https://claimed.example/alice/"]);
+  await screen.findByTestId("photo-gallery");
+  expect(seams.storages).toHaveBeenCalledWith(WEB_ID);
+  expect(seams.discover).toHaveBeenLastCalledWith(
+    expect.objectContaining({ podRoot: POD_ROOT, credentialRoots: [POD_ROOT, second] }),
+  );
+});
+
+it("offers the session fetch nowhere when the core verified no storage, the pod root included", async () => {
+  seams.storages.mockResolvedValue([]);
+  const fake = fakePodAuth();
+  fake.auth.restore.mockResolvedValue({ ...identity, storages: [] });
+  // The pod root is then only what the public profile claims.
+  mount(fake, ["https://claimed.example/alice/"]);
+  await screen.findByTestId("photo-gallery");
+  expect(seams.discover).toHaveBeenLastCalledWith(
+    expect.objectContaining({ podRoot: "https://claimed.example/alice/", credentialRoots: [] }),
   );
 });

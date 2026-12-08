@@ -294,7 +294,9 @@ export function ContactsList({
         loading: state.status === "loading" && (
           <LoadingSkeleton preset="table" label="Loading contacts" />
         ),
-        error: state.status === "error" && <ContactLoadError onRetry={state.retry} />,
+        error: state.status === "error" && (
+          <ContactLoadError error={state.error} onRetry={state.retry} />
+        ),
         empty: !state.book ? (
           <EmptyState
             title="Create your address book"

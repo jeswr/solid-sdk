@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { extractMediaType, RdfFetchError, SUPPORTED_RDF_MEDIA_TYPES } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+import { wacUserAllow } from "@jeswr/storage-client";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
@@ -40,9 +41,11 @@ export function isContainer(item: DomainItem): boolean {
   );
 }
 export function canWrite(url: string, storage: string, wac: string | null): boolean {
-  if (wac !== null)
-    return /\bwrite\b/i.test(/(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(wac)?.[1] ?? "");
-  return inStorage(url, storage);
+  if (wac === null) return inStorage(url, storage);
+  const allow = wacUserAllow(wac);
+  // An anonymous-looking `user` group is unknown, not a denial: judge by where the item lives.
+  if (allow.state === "unknown") return inStorage(url, storage);
+  return allow.state === "known" && allow.write;
 }
 export async function readItem(
   session: HomeSession,

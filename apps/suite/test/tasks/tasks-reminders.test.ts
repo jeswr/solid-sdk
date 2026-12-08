@@ -134,6 +134,51 @@ describe("localStorage fired store", () => {
     await next.prune?.();
     expect(await next.claim("key")).toBe(true);
   });
+  it("keeps both tabs' keys when their writes overlap under a lock (int10 584-5)", async () => {
+    // Tab B claims between tab A's read and write, as a second tab can.
+    function racing(locks?: { request<T>(name: string, run: () => Promise<T>): Promise<T> }) {
+      const storage = local();
+      const other = createLocalStorageFiredStore(storage, "k", locks);
+      let raced: Promise<boolean> | undefined;
+      const mine = createLocalStorageFiredStore(
+        {
+          ...storage,
+          getItem: (key: string) => {
+            const value = storage.getItem(key);
+            raced ??= other.claim("b");
+            return value;
+          },
+        } as Storage,
+        "k",
+        locks,
+      );
+      return { storage, mine, raced: () => raced };
+    }
+    let queue: Promise<unknown> = Promise.resolve();
+    const names: string[] = [];
+    const locked = racing({
+      request(name, run) {
+        names.push(name);
+        const result = queue.then(run);
+        queue = result.catch(() => undefined);
+        return result;
+      },
+    });
+    expect(await locked.mine.claim("a")).toBe(true);
+    expect(await locked.raced()).toBe(true);
+    expect(Object.keys(JSON.parse(locked.storage.getItem("k") as string)).sort()).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(new Set(names)).toEqual(new Set(["k.lock"]));
+    await locked.mine.prune?.();
+    expect(names).toHaveLength(3);
+    // Without Web Locks the overlap still drops the other tab's key (documented limit).
+    const bare = racing();
+    expect(await bare.mine.claim("a")).toBe(true);
+    expect(await bare.raced()).toBe(true);
+    expect(Object.keys(JSON.parse(bare.storage.getItem("k") as string))).toEqual(["a"]);
+  });
   it("ignores invalid stored entries and tolerates non-object records", async () => {
     const storage = local();
     for (const record of ["null", '"old"', '{"bad":"wrong","valid":1}']) {

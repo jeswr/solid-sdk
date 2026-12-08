@@ -283,12 +283,17 @@ ul {
     min-height: 44px;
   }
 }
+/*
+ * AUTHORED-BY Claude Opus 5.5: 01 §2.6. Under reduced motion nothing moves (no animation, no
+ * transform or layout transition), but opacity still fades at 80ms instead of vanishing. Zero
+ * specificity, so a component's own reduced-motion fade (suite-ui overlays, app sheets) wins.
+ */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none;
-    transition: none;
+    transition: opacity var(--duration-fade, 80ms) linear;
     scroll-behavior: auto;
   }
 }

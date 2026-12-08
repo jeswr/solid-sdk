@@ -1,0 +1,21 @@
+// AUTHORED-BY Claude Fable 5.2
+plugins {
+    // Keep in step with ../../android/build.gradle (apps/mobile/test/real-suite.test.ts checks it).
+    id 'com.android.application' version '8.13.0'
+}
+
+android {
+    namespace = "org.jeswr.suite.e2e.sharesender"
+    compileSdk = 36
+    defaultConfig {
+        applicationId "org.jeswr.suite.e2e.sharesender"
+        minSdkVersion 24
+        targetSdkVersion 36
+        versionCode 1
+        versionName "1"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -244,5 +244,59 @@
     "status": "pass",
     "feature": null,
     "reason": null
+  },
+  {
+    "test": "SC-AUTH-login-logout",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-AUTH-restore",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-container-events",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-NOTIFY-resource-update-delete",
+    "status": "pass",
+    "feature": "liveUpdates",
+    "reason": null
+  },
+  {
+    "test": "SC-ACCESS-share-revoke",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-SYNC-log-converge",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-SYNC-compaction",
+    "status": "pass",
+    "feature": null,
+    "reason": null
+  },
+  {
+    "test": "SC-SYNC-live:absence:realtimeCollab",
+    "status": "pass",
+    "feature": "realtimeCollab",
+    "reason": null
+  },
+  {
+    "test": "SC-SYNC-live",
+    "status": "skip",
+    "feature": "realtimeCollab",
+    "reason": "target-lacks:realtimeCollab"
   }
 ]

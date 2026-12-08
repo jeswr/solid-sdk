@@ -21,3 +21,12 @@ BM25 index and preserves navigation metadata. Create and populate it per account
 synced items; discard it when the account changes. It performs no storage reads itself.
 The fixtures use this same adapter for synthetic examples of all five result types, with eight
 files to exercise capping. Slow mode adds an abortable deterministic 1200 ms delay.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Without explicit props, `GlobalShortcuts` fills the palette from the session: the active
+account's recent pages (`palette-sources.ts`, read from the `/offline` recent index each time the
+palette opens), the create links in `../lib/registry.ts` (only creates with a real route), and an
+"Actions" group with the theme toggle and "Switch to {name}" for each other signed-in account.
+Recent searches are stored per account (`recentSearchesKeyFor`); the old device-wide list is
+removed unread because it cannot be attributed to an account. With Settings › Advanced ›
+"Show technical details" on, result rows also show the item's storage address.

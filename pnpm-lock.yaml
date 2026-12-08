@@ -741,9 +741,15 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../../packages/guarded-fetch
+      '@jeswr/mcp-connections':
+        specifier: workspace:*
+        version: link:../../packages/mcp-connections
       '@jeswr/mcp-oauth':
         specifier: workspace:*
         version: link:../../packages/mcp-oauth
+      '@jeswr/pkg-memory':
+        specifier: workspace:*
+        version: link:../../packages/pkg-memory
       '@jeswr/pod-auth':
         specifier: workspace:*
         version: link:../../packages/pod-auth
@@ -834,6 +840,9 @@ importers:
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../../packages/storage-client
+      '@solid/community-server':
+        specifier: 7.2.0
+        version: 7.2.0(jiti@2.7.0)
 
   apps/pod-chat:
     dependencies:
@@ -1423,6 +1432,9 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../../packages/fetch-rdf
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../../../packages/guarded-fetch
       '@jeswr/solid-elements':
         specifier: workspace:*
         version: link:../../../packages/solid-elements
@@ -1593,6 +1605,9 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../../packages/fetch-rdf
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../../../packages/guarded-fetch
       '@jeswr/pod-connectors':
         specifier: workspace:*
         version: link:../../../packages/pod-connectors
@@ -1993,6 +2008,9 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../../packages/fetch-rdf
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../../../packages/guarded-fetch
       '@jeswr/solid-elements':
         specifier: workspace:*
         version: link:../../../packages/solid-elements
@@ -2163,6 +2181,9 @@ importers:
       '@jeswr/fetch-rdf':
         specifier: workspace:*
         version: link:../../../packages/fetch-rdf
+      '@jeswr/guarded-fetch':
+        specifier: workspace:*
+        version: link:../../../packages/guarded-fetch
       '@jeswr/solid-elements':
         specifier: workspace:*
         version: link:../../../packages/solid-elements
@@ -3969,6 +3990,9 @@ importers:
       '@jeswr/ldp-container':
         specifier: workspace:*
         version: link:../ldp-container
+      '@jeswr/model-runtime':
+        specifier: workspace:*
+        version: link:../model-runtime
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
@@ -3982,6 +4006,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/federation-codegen':
+        specifier: workspace:*
+        version: link:../federation-codegen
       '@types/n3':
         specifier: ^1.26.1
         version: 1.26.1
@@ -4441,9 +4468,6 @@ importers:
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../rdf-serialize
-      '@jeswr/solid-dpop':
-        specifier: workspace:*
-        version: link:../solid-dpop
       '@jeswr/solid-environment':
         specifier: workspace:*
         version: link:../solid-environment
@@ -4493,6 +4517,9 @@ importers:
       '@types/n3':
         specifier: ^1.26.1
         version: 1.26.1
+      '@vitest/coverage-v8':
+        specifier: ^4.1.12
+        version: 4.1.12(vitest@4.1.12)
       rdf-validate-shacl:
         specifier: ^0.6.5
         version: 0.6.5
@@ -6027,6 +6054,9 @@ importers:
       '@jeswr/pkg-memory':
         specifier: workspace:*
         version: link:../pkg-memory
+      '@jeswr/pod-type-index':
+        specifier: workspace:*
+        version: link:../pod-type-index
       '@jeswr/rdf-serialize':
         specifier: workspace:*
         version: link:../rdf-serialize
@@ -6045,6 +6075,9 @@ importers:
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../storage-client
+      '@jeswr/suite-vocab':
+        specifier: workspace:*
+        version: link:../suite-vocab
       '@modelcontextprotocol/sdk':
         specifier: ^1.31.0
         version: 1.32.2(zod@4.4.3)
@@ -7306,6 +7339,12 @@ importers:
       '@jeswr/pod-auth':
         specifier: workspace:*
         version: link:../pod-auth
+      '@jeswr/pod-notifications':
+        specifier: workspace:*
+        version: link:../pod-notifications
+      '@jeswr/pod-type-index':
+        specifier: workspace:*
+        version: link:../pod-type-index
       '@jeswr/rdf-engine':
         specifier: workspace:*
         version: link:../rdf-engine
@@ -7644,6 +7683,15 @@ importers:
       '@jeswr/ldp-container':
         specifier: workspace:*
         version: link:../ldp-container
+      '@jeswr/storage-client':
+        specifier: workspace:*
+        version: link:../storage-client
+      lib0:
+        specifier: ^0.2.117
+        version: 0.2.117
+      y-protocols:
+        specifier: ^1.0.7
+        version: 1.0.7(yjs@13.6.27)
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.0.0
@@ -7657,6 +7705,9 @@ importers:
       '@types/node':
         specifier: ^20
         version: 20.19.43
+      fast-check:
+        specifier: ^4.10.2
+        version: 4.10.2
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -7756,6 +7807,9 @@ importers:
       '@jeswr/pod-media-store':
         specifier: workspace:*
         version: link:../../packages/pod-media-store
+      '@jeswr/pod-notifications':
+        specifier: workspace:*
+        version: link:../../packages/pod-notifications
       '@jeswr/pod-type-index':
         specifier: workspace:*
         version: link:../../packages/pod-type-index
@@ -7768,15 +7822,21 @@ importers:
       '@jeswr/storage-client':
         specifier: workspace:*
         version: link:../../packages/storage-client
+      '@jeswr/y-solid':
+        specifier: workspace:*
+        version: link:../../packages/y-solid
       '@solid/community-server':
         specifier: 7.2.0
         version: 7.2.0(jiti@2.7.0)
       '@sparq-org/solid-server':
-        specifier: 0.1.6
-        version: 0.1.6
+        specifier: 0.1.8
+        version: 0.1.8
       n3:
         specifier: ^2.0.3
         version: 2.1.1
+      yjs:
+        specifier: 13.6.27
+        version: 13.6.27
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.1
@@ -12816,8 +12876,8 @@ packages:
   '@solidlab/policy-engine@0.0.2':
     resolution: {integrity: sha512-kWWNMXwxIVOTkgCOa5EEiO5um98cJZ0hREu6LKe3O/7O0BZ5XkeYfsZWuHbtgwXR+vblkRkQ7EBQffkNAjT/JA==}
 
-  '@sparq-org/solid-server@0.1.6':
-    resolution: {integrity: sha512-BwXsyX6QrlxRbVwoGociCFpLbhj7/myJmpJBaeS2ylGIcU9a2QZOz/3Tdh5FbSpkNHKziiS/ZmabxgjH9DNw0g==}
+  '@sparq-org/solid-server@0.1.8':
+    resolution: {integrity: sha512-U9zK2lVq5FsP7EXv3ZkzLJJAhgu5eDe7qOarN8pI4eaUO7ywJv6JcIMiX4FmL58oVoZj3cYiHRLcb2IOzE5KFg==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -29619,7 +29679,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@sparq-org/solid-server@0.1.6':
+  '@sparq-org/solid-server@0.1.8':
     dependencies:
       '@solid/access-token-verifier': 2.1.2
     transitivePeerDependencies:

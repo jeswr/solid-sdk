@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { expect, type Page } from "@playwright/test";
-import { accessible, test } from "./helpers";
+import { accessible, contactRow as row, test } from "./helpers";
 
-const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
 const group = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
 async function openDuplicates(page: Page) {

@@ -169,10 +169,19 @@ export async function setStarred(
   }
   await setLabel(store, messageIri, `${url}#it`, starred);
 }
+/** Filed under the account's Drafts: written, not sent. */
+function isUnsentDraft(loaded: LoadedMail, root: string, messageIri: string): boolean {
+  return !!loaded.mailbox
+    .findMessage(messageIri)
+    ?.folderIris.has(`${systemFolderDocument(root, "drafts")}#it`);
+}
 export async function archive(store: MailStore, root: string, messageIri: string): Promise<void> {
   const inbox = `${systemFolderDocument(root, "inbox")}#it`;
   const target = `${systemFolderDocument(root, "archive")}#it`;
   const docs = [await store.load(documentOf(messageIri))];
+  // An unsent draft stays only under Drafts, also when its conversation is archived; writing to
+  // it would also make the open compose tab's next save a conflict.
+  if (isUnsentDraft(docs[0] as LoadedMail, root, messageIri)) return;
   for (const [iri, title] of [
     [inbox, "Inbox"],
     [target, "Archive"],

@@ -32,18 +32,25 @@ export function archivedParent(
 }
 
 /**
- * The project and its archived sub-projects, parents first: archiving with "cascade" stamps
- * every descendant, so Restore brings the whole family back (review L7).
+ * The project and the sub-projects archived with it, parents first: archiving with "cascade"
+ * stamps every descendant with one shared time, so Restore brings that family back (review
+ * L7). A sub-project archived on its own, at another time, stays archived (review N3).
  */
 export function archivedFamily(
   archived: readonly StoredProject[],
   project: StoredProject,
 ): StoredProject[] {
+  const stamp = project.tracker.archivedAt?.getTime();
   const family = [project];
   for (let index = 0; index < family.length; index += 1) {
     const parent = family[index] as StoredProject;
     for (const item of archived)
-      if (!family.includes(item) && archivedParent(archived, item) === parent) family.push(item);
+      if (
+        !family.includes(item) &&
+        item.tracker.archivedAt?.getTime() === stamp &&
+        archivedParent(archived, item) === parent
+      )
+        family.push(item);
   }
   return family;
 }

@@ -13,11 +13,23 @@ import type { z } from 'zod';
 // @public
 export const AUDITED_READ_HINTS: ToolHints;
 
+// @public (undocumented)
+export const CARD_REDACTION = "[card number removed]";
+
+// @public
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & {
+    fetch?: typeof fetch;
+};
+
+// @public
+export function cliClientIri(config: Pick<CliConfig, "clientIri">): string | undefined;
+
 // @public
 export interface CliConfig {
     account?: string;
     // (undocumented)
     clientId?: string;
+    clientIri?: unknown;
     // (undocumented)
     clientSecret?: string;
     // (undocumented)
@@ -32,8 +44,11 @@ export interface CliConfig {
     webId?: string;
 }
 
+// @public (undocumented)
+export type ContextDiscoveryReason = "ambiguous_registration" | "registration_outside_pod" | "registration_container" | "malformed_registration" | "pointer_acl_untrusted" | "type_index_unreadable";
+
 // @public
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort;
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort;
 
 // @public
 export function createCliFetch(config: CliConfig, fetchImpl?: typeof fetch): Promise<typeof fetch>;
@@ -108,10 +123,12 @@ export type PodEntry = Pick<PodChild, "url" | "isContainer"> & Partial<Omit<PodC
 // @public
 export interface PodHeadResult {
     acl?: string;
+    aclError?: boolean;
     acr?: string[];
     auxiliaryResources?: readonly string[];
     describedby?: string[];
     exists?: boolean;
+    wacAllow?: string;
 }
 
 // @public
@@ -140,6 +157,7 @@ export interface PodReadResult {
     etag?: string;
     isContainer?: boolean;
     url?: string;
+    wacAllow?: string;
 }
 
 // @public
@@ -221,6 +239,12 @@ export interface SearchOptions {
 }
 
 // @public
+export function setupSharedContext(pod: PodPort, options: {
+    webId: string;
+    initialText?: string;
+}): Promise<SharedContextSetupResult>;
+
+// @public
 export const SHARED_CONTEXT_PATH = "agent/context/shared-context.md";
 
 // @public
@@ -231,10 +255,29 @@ export type SharedContextResult = {
     etag?: string;
     text: string;
     redactedCardNumbers: number;
+    aclVerified: boolean;
 } | {
     status: "not_found";
     url: string;
     setup: string;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason;
+} | {
+    status: "untrusted";
+    url: string;
+    reason: "public_write" | "acl_unverifiable";
+};
+
+// @public
+export type SharedContextSetupResult = {
+    status: "created" | "already_exists";
+    url: string;
+    registered: boolean;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason | "foreign_registration" | "setup_failed";
+    setup?: string;
 };
 
 // @public
@@ -281,6 +324,6 @@ export function writeResource(source: PodSource, url: string, content: string, c
 }>;
 
 // @public
-export function writesEnabled(config: SolidMcpConfig): boolean;
+export function writesEnabled(config: Pick<SolidMcpConfig, "readOnly">): boolean;
 
 ```

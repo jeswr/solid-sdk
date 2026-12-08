@@ -1,36 +1,21 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { expect, type Page } from "@playwright/test";
 import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { accessible, test } from "./helpers";
+import {
+  accessible,
+  navigateContacts as navigation,
+  contactRow as row,
+  searchContacts as search,
+  test,
+} from "./helpers";
 
 const rows = (page: Page) => page.locator("[data-collection-item]");
-const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
 async function open(page: Page, fixture = "") {
   await page.goto(`/contacts${fixture ? `?seed=${fixture}` : ""}`);
   await expect(page.getByRole("heading", { name: "All contacts", exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
 }
-async function navigation(page: Page, name: RegExp) {
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-    await expect(page.getByRole("dialog", { name: "Navigation", exact: true })).toBeHidden();
-  } else
-    await page
-      .getByRole("complementary", { name: "Contacts navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-}
-
-async function search(page: Page, query: string) {
-  const input = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await input.fill(query);
-  await input.press("Enter");
-}
-
 // Arrange interrupted setup in the durable demo pod, then reload through the real discovery path.
 async function removePrivateIndex(page: Page) {
   await page.evaluate(async () => {

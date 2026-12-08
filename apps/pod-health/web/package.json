@@ -24,6 +24,7 @@
     "@jeswr/app-session": "workspace:*",
     "@jeswr/app-shell": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/solid-elements": "workspace:*",
     "@jeswr/suite-ui": "workspace:*",
     "@jeswr/suite-vocab": "workspace:*",

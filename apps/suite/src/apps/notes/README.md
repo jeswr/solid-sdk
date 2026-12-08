@@ -91,8 +91,10 @@ restore intent survives draft recovery so a retried restore also preserves the
 replaced content. New revision snapshots store titles. Older revisions that have no
 title keep the current note title when restored.
 
-Restore never sends mention notifications: chips that come back with an old revision were
-not typed by the person restoring it, so the save skips the mention pass. A revision title
+Restore never sends mention notifications for chips that come back with an old revision: they
+were not typed by the person restoring it. The restore draft records who the restored version
+mentions, so a mention typed after the restore and saved in the same draft is still notified;
+a restore draft without that record sends nothing. A revision title
 over 200 characters is not restored; the current title is kept.
 
 The editor's single More note actions menu holds Version history, Copy to Docs and Move to
@@ -108,9 +110,9 @@ the check cannot be established and the copy is refused.
 
 Clean up unused images never offers an image that is referenced by an unsaved draft in any
 tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
-Last-Modified; drafts and age are checked again immediately before each delete. A storage that
-gives an image no strong ETag is reported during the scan, since its deletes cannot be
-conditional. Docs version
+Last-Modified; drafts and age are checked again immediately before each delete. An image whose
+HEAD response carries no strong ETag is kept and counted in the scan result, since its delete
+cannot be conditional; the other unused images are still offered. Docs version
 snapshots, update logs and the Drive trash (`.trash/`) are searched by file name, and any
 location that cannot be listed, read or bounded stops the scan with a message. A missing
 `notes/` folder next to existing media is a fault. A malformed `img src` protects an image

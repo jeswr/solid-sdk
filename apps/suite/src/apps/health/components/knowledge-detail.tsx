@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import type { HealthFact } from "@jeswr/pkg-health";
 import type { Fact, TemporalValue } from "@jeswr/pkg-memory";
@@ -23,6 +24,9 @@ import { type FormEvent, useRef, useState } from "react";
 import {
   beliefLabel,
   correctionBlocker,
+  correctionCode,
+  correctionProductIri,
+  endsBeforeStart,
   formatKnowledgeDate,
   kindLabel,
   preserveTemporal,
@@ -147,7 +151,7 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
       };
       const validFrom = keep(start, fact.period.start),
         validThrough = keep(end, fact.period.end);
-      if (!name.trim() || (start && end && start.trim() > end.trim()))
+      if (!name.trim() || endsBeforeStart(start.trim(), end.trim()))
         throw new Error("invalid-form");
       const period = {
         ...(validFrom ? { validFrom } : {}),
@@ -162,7 +166,7 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
             id: fact.subject,
             ...period,
             medication: {
-              id: new URL("#product", fact.subject).href,
+              id: correctionProductIri(fact.subject, fact.product.iri),
               name: name.trim(),
               ...(fact.product.atcCode ? { atcCode: fact.product.atcCode } : {}),
             },
@@ -178,15 +182,14 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
           },
         };
       } else if (fact.kind === "condition" || fact.kind === "allergy") {
+        const code = fact.kind === "condition" && fact.code ? correctionCode(fact.code) : undefined;
         replacement = {
           template: fact.kind,
           value: {
             id: fact.subject,
             name: name.trim(),
             ...period,
-            ...(fact.kind === "condition" && fact.code?.iri && fact.code.value
-              ? { code: { id: fact.code.iri, value: fact.code.value } }
-              : {}),
+            ...(code ? { code } : {}),
           },
         };
       } else return;
@@ -324,7 +327,8 @@ export function KnowledgeDetail({
             <span className="hlt-knowledge-badge">{beliefLabel(fact.belief)}</span>
             {uncertaintyNote(fact) && (
               <p className="hlt-info-note" role="note">
-                {uncertaintyNote(fact)} It may be out of date.
+                {uncertaintyNote(fact)}
+                {fact.affectedBySkipped ? " It may be out of date." : ""}
               </p>
             )}
             <dl className="hlt-knowledge-fields">

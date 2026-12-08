@@ -1,6 +1,8 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
 
 type ReminderHook = { setNow(value: string | number | null): void; tick(): Promise<number> };
 type HookWindow = Window & { tasksReminderTestHook?: ReminderHook };
@@ -24,6 +26,8 @@ test.beforeEach(async ({ page }) => {
       });
   });
   await page.unroute("**/__reminders-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 
 /** Add "Call mum tomorrow 5pm" with an at-due-time reminder through the composer. */

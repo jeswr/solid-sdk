@@ -221,11 +221,20 @@ export function MoneyContent({ children }: { children: ReactNode }) {
   );
 }
 
-/** A stable description of the current read problems, independent of object identity. */
+/**
+ * A stable description of the current read problems, independent of object identity. It names
+ * whether each failure is an access refusal: that changes what the notice asks the user to do,
+ * so a notice dismissed for one kind of failure returns for the other.
+ */
 export function problemSignature(status: string, problems: readonly ReadProblem[] | undefined) {
   return [
     status === "error" ? "refresh-failed" : "",
-    ...(problems ?? []).map((problem) => `${problem.kind} ${problem.url}`).sort(),
+    ...(problems ?? [])
+      .map(
+        (problem) =>
+          `${problem.kind} ${problem.url}${accessDenied(problem.error) ? " denied" : ""}`,
+      )
+      .sort(),
   ].join("\n");
 }
 

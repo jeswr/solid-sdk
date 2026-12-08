@@ -300,6 +300,7 @@ function trustedCheckpoint(
   };
 }
 function errorClass(error: unknown, signal: AbortSignal): ConnectorErrorClass {
+  // Host callbacks (clock, random source) run between a caller's own check and this one.
   if (signal.aborted) return "aborted";
   if (error instanceof ReauthoriseError) return "reauthorise";
   // A source auth that reports a revoked or expired grant (e.g. Google invalid_grant).
@@ -362,20 +363,19 @@ function withAccount(
   account: ConnectorAccountState,
   now: number,
 ): ConnectorState {
-  const rootHealth =
+  // Every persisted attempt carries its health.
+  const own = account.health as ConnectorRunHealth;
+  const health =
     state.health &&
-    trustedTime(state.health.lastRunEndedAt, now) > trustedTime(account.health?.lastRunEndedAt, now)
+    trustedTime(state.health.lastRunEndedAt, now) > trustedTime(own.lastRunEndedAt, now)
       ? state.health
-      : (account.health ?? state.health);
-  return {
-    ...state,
-    ...(rootHealth ? { health: rootHealth } : {}),
-    accounts: { ...state.accounts, [id]: account },
-  };
+      : own;
+  return { ...state, health, accounts: { ...state.accounts, [id]: account } };
 }
 function withoutClaim(state: ConnectorState, account: string): ConnectorState {
   const { claims, ...rest } = state;
-  const kept = Object.entries(claims ?? {}).filter(([id]) => id !== account);
+  // Only called for a document that stores this account's claim.
+  const kept = Object.entries(claims as object).filter(([id]) => id !== account);
   return kept.length ? { ...rest, claims: Object.fromEntries(kept) } : rest;
 }
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -493,7 +493,7 @@ export class ConnectorScheduler {
     // Another host's unexpired claim defers this connection until it expires.
     const snapshot = this.snapshots.get(c.connectorId);
     if (this.claimedElsewhere(c, snapshot, now))
-      due = Math.max(due, Date.parse(this.claimOf(c, snapshot)?.expiresAt ?? ""));
+      due = Math.max(due, Date.parse((this.claimOf(c, snapshot) as ConnectorRunClaim).expiresAt));
     return fault ? Math.max(due, fault.retryAt) : due;
   }
   private next(now: number): ConnectorConnection | undefined {
@@ -538,6 +538,7 @@ export class ConnectorScheduler {
       )
       .finally(() => {
         this.running.delete(k);
+        // Only this run's own hold: a re-entrant host callback may have replaced the entry.
         if (this.containers.get(c.connectorId) === task) this.containers.delete(c.connectorId);
         this.pump();
       });
@@ -558,6 +559,7 @@ export class ConnectorScheduler {
     }
   }
   private async execute(c: ConnectorConnection, signal: AbortSignal): Promise<boolean> {
+    // The host clock runs between pump's checks and this call: no I/O after cancellation.
     if (!c.enabled || c.status === "needs-reauth" || signal.aborted) return false;
     // The run time limit bounds everything up to the outcome, including the claim.
     const limit = deadline(this.runTimeoutMs);
@@ -1055,7 +1057,7 @@ export class ConnectorScheduler {
       try {
         while (this.containers.has(connectorId)) await this.containers.get(connectorId);
       } finally {
-        const count = (this.waiting.get(connectorId) ?? 1) - 1;
+        const count = (this.waiting.get(connectorId) as number) - 1;
         if (count > 0) this.waiting.set(connectorId, count);
         else this.waiting.delete(connectorId);
       }

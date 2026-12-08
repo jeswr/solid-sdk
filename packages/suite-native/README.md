@@ -16,6 +16,7 @@ The seams the Solid Suite web app uses when it runs inside the iOS and Android s
 | `stageFile(blob, { name, mimeType? }, plugin, limits?)`, `shareFiles(files, content, { staging, native })` | Stage already fetched bytes in bounded chunks, then share native file URIs. |
 | `createShareInbox(plugin)`, `validateShareBatch()` | Validated `ShareBatch`es from other apps, chunked size-checked file reads, acknowledgement. |
 | `createSecureStore(plugin)`, `refreshTokenKey({ issuer, webId, clientId })` | Validated native refresh-token storage, versioned writes, cancellable unlocks and session identity keys (MOB-P4 S11/S12). |
+| `createRefreshTokenStore(store, { unlock })`, `refreshTokenGrantKey(grant)`, `isUnlockRefused(error)` | pod-auth's `refreshTokens` seam over the secure store (one key per grant), and the refused-unlock test (MOB-P4 S12). |
 | `openPdf(plugin, name, bytes, signal?)` | Drive's native "Open PDF" (MOB-P3 E5): checks the 25 MiB cap and `%PDF-` signature, sends 1 MiB base64 chunks to `SuiteFiles`, opens the platform viewer; aborting `signal` stops before the next native call. Failures are `PdfPreviewError` with code `too-large`, `not-pdf`, `no-viewer`, `cancelled` or `failed`. |
 | `clearPdfPreviews(plugin)` | Call on sign-out or account switch: drops any transfer, closes QuickLook on iOS and deletes every cached preview file. Failures are `PdfPreviewError` with code `failed`. |
 | `parseRedirect(redirectUri)` | Validates a private-use scheme redirect (reverse-domain, lowercase, `<scheme>:/<path>`, no authority, query or fragment) and returns its parts; throws `TypeError` otherwise. Shared with `@jeswr/desktop-auth`. |
@@ -107,7 +108,62 @@ cancellation; an already-aborted signal never calls native code.
 `refreshTokenKey` uses WebCrypto SHA-256 of `JSON.stringify([issuer, webId, clientId])`,
 prefixed with `pod-auth:refresh:` and encoded as lowercase hex, without normalising
 the identity strings. There is no web fallback: off native, keep the existing IndexedDB
-path. pod-auth integration waits for its storage seam (T-031 / MOB-06).
+path.
+
+pod-auth reaches the store through `createRefreshTokenStore(store, { unlock })`, passed to
+`createPodAuth` as `refreshTokens` (pod-auth's MOB-P4 S12 seam):
+
+```ts
+import { createRefreshTokenStore, createSecureStore, isUnlockRefused } from "@jeswr/suite-native";
+
+const refreshTokens = createRefreshTokenStore(createSecureStore(secureStorePlugin), {
+  unlock: () => userTurnedOnUnlock, // gating also needs status().userPresence
+});
+const auth = createPodAuth({ ...options, refreshTokens });
+try {
+  await auth.restore();
+} catch (error) {
+  if (isUnlockRefused(error)) offerUnlock(); // cancelled, background or lockout: sign nothing out
+}
+```
+
+**One key per grant (a deliberate deviation from S12's literal key).** S12 names one key per
+account, `refreshTokenKey({ issuer, webId, clientId })`. pod-auth can hold several grants for one
+account (a superseded grant kept for logout, another login context), and a per-account key would
+have to hold all their tokens in one value. Writing a new grant would then mean reading, and so
+unlocking, the others, which breaks S2's "writes never prompt". Deleting one grant would have to
+rewrite or drop its siblings, and the value would grow with every reauthorization toward the
+16 KiB cap. So each grant's token is the whole value of its own key, `refreshTokenGrantKey(grant)`:
+`pod-auth:refresh:` plus the lowercase hex SHA-256 of `JSON.stringify([issuer, webId, clientId,
+grant])`. S12's guarantee holds, because two accounts never share a key: the account identity is
+inside the hash. The 32-key cap now counts grants, not accounts.
+
+The adapter keeps the S3 version from the last `get` or `set` of each key with its token. A cold
+start prompts once per grant it reads, and rotations never prompt. A write reads first only for a
+key this instance has never seen, and for a new grant that key holds no value, so nothing prompts.
+pod-auth only writes grants it has read or just created. A `stale` write drops that memory copy.
+`delete` removes only that grant's key, without reading it, and a grant it deleted can never be
+written again, so a refresh in flight at sign-out cannot bring it back. The gating policy
+(`status().userPresence && unlock()`) is decided once per instance, at the first `get` or `set`,
+so a rotation makes no extra bridge call after the issuer has rotated the token. A changed
+preference applies from the next cold start, and a failed decision is retried on the next call.
+If the token write itself fails during a rotation, the session ends, as a failed IndexedDB write
+always did: the issuer has already consumed the old token. An empty stored value reads as no
+token. Calls on one key are serialised. `isUnlockRefused(error)` also looks through `cause`,
+because pod-auth wraps storage errors.
+
+Known limits (tracked for follow-up):
+
+- **The unlock preference is page-writable (review L5).** The suite keeps `suite:native-unlock` in
+  the WebView's `localStorage`. Any script on the suite origin can turn it off, and the next cold
+  start then writes rotated tokens ungated, with no signal to the user. Before a settings toggle
+  ships, the preference should move native-side (read through `status()`), or restore should
+  report when a stored item's mode differs from the preference. The default is off, so today no
+  token is gated.
+- **Signing out may prompt for an unlock (review L6).** To revoke a grant at the issuer, logout
+  must read its token. On a cold, locked app, "Sign out" therefore shows Face ID or the
+  fingerprint prompt. If the user cancels, the grant is still purged locally, but it is not
+  revoked.
 
 Private at 0.1.0. From the workspace root:
 

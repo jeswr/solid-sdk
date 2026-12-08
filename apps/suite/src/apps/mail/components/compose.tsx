@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import { Button, formatBytes, Input, Label, Textarea, toast } from "@jeswr/suite-ui";
 import { Paperclip } from "lucide-react";
@@ -93,6 +94,8 @@ function ComposeForm({
   const [saved, setSaved] = useState<SavedDraft | null>(null);
   /** A reply is saved in the answered message's account; it joins that conversation. */
   const [target, setTarget] = useState<{ account: string; inReplyTo?: string } | null>(null);
+  /** A forward not saved yet: the message whose files the first save copies onto the draft. */
+  const [carry, setCarry] = useState<{ from: string; count: number }>();
   const [people, setPeople] = useState<readonly RecentRecipient[]>([]);
   /** Recent mail is read only once someone types an address; it can be a large read. */
   const [wantPeople, setWantPeople] = useState(false);
@@ -132,6 +135,7 @@ function ComposeForm({
           account: prefill.account,
           ...(prefill.inReplyTo ? { inReplyTo: prefill.inReplyTo } : {}),
         });
+        if (prefill.carries) setCarry({ from: answering, count: prefill.carries });
         setFields({
           to: prefill.to.join(", "),
           cc: prefill.cc.join(", "),
@@ -218,6 +222,46 @@ function ComposeForm({
     );
     setSaved(next);
     setSavedFields(fields);
+    if (!saved && carry) {
+      // The draft exists now; a file that can't be copied is reported, not fatal.
+      setCarry(undefined);
+      let conflict: unknown;
+      const result = await client.carryAttachments(next, carry.from).catch((failure: unknown) => {
+        if (failure instanceof MailError && failure.code === "conflict") conflict = failure;
+        return undefined;
+      });
+      if (result?.conflict) conflict = new MailError("conflict", 412);
+      const skipped = result ? result.skipped : carry.count;
+      let current = result?.draft ?? next;
+      if (result) setSaved(current);
+      if (result || conflict) {
+        const stored = await client.draft(next.iri).catch(() => undefined);
+        if (stored) setFiles(stored.attachments);
+        if (stored && conflict) {
+          // The draft changed elsewhere while its files were copied. Later saves start from the
+          // stored version, and its fields count as the saved ones, so the next save or send
+          // writes what this form shows instead of failing on a version that is gone.
+          current = { iri: stored.iri, etag: stored.etag };
+          setSaved(current);
+          setSavedFields({
+            to: stored.to.join(", "),
+            cc: stored.cc.join(", "),
+            subject: stored.subject,
+            text: stored.text,
+          });
+        }
+      }
+      if (skipped)
+        toast(
+          skipped === 1
+            ? "1 file from the original message couldn't be attached."
+            : `${skipped} files from the original message couldn't be attached.`,
+        );
+      invalidate();
+      // Said plainly instead of going on to send a version this form does not show.
+      if (conflict) throw conflict;
+      return current;
+    }
     invalidate();
     return next;
   };
@@ -417,6 +461,13 @@ function ComposeForm({
             onChange={(event) => change("text")(event.target.value)}
           />
           <section className="mail-compose-files" aria-label="Attachments">
+            {carry && (
+              <p className="mail-muted">
+                {carry.count === 1
+                  ? "The original message's file is attached when you save this draft."
+                  : `The original message's ${carry.count} files are attached when you save this draft.`}
+              </p>
+            )}
             {files.length > 0 && (
               <ul>
                 {files.map((file) => (

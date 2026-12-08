@@ -17,7 +17,7 @@ The memory implementation uses a Map scoped to its instance. Keys use the task U
 instant or offset, due instant and fire time. Changes to scheduling inputs allow a new claim;
 unrelated edits and RDF node identity changes retain the same claim. IndexedDB claims expire after
 30 days. When IndexedDB is unavailable, a localStorage record survives reloads; memory is the
-last fallback when browser storage is blocked. The localStorage fallback is not atomic across tabs.
+last fallback when browser storage is blocked. The localStorage fallback writes under a Web Lock, so it is atomic across tabs where the browser has Web Locks; without them, overlapping tabs can drop each other's keys.
 
 Legacy claims from before due instants were added to keys remain effective after an upgrade.
 For the same task URL, move identity or named reminder, they suppress triggers at or before

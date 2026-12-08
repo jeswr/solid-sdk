@@ -16,7 +16,9 @@ export class ChatModelError extends Error {
       | "missing-etag"
       | "unsafe-acl"
       | "too-large"
-      | "too-many",
+      | "too-many"
+      /** Access could not be confirmed against the member list; `repairRoomAccess` rechecks. */
+      | "access-unverified",
     /** For `duplicate`: the stored message's ID (its member container's day, in a v2 room). */
     readonly subject?: string,
   ) {

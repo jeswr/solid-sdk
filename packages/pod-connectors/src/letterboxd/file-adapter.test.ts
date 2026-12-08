@@ -450,7 +450,8 @@ ${"x".repeat(MAX_CSV_RECORD_BYTES + 1)}
     expect(letterboxdFileAdapter.streaming).toBe(true);
     await expect(fileImport(letterboxdFileAdapter, file)).rejects.toThrow("64 MiB");
     expect(pulls).toBeLessThan(MAX_FILE_BYTES / chunk.length + 8);
-  });
+    // Streaming 64 MiB under coverage instrumentation passes the 5 s default on a loaded runner.
+  }, 120_000);
 
   it("refuses an archive through the text-only port and non-Letterboxd CSVs", async () => {
     await expect(

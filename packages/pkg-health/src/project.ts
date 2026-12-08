@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 
 import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import {
@@ -78,12 +79,16 @@ function readCode(node: ReadNode): HealthCode | undefined {
     target.termType === "NamedNode"
       ? new entities.CodeableConcept.Wrapper(target, node.dataset, df)
       : undefined;
-  const iri =
-    code?.exactMatch ??
-    raw.link("http://www.w3.org/2004/02/skos/core#exactMatch")?.value ??
-    (target.termType === "NamedNode" ? target.value : undefined);
+  const concept = target.termType === "NamedNode" ? target.value : undefined;
+  const linked = raw.link("http://www.w3.org/2004/02/skos/core#exactMatch");
+  const iri = code?.exactMatch ?? linked?.value ?? concept;
+  // Only a named match is exposed: a blank node's label means nothing outside this dataset.
+  const exactMatch =
+    code?.exactMatch ?? (linked?.termType === "NamedNode" ? linked.value : undefined);
   return {
     iri,
+    ...(concept === undefined ? {} : { concept }),
+    ...(exactMatch === undefined ? {} : { exactMatch }),
     value:
       code?.codeValue ??
       raw.text(
@@ -173,7 +178,11 @@ function project(
         ...result,
         kind,
         label: node.label ?? product?.label ?? result.label,
-        product: { name: name ?? product?.label ?? "Medication", atcCode },
+        product: {
+          ...(product?.term.termType === "NamedNode" ? { iri: product.term.value } : {}),
+          name: name ?? product?.label ?? "Medication",
+          atcCode,
+        },
         dose: node.dose,
         doseSchedule: node.text(`${S}doseSchedule`),
         code: base.code ?? (atcCode ? { value: atcCode, system: "atc" } : undefined),

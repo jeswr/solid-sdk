@@ -1,6 +1,6 @@
 ---
 name: suite-sdk
-description: Use when working on @jeswr/suite-sdk's ./react entry, encodeRef/decodeRef route refs, classifyError, deriveSuiteCaps, accounts, resource grants (useResourceGrants), registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, PWA installation, or scoped undo/redo history and useUndoStack.
+description: Use when working on @jeswr/suite-sdk's ./react entry (SuiteSdkProvider, useSession, useCapabilities, useStorage, useResource, useContainer, useSubscription, useProfile, useOutbox, useTypeIndex, the createFakeSuite test provider), encodeRef/decodeRef route refs, classifyError, deriveSuiteCaps, accounts, resource grants (useResourceGrants), registration, notifications, smart chips and mentions, server/local search, LocalIndex feeders, useSearch, useNotify, useInbox integration with PodAuthProvider, pod-backed preferences and offline preference replay, pure notification digests and scheduling, PWA installation, or scoped undo/redo history and useUndoStack.
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
@@ -10,8 +10,10 @@ description: Use when working on @jeswr/suite-sdk's ./react entry, encodeRef/dec
 
 The root exposes SDK-APP-02's `AccountsProvider` / `useAccounts()` and `useResourceGrants()`, SDK-APP-05's `useRegistration()` and SDK-APP-07's `useNotify()`, `useInbox()` and
 notification builders. SDK-APP-09's search facade lives at `@jeswr/suite-sdk/search`; SDK-APP-11's
-pod-backed preferences live at `@jeswr/suite-sdk/preferences`. Application shell wiring is separate.
-Do not infer that the other planned SDK facade APIs are implemented.
+pod-backed preferences live at `@jeswr/suite-sdk/preferences`. `./react` adds the SDK-APP-01
+façade: `SuiteSdkProvider` and the session, capability, storage, resource, subscription, profile,
+outbox, search and type-index hooks (below). Do not infer that other planned SDK APIs (sharing
+roles, trash/versions UI) are implemented here.
 
 ## One entry point and pure helpers (`./react`, SDK-APP-01)
 
@@ -20,7 +22,7 @@ Apps import `@jeswr/suite-sdk/react` (A-1). It re-exports the root, `./offline`,
 can call `decodeRef` and `classifyError`. The hook modules it re-exports keep their own directive.
 Keep new hooks in modules that carry `"use client"`, and keep pure helpers free of React.
 The pure helpers also have their own subpaths, `@jeswr/suite-sdk/refs` (the ref codecs and
-`RefError`) and `@jeswr/suite-sdk/errors` (`classifyError`, `ErrorCategory`). Server components
+`RefError`) and `@jeswr/suite-sdk/errors` (`classifyError`, `ErrorCategory`, `SessionExpiredError`, `SessionEndedError`). Server components
 and framework-free models import those, so they do not load the whole façade (offline, accounts,
 search); `./react` keeps re-exporting the same bindings.
 
@@ -31,6 +33,9 @@ search); `./react` keeps re-exporting the same bindings.
   (`new URL(href).href === href`). `encodeIdentifierRef` / `decodeIdentifierRef` keep an RDF
   identifier verbatim (no URL normalisation) for subject IRIs; decoding rejects aliases and any
   identifier containing control characters, ASCII space or `\`. Unicode spaces are preserved.
+  URLs with userinfo never encode or decode (`TypeError` / `RefError`); identifier refs also
+  reject `.`/`..` path segments (including `%2e`). An identifier ref is an RDF term to compare
+  with data, never a URL to fetch, link or prefix-check (it is not normalised).
   A decoded ref may name any http(s) origin: routes must still scope it to the user's storage
   before fetching or linking. `decodeRef(ref, { within: storageRoot })` does that scoping and
   throws `RefError` (render 404) for a URL outside the root: another origin (scheme, host or
@@ -47,9 +52,23 @@ search); `./react` keeps re-exporting the same bindings.
     `unknown`; 405 and 415 become `unsupported`;
   - `CapabilitiesError`: `network` as above; `description-unreachable` becomes `reauth` (401),
     `forbidden` (403) or `unreachable`; other codes become `unknown`;
-  - pod-auth `IssuerNotAuthorizedError` and `UnknownAccountError` become `reauth`;
-  - objects with a storage `code`, then an HTTP `status` (0 = network); everything else is
-    `unknown`.
+  - the façade's `SessionEndedError` (a call outliving a deliberate switch or sign-out, or a
+    façade kept from an ended session; `code: "unauthenticated"`) anywhere in the cause chain
+    is `unknown`, checked before everything else: nothing needs a sign-in;
+  - pod-auth `IssuerNotAuthorizedError`, `UnknownAccountError`, the façade's
+    `SessionExpiredError` and any error named `SessionExpiredError` or with the message
+    `Session expired` become `reauth`, **checked first and through `error.cause`** (up to 8 levels,
+    cycles stop): storage-client wraps pod-auth's thrown expiry as `StorageError("network")`.
+    A `code: "unauthenticated"` anywhere in the chain is `reauth` too, so the façade's "no
+    session" rejection (a plain `StorageError("unauthenticated")`: signed out, expired, restore
+    ended without a session) is `reauth` whether it is raised directly or wrapped as `network`;
+  - objects with a storage `code`, then an HTTP `status` (0 = network);
+  - an error with neither `code` nor `status` is a connectivity error only when transport-shaped:
+    a `TypeError` whose message is exactly an engine's fetch failure (`Failed to fetch`,
+    `NetworkError when attempting to fetch resource.`, `Load failed`, `fetch failed`) or an
+    `RdfFetchError`; these are `offline` while offline
+    and `unreachable` while online. Everything else (`RefError`, `SubscriptionClosedError`,
+    programming errors) is `unknown`.
   Never inspect raw errors in UI code.
 - `deriveSuiteCaps(features, { hasInbox?, selfRegistration? })` is the pure boolean view of the
   ADR-002 `Features`. Every feature-backed boolean is `state === "available"` (unknown and
@@ -64,6 +83,36 @@ search); `./react` keeps re-exporting the same bindings.
     authoritative Solid description) does not disable inbox (LDN) requests;
   - `quota` is always false;
   - `patchMediaTypes` is the de-duplicated union of the patch formats.
+
+## React façade (`SuiteSdkProvider` and hooks, SDK-APP-01/02/08/09/10)
+
+Source: `src/react/` (`provider.ts`, `hooks.ts`, `connection.ts`, `context.ts`, `profile.ts`,
+`provenance.ts`); fakes in `src/testing.ts`. All exported from `./react`. **Read
+[the full façade reference](references/react-facade.md) before changing any of them**; it holds
+every hook's contract, the expiry rules, the outbox, provenance tagging and the fake suite.
+Routing-critical rules:
+
+- **One provider.** `<SuiteSdkProvider manager>` (caller-owned) or `clientId redirectUri ui`
+  (provider-owned, created once in a ref, disposed on real unmount). Its stable services and
+  changing shell state are separate contexts: shell changes (an inactive account's expiry,
+  `dismissExpired`, a parent re-render) never rebuild the active connection.
+- **Never act as another account.** `useStorage()` is one stable façade per account session.
+  After a switch or sign-out its calls reject `SessionEndedError` (`unknown`); while signed out,
+  expired or after restore ends without a session, a plain `unauthenticated` (`reauth`). Both
+  carry `code: "unauthenticated"`. Active expiry (and any expiry during start-up restore) is
+  `status: "expired"`: nothing connects until `signIn({ webId })`, an explicit switch/add/remove,
+  `dismissExpired` or `signOut()`.
+- **Interactive only on user actions.** Only imperative `useStorage()` calls use pod-auth's
+  interactive `fetch`. Discovery (once), `useResource`/`useContainer`, `useSearch`, outbox replay,
+  notifications, the type index, inbox detection and `useProfile` use `nonInteractiveFetch`; a
+  read needing interaction reports `ReadState.category === "reauth"`. Foreign profiles are read
+  with `credentials: "omit"`.
+- **Writes queue offline** (`write`, `writeRdf`, `create`, `delete`) unless `requiresOnline`;
+  `patch`, `move`, `setMetadata` never queue. One outbox per (WebID, storage root).
+- **Fail closed:** gate on `caps.X === true`; `caps.move` is false on Solid.
+- **Tests** use `createFakeSuite()` from `./testing` (per-account transports, `requests` with
+  account and interactivity, cross-account 403, `requireInteraction`). Keep `src/react/*` at 100%
+  coverage, and give every review finding a named test.
 
 ## PWA installation (`./pwa`)
 

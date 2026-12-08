@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { sameIssuer } from "@jeswr/reactive-authentication";
 import { storageDiscoveryOf } from "./boundary.js";
 import { accountMatches, extraResourceOrigins } from "./options.js";
@@ -9,6 +10,22 @@ import type { AuthEvent, AuthEventType, Identity, PodAuth } from "./types.js";
 
 /** In-memory agent lifecycle. Credentials remain owned by the protocol providers. */
 export function createAgentAuth(policy: AgentPolicy, config: AgentConfiguration): PodAuth {
+  return compose(policy, config).auth;
+}
+
+/**
+ * An agent whose identity comes from its session store, or null when the store holds no usable
+ * session. It never requests a token; the caller decides whether to log in instead.
+ */
+export async function restoreAgentAuth(
+  policy: AgentPolicy,
+  config: AgentConfiguration,
+): Promise<PodAuth | null> {
+  const { auth, restore } = compose(policy, config);
+  return (await restore()) ? auth : null;
+}
+
+function compose(policy: AgentPolicy, config: AgentConfiguration) {
   let current: Identity | null = null;
   let epoch = 0;
   let pending: Promise<Identity> | undefined;
@@ -44,7 +61,7 @@ export function createAgentAuth(policy: AgentPolicy, config: AgentConfiguration)
       if (first) emit("login");
     },
   });
-  return {
+  const auth: PodAuth = {
     fetch: providers.manager.fetch as typeof fetch,
     // Agent credentials never involve a user.
     nonInteractiveFetch: providers.manager.fetch as typeof fetch,
@@ -88,7 +105,7 @@ export function createAgentAuth(policy: AgentPolicy, config: AgentConfiguration)
       if (loggingOut) return loggingOut;
       ++epoch;
       current = null;
-      loggingOut = providers.manager.logout().finally(() => {
+      loggingOut = providers.logout().finally(() => {
         current = null;
         emit("logout");
         loggingOut = undefined;
@@ -107,4 +124,5 @@ export function createAgentAuth(policy: AgentPolicy, config: AgentConfiguration)
       };
     },
   };
+  return { auth, restore: providers.restore };
 }

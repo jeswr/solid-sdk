@@ -178,10 +178,21 @@ export const SCOPED_LOCAL_KEY = "tasks.firedReminders.v2";
 export const LEGACY_LOCAL_KEY = LOCAL_KEY;
 const HASHED = /^[0-9a-f]{64}$/;
 
-/** Reload-safe fallback. IndexedDB remains the cross-tab atomic authority when available. */
+/** The part of the Web Locks API the fallback uses to serialise its writes across tabs. */
+export interface FiredStoreLocks {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * Reload-safe fallback. IndexedDB remains the cross-tab atomic authority when available.
+ * The record is one JSON value, so each read-modify-write runs under a Web Lock where the
+ * browser has one: without it, two tabs writing together can drop each other's keys
+ * (int10 584-5).
+ */
 export function createLocalStorageFiredStore(
   storage: Storage,
   localKey = LOCAL_KEY,
+  locks?: FiredStoreLocks,
 ): FiredReminderStore {
   function read(): Map<string, number> {
     const value: unknown = JSON.parse(storage.getItem(localKey) ?? "{}");
@@ -195,22 +206,26 @@ export function createLocalStorageFiredStore(
   function write(keys: Map<string, number>) {
     storage.setItem(localKey, JSON.stringify(Object.fromEntries(keys)));
   }
+  const exclusive = async <T>(change: () => T): Promise<T> =>
+    locks ? locks.request(`${localKey}.lock`, async () => change()) : change();
   return {
     async keys() {
       return [...read().keys()];
     },
-    async claim(key, legacy) {
-      const keys = read();
-      if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
-      keys.set(key, Date.now());
-      write(keys);
-      return true;
-    },
-    async prune() {
-      const keys = read();
-      for (const [key, at] of keys) if (at < Date.now() - RETENTION) keys.delete(key);
-      write(keys);
-    },
+    claim: (key, legacy) =>
+      exclusive(() => {
+        const keys = read();
+        if (keys.has(key) || legacyClaimed(keys, legacy)) return false;
+        keys.set(key, Date.now());
+        write(keys);
+        return true;
+      }),
+    prune: () =>
+      exclusive(() => {
+        const keys = read();
+        for (const [key, at] of keys) if (at < Date.now() - RETENTION) keys.delete(key);
+        write(keys);
+      }),
   };
 }
 

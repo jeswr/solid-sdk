@@ -118,7 +118,13 @@ export async function newestRows(sources: CsvSource[], ctx: FileImportContext, l
     if (header === undefined) throw new Error("Missing WHOOP CSV header.");
   }
   return {
-    rows: heap.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0)),
+    rows: heap.sort((a, b) =>
+      a.key < b.key
+        ? 1
+        : a.key > b.key
+          ? -1
+          : /* v8 ignore next -- @preserve: every key ends in its own row ordinal */ 0,
+    ),
     cursor: (key: string) => JSON.stringify({ file, before: key } satisfies Cursor),
     // A distinct completion value: returning no cursor would let the import session keep
     // an older partial cursor. The next run of the same export starts fresh from it.

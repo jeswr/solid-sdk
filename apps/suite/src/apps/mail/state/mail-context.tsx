@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { toast } from "@jeswr/suite-ui";
 import {
@@ -14,6 +15,13 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import {
+  accountPreferenceKey,
+  legacyMailAccountKey,
+  MAIL_ACCOUNT_KEY,
+  readAccountPreference,
+} from "@/shell/lib/account-storage";
+import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import {
   folderIriFromKey,
   isMissing,
@@ -42,8 +50,12 @@ interface MailContextValue {
   mutate: (thread: string, fields: Patch["fields"], work: () => Promise<void>) => Promise<boolean>;
 }
 const Context = createContext<MailContextValue | null>(null);
-/** The chosen mail account is remembered per pod account, never across them. */
-export const mailAccountKey = (webId: string) => `suite.mail.account:${JSON.stringify([webId])}`;
+/**
+ * The chosen mail account is remembered per signed-in account, never across them. Without an
+ * accounts provider (standalone previews, the native session) it is scoped to the WebID.
+ */
+export const mailAccountKey = (webId: string, accountId?: string) =>
+  accountId ? accountPreferenceKey(MAIL_ACCOUNT_KEY, accountId) : legacyMailAccountKey(webId);
 /** The pod account whose Mail last mounted in this tab: toasts are global and outlive a remount. */
 let toastAccount: string | undefined;
 export function MailProvider({ session, children }: { session: PodSession; children: ReactNode }) {
@@ -62,11 +74,22 @@ export function MailProvider({ session, children }: { session: PodSession; child
     versionRef.current++;
     setVersion(versionRef.current);
   }, []);
-  const accountKey = mailAccountKey(session.webId);
+  // Only the active account this session is for (same WebID and storage) owns the choice: a
+  // switch may publish the new active account a render before the new session arrives, and a
+  // Solid and an extension account can share a WebID. With a provider but no owning account the
+  // choice stays in memory; the WebID-scoped key is used only without a provider.
+  const accounts = useOptionalAccounts();
+  const active = accounts?.active;
+  const accountId =
+    active && active.webId === session.webId && active.storageUrl === session.storageUrl
+      ? active.id
+      : undefined;
+  const accountKey = accountId || !accounts ? mailAccountKey(session.webId, accountId) : undefined;
   const setAccount = useCallback(
     (value: string) => {
       accountChoice.current++;
       choose(value);
+      if (!accountKey) return;
       try {
         localStorage.setItem(accountKey, value);
       } catch {
@@ -89,7 +112,15 @@ export function MailProvider({ session, children }: { session: PodSession; child
         if (!live || accountChoice.current !== choice) return;
         let saved: string | null = null;
         try {
-          saved = localStorage.getItem(accountKey);
+          // A WebID-scoped or device-wide choice from an older build moves into this account once.
+          saved = accountId
+            ? readAccountPreference(localStorage, MAIL_ACCOUNT_KEY, accountId, [
+                legacyMailAccountKey(session.webId),
+                MAIL_ACCOUNT_KEY,
+              ])
+            : accountKey
+              ? localStorage.getItem(accountKey)
+              : null;
         } catch {
           /* Use the first account. */
         }
@@ -102,7 +133,7 @@ export function MailProvider({ session, children }: { session: PodSession; child
     return () => {
       live = false;
     };
-  }, [client, accountKey]);
+  }, [client, accountKey, accountId, session.webId]);
   useEffect(() => {
     const root = new URL("mail/", session.storageUrl).href;
     let timer: ReturnType<typeof setTimeout>;

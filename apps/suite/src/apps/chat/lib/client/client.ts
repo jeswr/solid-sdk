@@ -42,6 +42,7 @@ import {
   readRoomLayout,
   removeJoinedRoom,
   removeMessage,
+  repairRoomAccess as repairModelRoomAccess,
   roomContainer,
   saveJoinedRoom,
   saveMessageEdit,
@@ -741,6 +742,17 @@ export class ChatClient {
         ? (await this.invited({ ...room, members: [this.webId, ...added] }, signal)).invitations
         : [],
     };
+  }
+  /**
+   * Recheck who can reach a room this account created against its member list, and fix any ACL
+   * that differs. For when adding people ends with `access-unverified`.
+   */
+  async repairAccess(url: string): Promise<Room> {
+    const document = await repairModelRoomAccess(this.fetch, this.storageUrl, url, this.webId);
+    return roomResult(
+      url,
+      (await readRoomLayout(url, document.dataset)) as NonNullable<ReturnType<typeof readRoom>>,
+    );
   }
   async createRoom({
     name,

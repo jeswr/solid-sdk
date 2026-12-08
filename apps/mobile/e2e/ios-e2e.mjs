@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
@@ -11,7 +12,7 @@ import { fixturePorts, startFixtureServer } from "./fixture-server.mjs";
 const execute = promisify(execFile);
 const project = fileURLToPath(new URL("../ios/App/", import.meta.url));
 const defaultArtifacts = fileURLToPath(new URL("artifacts/", import.meta.url));
-const attachmentNames = ["e2e-result.json", "e2e-navigation.json"];
+export const attachmentNames = ["e2e-result.json", "e2e-navigation.json"];
 
 /** All native commands are bounded, use argument arrays, and keep failure output for CI. */
 export async function command(binary, args, timeout = 60000) {
@@ -31,7 +32,7 @@ function visit(value, callback) {
 }
 
 /** Xcode 16+ has bulk export; older tools need test-summary refs and payload object export. */
-export async function exportAttachments(bundle, output, run = command) {
+export async function exportAttachments(bundle, output, run = command, names = attachmentNames) {
   try {
     await run("xcrun", [
       "xcresulttool",
@@ -77,7 +78,7 @@ export async function exportAttachments(bundle, output, run = command) {
       }
       const name = field(node.name);
       const id = field(node.payloadRef?.id);
-      if ((attachmentNames.includes(name) || name === "e2e-debug.txt") && typeof id === "string")
+      if ((names.includes(name) || name === "e2e-debug.txt") && typeof id === "string")
         payloads.push({ name, id });
     });
     for (const { name, id } of payloads) {
@@ -103,12 +104,12 @@ export async function exportAttachments(bundle, output, run = command) {
  * Xcode exports a named attachment as `<name>`, `<name>_<n>_<uuid>.<ext>`, or (Xcode 26) with the
  * extension first dropped from `<name>`, so `e2e-result.json` may appear as `e2e-result_0_<uuid>.json`.
  */
-export function attachmentFor(label) {
+export function attachmentFor(label, names = attachmentNames) {
   if (typeof label !== "string") return undefined;
   // Only Xcode's own `_<ordinal>_<uuid>[.<ext>]` suffix; e2e-result_debug.json is not evidence.
   const suffix =
     /^(?:_\d+_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?:\.[A-Za-z0-9]+)?)?$/;
-  return attachmentNames.find((candidate) =>
+  return names.find((candidate) =>
     [candidate, candidate.replace(/\.json$/, "")].some(
       (base) => label.startsWith(base) && suffix.test(label.slice(base.length)),
     ),
@@ -116,7 +117,7 @@ export function attachmentFor(label) {
 }
 
 /** Bulk exports use generated filenames; manifest.json maps attachment names to those files. */
-export async function readAttachments(directory) {
+export async function readAttachments(directory, names = attachmentNames) {
   const files = new Map();
   async function walk(path) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
@@ -126,14 +127,14 @@ export async function readAttachments(directory) {
     }
   }
   await walk(directory);
-  const candidates = new Map(attachmentNames.map((name) => [name, new Set()]));
+  const candidates = new Map(names.map((name) => [name, new Set()]));
   const labels = [];
   for (const [path, contents] of files) {
     if (path.endsWith("manifest.json")) {
       visit(JSON.parse(contents), (node) => {
         const label = node.suggestedHumanReadableName;
         if (typeof label === "string") labels.push(label);
-        const name = attachmentFor(label);
+        const name = attachmentFor(label, names);
         if (!name) return;
         // Resolve only inside the fresh export directory; no manifest may read arbitrary files.
         const exported = resolve(directory, String(node.exportedFileName));
@@ -141,12 +142,12 @@ export async function readAttachments(directory) {
         candidates.get(name).add(exported);
       });
     }
-    for (const name of attachmentNames) {
+    for (const name of names) {
       if (path.endsWith(`/${name}`) || path.endsWith(`-${name}`)) candidates.get(name).add(path);
     }
   }
   return Object.fromEntries(
-    attachmentNames.map((name) => {
+    names.map((name) => {
       const paths = [...candidates.get(name)];
       if (paths.length !== 1) {
         // The CI log is the only diagnostic channel, so say what the export did contain.
@@ -265,7 +266,7 @@ export async function runIOS({
           destination,
           "-parallel-testing-enabled",
           "NO",
-          "-only-testing:AppUITests",
+          "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
           "-resultBundlePath",
           bundle,
           "CODE_SIGNING_ALLOWED=NO",

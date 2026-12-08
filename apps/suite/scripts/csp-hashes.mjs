@@ -50,7 +50,9 @@ export function addCsp(html) {
     .join(" ");
   const policy = [
     "default-src 'none'",
-    `script-src ${staticSources} ${scriptHashes}`,
+    // The pod store and other Rust libraries ship as WebAssembly glue in static chunks; compiling
+    // their modules needs 'wasm-unsafe-eval', which still refuses JavaScript eval and inline code.
+    `script-src ${staticSources} 'wasm-unsafe-eval' ${scriptHashes}`,
     "script-src-attr 'none'",
     `worker-src ${staticSources}`,
     // Radix's scroll lock (react-style-singleton) and Sonner insert <style> elements at

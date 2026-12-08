@@ -20,6 +20,9 @@ it("hashes every inline bootstrap and Flight script, ahead of all scripts", () =
   expect(result).toContain("img-src https://localhost capacitor://localhost");
   expect(result).not.toContain("'self'");
   expect(result).not.toContain("script-src 'unsafe-inline'");
+  // WebAssembly compiles; JavaScript eval stays refused.
+  expect(/script-src ([^;]+)/.exec(result)?.[1]).toContain("'wasm-unsafe-eval'");
+  expect(result).not.toContain("'unsafe-eval'");
   // Runtime-inserted <style> bodies cannot be hashed, so style elements are inline-allowed and
   // no style hash may appear (a hash would silently disable 'unsafe-inline').
   const styleSrc = /style-src ([^;]+)/.exec(result)?.[1] ?? "";

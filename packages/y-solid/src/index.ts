@@ -24,6 +24,36 @@ export {
   normalizePodBase,
   PodScopeError,
 } from "@jeswr/guarded-fetch";
+// AUTHORED-BY Claude Opus 5.5 (v2 exports below)
+export {
+  type DecodedLogBody,
+  decodeLogBody,
+  encodeLogBody,
+  HEADER_BYTES,
+  type LogKind,
+  type LogOrder,
+  SNAPSHOT_MAGIC,
+  UPDATE_MAGIC,
+} from "./header.js";
+export {
+  CRDT_SYNC_SERVICE,
+  LiveError,
+  type LiveService,
+  liveServiceFrom,
+  requestTicket,
+  type ServiceDescriptionLike,
+  Y_PROTOCOL_V1,
+  type YWebSocket,
+  type YWebSocketConstructor,
+} from "./live.js";
+export {
+  LOG_CONTENT_TYPE,
+  type LogItem,
+  type LogReadOutcome,
+  type LogRemoveOutcome,
+  SolidLogStore,
+  type SolidLogStoreOptions,
+} from "./log-store.js";
 export {
   SolidPersistence,
   type SolidPersistenceEvents,
@@ -35,3 +65,12 @@ export {
   type StoredUpdate,
   UPDATE_CONTENT_TYPE,
 } from "./store.js";
+export {
+  type YSolidEvents,
+  type YSolidNotifications,
+  type YSolidOptions,
+  YSolidProvider,
+  type YSolidStatus,
+  type YSolidSubscription,
+  type YSolidTimers,
+} from "./y-solid-provider.js";

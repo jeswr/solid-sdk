@@ -9,6 +9,7 @@ const env = vi.hoisted(() => ({
   book: true,
   contacts: [] as { id: string; displayName: string }[],
   retry: vi.fn(),
+  error: undefined as unknown,
   createAddressBook: vi.fn(async () => {}),
 }));
 vi.mock("next/navigation", () => ({
@@ -18,6 +19,7 @@ vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
   useContacts: () => ({
     status: env.status,
+    error: env.error,
     book: env.book ? { url: "https://pod.example/contacts/book.ttl" } : null,
     data: { people: [], groups: [], incomplete: false },
     contacts: env.contacts,
@@ -34,6 +36,8 @@ const list = (path = "/contacts") => h(ContactsList, { path, onOpen: vi.fn() });
 beforeEach(() => {
   env.params = "";
   env.status = "ready";
+  // A browser's own network failure, unless a test sets another error.
+  env.error = new TypeError("Failed to fetch");
   env.book = true;
   env.contacts = [];
   vi.clearAllMocks();
@@ -105,6 +109,51 @@ describe("Contacts empty and error states", () => {
     expect(retry?.textContent).toBe("Retry");
     await click(retry as HTMLButtonElement);
     expect(env.retry).toHaveBeenCalledOnce();
+  });
+
+  it("names a refused load as an access problem, not a connection one, and still offers Retry (PR 562 F5)", async () => {
+    env.status = "error";
+    env.error = Object.assign(new Error("private detail"), { status: 403 });
+    const { host } = await mount(list());
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.querySelector("h3")?.textContent).toBe("You don't have access to this");
+    expect(alert?.querySelector("p")?.textContent).toBe("We couldn't load your contacts.");
+    expect(alert?.textContent).not.toContain("private detail");
+    await click(
+      [...(alert?.querySelectorAll("button") ?? [])].find(
+        (button) => button.textContent === "Retry",
+      ) as HTMLButtonElement,
+    );
+    expect(env.retry).toHaveBeenCalledOnce();
+  });
+
+  it("moves focus to the main region when Retry replaces the alert that held it (PR 562 F10)", async () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.tabIndex = -1;
+    document.body.append(main);
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    try {
+      env.status = "error";
+      const view = await mount(list());
+      (view.host.querySelector('[role="alert"] button') as HTMLButtonElement).focus();
+      env.status = "loading";
+      await view.render(list());
+      expect(view.host.querySelector('[role="alert"]')).toBeNull();
+      expect(document.activeElement).toBe(main);
+      // Focus that was elsewhere stays where the person put it.
+      env.status = "error";
+      await view.render(list());
+      outside.focus();
+      env.status = "ready";
+      await view.render(list());
+      expect(document.activeElement).toBe(outside);
+      await view.unmount();
+    } finally {
+      main.remove();
+      outside.remove();
+    }
   });
 
   it("shows loading instead of an empty state while contacts are being fetched", async () => {

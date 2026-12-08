@@ -555,10 +555,12 @@ export interface PollOffer {
  * response resource it links (attacker-hosted bytes) are untrusted. We bind on
  * BOTH ends so a forged vote is impossible unless the attacker actually controls
  * the victim's pod:
- *   1. The response resource's ORIGIN must equal the Offer actor's ORIGIN — the
- *      response must live in the actor's OWN pod. This stops an attacker POSTing
+ *   1. The response resource must live in the actor's OWN pod: within one of the
+ *      storage roots the actor advertises or, when none is readable, in the pod the
+ *      WebID itself lives in (see {@link contentBelongsToActor}; a shared origin alone
+ *      is not enough on a path-based server). This stops an attacker POSTing
  *      `actor=<victim>, content=<attacker-pod>` (the actor is forgeable, but the
- *      attacker cannot host a resource on the victim's origin).
+ *      attacker cannot host a resource in the victim's pod).
  *   2. Each kept RSVP must have `schema:attendee === actor` and
  *      `schema:object === pollUrl` (re-read from the resource).
  * Duplicate `(attendee, option)` pairs collapse last-wins; the caller passes
@@ -593,8 +595,8 @@ export async function aggregatePollRsvps(
 
   const fetched = await Promise.all(
     [...byPair.values()].map(async (o) => {
-      // The response must belong to the actor (same WebID origin OR within one of
-      // the actor's advertised pim:storage roots) — else it is a forgery attempt.
+      // The response must belong to the actor (within one of the actor's advertised
+      // pim:storage roots, else in the WebID's own pod) — else it is a forgery attempt.
       if (!contentBelongsToActor(o.content, o.actor, storagesByActor.get(o.actor) ?? [])) {
         return [] as Rsvp[];
       }

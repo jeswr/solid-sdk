@@ -327,4 +327,43 @@ it("keeps in-memory rows and sends through the rebuilt client when the session i
   });
   await vi.waitFor(() => expect(chat.outbox[0]?.status).toBeUndefined());
   expect(chat.outbox).toHaveLength(1);
+  // A later send goes through the rebuilt client, not the one the queue was made with (D13).
+  await act(async () => {
+    void chat.send(foreign, "After the rebuild");
+  });
+  await vi.waitFor(() => expect(senders).toHaveLength(2));
+  expect(senders[1]).toBe(chat.client);
+  expect(senders[1]).not.toBe(first);
+});
+
+it("leaves a row pending, not failed, when the session's own fence says it is no longer active (D5)", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const own = `${ROOT}chat/rooms/fence/`;
+  let live = true;
+  const send = vi.spyOn(ChatClient.prototype, "send").mockRejectedValue(new Error("signed out"));
+  let chat!: ReturnType<typeof useChat>;
+  function Probe() {
+    chat = useChat();
+    return null;
+  }
+  const tree = () =>
+    h(ChatProvider, { session: { ...session(pod), active: () => live }, children: h(Probe) });
+  const view = await mount(tree());
+  // While the session is active, a refused send is the message's failure.
+  await act(async () => {
+    void chat.send(own, "Refused");
+  });
+  await vi.waitFor(() => expect(chat.outbox[0]?.status).toBe("failed"));
+  await act(() => chat.discard(chat.outbox[0]?.id as string));
+  // The provider passes the session's fence to the queue: once it reports inactive, the same
+  // failure is the sign-out's, and the row waits.
+  live = false;
+  send.mockClear();
+  await act(async () => {
+    void chat.send(own, "Cut short");
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(chat.outbox.map((entry) => entry.status)).toEqual(["sending"]);
+  await view.unmount();
 });

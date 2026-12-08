@@ -8,6 +8,7 @@ import {
   type AppSlug,
   BottomTabBar,
   type RailPreferences,
+  type RailPreferencesBinding,
   RailPreferencesProvider,
 } from "@jeswr/suite-ui";
 import {
@@ -25,13 +26,16 @@ import { WalkthroughDock } from "@/welcome/walkthrough";
 import { AccountMenu } from "./account/account-menu";
 import { useSuiteEnvironment } from "./environment";
 import { parseRailPreferences } from "./lib/preferences";
+import { withCreateActions } from "./lib/registry";
 import type { SearchSource } from "./lib/search-results";
+import { defaultPreferences } from "./lib/settings-preferences";
 import { NotificationsBell } from "./notifications/notifications-bell";
 import { appRegistry, visibleApps } from "./registry";
 import { GlobalSearch } from "./search/global-search";
 import { useShellSearchSource } from "./search/search-context";
 import { useAccounts } from "./session/accounts-provider";
 import { SessionGuard } from "./session/session-guard";
+import { useOptionalPreferences } from "./settings/preferences";
 import { GlobalShortcuts } from "./shortcuts/global-shortcuts";
 import { ShortcutsProvider, useShortcutSettings } from "./shortcuts/provider";
 import { useRecentTitle } from "./sync/offline-provider";
@@ -59,6 +63,29 @@ function saveShellPreferences(value: ShellPreferences) {
   } catch {
     /* Memory-only preferences. */
   }
+}
+
+/**
+ * Rail pins live in the active account's preferences (`usePreferences("rail")`, 02 §3), so they
+ * follow the account rather than the device. Outside the provider (isolated previews) the pins are
+ * kept for the visit only.
+ */
+function useRailBinding(): RailPreferencesBinding {
+  const preferences = useOptionalPreferences();
+  const [memory, setMemory] = useState<RailPreferences>(defaultPreferences.rail);
+  if (!preferences)
+    return {
+      value: memory,
+      update: (value) => setMemory(parseRailPreferences(value)),
+      status: "ready",
+      retry: () => {},
+    };
+  return {
+    value: preferences.preferences.rail,
+    update: (value) => preferences.update("rail", parseRailPreferences(value)),
+    status: preferences.ready ? "ready" : "loading",
+    retry: () => {},
+  };
 }
 
 function Frame({
@@ -103,17 +130,12 @@ function Frame({
     setPreferences(closed);
     saveShellPreferences(closed);
   }, [pathname, preferences]);
-  const [rail, setRail] = useState<RailPreferences>(() => parseRailPreferences(null));
+  const railBinding = useRailBinding();
   useEffect(() => {
     try {
       setPreferences(
         parseShellPreferences(JSON.parse(localStorage.getItem("suite.shell.v1") ?? "null")),
       );
-    } catch {
-      /* Defaults. */
-    }
-    try {
-      setRail(parseRailPreferences(JSON.parse(localStorage.getItem("suite.rail.v1") ?? "null")));
     } catch {
       /* Defaults. */
     }
@@ -123,24 +145,16 @@ function Frame({
     setPreferences(value);
     saveShellPreferences(value);
   };
-  const updateRail = (value: RailPreferences) => {
-    const valid = parseRailPreferences(value);
-    setRail(valid);
-    try {
-      localStorage.setItem("suite.rail.v1", JSON.stringify(valid));
-    } catch {
-      /* Memory-only preferences. */
-    }
-  };
   const account = active && <AccountMenu />;
-  const apps = visibleApps(env.NEXT_PUBLIC_SHOW_BACKLOG_APPS).map((item) => ({
-    ...item,
-    name: t(`apps.${item.slug}`),
-  }));
+  const apps = withCreateActions(
+    visibleApps(env.NEXT_PUBLIC_SHOW_BACKLOG_APPS).map((item) => ({
+      ...item,
+      name: t(`apps.${item.slug}`),
+    })),
+    (href) => router.push(href),
+  );
   return (
-    <RailPreferencesProvider
-      value={{ value: rail, update: updateRail, status: "ready", retry: () => {} }}
-    >
+    <RailPreferencesProvider value={railBinding}>
       <ShellFrame
         skipLink={false}
         characterShortcuts={characterKeys}

@@ -4,19 +4,32 @@ description: Work on @jeswr/storage-conformance, the shared storage conformance 
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/storage-conformance
 
 T-080 implements the shared conformance runner, report generators, and SC-LIST/RW/RDF/DEL/ERR.
 T-081 adds CSS, SC-PATCH/MOVE/META/CAP and opt-in storage fixture recording/replay.
 SDK-APP-13 adds SC-ROLES/TRASH/VERSIONS/TYPEINDEX/PREFS and shared SQ-8 service cases.
+T-082 adds SC-AUTH/NOTIFY/ACCESS/SYNC, the `@sparq` SQ-1..SQ-10 cases (`sparqCases`,
+selected by `casesFor(targetName)`) and the `sparq-lws` target gated on `$SPARQ_LWS_BIN`.
+Harness facilities (`needs`: authentication, secondIdentity, restart, deployment) skip only
+after their witness (`facilities.ts`); undeclared facilities fail. Witnesses read through the
+target's `anonymousFetch`, never the owner transport. `appliesTo` marks protocol-specific cases,
+which skip elsewhere with `not-applicable:<protocol>`. `SC-AUTH-restore` restores a persisted
+session through `auth.restore`; never implement restore as a second login (omit it and accept
+`sdk-gap:session-restore`). Absence probes use the protocol's own request format. Known gaps throw
+`ConformanceGap("<kind>-gap:<name>")` for a stable report reason; never use it to hide a
+regression. A target that cannot run here returns a reason from `unavailable()` and reports a
+visible skip. CSS NOTIFY passes offline because pod-notifications sends the
+`notification/v1` context CSS 7.2 bundles: never rewrite the context in the harness.
 The root entry exports scenarios, targets, `runTarget`, `evaluateCase`, `compareClaims`,
 `generateMatrix`, and `writeReports`; `./testing` exports structured error and RDF isomorphism assertions.
 
 Run `pnpm run conformance -- --target memory,sparq-solid` from the workspace root. It builds
 dependencies, writes per-target JSON, regenerates this tool's MATRIX.md, and exits 1 on any
-failure. The package Vitest suite defaults to both memory protocols while pinned sparq 0.1.6
-cannot complete discovery. `TARGET` explicitly selects targets and requires them to pass;
+failure. The package Vitest suite defaults to both memory protocols while pinned sparq 0.1.8
+(like 0.1.6 before it) cannot complete discovery. `TARGET` explicitly selects targets and requires them to pass;
 the CLI still defaults to all targets and reports failures. Keep the 90% coverage thresholds.
 
 Shared listing assertions must follow opaque `list()` cursors and validate complete membership
@@ -66,7 +79,7 @@ adapter. Never supply a fake second identity to the fixed-owner server. Always f
 failed setup. Keep reports free of exception text, credentials and URLs.
 
 Read README.md's current integration limitations before interpreting report failures:
-the pinned sparq 0.1.6 server has no discovery link, and Solid move is advertised as emulated
+the pinned sparq 0.1.8 WASM server (as 0.1.6) has no discovery link, and Solid move is advertised as emulated
 by the stacked SDK (so T-080's requested Solid move skip conflicts with ADR-009 D3).
 Do not bypass discovery, synthesize server advertisements or alter SDK security to hide these.
 Memory targets set `jsonLdWrites: true`: require semantic JSON-LD write round-trips, accurate

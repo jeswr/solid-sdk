@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   ComposeError,
   forward,
@@ -25,6 +26,8 @@ export function isReplyMode(value: unknown): value is ReplyMode {
 }
 export interface ReplyPrefill extends DraftInput {
   account: string;
+  /** Forward only: how many files the message carries, which the saved draft takes over. */
+  carries?: number;
 }
 
 /** Stands in for an unusable sender so the composition library can still build the draft. */
@@ -122,7 +125,7 @@ export async function replyPrefill(
     cc: bare(draft.cc),
     subject: draft.subject,
     text: draft.text.replace(/\r\n/g, "\n").replaceAll(PLACEHOLDER, "an unknown sender"),
-    ...(mode === "forward" ? {} : { inReplyTo: messageIri }),
+    ...(mode === "forward" ? { carries: message.attachments.size } : { inReplyTo: messageIri }),
   };
 }
 

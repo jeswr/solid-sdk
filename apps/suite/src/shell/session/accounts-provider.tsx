@@ -1,13 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6.2-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 
 import type { FetchForOptions } from "@jeswr/pod-auth";
+import { useT } from "@jeswr/suite-i18n/react";
 import { toast } from "@jeswr/suite-ui";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { clearTasksCachesFor } from "@/apps/tasks/state/offline-cache-key";
 import { purgeNativePodCache } from "@/lib/session/native-pod-cache";
+import { clearAccountPreferences } from "../lib/account-storage";
 import {
   ACCOUNTS_KEY,
   type AccountsAction,
@@ -19,6 +22,7 @@ import {
 } from "../lib/accounts-store";
 import { suiteEnv } from "../lib/env";
 import { clearRecentItems } from "../lib/recent-items";
+import { clearRecentSearches } from "../lib/search-results";
 import { AccountsContext } from "./accounts-context";
 import { DemoBackend, demoAccount } from "./demo-backend";
 import { ExtensionBackend } from "./extension-backend";
@@ -31,19 +35,41 @@ import {
   SignInError,
   type SignInHint,
   type SignInOptions,
+  type SignOutNotice,
   type SignOutResult,
   type SuiteAccount,
 } from "./types";
+
+/** Rendered by the toaster, which sits inside the language provider this provider is above. */
+function CatalogNotice({ message }: { message: NonNullable<SignOutNotice["message"]> }) {
+  return useT()(message);
+}
+
+function showNotice({ notice, message, persistent }: SignOutNotice): void {
+  const text = message ? <CatalogNotice message={message} /> : notice;
+  // An instruction is never timed out (WCAG 2.2.1): it stays until the person closes it.
+  if (persistent)
+    toast(text, { duration: Number.POSITIVE_INFINITY, closeButton: true, dismissible: true });
+  else toast(text);
+}
 
 function finishSignOut(
   results: PromiseSettledResult<SignOutResult>[],
   failures: unknown[] = [],
 ): void {
   // Sign-out-all can return the same notice for several accounts; show each message once.
-  const notices = new Set<string>();
-  for (const result of results)
-    if (result.status === "fulfilled" && result.value?.notice) notices.add(result.value.notice);
-  for (const notice of notices) toast(notice);
+  const notices = new Map<string, SignOutNotice>();
+  for (const result of results) {
+    if (result.status !== "fulfilled" || !result.value) continue;
+    const value = result.value;
+    if ("notice" in value) notices.set(value.notice, value);
+    // A backend still checking adds its notice when it knows; sign-out does not wait for it.
+    else
+      void value.later.then((notice) => {
+        if (notice) showNotice(notice);
+      });
+  }
+  for (const notice of notices.values()) showNotice(notice);
   for (const result of results) if (result.status === "rejected") failures.push(result.reason);
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures, "Sign-out cleanup failed");
@@ -103,6 +129,7 @@ export function AccountsProvider({
   const retiring = useRef(new Set<string>());
   const generation = useRef(0);
   const signInAttempt = useRef(0);
+  const signingIn = useRef(new Map<SessionBackend, number>());
   const sessionVersion = useRef(0);
   const removeAccount = useRef<(id: string) => Promise<void>>(async () => {});
   const getActiveAccount = useCallback(() => {
@@ -178,19 +205,26 @@ export function AccountsProvider({
       backends.map(async (backend) => {
         if (backend.kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO) return null;
         try {
-          return { backend, account: await backend.restore() };
+          const accounts = backend.restoreAll
+            ? await backend.restoreAll()
+            : [await backend.restore()].filter((account) => account !== null);
+          return { backend, accounts };
         } catch {
           // A backend that could not answer keeps its remembered accounts (as expired).
-          return { backend, account: null, failed: true };
+          return { backend, accounts: [] as SuiteAccount[], failed: true };
         }
       }),
     ).then((restored) => {
       if (cancelled || revision !== generation.current) return;
       let next = remembered;
       for (const result of restored) {
-        if (!result?.account) continue;
-        sessions.current.set(result.account.id, result.backend);
-        next = accountsReducer(next, { type: "remember", account: result.account });
+        if (!result) continue;
+        for (const account of result.accounts) {
+          // Two backends must never claim one account; the first restore keeps it.
+          if (sessions.current.has(account.id)) continue;
+          sessions.current.set(account.id, result.backend);
+          next = accountsReducer(next, { type: "remember", account });
+        }
       }
       // A remembered account of a `whenExpired: "remove"` backend has no session to renew.
       const forgotten: SuiteAccount[] = [];
@@ -218,27 +252,39 @@ export function AccountsProvider({
       for (const account of forgotten) {
         try {
           clearRecentItems(localStorage, account.id);
+          clearAccountPreferences(localStorage, account);
         } catch {
           /* Browser storage may be blocked. */
         }
+        // These caches are keyed by WebID: another account of the same person still uses them.
+        if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
         clearTasksCachesFor(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
     });
     const unsubscribe = backends.map((backend) =>
-      backend.onExpired(() => {
+      backend.onExpired((accountId) => {
         if (backend.whenExpired === "remove") {
           // Sign-out runs the usual cleanup; the backend has already let go of the session.
+          // A backend that names the lost account still holds its other sessions.
           for (const [id, owner] of [...sessions.current])
-            if (owner === backend) void removeAccount.current(id).catch(() => {});
+            if (owner === backend && (accountId === undefined || id === accountId))
+              void removeAccount.current(id).catch(() => {});
           return;
         }
-        const activeExpired =
-          current.current.activeId !== null &&
-          sessions.current.get(current.current.activeId) === backend;
-        for (const [id, owner] of sessions.current)
-          if (owner === backend) sessions.current.delete(id);
-        if (activeExpired) changeStatus("expired");
+        // An ID ends that one account's session; without one, every session of this backend.
+        const ended = [...sessions.current]
+          .filter(
+            ([id, owner]) => owner === backend && (accountId === undefined || id === accountId),
+          )
+          .map(([id]) => id);
+        for (const id of ended) sessions.current.delete(id);
+        const activeId = current.current.activeId;
+        if (activeId !== null && ended.includes(activeId)) {
+          // Handles keyed to the old session (isActiveAccount(…, version)) end with it.
+          ++sessionVersion.current;
+          changeStatus("expired");
+        }
       }),
     );
     return () => {
@@ -259,9 +305,24 @@ export function AccountsProvider({
     const backend = backends.find((item) => item.kind === kind);
     if (!backend || (kind === "demo" && !suiteEnv().NEXT_PUBLIC_SUITE_DEMO))
       throw new SignInError("unavailable");
-    const account = await backend.signIn(hint, options);
-    if (revision !== generation.current || attempt !== signInAttempt.current)
+    const pending = signingIn.current;
+    pending.set(backend, (pending.get(backend) ?? 0) + 1);
+    let account: SuiteAccount;
+    try {
+      account = await backend.signIn(hint, options);
+    } finally {
+      pending.set(backend, (pending.get(backend) ?? 1) - 1);
+    }
+    // A sign-out, a newer sign-in or a remount wins over this one. Switching accounts while the
+    // sign-in window is open does not: the backend has already committed the session, and the
+    // person finished signing in after the switch, so the new account is kept and made active.
+    if (revision !== generation.current || attempt !== signInAttempt.current) {
+      // The backend must not keep a session for an account this provider does not list. A
+      // sign-in still pending on the same backend may share that session and decides instead.
+      if (!pending.get(backend) && sessions.current.get(account.id) !== backend)
+        backend.discard?.(account);
       throw new Error("The account changed while signing in. Please try again.");
+    }
     ++generation.current;
     sessions.current.set(account.id, backend);
     dispatch({ type: "remember", account });
@@ -286,15 +347,19 @@ export function AccountsProvider({
     sessions.current.delete(id);
     try {
       clearRecentItems(localStorage, id);
+      clearRecentSearches(localStorage, id);
+      clearAccountPreferences(localStorage, account);
     } catch {
       /* Browser storage may be blocked. */
     }
     // Keep pending outbox items: signing out must not discard unsent changes.
     dispatch({ type: "remove", id });
-    clearTasksCachesFor(account.webId);
+    // These caches are keyed by WebID: another account of the same person still uses them.
+    const shared = current.current.accounts.some((item) => item.webId === account.webId);
+    if (!shared) clearTasksCachesFor(account.webId);
     try {
       const results = await Promise.allSettled([
-        purgeNativePodCache(account.webId),
+        shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
       finishSignOut(results, failures);
@@ -321,6 +386,8 @@ export function AccountsProvider({
     sessions.current.clear();
     try {
       clearRecentItems(localStorage);
+      clearRecentSearches(localStorage);
+      clearAccountPreferences(localStorage);
     } catch {
       /* Browser storage may be blocked. */
     }
@@ -342,10 +409,8 @@ export function AccountsProvider({
   const reauth = () => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
     if (!account) return Promise.reject(new SignInError("unavailable"));
-    return signInWith(
-      account.kind,
-      account.issuer ? { issuer: account.issuer } : { webId: account.webId },
-    );
+    // Reauthenticate exactly this account: a provider hint could land in another account.
+    return signInWith(account.kind, { webId: account.webId });
   };
   const authenticatedFetch: typeof fetch = async (input, init) => {
     const account = current.current.accounts.find((a) => a.id === current.current.activeId);
@@ -389,10 +454,8 @@ export function AccountsProvider({
         signInWith,
         backendKinds: backends.map((backend) => backend.kind),
         add: signIn,
-        switchTo: (id) => {
-          ++generation.current;
-          dispatch({ type: "switch", id });
-        },
+        // Not a generation change: a sign-in still in progress completes and is recorded.
+        switchTo: (id) => dispatch({ type: "switch", id }),
         signOut,
         signOutAll,
         reauth,

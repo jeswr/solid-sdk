@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { deriveFeatures, type StorageDescription } from "@jeswr/storage-capabilities";
 import { LWS, SSD } from "@jeswr/storage-capabilities/vocab";
 import { StorageError } from "@jeswr/storage-client";
@@ -102,11 +103,18 @@ export function memoryTarget(
         storage,
         jsonLdWrites: true,
         fetch: transport.fetch,
+        // Fixed owner: the seam has no credentials, so an anonymous request is the same request.
+        anonymousFetch: transport.fetch,
         accessModel,
         serviceEndpoints: {
           trash: `${root}.trash/`,
           versioning: `${root}.versions/?resource={resource}`,
           typeSearch: transport.searchEndpoint,
+          // The reference fixture has no notification, CRDT or SPARQL service; its seam
+          // answers these real requests with 405, which is the absence witness.
+          notifications: `${root}.notifications/`,
+          realtimeCollab: `${root}.sync/`,
+          sparql: `${root}.sparql`,
         },
         paginationWitnessSize: protocol === "lws" ? pageSize + 1 : undefined,
         claims: {
@@ -140,6 +148,9 @@ export function memoryTarget(
             evidence: "target",
             detail: versioning ? { endpoint: `${root}.versions/?resource={resource}` } : {},
           },
+          liveUpdates: { state: "unknown", evidence: "target", detail: { channels: [] } },
+          realtimeCollab: { state: "unknown", evidence: "target", detail: { protocols: [] } },
+          serverSearch: { state: "unknown", evidence: "target", detail: {} },
           accessControl: {
             state: "available",
             evidence: "target",

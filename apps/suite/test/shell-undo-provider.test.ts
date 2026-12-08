@@ -34,7 +34,10 @@ vi.mock("../src/shell/session/accounts-provider", () => ({
       (version === undefined || version === state.version),
   }),
 }));
-vi.mock("@jeswr/suite-ui", () => ({ toast: state.notify }));
+vi.mock("@jeswr/suite-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@jeswr/suite-ui")>()),
+  toast: state.notify,
+}));
 
 import { ShortcutsProvider, useRegisteredShortcuts } from "../src/shell/shortcuts/provider";
 import { UndoProvider, undoScope, useUndo } from "../src/shell/undo/provider";

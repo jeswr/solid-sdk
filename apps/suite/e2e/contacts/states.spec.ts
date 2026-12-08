@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { expect } from "@playwright/test";
 import {
   accessible,
@@ -51,8 +52,17 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   await openContacts(page);
   // The demo fetch checks navigator.onLine. Keep the app server reachable while
   // making its pod transport fail on a fresh load, without a production test hook.
+  // Every pod request reads the flag, so the count of reads shows that a load was attempted.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    let reads = 0;
+    Object.defineProperty(window, "offlineChecks", { get: () => reads });
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      get: () => {
+        reads++;
+        return false;
+      },
+    });
   });
   await page.reload();
   const list = page.getByRole("region", { name: "All contacts", exact: true });
@@ -67,8 +77,15 @@ test("unreachable pod shows an accessible error and Retry recovers the list", as
   const retry = error.getByRole("button", { name: "Retry", exact: true });
   await retry.focus();
   await expect(retry).toBeFocused();
+  const checks = () =>
+    page.evaluate(() => (window as unknown as { offlineChecks: number }).offlineChecks);
+  const before = await checks();
   await retry.press("Enter");
-  await expect(error).toBeVisible();
+  // The failed retry asked the pod again and ends in the same error, with Retry still offered.
+  await expect.poll(checks).toBeGreaterThan(before);
+  await expect(page.getByRole("status", { name: "Loading contacts" })).toBeHidden();
+  await expect(error.getByRole("heading", { name: "Can't reach your storage" })).toBeVisible();
+  await expect(retry).toBeVisible();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
     window.dispatchEvent(new Event("online"));
