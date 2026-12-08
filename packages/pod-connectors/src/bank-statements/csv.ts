@@ -67,6 +67,7 @@ const isShapingLetter = (char: string | undefined) =>
 function dropStrayJoinersAndTags(chars: readonly string[]): string[] {
   const kept: string[] = [];
   for (let i = 0; i < chars.length; i++) {
+    /* v8 ignore next -- @preserve: i < chars.length in this loop, so chars[i] is defined */
     const char = chars[i] ?? "";
     if (code(char) === BLACK_FLAG && isFlagTag(chars[i + 1])) {
       let end = i + 1;
