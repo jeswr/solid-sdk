@@ -24,6 +24,7 @@ import { type FormEvent, useRef, useState } from "react";
 import {
   beliefLabel,
   correctionBlocker,
+  correctionCode,
   correctionProductIri,
   endsBeforeStart,
   formatKnowledgeDate,
@@ -165,7 +166,7 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
             id: fact.subject,
             ...period,
             medication: {
-              id: correctionProductIri(fact.subject),
+              id: correctionProductIri(fact.subject, fact.product.iri),
               name: name.trim(),
               ...(fact.product.atcCode ? { atcCode: fact.product.atcCode } : {}),
             },
@@ -181,15 +182,14 @@ function CorrectionForm({ fact, onDone }: { fact: HealthFact; onDone(): void }) 
           },
         };
       } else if (fact.kind === "condition" || fact.kind === "allergy") {
+        const code = fact.kind === "condition" && fact.code ? correctionCode(fact.code) : undefined;
         replacement = {
           template: fact.kind,
           value: {
             id: fact.subject,
             name: name.trim(),
             ...period,
-            ...(fact.kind === "condition" && fact.code?.iri && fact.code.value
-              ? { code: { id: fact.code.iri, value: fact.code.value } }
-              : {}),
+            ...(code ? { code } : {}),
           },
         };
       } else return;

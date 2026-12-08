@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import {
   correctionBlocker,
+  correctionCode,
   correctionProductIri,
   endsBeforeStart,
   isUncertain,
@@ -149,4 +150,39 @@ it("K12: medications that differ only in their fragment get different product no
   expect(correctionProductIri("https://example.org/fictional/meds/a")).toBe(
     "https://example.org/fictional/meds/a#product",
   );
+});
+
+it("K12: a correction reuses the recorded product node and mints one only when none is recorded", () => {
+  expect(
+    correctionProductIri(
+      "https://example.org/fictional/meds#a",
+      "https://example.org/fictional/products/recorded",
+    ),
+  ).toBe("https://example.org/fictional/products/recorded");
+  expect(correctionProductIri("https://example.org/fictional/meds#a", undefined)).toBe(
+    "https://example.org/fictional/meds#a-product",
+  );
+});
+
+it("K3: a condition's code is written back on its concept node with its exactMatch", () => {
+  const concept = "https://example.org/fictional/codes/local";
+  const exactMatch = "http://snomed.info/id/195967001";
+  expect(correctionCode({ iri: exactMatch, concept, exactMatch, value: "EX" })).toEqual({
+    id: concept,
+    value: "EX",
+    exactMatch,
+  });
+  expect(correctionCode({ iri: concept, concept, value: "EX" })).toEqual({
+    id: concept,
+    value: "EX",
+  });
+  // A blank concept node (no `concept`) or a code without a value cannot be written back whole.
+  expect(correctionCode({ iri: exactMatch, exactMatch, value: "EX" })).toBeUndefined();
+  expect(correctionCode({ iri: concept, concept })).toBeUndefined();
+  expect(correctionBlocker(condition(1, { code: { iri: concept, concept, value: "EX" } }))).toBe(
+    "",
+  );
+  expect(
+    correctionBlocker(condition(1, { code: { iri: exactMatch, exactMatch, value: "EX" } })),
+  ).not.toBe("");
 });

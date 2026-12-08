@@ -511,6 +511,58 @@ describe("private Health diary on the demo pod", () => {
       const stored = await fixtureOn(pod).diary.read(`${diary.base}2026-11/raced-head.ttl`);
       expect(stored.kind === "meal" && stored.foods).toEqual(["Someone else's"]);
     });
+    it("saves an ordinary in-place edit when PUT returns no ETag (C6)", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const first = await fixtureOn(pod).diary.save(meal, "plain-edit");
+      const { diary } = fixtureOn(pod, async (input, init, fetch) =>
+        withoutPutEtag(await fetch(input, init), init),
+      );
+      const edited = await diary.save({ ...first, note: "Edited note" }, "plain-edit", first);
+      expect(edited).toMatchObject({ url: first.url, note: "Edited note", foods: meal.foods });
+      expect(edited.etag).not.toBe(first.etag);
+      expect((await fixtureOn(pod).diary.read(first.url)).note).toBe("Edited note");
+    });
+    /** A server that stores dateTime literals without their zero milliseconds. */
+    const reserialise =
+      (pod: ReturnType<typeof createDemoPod>, name: string, rewrite: (body: string) => string) =>
+      async (
+        input: RequestInfo | URL,
+        init: RequestInit | undefined,
+        fetch: typeof globalThis.fetch,
+      ) => {
+        const response = await fetch(input, init);
+        if (init?.method === "PUT" && String(input).endsWith(name) && response.ok) {
+          const body = await (await pod.fetch(input)).text();
+          const rewritten = rewrite(body);
+          expect(rewritten).not.toBe(body);
+          await pod.fetch(input, {
+            method: "PUT",
+            headers: { "content-type": "text/turtle" },
+            body: rewritten,
+          });
+        }
+        return withoutPutEtag(response, init);
+      };
+    it("saves and edits when the server stores a dateTime in another form of the same instant", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const { diary } = fixtureOn(
+        pod,
+        reserialise(pod, "reformatted.ttl", (body) => body.replaceAll(".000Z", "Z")),
+      );
+      const saved = await diary.save(meal, "reformatted");
+      expect(saved.at.getTime()).toBe(at.getTime());
+      expect(await (await pod.fetch(saved.url)).text()).not.toContain(".000Z");
+      const edited = await diary.save({ ...saved, note: "Edited note" }, "reformatted", saved);
+      expect(edited).toMatchObject({ url: saved.url, note: "Edited note" });
+    });
+    it("still reports a conflict when the stored dateTime names another instant", async () => {
+      const pod = createDemoPod({ root: ROOT });
+      const { diary } = fixtureOn(
+        pod,
+        reserialise(pod, "shifted.ttl", (body) => body.replaceAll("12:00:00.000Z", "12:00:01Z")),
+      );
+      await expect(diary.save(meal, "shifted")).rejects.toMatchObject({ status: 412 });
+    });
     it("finishes a refused move when the new copy cannot be removed, so the entry is not listed twice (D4)", async () => {
       const pod = createDemoPod({ root: ROOT });
       const first = await fixtureOn(pod).diary.save(meal, "stays");
