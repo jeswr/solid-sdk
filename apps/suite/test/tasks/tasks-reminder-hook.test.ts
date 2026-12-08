@@ -148,6 +148,19 @@ describe("fired reminder store", () => {
       if (original) Object.defineProperty(globalThis, "localStorage", original);
     }
   });
+  it("writes the localStorage fallback under a Web Lock where there is one (int10 584-5)", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const request = vi.fn((_name: string, callback: () => Promise<unknown>) => callback());
+    vi.stubGlobal("navigator", { locks: { request } });
+    const locked = await load();
+    expect(await locked.firedReminderStore().claim("locked")).toBe(true);
+    expect(request).toHaveBeenCalledWith("tasks.firedReminders.v2.lock", expect.any(Function));
+    // A browser without Web Locks: the unlocked fallback still claims.
+    vi.stubGlobal("navigator", {});
+    const bare = await load();
+    expect(await bare.firedReminderStore().claim("locked")).toBe(false);
+    expect(await bare.firedReminderStore().claim("bare")).toBe(true);
+  });
   it("is shared per tab and falls back to memory without IndexedDB", async () => {
     vi.stubGlobal("indexedDB", undefined);
     const { firedReminderStore } = await load();

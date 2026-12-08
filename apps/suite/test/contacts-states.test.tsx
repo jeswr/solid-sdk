@@ -107,6 +107,35 @@ describe("Contacts empty and error states", () => {
     expect(env.retry).toHaveBeenCalledOnce();
   });
 
+  it("moves focus to the main region when Retry replaces the alert that held it (#562 F10)", async () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.tabIndex = -1;
+    document.body.append(main);
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    try {
+      env.status = "error";
+      const view = await mount(list());
+      (view.host.querySelector('[role="alert"] button') as HTMLButtonElement).focus();
+      env.status = "loading";
+      await view.render(list());
+      expect(view.host.querySelector('[role="alert"]')).toBeNull();
+      expect(document.activeElement).toBe(main);
+      // Focus that was elsewhere stays where the person put it.
+      env.status = "error";
+      await view.render(list());
+      outside.focus();
+      env.status = "ready";
+      await view.render(list());
+      expect(document.activeElement).toBe(outside);
+      await view.unmount();
+    } finally {
+      main.remove();
+      outside.remove();
+    }
+  });
+
   it("shows loading instead of an empty state while contacts are being fetched", async () => {
     env.status = "loading";
     env.book = false;

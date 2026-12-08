@@ -48,6 +48,28 @@ export function zoneInstant<T extends CalendarDate | undefined>(field: T, zone?:
   }
 }
 
+/**
+ * Read a field on save, keeping the stored instant when neither the field nor the zone
+ * changed. The field holds the wall clock as a browser-local instant, so a wall time inside
+ * the browser's own clock-change gap comes back an hour later: opening and saving such an
+ * event untouched must not move it (review N2).
+ */
+export function editedInstant<T extends CalendarDate | undefined>(
+  field: T,
+  zone: string | undefined,
+  original: CalendarDate | undefined,
+  originalZone: string | undefined,
+): T {
+  if (
+    field instanceof Date &&
+    original instanceof Date &&
+    zone === originalZone &&
+    +field === +zoneFieldDate(original, zone)
+  )
+    return original as T;
+  return zoneInstant(field, zone);
+}
+
 /** The zones the runtime knows, plus the local and current ones, sorted and unique. */
 export function zoneChoices(
   current: string | undefined,

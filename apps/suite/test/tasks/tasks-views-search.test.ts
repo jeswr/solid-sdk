@@ -111,6 +111,27 @@ describe("archived families", () => {
     other.tracker.parent = other.tracker.id;
     expect(archivedParent(archived, other)).toBeUndefined();
   });
+  it("leaves out a sub-project archived at another time (review N3)", () => {
+    const home = project("Home");
+    const garden = project("Garden");
+    const shed = project("Shed");
+    const attic = project("Attic");
+    garden.tracker.parent = home.tracker.id;
+    shed.tracker.parent = garden.tracker.id;
+    attic.tracker.parent = home.tracker.id;
+    const together = new Date("2026-11-02T10:00:00.000Z");
+    home.tracker.archivedAt = together;
+    garden.tracker.archivedAt = new Date(together);
+    // Archived on its own the day before, as was the Attic.
+    shed.tracker.archivedAt = new Date("2026-11-01T10:00:00.000Z");
+    attic.tracker.archivedAt = new Date("2026-11-01T09:00:00.000Z");
+    const archived = [shed, attic, garden, home];
+    expect(archivedFamily(archived, home).map((item) => item.tracker.title)).toEqual([
+      "Home",
+      "Garden",
+    ]);
+    expect(archivedFamily(archived, shed)).toEqual([shed]);
+  });
 });
 
 describe("productivity stats", () => {

@@ -78,6 +78,8 @@ export class TaskItem extends Task {
   }
   override set title(value: string) {
     super.title = value;
+    // Clients that read the older `dc:title` must not keep showing the previous title.
+    if (this.extra.nodes(DC11_TITLE).size) this.extra.setText(DC11_TITLE, value);
   }
   get calendarUid(): string | undefined {
     return this.extra.text(`${NS.DCT}identifier`);
