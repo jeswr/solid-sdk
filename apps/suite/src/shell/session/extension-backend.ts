@@ -478,8 +478,11 @@ export class ExtensionBackend implements SessionBackend {
     // signed out and the extension kept the binding: then only a fresh approval signs in.
     // The read is short (QUICK_MS) so that a slow answer still leaves `requestAccess` inside
     // the click's activation; a late answer costs one more consent window, never a silent skip.
-    if (readSolidExtension(win).granted && !this.signedOutButConnected())
+    if (readSolidExtension(win).granted && !this.signedOutButConnected()) {
       grant = await this.liveGrant(win, api, signal, QUICK_MS).catch(() => undefined);
+      // Another tab may have signed out during that read: then only a fresh approval signs in.
+      if (this.signedOutButConnected()) grant = undefined;
+    }
     if (!grant) {
       signal.throwIfAborted();
       // The extension requires a gesture: this runs in the click's own task when the origin is
@@ -590,6 +593,12 @@ export class ExtensionBackend implements SessionBackend {
       const grant = await this.liveGrant(win, api);
       const session = await this.open(win, api, grant, token);
       if (session.webId !== webId) return null;
+      // Another tab may have signed out during those reads; a tab that holds nothing yet gets
+      // no storage event for it, so the key is read again before anything is held.
+      if (this.signedOutButConnected()) {
+        token.live = false;
+        return null;
+      }
       return this.hold(win, api, grant, session, token);
     } catch (error) {
       token.live = false;
@@ -605,14 +614,27 @@ export class ExtensionBackend implements SessionBackend {
   }
 
   /**
+   * Whether a sign-out is still the last word: no later sign-out here, the key still set (any
+   * tab's approval clears it), and no session or sign-in in this tab.
+   */
+  private stands(signOut: number): boolean {
+    return (
+      signOut === this.signOuts && this.signedOutButConnected() && !this.held && !this.signingIn
+    );
+  }
+
+  /**
    * Asks the extension to end this origin's binding and reports whether it is known to be
    * gone, all within SIGN_OUT_MS. `disconnect` is called on the stub itself, not through the
    * session: the session refuses once it is stale (an expired grant, a moment without a
    * binding), and the binding may be there all the same.
    */
-  private async disconnected(held: Held): Promise<boolean> {
+  private async disconnected(held: Held, signOut: number): Promise<boolean> {
     const deadline = Date.now() + SIGN_OUT_MS;
     for (let attempt = 0; ; attempt++) {
+      // The first answer may come late, after the person approved a new sign-in (here or in
+      // another tab): a second disconnect would end that new binding, so none is sent.
+      if (attempt > 0 && !this.stands(signOut)) return false;
       // No extension, or the binding now belongs to another profile: not ours to end.
       if (this.binding(held) === "gone") return true;
       let answer: unknown;
@@ -669,9 +691,12 @@ export class ExtensionBackend implements SessionBackend {
     held.token.live = false;
     const signOut = ++this.signOuts;
     this.setSignedOutButConnected(true);
-    const later = this.disconnected(held).then((gone) => {
+    // Accepted: a page closed before this settles never shows the notice (the key stays set,
+    // so the next visit still restores nothing and asks for a new approval).
+    const later = this.disconnected(held, signOut).then((gone) => {
       if (gone) {
-        if (signOut === this.signOuts) this.setSignedOutButConnected(false);
+        // A late answer changes the key only while this sign-out still stands.
+        if (this.stands(signOut)) this.setSignedOutButConnected(false);
         return undefined;
       }
       // A new approval meanwhile made the binding wanted again: nothing left to say.

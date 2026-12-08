@@ -52,25 +52,60 @@ const PNG = Buffer.concat([
 ]);
 
 /**
- * What a stored credential looks like, by name or by shape:
- * - a token field: access_token / accessToken, refresh_token, id_token (at a word start, so
- *   text such as "invalid token" does not match), "bearer", "dpop", "secret", a private key;
+ * What a stored credential looks like, by name or by shape. An entry is one line of
+ * `browserStorageText`: `<where> <key> = <value>`.
+ * - a token field, anywhere in a name and in any case: access_token, accessToken,
+ *   solid_access_token, podAccessToken, refresh_token, myRefreshToken, id_token, IdToken.
+ *   `id` must start a word part, so "invalid token" and "valid_token" do not match;
+ * - "bearer", a private key by name, or a CryptoKey of type private or secret, which
+ *   `browserStorageText` writes out as `CryptoKey:<type>`;
+ * - "dpop" or "secret" in a name only: a storage key, a database or object store name, or a
+ *   JSON member name. A cached file called `secrets.txt` or a URL with "dpop" in it is data;
  * - a JWT, which every DPoP-bound access token, ID token and DPoP proof is;
- * - a private key: a JWK with its private member `d`, or a CryptoKey of type private or
- *   secret, which `browserStorageText` writes out as `CryptoKey:<type>`.
+ * - a private JWK: one object with both `kty` and the private member `d`.
  * An opaque token under a neutral name cannot be told from other text and is not caught.
  */
-const CREDENTIAL_NAME =
-  /\b(access|refresh|id)[_-]?token|\bbearer\b|dpop|secret|private[_-]?key|CryptoKey:(private|secret)/i;
+const TOKEN_NAME = /(access|refresh)[_-]?token|(?<![a-z])id[_-]?token/i;
+/** camelCase `…IdToken`: case decides where the word part starts. */
+const CAMEL_ID_TOKEN = /[a-z]IdToken/;
+const CREDENTIAL_WORD = /\bbearer\b|private[_-]?key|CryptoKey:(private|secret)/i;
+const SENSITIVE_NAME = /dpop|secret/i;
+/** A JSON member name, also inside a JSON string (escaped quotes); URLs and paths are not names. */
+const MEMBER_NAME = /\\?"([\w$.-]+)\\?"\s*:/g;
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/;
-/** `"kty"` and `"d"` as JSON members, also inside a JSON string (escaped quotes). */
 const JWK_KTY = /\\?"kty\\?"\s*:/;
 const JWK_PRIVATE = /\\?"d\\?"\s*:\s*\\?"/;
+/** An object with no object inside it. */
+const FLAT_OBJECT = /\{[^{}]*\}/g;
+
+/** The names an entry carries: its storage key, or its database and store, and member names. */
+function namesIn(entry: string): string[] {
+  const [, where = '', key = ''] = /^(\S+) (.*?)(?: = |$)/s.exec(entry) ?? [];
+  // An IndexedDB header is `<database>/<store> <record keys>`; record keys are data.
+  const own = where === 'indexedDB' ? (key.split(' ')[0] ?? '') : key;
+  return [own, ...Array.from(entry.matchAll(MEMBER_NAME), (match) => match[1] ?? '')];
+}
+
+/** True when one object (not merely one entry) has both `kty` and a string `d`. */
+function hasPrivateJwk(entry: string): boolean {
+  let text = entry;
+  for (;;) {
+    const objects = text.match(FLAT_OBJECT);
+    if (!objects) return false;
+    if (objects.some((object) => JWK_KTY.test(object) && JWK_PRIVATE.test(object))) return true;
+    // Checked: fold them away so the objects around them become flat in turn.
+    text = text.replace(FLAT_OBJECT, 'null');
+  }
+}
+
 function looksLikeCredential(entry: string): boolean {
   return (
-    CREDENTIAL_NAME.test(entry) ||
+    TOKEN_NAME.test(entry) ||
+    CAMEL_ID_TOKEN.test(entry) ||
+    CREDENTIAL_WORD.test(entry) ||
+    namesIn(entry).some((name) => SENSITIVE_NAME.test(name)) ||
     JWT.test(entry) ||
-    (JWK_KTY.test(entry) && JWK_PRIVATE.test(entry))
+    hasPrivateJwk(entry)
   );
 }
 
@@ -140,13 +175,26 @@ async function browserStorageText(): Promise<string[]> {
  * scanned: the suite sets no cookie, and its caches hold responses, not session state.
  */
 async function expectNoStoredCredential(page: Page): Promise<string[]> {
-  const kept = await page.evaluate(browserStorageText);
+  let kept: string[] = [];
+  // The page writes its stores asynchronously (effects, IndexedDB opens): wait until each has
+  // an entry, and at least one IndexedDB object store was opened and read, not only named.
+  await expect
+    .poll(
+      async () => {
+        kept = await page.evaluate(browserStorageText);
+        return [
+          ...['localStorage ', 'sessionStorage ', 'indexedDB '].filter(
+            (store) => !kept.some((entry) => entry.startsWith(store)),
+          ),
+          ...(kept.some((entry) => /^indexedDB \S+\/\S+ \[/.test(entry))
+            ? []
+            : ['an IndexedDB object store']),
+        ];
+      },
+      { message: 'stores the scan has not seen an entry in', timeout: 15_000 },
+    )
+    .toEqual([]);
   expect(kept.filter(looksLikeCredential)).toEqual([]);
-  for (const store of ['localStorage ', 'sessionStorage ', 'indexedDB ']) {
-    expect(kept.filter((entry) => entry.startsWith(store))).not.toEqual([]);
-  }
-  // At least one IndexedDB object store was opened and read, not only database names.
-  expect(kept.some((entry) => /^indexedDB \S+\/\S+ \[/.test(entry))).toBe(true);
   return kept;
 }
 
@@ -214,6 +262,23 @@ test('the credential scan knows a credential when it sees one', () => {
     'localStorage jwk = "{\\"kty\\":\\"EC\\",\\"d\\":\\"cHJpdmF0ZQ\\"}"',
     'indexedDB keys/pair [1] = [{"publicKey":"CryptoKey:public","privateKey":"CryptoKey:private"}]',
     'indexedDB keys/hmac [1] = ["CryptoKey:secret"]',
+    // A token name with a prefix, joined by `_` or by case.
+    'localStorage solid_access_token = opaque-value',
+    'localStorage session = {"oauth_refresh_token":"opaque-value"}',
+    'localStorage podAccessToken = opaque-value',
+    'sessionStorage session = {"myRefreshToken":"opaque-value"}',
+    'localStorage session = {"solid_id_token":"opaque-value"}',
+    'localStorage session = {"podIdToken":"opaque-value"}',
+    'localStorage ID-TOKEN = opaque-value',
+    // "dpop" and "secret" as names: storage key, database, object store, member.
+    'sessionStorage app.secret = 1',
+    'indexedDB dpop-keys/pairs [1] = [{}]',
+    'indexedDB auth/secrets [1] = [{}]',
+    'localStorage client = "{\\"clientSecret\\":\\"s3\\"}"',
+    'indexedDB auth/state [1] = [{"dpopJkt":"thumbprint"}]',
+    // A private JWK inside another object, and next to a public one.
+    'indexedDB keys/pair [1] = [{"id":1,"key":{"kty":"EC","d":"cHJpdmF0ZQ","ext":{}}}]',
+    'indexedDB keys/pair [1,2] = [{"kty":"EC","x":"eA"},{"kty":"EC","x":"eA","d":"cHJpdmF0ZQ"}]',
   ]) {
     expect(looksLikeCredential(credential), credential).toBe(true);
   }
@@ -223,6 +288,15 @@ test('the credential scan knows a credential when it sees one', () => {
     'localStorage note = valid_token_count 3',
     'indexedDB keys/public [1] = [{"kty":"EC","crv":"P-256","x":"eA","y":"eQ"},"CryptoKey:public"]',
     'indexedDB shapes/d [1] = [{"d":"M0 0L1 1"}]',
+    'localStorage last-error = Invalid token',
+    'localStorage note = {"grid_tokens":3,"paidTokenCount":1}',
+    // "dpop" and "secret" in data, not in a name: file names, URLs, record keys, text.
+    'indexedDB drive/files ["https://pod.example/secrets.txt"] = [{"name":"secrets.txt"}]',
+    'localStorage recent = ["https://pod.example/notes/dpop-explained.md"]',
+    'localStorage note = {"title":"The secret garden","url":"https://example.org/dpop?secret=1"}',
+    // A public JWK and an unrelated string `d` in the same store, but not the same object.
+    'indexedDB mixed/all [1,2] = [{"kty":"EC","crv":"P-256","x":"eA","y":"eQ"},{"d":"M0 0L1 1"}]',
+    'indexedDB mixed/all [1] = [{"key":{"kty":"EC","x":"eA"},"d":"M0 0L1 1"}]',
   ]) {
     expect(looksLikeCredential(harmless), harmless).toBe(false);
   }

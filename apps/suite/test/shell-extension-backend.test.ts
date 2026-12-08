@@ -1388,7 +1388,168 @@ describe("sign-out", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(await (result as { later: Promise<unknown> }).later).toBeUndefined();
     expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    // A late answer to the earlier disconnect changes nothing for the new session.
     answer(true);
+    await vi.advanceTimersByTimeAsync(DOUBT_MS + 10);
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.expired).not.toHaveBeenCalled();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    await f.backend.fetchFor(account)(ROOT);
+    expect(f.podFetch).toHaveBeenCalledOnce();
+  });
+
+  /** The worker fails the first disconnect after 3 s (a service worker restart). */
+  const failingLate = (f: ReturnType<typeof fixture>) =>
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => reject(new Error("worker")), 3000);
+        }),
+    );
+
+  it("sends no second disconnect once a new sign-in was approved after the sign-out", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failingLate(f);
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    // The person signs in again at once and approves in the consent window.
+    expect(await f.backend.signIn(hint)).toEqual(account);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(DOUBT_MS + 10);
+    expect(await result.later).toBeUndefined();
+    // The new approval stands: the retry would have ended it.
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.expired).not.toHaveBeenCalled();
+    expect(f.stub.webId).toBe(WEBID);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    await f.backend.fetchFor(account)(ROOT);
+    expect(f.podFetch).toHaveBeenCalledOnce();
+  });
+
+  it("sends no second disconnect once another tab's sign-in was approved", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failingLate(f);
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    const tabB = another(f);
+    const expiredB = vi.fn();
+    tabB.onExpired(expiredB);
+    expect(await tabB.signIn(hint)).toEqual(account);
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(DOUBT_MS + 10);
+    expect(await result.later).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(expiredB).not.toHaveBeenCalled();
+    expect(f.stub.webId).toBe(WEBID);
+  });
+
+  it("sends no second disconnect while a new sign-in is waiting for approval, and keeps the key", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failingLate(f);
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    // The consent window is open and not answered yet.
+    let approve!: (answer: { ok: boolean }) => void;
+    vi.mocked(f.stub.requestAccess as () => Promise<unknown>).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          approve = resolve;
+        }),
+    );
+    const signing = f.backend.signIn(hint);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    // Nothing was confirmed and nothing approved: the person is still told.
+    expect(await result.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    approve({ ok: true });
+    expect(await signing).toEqual(account);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+  });
+
+  it("leaves the key alone when the disconnect is confirmed while a new sign-in waits for approval", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    let answer!: (ok: boolean) => void;
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    let approve!: (answer: { ok: boolean }) => void;
+    vi.mocked(f.stub.requestAccess as () => Promise<unknown>).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          approve = resolve;
+        }),
+    );
+    const signing = f.backend.signIn(hint);
+    answer(true);
+    expect(await result.later).toBeUndefined();
+    // Only the approval clears the key: until then a silent sign-in stays impossible.
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    approve({ ok: false });
+    await expect(signing).rejects.toThrow();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+  });
+
+  it("does not restore when another tab signs out while the restore is reading", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failing(f);
+    const tabB = another(f);
+    const expiredB = vi.fn();
+    tabB.onExpired(expiredB);
+    // Tab B is loading: its restore is waiting for the grant list.
+    let answer!: (grants: SolidExtensionGrant[]) => void;
+    f.listGrants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const restoring = tabB.restore();
+    await vi.advanceTimersByTimeAsync(10);
+    // Tab A signs out; tab B holds nothing yet, so the storage event reaches no listener.
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    signedOutElsewhere(f);
+    answer([grantFor()]);
+    expect(await restoring).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(expiredB).not.toHaveBeenCalled();
+    await expect(tabB.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+  });
+
+  it("asks for a new approval when another tab signs out during a silent sign-in", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    failing(f);
+    const tabB = another(f);
+    let answer!: (grants: SolidExtensionGrant[]) => void;
+    f.listGrants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const signing = tabB.signIn(hint);
+    await vi.advanceTimersByTimeAsync(10);
+    const result = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    signedOutElsewhere(f);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(f.stub.requestAccess).not.toHaveBeenCalled();
+    answer([grantFor()]);
+    // Signed in only through the consent window, which clears the key.
+    expect(await signing).toEqual(account);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result.later).toBeUndefined();
   });
 
   it("does not let an earlier sign-out's late answer clear a later one's key", async () => {
