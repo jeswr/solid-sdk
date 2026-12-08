@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** Internal page/worker budget bridge: StorageClient does not expose HTTP sizes. */
 import type { ReadResult, StorageClient } from '@jeswr/storage-client';
@@ -95,8 +96,8 @@ export class WorkerWarmSession {
     }
     // Validate a clone before returning the original to SWR. Its tee holds only
     // the bounded body, and the original retains native URL/type/redirect metadata.
-    const reader = response.clone().body?.getReader();
-    if (!reader) return response;
+    // The body was checked above, and a clone of a response with a body has one too.
+    const reader = (response.clone().body as ReadableStream<Uint8Array>).getReader();
     const cancel = () => {
       void reader.cancel().catch(() => undefined);
       void response.body?.cancel().catch(() => undefined);

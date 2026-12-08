@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createPodClient, type PodClient } from "@jeswr/storage-client";
 import { createChangeNormalizer } from "../normalise.js";
 import { isOnline, platform, runCleanups, systemTimers } from "../runtime.js";
@@ -259,7 +260,7 @@ export function createPushChannel(
                 relay?.inbox,
               )
             : {
-                "@context": ["https://www.w3.org/ns/solid/notifications-context/v1"],
+                "@context": ["https://www.w3.org/ns/solid/notification/v1"],
                 type: `http://www.w3.org/ns/solid/notifications#${transport === "sse" ? "StreamingHTTP" : "WebSocket"}Channel2023`,
                 topic: topics[0],
               };

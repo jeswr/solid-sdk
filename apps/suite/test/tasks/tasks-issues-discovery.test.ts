@@ -99,7 +99,7 @@ describe("Issues discovery", () => {
     pod.intercept = (request) =>
       request.url === containerUrl
         ? new Response(`<${containerUrl}> a <${NS.LDP}BasicContainer>.`, {
-            headers: { "Content-Type": "text/turtle", "WAC-Allow": 'user="read", public="read"' },
+            headers: { "Content-Type": "text/turtle", "WAC-Allow": 'user="read", public=""' },
           })
         : undefined;
     await store.listTasks(containerUrl);
@@ -112,11 +112,21 @@ describe("Issues discovery", () => {
   it.each([
     [null, false, true],
     ['user="read write"', false, true],
-    ['USER="READ WRITE"', false, true],
+    ['user="READ WRITE"', false, true],
+    // Group names are case-sensitive in the shared parser: `USER` is an extension group.
+    ['USER="READ WRITE"', false, false],
     ['user="read append"', true, true],
     ['user="read append"', false, false],
     ['public="write"', false, false],
+    ['public="read"', false, false],
     ['user="read"', false, false],
+    ['user="read",public=""', false, false],
+    // The anonymous-looking view cannot speak for the signed-in agent: not a denial.
+    ['user="read",public="read"', false, true],
+    ['user="read append",public="read append"', false, true],
+    // Malformed headers and an empty user group are not grants.
+    ['user="read write" public="read"', false, false],
+    ['user="",public="read"', false, false],
     ["", false, false],
   ] as const)("interprets %s for append=%s", (header, append, expected) =>
     expect(allowsWrite(header, append)).toBe(expected));

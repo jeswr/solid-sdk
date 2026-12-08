@@ -47,6 +47,8 @@ const MESSAGES: Record<SharingErrorCode, string> = {
   "invalid-response": "The pod returned access rules this app could not read.",
   scope: "This item's access rules point outside the pod, so they cannot be edited here.",
   "comments-container-required": "This role needs a comments container, which Issues does not use.",
+  "partial-approval":
+    "Only part of this access request was approved before an error. Review the access shown and try again.",
 };
 
 /** A refusal from the pod-access role layer, carrying a message fit for the UI. */

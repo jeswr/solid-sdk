@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+import type { Notify, NotifyResult } from "../notify.js";
 import type { Mode, PodImplementation } from "../types.js";
 
 /** Application roles, ordered by the permissions they require. */
@@ -90,11 +91,28 @@ export interface RolesOptions extends RoleContext {
   /** Bounds ancestor discovery. Defaults to the resource's origin root. */
   root?: string;
 }
-/** Notification delivery is deferred to SDK-APP-07; these values are only recorded. */
+/**
+ * `notify: true` announces each new or changed WebID role on a resource whose writes completed
+ * (`setGrants`, `addGrant`), after all writes, through the required `notifier`. `message` becomes
+ * the notification's content.
+ */
 export interface GrantMutationOptions extends RolesOptions {
   webId: string;
   notify?: boolean;
   message?: string;
+  /**
+   * The SDK-APP-07 notifier (`createNotify` from `./notify`), required with `notify: true`
+   * (TypeError before any I/O otherwise). No default is built from `fetch`, which may carry the
+   * session's credentials to the origins recipients' profiles name.
+   */
+  notifier?: Notify;
+}
+/** One share announcement and its delivery outcome; delivery failures never throw. */
+export interface ShareDelivery {
+  url: string;
+  agent: string;
+  role: Role;
+  result: NotifyResult;
 }
 /** Optional read-modify-write baseline; a version map must cover every selected URL. */
 export interface SetGrantsOptions extends GrantMutationOptions {
@@ -118,7 +136,14 @@ export interface SetGrantsOptions extends GrantMutationOptions {
 export interface SetGrantsResult {
   applied: string[];
   failed: { url: string; error: unknown }[];
-  notification: { requested: boolean; message?: string; delivered: false };
+  notification: {
+    requested: boolean;
+    message?: string;
+    /** True only when at least one announcement was sent and every one was delivered. */
+    delivered: boolean;
+    /** Present when `notify` was requested: one entry per announced (agent, resource). */
+    deliveries?: ShareDelivery[];
+  };
 }
 /** Typed refusals without an exported mutable error prototype. */
 export interface RoleError extends Error {
@@ -131,7 +156,8 @@ export interface RoleError extends Error {
     | "precondition-required"
     | "owner-lockout"
     | "partial-scope"
-    | "inherited-grant";
+    | "inherited-grant"
+    | "partial-approval";
   url: string;
   feature: "accessControl";
 }

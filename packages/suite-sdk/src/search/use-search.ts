@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { ConnectionContext } from "../react/context.js";
 import type { Search, SearchPage, SearchQuery } from "./types.js";
 
 /** Debounced query state. A null query suspends searching and returns idle. */
@@ -11,8 +12,15 @@ export interface UseSearchResult {
   error: unknown;
 }
 
-/** Debounce 250 ms; abort replaced/unmounted requests and ignore late settlements. */
-export function useSearch(q: SearchQuery | null, search: Search): UseSearchResult {
+/**
+ * Debounce 250 ms; abort replaced/unmounted requests and ignore late settlements. Without a
+ * `search`, inside a `<SuiteSdkProvider>`, searches the active storage (server or local).
+ */
+export function useSearch(q: SearchQuery | null, provided?: Search): UseSearchResult {
+  const facade = useContext(ConnectionContext)?.search;
+  const search = provided ?? facade;
+  if (search === undefined)
+    throw new Error("useSearch() needs a search function or a <SuiteSdkProvider>");
   const [state, setState] = useState<UseSearchResult>({
     status: "idle",
     page: undefined,

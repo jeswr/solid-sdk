@@ -3,7 +3,8 @@
 "use client";
 
 import type { ConflictRecord, Outbox, OutboxItem } from "@jeswr/solid-offline/outbox";
-import { useMemo, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
+import { ConnectionContext, useConnectionSnapshot } from "./react/context.js";
 
 export type { PageCache, PageCacheOptions } from "@jeswr/solid-offline";
 export { cacheProvenance, createPageCache, purgeForWebId } from "@jeswr/solid-offline";
@@ -48,12 +49,19 @@ const serverSnapshot = () => EMPTY;
 export interface UseOutboxResult extends Snapshot {
   retry: Outbox["retry"];
   retryAll(): Promise<void>;
-  resolve: Outbox["resolve"];
+  /** Resolve a conflict, by its record or ID (A-14). */
+  resolve(conflict: ConflictRecord | string, strategy: "mine" | "theirs" | "both"): Promise<void>;
   replay: Outbox["replay"];
 }
 
-/** Subscribe to a caller-owned, WebID-scoped outbox. Null is empty and inert. */
-export function useOutbox(outbox: Outbox | null): UseOutboxResult {
+/**
+ * Subscribe to a caller-owned, WebID-scoped outbox. Null is empty and inert. Without an
+ * argument, inside a `<SuiteSdkProvider>`, the active account's storage outbox (SDK-APP-08).
+ */
+export function useOutbox(provided?: Outbox | null): UseOutboxResult {
+  const connection = useContext(ConnectionContext)?.connection;
+  const own = useConnectionSnapshot(provided === undefined ? connection : null).outbox;
+  const outbox = provided === undefined ? own : provided;
   const store = useMemo(() => {
     const read = (): Snapshot =>
       outbox ? { pending: outbox.pending(), conflicts: outbox.conflicts() } : EMPTY;
@@ -78,7 +86,8 @@ export function useOutbox(outbox: Outbox | null): UseOutboxResult {
       actions: {
         retry: async (id?: string) => outbox?.retry(id),
         retryAll: async () => outbox?.retry(),
-        resolve: async (...args: Parameters<Outbox["resolve"]>) => outbox?.resolve(...args),
+        resolve: async (conflict: ConflictRecord | string, strategy: "mine" | "theirs" | "both") =>
+          outbox?.resolve(typeof conflict === "string" ? conflict : conflict.id, strategy),
         replay: async (...args: Parameters<Outbox["replay"]>) => outbox?.replay(...args),
       },
     };

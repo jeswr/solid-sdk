@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { createPodClient, type PodClient } from "@jeswr/storage-client";
 import type { WebhookSubscriptionRequest } from "./webhook-subscriptions.js";
@@ -209,6 +210,28 @@ it("rolls back earlier topics when later setup fails, and refuses foreign cleanu
     }),
   ).rejects.toThrow();
   expect(transport).not.toHaveBeenCalled();
+});
+
+it.each([
+  "https://www.w3.org/ns/solid/notification/v1",
+  "https://www.w3.org/ns/solid/notifications-context/v1",
+])("accepts the bundled notification context %s without fetching it", async (contextUrl) => {
+  const transport = vi.fn<typeof fetch>(async () =>
+    Response.json(
+      {
+        "@context": contextUrl,
+        id: channel,
+        type: "WebhookChannel2023",
+        topic: request.topics[0],
+        sendTo: request.inbox,
+        endAt: new Date(500_000_000).toISOString(),
+      },
+      { headers: { "content-type": "application/ld+json" } },
+    ),
+  );
+  const callbacks = createWebhookSubscriptions(transport, () => 0);
+  expect(await callbacks.subscribe(request)).toHaveLength(1);
+  expect(transport).toHaveBeenCalledTimes(1);
 });
 
 it("parses the bundled JSON-LD context but refuses remote contexts and oversized bodies", async () => {

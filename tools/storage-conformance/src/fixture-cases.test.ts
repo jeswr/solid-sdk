@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
@@ -38,6 +39,7 @@ for (const id of [
       webId: "https://identity.example/alice#me",
       storage,
       fetch,
+      anonymousFetch: fetch,
       claims: {},
       authFetchFor: async () => fetch,
       stop: async () => {},

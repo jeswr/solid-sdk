@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../../src/apps/tasks/lib/model/store";
@@ -586,4 +587,22 @@ it.each([
       .slice(pod.requests.findIndex((request) => request.method === "DELETE") + 1)
       .some((request) => request.method === "GET" && request.url === item.url),
   ).toBe(true);
+});
+
+// Review L5: a filtered Completed view still deletes every completed task.
+it("says it deletes all completed tasks when the view shows only some", async () => {
+  await create("Done 1");
+  await create("Done 2");
+  await mount(h(DeleteCompletedButton, { project, shown: 1 }));
+  await click(button("Delete completed tasks"));
+  const dialog = document.querySelector('[role="alertdialog"]') as Element;
+  expect(dialog.textContent).toContain(
+    "This deletes all 2 completed tasks in Home, not only the 1 shown.",
+  );
+  await click(button("Cancel", dialog));
+  await mount(h(DeleteCompletedButton, { project, shown: 2 }));
+  await click(button("Delete completed tasks", document.body.lastElementChild as Element));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "They'll be removed from Home.",
+  );
 });

@@ -1,15 +1,31 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { isDeepStrictEqual } from "node:util";
 import { CapabilitiesError, capabilities, type Features } from "@jeswr/storage-capabilities";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
+import { facilityPresent } from "./facilities.js";
 import type {
   ConformanceCase,
   ConformanceTarget,
   FeatureName,
   ReportRow,
   RunningTarget,
+  TargetFacility,
   TargetReport,
 } from "./types.js";
+
+/**
+ * A known, named gap (for example an SDK surface a sparq ask needs that does not exist yet).
+ * The harness reports its stable reason instead of the generic `assertion-failed`.
+ */
+export class ConformanceGap extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    if (!/^[a-z][a-z0-9-]*:[a-z0-9-]+$/.test(reason)) throw new TypeError("Invalid gap reason");
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 /** Compare independent target claims with discovery; evidence strings are diagnostics only. */
 export function compareClaims(claims: Partial<Features>, features: Features): ReportRow[] {
@@ -37,11 +53,43 @@ export async function evaluateCase(
   target: RunningTarget,
   features: Features,
 ): Promise<ReportRow[]> {
+  const protocol = target.storage.protocol;
+  if (scenario.appliesTo && !scenario.appliesTo.includes(protocol)) {
+    // An ask defined for another protocol: never a failure, and never run.
+    return [
+      {
+        test: scenario.id,
+        status: "skip",
+        feature: scenario.requires[0] ?? null,
+        reason: `not-applicable:${protocol}`,
+      },
+    ];
+  }
+  const rows: ReportRow[] = [];
+  const absentFacilities: TargetFacility[] = [];
+  for (const facility of new Set(scenario.needs ?? [])) {
+    let reason: string | null = null;
+    try {
+      if (await facilityPresent(facility, target)) {
+        // A declared facility is used by the scenario; an undeclared one is a hidden facility.
+        if (!isDeclared(facility, target)) reason = `facility-undeclared:${facility}`;
+        else continue;
+      }
+    } catch {
+      reason = `absence-check-failed:${facility}`;
+    }
+    absentFacilities.push(facility);
+    rows.push({
+      test: `${scenario.id}:absence:${facility}`,
+      status: reason ? "fail" : "pass",
+      feature: facility,
+      reason,
+    });
+  }
   const missing = [...new Set(scenario.requires)].filter(
     (key) => features[key].state !== "available",
   );
-  if (missing.length) {
-    const rows: ReportRow[] = [];
+  if (missing.length || absentFacilities.length) {
     for (const feature of missing) {
       const check = scenario.checks?.[feature];
       let reason: string | null = null;
@@ -61,11 +109,12 @@ export async function evaluateCase(
         reason,
       });
     }
+    const lacking = [...absentFacilities, ...missing];
     rows.push({
       test: scenario.id,
       status: rows.some((row) => row.status === "fail") ? "fail" : "skip",
-      feature: missing[0] as FeatureName,
-      reason: `target-lacks:${missing.join(",")}`,
+      feature: lacking[0] as FeatureName | TargetFacility,
+      reason: `target-lacks:${lacking.join(",")}`,
     });
     return rows;
   }
@@ -76,15 +125,26 @@ export async function evaluateCase(
     return [
       { test: scenario.id, status: "pass", feature: scenario.requires[0] ?? null, reason: null },
     ];
-  } catch {
+  } catch (error) {
     return [
       {
         test: scenario.id,
         status: "fail",
         feature: scenario.requires[0] ?? null,
-        reason: "assertion-failed",
+        reason: error instanceof ConformanceGap ? error.reason : "assertion-failed",
       },
     ];
+  }
+}
+
+function isDeclared(facility: TargetFacility, target: RunningTarget): boolean {
+  switch (facility) {
+    case "authentication":
+      return target.auth !== undefined;
+    case "secondIdentity":
+      return target.secondIdentity !== undefined;
+    default:
+      return true;
   }
 }
 
@@ -94,6 +154,12 @@ export async function runTarget(
   scenarios: readonly ConformanceCase[],
 ): Promise<TargetReport> {
   const report: TargetReport = { target: target.name, results: [] };
+  const unavailable = target.unavailable?.() ?? null;
+  if (unavailable) {
+    // A target this environment cannot provide is a clean, visible skip, never a pass.
+    report.results.push({ test: "start", status: "skip", feature: null, reason: unavailable });
+    return report;
+  }
   let running: RunningTarget;
   try {
     running = await target.start();

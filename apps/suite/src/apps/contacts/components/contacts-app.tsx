@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, Toaster, toast } from "@jeswr/suite-ui";
-import { Download, Merge, Plus, Star, Tag, Trash2, Users, X } from "lucide-react";
+import { Download, History, Merge, Plus, Star, Tag, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -18,6 +18,8 @@ import {
   useStarred,
 } from "../state/contacts-context";
 import { encodeContactRef } from "../state/data";
+import { frequentContacts } from "../state/usage";
+import { UsageProvider, useUsage } from "../state/use-usage";
 import { ContactDetail } from "./contact-detail";
 import { ContactExport } from "./contact-export";
 import { ContactsList } from "./contacts-list";
@@ -28,6 +30,7 @@ function Sidebar() {
   const groups = useGroups();
   const mutations = useContactMutations();
   const { stars } = useStarred();
+  const { usage } = useUsage();
   const duplicates = useDuplicates().groups.length;
   const pathname = usePathname().replace(/\/+$/, "");
   const [menu, setMenu] = useState<string>();
@@ -64,6 +67,15 @@ function Sidebar() {
           "Starred",
           <Star size={18} aria-hidden="true" />,
           data.people.filter((p) => stars.has(`${p.url}#this`)).length,
+        )}
+        {link(
+          "/contacts/frequent",
+          "Frequently contacted",
+          <History size={18} aria-hidden="true" />,
+          frequentContacts(
+            data.people.map((p) => ({ id: `${p.url}#this` })),
+            usage,
+          ).length,
         )}
         {link(
           "/contacts/duplicates",
@@ -233,6 +245,7 @@ function ContactsChrome({ children }: { children: ReactNode }) {
   const listRoute =
     pathname === "/contacts" ||
     pathname === "/contacts/starred" ||
+    pathname === "/contacts/frequent" ||
     pathname.startsWith("/contacts/label/");
   if (listRoute) returnPath.current = pathname + (params.toString() ? `?${params.toString()}` : "");
   if (pathname === "/contacts/new") returnPath.current = "/contacts";
@@ -384,7 +397,9 @@ export function ContactsApp({ children }: { children: ReactNode }) {
   return (
     <PodSessionProvider>
       <ContactsProvider>
-        <ContactsChrome>{children}</ContactsChrome>
+        <UsageProvider>
+          <ContactsChrome>{children}</ContactsChrome>
+        </UsageProvider>
       </ContactsProvider>
       <Toaster position="bottom-center" />
     </PodSessionProvider>

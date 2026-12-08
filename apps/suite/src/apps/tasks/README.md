@@ -18,6 +18,15 @@ Task moves copy comments and replies with remapped targets before deleting the
 source task, then conditionally remove the source comments. Project deletion
 empties the comments container before removing the project stateStore.
 
+# Text search and saved filters
+
+The in-view filter (`f`) and the `text` field of saved filters share one matcher
+(`lib/views/search.ts`). Since lane 9 it splits the text into words and needs every
+word somewhere in the task's name or description, in any order, ignoring case and
+accents. Before, a saved filter matched its text as one phrase, case-insensitively
+only. An existing saved filter "pay rent" therefore now also matches "Rent: pay
+later", and "cafe" matches "Café". Stored filters are not rewritten.
+
 # Tasks repeats
 
 A repeat rule carries no time zone. Weekdays, ordinal weekdays ("3rd Friday") and

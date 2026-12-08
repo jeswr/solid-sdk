@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { type KeyboardEvent, useCallback } from "react";
 import type { PriorityLevel } from "../lib/views/types";
@@ -19,6 +20,9 @@ export type TasksCommand =
         | "repeat"
         | "delete"
         | "menu"
+        | "add"
+        | "section"
+        | "project"
         | "selectAll";
     };
 interface KeyInput {
@@ -68,6 +72,12 @@ export function tasksCommand(key: KeyInput, hasSelection = false): TasksCommand 
       return { type: "labels" };
     case "r":
       return { type: "repeat" };
+    case "a":
+      return { type: "add" };
+    case "s":
+      return { type: "section" };
+    case "v":
+      return { type: "project" };
     case "Delete":
     case "Backspace":
       return { type: "delete" };

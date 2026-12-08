@@ -82,7 +82,7 @@ function SidebarRow({ room, count }: { room: Room; count: number }) {
     <li>
       <Link
         href={path}
-        aria-current={pathname === path ? "page" : undefined}
+        aria-current={pathname === path || pathname.startsWith(`${path}/`) ? "page" : undefined}
         className="chat-room-link"
       >
         <span className="chat-avatar" aria-hidden="true">

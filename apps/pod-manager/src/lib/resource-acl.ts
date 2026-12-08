@@ -270,6 +270,8 @@ const MESSAGES: Record<SharingErrorCode, string> = {
   "invalid-response":
     "The pod refused the request or answered unexpectedly. You may not have permission to manage sharing here.",
   "comments-container-required": "Comment access isn't available for this item.",
+  "partial-approval":
+    "Only part of the access request was approved before something went wrong. Check the access shown and try again.",
   failed: "Couldn't reach the access settings. Check your connection and try again.",
 };
 
