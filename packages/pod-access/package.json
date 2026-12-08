@@ -48,9 +48,9 @@
     "@biomejs/biome": "^2.5.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "@types/n3": "1.26.1",
-    "@vitest/coverage-v8": "^4.1.11"
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",

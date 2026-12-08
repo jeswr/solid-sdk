@@ -93,14 +93,14 @@
     "jsonld": "^9.0.0",
     "n3": "^2.1.0",
     "rdf-validate-shacl": "^0.6.5",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
     "@types/n3": "^1.26.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "@jeswr/federation-codegen": "workspace:*",
     "@types/jsonld": "^1.5.15"
   }

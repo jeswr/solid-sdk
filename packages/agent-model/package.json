@@ -91,7 +91,7 @@
     "@rdfjs/wrapper": "^0.34.0",
     "canonicalize": "^1.0.8",
     "n3": "^2.1.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.6",
     "@noble/hashes": "2.4.0"
   },
   "devDependencies": {
@@ -101,7 +101,7 @@
     "@biomejs/biome": "^2.5.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "@jeswr/personal-agent": "workspace:*"
   },
   "x-authored-by": "Codex GPT-6.1-Sol"

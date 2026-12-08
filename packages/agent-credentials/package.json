@@ -53,10 +53,10 @@
     "test": "pnpm -w exec vitest run --root packages/agent-credentials --coverage"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.11"
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "dependencies": {
     "jose": "^6.2.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   }
 }

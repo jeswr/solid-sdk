@@ -44,9 +44,9 @@
     "jsdom": "26.1.0",
     "tailwindcss": "4.3.1",
     "typescript": "5.7.3",
-    "vite": "7.3.5",
-    "vitest": "4.1.11",
-    "@vitest/coverage-v8": "4.1.11",
+    "vite": "7.3.7",
+    "vitest": "4.1.12",
+    "@vitest/coverage-v8": "4.1.12",
     "@playwright/test": "1.60.0",
     "@solid/community-server": "7.2.0",
     "@rdfjs/wrapper": "0.34.0"
