@@ -21,10 +21,22 @@ export interface SignInOptions {
 }
 /** Local sign-out completed, but a shared session may remain in another tab. */
 export interface SignOutNotice {
+  /** English text, also the fallback where no translator is in reach. */
   notice: string;
+  /** The same text in the suite catalog, when it has one. */
+  message?: "account.extensionStillConnected";
+  /** Asks the person to do something: shown until they close it, never timed out. */
+  persistent?: boolean;
+}
+/**
+ * Local sign-out is complete and the account can go at once; a check that is still running
+ * (it never rejects) may add a notice afterwards.
+ */
+export interface SignOutPending {
+  later: Promise<SignOutNotice | undefined>;
 }
 // biome-ignore lint/suspicious/noConfusingVoidType: Existing backends return Promise<void> when no notice is needed.
-export type SignOutResult = void | SignOutNotice;
+export type SignOutResult = void | SignOutNotice | SignOutPending;
 /** Ends this resource grant on the account that issued it. */
 export interface SessionResourceGrant {
   revoke(): void;

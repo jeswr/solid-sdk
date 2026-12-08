@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Fable 5.2
 import { DataFactory, Store } from "n3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExtensionSessionError, STORAGE_CLASS } from "../src/lib/session/extension-pod-session";
 import {
   EXTENSION_CHANNEL,
@@ -123,9 +123,17 @@ function fixture({ granted = false, remembered = [account] as SuiteAccount[] } =
   };
 }
 /** State messages notify at once and again on the next task. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-/** Longer than the wait for the extension to explain a missing binding (DOUBT_MS). */
-const PAST_DOUBT = { timeout: 3000 };
+const settle = () => vi.advanceTimersByTimeAsync(5);
+/** What a sign-out ends with once the extension has answered, or the wait for it ran out. */
+async function leave(backend: ExtensionBackend, leaving: SuiteAccount = account) {
+  const result = await backend.signOut(leaving);
+  if (!result || !("later" in result)) return result;
+  // The check is bounded to five seconds in all.
+  await vi.advanceTimersByTimeAsync(5000);
+  return result.later;
+}
+/** The wait for the extension to explain a missing binding (DOUBT_MS in the backend). */
+const DOUBT_MS = 1000;
 const BOB_ACCOUNT: SuiteAccount = {
   ...account,
   id: extensionAccountId(BOB),
@@ -134,6 +142,10 @@ const BOB_ACCOUNT: SuiteAccount = {
   storageUrl: "https://bob.example/",
 };
 
+// Every wait here (DOUBT_MS, read bounds, the sign-out deadline) runs on fake time.
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -526,7 +538,11 @@ describe("sign-in", () => {
     arrange(f);
     await expect(f.backend.signIn(hint)).rejects.toEqual(new ExtensionSessionError("unavailable"));
     // Possibly transient: the provider keeps the remembered account as expired.
-    await expect(f.backend.restore()).rejects.toEqual(new ExtensionSessionError("unavailable"));
+    const restoring = expect(f.backend.restore()).rejects.toEqual(
+      new ExtensionSessionError("unavailable"),
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await restoring;
   });
 
   it("defaults to the browser window, its fetch and its storage", async () => {
@@ -707,7 +723,7 @@ describe("a grant that goes away", () => {
     return f;
   }
   const lost = async (f: ReturnType<typeof fixture>) => {
-    await vi.waitFor(() => expect(f.expired).toHaveBeenCalledOnce(), PAST_DOUBT);
+    await vi.advanceTimersByTimeAsync(DOUBT_MS);
     expect(f.expired).toHaveBeenCalledExactlyOnceWith(undefined);
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
     // A lost session leaves the extension's binding alone, whoever it now belongs to.
@@ -743,7 +759,7 @@ describe("a grant that goes away", () => {
     f.grant();
     f.broadcast();
     await vi.waitFor(() => expect(f.listGrants).toHaveBeenCalledTimes(2));
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await vi.advanceTimersByTimeAsync(1200);
     expect(f.expired).not.toHaveBeenCalled();
     await f.backend.fetchFor(account)(ROOT);
     expect(f.podFetch).toHaveBeenCalledOnce();
@@ -766,7 +782,10 @@ describe("a grant that goes away", () => {
     f.broadcast();
     await settle();
     f.grant(); // As after requestAccess: the stub is granted again, with no state message.
-    await vi.waitFor(() => expect(f.listGrants).toHaveBeenCalledTimes(2), PAST_DOUBT);
+    await vi.advanceTimersByTimeAsync(DOUBT_MS - 6);
+    expect(f.listGrants).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.listGrants).toHaveBeenCalledTimes(2);
     await settle();
     expect(f.expired).not.toHaveBeenCalled();
     f.revoke();
@@ -782,10 +801,12 @@ describe("a grant that goes away", () => {
     f.revoke();
     f.broadcast();
     await settle();
-    await f.backend.signOut(account);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // The page shows no binding, but the extension may still hold one: it is asked all the same.
+    expect(await leave(f.backend)).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1200);
     expect(f.expired).not.toHaveBeenCalled();
-    expect(f.storage.setItem).not.toHaveBeenCalled();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
   });
 
   it("reports a revoke on the next focus when no state message arrived", async () => {
@@ -978,8 +999,11 @@ describe("a grant that goes away", () => {
       return { dataset: new Store() };
     });
     f.broadcast();
-    // The binding is still on the page, so there is nothing to wait for.
-    await vi.waitFor(() => expect(f.expired).toHaveBeenCalledOnce(), { timeout: 500 });
+    await vi.advanceTimersByTimeAsync(59);
+    expect(f.expired).not.toHaveBeenCalled(); // The grant has expired; its session is still opening.
+    // The binding is still on the page, so there is nothing more to wait for.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.expired).toHaveBeenCalledOnce();
     await lost(f);
   });
 
@@ -1235,7 +1259,7 @@ describe("a grant that goes away", () => {
     f.backend.discard(account); // Nothing held.
     f.revoke();
     f.broadcast();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await vi.advanceTimersByTimeAsync(1200);
     expect(f.expired).not.toHaveBeenCalled();
     expect(f.stub.disconnect).not.toHaveBeenCalled();
   });
@@ -1278,14 +1302,32 @@ describe("sign-out", () => {
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
   });
 
+  const failing = (f: ReturnType<typeof fixture>) =>
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockRejectedValue(new Error("worker"));
+  const another = (f: ReturnType<typeof fixture>) =>
+    new ExtensionBackend({
+      window: f.win,
+      storage: f.storage,
+      fetch: f.pageFetch,
+      fetchRdf: f.fetchRdf,
+    });
+  const signedOutElsewhere = (f: ReturnType<typeof fixture>, newValue: string | null = "1") =>
+    f.win.dispatchEvent(
+      Object.assign(new Event("storage"), { key: EXTENSION_SIGNED_OUT_KEY, newValue }),
+    );
+
   it("says so when the extension keeps the binding, and asks for a new approval to sign in again", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
-    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockRejectedValue(new Error("worker"));
+    failing(f);
     // No claim of a disconnect that did not happen: the result names what is left and how to end it.
-    expect(await f.backend.signOut(account)).toEqual({ notice: EXTENSION_STILL_CONNECTED_NOTICE });
-    expect(EXTENSION_STILL_CONNECTED_NOTICE).toContain("side panel");
-    expect(EXTENSION_STILL_CONNECTED_NOTICE).toContain("Revoke");
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(EXTENSION_STILL_CONNECTED_NOTICE).toEqual({
+      notice: expect.stringMatching(/side panel.*Revoke/),
+      message: "account.extensionStillConnected",
+      persistent: true,
+    });
+    expect(EXTENSION_STILL_CONNECTED_NOTICE.notice.split(" ").length).toBeLessThanOrEqual(20);
     expect(f.stub.disconnect).toHaveBeenCalledTimes(2); // Tried once more after checking.
     expect(f.listGrants).toHaveBeenCalledTimes(3); // Sign-in, then one check per failed attempt.
     await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
@@ -1294,12 +1336,7 @@ describe("sign-out", () => {
 
     // The binding is still live, but signing in again takes the extension's consent window,
     // also from another tab or after a reload (a new backend over the same storage).
-    const later = new ExtensionBackend({
-      window: f.win,
-      storage: f.storage,
-      fetch: f.pageFetch,
-      fetchRdf: f.fetchRdf,
-    });
+    const later = another(f);
     expect(f.stub.requestAccess).not.toHaveBeenCalled();
     vi.mocked(f.stub.requestAccess as () => Promise<{ ok: boolean }>).mockResolvedValueOnce({
       ok: false,
@@ -1315,17 +1352,176 @@ describe("sign-out", () => {
     expect(f.stub.requestAccess).toHaveBeenCalledTimes(2);
   });
 
-  it("remembers the kept binding in memory when browser storage is blocked", async () => {
+  it("does not restore a signed-out account that the list names again", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
-    for (const method of [f.storage.getItem, f.storage.setItem, f.storage.removeItem])
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockResolvedValue(false);
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    // The account list still (or again) names the account: a second tab that never saw a
+    // state message (the binding is intact) published its own in-memory list.
+    expect(await another(f).restore()).toBeNull();
+    expect(f.stub.requestAccess).not.toHaveBeenCalled();
+    expect(f.listGrants).toHaveBeenCalledTimes(3); // Sign-in and the two sign-out checks only.
+  });
+
+  it("returns at once and treats the account as signed out while the extension has not answered", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    let answer!: (ok: boolean) => void;
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    // No timer has run: neither the redirect nor a following sign-in waits for the extension.
+    const result = await f.backend.signOut(account);
+    expect(result).toEqual({ later: expect.any(Promise) });
+    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(await another(f).restore()).toBeNull();
+    // Meanwhile a sign-in is not held up, and takes a new approval.
+    expect(await f.backend.signIn(hint)).toEqual(account);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    // The extension never ends the earlier binding: the new approval stands, with no notice.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await (result as { later: Promise<unknown> }).later).toBeUndefined();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    answer(true);
+  });
+
+  it("does not let an earlier sign-out's late answer clear a later one's key", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    let answer!: (ok: boolean) => void;
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const first = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    await f.backend.signIn(hint);
+    failing(f);
+    const second = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    answer(true);
+    expect(await first.later).toBeUndefined();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
+    expect(await second.later).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+  });
+
+  it("asks the extension to disconnect even when the page shows no binding for a moment", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // The extension's transient "no binding"; its worker does not answer the disconnect.
+    f.revoke();
+    f.broadcast();
+    await settle();
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValue(new Promise(() => {}));
+    const leaving = leave(f.backend);
+    f.grant(); // The correcting state message.
+    f.broadcast();
+    expect(await leaving).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    // Not confirmed gone, so the next sign-in is not a silent one.
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+  });
+
+  it("believes the extension's 'there was none' when the page shows no binding either", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    f.revoke();
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockResolvedValue(false);
+    expect(await leave(f.backend)).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+  });
+
+  it("retries, then says so, when the page shows no binding and the extension gives no answer", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    f.revoke();
+    failing(f);
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.stub.disconnect).toHaveBeenCalledTimes(2);
+    expect(f.listGrants).toHaveBeenCalledOnce(); // The stub has no grant list to check.
+  });
+
+  it("ends the binding when the session's grant has expired and a renewal is still being checked", async () => {
+    const f = fixture({ granted: true });
+    f.state.grants = [grantFor([ROOT], { expiresAt: Date.now() + 40 })];
+    await f.backend.signIn(hint);
+    // Renewed elsewhere (another tab's consent); the re-check's read is slow.
+    f.listGrants.mockImplementationOnce(() => new Promise(() => {}));
+    f.state.grants = [grantFor([ROOT], { grantId: "renewed" })];
+    await vi.advanceTimersByTimeAsync(80);
+    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toEqual(
+      new ExtensionSessionError("stale"),
+    );
+    expect(await leave(f.backend)).toBeUndefined();
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+  });
+
+  it("says so when the extension has no disconnect to call", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    delete f.stub.disconnect;
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
+  });
+
+  it("follows the stored key, so another tab's approval ends the extra consent here too", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockResolvedValue(false);
+    await leave(f.backend);
+    // Another tab signs in through the consent window and clears the key.
+    await another(f).signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+  });
+
+  it("leaves when another tab signs this origin out of the extension", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // Other keys, and the key being cleared, are not a sign-out.
+    f.win.dispatchEvent(Object.assign(new Event("storage"), { key: ACCOUNTS_KEY, newValue: "{}" }));
+    signedOutElsewhere(f, null);
+    expect(f.expired).not.toHaveBeenCalled();
+    signedOutElsewhere(f);
+    expect(f.expired).toHaveBeenCalledExactlyOnceWith(undefined);
+    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+    // The other tab is the one ending the binding.
+    expect(f.stub.disconnect).not.toHaveBeenCalled();
+    signedOutElsewhere(f); // No longer listening.
+    expect(f.expired).toHaveBeenCalledOnce();
+  });
+
+  it("remembers the kept binding in memory only while browser storage is blocked", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    const real = [f.storage.getItem, f.storage.setItem, f.storage.removeItem].map((method) =>
+      method.getMockImplementation(),
+    );
+    const methods = [f.storage.getItem, f.storage.setItem, f.storage.removeItem];
+    for (const method of methods)
       method.mockImplementation(() => {
         throw new Error("blocked");
       });
     vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockResolvedValue(false);
-    expect(await f.backend.signOut(account)).toEqual({ notice: EXTENSION_STILL_CONNECTED_NOTICE });
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
     expect(await f.backend.signIn(hint)).toEqual(account);
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    await f.backend.signIn(hint);
+    expect(f.stub.requestAccess).toHaveBeenCalledOnce();
+    // Storage works again: what it holds decides, not what this tab remembered.
+    await leave(f.backend);
+    methods.forEach((method, index) => {
+      method.mockImplementation(real[index] as never);
+    });
     await f.backend.signIn(hint);
     expect(f.stub.requestAccess).toHaveBeenCalledOnce();
   });
@@ -1333,23 +1529,23 @@ describe("sign-out", () => {
   it("treats an unreadable grant list as a binding that is still there", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
-    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockRejectedValue(new Error("worker"));
+    failing(f);
     f.listGrants.mockRejectedValue(new Error("worker"));
-    expect(await f.backend.signOut(account)).toEqual({ notice: EXTENSION_STILL_CONNECTED_NOTICE });
+    expect(await leave(f.backend)).toEqual(EXTENSION_STILL_CONNECTED_NOTICE);
     expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBe("1");
   });
 
   it("is an ordinary sign-out when a disconnect that failed is found to have happened", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
-    // The reply was lost, but the binding is gone from the page.
+    // The reply was lost, and the extension was removed or handed the origin to another profile.
     vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockImplementation(async () => {
-      f.revoke();
+      f.grant(BOB);
       throw new Error("worker");
     });
-    expect(await f.backend.signOut(account)).toBeUndefined();
+    expect(await leave(f.backend)).toBeUndefined();
     expect(f.stub.disconnect).toHaveBeenCalledOnce();
-    expect(f.storage.setItem).not.toHaveBeenCalled();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
 
     // Or the page still shows the binding and the extension lists no storage grant for it.
     const g = fixture({ granted: true });
@@ -1358,9 +1554,9 @@ describe("sign-out", () => {
       g.state.grants = [];
       return false;
     });
-    expect(await g.backend.signOut(account)).toBeUndefined();
+    expect(await leave(g.backend)).toBeUndefined();
     expect(g.stub.disconnect).toHaveBeenCalledOnce();
-    expect(g.storage.setItem).not.toHaveBeenCalled();
+    expect(g.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
     await expect(g.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
   });
 
@@ -1370,25 +1566,44 @@ describe("sign-out", () => {
     vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockRejectedValueOnce(
       new Error("worker"),
     );
-    expect(await f.backend.signOut(account)).toBeUndefined();
+    expect(await leave(f.backend)).toBeUndefined();
     expect(f.stub.disconnect).toHaveBeenCalledTimes(2);
-    expect(f.storage.setItem).not.toHaveBeenCalled();
+    expect(f.storage.getItem(EXTENSION_SIGNED_OUT_KEY)).toBeNull();
     await settle();
     expect(f.expired).not.toHaveBeenCalled();
   });
 
-  it("stops waiting for a disconnect and a grant list that never answer", async () => {
+  it("gives a silent extension five seconds in all, not five per step", async () => {
     const f = fixture({ granted: true });
     await f.backend.signIn(hint);
-    vi.useFakeTimers();
     vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockReturnValue(new Promise(() => {}));
     f.listGrants.mockReturnValue(new Promise(() => {}));
-    const leaving = f.backend.signOut(account);
-    // Two disconnects at five seconds each, and a two-second check after each.
-    await vi.advanceTimersByTimeAsync(13_999);
-    expect(f.storage.setItem).not.toHaveBeenCalled();
+    const { later } = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    const settled = vi.fn();
+    void later.then(settled);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(settled).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(await leaving).toEqual({ notice: EXTENSION_STILL_CONNECTED_NOTICE });
-    await expect(f.backend.fetchFor(account)(ROOT)).rejects.toThrow("Sign in to continue");
+    expect(settled).toHaveBeenCalledExactlyOnceWith(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
+    expect(f.listGrants).toHaveBeenCalledOnce(); // No time left for a check or a second try.
+  });
+
+  it("stops a slow grant check at the deadline and does not try again", async () => {
+    const f = fixture({ granted: true });
+    await f.backend.signIn(hint);
+    // The disconnect fails after four seconds; the check then has one second, not two.
+    vi.mocked(f.stub.disconnect as () => Promise<boolean>).mockImplementation(
+      () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error("worker")), 4000)),
+    );
+    f.listGrants.mockReturnValue(new Promise(() => {}));
+    const { later } = (await f.backend.signOut(account)) as { later: Promise<unknown> };
+    const settled = vi.fn();
+    void later.then(settled);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(EXTENSION_STILL_CONNECTED_NOTICE);
+    expect(f.stub.disconnect).toHaveBeenCalledOnce();
   });
 });

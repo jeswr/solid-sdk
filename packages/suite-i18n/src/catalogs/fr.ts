@@ -94,6 +94,8 @@ export const fr = {
     signOut: "Se déconnecter",
     signOutAll: "Déconnecter tous les comptes",
     signOutError: "Déconnexion locale effectuée. Votre fournisseur n'a pas pu terminer.",
+    extensionStillConnected:
+      "L'extension Solid a toujours accès à ce site. Pour le retirer, ouvrez le panneau latéral de l'extension et choisissez « Revoke ».",
     shortcuts: "Raccourcis clavier",
     report: "Signaler un problème",
     about: "À propos de Solid Suite",
