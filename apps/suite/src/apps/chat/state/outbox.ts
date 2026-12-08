@@ -61,6 +61,22 @@ const invalidDestination = (error: unknown) =>
 /** How often rows waiting on an unusable session check whether it is usable again. */
 const SESSION_POLL_MS = 2000;
 const documentOf = (item: Outgoing) => item.id.split("#")[0]!;
+/**
+ * Whether a stored message is this queued intent, written under another document: a
+ * member-container (v2) room stores a send in the sender's own container, so its stored ID is not
+ * the room-level intent ID. Same room, same day document name and same local ID.
+ */
+function landedAs(entry: Outgoing, stored: Pick<Message, "id">): boolean {
+  const [document = "", fragment] = stored.id.split("#");
+  const day = DAY_DOCUMENT.exec(documentOf(entry))?.[0];
+  return (
+    stored.id !== entry.id &&
+    fragment === entry.localId &&
+    day !== undefined &&
+    document.startsWith(entry.room) &&
+    document.endsWith(day)
+  );
+}
 /** The client options that deliver an entry under its own ID and time, in its thread. */
 const sendOptions = (item: Outgoing) => ({
   id: item.localId,
@@ -734,5 +750,23 @@ export class ChatOutbox {
     }
   };
   discard = (id: string): Promise<void> => this.remove(new Set([id]));
-  acknowledge = (ids: ReadonlySet<string>): Promise<void> => this.remove(ids);
+  /**
+   * Prune the rows the timeline holds. `stored` are the timeline's messages: a still-pending row
+   * whose write landed under another ID (a v2 room) before its record was dropped, say because
+   * the tab closed, is matched by its local ID. Only a message this account wrote counts, so
+   * another member's message with the same fragment never discards a queued intent.
+   */
+  acknowledge = async (
+    ids: ReadonlySet<string>,
+    stored: readonly Pick<Message, "id" | "author">[] = [],
+  ): Promise<void> => {
+    const own = stored.filter((message) => message.author === this.client.webId);
+    await this.remove(ids);
+    if (!own.length) return;
+    await this.ready;
+    const landed = this.entries
+      .filter((entry) => entry.status !== undefined && own.some((m) => landedAs(entry, m)))
+      .map((entry) => entry.id);
+    await this.remove(new Set(landed));
+  };
 }

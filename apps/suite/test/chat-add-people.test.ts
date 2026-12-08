@@ -15,6 +15,7 @@ import {
   readRoomLayout,
   repairRoomAccess,
   roomIndex,
+  saveChat,
   sendMessage,
 } from "../src/apps/chat/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -581,10 +582,8 @@ it("keeps Write for a listed owner of a folder the descriptor does not name, and
   await addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL]);
   const bob = await memberContainer(ROOM, BOB);
   const carol = await memberContainer(ROOM, CAROL);
-  // A folder the descriptor does not name whose ACL gives a listed member Write, one whose ACL
-  // names two writers, and one with no ACL at all.
-  const extra = async (name: string, body?: string) => {
-    const url = `${ROOM}members/${name}/`;
+  const eve = await memberContainer(ROOM, EVE);
+  const extra = async (url: string, body?: string) => {
     await pod.as(ALICE)(url, {
       method: "PUT",
       headers: { ...turtle, link: '<http://www.w3.org/ns/ldp#BasicContainer>; rel="type"' },
@@ -595,32 +594,62 @@ it("keeps Write for a listed owner of a folder the descriptor does not name, and
   const writer = (agents: string[]) =>
     `<#owner> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agent> <${ALICE}>; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Read>, <http://www.w3.org/ns/auth/acl#Write>, <http://www.w3.org/ns/auth/acl#Control>.
 <#writer> a <http://www.w3.org/ns/auth/acl#Authorization>; <http://www.w3.org/ns/auth/acl#agent> ${agents.map((agent) => `<${agent}>`).join(", ")}; <http://www.w3.org/ns/auth/acl#mode> <http://www.w3.org/ns/auth/acl#Write>.`;
-  const kept = await extra("kept", writer([BOB]));
-  const two = await extra("two", writer([BOB, EVE]));
-  const bare = await extra("bare");
   // Carol's folder was deleted (as another tab's cleanup can do just before she is listed).
   expect((await pod.as(ALICE)(carol, { method: "DELETE" })).ok).toBe(true);
   expect(pod.has(carol)).toBe(false);
   await repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE);
   expect(pod.has(carol)).toBe(true);
   expect(rules(pod, carol).some((rule) => rule.agent.has(CAROL) && rule.canWrite)).toBe(true);
-  expect(rules(pod, kept).some((rule) => rule.agent.has(BOB) && rule.canWrite)).toBe(true);
-  for (const url of [two, bare]) {
+  // The descriptor still lists Carol but no longer names her folder, and the folder's `#writer`
+  // rule names her and someone who is not listed.
+  const index = await loadChat(pod.as(ALICE), ROOT, roomIndex(ROOM));
+  for (const quad of [...index.dataset])
+    if (quad.subject.value === carol || quad.object.value === carol) index.dataset.delete(quad);
+  await saveChat(pod.as(ALICE), ROOT, index.url, index.dataset, { ifMatch: index.etag as string });
+  const layout = await readRoomLayout(
+    ROOM,
+    (await loadChat(pod.as(ALICE), ROOT, index.url)).dataset,
+  );
+  expect(layout?.members).toContain(CAROL);
+  expect(layout?.memberContainers?.map(({ url }) => url)).not.toContain(carol);
+  await pod.as(ALICE)(`${carol}.acl`, {
+    method: "PUT",
+    headers: turtle,
+    body: writer([EVE, CAROL]),
+  });
+  // Folders nobody is listed for: one whose rule names a listed member it does not belong to,
+  // one whose rule names two such agents, and one with no ACL at all.
+  const other = await extra(eve, writer([BOB]));
+  const two = await extra(`${ROOM}members/${"0".repeat(32)}/`, writer([BOB, EVE]));
+  const bare = await extra(`${ROOM}members/${"f".repeat(32)}/`);
+  // A folder under `members/` that Chat did not name is the owner's own: it is left alone.
+  const foreign = await extra(`${ROOM}members/notes/`, writer([EVE]));
+  const nested = await extra(`${ROOM}members/${"a".repeat(31)}/`, writer([EVE]));
+  pod.calls.length = 0;
+  await repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE);
+  // Carol keeps Write on her own folder; the agent who is not listed is dropped from it.
+  expect(rules(pod, carol).some((rule) => rule.agent.has(CAROL) && rule.canWrite)).toBe(true);
+  expect(granted(pod, [carol], EVE)).toEqual([]);
+  for (const url of [other, two, bare]) {
     expect(rules(pod, url).some((rule) => rule.agent.has(EVE))).toBe(false);
     expect(rules(pod, url).some((rule) => rule.agent.has(BOB) && rule.canWrite)).toBe(false);
     expect(rules(pod, url).some((rule) => rule.agent.has(BOB) && rule.canRead)).toBe(true);
   }
   expect(rules(pod, bob).some((rule) => rule.agent.has(BOB) && rule.canWrite)).toBe(true);
+  for (const url of [foreign, nested]) {
+    expect(granted(pod, [url], EVE)).toEqual([url]);
+    expect(pod.calls.some((call) => call.url.startsWith(url))).toBe(false);
+  }
   // A folder nobody is listed for that has gone since it was listed grants nothing: confirmed.
   pod.fail((url, method) =>
     method === "HEAD" && url === bare ? new Response(null, { status: 404 }) : undefined,
   );
   await repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE);
   pod.fail(undefined);
-  // When the missing folder cannot be remade, the repair does not claim success.
-  expect((await pod.as(ALICE)(carol, { method: "DELETE" })).ok).toBe(true);
+  // When a listed member's missing folder cannot be remade, the repair does not claim success.
+  expect((await pod.as(ALICE)(bob, { method: "DELETE" })).ok).toBe(true);
   pod.fail((url, method) =>
-    method === "PUT" && url === carol ? new Response(null, { status: 500 }) : undefined,
+    method === "PUT" && url === bob ? new Response(null, { status: 500 }) : undefined,
   );
   await expect(repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE)).rejects.toMatchObject({
     code: "access-unverified",
@@ -632,6 +661,44 @@ it("keeps Write for a listed owner of a folder the descriptor does not name, and
   await expect(repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE)).rejects.toMatchObject({
     code: "access-unverified",
   });
+});
+
+it("writes rules only to an ACL inside the room or member folder it governs", async () => {
+  const pod = wacPod();
+  await createRoom(pod.as(ALICE), ROOT, "team", input);
+  const bob = await memberContainer(ROOM, BOB);
+  const carol = await memberContainer(ROOM, CAROL);
+  const elsewhere = `${ROOT}chat/rooms/other/.acl`;
+  const advertise = (container: string, acl: string) =>
+    pod.fail((url, method) =>
+      method === "HEAD" && url === container
+        ? new Response(null, { status: 200, headers: { link: `<${acl}>; rel="acl"` } })
+        : undefined,
+    );
+  const writes = () =>
+    pod.calls.filter((call) => call.method !== "GET" && call.method !== "HEAD").map((c) => c.url);
+  // The room advertises an ACL elsewhere in the pod: nothing is written there, nothing confirmed.
+  advertise(ROOM, elsewhere);
+  pod.calls.length = 0;
+  await expect(repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE)).rejects.toMatchObject({
+    code: "access-unverified",
+  });
+  expect(writes()).toEqual([]);
+  expect(pod.has(elsewhere)).toBe(false);
+  // A member folder advertises the room's ACL (inside the room, outside the folder): the same.
+  advertise(bob, `${ROOM}.acl`);
+  const before = await (await pod.as(ALICE)(`${ROOM}.acl`)).text();
+  pod.calls.length = 0;
+  await expect(addRoomMembers(pod.as(ALICE), ROOT, ROOM, ALICE, [CAROL])).rejects.toMatchObject({
+    code: "access-unverified",
+  });
+  expect(writes().filter((url) => url === `${ROOM}.acl`)).toEqual([]);
+  expect(await (await pod.as(ALICE)(`${ROOM}.acl`)).text()).toBe(before);
+  expect(granted(pod, [ROOM, bob], CAROL)).toEqual([]);
+  // With the addresses as the server gives them, the recheck confirms and Carol is not listed.
+  pod.fail(undefined);
+  await repairRoomAccess(pod.as(ALICE), ROOT, ROOM, ALICE);
+  expect(granted(pod, [ROOM, bob, carol], CAROL)).toEqual([]);
 });
 
 it("does not confirm access while the member list keeps changing", async () => {

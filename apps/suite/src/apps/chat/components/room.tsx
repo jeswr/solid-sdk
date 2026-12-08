@@ -35,6 +35,7 @@ import type { Message } from "../lib/client";
 import { messageResource, roomContainer } from "../lib/model";
 import { threadRoots } from "../lib/timeline";
 import {
+  useAccessUnchecked,
   useChat,
   useChatActions,
   useMessages,
@@ -151,6 +152,22 @@ export function roomHref(url: string, thread?: string): string {
   const room = `/chat/r/${encodeRef(url)}`;
   return thread === undefined ? room : `${room}/t/${encodeIdentifierRef(thread)}`;
 }
+const DAY_MS = 86400000;
+/**
+ * Whether days lie unread between the weeks read for a thread (`[from, to)` in UTC days) and the
+ * room history loaded so far. `next` is the paging cursor: the newest day not loaded yet, or
+ * null when the history is loaded back to the room's first day.
+ */
+export function threadGap(weeks: readonly (readonly [number, number])[], next: Date | null) {
+  if (!weeks.length || !next) return false;
+  const sorted = [...weeks].sort((a, b) => a[0] - b[0]);
+  let end = (sorted[0] as readonly [number, number])[1];
+  for (const [from, to] of sorted) {
+    if (from > end) return true;
+    end = Math.max(end, to);
+  }
+  return next.getTime() + DAY_MS > end;
+}
 /** Whether `id` is loaded but the first message of the thread it belongs to is not. */
 function startsUnloaded(loaded: readonly Message[], id: string): boolean {
   const byId = new Map(loaded.map((message) => [message.id, message]));
@@ -186,6 +203,9 @@ export function RoomView({
   const [task, setTask] = useState<Message>();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Adding people here started and was never confirmed: the creator is asked to check access.
+  const accessUnchecked = useAccessUnchecked(url);
+  const [checking, setChecking] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const read = useRef(0);
   const [renderedAt, setRenderedAt] = useState(0);
@@ -242,17 +262,40 @@ export function RoomView({
   }, [linkedReply, messageId, router, url]);
   // A thread that started before the loaded history loads the week it started in itself, so an
   // old thread opens with its first message and its first replies.
-  const [threadHistory, setThreadHistory] = useState<{ thread: string; messages: Message[] }>();
+  const [threadHistory, setThreadHistory] = useState<{
+    thread: string;
+    messages: Message[];
+    /** The weeks read, as `[from, to)` in UTC days. */
+    weeks: [number, number][];
+  }>();
   const refreshed = messages.data;
   // The same goes for a loaded reply whose first message is not loaded (a link to a recent reply
   // in an old thread).
   const orphan = typeof thread === "string" && startsUnloaded(refreshed?.messages ?? [], thread);
   const needsHistory = typeof thread === "string" && (exhausted === thread || orphan);
+  // The loaded message the read starts from: a change to what it answers changes what is read.
+  const anchor =
+    typeof thread === "string"
+      ? refreshed?.messages.find(({ id }) => id === thread)?.inReplyTo
+      : undefined;
+  const [threadReload, setThreadReload] = useState(0);
+  // The thread's own weeks are read once per open thread. A timeline refresh (every send,
+  // notification or poll) reads them again only when the last read failed.
+  const threadRead = useRef<{ key: string; settled: boolean }>(undefined);
   useEffect(() => {
-    if (typeof thread !== "string" || !needsHistory || !refreshed) return;
+    if (typeof thread !== "string") {
+      threadRead.current = undefined;
+      return;
+    }
+    if (!needsHistory || !refreshed) return;
+    const key = JSON.stringify([thread, anchor ?? null, threadReload]);
+    if (threadRead.current?.key === key && threadRead.current.settled) return;
+    threadRead.current = { key, settled: false };
     const controller = new AbortController();
     void (async () => {
       const found = new Map<string, Message>();
+      const weeks: [number, number][] = [];
+      let settled = true;
       // Opened from a reply, the message it answers names the day to read next (bounded).
       let target = thread;
       for (let hop = 0; hop < THREAD_HISTORY_HOPS; hop++) {
@@ -262,12 +305,14 @@ export function RoomView({
         try {
           const page = await client.messages(url, {
             since,
-            before: new Date(since.getTime() + (THREAD_HISTORY_DAYS - 1) * 86400000),
+            before: new Date(since.getTime() + (THREAD_HISTORY_DAYS - 1) * DAY_MS),
             days: THREAD_HISTORY_DAYS,
             signal: controller.signal,
           });
           for (const message of page.messages) found.set(message.id, message);
+          weeks.push([since.getTime(), since.getTime() + THREAD_HISTORY_DAYS * DAY_MS]);
         } catch {
+          settled = false;
           break;
         }
         let first = found.get(target) ?? refreshed.messages.find(({ id }) => id === target);
@@ -279,10 +324,12 @@ export function RoomView({
         if (first?.inReplyTo === undefined) break;
         target = first.inReplyTo;
       }
-      if (!controller.signal.aborted) setThreadHistory({ thread, messages: [...found.values()] });
+      if (controller.signal.aborted) return;
+      threadRead.current = { key, settled };
+      setThreadHistory({ thread, messages: [...found.values()], weeks });
     })();
     return () => controller.abort();
-  }, [client, needsHistory, refreshed, thread, url]);
+  }, [client, needsHistory, refreshed, thread, url, anchor, threadReload]);
   // Only mark the visible snapshot read while this tab has the user's attention.
   // A monotonic local fence prevents preference notifications causing a write loop.
   useEffect(() => {
@@ -445,6 +492,31 @@ export function RoomView({
           </IconButton>
         )}
       </header>
+      {accessUnchecked &&
+        !adding &&
+        data.creator === session.webId &&
+        data.memberContainers !== undefined && (
+          <div className="chat-access-check">
+            <p role="status">Couldn't confirm who has access to this room.</p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={checking}
+              onClick={() => {
+                setChecking(true);
+                void actions
+                  .repairAccess(url)
+                  .then(
+                    () => toast.success("Access now matches the member list"),
+                    () => toast.error("Couldn't confirm access. Try again."),
+                  )
+                  .finally(() => setChecking(false));
+              }}
+            >
+              {checking ? "Checking…" : "Check access"}
+            </Button>
+          </div>
+        )}
       {room.status === "error" && <ChatFailure error={room.error} retry={room.retry} />}
       {messages.status === "error" && <ChatFailure error={messages.error} retry={messages.retry} />}
       {notice}
@@ -582,6 +654,11 @@ export function RoomView({
         messages={threadList}
         outgoing={send.data}
         state={threadState}
+        partial={
+          !!own?.length && threadGap(threadHistory?.weeks ?? [], messages.data?.next ?? null)
+        }
+        loadOlder={messages.loadOlder}
+        reload={needsHistory ? () => setThreadReload((value) => value + 1) : undefined}
         canRewrite={canRewrite}
         canModerate={canModerate}
         disabledReason={

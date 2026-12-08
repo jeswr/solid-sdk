@@ -131,3 +131,47 @@ describe.each(["v1", "v2"] as const)("pending sends in a %s room", (layout) => {
     expect(saved).toHaveBeenCalledOnce();
   });
 });
+
+// sst-cww2 D12
+it("prunes a v2 row whose write landed before the tab closed, only against the sender's own message", async () => {
+  const { client, room } = await fixture("v2");
+  // The write lands and the tab goes before the record is dropped: the row stays queued.
+  const first = box(
+    vi.fn(async (...args: Send) => {
+      await client.send(...args);
+      throw new TypeError("network error");
+    }),
+    () => true,
+  );
+  await first.queue.send(room, "Landed");
+  const stored = await timeline(client, room);
+  expect(stored).toHaveLength(1);
+  // After a reload the row has the room-level intent ID, the timeline the stored one.
+  const send = vi.fn((...args: Send) => client.send(...args));
+  const { queue, sdk } = box(send, () => false);
+  await queue.ready;
+  const [row] = queue.snapshot();
+  expect(row?.id).not.toBe(stored[0]?.id);
+  expect(row?.id.split("#")[1]).toBe(stored[0]?.id.split("#")[1]);
+  const ids = new Set(stored.map((message) => message.id));
+  await queue.acknowledge(ids);
+  expect(queue.snapshot()).toHaveLength(1);
+  // Another member's message with the same fragment, or one of the sender's own in another
+  // room or on another day, never discards the queued intent.
+  const landed = stored[0] as Message;
+  for (const other of [
+    { ...landed, author: "https://bob.example/profile#me" },
+    { ...landed, id: landed.id.replace(room, `${storageUrl}chat/rooms/other/`) },
+    { ...landed, id: landed.id.replace(/\d{2}\.ttl#/, "00.ttl#") },
+    { ...landed, id: `${landed.id}x` },
+    { ...landed, id: row?.id as string },
+  ]) {
+    await queue.acknowledge(new Set(), [other]);
+    expect(queue.snapshot()).toHaveLength(1);
+  }
+  await queue.acknowledge(ids, stored);
+  expect(queue.snapshot()).toEqual([]);
+  expect(sdk.pending()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  expect(await timeline(client, room)).toHaveLength(1);
+});
