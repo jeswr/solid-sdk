@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { buildEvent, serializeDataset } from "../../src/apps/calendar/lib/model/rdf";
@@ -479,6 +480,85 @@ test("search keeps an event range failure visible when there are no matches", as
   ).toBeVisible();
   await editDemo(page, original);
   await expect(page.locator(".cal-warning")).toHaveCount(0);
+});
+
+test("Shift+Tab from a month day after a continued bar leaves the grid and keeps going back", async ({
+  page,
+}) => {
+  await open(page, "month");
+  // The trip's bar starts on Monday 2 November and continues under Tuesday, before its cell.
+  await expect(
+    page.locator('.cal-month [data-day="2026-11-02"] .cal-month-bar.cal-continues-before'),
+  ).toHaveAttribute("aria-label", /^Three-day trip,/);
+  await page.locator('.cal-month [data-day="2026-11-03"]').focus();
+  const focus = () =>
+    page.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        inGrid: Boolean(active?.closest('[role="grid"]')),
+        onBody: active === document.body,
+        label: active?.getAttribute("aria-label") ?? active?.textContent ?? "",
+      };
+    });
+  await page.keyboard.press("Shift+Tab");
+  const first = await focus();
+  expect(first).toMatchObject({ inGrid: false, onBody: false });
+  await page.keyboard.press("Shift+Tab");
+  const second = await focus();
+  expect(second).toMatchObject({ inGrid: false, onBody: false });
+  expect(second.label).not.toBe(first.label);
+});
+
+test("a calendar is not created when the pod cannot confirm it would stay private", async ({
+  page,
+}) => {
+  await open(page);
+  // The demo pod reports that it enforces no access control, which the privacy check accepts.
+  // Drop that report for Calendar's folder, as a pod with an unreadable policy would answer.
+  await page.evaluate(() => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    const fetch = pod.fetch;
+    const stripped: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.startsWith(`${pod.root}calendar/`)) return response;
+      const headers = new Headers(response.headers);
+      headers.delete("x-solid-demo-access-control");
+      return new Response(response.body, { status: response.status, headers });
+    };
+    Object.defineProperty(pod, "fetch", { value: stripped });
+  });
+  const navigation = await sidebar(page);
+  await navigation.getByRole("button", { name: "Create calendar", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create calendar", exact: true });
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Shared plans");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  // Calendar pages currently mount two toast regions, so the message can show in both.
+  await expect(
+    page
+      .locator("[data-sonner-toast]")
+      .filter({
+        hasText:
+          "Your pod could not confirm that this calendar would stay private, so it was not created.",
+      })
+      .first(),
+  ).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(
+    navigation.getByRole("checkbox", { name: "Show Shared plans calendar", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(() => {
+      const pod = window.__suiteDemoPod;
+      return pod
+        ?.snapshot()
+        .resources.map(([url]) => url)
+        .filter((url) => url.includes("shared-plans"));
+    }),
+  ).toEqual([]);
 });
 
 test("calendar creation can retry after its document succeeds but its container fails", async ({

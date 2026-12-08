@@ -253,9 +253,9 @@
   },
   {
     "test": "SC-AUTH-restore",
-    "status": "fail",
+    "status": "pass",
     "feature": null,
-    "reason": "sdk-gap:session-restore"
+    "reason": null
   },
   {
     "test": "SC-NOTIFY-container-events",

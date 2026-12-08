@@ -7,6 +7,7 @@ description: Use when integrating @jeswr/pod-auth login, multi-account managers,
 <!-- AUTHORED-BY Claude Sonnet 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Work with `@jeswr/pod-auth`
 
@@ -30,7 +31,7 @@ refresh CAS and durable retirement. Signing keys are imported non-extractable; b
 | `@jeswr/pod-auth` | `createPodAuth`, credential-bounded fetch, UI hooks and session lifecycle |
 | `@jeswr/pod-auth/react` | Optional `PodAuthProvider` / `usePodAuth` lifecycle mirror |
 | `@jeswr/pod-auth/accounts` | `createAccountManager`, independent account sessions, local switching and restore |
-| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
+| `@jeswr/pod-auth/node` | `forClientCredentials` and `forCid` agent factories; opt-in `sessionStore`, `restoreClientCredentials` and `fileSessionStore`; `createNodeOidcClient` and `storageDescriptionRoots` (LWS realm checks) for server brokers |
 | `@jeswr/pod-auth/testing` | Node-only mock OP, mock LWS AS and memory store |
 | `@jeswr/pod-auth/directory` | Provider metadata, WebID/provider address resolution and recent providers |
 | `@jeswr/pod-auth/registration` | CSS v7 self-registration, previews, progress and typed partial failures |
@@ -361,8 +362,49 @@ Use identity presence for authentication; agent identities may have no WebID.
 
 `forClientCredentials` establishes a DPoP service session; `forCid` resolves an existing LWS CID and
 signs its self-issued subject JWT. Both require non-empty explicit static boundary roots and keep
-credentials in memory. They establish identity before returning. Client credentials report their
+credentials in memory by default. They establish identity before returning. Client credentials report their
 configured client identifier as subject; never infer a WebID from an opaque token.
+
+Client-credentials persistence is strictly opt-in (`sessionStore`, README "Keeping a
+client-credentials session across processes"). Keep these invariants:
+
+- No `sessionStore`: the engine generates the DPoP key non-extractable and nothing is written. Only
+  with a store does `agent-session.ts` generate an extractable ES256 pair, export the private JWK
+  once, hand the engine a non-extractable import through `generateDpopKey`, and drop its copy once
+  the token is written.
+- The record holds issuer and client ID in the clear and, sealed with AES-256-GCM under an
+  HKDF-SHA-256 key derived from the client secret (issuer and client ID bound in), the access
+  token, expiry and private JWK. Keyed by a hash of issuer and client ID. Never the client secret,
+  a CID key, a WebID, roots or "verified" claims. Tokens without an expiry or with more than 24
+  hours left are not stored. Never store an unsealed record or accept one.
+- `restoreClientCredentials` never grants: the record must open with the options' secret (so a
+  planted or changed record, or a wrong secret, is "no session"), be a `b64token` with matching key
+  halves and have between 30 s (the engine's margin) and 24 h left by `clock`. Then discovery, seed
+  the engine's token cache and upgrade once while the key factory refuses to make a key. No usable
+  session is `null`; bad records are deleted; a failed discovery keeps the record. Identity and
+  boundary come only from the options. Do not add a login fallback or call it from
+  `PodAuth.restore()`.
+- The engine cache is the single writer: its `setItem` persists every new token (including
+  automatic renewal), `removeItem` deletes a rejected or expired one, `clear` (logout) deletes the
+  record inside the fence supersession. Store calls are bounded by a 5 s timeout but reach the
+  store strictly in the order issued, abandoned ones included, so a late write can never land
+  after a later removal (do not replace that queue with plain races). Failures never
+  break login or fetch (`onSessionStoreError`); a failed read rejects restore and a failed removal
+  rejects `logout()` after cleanup, with the store's own error. Never put token or key text in an
+  error.
+- Tell users what the README tells them: `logout()` deletes the record but cannot revoke the
+  token; a store writer can delete or replay an earlier record, not plant one; the secret must be
+  high-entropy because a record allows offline guessing (under 16 characters nothing is sealed or
+  opened); backups matter until expiry.
+- `fileSessionStore`: private directory required (POSIX: refuses a linked, foreign-owned or
+  group/world-writable non-sticky parent), 0600 file owned by the effective user with one hard
+  link, 0700 created parents, every change is lock file + re-read + temp file + rename (safe for
+  several processes; stale locks are taken over only after a second name proves the lock path
+  still holds the dead lock, a writer that lost its lock refuses to write, readers take no lock
+  and accept a link count of zero but not above one),
+  own leftover temp files are swept, foreign files are refused and not overwritten. Ancestors,
+  ACLs and Windows modes are not checked (documented).
+- CID agents do not persist; `forCid` rejects `sessionStore`.
 
 CID mode, also available through core `lws.subject.cid`, requires a caller-owned non-extractable
 ES256 private key. Resolve without credentials/redirects, authorize the exact same-document

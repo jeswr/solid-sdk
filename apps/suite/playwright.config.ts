@@ -1,8 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { defineConfig } from "@playwright/test";
 
 // Each lane checkout sets its own SUITE_E2E_PORT so parallel runs never share a server.
 const port = Number(process.env.SUITE_E2E_PORT ?? 3210);
+// Local escape hatches; CI sets neither. SUITE_E2E_CHROMIUM names a pre-installed Chromium for
+// machines whose browser cache has another revision than the pinned @playwright/test expects.
+// SUITE_E2E_REUSE_SERVER=1 runs against a build already served on the port (`next start`).
+const executablePath = process.env.SUITE_E2E_CHROMIUM;
+const reuseExistingServer = process.env.SUITE_E2E_REUSE_SERVER === "1";
 export default defineConfig({
   testDir: "./e2e",
   // Visual baselines and live-CSS scenarios have separate, opt-in configs and stay out of CI.
@@ -17,6 +23,7 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${port}`,
     browserName: "chromium",
     contextOptions: { reducedMotion: "reduce" },
+    ...(executablePath ? { launchOptions: { executablePath } } : {}),
     trace: "retain-on-failure",
   },
   projects: [375, 768, 1280].flatMap((width) =>
@@ -35,7 +42,7 @@ export default defineConfig({
       SUITE_E2E: "1",
     },
     url: `http://127.0.0.1:${port}/dev/components`,
-    reuseExistingServer: false,
+    reuseExistingServer,
     timeout: 300000,
   },
 });

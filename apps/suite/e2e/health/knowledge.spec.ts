@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { exampleHealthKnowledge } from "@jeswr/pkg-health/testing";
@@ -35,6 +36,11 @@ test("sample hashes match Node, every tab is accessible and captured, and tabs s
 }, info) => {
   const sample = await exampleHealthKnowledge();
   await facts(page);
+  // The list mounts one page at a time; page through it before comparing the whole sample.
+  const more = page.getByRole("button", { name: /^Show more facts \(\d+ remaining\)$/ });
+  await expect(more).toHaveText("Show more facts (27 remaining)");
+  await more.click();
+  await expect(more).toHaveCount(0);
   expect(
     await page
       .locator("[data-fact-id]")
@@ -165,15 +171,47 @@ test("a local fictional file changes source, reprojects another owner, and disab
 }) => {
   const requests: string[] = [];
   const writes: string[] = [];
+  // The shell records account activity in the demo account's legacy plan on the first click (a
+  // pod write and a tray notice). Remove the plan, so any write seen below is the view's own.
+  await page.waitForFunction(() => window.__suiteDemoPod !== undefined);
+  await page.evaluate(async () => {
+    const pod = window.__suiteDemoPod;
+    if (!pod) throw new Error("Demo pod fixture is unavailable");
+    const removed = await pod.fetch(`${pod.root}settings/legacy-plan.ttl`, { method: "DELETE" });
+    if (!removed.ok) throw new Error("Demo pod kept the fixture legacy plan");
+  });
+  await ready(page, "/health/knowledge", "What your assistant knows");
+  await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
+    "Fictional sample",
+    { timeout: 30000 },
+  );
+  // Each override records its call before it throws: storage code usually catches a failed
+  // write, so a thrown error alone would never reach `pageerror` (review K10).
   await page.evaluate(() => {
-    const refuse = () => {
+    const calls: string[] = [];
+    Object.defineProperty(window, "knowledgeForbiddenCalls", { value: calls });
+    const refuse = (call: string): never => {
+      if (call) calls.push(call);
       throw new Error("Knowledge must stay in memory");
     };
-    Storage.prototype.setItem = refuse;
-    IDBObjectStore.prototype.put = refuse;
-    IDBObjectStore.prototype.add = refuse;
-    window.fetch = refuse;
-    XMLHttpRequest.prototype.send = refuse;
+    Storage.prototype.setItem = (key: string) => refuse(`Storage.setItem ${key}`);
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore) {
+      return refuse(`IDBObjectStore.put ${this.transaction.db.name}/${this.name}`);
+    };
+    IDBObjectStore.prototype.add = function (this: IDBObjectStore) {
+      return refuse(`IDBObjectStore.add ${this.transaction.db.name}/${this.name}`);
+    };
+    window.fetch = (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      // The router prefetches the payloads of the shell's own links; they carry no data.
+      const prefetch =
+        request.method === "GET" &&
+        url.origin === location.origin &&
+        [...url.searchParams.keys()].join() === "_rsc";
+      return refuse(prefetch ? "" : `fetch ${request.method} ${url.origin}${url.pathname}`);
+    };
+    XMLHttpRequest.prototype.send = () => refuse("XMLHttpRequest.send");
   });
   page.on("request", (request) => {
     // The shell may fetch its own static assets (icons, fonts); those carry no data.
@@ -186,7 +224,7 @@ test("a local fictional file changes source, reprojects another owner, and disab
     if (!asset) requests.push(`${request.method()} ${url.origin}${url.pathname}`);
   });
   page.on("pageerror", (error) => {
-    writes.push(error.name);
+    writes.push(`${error.name}: ${error.message}`);
   });
   await page.getByLabel("Choose a knowledge graph file", { exact: true }).setInputFiles(fixture);
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
@@ -225,6 +263,11 @@ test("a local fictional file changes source, reprojects another owner, and disab
   await expect(page.getByRole("status", { name: "Knowledge data source" })).toContainText(
     "Local file",
   );
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { knowledgeForbiddenCalls: string[] }).knowledgeForbiddenCalls,
+    ),
+  ).toEqual([]);
   expect(requests).toEqual([]);
   expect(writes).toEqual([]);
 });

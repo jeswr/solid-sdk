@@ -3,7 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { access } from "node:fs/promises";
 import { createServer } from "node:net";
-import { forClientCredentials } from "@jeswr/pod-auth/node";
+import { forClientCredentials, restoreClientCredentials } from "@jeswr/pod-auth/node";
 import { createPodClient } from "@jeswr/storage-client";
 import { afterEach, expect, test, vi } from "vitest";
 import { cssTarget, seedCssAccount } from "./css.js";
@@ -15,7 +15,10 @@ vi.mock("@solid/community-server", () => ({
     create = mocks.create;
   },
 }));
-vi.mock("@jeswr/pod-auth/node", () => ({ forClientCredentials: vi.fn() }));
+vi.mock("@jeswr/pod-auth/node", () => ({
+  forClientCredentials: vi.fn(),
+  restoreClientCredentials: vi.fn(),
+}));
 vi.mock("node:net", () => ({ createServer: vi.fn() }));
 vi.mock("@jeswr/storage-client", async (original) => ({
   ...(await original<typeof import("@jeswr/storage-client")>()),
@@ -257,8 +260,38 @@ test("AUTH and ACCESS facilities open separate client-credentials sessions and c
   expect(await (await login?.fetch("http://localhost:31337/x"))?.text()).toBe("account");
   await login?.logout();
   expect(sessions[0]?.logout).toHaveBeenCalledOnce();
-  // The Node agent keeps no persisted session, so restore is declared unsupported.
-  expect(auth?.restore).toBeUndefined();
+  // Login persists the owner's session; restore reads it back and never logs in again.
+  const sessionStore = vi.mocked(forClientCredentials).mock.lastCall?.[0].sessionStore;
+  expect(sessionStore).toBeDefined();
+  await sessionStore?.setItem("k", { v: 1 });
+  expect(await sessionStore?.getItem("k")).toEqual({ v: 1 });
+  await sessionStore?.removeItem("k");
+  expect(await sessionStore?.getItem("k")).toBeNull();
+  const logins = vi.mocked(forClientCredentials).mock.calls.length;
+  const restoredFetch = vi.fn<typeof fetch>(async () => new Response("restored"));
+  const restoredLogout = vi.fn(async () => undefined);
+  vi.mocked(restoreClientCredentials).mockResolvedValueOnce({
+    logout: restoredLogout,
+    identity: vi.fn(async () => ({ webId: null, issuer: "http://localhost:31337/" })),
+    fetchFor: vi.fn(() => restoredFetch),
+  } as never);
+  const restored = await auth?.restore?.(wire);
+  expect(restoreClientCredentials).toHaveBeenLastCalledWith(
+    expect.objectContaining({ fetch: wire, sessionStore }),
+  );
+  expect(forClientCredentials).toHaveBeenCalledTimes(logins);
+  expect(await (await restored?.fetch("http://localhost:31337/x"))?.text()).toBe("restored");
+  await restored?.logout();
+  expect(restoredLogout).toHaveBeenCalledOnce();
+  // No stored session, or one that establishes no identity, is a failure, not a new login.
+  vi.mocked(restoreClientCredentials).mockResolvedValueOnce(null);
+  await expect(auth?.restore?.(wire)).rejects.toThrow("must restore");
+  vi.mocked(restoreClientCredentials).mockResolvedValueOnce({
+    logout: vi.fn(async () => undefined),
+    identity: vi.fn(async () => null),
+  } as never);
+  await expect(auth?.restore?.(wire)).rejects.toThrow("must establish an identity");
+  expect(forClientCredentials).toHaveBeenCalledTimes(logins);
   await auth?.login(wire);
   expect(await (await auth?.anonymousFetch(running.root))?.status).toBe(401);
   expect(await (await running.anonymousFetch(running.root)).status).toBe(401);

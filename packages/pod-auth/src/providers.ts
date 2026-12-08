@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Fable 5.2
 import {
   CachingAuthorizationServerProvider,
   CachingClientProvider,
@@ -15,6 +16,7 @@ import {
   CredentialBoundary,
   type CredentialRequest,
   type CredentialSource,
+  contextKey,
   createBrowserCaches,
   DPoPTokenProvider,
   DynamicRegistrationClientProvider,
@@ -33,6 +35,7 @@ import {
   WebIdIssuerProvider,
   XASProvider,
 } from "@jeswr/reactive-authentication";
+import { createAgentSession } from "./agent-session.js";
 import { boundProxy } from "./bound-proxy.js";
 import { createBoundary } from "./boundary.js";
 import { ResourceGrantError } from "./grants.js";
@@ -61,6 +64,9 @@ export type AgentPolicy = Pick<
   "boundary" | "allowInsecureLoopback" | "clock" | "maxReplayBodyBytes"
 > & {
   fetch?: typeof fetch;
+  /** Client-credentials agents only: where the access token and its DPoP key are kept. */
+  sessionStore?: KvStore;
+  onSessionStoreError?: (error: unknown) => void;
 };
 export type AgentConfiguration =
   | { kind: "cid"; cid: CidSubject }
@@ -86,6 +92,9 @@ export function createAgentProviders(
   let provider: TokenProvider;
   let prepare: (signal: AbortSignal) => Promise<void>;
   let identity: Omit<Identity, "storages">;
+  // Without a session store neither is replaced: nothing is persisted and nothing can be restored.
+  let restore = async (): Promise<boolean> => false;
+  let stored = async (logout: () => Promise<void>): Promise<void> => await logout();
   if (config.kind === "cid") {
     const cid = { ...config.cid };
     const source = new SelfIssuedJwtSource({
@@ -211,10 +220,69 @@ export function createAgentProviders(
         return { ...metadata, dpop_signing_alg_values_supported: ["ES256"] };
       },
     };
-    provider = new ClientCredentialsTokenProvider(as, config.clientId, config.clientSecret, {
-      http,
-      fence,
-    });
+    if (policy.sessionStore === undefined) {
+      provider = new ClientCredentialsTokenProvider(as, config.clientId, config.clientSecret, {
+        http,
+        fence,
+      });
+    } else {
+      const session = createAgentSession({
+        store: policy.sessionStore,
+        issuer: config.issuer,
+        clientId: config.clientId,
+        // Derives the key that seals the stored record; the secret itself is never stored.
+        clientSecret: config.clientSecret,
+        clock: policy.clock ?? Date.now,
+        onError: policy.onSessionStoreError,
+      });
+      const namespace = crypto.randomUUID();
+      // While a stored session is being restored no key exists for a grant, so the engine cannot
+      // reach the token endpoint: a token it will not reuse fails the restore instead.
+      let restoring = false;
+      provider = new ClientCredentialsTokenProvider(as, config.clientId, config.clientSecret, {
+        http,
+        fence,
+        namespace,
+        tokenStore: session.tokenStore,
+        generateDpopKey: async () => {
+          if (restoring) throw new Error("No stored session");
+          return await session.generateDpopKey();
+        },
+      });
+      stored = session.logout;
+      restore = async () => {
+        const token = await session.load();
+        if (token === null) return false;
+        const generation = await fence.generation();
+        const signal = AbortSignal.any([fence.signal, fence.signalFor(generation)]);
+        restoring = true;
+        try {
+          // Discovery only. The engine's cache key names the issuer its metadata reports.
+          const metadata = await as.getAuthorizationServer(
+            new Request(boundary.roots()[0]!, { signal }),
+          );
+          session.seed(
+            await contextKey("client-credentials", [
+              namespace,
+              metadata.issuer,
+              config.clientId,
+              "webid",
+            ]),
+            generation,
+            token,
+          );
+          await prepare(signal);
+          hooks.session(signal);
+          return true;
+        } catch {
+          // Transient failures keep the stored record; the engine removes one it found unusable.
+          session.unseed();
+          return false;
+        } finally {
+          restoring = false;
+        }
+      };
+    }
     prepare = async (signal) => {
       const root = boundary.roots()[0]!;
       await provider.upgrade(new Request(root, { signal }));
@@ -252,18 +320,23 @@ export function createAgentProviders(
     invalidate: async (request, challenge) => await provider.invalidate!(request, challenge),
     forget: async () => await provider.forget!(),
   };
+  const manager = new ReactiveFetchManager({
+    ...(policy.maxReplayBodyBytes === undefined
+      ? {}
+      : { maxReplayBodyBytes: policy.maxReplayBodyBytes }),
+    providers: [observed],
+    boundary,
+    fetch: transport,
+    fence,
+  });
   return {
     boundary,
     identity,
-    manager: new ReactiveFetchManager({
-      ...(policy.maxReplayBodyBytes === undefined
-        ? {}
-        : { maxReplayBodyBytes: policy.maxReplayBodyBytes }),
-      providers: [observed],
-      boundary,
-      fetch: transport,
-      fence,
-    }),
+    manager,
+    /** Establish the identity from a stored session without a grant; false when there is none. */
+    restore: () => restore(),
+    /** Logout; with a session store it also removes the stored record and reports a failed removal. */
+    logout: () => stored(() => manager.logout()),
     login: async () => {
       const initial = fence.signal;
       const generation = await fence.generation();
