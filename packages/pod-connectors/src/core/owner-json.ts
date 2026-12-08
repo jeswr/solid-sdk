@@ -105,10 +105,11 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
           throw error;
         }
       };
+      const before = verify.beforeWrite;
       const probed = Object.assign((target: string) => noteThrow(() => verify(target)), {
-        ...(verify.beforeWrite && {
+        ...(before && {
           beforeWrite: (target: string, g: MutationGuard) =>
-            noteThrow(() => verify.beforeWrite?.(target, g) ?? Promise.resolve(false)),
+            noteThrow(() => before.call(verify, target, g)),
         }),
       });
       await requirePrivateDestination(gate.id, { verifyPrivateDestination: probed }, url, guard);
@@ -117,8 +118,9 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
       const cancelled = signal?.aborted ? signal : o.signal?.aborted ? o.signal : undefined;
       if (cancelled) throw cancelled.reason;
       if (threw && !refused) throw new PrivateDestinationError(gate.id);
-      refused ??=
-        error instanceof PrivateDestinationError ? error : new PrivateDestinationError(gate.id);
+      // Both throw sites above raise PrivateDestinationError (the policy helper never echoes
+      // a verifier's own error).
+      refused ??= error as PrivateDestinationError;
       throw refused;
     }
     signal?.throwIfAborted();
@@ -195,7 +197,7 @@ export function createOwnerJsonStore<T>(o: OwnerJsonOptions<T>) {
     rule.canWrite = true;
     rule.canReadWriteAcl = true;
     await writeResource(target, dataset, {
-      fetchImpl: (input, init) => io(String(input), init ?? {}, signal),
+      fetchImpl: (input, init) => io(String(input), { ...init }, signal),
     });
     protectedOnce = true;
   }

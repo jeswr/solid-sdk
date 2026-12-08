@@ -51,7 +51,7 @@ function override<Op>(
 export async function twoWayConformanceSuite<Op>(
   makeAdapter: () => TwoWayConformanceFixture<Op> | Promise<TwoWayConformanceFixture<Op>>,
 ): Promise<void> {
-  const assert = (value: boolean, message: string) => {
+  const assert: (value: unknown, message: string) => asserts value = (value, message) => {
     if (!value) throw new Error(`Two-way conformance: ${message}`);
   };
   const linksOf = async (f: TwoWayConformanceFixture<Op>): Promise<readonly SyncLink[]> => {
@@ -138,35 +138,28 @@ export async function twoWayConformanceSuite<Op>(
     await f.seedRemote("initial");
     await runTwoWaySync(f.adapter, f.connection, f.ports);
     const [link] = await linksOf(f);
-    assert(!!link?.remoteId && !!link.remoteVersion, "inbound records the remote version");
-    if (link?.remoteId && link.remoteVersion) {
-      await f.seedRemote("remote edit");
-      const stored = await f.ports.podWriter.read(link.podUrl);
-      assert(!!stored?.etag, "linked pod resource is readable");
-      const options = { ifMatch: link.remoteVersion, api: f.ports.sourceAuth.fetch };
-      if (stored?.etag) {
-        const op = await f.adapter.toRemote({
-          url: link.podUrl,
-          dataset: stored.dataset,
-          etag: stored.etag,
-          remoteId: link.remoteId,
-        });
-        assert(
-          await rejects(() => f.adapter.applyRemote(op, options)),
-          "stale ifMatch update rejected",
-        );
-      }
-      assert(
-        (await f.remoteName()) === "remote edit",
-        "stale update leaves the provider unchanged",
-      );
-      const remoteId = link.remoteId;
-      assert(
-        await rejects(() => f.adapter.deleteRemote(remoteId, options)),
-        "stale ifMatch delete rejected",
-      );
-      assert((await f.remoteCount()) === 1, "stale delete leaves the provider item");
-    }
+    assert(link?.remoteId && link.remoteVersion, "inbound records the remote version");
+    await f.seedRemote("remote edit");
+    const stored = await f.ports.podWriter.read(link.podUrl);
+    assert(stored?.etag, "linked pod resource is readable");
+    const options = { ifMatch: link.remoteVersion, api: f.ports.sourceAuth.fetch };
+    const op = await f.adapter.toRemote({
+      url: link.podUrl,
+      dataset: stored.dataset,
+      etag: stored.etag,
+      remoteId: link.remoteId,
+    });
+    assert(
+      await rejects(() => f.adapter.applyRemote(op, options)),
+      "stale ifMatch update rejected",
+    );
+    assert((await f.remoteName()) === "remote edit", "stale update leaves the provider unchanged");
+    const remoteId = link.remoteId;
+    assert(
+      await rejects(() => f.adapter.deleteRemote(remoteId, options)),
+      "stale ifMatch delete rejected",
+    );
+    assert((await f.remoteCount()) === 1, "stale delete leaves the provider item");
   }
   for (const policy of ["manual", "remote-wins", "pod-wins", "lww"] as ConflictPolicy[]) {
     const f = await makeAdapter();
@@ -220,16 +213,13 @@ export async function twoWayConformanceSuite<Op>(
     await runTwoWaySync(f.adapter, f.connection, f.ports);
     assert((await f.podName()) === undefined, "remote delete removes the live pod resource");
     const [link] = await linksOf(f);
-    assert(link?.status === "trashed" && !!link.deletedAt, "remote delete leaves a tombstone");
-    const trash = link?.trashUrl ? await f.ports.podWriter.read(link.trashUrl) : undefined;
-    const meta =
-      trash && link?.trashUrl
-        ? new SyncMetadata(link.trashUrl, trash.dataset, DataFactory)
-        : undefined;
-    assert(
-      !!meta?.expires && meta.revisionOf === link?.podUrl,
-      "remote delete keeps an expiring trash snapshot of the item",
-    );
+    assert(link?.status === "trashed" && link.deletedAt, "remote delete leaves a tombstone");
+    const snapshot = "remote delete keeps an expiring trash snapshot of the item";
+    assert(link.trashUrl, snapshot);
+    const trash = await f.ports.podWriter.read(link.trashUrl);
+    assert(trash, snapshot);
+    const meta = new SyncMetadata(link.trashUrl, trash.dataset, DataFactory);
+    assert(meta.expires && meta.revisionOf === link.podUrl, snapshot);
   }
   {
     // Migration: write-back enabled after a one-way import links the imported items by
