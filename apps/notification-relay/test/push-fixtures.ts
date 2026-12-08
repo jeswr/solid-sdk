@@ -95,7 +95,7 @@ export async function pushFixture(overrides: Partial<Parameters<typeof createRel
   async function create(device = owner) {
     const response = await call("POST", "/push/installations", device.body, { phone: device });
     if (response.status !== 201) throw new Error(`Create failed: ${response.status}`);
-    return (await response.json()).installationId as string;
+    return ((await response.json()) as { installationId: string }).installationId;
   }
   const registration = (installationId: string) => ({
     installationId,

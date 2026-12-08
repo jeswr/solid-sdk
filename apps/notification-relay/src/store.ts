@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 
 import type { PushState } from "./push-state.js";
 
@@ -16,7 +17,10 @@ export interface RelayStore {
   transaction<T>(operation: (state: PushState) => T): Promise<T>;
 }
 
-/** Share one instance between local relays; independent processes need a shared backend. */
+/**
+ * Share one instance between local relays; independent processes need the shared backend
+ * (`RedisRelayStore` in redis-store.ts). Both pass the contract in test/store-contract.ts.
+ */
 export class InMemoryRelayStore implements RelayStore {
   private state: PushState = { installations: new Map(), registrations: new Map() };
 

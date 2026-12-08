@@ -11,6 +11,35 @@ export interface KvStore<T extends {} = {}> {
   removeItem(key: string): Promise<void>;
 }
 
+/**
+ * One persisted grant, as a {@link RefreshTokenStore} sees it: ADR-004's session identity plus an
+ * opaque grant tag. Contains no token or key material.
+ */
+export interface RefreshTokenGrant {
+  issuer: string;
+  webId: string;
+  clientId: string;
+  /**
+   * Lowercase hex SHA-256 of pod-auth's credential tuple (identity and DPoP public key). It tells
+   * apart independent grants of one account and stays the same across refresh-token rotation.
+   */
+  grant: string;
+}
+
+/**
+ * Where refresh tokens live instead of beside their DPoP key (MOB-P4 S12: a native app's platform
+ * secure store). pod-auth then persists every session record without its refresh token, reads the
+ * token only when a refresh needs it, and moves a token it finds in `storage.sessions` here before
+ * deleting it there. Errors are never treated as a missing session: they propagate, and pod-auth
+ * keeps the stored grant (a cancelled unlock leaves the user signed out but restorable). `get`
+ * resolving `null` means the token is gone, so pod-auth discards that grant.
+ */
+export interface RefreshTokenStore {
+  get(grant: RefreshTokenGrant): Promise<string | null>;
+  set(grant: RefreshTokenGrant, token: string): Promise<void>;
+  delete(grant: RefreshTokenGrant): Promise<void>;
+}
+
 export interface PodAuthOptions {
   clientId: string | { dynamicRegistration: true };
   redirectUri: string;
@@ -39,6 +68,11 @@ export interface PodAuthOptions {
     storageEndpoints?: string[];
   };
   storage?: { sessions: KvStore; caches: KvStore };
+  /**
+   * Keep refresh tokens in this store rather than in `storage.sessions` (or the default
+   * IndexedDB). Omit it on the web: session records are then stored exactly as before.
+   */
+  refreshTokens?: RefreshTokenStore;
   /** Independent session/key/fence namespace. Keep this public identifier stable across restores. */
   sessionScope?: string;
   ui: {

@@ -312,6 +312,17 @@ Access/ID tokens and registrations remain
 in memory. Preserve credentials/pointers on transient network/discovery/refresh failures; propagate
 storage errors. Retain the verbatim ported `decideSilentRestore` decision and tests with attribution.
 
+`refreshTokens` (MOB-P4 S12, native only) moves refresh tokens out of `storage.sessions`: records are
+stored without `refreshToken`, the token is written to the store before its record, read only when a
+refresh needs it (never for `remembered()` or the restore presence check). Legacy records that still
+hold a token migrate eagerly, once per instance, before the first non-logout read: every catalogued
+credential, superseded and other contexts included. A token the store already holds for that grant
+wins, and the record is only stripped. Never delete anything on a token store error: restore
+rejects with the store's error and keeps pointer, record and token, so a refused unlock (`cancelled`,
+`background`, `lockout`) leaves the user signed out but restorable. Logout and retirement purge an
+unreadable grant without revoking it. Every credential deletion also deletes its token. Without the
+option, records must stay byte-identical to the web format. Tests: `src/refresh-tokens.test.ts`.
+
 `remembered()` reads only public last-active metadata and currently returns zero or one records. It
 does not load credentials or contact the network. `logout()` revokes when advertised, purges stored
 sessions/keys and the pointer across reloads, fences in-flight work, and emits `logout` even on failure.

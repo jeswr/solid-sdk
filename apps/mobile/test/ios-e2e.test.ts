@@ -253,7 +253,9 @@ describe("iOS host driver verdict and cleanup", () => {
     const run = vi.fn(async (binary: string, args: string[], timeout?: number) => {
       if (binary === "xcodebuild") {
         expect(timeout).toBe(25 * 60 * 1000);
-        expect(args).toContain("-only-testing:AppUITests");
+        expect(args).toContain(
+          "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
+        );
         expect(args).toContain("Debug");
         if (xcodeFails) throw new Error("XCTest failed");
         return output("XCTest passed");

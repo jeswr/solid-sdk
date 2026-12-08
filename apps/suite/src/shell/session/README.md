@@ -68,3 +68,20 @@ The app pod session (`lib/session/shell-pod-session.tsx`) sends through
 
 `beforeSignOut` handlers run while the account's session is still live, through a fetch
 confined to that account's storage origin.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+## Native refresh token and unlock (MOB-P4 S12)
+
+On native builds the backend passes pod-auth `refreshTokens`, suite-native's adapter over the
+`SuiteSecureStore` plugin (loaded lazily on first use). The web keeps IndexedDB. The token is
+gated behind Face ID, a fingerprint or the passcode when the device supports user presence and
+the `suite:native-unlock` preference is `on` (default off; no settings toggle exists yet).
+
+A refused unlock (`cancelled`, `background`, `lockout`) during a restore is swallowed by
+pod-auth's account manager, so that account stays remembered but not live and nothing is signed
+out. The backend records the refusal per WebID. "Sign in again" for that account first retries
+the restore (when no other account is live) and otherwise asks to unlock the recorded grant
+again; a refusal rejects with `cancelled` and never falls through to a login over the stored
+grant. A provider-address sign-in that races a refused start-up restore is cancelled too. While
+another account is live, an unlocked account still needs a new login, because the manager can
+only restore every core at once.

@@ -11,6 +11,8 @@ import {
   OwnershipChangedError,
   type PodAuth,
   type PodAuthOptions,
+  type RefreshTokenGrant,
+  type RefreshTokenStore,
 } from "@jeswr/pod-auth";
 import {
   type AccountManager,
@@ -21,8 +23,12 @@ import { classifyLoginInput, resolveLoginTarget } from "@jeswr/pod-auth/director
 import {
   type AuthSessionPlugin,
   createNativeCodeDriver,
+  createRefreshTokenStore,
+  createSecureStore,
   isNativeApp,
+  isUnlockRefused,
   MOBILE_REDIRECT_URI,
+  type SecureStorePlugin,
 } from "@jeswr/suite-native";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
@@ -54,6 +60,21 @@ export interface SolidBackendOptions {
   isNativeApp?: () => boolean;
   loadAuthSessionPlugin?: () => Promise<AuthSessionPlugin>;
   createNativeCodeDriver?: typeof createNativeCodeDriver;
+  loadSecureStorePlugin?: () => Promise<SecureStorePlugin>;
+  /** Whether the user turned on unlock (MOB-P4 S12); default {@link nativeUnlockEnabled}. */
+  unlockEnabled?: () => boolean;
+}
+
+/** The device preference that gates the refresh token behind Face ID, a fingerprint or the passcode. */
+export const NATIVE_UNLOCK_KEY = "suite:native-unlock";
+
+/** Unlock is off unless the user turned it on; unreadable storage counts as off. */
+export function nativeUnlockEnabled(): boolean {
+  try {
+    return localStorage.getItem(NATIVE_UNLOCK_KEY) === "on";
+  } catch {
+    return false;
+  }
 }
 
 async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
@@ -64,6 +85,42 @@ async function loadAuthSessionPlugin(): Promise<AuthSessionPlugin> {
   return {
     authenticate: (options) => authSessionPlugin.authenticate(options),
     cancel: () => authSessionPlugin.cancel(),
+  };
+}
+
+async function loadSecureStorePlugin(): Promise<SecureStorePlugin> {
+  const { secureStorePlugin } = await import("@jeswr/suite-native/capacitor");
+  // As above: resolve with a plain delegating object, never the Capacitor proxy itself.
+  return {
+    takeMigrationNotice: () => secureStorePlugin.takeMigrationNotice(),
+    status: () => secureStorePlugin.status(),
+    get: (options) => secureStorePlugin.get(options),
+    set: (options) => secureStorePlugin.set(options),
+    remove: (options) => secureStorePlugin.remove(options),
+    clear: () => secureStorePlugin.clear(),
+    cancel: () => secureStorePlugin.cancel(),
+  };
+}
+
+/** pod-auth is built synchronously; the native binding loads on the first token operation. */
+function lazySecureStorePlugin(load: () => Promise<SecureStorePlugin>): SecureStorePlugin {
+  let loading: Promise<SecureStorePlugin> | undefined;
+  const plugin = () => {
+    loading ??= load();
+    // A failed load is retried on the next operation.
+    loading.catch(() => {
+      loading = undefined;
+    });
+    return loading;
+  };
+  return {
+    takeMigrationNotice: async () => (await plugin()).takeMigrationNotice(),
+    status: async () => (await plugin()).status(),
+    get: async (options) => (await plugin()).get(options),
+    set: async (options) => (await plugin()).set(options),
+    remove: async (options) => (await plugin()).remove(options),
+    clear: async () => (await plugin()).clear(),
+    cancel: async () => (await plugin()).cancel(),
   };
 }
 
@@ -109,6 +166,8 @@ function signInFailure(error: unknown): SignInError {
   if (error instanceof AmbiguousIssuerError) return new SignInError("ambiguous-issuer");
   // pod-auth refused to publish over a sign-in another tab committed after this one was decided.
   if (error instanceof OwnershipChangedError) return new SignInError("session-elsewhere");
+  // The stored session survives a refused unlock (MOB-P4 S12); signing in again retries it.
+  if (isUnlockRefused(error)) return new SignInError("cancelled");
   if (
     error instanceof Error &&
     ["AbortError", "CodeRequestCancelledError", "UserCancelledError"].includes(error.name)
@@ -166,6 +225,12 @@ export class SolidBackend implements SessionBackend {
   readonly #options: SolidBackendOptions;
   readonly #publicFetch: typeof fetch;
   readonly #native: boolean;
+  /** Count of refresh-token reads the user refused to unlock (MOB-P4 S12). */
+  #unlockRefusals = 0;
+  /** Per WebID, the last grant whose read the user refused to unlock and nothing has read since. */
+  readonly #locked = new Map<string, RefreshTokenGrant>();
+  /** The native refresh-token store as pod-auth sees it, once the manager exists. */
+  #tokens: RefreshTokenStore | undefined;
   readonly #listeners = new Set<(accountId?: string) => void>();
   readonly #live = new Map<string, LiveAccount>();
   /** Advances on each sign-out or expiry of a WebID, fencing work that started before it. */
@@ -196,6 +261,53 @@ export class SolidBackend implements SessionBackend {
     return this.#epochs.get(webId) ?? 0;
   }
 
+  /**
+   * Record each refused unlock: pod-auth's account manager restores every core quietly and
+   * reports none. A later successful read or write for the WebID clears its record.
+   */
+  #watchUnlock(store: RefreshTokenStore): RefreshTokenStore {
+    const watched: RefreshTokenStore = {
+      ...store,
+      get: async (grant) => {
+        try {
+          const token = await store.get(grant);
+          this.#locked.delete(grant.webId);
+          return token;
+        } catch (error) {
+          if (isUnlockRefused(error)) {
+            this.#unlockRefusals += 1;
+            this.#locked.set(grant.webId, grant);
+          }
+          throw error;
+        }
+      },
+      set: async (grant, token) => {
+        await store.set(grant, token);
+        this.#locked.delete(grant.webId);
+      },
+    };
+    this.#tokens = watched;
+    return watched;
+  }
+
+  /**
+   * MOB-P4 S12: before a new login for a WebID whose stored grant stayed locked, ask to unlock
+   * it again. Only a successful read lets the login go on: a refusal cancels, so a refused
+   * unlock never leads to a login over that grant. Any other storage failure reports the store
+   * as unavailable once and forgets the record, so the next attempt can sign in.
+   */
+  async #unlock(webId: string): Promise<void> {
+    const grant = this.#locked.get(webId);
+    if (!grant || !this.#tokens) return;
+    try {
+      await this.#tokens.get(grant);
+    } catch (error) {
+      if (isUnlockRefused(error)) throw new SignInError("cancelled");
+      this.#locked.delete(webId);
+      throw new SignInError("unavailable");
+    }
+  }
+
   #accounts(): AccountManager {
     if (this.#manager) return this.#manager;
     if (typeof location === "undefined") throw new SignInError("unavailable");
@@ -218,6 +330,23 @@ export class SolidBackend implements SessionBackend {
       // CSS's standard subscription service is outside the pod folder. Pin its path in
       // application policy; service descriptions cannot grant sibling paths or origins.
       ...(this.#native ? { boundary: { storageEndpoints: [nativeNotificationPath] } } : {}),
+      // MOB-P4 S12: on native the refresh token lives in the platform secure store, gated when
+      // the device supports user presence and the user turned unlock on. pod-auth moves a token
+      // an earlier build left in IndexedDB there on first read. The web keeps IndexedDB.
+      ...(this.#native
+        ? {
+            refreshTokens: this.#watchUnlock(
+              createRefreshTokenStore(
+                createSecureStore(
+                  lazySecureStorePlugin(
+                    this.#options.loadSecureStorePlugin ?? loadSecureStorePlugin,
+                  ),
+                ),
+                { unlock: this.#options.unlockEnabled ?? nativeUnlockEnabled },
+              ),
+            ),
+          }
+        : {}),
       ui: {
         getWebId: async () => {
           throw new SignInError("invalid-url");
@@ -537,6 +666,7 @@ export class SolidBackend implements SessionBackend {
         attempt.signal.addEventListener("abort", cancelRestore, { once: true });
         if (attempt.signal.aborted) cancelRestore();
       });
+      const refusals = this.#unlockRefusals;
       try {
         await Promise.race([this.restoreAll(), cancelled]);
       } catch (error) {
@@ -546,6 +676,13 @@ export class SolidBackend implements SessionBackend {
         attempt.signal.removeEventListener("abort", cancelRestore);
       }
       attempt.signal.throwIfAborted();
+      // MOB-P4 S12: the manager restores each core quietly, so a refused unlock surfaces only
+      // as a count. Refusing unlock cancels the sign-in and keeps the stored grant for a later
+      // unlock, instead of replacing it with a new login.
+      const refused = () => {
+        if (this.#unlockRefusals !== refusals) throw new SignInError("cancelled");
+      };
+      refused();
       let target: Awaited<ReturnType<typeof resolveLoginTarget>>;
       try {
         target = await (this.#options.resolveTarget ?? resolveLoginTarget)(input, {
@@ -568,7 +705,15 @@ export class SolidBackend implements SessionBackend {
         const revived = await this.#revive(target.webId, attempt.signal);
         if (revived) return revived;
         attempt.signal.throwIfAborted();
+        refused();
+        // #revive cannot restore one core while another is live (pod-auth's manager restores
+        // every core at once), so an account whose unlock was refused earlier asks again here.
+        // Even once unlocked, it then needs a new login, which replaces its stored grant.
+        await this.#unlock(target.webId);
+        attempt.signal.throwIfAborted();
       }
+      // A provider-address sign-in is an explicit new login: it may land in an account whose
+      // unlock was refused and replace that grant, as signing in from scratch always has.
       this.#authorizing = attempt;
       const identity = await manager.add(
         target.kind === "webid" ? { webId: target.webId } : { issuer: target.issuer },
