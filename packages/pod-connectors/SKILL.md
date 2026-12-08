@@ -5,6 +5,7 @@ description: Use when maintaining source adapters, injected PodWriter/SourceAuth
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 (OFX date exception) -->
 
 # Maintain Pod connectors
 
@@ -249,7 +250,8 @@ bank-specific values, including signed Revolut Amount minus Fee; append a nonzer
 others): fall back to the bank's own description/type columns (Starling joins only the visible Counter
 Party/Reference parts), else skip and count the row. Validate the optional IANA timeZone; default to Europe/London
 for zone-free Revolut timestamps and use compatible gap/repeat handling. Known-bank CSV dates reject invalid
-calendars; OFX retains its lenient date parser and xsd:dateTime at UTC midnight. Bank-specific SHA-256 IDs exclude
+calendars; OFX retains its lenient date parser (out-of-range month/day values roll forward) and xsd:dateTime at UTC midnight;
+the one exception is a result past year 9999, which has no xsd:dateTime form and is stored without a date. Bank-specific SHA-256 IDs exclude
 filenames; HSBC uses a per-file identical-row occurrence index (overlapping exports rely on row order). Preserve
 balances in fallback identity. `money-documents.ts` writes known banks only through `@jeswr/solid-money`'s
 generated model (MoneyDocument/putAccount/putTransaction; never hand-written accessors or triples) to
@@ -263,8 +265,8 @@ transactions, 4 MiB N-Triples + provenance allowance, 1,000 parts) splits into p
 cap retained stored RDF at 32 MiB. Skip and count known-bank rows posted before 1970-01-01 or over a year ahead.
 Writes are sequential; a failed write leaves earlier documents and a re-run converges. Account/month read errors
 fail the import; only the legacy comparison read is advisory. No migration or legacy-subject cleanup. Generic CSV
-and OFX retain the origin/main IDs, numeric/date policies, datatypes and replacement semantics in
-`finance/bank-transactions.ttl`; the two layouts never touch each other. Reject near-miss bank headers sharing
+and OFX retain the origin/main IDs, numeric/date policies (apart from that OFX year-9999 exception), datatypes and
+replacement semantics in `finance/bank-transactions.ttl`; the two layouts never touch each other. Reject near-miss bank headers sharing
 three or more normalized names instead of generic fallback. All generic source rows, including skipped/malformed
 rows, consume the row budget. Bank-specific CSV fields are capped at 16 KiB characters, amounts at 64 digits, and
 the shared file/record/header/column caps still apply. Explicit format mismatches return bounded `unsupported`

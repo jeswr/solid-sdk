@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (date check)
 /**
  * Amazon orders → Finance (Tier-C file import).
  *
@@ -14,7 +15,9 @@
  * Parsed natively (no dependency). The newest Amazon export is plain CSV; only
  * the very old "order reports" came zipped — we accept the CSV directly.
  */
+
 import { DataFactory, Store } from "n3";
+import { utcDate } from "../core/calendar-date.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { csvRows } from "../core/file-stream.js";
 import { recordFragment } from "../core/slug.js";
@@ -105,16 +108,13 @@ export function parseDate(raw: string | undefined): Date | undefined {
   const trimmed = raw.trim();
   const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) {
-    const d = new Date(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   const us = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
   if (us) {
     let year = Number(us[3]);
     if (year < 100) year += 2000;
-    const d = new Date(Date.UTC(year, Number(us[1]) - 1, Number(us[2])));
-    /* v8 ignore next -- @preserve: Date.UTC of at most four-digit parts is always finite */
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(year, Number(us[1]), Number(us[2]));
   }
   return undefined;
 }
