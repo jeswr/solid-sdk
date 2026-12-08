@@ -423,7 +423,6 @@
     "@jeswr/solid-listening": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
-    "@jeswr/solid-dpop": "workspace:*",
     "@jeswr/solid-money": "workspace:*",
     "@jeswr/suite-vocab": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
