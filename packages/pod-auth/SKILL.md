@@ -375,17 +375,22 @@ client-credentials session across processes"). Keep these invariants:
   `PodAuth.restore()`.
 - The engine cache is the single writer: its `setItem` persists every new token (including
   automatic renewal), `removeItem` deletes a rejected or expired one, `clear` (logout) deletes the
-  record inside the fence supersession. Store calls are bounded by a 5 s timeout and failures never
+  record inside the fence supersession. Store calls are bounded by a 5 s timeout but reach the
+  store strictly in the order issued, abandoned ones included, so a late write can never land
+  after a later removal (do not replace that queue with plain races). Failures never
   break login or fetch (`onSessionStoreError`); a failed read rejects restore and a failed removal
   rejects `logout()` after cleanup, with the store's own error. Never put token or key text in an
   error.
 - Tell users what the README tells them: `logout()` deletes the record but cannot revoke the
   token; a store writer can delete or replay an earlier record, not plant one; the secret must be
-  high-entropy because a record allows offline guessing; backups matter until expiry.
+  high-entropy because a record allows offline guessing (under 16 characters nothing is sealed or
+  opened); backups matter until expiry.
 - `fileSessionStore`: private directory required (POSIX: refuses a linked, foreign-owned or
   group/world-writable non-sticky parent), 0600 file owned by the effective user with one hard
   link, 0700 created parents, every change is lock file + re-read + temp file + rename (safe for
-  several processes; stale locks are taken over, a writer that lost its lock refuses to write),
+  several processes; stale locks are taken over only after a second name proves the lock path
+  still holds the dead lock, a writer that lost its lock refuses to write, readers take no lock
+  and accept a link count of zero but not above one),
   own leftover temp files are swept, foreign files are refused and not overwritten. Ancestors,
   ACLs and Windows modes are not checked (documented).
 - CID agents do not persist; `forCid` rejects `sessionStore`.

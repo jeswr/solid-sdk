@@ -807,7 +807,10 @@ issuer returns without an expiry, or with one more than 24 hours ahead, is not s
 - Whoever has both the store and the client secret has the token until it expires, from any
   machine, which the non-extractable default prevents. They could request tokens anyway.
 - The client secret must be high-entropy, as issuers generate them. A record lets its holder test
-  guesses of the secret offline, so never use this with a short or human-chosen secret.
+  guesses of the secret offline, so never use this with a short or human-chosen secret. A secret
+  shorter than 16 characters is never used to seal or open a record: the agent then works in
+  memory only, `onSessionStoreError` is told once per token, and `restoreClientCredentials`
+  resolves `null`. Length is only a floor; it does not make a guessable secret safe.
 
 **`logout()` does not revoke the token.** It ends the session in this process and deletes the
 stored record for this issuer and client, whichever process wrote it. Client-credentials tokens
@@ -832,12 +835,21 @@ It never requests a token: the only network request it makes is issuer discovery
 
 **Store failures.** A write or removal that fails never fails a login or a request; the session
 is then just not restorable. A store call that has not settled after 5 seconds is abandoned and
-treated as failed, so a stalled store delays a login by at most two such waits (an abandoned call
-that completes later still takes effect in the store). `onSessionStoreError(error)` is called with
-the store's own error each time. A read that fails makes `restoreClientCredentials` reject with
-that error, and a removal that fails during `logout()` makes it reject after the in-memory session
-is gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
+treated as failed, so a stalled store delays a login by at most two such waits.
+`onSessionStoreError(error)` is called with the store's own error each time (a fixed `Error` when
+a record could not be sealed). A read that fails makes `restoreClientCredentials` reject with that
+error, and a removal that fails during `logout()` makes it reject after the in-memory session is
+gone and the `logout` event was emitted. pod-auth never puts token or key text in an error; a
 custom store must not either.
+
+**Order of store calls.** One agent's calls reach the store one at a time, in the order it issued
+them, and an abandoned call still runs to its end before the next one starts. So a slow write
+that lands after its 5 seconds can never land after a removal issued later: `logout()` resolves
+only once its removal has run behind that write, or rejects if that takes more than 5 seconds
+(the removal still runs when the write finally settles). A store call that never settles holds
+back every later call of that agent; each is reported as timed out. Order between different
+agents or processes sharing a custom store is that store's own business; `fileSessionStore`
+provides it.
 
 **`fileSessionStore(path)`** is a `KvStore` in one JSON file. Put the file in a directory that
 only the agent's user can write, such as a 0700 directory of its own:
@@ -853,20 +865,32 @@ only the agent's user can write, such as a 0700 directory of its own:
   lock taken refuses to write.
 - On POSIX it refuses a parent directory that is a symbolic link, is owned by another user, or is
   writable by group or others without the sticky bit. In such a directory another user could
-  replace the file between a check and its use.
+  replace the file between a check and its use. A sticky directory you own that others can write
+  is accepted: they cannot read or replace the session file there, but they can stop sessions
+  being stored by creating the session file or a lock file first. Prefer a 0700 directory.
 - It refuses to use (rejects, without reading the contents) a symbolic link, anything but a regular
   file, a file with a second hard link, a file over 256 KiB and, on POSIX, a file with any mode bit
-  outside 0600 or not owned by the effective user. An empty file is an empty store.
+  outside 0600 or not owned by the effective user. An empty file is an empty store. A file system
+  that reports more than one link for an ordinary file (some FUSE and network mounts) is therefore
+  not usable. Reads take no lock: a reader whose file is replaced while it reads gets the whole
+  version it opened.
 - It refuses a file that is not one of its own session files and does not overwrite or delete it,
   so a mistyped path does not destroy another file. This is a check before the write: it holds
   against other users because the directory is private, not against the same user.
 - Removing the last entry deletes the file. Temporary files left by a crash (which hold a sealed
   record) are removed by the next change, and by the first use of a store once a minute old.
 - Not covered: ancestors of the directory are not checked, so do not use a path that another user
-  can rename further up; ACLs that grant more than the mode bits show are not seen; lock ages
-  compare file times with this machine's clock, so do not share the file between machines whose
-  clocks differ by seconds; and a session file that is itself a bind mount cannot be renamed over,
-  so nothing is ever stored there (mount the directory instead).
+  can rename further up; ACLs that grant more than the mode bits show are not seen; and a session
+  file that is itself a bind mount cannot be renamed over, so nothing is ever stored there (mount
+  the directory instead).
+- Limits of the lock. It is a file, checked and then acted on, so two rare cases remain. A writer
+  paused (suspended machine, stopped process) for more than 2 seconds between its last check and
+  its rename can write over a change another writer made meanwhile, which could put back a
+  record a logout removed. And lock age compares the lock file's time with this machine's clock:
+  a clock step of 2 seconds or more, or a file server whose clock differs by that much, makes a
+  live lock look dead or a dead one look live for a while. Do not share the file between machines
+  whose clocks differ by seconds. Anything unusual at the lock path that this store did not put
+  there (a directory, for example) is left alone, and changes are refused until it is removed.
 - On Windows there are no POSIX modes or owners: the directory, mode and owner checks are skipped,
   links are only checked before the open, and the file inherits its directory's permissions. Keep
   it in a directory only the service account can use.

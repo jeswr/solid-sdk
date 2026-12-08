@@ -18,6 +18,12 @@ export const MAX_SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 /** How long one session store call may take before it is abandoned and reported as failed. */
 export const SESSION_STORE_TIMEOUT_MS = 5_000;
 
+/**
+ * A shorter client secret is not used to seal a record: the record would let its holder find the
+ * secret by guessing offline. Issuer-generated secrets are far longer.
+ */
+export const MIN_SEALING_SECRET_LENGTH = 16;
+
 /** Longer values are not access tokens this package would send in a header. */
 const MAX_ACCESS_TOKEN_LENGTH = 16 * 1024;
 /** RFC 6750 `b64token`: the only form an `Authorization` credential may take. */
@@ -78,7 +84,7 @@ type EngineStore = KvStore<Stamped<ClientCredentialsToken>> & { clear(): Promise
 
 const encoder = new TextEncoder();
 const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
+  btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
@@ -194,16 +200,23 @@ export function agentSessionSeal(options: {
   };
 }
 
-/** A store whose calls reject when they take too long, so a stalled store cannot stall a login. */
+/**
+ * A store whose calls reject when they take too long, so a stalled store cannot stall a login,
+ * and whose calls reach the underlying store strictly one after another, in the order issued.
+ * A call the caller stopped waiting for still runs to its end and later calls wait behind it:
+ * a write that is slow to land can therefore never land after a removal issued later, which is
+ * what keeps a logout from being undone by the write of the session it ends.
+ */
 function boundedStore(store: KvStore, timeoutMs: number): KvStore {
+  let last: Promise<unknown> = Promise.resolve();
   const bounded = <T>(operation: () => Promise<T>) =>
     new Promise<T>((resolve, reject) => {
+      // The bound covers the wait behind earlier calls as well as the call itself.
       const timer = setTimeout(() => reject(new Error("Session store timed out")), timeoutMs);
+      const settled = last.then(operation);
+      last = settled.catch(() => {});
       // A call that settles after the timeout is ignored: its result has nowhere to go.
-      Promise.resolve()
-        .then(operation)
-        .then(resolve, reject)
-        .finally(() => clearTimeout(timer));
+      settled.then(resolve, reject).finally(() => clearTimeout(timer));
     });
   return {
     getItem: (key) => bounded(() => store.getItem(key)),
@@ -226,6 +239,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     boundedStore(options.store, options.storeTimeoutMs ?? SESSION_STORE_TIMEOUT_MS),
   );
   const seal = agentSessionSeal(options);
+  const sealable = options.clientSecret.length >= MIN_SEALING_SECRET_LENGTH;
   // Two agents sharing a store never collide: the key is a hash of the issuer and client.
   const recordKey = contextKey("pod-auth-agent-session", ["client-credentials", issuer, clientId]);
   const tokens = new Map<string, Stamped<ClientCredentialsToken>>();
@@ -241,17 +255,20 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
   };
 
+  const report = (error: unknown) => {
+    try {
+      options.onError?.(error);
+    } catch {
+      /* Observers cannot interrupt credential policy. */
+    }
+  };
   /** Store failures never interrupt authentication; the failure is reported and returned. */
   const attempt = async (operation: () => Promise<void>): Promise<StorageFailure | undefined> => {
     try {
       await operation();
       return undefined;
     } catch (failure) {
-      try {
-        options.onError?.((failure as StorageFailure).cause);
-      } catch {
-        /* Observers cannot interrupt credential policy. */
-      }
+      report((failure as StorageFailure).cause);
       return failure as StorageFailure;
     }
   };
@@ -273,7 +290,21 @@ export function createAgentSession(options: AgentSessionOptions) {
       if (dpopKey === undefined || token.expiresAt === undefined || !usable(token.expiresAt))
         return;
       const secrets = { accessToken: token.accessToken, expiresAt: token.expiresAt, dpopKey };
-      await attempt(async () => await store.setItem(await recordKey, await seal.seal(secrets)));
+      // Nor is a token stored that a restore would refuse (too long, or not a `b64token`).
+      if (parseAgentSessionSecrets(secrets) === null) return;
+      if (!sealable) {
+        report(new Error("The client secret is too short to seal a stored session"));
+        return;
+      }
+      let record: AgentSessionRecord;
+      try {
+        record = await seal.seal(secrets);
+      } catch {
+        // Whatever failed may describe the secrets; the observer gets a fixed error.
+        report(new Error("Session record could not be sealed"));
+        return;
+      }
+      await attempt(async () => await store.setItem(await recordKey, record));
     },
     // The engine removes a token it found expired or that a server rejected.
     removeItem: async (key) => {
@@ -310,6 +341,8 @@ export function createAgentSession(options: AgentSessionOptions) {
      * rejects with the store's own error.
      */
     load: async (): Promise<ClientCredentialsToken | null> => {
+      // Nothing was stored under such a secret, and a record must not become a way to guess it.
+      if (!sealable) return null;
       const raw = await unwrap(async () => await store.getItem(await recordKey));
       if (raw === null) return null;
       const secrets = await seal.open(raw);

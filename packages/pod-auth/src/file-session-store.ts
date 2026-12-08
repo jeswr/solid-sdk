@@ -17,6 +17,14 @@ const LOCK_RETRY_MS = 20;
 const TEMPORARY_STALE_MS = 60_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** Internal seams for tests: the lock's clock, its retry sleep and its two time limits. */
+export interface FileSessionStoreInternals {
+  now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
+  lockStaleMs?: number;
+  lockWaitMs?: number;
+}
+
 const refuse = (reason: string) => new Error(`Session file refused: ${reason}`);
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
@@ -42,6 +50,10 @@ const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code
  * - Removing the last entry deletes the file. Temporary files a crashed writer left behind are
  *   removed by the next change, and by the first use of a store once they are a minute old.
  *
+ * The lock is a file that is checked and then acted on: a writer paused for longer than the stale
+ * time between its last check and its rename can overwrite a newer change, and lock age depends
+ * on this machine's clock agreeing with the file times.
+ *
  * What POSIX path calls cannot rule out: ancestors of the directory are not checked, so a
  * directory reached through a path another user can rename is not protected; root can do
  * anything; and ACLs that grant more than the mode bits show are not seen.
@@ -53,6 +65,18 @@ const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code
  * Errors name the path and the reason, never the contents.
  */
 export function fileSessionStore(path: string): KvStore {
+  return createFileSessionStore(path);
+}
+
+/** {@link fileSessionStore} with its internal seams; not part of the package's public entry. */
+export function createFileSessionStore(
+  path: string,
+  internals: FileSessionStoreInternals = {},
+): KvStore {
+  const now = internals.now ?? Date.now;
+  const pause = internals.sleep ?? sleep;
+  const lockStaleMs = internals.lockStaleMs ?? SESSION_LOCK_STALE_MS;
+  const lockWaitMs = internals.lockWaitMs ?? SESSION_LOCK_WAIT_MS;
   if (typeof path !== "string" || path.length === 0)
     throw new TypeError("fileSessionStore requires a file path");
   const file = resolve(path);
@@ -99,16 +123,22 @@ export function fileSessionStore(path: string): KvStore {
 
   /** Remove this store's own leftover temporary files; never anything else, never an error. */
   const sweep = async (olderThanMs: number): Promise<void> => {
+    let candidates: string[];
     try {
-      for (const candidate of await readdir(directory)) {
-        if (!ownTemporary(candidate)) continue;
-        const leftover = join(directory, candidate);
-        const stat = await lstat(leftover);
-        if (stat.isFile() && Date.now() - stat.mtimeMs >= olderThanMs)
-          await rm(leftover, { force: true });
-      }
+      candidates = await readdir(directory);
     } catch {
-      /* Housekeeping only. */
+      return;
+    }
+    for (const candidate of candidates) {
+      if (!ownTemporary(candidate)) continue;
+      const leftover = join(directory, candidate);
+      try {
+        const stat = await lstat(leftover);
+        if (stat.isFile() && now() - stat.mtimeMs >= olderThanMs)
+          await rm(leftover, { force: true });
+      } catch {
+        /* Housekeeping only: one stubborn entry must not keep the others. */
+      }
     }
   };
   let opened: Promise<void> | undefined;
@@ -139,8 +169,10 @@ export function fileSessionStore(path: string): KvStore {
         if (stat.uid !== user) throw refuse("it belongs to another user");
         if ((stat.mode & 0o177) !== 0) throw refuse("its mode is wider than 0600");
       }
-      // A second name would keep the session readable after this one is deleted.
-      if (stat.nlink !== 1) throw refuse("it has more than one hard link");
+      // A second name would keep the session readable after this one is deleted. A count of
+      // zero is a file another writer replaced or removed after the open: the handle still
+      // reads the whole version that was current when this read began.
+      if (stat.nlink > 1) throw refuse("it has more than one hard link");
       if (stat.size > MAX_SESSION_FILE_BYTES) throw refuse("it is too large");
       // Bounded even if the file grows after the check.
       const buffer = Buffer.alloc(MAX_SESSION_FILE_BYTES + 1);
@@ -180,7 +212,7 @@ export function fileSessionStore(path: string): KvStore {
 
   /** Take the lock file, or refuse after a bounded wait. Resolves a check that it is still ours. */
   const acquire = async () => {
-    const deadline = Date.now() + SESSION_LOCK_WAIT_MS;
+    const deadline = now() + lockWaitMs;
     for (;;) {
       try {
         // O_EXCL: created only if no such name exists, link or not. One writer wins.
@@ -209,20 +241,26 @@ export function fileSessionStore(path: string): KvStore {
       }
       try {
         const seen = await lstat(lock);
-        if (Date.now() - seen.mtimeMs >= SESSION_LOCK_STALE_MS) {
-          // Rename is atomic, so of several waiters only one takes the dead lock away.
+        if (now() - seen.mtimeMs >= lockStaleMs) {
+          const same = (other: typeof seen) =>
+            other.ino === seen.ino && other.mtimeMs === seen.mtimeMs;
+          // Never move the lock path blind: several waiters may see the same dead lock, and the
+          // first to take it over puts a live lock under that name. Give whatever is there now
+          // a second name, and remove the lock path only while both are still the dead lock.
           const aside = `${lock}.${randomUUID()}.tmp`;
-          await rename(lock, aside);
-          const moved = await lstat(aside);
-          // Another waiter was faster and this is its new lock: put it back.
-          if (moved.ino !== seen.ino || moved.mtimeMs !== seen.mtimeMs) await link(aside, lock);
-          await rm(aside, { force: true });
+          await link(lock, aside);
+          try {
+            if (same(await lstat(aside)) && same(await lstat(lock)))
+              await rm(lock, { force: true });
+          } finally {
+            await rm(aside, { force: true });
+          }
         }
       } catch {
         /* The lock changed hands meanwhile; try again. */
       }
-      if (Date.now() >= deadline) throw refuse("another writer holds its lock");
-      await sleep(LOCK_RETRY_MS);
+      if (now() >= deadline) throw refuse("another writer holds its lock");
+      await pause(LOCK_RETRY_MS);
     }
   };
 

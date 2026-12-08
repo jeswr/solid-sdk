@@ -7,6 +7,7 @@ import {
   agentSessionSeal,
   createAgentSession,
   MAX_SESSION_LIFETIME_MS,
+  MIN_SEALING_SECRET_LENGTH,
   parseAgentSessionSecrets,
   SESSION_EXPIRY_MARGIN_MS,
   SESSION_STORE_TIMEOUT_MS,
@@ -1244,4 +1245,239 @@ test("a store call that answers in time is not affected by the timeout, and a la
   expect(await prompt.load()).toBeNull();
   await new Promise((resolve) => setTimeout(resolve, 40));
   expect(await prompt.load()).toBeNull();
+});
+
+test("a slow write that lands after the timeout cannot outlive the logout that follows it", async () => {
+  const f = fixture();
+  const events: string[] = [];
+  // A custom store with no ordering of its own, whose writes take six seconds.
+  const slow: KvStore = {
+    getItem: f.stored.store.getItem,
+    setItem: async (key, value) => {
+      events.push("set issued");
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      await f.stored.store.setItem(key, value);
+      events.push("set landed");
+    },
+    removeItem: async (key) => {
+      events.push(f.stored.values.size === 0 ? "remove (nothing there)" : "remove (record)");
+      await f.stored.store.removeItem(key);
+    },
+  };
+  const errors: unknown[] = [];
+  const options = {
+    ...f.options,
+    sessionStore: slow,
+    onSessionStoreError: (error: unknown) => errors.push(error),
+  };
+  fakeTimeouts();
+  // Login stops waiting for the write after five seconds and says so.
+  const auth = await settle(forClientCredentials(options));
+  expect(errors.map((error) => (error as Error).message)).toEqual(["Session store timed out"]);
+  // Logout: its removal reaches the store only after the write it follows has landed.
+  await settle(auth.logout());
+  expect(events).toEqual(["remove (nothing there)", "set issued", "set landed", "remove (record)"]);
+  expect(f.stored.values.size).toBe(0);
+  vi.useRealTimers();
+  expect(await restoreClientCredentials({ ...f.options, fetch: f.noTokenEndpoint })).toBeNull();
+  expect(f.tokenPosts()).toBe(1);
+  expect(f.refused).toEqual([]);
+});
+
+test("store calls reach the store one at a time in the order issued, even after their caller gave up", async () => {
+  const stored = recordingStore();
+  const order: string[] = [];
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let writes = 0;
+  const session = createAgentSession({
+    store: {
+      getItem: async (key) => {
+        order.push("get");
+        return await stored.store.getItem(key);
+      },
+      setItem: async (key, value) => {
+        const gate = gates[writes++]!;
+        order.push("set started");
+        await gate.promise;
+        await stored.store.setItem(key, value);
+        order.push("set finished");
+      },
+      removeItem: async (key) => {
+        order.push("remove");
+        await stored.store.removeItem(key);
+      },
+    },
+    issuer: "https://op.example/",
+    ...credentials,
+    clock: Date.now,
+    storeTimeoutMs: 30,
+  });
+  const write = async () =>
+    await session.tokenStore.setItem("k", {
+      generation: 0,
+      value: {
+        accessToken: "token",
+        dpopKey: await session.generateDpopKey(),
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+  // Two writes that both outlive their timeout, then a removal (the engine dropping the token)
+  // and a logout, all issued while the first write is still in flight.
+  await write();
+  await write();
+  await session.tokenStore.removeItem("k");
+  const reading = session.load().then(
+    () => undefined,
+    (error: Error) => error,
+  );
+  await expect(session.logout(() => session.tokenStore.clear())).rejects.toThrow(
+    "Session store timed out",
+  );
+  expect((await reading)?.message).toBe("Session store timed out");
+  expect(order).toEqual(["set started"]);
+  gates[0]!.resolve();
+  gates[1]!.reject(new Error("second write failed late"));
+  await vi.waitFor(() => expect(order.at(-1)).toBe("remove"));
+  expect(order).toEqual(["set started", "set finished", "set started", "remove", "get", "remove"]);
+  expect(stored.values.size).toBe(0);
+});
+
+test("a failure while sealing is reported as a fixed error and never breaks login", async () => {
+  const f = fixture();
+  const errors: unknown[] = [];
+  const encrypt = vi.spyOn(crypto.subtle, "encrypt");
+  encrypt.mockRejectedValueOnce(new Error("operation failed: secret-token-text"));
+  const auth = await forClientCredentials({
+    ...f.options,
+    onSessionStoreError: (error) => errors.push(error),
+  });
+  expect((await auth.fetch(f.op.root + "private")).status).toBe(200);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toBeInstanceOf(Error);
+  expect((errors[0] as Error).message).toBe("Session record could not be sealed");
+  expect((errors[0] as Error).cause).toBeUndefined();
+  expect(f.stored.values.size).toBe(0);
+  // Without an observer the failure is equally harmless.
+  encrypt.mockRejectedValueOnce(new Error("again"));
+  await expect(forClientCredentials(f.options)).resolves.toBeDefined();
+  expect(f.stored.values.size).toBe(0);
+});
+
+test.each([
+  ["longer than a restore accepts", "t".repeat(16 * 1024 + 1)],
+  ["very long", "t".repeat(400_000)],
+  ["not a b64token", "token,with=separators"],
+])("a token that is %s is used in memory and never stored", async (_name, token) => {
+  const f = fixture();
+  await forClientCredentials(f.options);
+  const errors: unknown[] = [];
+  const odd: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const response = await f.op.fetch(request);
+    if (request.url !== f.tokenEndpoint) return response;
+    return Response.json({ ...(await response.json()), access_token: token });
+  };
+  await forClientCredentials({
+    ...f.options,
+    fetch: odd,
+    onSessionStoreError: (error) => errors.push(error),
+  });
+  expect(f.stored.values.size).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("a token at the length limit is stored and restores", async () => {
+  const stored = recordingStore();
+  const session = createAgentSession({
+    store: stored.store,
+    issuer: "https://op.example/",
+    ...credentials,
+    clock: Date.now,
+  });
+  const accessToken = "t".repeat(16 * 1024);
+  await session.tokenStore.setItem("k", {
+    generation: 0,
+    value: {
+      accessToken,
+      dpopKey: await session.generateDpopKey(),
+      expiresAt: Date.now() + 60_000,
+    },
+  });
+  expect((await stored.only()).record.accessToken).toBe(accessToken);
+  expect((await session.load())?.accessToken).toBe(accessToken);
+});
+
+test("a client secret too short to seal with is never used to store or read a session", async () => {
+  const short = {
+    clientId: "short-agent",
+    clientSecret: "s".repeat(MIN_SEALING_SECRET_LENGTH - 1),
+  };
+  const op = createMockOp({ clientCredentials: short });
+  const stored = recordingStore({ issuer: op.issuer, ...short });
+  const errors: unknown[] = [];
+  const options = {
+    issuer: op.issuer,
+    ...short,
+    boundary: [op.root],
+    fetch: op.fetch,
+    sessionStore: stored.store,
+    onSessionStoreError: (error: unknown) => errors.push(error),
+  };
+  const auth = await forClientCredentials(options);
+  expect((await auth.fetch(op.root + "private")).status).toBe(200);
+  expect(errors.map((error) => (error as Error).message)).toEqual([
+    "The client secret is too short to seal a stored session",
+  ]);
+  expect(stored.values.size).toBe(0);
+  expect(stored.calls).not.toContain("set");
+  // A record someone sealed under the short secret is not opened either: no guessing oracle.
+  const { clientSecret: _secret, ...clear } = short;
+  stored.values.set("planted", {
+    version: 2,
+    kind: "client-credentials",
+    issuer: op.issuer,
+    ...clear,
+  });
+  const calls = stored.calls.length;
+  expect(await restoreClientCredentials(options)).toBeNull();
+  expect(stored.calls.length).toBe(calls);
+  await auth.logout();
+  // One character more is enough.
+  const enough = { clientId: "short-agent", clientSecret: "s".repeat(MIN_SEALING_SECRET_LENGTH) };
+  const other = createMockOp({ clientCredentials: enough });
+  stored.values.clear();
+  await forClientCredentials({ ...options, ...enough, fetch: other.fetch });
+  expect(stored.values.size).toBe(1);
+  expect(
+    await restoreClientCredentials({ ...options, ...enough, fetch: other.fetch }),
+  ).not.toBeNull();
+});
+
+test("the sealing key and the key material it is derived from are never extractable", async () => {
+  const importKey = vi.spyOn(crypto.subtle, "importKey");
+  const deriveKey = vi.spyOn(crypto.subtle, "deriveKey");
+  const seal = agentSessionSeal({
+    issuer: "https://op.example/",
+    clientId: "agent",
+    clientSecret: "a-long-enough-client-secret",
+  });
+  const record = await seal.seal({
+    accessToken: "token",
+    expiresAt: 1,
+    dpopKey: { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" },
+  });
+  expect(await seal.open(record)).not.toBeNull();
+  // Derived once, then reused.
+  expect(deriveKey).toHaveBeenCalledTimes(1);
+  expect(importKey).toHaveBeenCalledTimes(1);
+  expect(importKey.mock.calls[0]![0]).toBe("raw");
+  expect(importKey.mock.calls[0]![3]).toBe(false);
+  expect(deriveKey.mock.calls[0]![3]).toBe(false);
+  expect(deriveKey.mock.calls[0]![4]).toEqual(["encrypt", "decrypt"]);
+  const base = (await importKey.mock.results[0]!.value) as CryptoKey;
+  const key = (await deriveKey.mock.results[0]!.value) as CryptoKey;
+  expect(base.extractable).toBe(false);
+  expect(key.extractable).toBe(false);
+  expect(key.algorithm).toMatchObject({ name: "AES-GCM", length: 256 });
+  await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
 });
