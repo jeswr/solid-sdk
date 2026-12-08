@@ -67,6 +67,22 @@ const PENDING = `(async () => (await ${INTAKE}.getPending()).batches)()`;
 // The latest fixed poll label. Labels are source literals, so they are safe to print in CI logs.
 let lastWait = "";
 
+/** Every non-empty `failures` array in the report, keyed by its path (e.g. hostileFiles.native). */
+function checkFailures(value, path = "", out = {}) {
+  if (!value || typeof value !== "object") return out;
+  if (Array.isArray(value.failures) && value.failures.length)
+    out[path || "report"] = value.failures.map(String);
+  for (const [key, child] of Object.entries(value))
+    if (
+      key !== "failures" &&
+      key !== "steps" &&
+      child &&
+      typeof child === "object" &&
+      !Array.isArray(child)
+    )
+      checkFailures(child, path ? `${path}.${key}` : key, out);
+  return out;
+}
 async function poll(label, probe, timeout = 30000) {
   lastWait = label;
   const end = Date.now() + timeout;
@@ -306,8 +322,10 @@ async function trustedRun(tlsDir) {
       entry.lastWait = lastWait;
       entry.pages = await pageDiagnostics();
       // CI artifacts are not always reachable, so print the same fixed-label summary.
+      // Verdict failures are fixed labels plus CSP directive/origin pairs: safe to print.
+      const verdicts = checkFailures(report);
       console.log(
-        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, login, share, serverEvidence, pages: entry.pages })}`,
+        `MOB-07 diagnostics: ${JSON.stringify({ lastWait, verdicts, login, share, serverEvidence, pages: entry.pages })}`,
       );
       throw new Error(entry.error);
     }
