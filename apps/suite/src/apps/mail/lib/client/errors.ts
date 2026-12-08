@@ -1,10 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { MailError } from "../model";
 import { SearchQueryError } from "../search";
 export class MailFileError extends Error {
   readonly code = "unsupported-file";
-  constructor() {
-    super("Unzip your Takeout and choose the .mbox file inside");
+  constructor(message = "Choose an .mbox, .mbx or Takeout .zip mailbox export.") {
+    super(message);
     this.name = "MailFileError";
   }
 }
@@ -25,14 +26,4 @@ export function mailErrorMessage(error: unknown): string {
 }
 export function isMissing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "status" in error && error.status === 404;
-}
-export async function* fileChunks(
-  blob: Blob & { name?: string },
-  chunkSize = 64 * 1024,
-): AsyncGenerator<Uint8Array> {
-  if (blob.name?.toLowerCase().endsWith(".zip") || blob.type === "application/zip")
-    throw new MailFileError();
-  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new TypeError("Invalid chunk size");
-  for (let offset = 0; offset < blob.size; offset += chunkSize)
-    yield new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer());
 }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+export * from "./account.js";
 export * from "./attachment.js";
 export * from "./drafts.js";
 export * from "./folder.js";

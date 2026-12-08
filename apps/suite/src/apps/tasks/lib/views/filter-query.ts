@@ -2,6 +2,7 @@
 import { requireHttp } from "../model/rdf";
 import { addDays, localDayKey } from "./days";
 import { type LabelProject, labelUnion } from "./labels";
+import { matchesText } from "./search";
 import { taskDayKey } from "./today";
 import type { PriorityLevel, TaskView } from "./types";
 
@@ -101,11 +102,7 @@ export function filterTasks(
     if (query.projects?.length && !query.projects.includes(task.projectUrl)) return false;
     if (query.priorities?.length && !query.priorities.includes(task.priority)) return false;
     if (query.assignedToMe && task.assignee !== webId) return false;
-    if (
-      query.text &&
-      !`${task.title}\n${task.description ?? ""}`.toLowerCase().includes(query.text.toLowerCase())
-    )
-      return false;
+    if (query.text && !matchesText(task, query.text)) return false;
     if (
       query.labels?.length &&
       !labels.some((label) =>
