@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { DataFactory, type Store } from "n3";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { IndexedStore } from "../src/model/indexed-store.js";
 import { NamedValuesNode, readValue, SCHEMA, writeValue } from "../src/model/named-values.js";
 
@@ -130,6 +130,45 @@ it.each(
       root.dataset,
     );
   root.dataset.addQuad(root as never, predicate, borrowed?.entries[0] as never);
-  for (let read = 0; read < 3; read++)
+  for (let read = 0; read < 6; read++)
     expect(() => (root.live as Record<string, unknown>).amount).toThrow(/Duplicate parameter name/);
+});
+
+it.each(stores)("matches a blank-node entry among many same-named ones ($store store)", ({
+  dataset,
+}) => {
+  const root = NamedValuesNode.from({ label: "mine" }, "urn:example:root", dataset());
+  for (let index = 0; index < 12; index++)
+    NamedValuesNode.from({ amount: 100 + index }, `urn:example:other:${index}`, root.dataset);
+  // An entry named by a blank node whose label is also the value of an unrelated IRI.
+  const source = NamedValuesNode.from({ amount: 7 }, "urn:example:source", root.dataset);
+  const named = source.entries[0] as never as { value: string };
+  const blank = DataFactory.blankNode("entry");
+  for (const quad of root.dataset.getQuads(named as never, null, null, null))
+    root.dataset.addQuad(blank, quad.predicate, quad.object, quad.graph);
+  root.dataset.addQuad(root as never, DataFactory.namedNode(SCHEMA + "itemListElement"), blank);
+  for (let read = 0; read < 6; read++) {
+    const live = root.live as Record<string, unknown>;
+    expect(live.amount).toBe(7);
+    expect(live.label).toBe("mine");
+  }
+});
+
+it("reads a long list by index without re-reading the whole list", () => {
+  const values = Array.from({ length: 40 }, (_, index) => `item ${index}`);
+  const root = NamedValuesNode.from(values, "urn:example:root");
+  for (let index = 0; index < 12; index++)
+    NamedValuesNode.from(["a", "b", "c"], `urn:example:other:${index}`, root.dataset);
+  const live = root.live as unknown[];
+  const whole = vi.spyOn(root.dataset, "getQuads");
+  expect(live[2]).toBe("item 2");
+  const elements = whole.mock.calls.filter(
+    ([subject, predicate, object]) =>
+      (subject as { value?: string } | null)?.value === root.id &&
+      String((predicate as { value?: string } | null)?.value ?? predicate) ===
+        SCHEMA + "itemListElement" &&
+      object === null,
+  );
+  whole.mockRestore();
+  expect(elements).toEqual([]);
 });

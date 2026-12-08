@@ -10,7 +10,13 @@ import type { Json, JsonObject } from "../core/types.js";
 import { createHash } from "../platform/index.js";
 import { AWP } from "../profile/vocabulary.js";
 import { attachmentGraph, attachmentTerm } from "./attachments.js";
-import { containsObject, objectIdsAt, subjectsAt, termId } from "./indexed-store.js";
+import {
+  containsObject,
+  countObjectsAt,
+  objectIdsAt,
+  subjectsAt,
+  termId,
+} from "./indexed-store.js";
 import { RdfNode } from "./nodes.js";
 
 export const SCHEMA = "https://schema.org/";
@@ -81,13 +87,7 @@ export class NamedValuesNode extends RdfNode {
         throw new TypeError("Invalid array entry name");
       return names;
     };
-    const size = (graph: Store) =>
-      graph.countQuads(
-        this as never,
-        DataFactory.namedNode(SCHEMA + "itemListElement"),
-        null,
-        null,
-      );
+    const size = (graph: Store) => countObjectsAt(graph, this as never, SCHEMA + "itemListElement");
     // Indexed lookups keep iteration linear without caching a value or membership.
     // Every access still observes edits to the admitted store and attachment graph.
     const entryFor = (name: string): NamedValueNode | undefined => {
