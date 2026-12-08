@@ -7826,8 +7826,8 @@ importers:
         specifier: 7.2.0
         version: 7.2.0(jiti@2.7.0)
       '@sparq-org/solid-server':
-        specifier: 0.1.6
-        version: 0.1.6
+        specifier: 0.1.8
+        version: 0.1.8
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -12873,8 +12873,8 @@ packages:
   '@solidlab/policy-engine@0.0.2':
     resolution: {integrity: sha512-kWWNMXwxIVOTkgCOa5EEiO5um98cJZ0hREu6LKe3O/7O0BZ5XkeYfsZWuHbtgwXR+vblkRkQ7EBQffkNAjT/JA==}
 
-  '@sparq-org/solid-server@0.1.6':
-    resolution: {integrity: sha512-BwXsyX6QrlxRbVwoGociCFpLbhj7/myJmpJBaeS2ylGIcU9a2QZOz/3Tdh5FbSpkNHKziiS/ZmabxgjH9DNw0g==}
+  '@sparq-org/solid-server@0.1.8':
+    resolution: {integrity: sha512-U9zK2lVq5FsP7EXv3ZkzLJJAhgu5eDe7qOarN8pI4eaUO7ywJv6JcIMiX4FmL58oVoZj3cYiHRLcb2IOzE5KFg==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -29672,7 +29672,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@sparq-org/solid-server@0.1.6':
+  '@sparq-org/solid-server@0.1.8':
     dependencies:
       '@solid/access-token-verifier': 2.1.2
     transitivePeerDependencies:

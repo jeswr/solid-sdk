@@ -145,11 +145,15 @@ Current integration limitations:
   SC-RDF-not-rdf assertion remains a failure; server errors are not accepted as `not-rdf`.
   Thus the full CSS target is not yet green, although the T-081 scenarios pass. SDK/server
   negotiation policy needs a separate decision; this lane does not change production behavior.
-- Pinned `@sparq-org/solid-server@0.1.6` starts with no root. The target provisions it with a real
+- Pinned `@sparq-org/solid-server@0.1.8` starts with no root. The target provisions it with a real
   conditional PUT. Its subsequent HEAD has LDP/ACL links but no storage-description, LWS storage
   or Updates-Via discovery link. The public `createPodClient` fails with `no-storage-link`.
   Supplying a storage-description Link on root PUT is ignored by this server. No discovery
   headers, advertisements or backend selection are fabricated to make the target pass.
+  The bump from 0.1.6 (rerun 2026-12-08) did not change this: the WASM dispatcher's root PUT and
+  HEAD differ only in ETag format, and `start` still fails with `start-failed:no-storage-link`.
+  0.1.8 adds native Solid/LWS modes, but their platform packages are not on npm, so only the
+  WASM mode can run from an install.
 - T-080's requested sparq-solid `requires:['move']` skip conflicts with the stacked SDK and
   ADR-009 D3: Solid move is always available as copy/delete emulation. The harness preserves
   that contract. The real `target-lacks:move` skip is exercised on memory-lws and on synthetic
