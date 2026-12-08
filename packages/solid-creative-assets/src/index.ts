@@ -36,6 +36,12 @@ export {
   serializeProjectDocument,
 } from "./documents.js";
 export {
+  type AssetDocumentPatch,
+  type AssetEditRefusal,
+  AssetEditRefusedError,
+  editAssetDocument,
+} from "./edit.js";
+export {
   CLASSES,
   FRAGMENTS,
   LEGACY_CLASSES,

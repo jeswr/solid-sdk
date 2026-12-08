@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // Solid mutations (ADR-003 §6, T-022); the read side stays in solid-backend.ts.
 import type { DatasetCore, Quad } from "@jeswr/fetch-rdf";
@@ -780,7 +781,7 @@ export function solidWrites(
           throw new TypeError("title must be a string");
         return { ...op, anchor, rel };
       });
-      const document = await client().metadata(dest);
+      const document = await client().metadata(dest, { signal: opts.signal });
       const metadataUrl = target("PATCH", document.url);
       checkEtag("PATCH", metadataUrl, document.etag, opts.ifMatch);
       const original = document.raw as DatasetCore;
@@ -818,10 +819,10 @@ export function solidWrites(
         "PATCH",
         metadataUrl,
         { "Content-Type": "text/n3", "If-Match": opts.ifMatch },
-        undefined,
+        opts.signal,
         await buildN3Patch({ inserts, deletes }),
       );
-      return { etag: await etag(metadataUrl, response.headers.get("etag")) };
+      return { etag: await etag(metadataUrl, response.headers.get("etag"), opts.signal) };
     },
   };
   return writes;

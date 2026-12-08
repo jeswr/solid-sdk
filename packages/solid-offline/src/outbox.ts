@@ -697,12 +697,11 @@ async function serializeRdf(
     if (
       typeof value !== 'string' ||
       !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) ||
-      [...value].some(
-        (c) =>
-          (c.codePointAt(0) ?? 0) <= 32 ||
-          '<>"{}|^`\\'.includes(c) ||
-          ((c.codePointAt(0) ?? 0) >= 0xd800 && (c.codePointAt(0) ?? 0) <= 0xdfff),
-      )
+      // Each spread element is one non-empty code point, so codePointAt(0) is defined.
+      [...value].some((c) => {
+        const code = c.codePointAt(0) as number;
+        return code <= 32 || '<>"{}|^`\\'.includes(c) || (code >= 0xd800 && code <= 0xdfff);
+      })
     ) {
       throw new TypeError('[solid-offline] queued RDF requires safe absolute IRIs');
     }
@@ -790,6 +789,8 @@ async function serializeRdf(
   return new Promise((resolve, reject) => {
     const writer = new Writer({ format: 'Turtle' });
     writer.addQuads(safe);
+    // n3's string writer never reports an error; keep propagating one should that change.
+    /* v8 ignore next */
     writer.end((error, result) => (error ? reject(error) : resolve(result)));
   });
 }
@@ -933,7 +934,10 @@ export function createOutbox(options: {
     });
     malformed = loaded.filter((record) => !envelope(record));
     records = loaded.filter(envelope);
-    records.sort((a, b) => a.item.createdAt - b.item.createdAt || (a.order ?? 0) - (b.order ?? 0));
+    // `order` is the store's auto-increment key path, so every loaded record carries it.
+    records.sort(
+      (a, b) => a.item.createdAt - b.item.createdAt || (a.order as number) - (b.order as number),
+    );
   }
 
   function emit(event: 'change' | 'conflict'): void {
@@ -1407,8 +1411,7 @@ export function createOutbox(options: {
           const container = request.container ?? (await storage.parentOf(request.url));
           if (!container) throw new Error('[solid-offline] conflict has no parent container');
           const original =
-            item.name ??
-            decodeURIComponent(new URL(item.url).pathname.split('/').pop() ?? 'resource');
+            item.name ?? decodeURIComponent(new URL(item.url).pathname.split('/').pop() as string);
           const dot = original.lastIndexOf('.');
           const stem = dot > 0 ? original.slice(0, dot) : original;
           const ext = dot > 0 ? original.slice(dot) : '';

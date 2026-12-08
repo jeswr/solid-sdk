@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 /**
  * `solid-offline/react` — THIN React hooks (P5).
@@ -67,7 +68,7 @@ export function useOfflineStatus(
 
   const ownedRef = useRef<OfflineStatusSurface | undefined>(undefined);
   if (!provided && !ownedRef.current) {
-    ownedRef.current = createStatusSurface(optionsRef.current ?? {});
+    ownedRef.current = createStatusSurface(optionsRef.current);
   }
   const surface = provided ?? (ownedRef.current as OfflineStatusSurface);
 
@@ -213,6 +214,8 @@ export function useOfflineResource<T = Response>(
 
   // Track connectivity for the `online` flag.
   useEffect(() => {
+    // react-dom always has a window here; the guard keeps window-less renderers safe.
+    /* v8 ignore next */
     if (typeof window === 'undefined') return;
     const on = () => setOnline(true);
     const off = () => setOnline(false);

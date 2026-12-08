@@ -368,3 +368,25 @@ it.each([
   expect(h.cache.size).toBe(0);
   expect(await h.meta.getByUrl(URL_A)).toEqual([]);
 });
+
+// AUTHORED-BY Claude Opus 5.5
+describe('request cache mode without a Cache-Control header', () => {
+  it("adds Cache-Control: no-cache to the unconditional refetch of a cache: 'no-cache' read", async () => {
+    const h = await harness([
+      () => turtleResponse('<#stale-noetag> .'),
+      () => notModifiedResponse(),
+      (req) => {
+        expect(req.headers.get('cache-control')).toBe('no-cache');
+        return turtleResponse('<#fresh> .', { etag: '"v2"' });
+      },
+    ]);
+    const first = await handleFetch(makeGet(URL_A), h.deps);
+    await first.revalidation;
+    const req = new Request(URL_A, { headers: { accept: 'text/turtle' }, cache: 'no-cache' });
+    expect(req.headers.has('cache-control')).toBe(false);
+    const result = await handleFetch(req, h.deps);
+    expect(result.source).toBe('request-no-cache-revalidated');
+    expect(await result.response.text()).toBe('<#fresh> .');
+    expect(h.calls).toHaveLength(3);
+  });
+});

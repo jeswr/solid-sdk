@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { wacUserAllow } from "@jeswr/storage-client";
 import { Agent } from "@solid/object";
 import type { RdfIO } from "../model/io";
 import { DataFactory, documentUrl, NS, node, requireHttp } from "../model/rdf";
@@ -73,9 +74,14 @@ export async function discoverIssues(
   for (const root of roots) urls.add(new URL("issue-tracker/tracker.ttl", root).href);
   return [...urls];
 }
+/**
+ * Whether a tracker resource's `WAC-Allow` lets the signed-in agent write (or append). A missing
+ * header (some ACP servers expose no WAC hints) and the anonymous-looking view are not denials;
+ * a header with no `user` grant or a malformed one is. The pod still enforces every write.
+ */
 export function allowsWrite(header: string | null, append = false): boolean {
-  if (header === null) return true; // Some ACP servers do not expose WAC hints.
-  const modes =
-    /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(header)?.[1]?.toLowerCase().split(/\s+/) ?? [];
-  return modes.includes("write") || (append && modes.includes("append"));
+  if (header === null) return true;
+  const allow = wacUserAllow(header);
+  if (allow.state === "unknown") return true;
+  return allow.state === "known" && (allow.write || (append && allow.append));
 }

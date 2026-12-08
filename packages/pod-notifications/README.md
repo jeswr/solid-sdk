@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/pod-notifications
 
@@ -80,7 +81,8 @@ transport (`websocket`, `sse`, `webhook-relay`, `legacy-ws`,
 
 Push channels rediscover through the storage-client public `createPodClient` API with
 a fresh metadata cache on each attempt. Solid sends an authenticated `application/ld+json`
-POST per topic, using the notifications context and the advertised WebSocketChannel2023 IRI.
+POST per topic, using the Solid Notifications Protocol context
+(`https://www.w3.org/ns/solid/notification/v1`) and the advertised WebSocketChannel2023 IRI.
 LWS sends one `application/lws+json` WebSocketSubscription with all deduplicated topics and
 a 24-hour expiry. Optional Solid `state`, `rate` and `endAt` fields are omitted. The
 returned `receiveFrom` opens a plain WebSocket without a subprotocol or auth headers.
@@ -252,7 +254,8 @@ The adapter pins discovery to the expected protocol/storage, scopes topics to th
 restricts service and deletion URLs to the storage origin and advertised service path, refuses
 redirects and cookies, caps responses at 64 KiB and setup/cleanup at ten seconds. Solid RDF uses direct
 `@rdfjs/wrapper` vocabulary accessors and `n3.Writer`, with no handwritten model class; only the
-bundled W3C notification context is allowed. Server expiry and topic/inbox binding are validated.
+bundled W3C notification context is allowed (`.../solid/notification/v1`, and the older
+`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated.
 Failed setup attempts roll back validated channels. Removal validates the entire batch before
 DELETE, accepts 404/410, skips expired channels, and rejects failures so callers retain metadata
 for retries. The caller owns renewal and bounded cleanup signals.

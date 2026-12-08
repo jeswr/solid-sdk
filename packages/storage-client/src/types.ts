@@ -247,11 +247,19 @@ export interface StorageClient {
     url: string,
     opts?: { ifMatch?: string; recursive?: boolean; signal?: AbortSignal },
   ): Promise<void>;
-  metadata(url: string): Promise<Metadata>;
+  /** Abort rejects with a non-retryable `network` StorageError whose `cause` is the abort reason. */
+  metadata(url: string, opts?: { signal?: AbortSignal }): Promise<Metadata>;
+  /**
+   * Read-modify-write of the metadata document. The signal is checked before, and passed to,
+   * every request of the flow. An abort before the PATCH is sent rejects without writing. An
+   * abort while the PATCH is in flight rejects, and the write may or may not have been applied.
+   * Once the PATCH response has arrived the call resolves; if the response carried no ETag and
+   * the signal has fired, the follow-up HEAD is skipped and `etag` is `null`.
+   */
   setMetadata(
     url: string,
     ops: readonly MetadataOp[],
-    opts: { ifMatch: string },
+    opts: { ifMatch: string; signal?: AbortSignal },
   ): Promise<{ etag: string | null }>;
 
   /** Path helpers that respect the backend's containment model. LWS: `up` link (HEAD if unknown); Solid: path arithmetic. */

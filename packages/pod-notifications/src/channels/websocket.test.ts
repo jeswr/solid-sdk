@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import * as storageModule from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, expect, test, vi } from "vitest";
@@ -152,7 +153,7 @@ test("Solid discovers, subscribes once per unique topic/hot resource and normali
   expect(f.posts()).toHaveLength(2);
   expect(f.posts().map(([, init]) => JSON.parse(init?.body as string))).toEqual(
     [f.root, `${f.root}note`].map((topic) => ({
-      "@context": ["https://www.w3.org/ns/solid/notifications-context/v1"],
+      "@context": ["https://www.w3.org/ns/solid/notification/v1"],
       type: "http://www.w3.org/ns/solid/notifications#WebSocketChannel2023",
       topic,
     })),
