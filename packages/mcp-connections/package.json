@@ -55,8 +55,8 @@
     "@biomejs/biome": "^2.5.1",
     "@types/n3": "^1.26.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
-    "@vitest/coverage-v8": "4.1.11",
+    "vitest": "^4.1.12",
+    "@vitest/coverage-v8": "4.1.12",
     "@jeswr/federation-codegen": "workspace:*"
   },
   "engines": {

@@ -495,9 +495,9 @@ cover this, and the access-control SKILL is updated. See
 
 - **fast-uri, ip-address, nanoid, postcss.** Updated by the supervisor before this phase.
 - **undici** (the only high advisory, and loaded by the pilot at import):
-  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.10.2"}}` and
+  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.12.2"}}` and
     applies to every guarded-fetch instance (4);
-  - undici 8.10.2 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
+  - undici 8.12.2 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
   - guarded-fetch uses only `Agent`, `buildConnector` and `fetch`.
     `src/guarded-fetch-undici.test.ts` pins the loaded version and exercises all three against
     a 127.0.0.1 server: a pinned request, loopback refusal without the hatch, and a followed
