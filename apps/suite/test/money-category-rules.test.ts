@@ -318,7 +318,7 @@ describe("categorisation rules", () => {
     expect(ruleMatches(rules, iriCategories, stale).get(G)).toHaveLength(2);
     const s2 = stale.find((row) => row.description === "Tesco 2") as Transaction;
     await updateTransaction(c, s2, { ...s2, category: T });
-    expect(await categoriseByRules(c, rules, iriCategories)).toBe(1);
+    expect(await categoriseByRules(c, rules, iriCategories)).toEqual({ filed: 1, skipped: 0 });
     const byDescription = Object.fromEntries(
       (await allTransactions(c)).map((row) => [row.description, row.category]),
     );
@@ -328,7 +328,7 @@ describe("categorisation rules", () => {
       "Tesco 3": F,
     });
     // Running it again has nothing left to do.
-    expect(await categoriseByRules(c, rules, iriCategories)).toBe(0);
+    expect(await categoriseByRules(c, rules, iriCategories)).toEqual({ filed: 0, skipped: 0 });
     // A row filed elsewhere after the ledger was read is left alone.
     await add("s4", "Tesco 4", "2026-11-01T00:00:00Z");
     const shard = storeOf(c).resolve("transactions/2026-11.ttl");
@@ -343,7 +343,7 @@ describe("categorisation rules", () => {
         return c.fetch(input, init);
       },
     };
-    expect(await categoriseByRules(racing, rules, iriCategories)).toBe(0);
+    expect(await categoriseByRules(racing, rules, iriCategories)).toEqual({ filed: 0, skipped: 0 });
     expect(
       (await allTransactions(c)).find((value) => value.description === "Tesco 4")?.category,
     ).toBe(F);

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button, EmptyState, ErrorState, IconButton, Input } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -92,8 +92,17 @@ export function RulesScreen() {
   };
   const apply = () =>
     void money.mutate(async () => {
-      const filed = await categoriseByRules(money.session, money.rules, money.categories);
-      setAnnouncement(`Categorised ${count(filed, "transaction")}`);
+      const { filed, skipped } = await categoriseByRules(
+        money.session,
+        money.rules,
+        money.categories,
+      );
+      // Rows holding links Money can't read, or older transfer records, are never filed.
+      const left = skipped
+        ? `Skipped ${count(skipped, "matching transaction")} that Money can't change; repair in the pod first.`
+        : "";
+      setAnnouncement(`Categorised ${count(filed, "transaction")}. ${left}`.trim());
+      if (skipped) toast.warning(left);
     });
   const openDraft = (value: Draft) => {
     setError(undefined);
