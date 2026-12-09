@@ -185,7 +185,8 @@ across retries (2,000,000 identifiers / 16 MiB UTF-8 text). Never save a journal
 `JOURNAL_PERSIST_LIMITS` bounds the over-estimated serialised size and quad count, and a journal past it stops
 writing (keeping the last saved checkpoint). A resumed completed ID is exempt from item accounting once per run;
 repeats are charged. Spotify's 401 refresh is shared on its own controller: each waiter's signal cancels only its
-wait, and the refresh aborts when every cancellable waiter has left. Test consecutive request-, item-, byte- and
+wait, and the refresh aborts when every cancellable waiter has left; an aborted refresh re-checks its signal after
+the transport answers and after the body is read, so a late answer never stores or reports a token. Test consecutive request-, item-, byte- and
 duration-capped runs, incomplete message retries and final removal of vanished mail.
 
 Successful Drive media/export copies consume the independent per-file cap rather than the run byte budget, because

@@ -398,4 +398,81 @@ describe("Spotify refresh bookkeeping", () => {
     expect(refreshes).toHaveLength(2);
     expect(onToken).toHaveBeenCalledOnce();
   });
+  it.each([
+    ["answers", "headers"],
+    ["finishes its body", "body"],
+  ] as const)("ignores an abandoned refresh that %s after a newer one stored its token", async (_name, late) => {
+    const refreshes: PromiseWithResolvers<Response>[] = [];
+    const sent: { url: string; authorization: string | null; refreshToken: string | null }[] = [];
+    const transport = vi.fn<typeof fetch>(async (input, init) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      const refreshToken =
+        String(input) === TOKEN
+          ? new URLSearchParams(String(init?.body)).get("refresh_token")
+          : null;
+      sent.push({ url: String(input), authorization, refreshToken });
+      if (String(input) === TOKEN) {
+        // This transport ignores cancellation, so an abandoned refresh settles on its own time.
+        const pending = Promise.withResolvers<Response>();
+        refreshes.push(pending);
+        return pending.promise;
+      }
+      return refused.has(String(authorization)) ? response(401) : response(200, { ok: true });
+    });
+    const refused = new Set(["Bearer fixture-old"]);
+    const onToken = vi.fn();
+    const auth = createSpotifySourceAuth({
+      clientId: "fixture-client",
+      token,
+      fetch: transport,
+      onToken,
+    });
+    const stale = { access_token: "fixture-at1", refresh_token: "fixture-rt1" };
+    let finishBody = () => {};
+    const first = new AbortController();
+    const abandoned = auth.fetch(API, { signal: first.signal });
+    await vi.waitFor(() => expect(refreshes).toHaveLength(1));
+    if (late === "body") {
+      // The answer arrives in time; its body is still being read when the refresh is abandoned.
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          finishBody = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(stale)));
+            controller.close();
+          };
+        },
+      });
+      refreshes[0]?.resolve(new Response(body, { status: 200 }));
+    }
+    await settled();
+    first.abort(new Error("first left"));
+    await expect(abandoned).rejects.toThrow("first left");
+    const second = auth.fetch(API);
+    await vi.waitFor(() => expect(refreshes).toHaveLength(2));
+    refreshes[1]?.resolve(
+      response(200, { access_token: "fixture-at2", refresh_token: "fixture-rt2" }),
+    );
+    expect((await second).status).toBe(200);
+    expect(onToken).toHaveBeenCalledOnce();
+    // The abandoned refresh now succeeds with tokens the provider has since rotated away.
+    if (late === "body") finishBody();
+    else refreshes[0]?.resolve(response(200, stale));
+    await settled();
+    expect(onToken).toHaveBeenCalledOnce();
+    expect(onToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accessToken: "fixture-at2", refreshToken: "fixture-rt2" }),
+    );
+    // Requests still carry the newer access token, and the next refresh its refresh token.
+    expect((await auth.fetch(API)).status).toBe(200);
+    expect(sent.at(-1)?.authorization).toBe("Bearer fixture-at2");
+    refused.add("Bearer fixture-at2");
+    const third = auth.fetch(API);
+    await vi.waitFor(() => expect(refreshes).toHaveLength(3));
+    expect(sent.at(-1)?.refreshToken).toBe("fixture-rt2");
+    refreshes[2]?.resolve(response(200, { access_token: "fixture-at3" }));
+    expect((await third).status).toBe(200);
+    expect(sent.at(-1)?.authorization).toBe("Bearer fixture-at3");
+    expect(sent.some(({ authorization }) => authorization === "Bearer fixture-at1")).toBe(false);
+    expect(sent.some(({ refreshToken }) => refreshToken === "fixture-rt1")).toBe(false);
+  });
 });

@@ -92,6 +92,9 @@ export function createSpotifySourceAuth(options: {
         client_id: options.clientId,
       }),
     });
+    // A transport may ignore its signal and answer an abandoned refresh late: by then a newer
+    // refresh may have stored its token, which this one must not replace or report.
+    signal.throwIfAborted();
     if (!response.ok)
       throw new IntegrationAuthError("spotify", "exchange-failed", "Spotify token refresh failed.");
     const json = (await readJson(response, "spotify", TOKEN_ENDPOINT, MAX_TOKEN_BYTES).catch(
@@ -108,6 +111,7 @@ export function createSpotifySourceAuth(options: {
       refresh_token?: unknown;
       expires_in?: unknown;
     };
+    signal.throwIfAborted();
     if (!json || typeof json.access_token !== "string" || !json.access_token.trim())
       throw new IntegrationAuthError(
         "spotify",
