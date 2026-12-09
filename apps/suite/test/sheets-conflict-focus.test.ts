@@ -138,21 +138,49 @@ it("opens online with a visible durability note when IndexedDB is denied and sti
   }
 });
 
-it("loads the remote snapshot into a mounted engine and returns conflict focus to File", async () => {
-  const { book, remote, entry } = await conflict();
+it("remounts a logged grid on the remote snapshot (never engine.load) and returns conflict focus to File", async () => {
+  const { service, book, remote, entry } = await conflict();
+  const collaborate = vi.spyOn(service, "collaborate");
   const editor = await mount(h(SheetEditor, { container: book.container }));
   await act(async () => {
     await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
   });
   const engine = await mocks.mount.mock.results[0]?.value;
+  const first = mocks.mount.mock.calls[0]?.[1].collaboration;
+  if (!first) throw new Error("Missing collaboration");
   expect(mocks.mount.mock.calls[0]?.[1].commentsLoading).toBe(true);
   expect(document.activeElement?.textContent).toBe("Load their version");
   await click(button(document, "Load their version"));
-  expect(engine.load).toHaveBeenCalledWith(remote, entry.workbook.version.snapshotEtag);
-  expect(engine.snapshot()).toEqual(remote);
+  // sst-a4v3: loading in place under the same instance id would reconcile their snapshot
+  // against a log that may not have pulled their updates yet. Remount on a fresh read.
+  await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2));
+  expect(engine.load).not.toHaveBeenCalled();
+  expect(engine.dispose).toHaveBeenCalledOnce();
+  const options = mocks.mount.mock.calls[1]?.[1];
+  expect(options?.snapshot).toEqual(remote);
+  expect(options?.workbookRevision).toBe(entry.workbook.version.snapshotEtag);
+  expect(options?.collaboration).toBeDefined();
+  expect(options?.collaboration).not.toBe(first);
+  expect(collaborate).toHaveBeenCalledTimes(2);
   expect(entry.workbook.snapshot).toEqual(remote);
   expect(entry.status).toBe("saved");
   await vi.waitFor(() => expect(document.activeElement).toBe(button(editor.host, "File")));
+  await editor.unmount();
+});
+
+it("still loads in place when the mounted grid has no cell log", async () => {
+  const { service, book, remote, entry } = await conflict();
+  vi.spyOn(service, "collaborate").mockResolvedValue(undefined as never);
+  const editor = await mount(h(SheetEditor, { container: book.container }));
+  await act(async () => {
+    await vi.waitFor(() => expect(mocks.mount).toHaveBeenCalled());
+  });
+  const engine = await mocks.mount.mock.results[0]?.value;
+  expect(mocks.mount.mock.calls[0]?.[1].collaboration).toBeUndefined();
+  await click(button(document, "Load their version"));
+  expect(engine.load).toHaveBeenCalledWith(remote, entry.workbook.version.snapshotEtag);
+  expect(mocks.mount).toHaveBeenCalledOnce();
+  expect(entry.status).toBe("saved");
   await editor.unmount();
 });
 

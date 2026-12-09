@@ -210,6 +210,11 @@ Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each 
 allowing chart sources and comment anchors to follow the missing structural edits.
 CSV and JSON-LD projections continue to come from the merged engine snapshot.
 The snapshot and other metadata retain their existing If-Match/412 conflict flow.
+"Load their version" never loads the other snapshot into a grid bound to the log: it
+remounts the grid, so the old collaboration flushes and a new one reads the whole log
+before mounting on their snapshot. Their sheet list, charts and other snapshot-only state
+replace yours; cells show the merged log, which already holds your sent cell edits
+(Yjs has no per-client revert). Only a grid without a log loads the snapshot in place.
 
 Remote changes run as `fromCollab` Univer mutations, through the same chart/comment
 structural pipeline, without adding undo entries or echoing updates. Local collaborative
