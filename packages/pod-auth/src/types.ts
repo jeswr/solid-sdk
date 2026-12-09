@@ -253,6 +253,8 @@ export interface PodAuth {
    * Solid-OIDC DPoP credentials; they never broaden `fetch`, grant storage access, run LWS/UMA
    * exchange or start sign-in. LWS sessions and agents reject extra origins. Redirects from extra
    * resources are refused. Handles expire on logout or a transition from Solid-OIDC to LWS.
+   * With extra origins, the handle's other (pod) requests keep normal routing but never interact,
+   * as with `nonInteractiveFetch`: they return the challenged 401 instead of starting sign-in.
    */
   fetchFor(account: FetchAccount, options?: FetchForOptions): typeof fetch;
   /**

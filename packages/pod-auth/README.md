@@ -95,7 +95,9 @@ endpoints advertised by its OIDC issuer are excluded, including endpoints on oth
 requests with query parameters. Extra resources reuse its existing
 Solid-OIDC access token, DPoP key and refresh rotation, refuse redirects and omit cookies; they
 never start sign-in or perform LWS/UMA exchange. No tokens are returned to the application.
-Ordinary pod URLs retain their usual provider routing. The extra origins do not change
+Ordinary pod URLs retain their usual provider routing, but non-interactively, as
+`nonInteractiveFetch` does: a storage context without a session returns its challenged 401
+instead of opening `ui.getWebId`, `ui.chooseIssuer` or `ui.getCode`. The extra origins do not change
 `auth.fetch`, storage discovery or `Identity.storages`. A scoped handle becomes unusable after
 logout, including another tab's logout, even if the same account signs in again. Obtain a new
 handle after restore/login. Omitting the options retains the normal boundary with the same

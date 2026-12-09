@@ -929,9 +929,13 @@ export function createProviders(
         const body = init?.body;
         const request = new Request(input, init);
         const replay = body instanceof Blob ? { body } : undefined;
-        // Keep normal pod routing. Auxiliary servers refuse every redirect, including before a 401,
-        // so application-supplied headers such as Installation-Proof cannot cross origins either.
-        if (!resources.allows(request.url)) return await manager.fetch(request, replay);
+        // Keep normal pod routing, but never interactively: a pinned handle is background work
+        // and must not open a picker or an authorization for a context without a session; it
+        // returns the challenged 401 instead. Auxiliary servers refuse every redirect, including
+        // before a 401, so application-supplied headers such as Installation-Proof cannot cross
+        // origins either.
+        if (!resources.allows(request.url))
+          return await manager.client.fetch(request, replay, { interactive: false });
         const metadata = await asFor(selected).getAuthorizationServer(
           new Request(target.url, { signal: request.signal }),
         );
