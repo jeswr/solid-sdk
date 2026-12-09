@@ -22,6 +22,7 @@ const ACL_URL = `${RES}.acl`;
 const OWNER = "https://pod.example/alice/profile/card#me";
 const BOB = "https://pod.example/bob/profile/card#me";
 const CAROL = "https://pod.example/carol/profile/card#me";
+const DAVE = "https://pod.example/dave/profile/card#me";
 const TEAM = `${TRACKER}tracker.ttl#team`;
 
 const ACL = "http://www.w3.org/ns/auth/acl#";
@@ -37,17 +38,25 @@ interface Call {
 const rootAcl = `@prefix acl: <${ACL}>.
 <${POD}.acl#owner> a acl:Authorization; acl:agent <${OWNER}>; acl:accessTo <${POD}>; acl:default <${POD}>;
   acl:mode acl:Read, acl:Write, acl:Control.`;
+/** A fresh ACP pod root: the owner controls the root and, through member controls, everything in it. */
+const rootAcr = `@prefix acl: <${ACL}>. @prefix acp: <http://www.w3.org/ns/solid/acp#>.
+<${POD}.acr> a acp:AccessControlResource; acp:resource <${POD}>;
+  acp:accessControl <${POD}.acr#control>; acp:memberAccessControl <${POD}.acr#control>.
+<${POD}.acr#control> a acp:AccessControl; acp:apply <${POD}.acr#owner>.
+<${POD}.acr#owner> a acp:Policy; acp:allow acl:Read, acl:Write, acl:Control; acp:allOf <${POD}.acr#match>.
+<${POD}.acr#match> a acp:Matcher; acp:agent <${OWNER}>.`;
+
 /**
- * A stateful in-memory WAC pod: every non-ACL resource advertises `<url>.acl`
+ * A stateful in-memory WAC (or, with `.acr`, ACP) pod: every non-ACL resource advertises `<url>.acl`
  * as its `rel="acl"` document; ACL documents carry ETags and PUTs enforce
  * If-Match / If-None-Match: * like CSS. The pod root carries the owner's
  * inheritable control, as a fresh CSS pod does.
  */
-function aclPod(acls: Record<string, string> = {}) {
+function aclPod(acls: Record<string, string> = {}, suffix: ".acl" | ".acr" = ".acl") {
   const docs = new Map<string, { body: string; etag: string }>();
   let version = 0;
   const put = (url: string, body: string) => docs.set(url, { body, etag: `"${++version}"` });
-  put(`${POD}.acl`, rootAcl);
+  put(`${POD}${suffix}`, suffix === ".acl" ? rootAcl : rootAcr);
   for (const [url, body] of Object.entries(acls)) put(url, body);
   const calls: Call[] = [];
   let failNextPut = false;
@@ -61,11 +70,11 @@ function aclPod(acls: Record<string, string> = {}) {
       headers,
       body: typeof init.body === "string" ? init.body : undefined,
     });
-    const isAcl = url.endsWith(".acl");
+    const isAcl = url.endsWith(suffix);
     if (method === "HEAD") {
       return new Response(null, {
         status: 200,
-        headers: isAcl ? {} : { link: `<${url}.acl>; rel="acl"` },
+        headers: isAcl ? {} : { link: `<${url}${suffix}>; rel="acl"` },
       });
     }
     const doc = docs.get(url);
@@ -464,6 +473,28 @@ describe("sharing via @jeswr/pod-access/roles (WAC)", () => {
       expect(modesOf(pod.acl(ACL_URL), ACL_URL, CAROL, RES)).toEqual(["Read"]);
       expect(modesOf(pod.acl(BadAcl), BadAcl, BOB, Bad)).toEqual([]);
       expect(pod.puts().some((p) => p.url === BadAcl)).toBe(false);
+    });
+
+    it("writes no per-issue grant on ACP, where the tracker's member access already reaches (sst-2gi7)", async () => {
+      const pod = aclPod({}, ".acr");
+      await assignRole(TRACKER, OWNER, BOB, "editor", pod.impl);
+      // An issue shared on its own: ACP reports every resource as governed by its own ACR.
+      await assignRole(RES, OWNER, CAROL, "viewer", pod.impl);
+      const before = pod.puts().length;
+      await assignRole(TRACKER, OWNER, DAVE, "viewer", pod.impl);
+      const writes = pod.puts().length;
+      expect(writes).toBe(before + 1);
+      const share = { trackerUrl: TRACKER, newGrantee: true };
+      await extendCopiedAccess([RES], OWNER, DAVE, "viewer", share, pod.impl);
+      await extendCopiedAccess(
+        [RES],
+        OWNER,
+        BOB,
+        "admin",
+        { ...share, newGrantee: false },
+        pod.impl,
+      );
+      expect(pod.puts()).toHaveLength(writes);
     });
 
     it("removes a copied partial grant when lowering rather than rounding it up", async () => {

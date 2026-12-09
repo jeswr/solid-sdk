@@ -324,7 +324,9 @@ const principalKey = (agent: AgentRef) => JSON.stringify(agent);
  * - A new grantee is written only into a member whose own ACL still mirrors the tracker: it
  *   grants every principal the tracker passes to its members (other than this person) at least
  *   the same modes. A member restricted below the tracker is left alone.
- * - Members that only inherit are skipped: the tracker grant already reaches them.
+ * - Members that only inherit, and members where any access still reaches from an ancestor (as on
+ *   ACP, whose member controls compose with a resource's own access control resource, so every
+ *   resource reports its own document), are skipped: the tracker grant already reaches them.
  *
  * Partial failures continue and then throw {@link PartialSharingError}; retrying finishes the rest.
  */
@@ -360,6 +362,8 @@ export async function extendCopiedAccess(
         const access = await readAccessModes(url, options);
         if (access.governedBy !== url) return;
         const { grants } = await readGrants(url, options);
+        // Access still reaches this member from an ancestor, so the tracker grant does too.
+        if (grants.some((g) => g.inherited)) return;
         const isPerson = (agent: AgentRef) => agent.type === "webid" && agent.id === webId;
         const held = grants.find((g) => isPerson(g.agent));
         if (held) {
