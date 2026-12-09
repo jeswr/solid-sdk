@@ -105,6 +105,23 @@ describe("purging unscoped fired reminders", () => {
     expect(await store(bob).claim("reminder-key")).toBe(false);
   });
 
+  it("sign-out neither opens nor creates the database when it does not exist (sst-1wq3)", async () => {
+    // fake-indexeddb schedules its requests with setImmediate, which fake timers stop; an
+    // open request would never settle here, as in the shell's sign-out tests.
+    vi.useFakeTimers();
+    try {
+      const factory = new IDBFactory();
+      const open = vi.spyOn(factory, "open");
+      await clearFiredRemindersFor("https://pod.test/alice/profile/card#me", {
+        indexedDB: factory,
+      });
+      expect(open).not.toHaveBeenCalled();
+      expect(await factory.databases()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     "error",
     "abort",

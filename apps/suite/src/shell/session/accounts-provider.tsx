@@ -258,7 +258,7 @@ export function AccountsProvider({
         }
         // These caches are keyed by WebID: another account of the same person still uses them.
         if (current.current.accounts.some((item) => item.webId === account.webId)) continue;
-        clearTasksCachesFor(account.webId);
+        void clearTasksCachesFor(account.webId);
         void purgeNativePodCache(account.webId).catch(() => {});
       }
     });
@@ -356,9 +356,10 @@ export function AccountsProvider({
     dispatch({ type: "remove", id });
     // These caches are keyed by WebID: another account of the same person still uses them.
     const shared = current.current.accounts.some((item) => item.webId === account.webId);
-    if (!shared) clearTasksCachesFor(account.webId);
+    const tasksCleanup = shared ? undefined : clearTasksCachesFor(account.webId);
     try {
       const results = await Promise.allSettled([
+        tasksCleanup,
         shared ? undefined : purgeNativePodCache(account.webId),
         backend?.signOut(account),
       ]);
@@ -392,10 +393,11 @@ export function AccountsProvider({
       /* Browser storage may be blocked. */
     }
     dispatch({ type: "clear" });
-    for (const { account } of previous) clearTasksCachesFor(account.webId);
+    const tasksCleanups = previous.map(({ account }) => clearTasksCachesFor(account.webId));
     try {
       const results = await Promise.allSettled(
-        previous.flatMap(({ account, backend }) => [
+        previous.flatMap(({ account, backend }, index) => [
+          tasksCleanups[index],
           purgeNativePodCache(account.webId),
           backend?.signOut(account),
         ]),

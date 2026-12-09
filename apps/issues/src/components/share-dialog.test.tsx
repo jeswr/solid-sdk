@@ -111,7 +111,22 @@ describe("ShareDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
     await waitFor(() => expect(calls).toContain("extend-copies"));
     expect(calls).toEqual([`assign:${TRACKER}`, `assign:${CONFIG}`, "extend-copies"]);
-    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE, Later], OWNER, BOB, "editor");
+    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE, Later], OWNER, BOB, "editor", {
+      trackerUrl: TRACKER,
+      newGrantee: true,
+    });
+  });
+
+  it("tells the copies an existing collaborator's raise is not a new share", async () => {
+    setup("editor");
+    await screen.findByText(BOB);
+    fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
+    fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
+    await waitFor(() => expect(calls).toContain("extend-copies"));
+    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE], OWNER, BOB, "editor", {
+      trackerUrl: TRACKER,
+      newGrantee: false,
+    });
   });
 
   it("refreshes the list when the config grant fails after the tracker grant", async () => {
