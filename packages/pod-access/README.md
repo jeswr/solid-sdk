@@ -1385,6 +1385,17 @@ returns the same body (and throws the same `invalid` errors) for apps that deliv
 `requestAccess` (single target, session) was folded into `request()`: pass
 `{ requester: webId, targets: [target], modes, ... }` with `{ fetch, publicFetch? }`.
 
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+**Breaking changes in `request()` (PR #851; record them in the first changeset or major-version
+note when npm publishing starts).** Callers of the earlier `request()`/`requestTurtle()` must
+expect: an inbox that is not a container (slashless URL) is refused with `no-inbox`; append-only
+`modes` are refused with `invalid` (a request must ask for read or write); targets with a query
+or fragment are refused with `invalid`, and targets are sent in normalised form; every failure
+is now an `AccessRequestError` with a `code` (`invalid`, `no-inbox`, `forbidden`, `failed`)
+instead of a `TypeError`, `RangeError` or plain `Error`, and an abort rethrows the abort; a
+purpose IRI is sent as an ODRL `purpose eq` constraint instead of a `dpv:hasPurpose` NamedNode;
+and `requestAccess`, `RequestAccessOptions` and `RequestAccessResult` are removed.
+
 **Purpose on role rows.** `readGrantsWithReceipts(url, { ...rolesOptions, storage, signal? })`
 returns `readGrants(url)` (same `version`) plus `truncated`, with `purpose` and `expiresAt`
 (receipt metadata, not enforced) on a direct WebID row only when a live receipt in
