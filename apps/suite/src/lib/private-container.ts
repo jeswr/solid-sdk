@@ -32,7 +32,9 @@ const sealPendingInMemory = new Set<string>();
  * verifying them, which would refuse for good. Cleared once the container is proven owner-only.
  */
 function sealPending(webId: string) {
-  const stored = createAccountIdSet(SEAL_PENDING_KEY, webId, 64);
+  // One record per account (keyed like Chat's per-account records): an account set keeps a
+  // single owner per key, so a shared key would let one account's write erase another's.
+  const stored = createAccountIdSet(`${SEAL_PENDING_KEY}:${JSON.stringify([webId])}`, webId, 64);
   const key = (url: string) => `${webId}\n${url}`;
   return {
     has: (url: string) => sealPendingInMemory.has(key(url)) || stored.load().has(url),
@@ -42,7 +44,8 @@ function sealPending(webId: string) {
     },
     clear(url: string) {
       sealPendingInMemory.delete(key(url));
-      stored.remove?.(new Set([url]));
+      // Only rewrite the record when the URL was in it.
+      if (stored.load().has(url)) stored.remove?.(new Set([url]));
     },
   };
 }
