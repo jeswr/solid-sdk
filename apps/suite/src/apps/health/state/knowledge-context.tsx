@@ -13,7 +13,6 @@ import type { Fact, NanopubStore } from "@jeswr/pkg-memory";
 import { toast } from "@jeswr/suite-ui";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
-import { createKnowledgeDemo } from "../lib/knowledge/demo";
 import { MAX_KNOWLEDGE_FACTS, MAX_KNOWLEDGE_FILE_BYTES } from "../lib/knowledge/view-model";
 
 const TOO_LARGE_FILE =
@@ -70,7 +69,10 @@ export function KnowledgeProvider({
   useEffect(() => {
     const request = ++generation.current;
     if (session.mode === "demo") {
-      void createKnowledgeDemo()
+      // The sample is built with pkg-health's and pkg-memory's `/testing` fixtures over an
+      // in-memory port. Load it on demand so only demo sessions fetch that code (sst-21o7).
+      void import("../lib/knowledge/demo")
+        .then(({ createKnowledgeDemo }) => createKnowledgeDemo())
         .then(({ owner: demoOwner, store, value }) => {
           const view = projectHealthFacts(value, { owner: demoOwner });
           if (generation.current !== request) return;
