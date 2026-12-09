@@ -18,8 +18,11 @@ import {
   setupSharedContext,
   sharedContextUrl,
 } from "../src/context-tools.js";
+import { fetchDocument } from "../src/fetch.js";
 import { MemoryNode } from "../src/memory-context.js";
 import { PodOutput } from "../src/output.js";
+import { PERSONAL_DATA_DENIED } from "../src/personal-data.js";
+import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort, type PodPort } from "../src/pod-port.js";
 import { createSolidMcpServer } from "../src/server.js";
 import { makeFakePod } from "./fake-pod.js";
@@ -1496,5 +1499,63 @@ it("rejects a discovered slashless container identified by the backend", async (
   expect(await readSharedContext(pod)).toEqual({
     status: "error",
     reason: "registration_container",
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("generic reads of a context registered outside agent/context/ (sst-ofi)", () => {
+  const Sibling = `${ROOT}notes/other.md`;
+  /** Both notes are also ordinary Type Index instances, so search reaches them directly. */
+  async function registeredFixture(registerContext = true) {
+    const pod = await contextFixture();
+    await pod.write(Sibling, encode("British notes\n"), "text/markdown", {});
+    const store = registerContext ? registration() : new Store();
+    link(store, INDEX, RDF_TYPE, `${SOLID}TypeIndex`);
+    link(store, `${INDEX}#notes`, RDF_TYPE, `${SOLID}TypeRegistration`);
+    link(store, `${INDEX}#notes`, `${SOLID}forClass`, "https://schema.org/DigitalDocument");
+    for (const target of [Sibling, OTHER_CONTEXT])
+      link(store, `${INDEX}#notes`, `${SOLID}instance`, target);
+    await seedRdf(pod, INDEX, store);
+    return pod;
+  }
+
+  it("refuses pod_read, readRdf and fetch of the registered document only", async () => {
+    const pod = await registeredFixture();
+    for (const read of [readResource, readRdf, fetchDocument])
+      await expect(read(pod, OTHER_CONTEXT)).rejects.toThrow(PERSONAL_DATA_DENIED);
+    expect(await readResource(pod, Sibling)).toMatchObject({ text: "British notes\n" });
+    const client = await connect({ pod, readOnly: true });
+    for (const [name, args] of [
+      ["pod_read", { url: OTHER_CONTEXT }],
+      ["solid_read", { url: OTHER_CONTEXT }],
+      ["fetch", { id: OTHER_CONTEXT }],
+    ] as const) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.stringify(result.content), name).not.toContain("British English");
+    }
+    // context_read remains the one path to the registered document.
+    expect(parse(await client.callTool({ name: "context_read", arguments: {} }))).toMatchObject({
+      status: "ok",
+      url: OTHER_CONTEXT,
+    });
+  });
+
+  it("omits the registered document from search hits and snippets", async () => {
+    const pod = await registeredFixture();
+    expect((await search(pod, "notes/")).map((hit) => hit.url)).toEqual([Sibling]);
+    expect(await search(pod, "preferences")).toEqual([]);
+    const client = await connect({ pod, readOnly: true });
+    const result = await client.callTool({ name: "search", arguments: { query: "notes/" } });
+    expect(JSON.stringify(result.content)).toContain(Sibling);
+    expect(JSON.stringify(result.content)).not.toContain(OTHER_CONTEXT);
+  });
+
+  it("leaves the same document readable when no context registration selects it", async () => {
+    const pod = await registeredFixture(false);
+    expect(await readResource(pod, OTHER_CONTEXT)).toMatchObject({ text: MARKDOWN });
+    expect((await search(pod, "notes/")).map((hit) => hit.url).sort()).toEqual(
+      [OTHER_CONTEXT, Sibling].sort(),
+    );
   });
 });

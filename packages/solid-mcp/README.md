@@ -759,6 +759,15 @@ their advertised auxiliaries, and let unrelated targets proceed; `context_read` 
 refuses on failed discovery, so such writes cannot steer the context. Setup uses its separate
 owner-facing capability; it is never registered as an MCP tool.
 
+Generic reads withhold a registered context wherever it lives. `pod_read`, `solid_read`,
+`fetch`, resource reads, `readResource`, `readRdf` and `fetchDocument` refuse the document the
+private Type Index registers as the shared context (request or final URL) with
+`Personal data requires a purpose-limited tool`, and `search` drops it from its hits, so its
+text reaches the model only through `context_read`'s ACL checks and redaction. `search`
+discovers the context first, on its own resource budget and deadline. Discovery that fails
+(the same cases in which `context_read` refuses) withholds nothing beyond the reserved
+`agent/context/` path. Listings still name the document; they never return its text.
+
 The fetch port's HEAD throws on malformed, ambiguous or unsupported access-control links;
 a port that returns instead sets `PodHeadResult.aclError`. Shared-context trust checks
 treat either, and any advertised ACP `acr`, as unverifiable and deny rather than
