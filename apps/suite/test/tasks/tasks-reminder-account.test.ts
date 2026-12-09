@@ -63,3 +63,41 @@ it("sign-out clears that account's claims from the localStorage fallback (sst-1w
   expect(await fresh.firedReminderStore(alice).claim(key)).toBe(true);
   expect(await fresh.firedReminderStore(bob).claim(key)).toBe(false);
 });
+describe("sign-out cleanup bound (sst-1wq3)", () => {
+  it("settles once the IndexedDB claims are cleared", async () => {
+    localStorage.clear();
+    const { clearTasksCachesFor } = await import("../../src/apps/tasks/state/offline-cache-key");
+    const databases = vi.fn(async () => []);
+    await expect(
+      clearTasksCachesFor(alice, undefined, {
+        storage: localStorage,
+        indexedDB: { databases } as unknown as IDBFactory,
+      }),
+    ).resolves.toBeUndefined();
+    expect(databases).toHaveBeenCalledOnce();
+  });
+  it("never holds sign-out past its bound when IndexedDB does not answer", async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.clear();
+      localStorage.setItem(`suite.tasks.cache.v1.${alice}\u0000https://pod.test/`, "{}");
+      const { clearTasksCachesFor, FIRED_CLEANUP_BOUND_MS } = await import(
+        "../../src/apps/tasks/state/offline-cache-key"
+      );
+      const stalled = { databases: () => new Promise(() => {}) } as unknown as IDBFactory;
+      let settled = false;
+      const done = clearTasksCachesFor(alice, undefined, { indexedDB: stalled }).then(() => {
+        settled = true;
+      });
+      // The cached documents go at once; only the database cleanup is awaited.
+      expect(localStorage.length).toBe(0);
+      await vi.advanceTimersByTimeAsync(FIRED_CLEANUP_BOUND_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
