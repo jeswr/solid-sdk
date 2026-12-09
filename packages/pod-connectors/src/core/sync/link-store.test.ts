@@ -652,6 +652,38 @@ describe("shard capacity and concurrent writers", () => {
     expect((await loaded(f.pod)).byPodUrl(kept)?.remoteVersion).toBe("v2");
   });
 
+  it("leaves a record with the earliest document when a later one that also lists it is re-read", async () => {
+    const f = await fullShard();
+    const other = await loaded(f.pod);
+    await f.write();
+    const links = await loaded(f.pod);
+    const [first, next] = f.names as [string, string];
+    const moved = itemUrl(f.pod, f.extra);
+    const kept = itemUrl(f.pod, f.second);
+    await links.put(link(f.pod, f.extra));
+    await links.put(link(f.pod, f.second));
+    const overflowDoc = shardSlug(f.shard, 1);
+    // The other host stores a newer version of the same link in the base document, and this
+    // host follows the record there.
+    await links.delete(itemUrl(f.pod, first));
+    await other.put(link(f.pod, f.extra, { remoteVersion: "v2" }));
+    await links.put(link(f.pod, next, { remoteVersion: "v2" }));
+    expect(links.documentOf(moved)).toBe(f.slug);
+    expect(links.byPodUrl(moved)?.remoteVersion).toBe("v2");
+    // Re-reading the overflow document, which still lists the older copy, changes nothing.
+    await links.put(link(f.pod, f.second, { remoteVersion: "v2" }));
+    expect(links.documentOf(moved)).toBe(f.slug);
+    expect(links.byPodUrl(moved)?.remoteVersion).toBe("v2");
+    expect(links.byRemoteId(`remote-${f.extra}`)?.remoteVersion).toBe("v2");
+    expect(links.size).toBe(MAX_LINKS_PER_SHARD + 1);
+    // Later writes of the record go to the document that owns it.
+    await links.put(link(f.pod, f.extra, { remoteVersion: "v3" }));
+    expect(links.documentOf(moved)).toBe(f.slug);
+    await links.put(link(f.pod, f.second, { remoteVersion: "v3" }));
+    expect(links.byPodUrl(moved)?.remoteVersion).toBe("v3");
+    expect(links.documentOf(kept)).toBe(overflowDoc);
+  });
+
   it("uses a chain another writer already extended without rewriting the header", async () => {
     const f = await fullShard();
     await f.write();

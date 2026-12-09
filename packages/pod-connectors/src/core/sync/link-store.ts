@@ -377,8 +377,7 @@ export function createLinkStore(
     (error instanceof ResourceWriteError || error instanceof IntegrationSyncError) &&
     error.status === 412;
   function unindex(url: string): void {
-    // A member set can outlive its index entry: a concurrent host may have stored the same
-    // URL in another document of the chain, and index() then moved the entry there.
+    // index() calls this for every URL it takes, indexed before or not.
     const previous = byPod.get(url);
     if (!previous) return;
     if (previous.remoteId && byRemote.get(previous.remoteId)?.podUrl === url)
@@ -392,6 +391,12 @@ export function createLinkStore(
     docOf.delete(url);
   }
   function index(link: SyncLink, slug: string, identity = true): void {
+    // A concurrent host may have stored the same URL in two documents of one chain. The
+    // earliest document owns it, whatever order the documents are read in: the URL sits in
+    // exactly one member set, and re-reading a later document cannot take the record back.
+    const owner = docOf.get(link.podUrl);
+    if (owner !== undefined && docIndex(owner) < docIndex(slug)) return;
+    unindex(link.podUrl);
     byPod.set(link.podUrl, link);
     docOf.set(link.podUrl, slug);
     let members = docMembers.get(slug);
