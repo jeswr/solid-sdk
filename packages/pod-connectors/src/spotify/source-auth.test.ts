@@ -475,4 +475,42 @@ describe("Spotify refresh bookkeeping", () => {
     expect(sent.some(({ authorization }) => authorization === "Bearer fixture-at1")).toBe(false);
     expect(sent.some(({ refreshToken }) => refreshToken === "fixture-rt1")).toBe(false);
   });
+  it("keeps a late answer to an abandoned refresh that nothing superseded", async () => {
+    const refreshes: PromiseWithResolvers<Response>[] = [];
+    const sent: { authorization: string | null }[] = [];
+    const transport = vi.fn<typeof fetch>(async (input, init) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      sent.push({ authorization });
+      if (String(input) === TOKEN) {
+        // This transport ignores cancellation, so the provider may rotate the token regardless.
+        const pending = Promise.withResolvers<Response>();
+        refreshes.push(pending);
+        return pending.promise;
+      }
+      return authorization === "Bearer fixture-old" ? response(401) : response(200, { ok: true });
+    });
+    const onToken = vi.fn();
+    const auth = createSpotifySourceAuth({
+      clientId: "fixture-client",
+      token,
+      fetch: transport,
+      onToken,
+    });
+    const only = new AbortController();
+    const abandoned = auth.fetch(API, { signal: only.signal });
+    await vi.waitFor(() => expect(refreshes).toHaveLength(1));
+    only.abort(new Error("only waiter left"));
+    await expect(abandoned).rejects.toThrow("only waiter left");
+    refreshes[0]?.resolve(
+      response(200, { access_token: "fixture-at1", refresh_token: "fixture-rt1" }),
+    );
+    await settled();
+    expect(onToken).toHaveBeenCalledOnce();
+    expect(onToken).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accessToken: "fixture-at1", refreshToken: "fixture-rt1" }),
+    );
+    expect((await auth.fetch(API)).status).toBe(200);
+    expect(sent.at(-1)?.authorization).toBe("Bearer fixture-at1");
+    expect(refreshes).toHaveLength(1);
+  });
 });
