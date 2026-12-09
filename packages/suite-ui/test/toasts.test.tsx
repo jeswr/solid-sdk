@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
@@ -517,4 +518,64 @@ test("toast markup passes axe for success, Undo and persistent error", async () 
   expect(
     result.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
   ).toEqual([]);
+});
+
+const regions = () => document.querySelectorAll('section[aria-label^="Notifications"]');
+
+test("one toast region renders however many Toasters are mounted (sst-46o4)", async () => {
+  const view = render(
+    <>
+      <Toaster fallback />
+      <Toaster position="bottom-center" />
+      <Toaster position="top-right" />
+    </>,
+  );
+  expect(regions()).toHaveLength(1);
+  act(() => {
+    toast("Saved once", { id: "single-region" });
+  });
+  expect(await screen.findAllByText("Saved once")).toHaveLength(1);
+  // The first non-fallback Toaster owns the region, whatever the fallback's position.
+  expect(regions()[0]?.querySelector("ol")?.getAttribute("data-y-position")).toBe("bottom");
+
+  // The next mounted Toaster takes over when the owner unmounts; the shell's fallback
+  // renders only once no other is left.
+  view.rerender(
+    <>
+      <Toaster fallback />
+      <Toaster position="top-right" />
+    </>,
+  );
+  expect(regions()).toHaveLength(1);
+  view.rerender(<Toaster fallback />);
+  expect(regions()).toHaveLength(1);
+  view.unmount();
+  expect(regions()).toHaveLength(0);
+});
+
+test("a fallback Toaster yields to one mounted after it", async () => {
+  const view = render(<Toaster fallback position="top-left" />);
+  expect(regions()).toHaveLength(1);
+  view.rerender(
+    <>
+      <Toaster fallback position="top-left" />
+      <Toaster position="bottom-center" />
+    </>,
+  );
+  expect(regions()).toHaveLength(1);
+  act(() => {
+    toast("Shown at the app's position", { id: "fallback-yields" });
+  });
+  await screen.findByText("Shown at the app's position");
+  expect(regions()[0]?.querySelector("ol")?.getAttribute("data-x-position")).toBe("center");
+});
+
+test("a Toaster with its own id still renders beside the shared region", () => {
+  render(
+    <>
+      <Toaster />
+      <Toaster id="panel" />
+    </>,
+  );
+  expect(regions()).toHaveLength(2);
 });
