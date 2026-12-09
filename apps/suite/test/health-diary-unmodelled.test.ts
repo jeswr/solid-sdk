@@ -65,6 +65,7 @@ async function richMeal(setupResult: Awaited<ReturnType<typeof setup>>, id = "ri
   add(document, weather, `${FICTIONAL}temperature`, literal("12"));
   add(document, namedNode(`${url}#source`), `${FICTIONAL}device`, literal("kitchen scale"));
   add(document, namedNode(`${url}#source`), `${FICTIONAL}about`, namedNode(`${url}#it`));
+  add(document, namedNode(`${url}#it`), `${FICTIONAL}measuredBy`, namedNode(`${url}#source`));
   await health.write(url, document, { etag: first.etag as string });
   return diary.read(url);
 }
@@ -144,8 +145,14 @@ describe("an edit", () => {
     it = `${moved.url}#it`;
     expect(values(doc, it, `${FICTIONAL}mood`)).toEqual(["calm"]);
     expect(values(doc, it, "http://purl.org/dc/terms/created")).toHaveLength(1);
-    // Another node of the old document keeps its own IRI; its link to the entry moves.
-    expect(values(doc, `${edited.url}#source`, `${FICTIONAL}about`)).toEqual([it]);
+    // Every node of the old document moves with the entry, as do links between them.
+    expect(values(doc, `${moved.url}#source`, `${FICTIONAL}about`)).toEqual([it]);
+    expect(values(doc, it, `${FICTIONAL}measuredBy`)).toEqual([`${moved.url}#source`]);
+    expect(
+      [...doc].filter(
+        (q) => q.subject.value.startsWith(edited.url) || q.object.value.startsWith(edited.url),
+      ),
+    ).toEqual([]);
     expect((await s.diary.read(moved.url)).note).toBe("Changed");
   });
   it("still clears a symptom's severity and duration", async () => {
