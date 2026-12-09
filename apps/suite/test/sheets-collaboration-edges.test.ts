@@ -142,7 +142,7 @@ it("a retired runtime refuses appends, flushes and further currency checks", asy
     undefined,
     {
       workbook: `${POD}sheets/edges/`,
-      isCurrent: async () => current,
+      currency: async () => (current ? "current" : "replaced"),
     },
   );
   await runtime.open(snapshot);

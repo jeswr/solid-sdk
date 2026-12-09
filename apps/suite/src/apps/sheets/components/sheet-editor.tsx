@@ -137,8 +137,8 @@ function Grid({
   locked: boolean;
   /** This device's stored copy, shown without a connection: no collaboration log is opened. */
   offlineCopy: boolean;
-  /** The workbook instance id this grid's collaboration was opened for. */
-  onMounted: (instanceId: string | undefined) => void;
+  /** The workbook instance id this grid opened for, and whether it is bound to a cell log. */
+  onMounted: (instanceId: string | undefined, logged: boolean) => void;
   /** This grid's collaboration was retired: the workbook was restored or deleted elsewhere. */
   onStale: () => void;
 }) {
@@ -213,7 +213,10 @@ function Grid({
         viewOnly.current = true;
         setHeld(true);
       }
-      mountedRef.current(latestSnapshot.current.snapshot.id as string | undefined);
+      mountedRef.current(
+        latestSnapshot.current.snapshot.id as string | undefined,
+        collaboration !== undefined,
+      );
       unsubscribeStale = collaboration?.onRetired?.(() => {
         if (live) staleRef.current();
       });
@@ -343,6 +346,7 @@ export function SheetEditor({ container }: { container: string }) {
   const [returnConflictFocus, setReturnConflictFocus] = useState(false);
   const [grid, setGrid] = useState<{ container: string; revision: number }>();
   const mountedId = useRef<string | undefined>(undefined);
+  const mountedLog = useRef(false);
   const [storedId, setStoredId] = useState<string>();
   const history = useMemo(
     () => (state.workbook?.container === container ? service.versions?.(container) : undefined),
@@ -380,12 +384,17 @@ export function SheetEditor({ container }: { container: string }) {
       setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
       return;
     }
-    // A snapshot under another instance id belongs to a different collaboration log
-    // (the workbook was restored elsewhere). Loading it into an engine bound to the old
-    // log would be reverted by that log, so remount and let a new collaboration seed.
+    // A grid bound to a cell log never loads a snapshot in place: the log is authoritative
+    // for cells, and a reconcile against a local log that has not yet pulled the other
+    // side's updates would revert (or shift metadata against) their changes. A snapshot
+    // under another instance id belongs to a different log altogether (restored elsewhere).
+    // Remount instead: the old collaboration flushes, and the new one reads the whole log
+    // before the grid mounts on their snapshot (sst-a4v3). Only a log-free grid loads.
     let replaced = false;
     const loaded: SnapshotSaved = (snapshot, revision) => {
-      if (mountedId.current !== undefined && snapshot.id !== mountedId.current) replaced = true;
+      if (mountedLog.current) replaced = true;
+      else if (mountedId.current !== undefined && snapshot.id !== mountedId.current)
+        replaced = true;
       else engine.current?.load(snapshot, revision);
     };
     await state.reload(loaded);
@@ -411,8 +420,9 @@ export function SheetEditor({ container }: { container: string }) {
       })
       .catch(() => {});
   }, [container]);
-  const onMounted = useCallback((id: string | undefined) => {
+  const onMounted = useCallback((id: string | undefined, logged: boolean) => {
     mountedId.current = id;
+    mountedLog.current = logged;
   }, []);
   const conflicted = state.status === "conflict" && !state.readOnly;
   useEffect(() => {

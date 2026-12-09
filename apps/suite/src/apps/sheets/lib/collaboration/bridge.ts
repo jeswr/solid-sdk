@@ -307,16 +307,20 @@ export class CollaborationBridge {
     if (!pending.length && sheets.every((id) => sheetStates(this.doc).has(id))) {
       return;
     }
-    if (sheets.some((id) => !sheetStates(this.doc).has(id)))
-      this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
     const previousUndo = this.undo.undoStack.at(-1);
+    // Local edits go to Y before any seed: the seed's transaction reconciles the grid with
+    // Y, and before them Y still holds cells this command cleared, such as a cross-sheet
+    // move's source cell, which it would write back into the grid (sst-8s31). Pending
+    // operations only touch already-seeded sheets, so they never need the seed first.
     if (pending.length)
       this.doc.transact(() => {
         for (const operation of pending) operation();
       }, LOCAL_ORIGIN);
+    const latestUndo = this.undo.undoStack.at(-1);
+    if (sheets.some((id) => !sheetStates(this.doc).has(id)))
+      this.doc.transact(() => seedSheets(this.doc, snapshot), SEED_ORIGIN);
     if (pending.length) {
       if (item && item.unitID === snapshot.id) {
-        const latestUndo = this.undo.undoStack.at(-1);
         const token: HistoryToken = {
           undo: latestUndo !== previousUndo ? latestUndo : undefined,
           redo: undefined,

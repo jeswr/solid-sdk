@@ -55,10 +55,14 @@ or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL alre
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
 Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin. The owner pod must sit at the same path depth as the reader's pod, and no
-segment of it may be named `sheets`. This assumes every pod on the server sits at the same
-depth; on a server that mixes depths the check can both admit a non-workbook path and refuse a
-real workbook, and the server's access control still decides what the grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
+storage's origin, where no segment of the owner pod's path is named `sheets`. On first open
+Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
+root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
+any depth; a container with other types is refused. Without a typed answer (a private or
+untyped pod root, or a failed request) the owner pod must sit at the reader's pod depth, which
+on a server that mixes depths can still admit a non-workbook path or refuse a real workbook.
+The answer is kept for the session's service and reused by the log, history and grants. The
+server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
 `index.ttl` and `workbook.json`. The click grants the session those two addresses and
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
@@ -205,11 +209,23 @@ IDs. Later loads use Yjs for cells and row/column structure. A viewer with an em
 or one refused (401/403) when listing the log, renders the snapshot and never seeds or
 appends updates.
 
+A writer that opens a log with 100 or more readable members besides the seed compacts it in
+the background: it writes the doc's full state as one new member (at most 16 MiB), then deletes
+the members it read. The canonical `seed` stays, members it could not read or decode are never
+folded, a log with pending structs is left alone, and viewers never compact. A client that
+listed the log before a compaction and finds a member gone when reading re-reads the log once,
+picking up the merged member that was written before any delete.
+
 Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
 `workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
 allowing chart sources and comment anchors to follow the missing structural edits.
 CSV and JSON-LD projections continue to come from the merged engine snapshot.
 The snapshot and other metadata retain their existing If-Match/412 conflict flow.
+"Load their version" never loads the other snapshot into a grid bound to the log: it
+remounts the grid, so the old collaboration flushes and a new one reads the whole log
+before mounting on their snapshot. Their sheet list, charts and other snapshot-only state
+replace yours; cells show the merged log, which already holds your sent cell edits
+(Yjs has no per-client revert). Only a grid without a log loads the snapshot in place.
 
 Remote changes run as `fromCollab` Univer mutations, through the same chart/comment
 structural pipeline, without adding undo entries or echoing updates. Local collaborative
@@ -220,6 +236,13 @@ undo attached to the original rows after remote insertions and prevents undo of 
 replaced edit from consuming an earlier command. Sheet-list and other snapshot operations
 retain their native history. Chart and comment undo checkpoints also retain stable row/column
 IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
+
+A log retires when `workbook.json` names another instance or is gone. Appends reuse a
+positive currency check for two seconds, then the check repeats, also at teardown. Deletion
+removes `workbook.json` first, so other tabs retire from its first request. A tab whose
+appends raced a deletion (the server recreates the containers around a PUT) deletes those
+appends and then any empty log, `collab/` and workbook containers; a container that still
+holds anything else is left. A replaced workbook's log is never cleaned up this way.
 
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.

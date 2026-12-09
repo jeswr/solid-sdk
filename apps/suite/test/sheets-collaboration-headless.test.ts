@@ -93,7 +93,12 @@ vi.mock("@/lib/session/pod-session", () => ({
 
 import * as Y from "yjs";
 import { type ChartSpec, readCharts, withCharts } from "../src/apps/sheets/lib/charts/spec";
-import { LOCAL_ORIGIN, seedSheets, sheetStates } from "../src/apps/sheets/lib/collaboration/model";
+import {
+  cells,
+  LOCAL_ORIGIN,
+  seedSheets,
+  sheetStates,
+} from "../src/apps/sheets/lib/collaboration/model";
 import type { WorkbookCollaboration } from "../src/apps/sheets/lib/collaboration/persistence";
 import { currentCommentAnchor } from "../src/apps/sheets/lib/comments/anchors";
 import { CellCommentStore } from "../src/apps/sheets/lib/comments/store";
@@ -927,6 +932,16 @@ it("does not capture the destination side of a move into a sheet the log has not
     });
     // The destination sheet is seeded by the command's commit, not by the move capture.
     expect([...a.getMap("sheets").keys()]).toEqual(["data", "other"]);
+    // sst-8s31: the seed's reconcile must not run before the move's own clear reaches Y,
+    // or it writes the moved-from cell back into the grid while Y has it deleted.
+    expect(left.data()?.cellData?.[2]?.[1]?.v).toBeUndefined();
+    const data = sheetStates(a).get("data");
+    if (!data) throw new Error("Missing data sheet");
+    expect(JSON.stringify(cells(data).toJSON())).not.toContain("Below");
+    const other = (left.engine.snapshot() as unknown as IWorkbookData).sheets.other;
+    expect(other?.cellData?.[0]?.[0]?.v).toBe("Below");
+    a.transact(() => {}, "reconcile-probe");
+    expect(left.data()?.cellData?.[2]?.[1]?.v).toBeUndefined();
   } finally {
     left.engine.dispose();
     a.destroy();
