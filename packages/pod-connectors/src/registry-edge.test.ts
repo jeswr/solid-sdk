@@ -56,7 +56,10 @@ it("reports empty write-back lists when an adapter's capability lists vanish bet
       requiredWriteScopes: { get: once(["write"]), enumerable: true },
     },
   ) as unknown as IntegrationAdapter;
-  expect(catalogEntry(adapter).twoWay).toEqual({ writeBackContainers: [], requiredWriteScopes: [] });
+  expect(catalogEntry(adapter).twoWay).toEqual({
+    writeBackContainers: [],
+    requiredWriteScopes: [],
+  });
 });
 
 it("reports a shared Tier-A adapter as live once it carries a client id", async () => {
