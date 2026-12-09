@@ -1,8 +1,9 @@
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
-import { demoImport, TEST_POD_ROOT } from "../core/testing.js";
+import { demoImport, sparseImport, TEST_POD_ROOT } from "../core/testing.js";
 import { CLASSES, Group, SocialMediaPosting } from "../core/vocab.js";
 import { redditAdapter } from "./adapter.js";
+import { ME, SAVED, SUBSCRIBED } from "./fixtures.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/reddit/`;
 const SAVED_DOC = `${ROOT}social/saved-posts.ttl`;
@@ -51,5 +52,44 @@ describe("reddit adapter contract", () => {
     const sizeBefore = pod.dataset(SAVED_DOC).size;
     await demoImport(redditAdapter, { pod, cursor: report.cursor });
     expect(pod.dataset(SAVED_DOC).size).toBe(sizeBefore);
+  });
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("reddit sparse saved listings", () => {
+  const routes = (saved: unknown) => [
+    { url: "https://oauth.reddit.com/api/v1/me", json: ME },
+    { url: "https://oauth.reddit.com/user/alice_on_reddit/saved", json: saved },
+    { url: "https://oauth.reddit.com/subreddits/mine/subscriber", json: SUBSCRIBED },
+  ];
+
+  it("stores a saved post without a publication date when the source gives no usable time", async () => {
+    const first = SAVED.data.children[0];
+    if (!first) throw new Error("Missing fixture");
+    const { pod } = await sparseImport(
+      redditAdapter,
+      routes({
+        data: {
+          children: [{ ...first, data: { ...first.data, created_utc: undefined } }],
+          after: null,
+        },
+      }),
+    );
+    const post = new SocialMediaPosting(
+      `${SAVED_DOC}#post-${first.data.id}`,
+      pod.dataset(SAVED_DOC),
+      DataFactory,
+    );
+    expect(post.headline).toBe(first.data.title);
+    expect(post.datePublished).toBeUndefined();
+  });
+
+  it("keeps the stored cursor when nothing is saved any more", async () => {
+    const { report } = await sparseImport(
+      redditAdapter,
+      routes({ data: { children: [], after: null } }),
+      { cursor: "t3_previous" },
+    );
+    expect(report.cursor).toBe("t3_previous");
   });
 });

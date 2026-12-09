@@ -249,6 +249,7 @@ export function createVeSyncAdapter(options: VeSyncOptions = {}): IntegrationAda
         const status =
           family === "legacy" ? envelope : outer.code === 0 ? record(outer.result) : {};
         const readings = measurements(status, family, hasAirSensor(model));
+        /* v8 ignore next -- @preserve: at most MAX_DEVICES (50) devices with four readings each never exceed 200 */
         if (observations + readings.length > MAX_RUN_OBSERVATIONS)
           throw new IntegrationSyncError("vesync", "VeSync observation budget exceeded.");
         observations += readings.length;
@@ -335,6 +336,7 @@ export function createVeSyncAdapter(options: VeSyncOptions = {}): IntegrationAda
         const turtle = await new Promise<string>((resolve, reject) => {
           const writer = new Writer({ format: "text/turtle" });
           for (const quad of mergeItems(stored, incoming)) writer.addQuad(quad);
+          /* v8 ignore next -- @preserve: N3's in-memory Writer always ends with a null error */
           writer.end((error, body) => (error ? reject(error) : resolve(body)));
         });
         if (turtle.length > byteLimit || encoder.encode(turtle).byteLength > byteLimit) {

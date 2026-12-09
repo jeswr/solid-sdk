@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RunBudget } from "../core/budget.js";
 import { asStore } from "../core/dataset.js";
 import { fixtureFetch } from "../core/fixture-fetch.js";
+import { parseTurtle } from "../core/testing.js";
 import type { ImportContext } from "../core/types.js";
 import { DigitalDocument, PodThing } from "../core/vocab.js";
 import { dropboxAdapter } from "./adapter.js";
@@ -139,4 +140,31 @@ describe("Dropbox delta reconciliation", () => {
     // The traversal and path-read budgets above carry the asymptotic bound; the timeout only leaves headroom
     // for slow CI runners.
   }, 60_000);
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("Dropbox stored index oddities", () => {
+  it("re-describes a stored file that had no path and leaves anonymous nodes alone", async () => {
+    const existing = parseTurtle(`[] <https://schema.org/name> "Anonymous note" .`, DOC);
+    const pathless = new DigitalDocument(`${DOC}#file-idpathless`, existing, DataFactory).mark();
+    pathless.identifier = "id:pathless";
+    pathless.name = "old name";
+    file(existing, "kept", "/Kept/a.txt");
+    const dataset = await importEntries(
+      [{ ".tag": "file", id: "id:pathless", path_lower: "/now/here.txt", name: "new name" }],
+      existing,
+    );
+    const updated = new DigitalDocument(`${DOC}#file-idpathless`, dataset, DataFactory);
+    expect(updated.name).toBe("new name");
+    expect(updated.description).toBe("/now/here.txt");
+    expect(new DigitalDocument(`${DOC}#file-idkept`, dataset, DataFactory).name).toBe("kept");
+    expect(dataset.getQuads(null, null, DataFactory.literal("Anonymous note"), null)).toHaveLength(
+      1,
+    );
+    // The new path is indexed: a later tombstone for it removes the file.
+    const removed = await importEntries([{ ".tag": "deleted", path_lower: "/now" }], dataset);
+    expect(
+      removed.getQuads(DataFactory.namedNode(`${DOC}#file-idpathless`), null, null, null),
+    ).toHaveLength(0);
+  });
 });

@@ -203,3 +203,35 @@ describe("GitHub snapshot verification", () => {
     expect(initial.pod.get(DOC)).toBe(before);
   });
 });
+
+// AUTHORED-BY Claude Fable 5.2
+it("verifies only named repository subjects of the stored snapshot", async () => {
+  const adapter = createGithubAdapter();
+  const routes = [
+    { url: `${API}/user`, json: USER },
+    { url: `${API}/user/repos`, json: REPOS },
+  ];
+  const initial = await sparseImport(adapter, routes);
+  const put = await initial.pod.fetch(DOC, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `${initial.pod.get(DOC) ?? ""}\n[] a <${CLASSES.SoftwareSourceCode}> ; <https://schema.org/identifier> "424242" .\n`,
+  });
+  expect(put.ok).toBe(true);
+  const fetch = vi.fn(fixtureFetch("github", routes));
+  await runImport({
+    adapter,
+    mode: "live",
+    podWriter: writer(initial.pod),
+    state: initial.report.state,
+    sourceAuth: { fetch },
+  });
+  // The anonymous node is not a repository this connector wrote: nothing is verified for it.
+  expect(fetch.mock.calls.map(([input]) => String(input)).join(" ")).not.toContain("424242");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const dataset = initial.pod.dataset(DOC);
+  for (const repo of REPOS)
+    expect(new SoftwareSourceCode(`${DOC}#repo-${repo.id}`, dataset, DataFactory).name).toBe(
+      repo.full_name,
+    );
+});
