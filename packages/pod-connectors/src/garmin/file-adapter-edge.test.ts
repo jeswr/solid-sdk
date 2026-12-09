@@ -10,8 +10,8 @@ import { fileImport, memoryFile, TEST_POD_ROOT } from "../core/testing.js";
 import { CLASSES, ExerciseAction, TravelAction } from "../core/vocab.js";
 import {
   detectShape,
+  GPX_UNTERMINATED_NOTE,
   garminFileAdapter,
-  gpxElements,
   gpxHeaderTime,
   MAX_GPX_HEADER_DEPTH,
   parseGarminCsvDate,
@@ -126,6 +126,17 @@ describe("garmin GPX with sparse tracks", () => {
     const { pod } = await fileImport(garminFileAdapter, memoryFile("shape.gpx", gpx(body)));
     return exercises(pod.dataset(EX_DOC)).map((a) => [a.name, a.startTime?.toISOString()]);
   };
+  /** As `starts`, with what the report says about the rest of the file. */
+  const partial = async (body: string) => {
+    const { pod, report } = await fileImport(garminFileAdapter, memoryFile("shape.gpx", gpx(body)));
+    return {
+      starts: exercises(pod.dataset(EX_DOC)).map((a) => [a.name, a.startTime?.toISOString()]),
+      written: report.written.length,
+      skipped: report.skipped,
+      unsupported: report.unsupported,
+    };
+  };
+  const cutShort = { skipped: 1, unsupported: [GPX_UNTERMINATED_NOTE] };
   const Meta = "<metadata><time>2021-03-04T05:06:07Z</time></metadata>";
   const MetaStart = "2021-03-04T05:06:07.000Z";
   it.each([
@@ -160,11 +171,19 @@ describe("garmin GPX with sparse tracks", () => {
     "<![CDATA[ ",
   ])("treats everything after an unterminated %s as outside the track list", async (open) => {
     // Markup that never ends hides the rest of the file from the header scan and from the
-    // track reader alike: the track before it is imported, the one after it is not.
-    expect(await starts(`${Meta}${untimed}${open}${timedAs("trk")}`)).toEqual([
-      ["Untimed", MetaStart],
-    ]);
-    await expect(starts(`${Meta}${open}${untimed}`)).rejects.toThrow(/No importable records/);
+    // track reader alike: the track before it is imported, the one after it is not, and the
+    // report says the file was cut short instead of claiming a clean import.
+    expect(await partial(`${Meta}${untimed}${open}${timedAs("trk")}`)).toEqual({
+      starts: [["Untimed", MetaStart]],
+      written: 1,
+      ...cutShort,
+    });
+    // With nothing readable before it, the same note replaces the wrong-file error.
+    expect(await partial(`${Meta}${open}${untimed}`)).toEqual({
+      starts: [],
+      written: 0,
+      ...cutShort,
+    });
   });
   it.each([
     ["a comment", (trk: string) => `<!-- ${trk} -->`],
@@ -183,11 +202,24 @@ describe("garmin GPX with sparse tracks", () => {
     ["an unterminated processing instruction", (trk: string) => `<?note ${trk}`],
   ])("does not read a track written inside %s", async (_name, hide) => {
     const hidden = hide(timedAs("trk"));
-    // Before the real track, and (for markup that ends) after it.
-    expect(await starts(`${untimed}${hidden}`)).toEqual([["Untimed", undefined]]);
-    if (/-->|\]\]>|\?>|\/>|<\/link>|x:trk>$/.test(hidden))
-      expect(await starts(`${hidden}${untimed}`)).toEqual([["Untimed", undefined]]);
-    else await expect(starts(`${hidden}${untimed}`)).rejects.toThrow(/No importable records/);
+    const ends = /-->|\]\]>|\?>|\/>|<\/link>|x:trk>$/.test(hidden);
+    // Before the real track, and (for markup that ends) after it. Markup that never ends is
+    // reported: a clean report means the whole file was read.
+    expect(await partial(`${untimed}${hidden}`)).toEqual({
+      starts: [["Untimed", undefined]],
+      written: 1,
+      ...(ends ? { skipped: undefined, unsupported: undefined } : cutShort),
+    });
+    expect(await partial(`${hidden}${untimed}`)).toEqual(
+      ends
+        ? {
+            starts: [["Untimed", undefined]],
+            written: 1,
+            skipped: undefined,
+            unsupported: undefined,
+          }
+        : { starts: [], written: 0, ...cutShort },
+    );
   });
   it("reads track text from CDATA and points whose attributes hold markup characters", async () => {
     const { pod } = await fileImport(
@@ -282,34 +314,6 @@ describe("garmin GPX with sparse tracks", () => {
     expect(gpxHeaderTime(`<g:gpx><g:metadata></metadata><g:time>${time}</g:time>`)).toBeUndefined();
     expect(gpxHeaderTime(`<g:gpx><g:trk/><g:time>${time}</g:time>`)).toBeUndefined();
   });
-  it("reduces a GPX file to complete elements and inert text", () => {
-    expect(gpxElements("no markup")).toBe("no markup");
-    expect(gpxElements("")).toBe("");
-    expect(
-      gpxElements(
-        `<?xml version="1.0"?><!DOCTYPE gpx [ <!ENTITY a "<trk>"> ]><g:gpx a = 'x"<y>' b="1">` +
-          `t<!-- <trk> -->1 < 2 & <![CDATA[<a> & ]]]>` +
-          `<g:trk/><g:wpt lat="1" /><x:trk></x:trk><trk bad b=2 "q" 'r' =x ok="1"></trk></ g:gpx></g:gpx >end`,
-      ),
-    ).toBe(
-      `<gpx a="x&quot;&lt;y&gt;" b="1">t1 &lt; 2 & &lt;a&gt; &amp; ]` +
-        `<trk/><wpt lat="1"/><x:trk></x:trk><trk ok="1"></trk>&lt;/ g:gpx></gpx>end`,
-    );
-    // An end tag before any start tag binds no prefix; the first start tag still does.
-    expect(gpxElements("</g:a><g:gpx><g:trk>")).toBe("</g:a><gpx><trk>");
-    expect(gpxElements("<a><g:gpx><g:trk>")).toBe("<a><g:gpx><g:trk>");
-    // Markup that never ends hides the rest.
-    for (const open of [
-      "<!--",
-      "<![CDATA[",
-      "<?pi",
-      "<!DOCTYPE gpx [",
-      '<trk a="',
-      "<trk",
-      "</trk",
-    ])
-      expect(gpxElements(`<gpx>kept${open} <trk /trk`)).toBe("<gpx>kept");
-  });
   it("reads multi-megabyte hostile track markup in linear time", { timeout: 30_000 }, async () => {
     const n = 400_000;
     const point = '<trkpt lat="1" lon="1"><time>2020-01-01T00:00:00Z</time></trkpt>';
@@ -340,7 +344,6 @@ describe("garmin GPX with sparse tracks", () => {
     ];
     for (const lead of hostile) {
       expect(lead.length).toBeGreaterThan(1_000_000);
-      gpxElements(lead);
       // The whole import: a real track before the hostile text is still the only one read.
       const body = `<trk><name>Real</name>${point}</trk>${lead}`;
       const names = (await starts(body)).map(([name]) => name);

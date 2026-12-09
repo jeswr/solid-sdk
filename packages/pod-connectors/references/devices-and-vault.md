@@ -45,6 +45,17 @@ preserve its shared Takeout/file-json readers, limits, staging, ETag merges and 
 `createGarminFileAdapter` may only lower `GARMIN_ARCHIVE_LIMITS`. Keep the README candid about connector
 chart-discovery gaps.
 
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+Single GPX files are read in place by `src/garmin/gpx.ts` (`GpxScanner`, `gpxHeaderTime`, `readGpxTracks`): one
+forward scan over the file's own text. Never build a rewritten copy or a per-token array of the file, compare
+element names whole (a name ends at white space, `/` or `>`), and keep comments, CDATA, processing instructions,
+DOCTYPE subsets and quoted attribute values hidden from every element test. Keep the caps applied while reading
+(`MAX_GPX_TRACKS`, the per-track point cap) and report markup that never ends as `skipped` plus
+`GPX_UNTERMINATED_NOTE`, never as a clean import. A change must keep `gpx.test.ts` (comparison with the earlier
+block reader over `test/gpx-corpus.ts`) and `gpx-regressions.test.ts` (memory, look-alike names, DOCTYPE, partial
+files) green. `core/mini-xml.ts` readers are shared with TCX, Apple Health and Pocket: keep them linear and
+identical to `test/mini-xml-main.ts` (`core/mini-xml-linear.test.ts`).
+
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 VeSync is a CLI-only Tier B account adapter (`src/vesync/`), not OAuth. Read the
 README's "Connect your Levoit purifiers" section and `src/node/vesync-auth.ts` before

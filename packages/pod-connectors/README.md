@@ -2,7 +2,7 @@
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
 <!-- AUTHORED-BY Codex GPT-6.2 -->
-<!-- AUTHORED-BY Claude Fable 5.2 (date policy notes) -->
+<!-- AUTHORED-BY Claude Fable 5.2 (date policy notes, Garmin GPX reader) -->
 # @jeswr/pod-connectors
 
 > Experimental — AI-agent-generated. Security-critical; private until conformance is gate-green.
@@ -1137,21 +1137,45 @@ that is a child of `<gpx>` or of `<metadata>` and precedes the first `<trk>`, `<
 `<rte>`. The header is read as markup in one pass: text in comments, CDATA, processing
 instructions, a DOCTYPE or attribute values is neither a time nor the end of the header, a
 `<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
-header with a mismatched end tag, or one nesting more than 32 elements
-(`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time.
+header with a mismatched end tag, markup that never ends, or one nesting more than 32
+elements (`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time. A
+look-alike element (`<trkö>`) neither ends the header nor supplies its time.
 
-Track extraction reads the same markup (`gpxElements`, one linear pass before the block
-reader): a `<trk>` or `<trkpt>` written inside a comment, CDATA section, processing
-instruction, DOCTYPE or attribute value is not a track, CDATA text is kept as text (a track
-`<name>` may hold it), and markup that never ends (an unterminated comment, CDATA section,
-declaration or tag) hides the rest of the file, so a file with nothing readable before it
-is refused as holding no importable records. A file whose root binds the GPX namespace to a
-prefix (`<gpx:gpx>`, `<gpx:trk>`, `<gpx:trkpt>`, `<gpx:time>`) is read like an unprefixed
-one, in the header and in the tracks, and is recognised by content when the file has no
-`.gpx` extension. Only the prefix of a root `<gpx>` element counts: an element under any
-other prefix (`<gpxtpx:time>`, `<x:trk>`) is an extension and never a GPX element. The 50
-track and per-run point caps are unchanged. TCX is still read by the comment-blind block
-reader.
+Tracks are read from the same markup, in place (`src/garmin/gpx.ts`: one scanner shared with
+the header, one pass, no rewritten copy of the file): a `<trk>` or `<trkpt>` written inside a
+comment, CDATA section, processing instruction, DOCTYPE (its internal subset scanned with its
+quotes, comments and processing instructions) or attribute value is not a track, comments
+inside a `<name>`, `<type>` or `<time>` are dropped and CDATA there is kept as text. Element
+names are compared whole: `<trkö>`, `<nameé>` and `<timeß>` are extension elements, never
+`<trk>`, `<name>` or `<time>`. A file whose root binds the GPX namespace to a prefix
+(`<gpx:gpx>`, `<gpx:trk>`, `<gpx:trkpt>`, `<gpx:time>`) is read like an unprefixed one, in the
+header and in the tracks, and is recognised by content when the file has no `.gpx`
+extension. Only the prefix of a root `<gpx>` element counts: an element under any other
+prefix (`<gpxtpx:time>`, `<x:trk>`) is an extension and never a GPX element. The 50 track
+(`MAX_GPX_TRACKS`) and per-track point caps are unchanged and are applied as the file is
+read; nothing after the 50th track is looked at. Reading costs about the file's own size in
+memory (measured at 63 MiB: +79 to +86 MiB for a realistic track against +73 MiB before the reader
+knew about comments, and no shape tried under the 64 MiB cap exhausts a 1 GiB heap).
+
+A well-formed GPX file with no comment, CDATA section, DOCTYPE or markup character in an
+attribute value imports exactly as it did before (`src/garmin/gpx.test.ts` compares the two
+readers over realistic exports and generated files). The earlier rules are kept on purpose:
+a track runs to the first `</trk>`, and its name, type and each point's time are the first
+`<name>`, `<type>` and `<time>` inside it at any depth, used only when they hold no element
+(so a `<link>`'s `<type>` placed before the track's own is the one read). What changed for
+other files: white space inside a tag (`</trkpt >`, `<name` + newline + `>`) and a `>` inside
+an attribute value are now read correctly, and markup that never ends is reported. An
+unterminated comment, CDATA section, processing instruction, DOCTYPE or tag (including a tag
+with a `<` in it, or a stray quote that swallows the rest of the file as an attribute value)
+hides everything after its `<`: the tracks before it are imported (an open track with the
+points read so far), and the report carries `skipped: 1` and the `unsupported` note
+`Garmin unterminated-GPX-markup: 1 skipped.` (`GPX_UNTERMINATED_NOTE`) instead of a clean
+success; with nothing importable before it the report holds only that note, not the
+wrong-file error. This follows the adapter's ZIP path, which skips a corrupt entry, keeps
+the rest and counts it in `unsupported`. A file that simply stops between two elements, with
+every tag complete, still imports without a note, as before. TCX is still read by the
+comment-blind block reader (`core/mini-xml.ts`), whose start-tag and attribute scans are now
+linear and whose reference decoding runs in bounded memory.
 
 Maintenance constraints: read `src/garmin/archive.ts` and `health-vocab.ts`; reuse Takeout's
 ZIP validation and `core/file-json.ts`. Never recurse into Uploaded-Files FIT ZIPs, fetch
