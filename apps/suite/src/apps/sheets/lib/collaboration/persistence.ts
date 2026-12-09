@@ -54,6 +54,12 @@ function listingRefused(error: unknown) {
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
 const CURRENCY_TTL_MS = 2000;
 
+/**
+ * The largest compacted member this client writes: well under y-solid's 64 MiB read cap, so
+ * every reader can still read the one member that replaces the folded ones.
+ */
+const COMPACT_MAX_BYTES = 16 * 1024 * 1024;
+
 /** Whether workbook.json still names this log's instance, names another, or is gone. */
 export type WorkbookCurrency = "current" | "replaced" | "missing";
 
@@ -78,6 +84,13 @@ export class WorkbookCollaboration {
   private unverified: string[] = [];
   private readonly appending = new Set<Promise<unknown>>();
   private verifyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Members this client read (and so integrated), by URL: the only ones it may fold. */
+  private readonly readMembers = new Set<string>();
+  /** Set when a listed member was gone by the time it was read (compacted elsewhere). */
+  private vanished = false;
+  private compaction: Promise<void> | undefined;
+  /** Readable members (besides the seed) at open that start a compaction (sst-kenb). */
+  static compactAfter = 100;
   private readonly retireListeners = new Set<() => void>();
   private readonly skipListeners = new Set<(skipped: number) => void>();
   localMirrorUnavailable = false;
@@ -124,7 +137,12 @@ export class WorkbookCollaboration {
     const read = store.readUpdate.bind(store);
     store.readUpdate = async (url) => {
       try {
-        return await read(url);
+        const update = await read(url);
+        // y-solid answers null for 404/410: a member listed and then deleted. Compaction
+        // writes its merged member before deleting, so another listing will find it.
+        if (update === null) this.vanished = true;
+        else this.readMembers.add(url);
+        return update;
       } catch (error) {
         if (!permanentReadFailure(error)) throw error;
         this.skipped(error as Error);
@@ -236,9 +254,27 @@ export class WorkbookCollaboration {
     }
   }
 
+  /** Read the log again when a listed member vanished during the last read (once). */
+  private async rereadIfVanished() {
+    if (!this.vanished) return;
+    this.vanished = false;
+    await this.provider.sync();
+  }
+
   async open(snapshot: Snapshot) {
+    await this.load(snapshot);
+    const folded = [...this.readMembers].filter((url) => url !== this.seedUrl).length;
+    if (!this.readOnly && folded >= WorkbookCollaboration.compactAfter)
+      this.compaction = this.compact().catch(() => {});
+  }
+
+  private async load(snapshot: Snapshot) {
     try {
       await this.provider.whenSynced;
+      if (this.failure) throw this.failure;
+      // A compaction elsewhere deleted members between this client's listing and its
+      // reads: without the merged member the doc may lack cells, or even every sheet.
+      await this.rereadIfVanished();
       if (this.failure) throw this.failure;
       if (sheetStates(this.doc).size) {
         await this.openMirror(snapshot);
@@ -281,6 +317,31 @@ export class WorkbookCollaboration {
       await this.destroy();
       throw error;
     }
+  }
+
+  private get seedUrl() {
+    return new URL("seed", this.container).href;
+  }
+
+  /**
+   * Fold every member this client has read into one merged member, written before the
+   * folded ones are deleted, so a long-lived workbook opens with a handful of GETs rather
+   * than one per edit (sst-kenb). The canonical seed stays: it arbitrates empty-log opens,
+   * and an opener that lists before and reads after the deletes still finds a sheet state
+   * (and re-reads the log for the merged member). Members this client could not read or
+   * integrate are never folded, so it never deletes what it has not merged.
+   */
+  private async compact() {
+    await this.provider.flush();
+    const { pendingStructs, pendingDs } = this.doc.store;
+    if (this.stopped || this.retired || this.failure || this.skippedUpdates) return;
+    if (pendingStructs || pendingDs) return;
+    const folded = [...this.readMembers].filter((url) => url !== this.seedUrl);
+    const merged = Y.encodeStateAsUpdate(this.doc);
+    if (merged.byteLength > COMPACT_MAX_BYTES) return;
+    const { url } = await this.provider.store.compact(merged, folded);
+    for (const member of folded) this.readMembers.delete(member);
+    this.readMembers.add(url);
   }
 
   private async openMirror(snapshot: Snapshot) {
@@ -363,6 +424,7 @@ export class WorkbookCollaboration {
         await this.checkCurrent();
         if (this.stopped) return;
         await this.provider.sync();
+        await this.rereadIfVanished();
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.
         this.doc.transact(() => {}, this.provider);
@@ -430,6 +492,7 @@ export class WorkbookCollaboration {
     this.verifyTimer = undefined;
     try {
       await this.syncing.catch(() => {});
+      await this.compaction;
       await this.flush();
       // Appends from the last cache period are unconfirmed: one fresh check cleans up
       // after a deletion elsewhere before this client goes away.

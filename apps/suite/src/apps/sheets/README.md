@@ -209,6 +209,13 @@ IDs. Later loads use Yjs for cells and row/column structure. A viewer with an em
 or one refused (401/403) when listing the log, renders the snapshot and never seeds or
 appends updates.
 
+A writer that opens a log with 100 or more readable members besides the seed compacts it in
+the background: it writes the doc's full state as one new member (at most 16 MiB), then deletes
+the members it read. The canonical `seed` stays, members it could not read or decode are never
+folded, a log with pending structs is left alone, and viewers never compact. A client that
+listed the log before a compaction and finds a member gone when reading re-reads the log once,
+picking up the merged member that was written before any delete.
+
 Saves record only a pod-confirmed `collaboration.stateVector` (base64) and each sheet's row/column IDs in
 `workbook.json`. The IDs locate snapshot coordinates when the vector is behind the log,
 allowing chart sources and comment anchors to follow the missing structural edits.
