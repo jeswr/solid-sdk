@@ -328,7 +328,9 @@ it.each([
     "This spreadsheet is private. You need access from its owner's pod to open it.",
   );
   expect(mocks.mount).not.toHaveBeenCalled();
-  expect(publicFetch).toHaveBeenCalledTimes(2);
+  // The owner pod's storage-discovery HEAD, then the two workbook reads.
+  expect(publicFetch).toHaveBeenCalledTimes(3);
+  expect(publicFetch.mock.calls[0]?.[1]?.method).toBe("HEAD");
   await editor.unmount();
 });
 

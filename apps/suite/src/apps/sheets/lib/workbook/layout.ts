@@ -24,23 +24,84 @@ export function assertWorkbook(root: string, container: string): string {
 
 // One path segment: not dot-prefixed (.acl, .well-known, .meta) and without ;-parameters.
 const SEGMENT = "[^/.;][^/;]*/";
+const PIM_STORAGE = "http://www.w3.org/ns/pim/space#Storage";
 
 /**
- * A shared workbook is <owner pod>/sheets/<workbook>/ on the reader's storage origin. The
- * owner pod sits at the same depth as the reader's pod, and none of its segments is named
- * `sheets`, so a folder inside a pod (`/bob/private/sheets/a/`) or a workbook's own derived
- * `sheets/` folder (`/bob/sheets/a/sheets/b/`) is never taken for a workbook.
+ * A shared workbook link has the shape <owner pod>/sheets/<workbook>/ on the reader's storage
+ * origin, where no segment of the owner pod path is named `sheets`. Returns the canonical
+ * workbook and the owner pod it implies, or throws WorkbookLinkError. Says nothing yet about
+ * whether that owner pod really is a storage: see assertSharedWorkbook.
  */
-export function assertSharedWorkbook(root: string, container: string): string {
+export function sharedWorkbookParts(root: string, container: string) {
   try {
     const url = workbookLayout(container).container;
-    const depth = new URL("../", root).pathname.split("/").length - 2;
-    const shape = new RegExp(`^/(?:(?!sheets/)${SEGMENT}){${depth}}sheets/${SEGMENT}$`);
+    const shape = new RegExp(`^/(?:(?!sheets/)${SEGMENT})*sheets/${SEGMENT}$`);
     if (url !== container || /[%?#]/.test(container) || !shape.test(new URL(url).pathname))
       throw new WorkbookLinkError();
-    return assertWithinPodScope(new URL("/", root).href, url);
+    return {
+      url: assertWithinPodScope(new URL("/", root).href, url),
+      owner: new URL("../../", url).href,
+    };
   } catch {
     throw new WorkbookLinkError();
+  }
+}
+
+/**
+ * Validate a shared workbook link. `storage` is what the owner pod said about itself
+ * (storageVerdict): a pim:Storage accepts the link at any depth, any other typed container
+ * refuses it. Without an answer (the owner pod is private or advertises no types) the owner
+ * pod must sit at the reader's pod depth, so a folder inside a pod (`/bob/private/sheets/a/`)
+ * or a workbook's own derived `sheets/` folder (`/bob/sheets/a/sheets/b/`) is never taken
+ * for a workbook.
+ */
+export function assertSharedWorkbook(root: string, container: string, storage?: boolean): string {
+  const { url, owner } = sharedWorkbookParts(root, container);
+  if (storage === true) return url;
+  const depth = (path: string) => path.split("/").length;
+  if (storage === false || depth(new URL(owner).pathname) !== depth(new URL("../", root).pathname))
+    throw new WorkbookLinkError();
+  return url;
+}
+
+/** The rel="type" targets of a Link header, resolved against the response URL. */
+export function linkTypes(header: string | null, base: string): string[] {
+  const types: string[] = [];
+  for (const [, target, params] of (header ?? "").matchAll(/<([^>]*)>([^,<]*)/g)) {
+    const rel = /;\s*rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))/i.exec(params as string);
+    const rels = (rel?.[1] ?? rel?.[2] ?? "").toLowerCase().split(/\s+/);
+    if (!rels.includes("type")) continue;
+    try {
+      types.push(new URL(target as string, base).href);
+    } catch {
+      // An unparseable target types nothing.
+    }
+  }
+  return types;
+}
+
+/**
+ * Ask an owner pod whether it is a storage root, without credentials or redirects. True when
+ * it advertises pim:Storage (Solid Protocol storage discovery), false when it answers with
+ * other types only, undefined when it gives no typed answer (refused, missing, untyped or
+ * unreachable).
+ */
+export async function storageVerdict(
+  owner: string,
+  fetch: typeof globalThis.fetch,
+): Promise<boolean | undefined> {
+  try {
+    const response = await fetch(owner, {
+      method: "HEAD",
+      credentials: "omit",
+      redirect: "manual",
+      cache: "no-store",
+    });
+    if (!response.ok) return undefined;
+    const types = linkTypes(response.headers.get("link"), owner);
+    return types.length ? types.includes(PIM_STORAGE) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

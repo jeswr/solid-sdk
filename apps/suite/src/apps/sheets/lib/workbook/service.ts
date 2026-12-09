@@ -28,7 +28,9 @@ import {
   assertWorkbook,
   directChild,
   sharedWorkbookFiles,
+  sharedWorkbookParts,
   slug,
+  storageVerdict,
 } from "./layout";
 import type { ProjectedSheet } from "./projection";
 import { registration } from "./registration";
@@ -48,11 +50,21 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
   const register = registration(options, root);
   const checked = (container: string) => assertWorkbook(root, container);
   const collaborations = new Map<string, WorkbookCollaboration>();
+  // What each owner pod said about being a storage root (sst-57a3), or undefined for no
+  // typed answer. Asked once, when a shared workbook is first opened; later checks for that
+  // pod (log, history, grants, reopening) reuse the answer.
+  const storageRoots = new Map<string, boolean | undefined>();
+  const sharedLink = (container: string) =>
+    assertSharedWorkbook(
+      root,
+      container,
+      storageRoots.get(sharedWorkbookParts(root, container).owner),
+    );
 
   const histories = new Map<string, ReturnType<typeof createVersionHistory>>();
   function versions(container: string) {
     const own = container.startsWith(root) && directChild(root, container);
-    container = own ? checked(container) : assertSharedWorkbook(root, container);
+    container = own ? checked(container) : sharedLink(container);
     let history = histories.get(container);
     if (!history) {
       history = createVersionHistory({
@@ -238,7 +250,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     container: string,
     shared: { account?: boolean } = {},
   ): Promise<OpenedWorkbook> {
-    const url = assertSharedWorkbook(root, container);
+    const { owner } = sharedWorkbookParts(root, container);
+    if (!storageRoots.has(owner))
+      storageRoots.set(
+        owner,
+        await storageVerdict(owner, (input, init) =>
+          publicFetch(input, { ...init, credentials: "omit" }),
+        ),
+      );
+    const url = sharedLink(container);
     // Public reads never use session credentials. An account read relies on the session's
     // grants for the index and snapshot. Either way the storage transport bounds reads to this URL
     // with no redirects, and the workbook stays view-only.
@@ -476,7 +496,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     versions,
     async collaborate(container, snapshot, readOnly) {
       const own = container.startsWith(root) && directChild(root, container);
-      container = own ? checked(container) : assertSharedWorkbook(root, container);
+      container = own ? checked(container) : sharedLink(container);
       if (own && !readOnly && !isInstanceId(snapshot.id)) {
         const opened = await open(container);
         snapshot = { ...snapshot, id: opened.snapshot.id as string };
@@ -538,7 +558,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     openShared,
     ...(grantResource && {
       grantShared: async (container: string) => {
-        const files = sharedWorkbookFiles(assertSharedWorkbook(root, container));
+        const files = sharedWorkbookFiles(sharedLink(container));
         // Start both grants during the click, then clean up even if only one succeeded.
         const results = await Promise.allSettled(files.map(async (url) => grantResource(url)));
         const revoke = () => {

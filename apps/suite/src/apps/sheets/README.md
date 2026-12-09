@@ -55,10 +55,14 @@ or mixed-policy RDF blocks sharing changes even when an own WAC-looking ACL alre
 Every policy read is checked regardless of filename, and changed ACL discovery endpoints block writes.
 
 Shared links open a direct child of another pod's `sheets/` folder on the signed-in
-storage's origin. The owner pod must sit at the same path depth as the reader's pod, and no
-segment of it may be named `sheets`. This assumes every pod on the server sits at the same
-depth; on a server that mixes depths the check can both admit a non-workbook path and refuse a
-real workbook, and the server's access control still decides what the grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
+storage's origin, where no segment of the owner pod's path is named `sheets`. On first open
+Sheets asks the owner pod, with one anonymous, redirect-refusing HEAD, whether it is a storage
+root (`Link: <http://www.w3.org/ns/pim/space#Storage>; rel="type"`). A storage is accepted at
+any depth; a container with other types is refused. Without a typed answer (a private or
+untyped pod root, or a failed request) the owner pod must sit at the reader's pod depth, which
+on a server that mixes depths can still admit a non-workbook path or refuse a real workbook.
+The answer is kept for the session's service and reused by the log, history and grants. The
+server's access control still decides what a grant can read. Public workbooks open anonymously. For a private workbook (401 or 403),
 a Solid account can choose "Open with your account" (sst-imb.57.1). The prompt names
 `index.ttl` and `workbook.json`. The click grants the session those two addresses and
 reopens the workbook view-only. Switching accounts requires fresh consent. If the
