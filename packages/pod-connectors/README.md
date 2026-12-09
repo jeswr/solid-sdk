@@ -1137,8 +1137,9 @@ that is a child of `<gpx>` or of `<metadata>` and precedes the first `<trk>`, `<
 `<rte>`. The header is read as markup in one pass: text in comments, CDATA, processing
 instructions, a DOCTYPE or attribute values is neither a time nor the end of the header, a
 `<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
-header with a mismatched end tag gives no time. Track extraction itself stays
-comment-blind.
+header with a mismatched end tag, or one nesting more than 32 elements
+(`MAX_GPX_HEADER_DEPTH`, which keeps the scan's memory constant), gives no time. Track
+extraction itself stays comment-blind.
 
 Maintenance constraints: read `src/garmin/archive.ts` and `health-vocab.ts`; reuse Takeout's
 ZIP validation and `core/file-json.ts`. Never recurse into Uploaded-Files FIT ZIPs, fetch

@@ -256,6 +256,12 @@ function formatCalories(raw: string): string | undefined {
 
 /** Element paths (outermost first) under which a `<time>` is the file's own time. */
 const HEADER_TIME_PARENTS = new Set(["", "gpx", "gpx/metadata", "metadata"]);
+/**
+ * Open elements the header scan follows. A header time sits at depth 1 or 2 and real headers
+ * nest a few levels below that (`metadata/author/link/text`); the bound keeps the scan's
+ * memory constant however deep a (hostile) file nests.
+ */
+export const MAX_GPX_HEADER_DEPTH = 32;
 /** A start or end tag's name at the scan position: optional prefix, then the local name. */
 const TAG_NAME = /<(\/?)((?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*))/y;
 const QUOTE = 34;
@@ -301,7 +307,8 @@ function markupEnd(xml: string, from: number, declaration: boolean): number {
  * any other element (a stray `<trkpt>`, `<extensions>`) is not the file's time. The header
  * ends at the first `<trk>`, `<wpt>` or `<rte>` start tag, in any case and with any namespace
  * prefix (`<gpx:trk>`); `<trkpt>`/`<rtept>` are not `<trk>`/`<rte>`. An end tag that does not
- * close the open element makes the header unreadable: no time is taken from it. A
+ * close the open element makes the header unreadable: no time is taken from it, and neither
+ * is one from a header that nests more than `MAX_GPX_HEADER_DEPTH` elements. A
  * `<metadata>` after the first track is not schema-valid GPX and is deliberately not
  * supported.
  */
@@ -330,6 +337,7 @@ export function gpxHeaderTime(xml: string): string | undefined {
             if (end < 0 || !xml.startsWith("</time>", end)) return undefined;
             return decodeXmlEntities(xml.slice(next, end)).trim();
           }
+          if (open.length >= MAX_GPX_HEADER_DEPTH) return undefined;
           open.push(name);
         }
       }

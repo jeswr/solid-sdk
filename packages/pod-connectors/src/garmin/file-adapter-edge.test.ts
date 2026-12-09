@@ -8,7 +8,12 @@ import { describe, expect, it } from "vitest";
 import type { FileImportAdapter } from "../core/file-import.js";
 import { fileImport, memoryFile, TEST_POD_ROOT } from "../core/testing.js";
 import { CLASSES, ExerciseAction, TravelAction } from "../core/vocab.js";
-import { garminFileAdapter, gpxHeaderTime, parseGarminCsvDate } from "./file-adapter.js";
+import {
+  garminFileAdapter,
+  gpxHeaderTime,
+  MAX_GPX_HEADER_DEPTH,
+  parseGarminCsvDate,
+} from "./file-adapter.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/garmin/`;
 const EX_DOC = `${ROOT}health/activities.ttl`;
@@ -224,6 +229,23 @@ describe("garmin GPX with sparse tracks", () => {
     // The last two are well formed: the header time after them is still found.
     expect(gpxHeaderTime(`<gpx>${hostile.at(-1)}${tail}`)).toBe(time);
     expect(gpxHeaderTime(`<gpx>${hostile[3]}${tail}`)).toBe(time);
+  });
+  it("takes no header time once the header nests deeper than its bound", {
+    timeout: 10_000,
+  }, () => {
+    const time = "2021-03-04T05:06:07Z";
+    const tail = `<time>${time}</time>`;
+    const nested = (depth: number) => `<gpx>${"<a>".repeat(depth - 1)}${"</a>".repeat(depth - 1)}`;
+    expect(MAX_GPX_HEADER_DEPTH).toBe(32);
+    expect(gpxHeaderTime(`${nested(MAX_GPX_HEADER_DEPTH)}${tail}`)).toBe(time);
+    expect(gpxHeaderTime(`${nested(MAX_GPX_HEADER_DEPTH + 1)}${tail}`)).toBeUndefined();
+    // 18 MiB of well-formed nesting two million deep: the scan stops at the bound instead of
+    // keeping one entry per open element, so the time after it is not used.
+    const n = 2_000_000;
+    const deep = `<gpx>${"<ab>".repeat(n)}${"</ab>".repeat(n)}${tail}`;
+    expect(deep.length).toBeGreaterThan(18_000_000);
+    expect(gpxHeaderTime(deep)).toBeUndefined();
+    expect(gpxHeaderTime(`<gpx>${"<ab>".repeat(2 * n)}${tail}`)).toBeUndefined();
   });
   it("uses a GPX 1.0 top-level time, before the first track, as the fallback", async () => {
     const { pod } = await fileImport(
