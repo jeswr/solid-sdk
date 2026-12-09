@@ -1769,7 +1769,8 @@ are no longer written.
   (64 KiB) and text (1 MiB per anchor) with the shared bounded units, skips comments,
   expands only the XML entities and numeric references (references to code points XML 1.0
   disallows, such as NUL, other C0 controls, surrogates and U+FFFE/U+FFFF, stay literal)
-  and fails on unterminated markup. A bookmark's fragment carries a 128-bit SHA-256 hash of
+  and fails on unterminated markup. An anchor left open at the end of the file keeps the
+  text after it as its title (and is skipped when that text overflows). A bookmark's fragment carries a 128-bit SHA-256 hash of
   its link (links are attacker-chosen; a 32-bit hash collides on demand). The saved page is not
   `https://schema.org/url`, which provenance reads as the record's source: bookmarks derive
   from the export. A link saved twice is one bookmark whose tags merge.
