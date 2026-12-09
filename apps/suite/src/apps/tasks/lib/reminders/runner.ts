@@ -227,6 +227,20 @@ export function fallbackFiredStore(
       }
       return [...new Set([...known, ...primaryKeys, ...((await fallback.keys?.()) ?? [])])];
     },
+    async has(key) {
+      if (known.has(key)) return true;
+      try {
+        if (await primary.has?.(key)) return true;
+      } catch (error) {
+        report(error);
+      }
+      try {
+        return (await fallback.has?.(key)) ?? false;
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    },
     // Retention applies to every durable layer. A failing primary must not stop the fallback.
     async prune() {
       try {

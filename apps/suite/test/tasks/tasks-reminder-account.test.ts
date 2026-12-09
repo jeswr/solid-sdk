@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Sonnet 5.5
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,8 +40,26 @@ it("hashes with SHA-256", async () => {
   const { firedReminderStore } = await load();
   await firedReminderStore("").claim("abc");
   const { createHash } = await import("node:crypto");
+  const account = createHash("sha256").update("").digest("hex");
   const expected = createHash("sha256").update("\nabc").digest("hex");
   expect(Object.keys(JSON.parse(localStorage.getItem("tasks.firedReminders.v2") ?? "{}"))).toEqual([
-    expected,
+    `${account}:${expected}`,
   ]);
+});
+it("sign-out clears that account's claims from the localStorage fallback (sst-1wq3)", async () => {
+  vi.stubGlobal("indexedDB", undefined);
+  localStorage.clear();
+  const { firedReminderStore } = await load();
+  const { clearTasksCachesFor } = await import("../../src/apps/tasks/state/offline-cache-key");
+  expect(await firedReminderStore(alice).claim(key)).toBe(true);
+  expect(await firedReminderStore(bob).claim(key)).toBe(true);
+  clearTasksCachesFor(alice);
+  await vi.waitFor(() =>
+    expect(
+      Object.keys(JSON.parse(localStorage.getItem("tasks.firedReminders.v2") ?? "{}")),
+    ).toHaveLength(1),
+  );
+  const fresh = await load();
+  expect(await fresh.firedReminderStore(alice).claim(key)).toBe(true);
+  expect(await fresh.firedReminderStore(bob).claim(key)).toBe(false);
 });

@@ -53,7 +53,10 @@ the fallback is updated.
 
 `state/reminders.ts` mounts it from the Tasks chrome with `useReminderScheduler`. It shares
 one fired store per tab (IndexedDB, then localStorage, then memory), so a strict-mode remount
-cannot deliver twice. A hidden tab claims only when notification permission is `granted`;
+cannot deliver twice. Claims are stored as `<digest of WebID>:<digest of WebID and key>`, so
+no task URL or title is kept and sign-out (`clearTasksCachesFor`) removes that account's claims;
+a bare digest from before the prefix still suppresses its reminder until retention drops it.
+A hidden tab claims only when notification permission is `granted`;
 otherwise a visible tab, or the visibility tick, picks the reminder up. Delivery shows a system
 notification only when permission is already `granted`: through the controlling service
 worker's registration when one exists (the worker handles the click via `data.taskUrl`), else
