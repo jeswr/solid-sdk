@@ -42,6 +42,10 @@ await provider.flush();
   `synced`/`error` events.
 - `SolidUpdateStore` from `@jeswr/y-solid/store`: direct update-log operations.
 - Scope helpers: `normalizePodBase`, `assertWithinPodScope`, `isContainerUrl`, `PodScopeError`.
+- Errors: `SolidUpdateStore` request and capped-read failures throw `SolidStoreError` with
+  `operation` (`appendUpdate`, `list`, `readUpdate`, `deleteUpdate`), `reason` (`status`,
+  `too-large`, `redirected`), `status` and `url`. A skipped undecodable update is reported on the
+  `error` event as `CorruptUpdateError`. Classify by these fields, not by message text.
 
 Call `sync()` after a Solid notification or on a polling interval to apply remote updates appended
 since the last load.

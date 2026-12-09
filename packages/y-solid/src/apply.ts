@@ -15,6 +15,7 @@
  */
 
 import { applyUpdate, Doc, encodeStateAsUpdate, encodeStateVector } from "yjs";
+import { CorruptUpdateError } from "./errors.js";
 import { decodeLogBody } from "./header.js";
 
 /** Normalise an unknown throw value to an `Error`. */
@@ -78,7 +79,7 @@ export function applyUntrusted(
       applyUpdate(probe, update);
       valid.push(update);
     } catch (cause) {
-      errors.push(new Error(`[y-solid] skipped a corrupt update: ${toError(cause).message}`));
+      errors.push(new CorruptUpdateError(toError(cause)));
     } finally {
       probe.destroy();
     }
