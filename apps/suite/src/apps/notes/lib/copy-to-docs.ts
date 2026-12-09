@@ -132,19 +132,30 @@ interface Conversion {
   abandoned?: boolean;
   /**
    * Remove what the unfinished copy left in Docs, with the last run's fetch. Resolves true when
-   * the pod could not be reached, so the durable record is kept for a later session.
+   * the pod could not be reached or refused for now (401, 403, 5xx), so the durable record is
+   * kept for a later session.
    */
   cleanup?: () => Promise<boolean>;
 }
 
-/** True when the server answered (the error carries a status): not a lost or offline request. */
-const answered = (error: unknown) => typeof (error as { status?: unknown })?.status === "number";
+/** The status the server answered with, or undefined for a lost or offline request. */
+const statusOf = (error: unknown) => {
+  const status = (error as { status?: unknown })?.status;
+  return typeof status === "number" ? status : undefined;
+};
+/**
+ * True when a clean-up answer settles nothing and should be tried again later: no answer, or one
+ * that says only that this session may not (401, 403) or that the server failed (5xx).
+ */
+const retryable = (status: number | undefined) =>
+  status === undefined || status === 401 || status === 403 || status >= 500;
 
 /**
  * Best-effort removal of what an unfinished copy reserved in Docs (pr539 D2): the images this
  * converter created, each only while unchanged, then each reserved folder only while it is
  * empty and unchanged. Anything else stops the clean-up and is left in place. Resolves true
- * when the clean-up could not reach the server, so a later run should try again.
+ * when the clean-up could not reach the server, or it answered 401, 403 or 5xx, so a later run
+ * should try again.
  */
 async function removeLeftovers(
   reservation: string,
@@ -155,7 +166,10 @@ async function removeLeftovers(
   try {
     // A publication whose acknowledgement was lost is a real document: leave its folders alone.
     const published = await fetchImpl(reservation, { method: "HEAD" });
-    if (published.status !== 404) return false;
+    // Published (2xx): nothing to remove, the record goes. An expired session or a server
+    // error (401, 403, 5xx) proves nothing either way, so the record is kept for a later run.
+    if (published.ok) return false;
+    if (published.status !== 404 && published.status !== 410) return retryable(published.status);
     const layout = docContainerUrls(reservation);
     for (const [src, etag] of images) await deleteRdf(src, fetchImpl, etag);
     for (const container of [layout.comments, layout.updateLog, layout.assets, layout.container]) {
@@ -166,7 +180,8 @@ async function removeLeftovers(
     return false;
   } catch (error) {
     // The leftovers are private and unlisted; a failed clean-up never fails the copy's error.
-    return !answered(error);
+    // A refusal that may pass later (401, 403, 5xx) keeps the record, like an unreachable pod.
+    return retryable(statusOf(error));
   }
 }
 
@@ -212,7 +227,7 @@ function notingFolders(
  * Best-effort removal of the folders of a reservation that never completed, deepest first,
  * each only while no document owns its address and it is empty and unchanged. The address
  * stays free for the retry. Resolves the folders that could not be checked (the server was not
- * reached), for a later run.
+ * reached, or answered 401, 403 or 5xx), for a later run.
  */
 async function removePartialFolders(
   folders: Iterable<string>,
@@ -226,13 +241,17 @@ async function removePartialFolders(
       // A folder noted from a lost response may be another document's: never touch that one.
       const name = folder.slice(docs.length).split("/")[0] as string;
       const owner = await fetchImpl(`${docs}${name}.ttl`, { method: "HEAD" });
-      if (owner.status !== 404) continue;
+      if (owner.status !== 404) {
+        // Owned by a document: leave it. A refusal for now proves nothing: check it later.
+        if (!owner.ok && retryable(owner.status)) unsettled.push(folder);
+        continue;
+      }
       const { dataset, etag } = await readRdf(folder, fetchImpl);
       if (parseContainerMembers(dataset, folder, { scope: podRoot }).length) continue;
       await deleteRdf(folder, fetchImpl, etag);
     } catch (error) {
       // Private, empty and unlisted: a folder that cannot be removed is left in place.
-      if (!answered(error)) unsettled.push(folder);
+      if (retryable(statusOf(error))) unsettled.push(folder);
     }
   }
   return unsettled;
@@ -432,6 +451,24 @@ export function createNoteDocsConverter() {
      * still owner-only at the version written. Otherwise remove the document and refuse; the
      * failed copy's clean-up then removes its images and folders. Public content needs no proof.
      */
+    /**
+     * Delete the unconfirmed document, always conditionally: without a strong ETag from the
+     * write, a fresh HEAD supplies one; with none there either, the copy is reported `left`.
+     */
+    const removeUnconfirmed = async (document: StoredDocument) => {
+      let version: string | null | undefined = document.etag;
+      if (typeof version !== "string" || !version.startsWith('"')) {
+        const current = await fetchImpl(document.url, {
+          method: "HEAD",
+          headers: { "cache-control": "no-cache" },
+        });
+        if (current.status === 404 || current.status === 410) return;
+        if (!current.ok) throw new Error("The copy's current version is unknown");
+        version = current.headers.get("etag");
+      }
+      // `deleteRdf` refuses a missing or weak validator rather than deleting unconditionally.
+      await deleteRdf(document.url, fetchImpl, version ?? null);
+    };
     const confirmWritten = async (document: StoredDocument) => {
       const { assets } = docContainerUrls(document.url);
       const written = [
@@ -448,7 +485,7 @@ export function createNoteDocsConverter() {
           if (isPublic) return;
           delete conversion.document;
           try {
-            await deleteRdf(document.url, fetchImpl, document.etag);
+            await removeUnconfirmed(document);
           } catch {
             throw new CopyToDocsPrivacyError(document.url);
           }

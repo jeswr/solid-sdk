@@ -110,15 +110,18 @@ the check cannot be established and the copy is refused.
 
 After the write, unless the note and its images are proven public, the new document and each
 image the copy created are confirmed owner-only again at the ETag written
-(`confirmPrivateWrite`). If that fails, the document is removed (conditionally) with its images
-and folders and the copy is refused; a Move keeps the note. If the document cannot be removed,
+(`confirmPrivateWrite`). If that fails, the document is removed (always with If-Match: without
+an ETag from the write, a fresh HEAD supplies one, and with none there the copy is reported as
+not removed) with its images and folders and the copy is refused; a Move keeps the note. If the document cannot be removed,
 the message says so and links to it.
 
 A copy that fails or is abandoned removes what it reserved in Docs. So that a reload, a closed
 tab or a lost response cannot orphan it, each unfinished copy keeps a record in this browser's
 `localStorage` (`suite.notes.docs-reservations.*`: addresses and ETags only, no content); a
 later Notes session removes the leftovers of records over a day old with the same conditional
-clean-up. A folder at the address of an existing document is never removed.
+clean-up. A record is kept while the pod answers 401, 403 or 5xx (or not at all), and dropped
+once the document turns out to be published. A folder at the address of an existing document
+is never removed.
 
 Clean up unused images never offers an image that is referenced by an unsaved draft in any
 tab or by the in-memory drafts, changed in the last 24 hours, or without a usable
