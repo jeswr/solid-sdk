@@ -569,7 +569,19 @@ export function createProviders(
     if ((await issuers.getItem(await contextFor(request, selected))) === null)
       throw interactionRequired("pod-auth issuer selection");
   };
+  /**
+   * Issuers by authorization endpoint (origin and path, as the engine builds the authorization URL
+   * from it), from every authorization server metadata document a code flow uses. An endpoint that
+   * two issuers advertise maps to null: it cannot be attributed to one of them.
+   */
+  const authorizationIssuers = new Map<string, string | null>();
+  const endpointKey = (url: URL) => url.origin + url.pathname;
   const es256 = (as: RefreshSessionRecord["authorizationServer"]) => {
+    if (typeof as.authorization_endpoint === "string" && URL.canParse(as.authorization_endpoint)) {
+      const key = endpointKey(new URL(as.authorization_endpoint));
+      const known = authorizationIssuers.get(key);
+      authorizationIssuers.set(key, known === undefined || known === as.issuer ? as.issuer : null);
+    }
     if (
       as.dpop_signing_alg_values_supported !== undefined &&
       !as.dpop_signing_alg_values_supported.includes("ES256")
@@ -594,6 +606,13 @@ export function createProviders(
   );
   /** The running login's synthetic request, whose pointer write is that attempt's publication. */
   let loginRequest: Request | undefined;
+  /** The running login's resolved account selection (after any WebID prompt). */
+  let attemptSelection: LoginHint | undefined;
+  /**
+   * The selection a running interactive (reactive) upgrade resolved, possibly by asking
+   * `ui.getWebId`, so that its `ui.getCode` context names the account the user just chose.
+   */
+  const upgradesInFlight: { selection: LoginHint | undefined }[] = [];
   /** Told when a running login hands an authorization code on to the token exchange. */
   let codeRedeemed: (() => void) | undefined;
   /** The running login's cancellation; UI hooks without a signal of their own are raced against it. */
@@ -612,7 +631,16 @@ export function createProviders(
   const codeProvider: CodeProvider = {
     getCode: async (url, signal) => {
       secureUrl(url.href, insecure, "authorization endpoint");
-      const value = await options.ui.getCode(url, signal);
+      // Context for the host to check the window against; never proof of who will sign in.
+      const selection =
+        (loginRequest === undefined
+          ? upgradesInFlight.findLast((upgrade) => upgrade.selection !== undefined)?.selection
+          : attemptSelection) ?? hint;
+      const value = await options.ui.getCode(url, signal, {
+        issuer: authorizationIssuers.get(endpointKey(url)) ?? null,
+        webId: selection.webId ?? null,
+        sessionScope: options.sessionScope ?? null,
+      });
       signal.throwIfAborted();
       // Private-use schemes all have origin "null". Supplement the engine's origin/path check
       // with an exact callback base, including scheme and absence of authority. State, issuer,
@@ -800,7 +828,12 @@ export function createProviders(
         pinnedSelections.set(attemptChallenge, attemptHint);
       }
       const selected = solid ? await selectionFor(request, attemptHint) : undefined;
-      const upgraded = await provider.upgrade(request, attemptChallenge, upgradeOptions);
+      // An interactive upgrade's authorization names the account it resolved (sst-b160).
+      const inFlight = { selection: interactive ? selected : undefined };
+      upgradesInFlight.push(inFlight);
+      const upgraded = await provider
+        .upgrade(request, attemptChallenge, upgradeOptions)
+        .finally(() => upgradesInFlight.splice(upgradesInFlight.indexOf(inFlight), 1));
       if (solid && hint !== attemptHint)
         throw new Error("Login selection changed during authentication");
       const claims = await solidProvider.identity(request);
@@ -929,9 +962,13 @@ export function createProviders(
         const body = init?.body;
         const request = new Request(input, init);
         const replay = body instanceof Blob ? { body } : undefined;
-        // Keep normal pod routing. Auxiliary servers refuse every redirect, including before a 401,
-        // so application-supplied headers such as Installation-Proof cannot cross origins either.
-        if (!resources.allows(request.url)) return await manager.fetch(request, replay);
+        // Keep normal pod routing, but never interactively: a pinned handle is background work
+        // and must not open a picker or an authorization for a context without a session; it
+        // returns the challenged 401 instead. Auxiliary servers refuse every redirect, including
+        // before a 401, so application-supplied headers such as Installation-Proof cannot cross
+        // origins either.
+        if (!resources.allows(request.url))
+          return await manager.client.fetch(request, replay, { interactive: false });
         const metadata = await asFor(selected).getAuthorizationServer(
           new Request(target.url, { signal: request.signal }),
         );
@@ -1066,6 +1103,7 @@ export function createProviders(
         // Logins are serialized by the caller, so this attempt owns both hooks until it ends.
         persistence.end();
         loginRequest = undefined;
+        attemptSelection = undefined;
         codeRedeemed = undefined;
         loginSignal = undefined;
       }
@@ -1125,6 +1163,7 @@ export function createProviders(
     request.signal.throwIfAborted();
     loginRequest = request;
     const selected = await selectionFor(request);
+    attemptSelection = selected;
     const context = await contextFor(request, selected);
     if (reauthorizing) {
       // Bypass only this context's stored credential, keyed exactly as the engine's OidcSession keys it.

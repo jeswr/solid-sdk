@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import { describe, expect, it } from "vitest";
+import { SolidStoreError } from "./errors.js";
 import { SolidUpdateStore, UPDATE_CONTENT_TYPE } from "./store.js";
 import { makePod } from "./testPod.js";
 
@@ -386,5 +387,73 @@ describe("missing container", () => {
     const store = new SolidUpdateStore({ container: CONTAINER, fetch: fetch404 });
     expect(await store.listUpdateUrls()).toEqual([]);
     expect(await store.loadUpdates()).toEqual([]);
+  });
+});
+
+describe("typed store errors — classify by field, not message text (sst-jkhh)", () => {
+  const Member = `${CONTAINER}update-1`;
+  const statusFetch =
+    (status: number): typeof globalThis.fetch =>
+    async () =>
+      new Response(null, { status, statusText: "X" });
+
+  it("a non-ok status carries the operation, status and canonical URL", async () => {
+    const store = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(403) });
+    const read = await store.readUpdate(Member).catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(SolidStoreError);
+    expect(read).toMatchObject({
+      name: "SolidStoreError",
+      operation: "readUpdate",
+      reason: "status",
+      status: 403,
+      url: Member,
+      // The message is unchanged for callers that still log or match it.
+      message: `[y-solid] readUpdate ${Member} failed: 403 X`,
+    });
+    await expect(store.listUpdateUrls()).rejects.toMatchObject({
+      operation: "list",
+      reason: "status",
+      status: 403,
+      url: CONTAINER,
+    });
+    await expect(store.deleteUpdate(Member)).rejects.toMatchObject({
+      operation: "deleteUpdate",
+      reason: "status",
+      status: 403,
+    });
+    const append = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(500) });
+    await expect(append.appendUpdate(new Uint8Array([1]))).rejects.toMatchObject({
+      operation: "appendUpdate",
+      reason: "status",
+      status: 500,
+    });
+  });
+
+  it("an oversized member or listing reports reason too-large", async () => {
+    const pod = makePod(CONTAINER);
+    const store = new SolidUpdateStore({
+      container: CONTAINER,
+      fetch: pod.fetchImpl,
+      maxUpdateBytes: 8,
+      maxListingBytes: 8,
+    });
+    const { url } = await store.appendUpdate(new Uint8Array(32));
+    const read = await store.readUpdate(url).catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(SolidStoreError);
+    expect(read).toMatchObject({ operation: "readUpdate", reason: "too-large", status: null, url });
+    expect((read as Error).message).toMatch(/exceeds max size/);
+    await expect(store.listUpdateUrls()).rejects.toMatchObject({
+      operation: "list",
+      reason: "too-large",
+    });
+  });
+
+  it("a refused redirect reports reason redirected with its status", async () => {
+    const store = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(302) });
+    await expect(store.readUpdate(Member)).rejects.toMatchObject({
+      operation: "readUpdate",
+      reason: "redirected",
+      status: 302,
+    });
   });
 });

@@ -138,10 +138,9 @@ test("the room's creator adds a person, who is then counted as a member", async 
   await expect(submit).toBeDisabled();
   const picker = dialog.getByRole("combobox", { name: "Add people", exact: true });
   await picker.fill(BOB);
-  // Enter in the field, not the "Add person" button: at phone width this dialog recentres
-  // between pointer down and up and the button misses its click (add-people.tsx lacks the
-  // guard new-room.tsx has). chat.spec.ts covers the button in the New conversation dialog.
-  await picker.press("Enter");
+  // The button, not Enter: at phone width the dialog recentres between pointer down and up,
+  // and keepPickerFocus keeps the button under the pointer (sst-ig5t).
+  await dialog.getByRole("button", { name: "Add person", exact: true }).click();
   await expect(dialog.getByRole("list", { name: "Selected people", exact: true })).toContainText(
     BOB,
   );

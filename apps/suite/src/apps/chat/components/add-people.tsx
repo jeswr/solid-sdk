@@ -18,6 +18,7 @@ import type { Room } from "../lib/client";
 import { ChatModelError, MAX_PEOPLE_PER_ADD } from "../lib/model";
 import { useAccessUnchecked, useChat, useChatActions } from "../state/chat-context";
 import { useProfile } from "./chat-app";
+import { keepPickerFocus } from "./picker-focus";
 
 const UNVERIFIED =
   "Couldn't confirm who has access to this room. Check access to match it to the member list.";
@@ -117,7 +118,11 @@ export function AddPeopleDialog({ room, onClose }: { room: Room; onClose: () => 
           }}
         >
           {/* During the check nothing can be chosen, so nothing chosen is dropped. */}
-          <fieldset className="chat-fieldset" disabled={check}>
+          <fieldset
+            className="chat-fieldset"
+            disabled={check}
+            onPointerDownCapture={keepPickerFocus}
+          >
             <PeoplePicker
               contacts={{ people: [], state: { kind: "ready" } }}
               value={people}

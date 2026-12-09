@@ -194,8 +194,15 @@ export class ChatClient {
   private inboxTruncated = false;
   private invitationQueue: Promise<unknown> = Promise.resolve();
   private invitationScan:
-    | { controller: AbortController; callers: number; pending: Promise<InvitationScan> }
+    | {
+        controller: AbortController;
+        callers: number;
+        pending: Promise<InvitationScan>;
+        generation: number;
+      }
     | undefined;
+  /** Bumped by every join and leave: a scan started before one read the old room list. */
+  private roomsGeneration = 0;
   private readonly invitationRooms: InvitationRoomCache = new Map();
   private readonly inboxReader;
   private joinedCache: JoinedRoom[] | undefined;
@@ -641,6 +648,9 @@ export class ChatClient {
   invitations({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<InvitationScan> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     let scan = this.invitationScan;
+    // A scan started before a join or leave read the old joined rooms: later callers get a new
+    // scan, queued behind it, while the old one still settles for the callers it already has.
+    if (scan && scan.generation !== this.roomsGeneration) scan = undefined;
     if (!scan) {
       const controller = new AbortController();
       const read = () => {
@@ -659,7 +669,7 @@ export class ChatClient {
       };
       const pending = this.invitationQueue.then(read, read);
       this.invitationQueue = pending;
-      const current = { controller, callers: 0, pending };
+      const current = { controller, callers: 0, pending, generation: this.roomsGeneration };
       pending.then(
         () => this.endScan(current),
         () => this.endScan(current),
@@ -875,16 +885,24 @@ export class ChatClient {
   async join(url: string): Promise<void> {
     this.joinedCache = undefined;
     try {
-      await saveJoinedRoom(this.fetch, this.storageUrl, url);
-    } catch (error) {
-      if (!(error instanceof ChatIoError && error.status === 412)) throw error;
-      // Joining is set insertion: re-read after a concurrent collection write.
-      await saveJoinedRoom(this.fetch, this.storageUrl, url);
+      try {
+        await saveJoinedRoom(this.fetch, this.storageUrl, url);
+      } catch (error) {
+        if (!(error instanceof ChatIoError && error.status === 412)) throw error;
+        // Joining is set insertion: re-read after a concurrent collection write.
+        await saveJoinedRoom(this.fetch, this.storageUrl, url);
+      }
+    } finally {
+      this.roomsGeneration++;
     }
   }
   async leave(url: string): Promise<void> {
     this.joinedCache = undefined;
-    await removeJoinedRoom(this.fetch, this.storageUrl, url);
+    try {
+      await removeJoinedRoom(this.fetch, this.storageUrl, url);
+    } finally {
+      this.roomsGeneration++;
+    }
   }
   async unreadCounts(rooms: readonly { url: string }[]): Promise<Record<string, number>> {
     const { data } = await this.preferences.read();

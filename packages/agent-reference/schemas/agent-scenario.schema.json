@@ -5867,7 +5867,10 @@
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9-]*$"
               }
-            ]
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
           }
         },
         "pins": {
@@ -5884,7 +5887,10 @@
                 "type": "string",
                 "pattern": "^[a-z0-9][a-z0-9-]*$"
               }
-            ]
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
           }
         },
         "ownLists": {
@@ -6533,16 +6539,10 @@
                     "type": "string"
                   },
                   "additionalProperties": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "boolean"
-                      }
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
                     ]
                   }
                 },
@@ -6726,13 +6726,9 @@
                                       {
                                         "type": "array",
                                         "items": {
-                                          "anyOf": [
-                                            {
-                                              "type": "string"
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
+                                          "type": [
+                                            "string",
+                                            "number"
                                           ]
                                         }
                                       }
@@ -6812,13 +6808,9 @@
                                       {
                                         "type": "array",
                                         "items": {
-                                          "anyOf": [
-                                            {
-                                              "type": "string"
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
+                                          "type": [
+                                            "string",
+                                            "number"
                                           ]
                                         }
                                       }
@@ -6898,13 +6890,9 @@
                                       {
                                         "type": "array",
                                         "items": {
-                                          "anyOf": [
-                                            {
-                                              "type": "string"
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
+                                          "type": [
+                                            "string",
+                                            "number"
                                           ]
                                         }
                                       }
@@ -7561,16 +7549,10 @@
                                         "minItems": 1,
                                         "type": "array",
                                         "items": {
-                                          "anyOf": [
-                                            {
-                                              "type": "string"
-                                            },
-                                            {
-                                              "type": "number"
-                                            },
-                                            {
-                                              "type": "boolean"
-                                            }
+                                          "type": [
+                                            "string",
+                                            "number",
+                                            "boolean"
                                           ]
                                         }
                                       }
@@ -7608,16 +7590,10 @@
                               "type": "string"
                             },
                             "equals": {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "boolean"
-                                }
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
                               ]
                             }
                           },
@@ -8238,16 +8214,10 @@
                                         "minItems": 1,
                                         "type": "array",
                                         "items": {
-                                          "anyOf": [
-                                            {
-                                              "type": "string"
-                                            },
-                                            {
-                                              "type": "number"
-                                            },
-                                            {
-                                              "type": "boolean"
-                                            }
+                                          "type": [
+                                            "string",
+                                            "number",
+                                            "boolean"
                                           ]
                                         }
                                       }
@@ -10750,16 +10720,10 @@
                                       "minItems": 1,
                                       "type": "array",
                                       "items": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "number"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
                                         ]
                                       }
                                     }
@@ -10797,16 +10761,10 @@
                             "type": "string"
                           },
                           "equals": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "number"
-                              },
-                              {
-                                "type": "boolean"
-                              }
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
                             ]
                           }
                         },
@@ -11371,16 +11329,10 @@
                                       "minItems": 1,
                                       "type": "array",
                                       "items": {
-                                        "anyOf": [
-                                          {
-                                            "type": "string"
-                                          },
-                                          {
-                                            "type": "number"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          }
+                                        "type": [
+                                          "string",
+                                          "number",
+                                          "boolean"
                                         ]
                                       }
                                     }

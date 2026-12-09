@@ -3,6 +3,7 @@
 /** A certificate can replace quality checks only within its authenticated dataset scope. */
 import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import type { DocumentResolver } from "../mechanisms/organizations.js";
 import { verifyStatement } from "../mechanisms/statements.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -31,8 +32,8 @@ export const qualityCertificateSchema = z.strictObject({
     current: z.literal(true),
     complete: z.literal(true),
   }),
-  validFrom: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  validFrom: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export type QualityCertificatePolicy = z.infer<typeof qualityCertificatePolicySchema>;
 

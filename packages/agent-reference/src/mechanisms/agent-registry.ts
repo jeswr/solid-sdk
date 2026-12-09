@@ -5,6 +5,7 @@ import { Store } from "n3";
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
+import { isoDateTime } from "../core/schema.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import type { SigningKey } from "./jws.js";
 import { signStatement, verifyStatement } from "./statements.js";
@@ -20,8 +21,8 @@ const entrySchema = z.strictObject({
   operations: z.array(z.string()),
   status: z.enum(["active", "suspended", "revoked"]),
   request: z.string(),
-  issuedAt: z.iso.datetime(),
-  validUntil: z.iso.datetime(),
+  issuedAt: isoDateTime(),
+  validUntil: isoDateTime(),
 });
 export type AgentRegistration = z.infer<typeof entrySchema>;
 export class FictionalAgentRegistry {

@@ -11,6 +11,7 @@ const sharing = vi.hoisted(() => ({
   revokeAccess: vi.fn(),
   revokeCopiedAccess: vi.fn(),
   lowerCopiedAccess: vi.fn(),
+  extendCopiedAccess: vi.fn(),
 }));
 vi.mock("@/lib/sharing", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/sharing")>()),
@@ -45,6 +46,7 @@ function setup(role: "editor" | "admin" = "editor") {
   sharing.revokeAccess.mockImplementation(async (url: string) => void calls.push(`revoke:${url}`));
   sharing.lowerCopiedAccess.mockImplementation(async () => void calls.push("lower-copies"));
   sharing.assignRole.mockImplementation(async (url: string) => void calls.push(`assign:${url}`));
+  sharing.extendCopiedAccess.mockImplementation(async () => void calls.push("extend-copies"));
   render(
     <ShareDialog
       open
@@ -84,6 +86,47 @@ describe("ShareDialog", () => {
     await waitFor(() => expect(calls).toContain(`assign:${CONFIG}`));
     expect(calls[0]).toBe("lower-copies");
     expect(sharing.lowerCopiedAccess).toHaveBeenCalledWith([ISSUE], OWNER, BOB, "editor");
+  });
+
+  it("extends a share to every current member with its own ACL, read at share time (int10 625 I-8)", async () => {
+    sharing.listRoleAssignments.mockResolvedValue([]);
+    sharing.assignRole.mockImplementation(async (url: string) => void calls.push(`assign:${url}`));
+    sharing.extendCopiedAccess.mockImplementation(async () => void calls.push("extend-copies"));
+    sharing.revokeCopiedAccess.mockImplementation(async () => void calls.push("copies"));
+    const Later = "https://pod.example/alice/issues/2.ttl";
+    const members = vi.fn(async () => [ISSUE, Later]);
+    render(
+      <ShareDialog
+        open
+        onOpenChange={() => {}}
+        resourceUrl={TRACKER}
+        extraResourceUrls={[CONFIG]}
+        memberUrls={members}
+        ownerWebId={OWNER}
+      />,
+    );
+    await screen.findByText(/Not shared with anyone yet/);
+    expect(members).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
+    fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
+    await waitFor(() => expect(calls).toContain("extend-copies"));
+    expect(calls).toEqual([`assign:${TRACKER}`, `assign:${CONFIG}`, "extend-copies"]);
+    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE, Later], OWNER, BOB, "editor", {
+      trackerUrl: TRACKER,
+      newGrantee: true,
+    });
+  });
+
+  it("tells the copies an existing collaborator's raise is not a new share", async () => {
+    setup("editor");
+    await screen.findByText(BOB);
+    fireEvent.change(screen.getByPlaceholderText(/webid|https/i), { target: { value: BOB } });
+    fireEvent.click(screen.getByRole("button", { name: /^(share|grant|add)/i }));
+    await waitFor(() => expect(calls).toContain("extend-copies"));
+    expect(sharing.extendCopiedAccess).toHaveBeenCalledWith([ISSUE], OWNER, BOB, "editor", {
+      trackerUrl: TRACKER,
+      newGrantee: false,
+    });
   });
 
   it("refreshes the list when the config grant fails after the tracker grant", async () => {

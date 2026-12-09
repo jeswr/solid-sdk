@@ -81,6 +81,13 @@ nothing is read or written as another account until the user signs in again
 at start-up when the account that was active at the last visit expires during restore: `status`
 is `expired` even when another remembered account restored. (A manager without pod-auth's
 `rememberedActive()` cannot say which account that was, so any restore-time expiry counts.)
+It holds as well when that account did not come back without expiring (its restore was refused
+by the host's fetch policy, or failed transiently) while another account restored: the app does
+not start as the other account in silence; `status` is `expired` and `session.expired` lists the
+last-used WebID until the user signs in again, switches, dismisses or signs out. If no account
+restored, the app is simply `signed-out`. The manager seen by the SDK passes pod-auth's optional
+`remembered()`, `restore(webId)` and `forget(webId)` through, so a shell can retry or forget
+exactly that account; `forget` counts as an explicit sign-out.
 An inactive account expiring only adds it to `session.expired`: the active account's
 connection, data, subscriptions and outbox are kept. Writes through `useStorage()` queue
 offline by default; pass `requiresOnline: true` to send directly.

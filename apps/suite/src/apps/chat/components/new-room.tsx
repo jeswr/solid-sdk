@@ -27,6 +27,7 @@ import { useOptionalAccounts } from "@/shell/session/accounts-context";
 import type { Room } from "../lib/client";
 import { useChat, useReadPreferences, useRooms } from "../state/chat-context";
 import { ChatEmpty, useProfile } from "./chat-app";
+import { keepPickerFocus } from "./picker-focus";
 import { RoomView } from "./room";
 export function NewRoomPage() {
   const { client, currentRoom, invalidate } = useChat();
@@ -48,7 +49,6 @@ export function NewRoomPage() {
   const [error, setError] = useState("");
   const [created, setCreated] = useState<Room>();
   const id = useId();
-  const creation = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -127,16 +127,14 @@ export function NewRoomPage() {
                 const sessionVersion = accounts?.sessionVersion;
                 const sameAccount = () =>
                   !accounts || (!!account && accounts.isActiveAccount(account, sessionVersion));
-                creation.current?.abort();
-                const controller = new AbortController();
-                creation.current = controller;
+                // Not cancelled: a creation finishes after unmount, and busy blocks a second
+                // submit, so its invitations are never left marked "aborted" (sst-ndcw F17).
                 void (
                   tab === "dm"
-                    ? client.createDirect(people[0]?.webId as string, { signal: controller.signal })
+                    ? client.createDirect(people[0]?.webId as string)
                     : client.createRoom({
                         name: name.trim(),
                         members: people.map((person) => person.webId),
-                        signal: controller.signal,
                       })
                 )
                   .then(
@@ -216,18 +214,7 @@ export function NewRoomPage() {
                   <p className="chat-hint">Choose one person by their WebID.</p>
                 </TabsContent>
               </Tabs>
-              <div
-                onPointerDownCapture={(event) => {
-                  // Keep focus in the picker until Add person receives its click.
-                  // Blur removes its suggestions and recenters this dialog between
-                  // pointerdown and pointerup, moving the mobile button off target.
-                  if (
-                    event.target instanceof Element &&
-                    event.target.closest(".su-picker-input button")
-                  )
-                    event.preventDefault();
-                }}
-              >
+              <div onPointerDownCapture={keepPickerFocus}>
                 <PeoplePicker
                   contacts={{ people: [], state: { kind: "ready" } }}
                   value={people}

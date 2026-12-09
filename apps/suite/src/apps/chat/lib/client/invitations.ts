@@ -110,8 +110,17 @@ export interface InvitationRoom {
   name: string;
   members: readonly string[];
 }
-/** Own-pod room checks shared across scans; a scan keeps only rooms its inbox still offers. */
-export type InvitationRoomCache = Map<string, Promise<InvitationRoom | null>>;
+/**
+ * Own-pod room checks shared across scans; a scan keeps only rooms its inbox still offers.
+ * `at` is when the check started: after ROOM_CHECK_TTL_MS a scan checks the room again, so a
+ * room created or given the sender as a member later is found without a reload.
+ */
+export type InvitationRoomCache = Map<
+  string,
+  { at: number; pending: Promise<InvitationRoom | null> }
+>;
+/** How long a room check is reused while the inbox still offers the room. */
+export const ROOM_CHECK_TTL_MS = 5 * 60_000;
 
 /**
  * Rooms in the user's pod are created by that user, who is never invited: an index the owner
@@ -153,6 +162,11 @@ export interface InvitationScan {
   truncated: boolean;
   /** True when the own rooms listing failed, so own-pod claims could not be checked. */
   ownUnchecked: boolean;
+  /**
+   * Per listed room, the inbox items (server-assigned URLs) behind its row. Dismissals are
+   * keyed by these, so a later Offer for a dismissed room shows the row again.
+   */
+  notifications?: Record<string, string[]>;
 }
 
 export async function readInvitations({
@@ -194,7 +208,12 @@ export async function readInvitations({
       // sender's Offer for the same room.
       return {
         key: JSON.stringify([room, item.actor ?? ""]),
-        value: { room, own, ...(item.actor ? { actor: item.actor } : {}) },
+        value: {
+          room,
+          own,
+          notification: item.url,
+          ...(item.actor ? { actor: item.actor } : {}),
+        },
       };
     },
   });
@@ -253,16 +272,21 @@ export async function readInvitations({
     if (!claims.has(room)) cache.delete(room);
   }
   const check = (room: string) => {
-    let pending = cache.get(room);
-    if (!pending) {
-      pending = loadRoom(room, signal).catch((error: unknown) => {
+    const now = Date.now();
+    const cached = cache.get(room);
+    if (cached && now - cached.at < ROOM_CHECK_TTL_MS) return cached.pending;
+    const entry = {
+      at: now,
+      pending: loadRoom(room, signal).catch((error: unknown) => {
         if (missingRoom(error)) return null;
+        // The client runs scans one at a time and every load settles before its scan returns,
+        // so no later scan can have replaced this entry yet.
         cache.delete(room);
         throw error;
-      });
-      cache.set(room, pending);
-    }
-    return pending;
+      }),
+    };
+    cache.set(room, entry);
+    return entry.pending;
   };
   const rooms = [...claims.keys()];
   const verified = new Map<string, Invitation | null>();
@@ -309,6 +333,11 @@ export async function readInvitations({
     candidates.set(invitation.room, invitation);
   }
   const all = [...candidates.values()];
+  const notifications: Record<string, string[]> = {};
+  for (const item of items) {
+    if (!candidates.has(item.room)) continue;
+    notifications[item.room] = [...(notifications[item.room] ?? []), item.notification];
+  }
   const rank = (invitation: Invitation) => (isWithinPodScope(storage, invitation.room) ? 0 : 1);
   // Verified rows keep inbox order. Unverified rows are ordered own-pod first, then by room URL
   // (unique, as rows are keyed by room), never by the poster-supplied date, so a poster cannot
@@ -319,5 +348,5 @@ export async function readInvitations({
       .filter((invitation) => !invitation.verified)
       .sort((a, b) => rank(a) - rank(b) || (a.room < b.room ? -1 : 1)),
   ];
-  return { invitations, truncated, ownUnchecked };
+  return { invitations, truncated, ownUnchecked, notifications };
 }

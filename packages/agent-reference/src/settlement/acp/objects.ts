@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { z } from "zod";
+import { isoDateTime } from "../../core/schema.js";
 import { convertMoney, type Money, type UnitAmount } from "../money.js";
 
 export const ACP_VERSION = "2026-04-17";
@@ -49,7 +50,7 @@ export const allowanceSchema = z.strictObject({
   currency,
   checkout_session_id: id,
   merchant_id: id,
-  expires_at: z.iso.datetime({ offset: true }),
+  expires_at: isoDateTime({ offset: true }),
 });
 export const delegatePaymentSchema = z.strictObject({
   // Local stand-in: the provider's own account reference replaces card details.

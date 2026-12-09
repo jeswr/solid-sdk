@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
@@ -1199,6 +1200,15 @@ describe("task conditional CRUD", () => {
     });
     expect(updated.task.state).toBe("closed");
     expect(updated.task.endedAt).toEqual(now);
+    // sst-drnj: an unsafe assignee is rejected, never written as an unassignment.
+    const beforeUnsafe = pod.mutations().length;
+    await expect(
+      tasks.updateTask(updated, (item) => {
+        item.assignee = "javascript:alert(1)";
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(pod.mutations()).toHaveLength(beforeUnsafe);
+    expect(updated.task.assignee).toBe(webId);
     expect(node(updated.task.id, updated.dataset).text(`${NS.DCT}source`)).toBe(
       "foreign app metadata",
     );

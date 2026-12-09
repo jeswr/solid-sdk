@@ -4,6 +4,7 @@ import {
   addGrant,
   type GrantMutationOptions,
   isRoleError,
+  type PrincipalModes,
   type RoleError,
   readAccessModes,
   readGrants,
@@ -207,7 +208,7 @@ export function revokeAccess(
 export class PartialSharingError extends Error {
   constructor(
     readonly failedUrls: readonly string[],
-    action: "removed" | "lowered",
+    action: "removed" | "lowered" | "granted",
     options?: { cause?: unknown },
   ) {
     super(
@@ -305,6 +306,86 @@ export async function lowerCopiedAccess(
     }
   }
   if (failed.length) throw new PartialSharingError(failed, "lowered", { cause });
+}
+
+/** Who a principal is, as one comparable string. */
+const principalKey = (agent: AgentRef) => JSON.stringify(agent);
+
+/**
+ * Raise a person's role on members with their own ACL to at least `role`. A WAC ACL of its own
+ * replaces inheritance, so a tracker share never reaches such a member unless it is written there
+ * too (int10 625 I-8). Call AFTER granting the tracker.
+ *
+ * Conservative by design, so a tracker change never undoes an issue-specific restriction:
+ * - A copy the person already holds is raised to `role`; a member-specific higher role is kept,
+ *   and a copy that maps to no role is left as it is, never rounded up.
+ * - A person who already had a tracker role (`newGrantee: false`) gets nothing on a member where
+ *   they hold no copy: they were removed from that issue, or it was restricted without them.
+ * - A new grantee is written only into a member whose own ACL still mirrors the tracker: it
+ *   grants every principal the tracker passes to its members (other than this person) at least
+ *   the same modes. A member restricted below the tracker is left alone.
+ * - Members that only inherit, and members where any access still reaches from an ancestor (as on
+ *   ACP, whose member controls compose with a resource's own access control resource, so every
+ *   resource reports its own document), are skipped: the tracker grant already reaches them.
+ *
+ * Partial failures continue and then throw {@link PartialSharingError}; retrying finishes the rest.
+ */
+export async function extendCopiedAccess(
+  memberUrls: readonly string[],
+  ownerWebId: string,
+  webId: string,
+  role: Role,
+  scope: { trackerUrl: string; newGrantee: boolean },
+  fetchImpl?: typeof fetch,
+): Promise<void> {
+  const failed: string[] = [];
+  let cause: unknown;
+  let tracker: Map<string, PrincipalModes["modes"]> | undefined;
+  const trackerMembers = async () => {
+    if (!tracker) {
+      const { members } = await readAccessModes(
+        scope.trackerUrl,
+        roleOptions(scope.trackerUrl, ownerWebId, fetchImpl),
+      );
+      tracker = new Map(
+        members
+          .filter((p) => !(p.agent.type === "webid" && p.agent.id === webId))
+          .map((p) => [principalKey(p.agent), p.modes]),
+      );
+    }
+    return tracker;
+  };
+  for (const url of memberUrls) {
+    try {
+      await guard(url, async () => {
+        const options = roleOptions(url, ownerWebId, fetchImpl);
+        const access = await readAccessModes(url, options);
+        if (access.governedBy !== url) return;
+        const { grants } = await readGrants(url, options);
+        // Access still reaches this member from an ancestor, so the tracker grant does too.
+        if (grants.some((g) => g.inherited)) return;
+        const isPerson = (agent: AgentRef) => agent.type === "webid" && agent.id === webId;
+        const held = grants.find((g) => isPerson(g.agent));
+        if (held) {
+          if (ROLE_RANK[roleForPodRole(held.role)] < ROLE_RANK[role])
+            await setRole(url, ownerWebId, { type: "webid", id: webId }, role, fetchImpl);
+          return;
+        }
+        // A copy that maps to no role, or a person this member no longer lists: leave it.
+        if (!scope.newGrantee || access.resource.some((p) => isPerson(p.agent))) return;
+        const own = new Map(access.resource.map((p) => [principalKey(p.agent), p.modes]));
+        for (const [principal, modes] of await trackerMembers()) {
+          const granted = own.get(principal);
+          if (!granted || !modes.every((mode) => granted.includes(mode))) return;
+        }
+        await setRole(url, ownerWebId, { type: "webid", id: webId }, role, fetchImpl);
+      });
+    } catch (error) {
+      failed.push(url);
+      cause ??= error;
+    }
+  }
+  if (failed.length) throw new PartialSharingError(failed, "granted", { cause });
 }
 
 /** Make a resource publicly readable, keeping the owner's control and all other grants. */

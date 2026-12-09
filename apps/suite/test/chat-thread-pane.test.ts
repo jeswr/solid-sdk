@@ -557,7 +557,15 @@ it("lets the room's creator add people from the header, and nobody else", async 
   expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
     "Add the account ID using the people picker first.",
   );
-  await click(dialog.querySelector(".su-picker-input button") as HTMLElement);
+  // Pressing Add person keeps focus in the field: a blur would recentre the dialog at phone
+  // width before pointerup and the click would miss the button (sst-ig5t).
+  const add = dialog.querySelector(".su-picker-input button") as HTMLButtonElement;
+  await act(() => input.focus());
+  const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+  await act(() => add.dispatchEvent(down));
+  expect(down.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(input);
+  await click(add);
   expect(submit().disabled).toBe(false);
   const added = vi.spyOn(ChatClient.prototype, "addMembers");
   await click(submit());

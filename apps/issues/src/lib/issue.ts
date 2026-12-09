@@ -426,6 +426,15 @@ export class ActivityLog extends DatasetWrapper {
 }
 
 /**
+ * The shared model reads a lone `xsd:dateTime` it cannot parse as an Invalid Date (so it
+ * never re-stamps or loses it). Issues treats such a time as absent everywhere it reads one:
+ * stats, charts and `toISOString()` must not meet NaN (sst-e5c9).
+ */
+function readableDate(value: Date | undefined): Date | undefined {
+  return value && !Number.isNaN(value.getTime()) ? value : undefined;
+}
+
+/**
  * A single issue, mapped onto `wf:Task` data (one resource per issue). State,
  * priority, and labels are all carried by `rdf:type` — the SolidOS model. Priority
  * and label classes are fragments of the tracker document (resolvable); the issue
@@ -506,14 +515,14 @@ export class Issue extends TermWrapper {
   }
 
   get created(): Date | undefined {
-    return this.shared.created;
+    return readableDate(this.shared.created);
   }
   set created(value: Date | undefined) {
     this.shared.created = value;
   }
 
   get modified(): Date | undefined {
-    return this.shared.modified;
+    return readableDate(this.shared.modified);
   }
   set modified(value: Date | undefined) {
     this.shared.modified = value;
@@ -590,7 +599,7 @@ export class Issue extends TermWrapper {
 
   /** Due date (`wf:dateDue`, shared). Stored as xsd:dateTime (well-formed; round-trips). */
   get dateDue(): Date | undefined {
-    return this.shared.dueDate;
+    return readableDate(this.shared.dueDate);
   }
   set dateDue(value: Date | undefined) {
     this.shared.dueDate = value;
@@ -631,7 +640,7 @@ export class Issue extends TermWrapper {
 
   /** When the task was completed (`prov:endedAtTime`, shared); cleared on reopen. */
   get endedAt(): Date | undefined {
-    return this.shared.endedAt;
+    return readableDate(this.shared.endedAt);
   }
   set endedAt(value: Date | undefined) {
     this.shared.endedAt = value;

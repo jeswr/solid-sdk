@@ -19,6 +19,12 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
+// Dismissal offers Undo through a toast: capture it to press its action.
+vi.mock("@jeswr/suite-ui", async (original) => ({
+  ...(await original<typeof import("@jeswr/suite-ui")>()),
+  toast: vi.fn(),
+}));
+const { toast } = await import("@jeswr/suite-ui");
 const { Invitations } = await import("../src/apps/chat/components/invitations");
 
 const ROOT = "https://alice.example/";
@@ -553,4 +559,73 @@ it("places Dismiss all after the revealed rows it covers", async () => {
   const all = button(view.host, "Dismiss all 25 invitations");
   const last = Array.from(view.host.querySelectorAll("li")).at(-1) as HTMLElement;
   expect(last.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("keys a dismissal by the room's inbox items, so a later Offer shows the row again", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  const view = await mount(content());
+  await click(button(view.host, "Dismiss"));
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // The same Offer stays dismissed on the next scan.
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("li")).toBeNull();
+  // A new Offer for the room (sst-ndcw F8) brings the row back.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+});
+
+it("offers Undo after a dismissal, which restores the row and forgets the stored key", async () => {
+  vi.mocked(ChatClient.prototype.invitations).mockResolvedValue(
+    scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+  );
+  const view = await mount(content());
+  vi.mocked(toast).mockClear();
+  await click(button(view.host, "Dismiss"));
+  expect(view.host.querySelector("li")).toBeNull();
+  const [message, options] = vi.mocked(toast).mock.calls[0] ?? [];
+  expect(message).toBe("Invitation dismissed");
+  const action = (options as { action: { label: string; onClick(): void } }).action;
+  expect(action.label).toBe("Undo");
+  await act(() => action.onClick());
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([]);
+});
+
+it("migrates a legacy room-URL dismissal to the room's current inbox items", async () => {
+  let now = 100_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  // Stored before dismissals were keyed by inbox items: the room URL itself.
+  localStorage.setItem(key(ME), JSON.stringify({ version: 1, accountId: ME, ids: [ROOM] }));
+  const first = `${ROOT}inbox/1.ttl`;
+  const read = vi.mocked(ChatClient.prototype.invitations).mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [first] },
+  });
+  const view = await mount(content());
+  // The row stays dismissed and the stored URL becomes the item key it stood for.
+  expect(view.host.querySelector("li")).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key(ME)) ?? "null").ids).toEqual([first]);
+  // An Offer that arrives after the migration shows the row again.
+  read.mockResolvedValue({
+    ...scan([{ room: ROOM, actor: SENDER, name: "Book club" }]),
+    notifications: { [ROOM]: [`${ROOT}inbox/2.ttl`, first] },
+  });
+  now += 30_000;
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(view.host.querySelector("a")?.textContent).toBe("Book club");
 });

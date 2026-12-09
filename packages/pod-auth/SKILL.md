@@ -117,8 +117,8 @@ first; storage failures are harmless. Providers use monograms by default; host-s
   from pod data or a challenge. Extra resources reuse the same in-memory Solid grant, context,
   DPoP key, generation fence and refresh lock; they refuse redirects, omit cookies, and cannot
   start UI or exchange LWS/UMA credentials. Their origin boundary is separate from `auth.fetch`
-  and `Identity.storages`. Normal pod requests keep normal provider routing. Handles fail after
-  logout/relogin, cross-realm supersession or a transition to LWS; recreate after restore.
+  and `Identity.storages`. Normal pod requests keep normal provider routing, but non-interactively
+  (a 401, never a sign-in). Handles fail after logout/relogin, cross-realm supersession or a transition to LWS; recreate after restore.
   Reject extra origins for every LWS session, including human sessions with an underlying Solid
   grant, and for agents. P2-PUSH-RELAY §3 P2 defers LWS-only relay authentication to MOB-P2g.
 

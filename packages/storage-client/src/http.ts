@@ -27,10 +27,10 @@ export function scoped(root: string, method: string, url: string): string {
   try {
     // Absolute URLs only: guarded-fetch would resolve a relative reference against the root.
     if (typeof url !== "string" || !URL.canParse(url)) throw new TypeError("not an absolute URL");
-    // Fetch parses without a base. Same-scheme references like `https:host/path` can resolve
-    // differently with a base, so validate the standalone destination before comparing both.
-    const canonical = assertWithinPodScope(root, new URL(url).href);
-    if (canonical !== assertWithinPodScope(root, url)) throw new TypeError("ambiguous URL");
+    // Fetch parses without a base. guarded-fetch refuses a same-scheme reference such as
+    // `https:host/path` that names a different URL with and without the root, so the
+    // canonical result is the destination fetch sees.
+    const canonical = assertWithinPodScope(root, url);
     // The slashless alias of the root is the root (guarded-fetch accepts both spellings), with
     // any query or fragment kept, so parents and listings never step above the storage.
     // The suffix is sliced from the href, not rebuilt from URL.search/hash, which report an

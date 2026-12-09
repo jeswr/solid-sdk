@@ -1841,6 +1841,24 @@ describe("verifying server-assigned LWS destinations", () => {
   });
 
   test.each([
+    "policy%2Eacl/",
+    "notes./",
+    "nested/%20/",
+    "ctl%01/",
+  ])("refuses an unsafe parent path before POST, never orphaning a create: %s", async (path) => {
+    // Int3 review A-2 (sst-ou3q): the post-POST Location screen covers the parent's segments too.
+    const parent = `${ROOT}${path}`;
+    const { storage, calls } = backend({
+      [`POST ${parent}`]: reply(201, { location: `${parent}assigned` }),
+    });
+    await expect(storage.create(parent, "", { contentType: "text/plain" })).rejects.toMatchObject({
+      code: "bad-request",
+      url: parent,
+    });
+    expect(calls).toEqual([]);
+  });
+
+  test.each([
     ["sibling collection", childLinks(`${ROOT}sibling/`)],
     ["parent with a fragment", childLinks(`${NOTES}#`)],
     ["missing parent", '<https://www.w3.org/ns/lws#DataResource>; rel="type"'],

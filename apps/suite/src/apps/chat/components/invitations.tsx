@@ -2,7 +2,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, toast } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { trimIds } from "@/lib/account-id-set";
@@ -178,8 +178,21 @@ export function Invitations() {
     target?.focus();
     nextFocus.current = undefined;
   }, [dismissals]);
-  // Dismissals apply first, so dismissed rows never take a place in what is shown.
-  const live = result.data?.invitations.filter((invitation) => !hidden.has(invitation.room)) ?? [];
+  // A row is dismissed by the inbox items behind it, so a later Offer for the room shows it
+  // again (sst-ndcw F8). A scan that names no items falls back to the room URL.
+  const keysFor = (room: string): string[] => {
+    const items = result.data?.notifications?.[room];
+    return items?.length ? items : [room];
+  };
+  const latest = useRef(hidden);
+  latest.current = hidden;
+  // Dismissals apply first, so dismissed rows never take a place in what is shown. A stored
+  // room URL (the form saved before item keys) also hides its row until it is migrated below.
+  const live =
+    result.data?.invitations.filter(
+      (invitation) =>
+        !hidden.has(invitation.room) && !keysFor(invitation.room).every((key) => hidden.has(key)),
+    ) ?? [];
   const unverified = live.filter((invitation) => !invitation.verified);
   const overflow = unverified.slice(MAX_UNVERIFIED_SHOWN);
   const folded = new Set(overflow.map((invitation) => invitation.room));
@@ -196,15 +209,51 @@ export function Invitations() {
       rows.slice(index + 1).find((row) => !rooms.includes(row.dataset.room as string))?.dataset
         .room ?? null;
     if (nextFocus.current === null) setRetainHeading(session.webId);
-    // Rooms the current scan still returns are never evicted; only others are trimmed.
-    const inScan = new Set(result.data?.invitations.map((invitation) => invitation.room));
-    const saved = new Set(trimIds([...hidden, ...rooms], MAX_DISMISSALS, inScan));
+    // Keys the current scan still returns are never evicted; only others are trimmed.
+    const inScan = new Set(result.data?.invitations.flatMap(({ room }) => keysFor(room)));
+    const keys = rooms.flatMap(keysFor);
+    const saved = new Set(trimIds([...hidden, ...keys], MAX_DISMISSALS, inScan));
     store.save(saved, inScan);
+    commit(saved);
+    toast(rooms.length === 1 ? "Invitation dismissed" : `${rooms.length} invitations dismissed`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const undone = new Set(keys);
+          store.remove?.(undone);
+          commit(new Set([...latest.current].filter((key) => !undone.has(key))));
+        },
+      },
+    });
+  };
+  const commit = (saved: Set<string>) => {
     setDismissals({ store, rooms: saved });
     window.dispatchEvent(
       new CustomEvent(DISMISSALS_CHANGED, { detail: { webId: session.webId, rooms: [...saved] } }),
     );
   };
+  // Legacy dismissals name the room URL. The first scan that names the room's inbox items
+  // replaces the URL with exactly those items, so an Offer that arrives after the migration
+  // brings the row back. Conservative: Offers that arrived between the dismissal and the
+  // migration cannot be told apart from the dismissed one, and stay dismissed with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keysFor and commit read this render's scan and store.
+  useEffect(() => {
+    const notifications = result.data?.notifications ?? {};
+    const legacy = new Set(
+      result.data?.invitations
+        .map(({ room }) => room)
+        .filter((room) => hidden.has(room) && notifications[room]?.length),
+    );
+    if (!legacy.size) return;
+    const inScan = new Set(result.data?.invitations.flatMap(({ room }) => keysFor(room)));
+    const kept = [...hidden].filter((key) => !legacy.has(key));
+    const saved = new Set(
+      trimIds([...kept, ...[...legacy].flatMap(keysFor)], MAX_DISMISSALS, inScan),
+    );
+    store.remove?.(legacy);
+    store.save(saved, inScan);
+    commit(saved);
+  }, [result.data, hidden, store]);
   const failure = result.status === "error" && (
     <p className="chat-hint" role="status">
       Couldn't load invitations.{" "}

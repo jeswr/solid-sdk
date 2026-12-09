@@ -25,6 +25,100 @@ describe("task annotations", () => {
     expect(comments.container).toBe(`${folder}comments/`);
     expect((await comments.create("Comment")).target).toBe(task.task.id);
   });
+  it("opening a task reads only its own and un-prefixed legacy comments (sst-hin2)", async () => {
+    const { comments, pod, store, inbox, task } = await setup();
+    const other = await store.createTask(inbox, { state: "open", title: "Other" });
+    const theirs = store.comments(inbox, other);
+    for (const text of ["One", "Two", "Three"]) await theirs.create(text, webId, now);
+    const root = await comments.create("Mine", webId, now);
+    expect(root.url).toMatch(
+      new RegExp(`/comments/${task.url.split("/").pop()?.replace(".ttl", "")}\\.[0-9a-f-]+\\.ttl$`),
+    );
+    await comments.reply(root, "Reply");
+    // A comment an older client wrote under a bare UUID is still found.
+    const legacy = `${comments.container}${crypto.randomUUID()}.ttl`;
+    const data = await pod.dataset(root.url);
+    const moved = (await serialize(data)).replaceAll(root.url, legacy);
+    pod.seed(legacy, moved);
+    const before = pod.requests.length;
+    const threads = await comments.list();
+    expect(threads.map(({ root }) => root.text)).toEqual(["Mine", "Mine"]);
+    expect(threads.flatMap(({ replies }) => replies.map((reply) => reply.text))).toEqual(["Reply"]);
+    const reads = pod.requests
+      .slice(before)
+      .filter((request) => request.method === "GET" && request.url !== comments.container);
+    expect(reads).toHaveLength(3);
+    expect((await theirs.list()).map(({ root }) => root.text).sort()).toEqual([
+      "One",
+      "Three",
+      "Two",
+    ]);
+  });
+  it("names comments with a bare UUID for a task document this app would not mint", async () => {
+    const { pod, inbox, task, comments } = await setup();
+    const mine = await comments.create("Prefixed");
+    // Another client's task document: its name is no safe file-name prefix.
+    const url = `${inbox.tracker.stateStore}other~client.ttl`;
+    // The store reads only the task's URL and subject id.
+    const foreign = new TaskCommentStore(
+      inbox,
+      { url, task: { id: `${url}#it` } as typeof task.task },
+      webId,
+      pod.fetch,
+    );
+    const root = await foreign.create("Bare", webId, now);
+    expect(root.url).toMatch(/\/comments\/[0-9a-f-]{36}\.ttl$/);
+    expect(root.target).toBe(`${url}#it`);
+    // Without a prefix to filter by, its listing reads every comment and keeps its own.
+    pod.requests.length = 0;
+    expect((await foreign.list()).map(({ root }) => root.text)).toEqual(["Bare"]);
+    const reads = pod.requests.filter(
+      (request) => request.method === "GET" && request.url !== comments.container,
+    );
+    expect(reads.map((request) => request.url).sort()).toEqual([mine.url, root.url].sort());
+    // The prefixed task still finds the un-prefixed comment as a legacy candidate, then drops
+    // it because it targets another task.
+    expect((await comments.list()).map(({ root }) => root.text)).toEqual(["Prefixed"]);
+  });
+  it.each([
+    404, 410,
+  ])("deleting a task skips a listed legacy comment that is gone (%i) by the time it is read", async (status) => {
+    const { pod, store, task, comments } = await setup();
+    const root = await comments.create("Gone with the task");
+    const legacy = `${comments.container}${crypto.randomUUID()}.ttl`;
+    pod.seed(legacy, (await serialize(await pod.dataset(root.url))).replaceAll(root.url, legacy));
+    pod.intercept = (request) =>
+      request.method === "GET" && request.url === legacy
+        ? new Response(null, { status })
+        : undefined;
+    await store.deleteTask(task);
+    expect(pod.files.has(root.url)).toBe(false);
+    expect(pod.files.has(legacy)).toBe(true);
+    expect(store.commentCleanupPending).toEqual([]);
+  });
+  it("deleting a task keeps a legacy un-prefixed reply in another task's thread", async () => {
+    const { pod, store, inbox, task, comments } = await setup();
+    const other = await store.createTask(inbox, { state: "open", title: "Other" });
+    const theirs = store.comments(inbox, other);
+    const theirRoot = await theirs.create("Theirs");
+    const theirReply = await theirs.reply(theirRoot, "Their reply");
+    // An older client wrote this reply under a bare UUID, so every task's listing reads it.
+    const legacy = `${comments.container}${crypto.randomUUID()}.ttl`;
+    pod.seed(
+      legacy,
+      (await serialize(await pod.dataset(theirReply.url))).replaceAll(theirReply.url, legacy),
+    );
+    const root = await comments.create("Mine");
+    const reply = await comments.reply(root, "My reply");
+    await store.deleteTask(task);
+    for (const url of [root.url, reply.url]) expect(pod.files.has(url)).toBe(false);
+    for (const url of [theirRoot.url, theirReply.url, legacy])
+      expect(pod.files.has(url)).toBe(true);
+    expect(store.commentCleanupPending).toEqual([]);
+    expect((await theirs.list())[0]?.replies.map((entry) => entry.url).sort()).toEqual(
+      [theirReply.url, legacy].sort(),
+    );
+  });
   it("breaks creation-time ties by resource URL and rejects replies targeting replies", async () => {
     const { comments, pod } = await setup();
     const a = await comments.create("A", webId, now);

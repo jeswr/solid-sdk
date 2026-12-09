@@ -1010,10 +1010,9 @@ it("lets room creation and failure notices finish after unmount, and fences late
     "Late room",
   );
   await click(document.querySelector('button[type="submit"]') as HTMLElement);
-  const signal = create.mock.calls[0]?.[0].signal;
-  expect(signal?.aborted).toBe(false);
+  // Creation is never cancelled (sst-ndcw F17): unmounting leaves it running to completion.
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty("signal");
   await view.unmount();
-  expect(signal?.aborted).toBe(false);
   await act(() =>
     pending.resolve({
       url: ROOM,
@@ -1122,4 +1121,33 @@ it.each([
   );
   expect(toast.getHistory().length - before).toBe(notices);
   expect(isActiveAccount).toHaveBeenCalledWith("alice", 7);
+});
+
+it("offers Undo after Leave room, which joins the room again", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Leaving", members: [] });
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
+  );
+  const named = (text: string) =>
+    [...view.host.querySelectorAll("button")].find((node) => node.textContent === text);
+  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
+  await click(named("Leave room") as HTMLElement);
+  await vi.waitFor(() => expect(named("Join room")).toBeDefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).not.toContain(room.url);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing leave notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain("You left this room");
+  const action = notice.action;
+  if (!action || typeof action !== "object" || !("onClick" in action))
+    throw new Error("Missing toast action");
+  expect(action.label).toBe("Undo");
+  await act(() =>
+    action.onClick({ defaultPrevented: false } as Parameters<typeof action.onClick>[0]),
+  );
+  await vi.waitFor(() => expect(named("Leave room")).toBeDefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).toContain(room.url);
 });

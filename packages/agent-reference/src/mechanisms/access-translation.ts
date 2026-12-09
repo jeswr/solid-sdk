@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
 import { z } from "zod";
+import { isoDateTime } from "../core/schema.js";
 import type { AccessMode } from "../model/solid-storage.js";
 import { referenceReadUnrestricted } from "./policy-engine.js";
 
@@ -30,7 +31,7 @@ const ruleShape = z.strictObject({
   resource: z.string(),
   agent: z.string(),
   modes: z.tuple([z.literal("Read")]),
-  until: z.iso.datetime(),
+  until: isoDateTime(),
   policies: z.array(z.string()),
 });
 
