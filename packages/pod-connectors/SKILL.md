@@ -148,11 +148,10 @@ subjects and push an update). A run with an `unlinked-import` or an ambiguous mo
 propagates no pod deletes: links are held as pending deletes and a second held run records a
 manual conflict. A missing manifest beside existing shards is `LinkManifestLostError`, never a
 new salt. Unsupported ACL discovery, absent
-strong validators (per item), incomplete listings and malformed links fail closed (a pod URL stored in two documents of one
-shard chain is malformed for `load()` and for a write that re-reads either document);
-sub-containers and non-RDF members are skipped. Link shards: 64 HMAC-salted base shards of 128
-records with overflow documents, a 50,000-link hard cap that skips (never throws), and
-tombstone GC after 30 days. Sync terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab`.
+strong validators (per item), incomplete listings and malformed links fail closed (a pod URL stored in two documents of one shard chain is
+malformed for `load()` and for a write that re-reads either document); sub-containers and non-RDF members are
+skipped. Link shards: 64 HMAC-salted base shards of 128 records with overflow documents, a 50,000-link hard cap
+that skips (never throws), and tombstone GC after 30 days. Sync terms come from `CONNECTOR_SYNC` in `@jeswr/suite-vocab`.
 Canonical hashing is exact and complexity-capped, including blank nodes. Keep loser snapshots
 and 30-day trash markers, resume interrupted moves, and never infer a remote deletion from a
 missing delta item. Notifications are finite hints; full scans remain authoritative. Keep
@@ -185,9 +184,9 @@ across retries (2,000,000 identifiers / 16 MiB UTF-8 text). Never save a journal
 `JOURNAL_PERSIST_LIMITS` bounds the over-estimated serialised size and quad count, and a journal past it stops
 writing (keeping the last saved checkpoint). A resumed completed ID is exempt from item accounting once per run;
 repeats are charged. Spotify's 401 refresh is shared on its own controller: each waiter's signal cancels only its
-wait, and the refresh aborts when every cancellable waiter has left; an aborted refresh re-checks its signal after
-the transport answers and after the body is read, so a late answer never stores or reports a token. Test consecutive request-, item-, byte- and
-duration-capped runs, incomplete message retries and final removal of vanished mail.
+wait, and the refresh aborts when every cancellable waiter has left; it re-checks its signal after the transport
+answers and after the body is read, so a late answer never stores or reports a token. Test consecutive request-,
+item-, byte- and duration-capped runs, incomplete message retries and final removal of vanished mail.
 
 Successful Drive media/export copies consume the independent per-file cap rather than the run byte budget, because
 content is committed per file. The central wrapper exempts only successful Drive representation endpoints; JSON and
