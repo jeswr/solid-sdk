@@ -28,6 +28,19 @@ support create/read, but cannot safely support the model's destructive trash ope
 `ensureContainers` creates intermediate containers with create-only semantics. `list` reads an
 LDP container; callers load only the relevant resources and group them with `groupPhotos`.
 
+Owner-only writes: `uploadPhotos` and `uploadPrepared` require both a before-write container
+check (`VerifyDestination`) and an after-write confirmation (`ConfirmPrivateWrite`); either
+missing is a `TypeError`. Every file re-checks its three containers (callers may cache a positive
+result briefly), passes `{ created: true }` for a container this client has just created so the
+check may give it owner-only access, and confirms the stored item, original and thumbnail
+against the ETags their writes returned. A refused or unreadable confirmation deletes what the
+upload wrote (If-Match on each strong ETag) and throws `PrivateWriteUnconfirmedError`, whose
+`removed` says whether that cleanup was confirmed. `photoStorage(fetch, storage, {
+verifyDestination })` also checks the containing container before every RDF document write
+(albums, trash records, restores, keyword edits); the Suite provider always passes it. A
+resource-level confirmation is not used for those writes, because album sharing grants access
+on individual items.
+
 `preparePhoto` accepts an explicit identifier, timestamp, and `ImageEncoder`. Its raw dimensions
 must precede orientation; `thumbnail` must apply the requested EXIF orientation exactly once,
 including mirrored orientations, and emit metadata-free WebP at the requested dimensions.
