@@ -31,6 +31,9 @@ import {
 } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const ROOT = "https://alice.demo.pod/";
 const NOW = "2026-11-11T12:00:00.000Z";
 const ITEM = `${ROOT}photos/items/clip.ttl`;
@@ -393,7 +396,7 @@ describe("video upload and Takeout data paths", () => {
       }
       return pod.fetch(input, init);
     };
-    const io = photoDataStorage(fetch, ROOT);
+    const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
     const image = encoder(62.5);
     const input = { name: "clip.webm", original: new Blob(["webm"], { type: "video/webm" }) };
     const options = {
@@ -415,7 +418,7 @@ describe("video upload and Takeout data paths", () => {
   });
   it("imports deduplicated MP4/MOV/WebM items with sidecars and albums through the demo pod", async () => {
     const pod = createDemoPod({ root: ROOT });
-    const io = photoDataStorage(pod.fetch, ROOT);
+    const io = photoDataStorage(pod.fetch, ROOT, { verifyDestination: ownerOnly });
     const sidecar = new Blob([
       JSON.stringify({
         photoTakenTime: { timestamp: "1577836800" },

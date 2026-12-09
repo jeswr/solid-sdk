@@ -67,8 +67,11 @@ export type VerifyDestination = (
 /** After-write check: the stored version (bound to `etag` when given) and its container are owner-only. */
 export type ConfirmPrivateWrite = (url: string, version: { etag?: string }) => Promise<boolean>;
 export interface PhotoStorageOptions {
-  /** Checked on the containing container before every RDF document write (albums, trash, edits). */
-  verifyDestination?: VerifyDestination;
+  /**
+   * Checked on the containing container before every RDF document write (albums, trash,
+   * edits). Required: a caller that cannot check must not get a writer.
+   */
+  verifyDestination: VerifyDestination;
 }
 function strongEtag(etag: string | null): string | undefined {
   return etag !== null && /^"[^"\r\n]*"$/.test(etag) ? etag : undefined;
@@ -84,8 +87,11 @@ function condition(value: Precondition): Record<string, string> {
 export function photoStorage(
   fetch: typeof globalThis.fetch,
   storage: string,
-  options: PhotoStorageOptions = {},
+  options: PhotoStorageOptions,
 ) {
+  // Fail closed: a caller that bypasses types and omits the check gets no writer.
+  if (typeof options?.verifyDestination !== "function")
+    throw new TypeError("Owner-only destination checks are required");
   const base = httpIri(storage);
   if (!base.endsWith("/") || new URL(base).hash || new URL(base).search)
     throw new TypeError("Expected a storage container URL");
@@ -101,7 +107,12 @@ export function photoStorage(
     } catch {
       /* An unreadable policy is a refusal. */
     }
-    if (!ok) throw new PrivateDestinationError();
+    if (!ok) {
+      // Nothing is written after a refusal, so a container this client created stays
+      // eligible for owner-only setup on the next attempt instead of refusing for good.
+      if (created) fresh.add(container);
+      throw new PrivateDestinationError();
+    }
   }
   async function read(url: string) {
     return fetchRdf(documentUrl(url), { fetch: scoped, headers: { "cache-control": "no-cache" } });
@@ -117,8 +128,7 @@ export function photoStorage(
     return { etag: response.headers.get("etag") };
   }
   async function write(url: string, dataset: DatasetCore, precondition: Precondition) {
-    if (options.verifyDestination)
-      await verified(options.verifyDestination, new URL(".", documentUrl(url)).href);
+    await verified(options.verifyDestination, new URL(".", documentUrl(url)).href);
     return put(url, await serializePhotos(dataset), "text/turtle", precondition);
   }
   async function remove(url: string, etag: string) {
@@ -245,6 +255,7 @@ export function photoStorage(
     },
     /** Write photos already prepared by `preparePhoto`, without reading or stripping them again. */
     uploadPrepared,
+    confirmUploaded,
   };
   async function uploadPrepared<T extends PreparedPhoto>(
     items: readonly T[],
@@ -257,8 +268,10 @@ export function photoStorage(
       await ensureContainers(["", "originals/", "thumbs/", "items/"]);
       // Containers exist now, so their effective policy can be read; nothing private is written
       // until every destination has been shown to be owner-only. Each file re-checks, so a
-      // policy change during a long batch is seen before the next file.
-      for (const path of ["originals/", "thumbs/", "items/"])
+      // policy change during a long batch is seen before the next file. The Photos folder
+      // itself is checked too (favourites are written there), so it is set up owner-only
+      // when this upload created it.
+      for (const path of ["", "originals/", "thumbs/", "items/"])
         await verified(verifyDestination, new URL(path, root).href);
       const create = { create: true } as const;
       const { contentUrl, thumbnailUrl } = prepared.photo;
@@ -280,7 +293,10 @@ export function photoStorage(
     }
     return uploaded;
   }
-  /** On any refusal, delete what this upload created (item first) and refuse. */
+  /**
+   * On any refusal, delete what this upload created (item first) and refuse. Also used to
+   * confirm a reconciled retry before it is reported as uploaded.
+   */
   async function confirmUploaded(
     confirmWrite: ConfirmPrivateWrite,
     written: readonly (readonly [string, string | null])[],

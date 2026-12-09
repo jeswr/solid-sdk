@@ -9,6 +9,7 @@ import {
   type ImageEncoder,
   type PreparedPhoto,
   PrivateDestinationError,
+  PrivateWriteUnconfirmedError,
   preparePhoto,
   type VerifyDestination,
 } from "../model";
@@ -80,6 +81,7 @@ export async function uploadFiles(
       // when its response was lost; in that case keep both binaries for reconciliation.
       // An owner-only refusal is never reconciled into a success: the model has already
       // removed what it wrote where it could.
+      let failure = error;
       if (prepared && !(error instanceof PrivateDestinationError)) {
         try {
           const existing = await io.read(prepared.itemUrl).catch((failure: unknown) => {
@@ -92,6 +94,30 @@ export async function uploadFiles(
             (await io.ownsBinary(prepared.photo.thumbnailUrl as string)) &&
             isomorphic([...existing.dataset], [...buildPhoto(prepared.itemUrl, prepared.photo)])
           ) {
+            // A reconciled upload (a lost response, or a retry after an earlier refusal whose
+            // cleanup failed) is confirmed owner-only like a fresh one before it counts.
+            try {
+              await io.confirmUploaded(options.confirmWrite, [
+                [prepared.itemUrl, existing.etag],
+                [
+                  prepared.photo.contentUrl,
+                  io.createdBinaries.get(prepared.photo.contentUrl) ?? null,
+                ],
+                [
+                  prepared.photo.thumbnailUrl as string,
+                  io.createdBinaries.get(prepared.photo.thumbnailUrl as string) ?? null,
+                ],
+              ]);
+            } catch (refusal) {
+              if (!(refusal instanceof PrivateWriteUnconfirmedError)) throw refusal;
+              if (refusal.removed) {
+                io.forgetBinary(prepared.photo.contentUrl);
+                io.forgetBinary(prepared.photo.thumbnailUrl as string);
+                io.uploads.delete(id);
+              }
+              failure = refusal;
+              throw refusal;
+            }
             io.forgetBinary(prepared.photo.contentUrl);
             io.forgetBinary(prepared.photo.thumbnailUrl as string);
             io.uploads.delete(id);
@@ -112,7 +138,7 @@ export async function uploadFiles(
           /* Preserve recoverable binaries when storage is unavailable. */
         }
       }
-      results.push({ ok: false, error, id });
+      results.push({ ok: false, error: failure, id });
     }
   }
   return results;

@@ -21,6 +21,9 @@ import { buildTrash, type ImageEncoder, RestoreReceipt } from "../src/apps/photo
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { animatedPng } from "./photos/animated-png";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const ROOT = "https://recovery.demo.pod/";
 const NOW = "2026-11-01T12:00:00.000Z";
 const ACTOR = `${ROOT}profile#me`;
@@ -56,7 +59,7 @@ function setup() {
     if (committedError !== undefined) return new Response(null, { status: committedError });
     return response;
   };
-  const io = photoDataStorage(fetch, ROOT);
+  const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
   const upload = (id = "photo", now = NOW, changes = {}) =>
     uploadFiles(io, [{ name: "photo.png", original: png, ...changes }], {
       verifyDestination: async () => true,

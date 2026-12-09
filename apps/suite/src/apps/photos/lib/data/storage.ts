@@ -16,7 +16,7 @@ import { requireEtag } from "./shared";
 export function photoDataStorage(
   fetch: typeof globalThis.fetch,
   storage: string,
-  options: PhotoStorageOptions = {},
+  options: PhotoStorageOptions,
 ) {
   const root = new URL("photos/", storage).href;
   const createdBinaries = new Map<string, string>();

@@ -14,6 +14,9 @@ import {
 } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const ROOT = "https://owner.demo.pod/";
 const NOW = "2026-11-11T12:00:00.000Z";
 const encoder: ImageEncoder = {
@@ -28,7 +31,7 @@ function setup() {
     if (init?.method === "PUT" && !String(input).endsWith("/")) puts.push(String(input));
     return pod.fetch(input, init);
   };
-  return { io: photoDataStorage(fetch, ROOT), puts };
+  return { io: photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly }), puts };
 }
 const files = [
   { name: "a.webm", original: new Blob(["a"], { type: "video/webm" }) },
@@ -92,6 +95,7 @@ describe("owner-only upload destination", () => {
     expect(results.every((result) => result.ok)).toBe(true);
     expect(puts.length).toBe(6);
     const containers = [
+      `${ROOT}photos/`,
       `${ROOT}photos/items/`,
       `${ROOT}photos/originals/`,
       `${ROOT}photos/thumbs/`,
@@ -105,9 +109,34 @@ describe("owner-only upload destination", () => {
     const verify = vi.fn(async (_container: string, _options?: { created?: boolean }) => true);
     await uploadFiles(io, files, options(verify));
     const created = verify.mock.calls.map(([container, flags]) => [container, flags?.created]);
-    // The first file creates the three folders; the second finds them already there.
-    expect(created.slice(0, 3).every(([, flag]) => flag === true)).toBe(true);
-    expect(created.slice(3).every(([, flag]) => flag === false)).toBe(true);
+    // The first file creates the Photos folder and its three folders; the second finds them.
+    expect(created.slice(0, 4)).toEqual(
+      ["", "originals/", "thumbs/", "items/"].map((path) => [`${ROOT}photos/${path}`, true]),
+    );
+    expect(created.slice(4).every(([, flag]) => flag === false)).toBe(true);
+  });
+  it("keeps a just-created folder eligible for owner-only setup when its setup fails", async () => {
+    const { io, puts } = setup();
+    const seen: [string, boolean | undefined][] = [];
+    let sealing = false;
+    const verify = async (container: string, flags?: { created?: boolean }) => {
+      seen.push([container, flags?.created]);
+      return sealing;
+    };
+    const input = [files[0] as (typeof files)[number]];
+    expect((await uploadFiles(io, input, options(verify)))[0]?.ok).toBe(false);
+    sealing = true;
+    expect((await uploadFiles(io, input, options(verify)))[0]?.ok).toBe(true);
+    // The failed setup did not use up the folder's one chance: the retry still says created.
+    expect(seen[0]).toEqual([`${ROOT}photos/`, true]);
+    expect(seen[1]).toEqual([`${ROOT}photos/`, true]);
+    expect(seen.slice(2).every(([, flag]) => flag === true)).toBe(true);
+    expect(puts.length).toBe(3);
+  });
+  it("requires the check for every Photos writer, even for callers that bypass types", () => {
+    expect(() => photoDataStorage(fetch, ROOT, undefined as never)).toThrow(TypeError);
+    expect(() => photoDataStorage(fetch, ROOT, {} as never)).toThrow(TypeError);
+    expect(() => preferenceStore(fetch, ROOT, undefined as never)).toThrow(TypeError);
   });
   it("does not remember a refusal and can upload after the destination is made private", async () => {
     const { io, puts } = setup();
@@ -174,6 +203,64 @@ describe("after-write confirmation of uploads", () => {
     for (const folder of ["items/", "originals/", "thumbs/"])
       expect(await io.list(`${io.root}${folder}`)).toEqual([]);
   });
+  it("confirms a retry after a refusal whose cleanup failed, before reporting it uploaded", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 403 }) : pod.fetch(input, init);
+    const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
+    let allowed = false;
+    const confirmWrite = vi.fn(async () => allowed);
+    const batch = { ...options(async () => true, confirmWrite), id: () => "stuck" };
+    const input = [files[0] as (typeof files)[number]];
+    const [first] = await uploadFiles(io, input, batch);
+    const error = !first?.ok && first?.error;
+    expect(error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect((error as PrivateWriteUnconfirmedError).removed).toBe(false);
+    // Retrying while the stored upload still cannot be confirmed must not report success.
+    confirmWrite.mockClear();
+    const [second] = await uploadFiles(io, input, batch);
+    expect(second?.ok).toBe(false);
+    expect(!second?.ok && second?.error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect(confirmWrite).toHaveBeenCalled();
+    // Once confirmation passes, the reconciled upload counts, checked against its stored versions.
+    allowed = true;
+    confirmWrite.mockClear();
+    const [third] = await uploadFiles(io, input, batch);
+    expect(third?.ok).toBe(true);
+    const confirmed = confirmWrite.mock.calls as unknown as [string, { etag?: string }][];
+    expect(confirmed.map(([url]) => url.replace(/\/[^/]+$/u, "/"))).toEqual([
+      `${ROOT}photos/items/`,
+      `${ROOT}photos/originals/`,
+      `${ROOT}photos/thumbs/`,
+    ]);
+    for (const [, version] of confirmed) expect(version.etag).toMatch(/^"/u);
+  });
+  it("removes a reconciled upload whose confirmation is refused when cleanup works", async () => {
+    const pod = createDemoPod({ root: ROOT });
+    let denyDelete = true;
+    const fetch: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "DELETE" && denyDelete
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init);
+    const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
+    const batch = {
+      ...options(
+        async () => true,
+        async () => false,
+      ),
+      id: () => "stuck",
+    };
+    const input = [files[0] as (typeof files)[number]];
+    expect((await uploadFiles(io, input, batch))[0]?.ok).toBe(false);
+    denyDelete = false;
+    const [retry] = await uploadFiles(io, input, batch);
+    const error = !retry?.ok && retry?.error;
+    expect(error).toBeInstanceOf(PrivateWriteUnconfirmedError);
+    expect((error as PrivateWriteUnconfirmedError).removed).toBe(true);
+    for (const folder of ["items/", "originals/", "thumbs/"])
+      expect(await io.list(`${io.root}${folder}`)).toEqual([]);
+    expect(io.uploads.has("stuck")).toBe(false);
+  });
   it("refuses at the second resource without confirming the rest", async () => {
     const { io } = setup();
     const confirmWrite = vi.fn(async (url: string) => !url.includes("/originals/"));
@@ -197,7 +284,11 @@ describe("one read of each upload (cs81 / F4)", () => {
     });
     const read = vi.spyOn(original, "arrayBuffer");
     const dimensions = vi.spyOn(encoder, "dimensions");
-    const [result] = await uploadFiles(io, [{ name: "a.png", original }], options(async () => true));
+    const [result] = await uploadFiles(
+      io,
+      [{ name: "a.png", original }],
+      options(async () => true),
+    );
     expect(result?.ok).toBe(true);
     expect(read).toHaveBeenCalledTimes(1);
     expect(dimensions).toHaveBeenCalledTimes(1);

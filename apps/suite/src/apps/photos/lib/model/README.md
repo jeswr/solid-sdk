@@ -30,14 +30,18 @@ LDP container; callers load only the relevant resources and group them with `gro
 
 Owner-only writes: `uploadPhotos` and `uploadPrepared` require both a before-write container
 check (`VerifyDestination`) and an after-write confirmation (`ConfirmPrivateWrite`); either
-missing is a `TypeError`. Every file re-checks its three containers (callers may cache a positive
-result briefly), passes `{ created: true }` for a container this client has just created so the
-check may give it owner-only access, and confirms the stored item, original and thumbnail
+missing is a `TypeError`. Every file re-checks the Photos folder and its three containers (callers
+may cache a positive result briefly), passes `{ created: true }` for a container this client has
+just created so the check may give it owner-only access (a container whose check refused keeps
+that flag for the next attempt, since nothing was written into it), and confirms the stored item, original and thumbnail
 against the ETags their writes returned. A refused or unreadable confirmation deletes what the
 upload wrote (If-Match on each strong ETag) and throws `PrivateWriteUnconfirmedError`, whose
-`removed` says whether that cleanup was confirmed. `photoStorage(fetch, storage, {
-verifyDestination })` also checks the containing container before every RDF document write
-(albums, trash records, restores, keyword edits); the Suite provider always passes it. A
+`removed` says whether that cleanup was confirmed. A retry that reconciles an upload already
+stored (a lost response, or an earlier refusal whose cleanup failed) runs the same confirmation
+before it reports success. `photoStorage(fetch, storage, { verifyDestination })` requires the
+check (a missing one is a `TypeError`) and runs it on the containing container before every RDF
+document write (albums, trash records, restores, keyword edits); `preferenceStore` requires it
+too, for the Photos folder. A
 resource-level confirmation is not used for those writes, because album sharing grants access
 on individual items.
 
