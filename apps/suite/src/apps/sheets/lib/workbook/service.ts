@@ -425,6 +425,9 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       .get(container)
       ?.destroy()
       .catch(() => {});
+    // workbook.json goes first: other tabs' currency checks then retire their logs (and
+    // stop appending into collab/) from the first request of the deletion (sst-47g8).
+    await io.remove(workbookLayout(container).snapshot);
     await descend(container);
     const { clearWorkbookMirrors } = await import("../collaboration/persistence");
     await clearWorkbookMirrors(options.webId, container);
@@ -492,11 +495,12 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         own ? options.webId : undefined,
         {
           workbook: container,
-          async isCurrent() {
+          async currency() {
             try {
-              return (await storage.loadSnapshot(container)).value.id === instanceId;
+              const { id } = (await storage.loadSnapshot(container)).value;
+              return id === instanceId ? "current" : "replaced";
             } catch (error) {
-              if (hasStatus(error, 404) || hasStatus(error, 410)) return false;
+              if (hasStatus(error, 404) || hasStatus(error, 410)) return "missing";
               throw error;
             }
           },

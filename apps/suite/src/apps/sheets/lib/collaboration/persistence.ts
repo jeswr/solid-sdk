@@ -54,6 +54,9 @@ function listingRefused(error: unknown) {
 /** How long a positive currency check lets later appends skip re-reading workbook.json. */
 const CURRENCY_TTL_MS = 2000;
 
+/** Whether workbook.json still names this log's instance, names another, or is gone. */
+export type WorkbookCurrency = "current" | "replaced" | "missing";
+
 /** One append-only update log, with an atomic, create-only initial seed. */
 export class WorkbookCollaboration {
   readonly doc = new Y.Doc();
@@ -67,6 +70,14 @@ export class WorkbookCollaboration {
   private confirmedVector = "AA==";
   private retired: Error | undefined;
   private currentUntil = 0;
+  /**
+   * Updates appended since the last currency check that started after them. A deletion
+   * elsewhere can land between a check (or its cached answer) and the PUT, and the server
+   * then recreates the deleted workbook's containers around the update (sst-47g8).
+   */
+  private unverified: string[] = [];
+  private readonly appending = new Set<Promise<unknown>>();
+  private verifyTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly retireListeners = new Set<() => void>();
   private readonly skipListeners = new Set<(skipped: number) => void>();
   localMirrorUnavailable = false;
@@ -81,7 +92,7 @@ export class WorkbookCollaboration {
     readOnly: boolean,
     store = new SolidUpdateStore({ container, fetch }),
     private readonly webId?: string,
-    private readonly instance?: { workbook: string; isCurrent(): Promise<boolean> },
+    private readonly instance?: { workbook: string; currency(): Promise<WorkbookCurrency> },
   ) {
     this.container = store.container;
     this.readOnly = readOnly;
@@ -94,7 +105,18 @@ export class WorkbookCollaboration {
       // keep appending to it. The result is cached briefly to bound the extra reads.
       if (Date.now() >= this.currentUntil) await this.checkCurrent();
       if (this.retired) throw this.retired;
-      return append(update);
+      const appended = append(update);
+      this.appending.add(appended);
+      try {
+        const result = await appended;
+        if (this.instance) {
+          this.unverified.push(result.url);
+          this.verifyLater();
+        }
+        return result;
+      } finally {
+        this.appending.delete(appended);
+      }
     };
     // One oversized, forbidden or otherwise permanently unreadable member must not make
     // the whole workbook unopenable. Skip it (the store keeps its size caps) and open
@@ -153,6 +175,55 @@ export class WorkbookCollaboration {
 
   get isRetired() {
     return this.retired !== undefined;
+  }
+
+  /**
+   * Re-check currency once the cached answer expires, so an append that raced a deletion
+   * elsewhere is noticed (and cleaned up) within about one cache period, not at the next
+   * edit or poll. One timer covers a burst of appends.
+   */
+  private verifyLater() {
+    if (this.verifyTimer !== undefined || this.stopped) return;
+    this.verifyTimer = setTimeout(
+      () => void this.verifyAppends(),
+      Math.max(0, this.currentUntil - Date.now()),
+    );
+  }
+
+  private async verifyAppends() {
+    this.verifyTimer = undefined;
+    if (this.stopped || !this.unverified.length) return;
+    const checked = this.unverified.length;
+    this.currentUntil = 0;
+    await this.checkCurrent();
+    if (this.retired) return;
+    // Only appends that finished before this check began are confirmed by it.
+    this.unverified.splice(0, checked);
+    if (this.unverified.length) this.verifyLater();
+  }
+
+  /**
+   * The workbook was deleted while this client appended: remove what it wrote since its
+   * last confirmed check, then the log, collab/ and workbook containers the server may have
+   * recreated around those writes. A container DELETE fails while anything else is in it,
+   * so a workbook that still holds other resources is never touched. Best effort.
+   */
+  private async removeOrphans() {
+    await Promise.allSettled([...this.appending]);
+    const written = this.unverified.splice(0);
+    if (!written.length || !this.instance) return;
+    const remove = async (url: string) => {
+      const response = await this.fetch(url, { method: "DELETE", redirect: "manual" });
+      return response.ok || response.status === 404 || response.status === 410;
+    };
+    for (const url of written) await remove(url);
+    const workbook = new URL(this.instance.workbook).href;
+    const chain: string[] = [];
+    for (let url = this.container; url.startsWith(workbook); url = new URL("../", url).href) {
+      chain.push(url);
+      if (url === workbook) break;
+    }
+    for (const url of chain) if (!(await remove(url))) return;
   }
 
   /** Currency check for live traffic. Transient read failures never retire the log. */
@@ -248,16 +319,20 @@ export class WorkbookCollaboration {
 
   private async assertCurrent() {
     if (this.retired) throw this.retired;
-    if (this.instance && (await this.instance.isCurrent())) {
+    const currency = await this.instance?.currency();
+    if (currency === "current") {
       this.currentUntil = Date.now() + CURRENCY_TTL_MS;
     } else if (this.instance) {
       this.retired = new Error("This spreadsheet was deleted or replaced");
       this.stopped = true;
       this.unwatch?.();
+      clearTimeout(this.verifyTimer);
+      this.verifyTimer = undefined;
       this.provider.destroy();
       const mirror = this.mirror;
       this.mirror = undefined;
       try {
+        if (currency === "missing") await this.removeOrphans().catch(() => {});
         if (mirror && this.webId) {
           await mirror.destroy();
           await retireLocalMirror(
@@ -351,9 +426,17 @@ export class WorkbookCollaboration {
     if (this.stopped) return;
     this.stopped = true;
     this.unwatch?.();
+    clearTimeout(this.verifyTimer);
+    this.verifyTimer = undefined;
     try {
       await this.syncing.catch(() => {});
       await this.flush();
+      // Appends from the last cache period are unconfirmed: one fresh check cleans up
+      // after a deletion elsewhere before this client goes away.
+      if (this.unverified.length) {
+        this.currentUntil = 0;
+        await this.checkCurrent();
+      }
     } finally {
       this.provider.destroy();
       try {

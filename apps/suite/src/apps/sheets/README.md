@@ -226,6 +226,13 @@ replaced edit from consuming an earlier command. Sheet-list and other snapshot o
 retain their native history. Chart and comment undo checkpoints also retain stable row/column
 IDs and resolve them against the current merged structure. CSV import retains its existing replacement behavior.
 
+A log retires when `workbook.json` names another instance or is gone. Appends reuse a
+positive currency check for two seconds, then the check repeats, also at teardown. Deletion
+removes `workbook.json` first, so other tabs retire from its first request. A tab whose
+appends raced a deletion (the server recreates the containers around a PUT) deletes those
+appends and then any empty log, `collab/` and workbook containers; a container that still
+holds anything else is left. A replaced workbook's log is never cleaned up this way.
+
 Scoped pod notifications, window focus, reconnection and a 30-second poll while visible
 call `sync()`. View-only grids receive and render updates without writing the log or snapshot.
 The existing shared-link credential and origin boundaries still apply.

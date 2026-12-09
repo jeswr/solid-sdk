@@ -11,6 +11,7 @@ import {
   type WorkbookService,
 } from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
+import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, click, h, mount } from "./drive-ui-dom";
 import { harness } from "./sheets-workbook-helpers";
 
@@ -423,4 +424,67 @@ it("does not report a published restore as failed when the queue goes offline ri
   expect((await pod.service.open(book.container)).snapshot.id).toBe(restored.id);
   expect(entry.workbook.snapshot.id).toBe(restored.id);
   pendingSaves.drop(book.container);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("cleans up a second tab's append that raced a deletion and recreated the workbook (sst-47g8)", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  // Another device: its local mirror is not the one this device's delete clears.
+  const other = createWorkbookService({ ...pod.options, webId: `${pod.options.webId}-device` });
+  const tab = (await other.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  const retired = vi.fn();
+  tab.onRetired(retired);
+  // A fresh positive currency check: the next appends ride its cached answer.
+  await tab.sync();
+  await pod.service.remove(book.container);
+  edit(tab, "Typed after the delete");
+  await tab.flush();
+  // The server recreated the deleted workbook's containers around the update.
+  expect((await pod.pod.fetch(book.container, {})).status).toBe(200);
+  // The cached answer expires and the re-check finds the workbook gone.
+  await vi.waitFor(() => expect(retired).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  expect(tab.isRetired).toBe(true);
+  for (const url of [book.container, new URL("collab/", book.container).href])
+    expect((await pod.pod.fetch(url, {})).status).toBe(404);
+  await expect(tab.flush()).rejects.toThrow("deleted or replaced");
+});
+
+it("deletes workbook.json first, so other tabs retire from the deletion's first request", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  pod.calls.length = 0;
+  await pod.service.remove(book.container);
+  const deletes = pod.calls.filter((call) => call.method === "DELETE").map((call) => call.url);
+  expect(deletes[0]).toBe(new URL("workbook.json", book.container).href);
+  expect(deletes.at(-1)).toBe(book.container);
+  expect(deletes.filter((url) => url.endsWith("workbook.json"))).toHaveLength(1);
+});
+
+it("never removes a replaced workbook's log, even after a raced append", async () => {
+  const pod = await setup();
+  const { book } = pod;
+  const other = createWorkbookService(pod.options);
+  const tab = (await other.collaborate?.(
+    book.container,
+    book.snapshot,
+    false,
+  )) as WorkbookCollaboration;
+  await tab.sync();
+  await pod.service.save(
+    book.container,
+    { ...book.snapshot, id: crypto.randomUUID() },
+    book.version,
+    { force: true },
+  );
+  edit(tab, "Typed after the restore");
+  await tab.flush();
+  await vi.waitFor(() => expect(tab.isRetired).toBe(true), { timeout: 5000 });
+  const log = new URL(`collab/${book.snapshot.id}/`, book.container).href;
+  expect(pod.calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  expect((await pod.pod.fetch(log, {})).status).toBe(200);
 });
