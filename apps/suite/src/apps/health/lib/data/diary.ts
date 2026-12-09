@@ -159,8 +159,12 @@ export function keepUnmodelled(previous: DatasetCore, from: string, to: string, 
     for (const quad of dataset.match(DataFactory.namedNode(subject)))
       known.add(canonicalize(quad.predicate.value));
   const owned = new Set([...model].map((quad) => quad.subject.value));
+  // Every fragment of the source document moves with it, so no kept node is left under the
+  // URL of a document the move deletes.
   const moved = (term: Quad["subject"] | Quad["object"]) =>
-    term.termType === "NamedNode" && term.value === entry.from ? entry.to : term;
+    term.termType === "NamedNode" && term.value.startsWith(`${from}#`)
+      ? DataFactory.namedNode(`${to}#${term.value.slice(from.length + 1)}`)
+      : term;
   for (const quad of previous) {
     const unknown =
       quad.subject.value === entry.from

@@ -240,4 +240,39 @@ it("K8: a graph-supplied source link opens in a new tab and names its host, not 
   expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(link.textContent).toBe("Open source on fictional-elsewhere.example (opens in a new tab)");
   expect(link.textContent).not.toContain("Your bank");
+  const described = document.getElementById(link.getAttribute("aria-describedby") ?? "");
+  expect(described?.tagName).toBe("H5");
+  expect(described?.textContent).toBe("Your bank: sign in here");
+});
+
+it("K8: links to several sources on one host get distinct names and are described by their titles", async () => {
+  const base = condition(12);
+  await open({
+    ...base,
+    provenance: {
+      ...base.provenance,
+      sources: [
+        {
+          iri: "https://example.org/fictional/source#3",
+          title: "Morning journal",
+          url: "https://fictional-elsewhere.example/a",
+        },
+        {
+          iri: "https://example.org/fictional/source#4",
+          title: "Evening journal",
+          url: "https://fictional-elsewhere.example/b",
+        },
+      ],
+    },
+  } as HealthFact);
+  const links = [...dialog().querySelectorAll("a")];
+  expect(links.map((link) => link.textContent)).toEqual([
+    "Open source 1 of 2 on fictional-elsewhere.example (opens in a new tab)",
+    "Open source 2 of 2 on fictional-elsewhere.example (opens in a new tab)",
+  ]);
+  expect(
+    links.map(
+      (link) => document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent,
+    ),
+  ).toEqual(["Morning journal", "Evening journal"]);
 });
