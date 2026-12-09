@@ -12,6 +12,9 @@ import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { animatedPng } from "./photos/animated-png";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const messages = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(vi.fn(), messages) }));
 const ROOT = "https://state.demo.pod/";
@@ -28,7 +31,7 @@ async function setup(count = 1) {
     if (init?.method === "PUT" && omitEtags.has(String(input))) response.headers.delete("etag");
     return response;
   };
-  const io = photoDataStorage(fetch, ROOT);
+  const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
   let id = 0;
   await uploadFiles(
     io,

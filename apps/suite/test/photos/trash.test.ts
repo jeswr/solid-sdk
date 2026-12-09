@@ -17,6 +17,9 @@ import {
 } from "../../src/apps/photos/lib/model/trash.js";
 import { mockPod } from "./pod.js";
 
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
 const storage = "https://pod.example/";
 const originalUrl = `${storage}photos/items/a.ttl`;
 const url = `${storage}photos/.trash/a.ttl`;
@@ -54,7 +57,7 @@ it("round-trips PROV trash records with the original photo identity", () => {
 });
 it("trashes to a tombstone, restores, then purges binaries and retains the fence", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.savePhoto(originalUrl, photo, { create: true });
   const trash = await trashPhoto(io, originalUrl, "a", actor, now);
   expect(trash).toBe(url);
@@ -77,7 +80,7 @@ it.each([
   ["a\nb.ttl", "a%0Ab.ttl"],
 ])("sanitizes the tombstone subject for %j and restores its receipt", async (name, escaped) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const rawUrl = `${storage}photos/items/${name}`;
   const safeUrl = `${storage}photos/items/${escaped}`;
   await io.savePhoto(rawUrl, photo, { create: true });
@@ -89,13 +92,15 @@ it.each([
     record.restoreActivity,
   );
   expect((await io.loadPhoto(safeUrl)).photo).toBeUndefined();
-  expect(await restorePhoto(photoStorage(pod.fetch, storage), trash)).toBe(safeUrl);
+  expect(
+    await restorePhoto(photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly }), trash),
+  ).toBe(safeUrl);
   expect((await io.loadPhoto(safeUrl)).photo).toEqual(photo);
   expect(pod.files.has(trash)).toBe(false);
 });
 it("keeps a recoverable trash copy on tombstone failure and refuses restore collisions", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.savePhoto(originalUrl, photo, { create: true });
   pod.failures.set(`PUT ${originalUrl}`, 412);
   await expect(trashPhoto(io, originalUrl, "a", actor, now)).rejects.toMatchObject({ status: 412 });
@@ -106,7 +111,7 @@ it("keeps a recoverable trash copy on tombstone failure and refuses restore coll
 });
 it("requires valid photos and ETags before moving or deleting metadata", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(originalUrl, new Store(), { create: true });
   await expect(trashPhoto(io, originalUrl, "a", actor, now)).rejects.toThrow("Not a photograph");
   await io.savePhoto(originalUrl, photo, { etag: '"1"' });
@@ -124,7 +129,7 @@ it("requires valid photos and ETags before moving or deleting metadata", async (
 });
 it("purges absent assets idempotently and refuses imported or mismatched binaries", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   await purgePhoto(io, url);
   const { thumbnailUrl: _, ...noThumb } = photo;
@@ -146,7 +151,7 @@ it("purges absent assets idempotently and refuses imported or mismatched binarie
 });
 it("surfaces binary HEAD/delete errors and retains trash for retry", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   pod.failures.set(`HEAD ${photo.contentUrl}`, 403);
   await expect(purgePhoto(io, url)).rejects.toMatchObject({ status: 403 });
@@ -160,7 +165,7 @@ it("surfaces binary HEAD/delete errors and retains trash for retry", async () =>
 
 it("refuses to purge a recovery copy while the source still exists or cannot be checked", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.savePhoto(originalUrl, photo, { create: true });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   await expect(purgePhoto(io, url)).rejects.toThrow("original description exists");
@@ -175,7 +180,7 @@ it.each([
   "purge",
 ] as const)("fences a stale %s before it can change metadata or binaries", async (loser) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   for (const binary of [photo.contentUrl, photo.thumbnailUrl])
     pod.files.set(binary, { body: new Blob(), type: "image/jpeg", etag: '"binary"' });
@@ -208,7 +213,7 @@ it.each([
 
 it("blocks purge while restore owns the record and permits a create-only restore retry", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   pod.failures.set(`PUT ${originalUrl}`, 503);
   await expect(restorePhoto(io, url)).rejects.toMatchObject({ status: 503 });
@@ -223,7 +228,7 @@ it.each([
   503, 412,
 ])("retries trash cleanup after a %s without rewriting the live photo", async (status) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   pod.failures.set(`DELETE ${url}`, status);
   await expect(restorePhoto(io, url)).rejects.toMatchObject({ status });
@@ -234,7 +239,9 @@ it.each([
   await expect(purgePhoto(io, url)).rejects.toThrow("restoring");
   pod.failures.delete(`DELETE ${url}`);
   // A new adapter must recover using persisted data alone.
-  expect(await restorePhoto(photoStorage(pod.fetch, storage), url)).toBe(originalUrl);
+  expect(
+    await restorePhoto(photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly }), url),
+  ).toBe(originalUrl);
   expect(pod.files.get(originalUrl)).toBe(restored);
   expect(pod.files.has(url)).toBe(false);
   expect(await trashPhoto(io, originalUrl, "a", actor, now)).toBe(url);
@@ -242,7 +249,7 @@ it.each([
 
 it("recovers after a lost creation response using the persisted restore receipt", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   const write = io.write;
   vi.spyOn(io, "write").mockImplementation(async (...args) => {
@@ -253,7 +260,7 @@ it("recovers after a lost creation response using the persisted restore receipt"
   await expect(restorePhoto(io, url)).rejects.toThrow("Lost response");
   const restored = pod.files.get(originalUrl);
   const activity = parseTrash(url, (await io.read(url)).dataset).record.restoreActivity;
-  const freshIo = photoStorage(pod.fetch, storage);
+  const freshIo = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   pod.failures.set(`GET ${originalUrl}`, 403);
   await expect(restorePhoto(freshIo, url)).rejects.toMatchObject({ status: 403 });
   expect(pod.files.has(url)).toBe(true);
@@ -269,7 +276,7 @@ it.each([
   `${url}#another-restore`,
 ])("refuses an identical live photo with an unrelated restore receipt (%s)", async (restoreActivity) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, { ...record, state: "restoring" }), { create: true });
   const live = buildPhoto(originalUrl, photo);
   new TrashDoc(`${originalUrl}#it`, live, DataFactory).restoreActivity = restoreActivity;
@@ -282,7 +289,7 @@ it.each([
 
 it("persists purging after partial deletion, forbids restore, and permits purge retry", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   for (const binary of [photo.contentUrl, photo.thumbnailUrl])
     pod.files.set(binary, { body: new Blob(), type: "image/jpeg", etag: '"binary"' });
@@ -300,7 +307,7 @@ it("persists purging after partial deletion, forbids restore, and permits purge 
 
 it("rejects an unpersisted claim before any restore or purge side effects", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   vi.spyOn(io, "write").mockResolvedValue({ etag: null });
   await expect(restorePhoto(io, url)).rejects.toMatchObject({ status: 412 });
@@ -318,7 +325,7 @@ it.each(
   recoveryOperations,
 )("recovers %s and cleanup retries when PUT omits ETags but GET supplies them", async (name, operation) => {
   const pod = mockPod({ putEtags: false });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   const located = { ...photo, exif: { location: { lat: 51.5, long: -0.12 } } };
   await io.write(url, buildTrash(url, located, record), { create: true });
   for (const binary of [photo.contentUrl, photo.thumbnailUrl])
@@ -336,7 +343,7 @@ it.each(
   expect(new Headers(deletions[0]?.[1]?.headers).get("if-match")).toBe(claimed?.etag);
   const live = pod.files.get(originalUrl);
   pod.failures.delete(`DELETE ${url}`);
-  await operation(photoStorage(pod.fetch, storage), url);
+  await operation(photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly }), url);
   expect(pod.files.has(url)).toBe(false);
   expect(pod.files.has(originalUrl)).toBe(name === "restore");
   expect(pod.files.get(originalUrl)).toBe(live);
@@ -350,7 +357,7 @@ it.each(
 )("fences %s when the claim changes before its validator can be read back", async (name, operation) => {
   for (const change of ["state", "receipt", "photo"] as const) {
     const pod = mockPod({ putEtags: false });
-    const io = photoStorage(pod.fetch, storage);
+    const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
     await io.write(url, buildTrash(url, photo, record), { create: true });
     for (const binary of [photo.contentUrl, photo.thumbnailUrl])
       pod.files.set(binary, { body: new Blob(), type: "image/jpeg", etag: '"binary"' });
@@ -363,7 +370,7 @@ it.each(
       if (change === "receipt") doc.restoreActivity = `${url}#another-restore`;
       if (change === "photo")
         new PhotographDoc(`${originalUrl}#it`, changed, DataFactory).name = "Another photo";
-      await photoStorage(pod.fetch, storage).write(url, changed, {
+      await photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly }).write(url, changed, {
         etag: pod.files.get(url)?.etag as string,
       });
       return result;
@@ -382,7 +389,7 @@ it.each(
 )("requires a strong read-back ETag before %s side effects", async (_, operation) => {
   for (const etag of [null, 'W/"weak"']) {
     const pod = mockPod({ putEtags: false });
-    const io = photoStorage(pod.fetch, storage);
+    const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
     await io.write(url, buildTrash(url, photo, record), { create: true });
     const write = io.write;
     vi.spyOn(io, "write").mockImplementationOnce(async (...args) => {
@@ -403,7 +410,7 @@ it.each(
   recoveryOperations,
 )("retains trash if the %s claim read-back fails", async (_, operation) => {
   const pod = mockPod({ putEtags: false });
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   const write = io.write;
   vi.spyOn(io, "write").mockImplementationOnce(async (...args) => {
@@ -439,7 +446,7 @@ it.each([
   "replace",
 ] as const)("fences a paused restore %s after another client restores, trashes, and purges", async (phase) => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.savePhoto(originalUrl, photo, { create: true });
   await trashPhoto(io, originalUrl, "a", actor, now);
   for (const binary of [photo.contentUrl, photo.thumbnailUrl])
@@ -462,7 +469,7 @@ it.each([
   });
   const outcome = expect(restorePhoto(io, url)).rejects.toMatchObject({ status: 412 });
   await reached;
-  const other = photoStorage(pod.fetch, storage);
+  const other = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await restorePhoto(other, url);
   await trashPhoto(other, originalUrl, "a", actor, now);
   await purgePhoto(other, url);
@@ -476,7 +483,7 @@ it.each([
 
 it("requires the tombstone ETag and refuses a different lifecycle's tombstone", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.savePhoto(originalUrl, photo, { create: true });
   await trashPhoto(io, originalUrl, "a", actor, now);
   const tombstone = pod.files.get(originalUrl);
@@ -495,7 +502,7 @@ it("requires the tombstone ETag and refuses a different lifecycle's tombstone", 
 
 it("recovers restore cleanup after ordinary photo edits preserve its receipt", async () => {
   const pod = mockPod();
-  const io = photoStorage(pod.fetch, storage);
+  const io = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   await io.write(url, buildTrash(url, photo, record), { create: true });
   pod.failures.set(`DELETE ${url}`, 503);
   await expect(restorePhoto(io, url)).rejects.toMatchObject({ status: 503 });
@@ -504,7 +511,7 @@ it("recovers restore cleanup after ordinary photo edits preserve its receipt", a
   await io.savePhoto(originalUrl, edited, { etag: etag as string });
   const saved = pod.files.get(originalUrl);
   pod.failures.delete(`DELETE ${url}`);
-  const other = photoStorage(pod.fetch, storage);
+  const other = photoStorage(pod.fetch, storage, { verifyDestination: ownerOnly });
   expect(await restorePhoto(other, url)).toBe(originalUrl);
   expect((await other.loadPhoto(originalUrl)).photo).toEqual(edited);
   expect(pod.files.get(originalUrl)).toBe(saved);

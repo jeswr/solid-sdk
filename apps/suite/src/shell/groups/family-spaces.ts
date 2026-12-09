@@ -32,7 +32,11 @@ export function familySpaces(
           // Album membership is a reference: Photos extends the album's group access to each
           // photo's document, original and thumbnail as photos are added (album-groups.ts).
           const album = await createAlbum(
-            photoStorage(session.fetch, session.storageUrl),
+            photoStorage(session.fetch, session.storageUrl, {
+              // The album is written only into a Photos folder shown to be the owner's alone;
+              // its group access is granted on the album document afterwards.
+              verifyDestination: (container) => privateAccess(container, session.webId),
+            }),
             "Family",
             new Date().toISOString(),
           );

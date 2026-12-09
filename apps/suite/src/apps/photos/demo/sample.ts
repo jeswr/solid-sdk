@@ -25,7 +25,9 @@ export function ensureSample(session: PodSession): Promise<void> {
 }
 async function seed(session: PodSession) {
   if (session.mode !== "demo") return;
-  const io = photoDataStorage(session.fetch, session.storageUrl);
+  // The demo pod lives in the browser; the shared guard checks its owner-only policy too.
+  const verifyDestination = destinationGuard(session);
+  const io = photoDataStorage(session.fetch, session.storageUrl, { verifyDestination });
   try {
     await io.list(io.root);
     return;
@@ -78,7 +80,7 @@ async function seed(session: PodSession) {
           stripLocation: false,
           now: date,
           id: () => `sample-${index + 1}`,
-          verifyDestination: destinationGuard(session),
+          verifyDestination,
           confirmWrite: destinationConfirmer(session),
         },
       )
@@ -125,7 +127,7 @@ async function seed(session: PodSession) {
     await saveAlbum(io, coverAlbum(populated, populated.members[0] as string));
   }
   await setFavourites(
-    preferenceStore(session.fetch, session.storageUrl),
+    preferenceStore(session.fetch, session.storageUrl, verifyDestination),
     [refs[0] as string, refs[2] as string],
     true,
   );
