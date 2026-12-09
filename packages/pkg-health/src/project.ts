@@ -115,10 +115,27 @@ function envelopeProvenance(np: Nanopublication): FactProvenance {
     evidence: np.evidence.map(({ source, quote, locator }) => ({ source, quote, locator })),
   };
 }
+/**
+ * A self-report is the owner's own statement. A `SelfReportedExplicit` nanopub
+ * attributed to any other agent (an assistant export labelling its own facts) is
+ * the other agent's claim, so it never projects above `might` until the owner
+ * confirms it (a correction is attributed to the owner).
+ */
+function beliefOf(
+  np: ClassifiedNanopublication,
+  owner: string,
+): ClassifiedNanopublication["belief"] {
+  return np.belief === "definitely" &&
+    np.epistemic === "SelfReportedExplicit" &&
+    np.attributedTo.some((agent) => agent !== owner)
+    ? "might"
+    : np.belief;
+}
 function base(
   { provenance, unavailable }: { provenance: FactProvenance; unavailable: boolean },
   np: ClassifiedNanopublication,
   node: ReadNode,
+  owner: string,
 ): HealthFactBase {
   return {
     ...(unavailable ? { provenanceUnavailable: true as const } : {}),
@@ -129,7 +146,7 @@ function base(
     label: node.label ?? "Health fact",
     code: readCode(node),
     period: readPeriod(node),
-    belief: np.belief,
+    belief: beliefOf(np, owner),
     affectedBySkipped: np.affectedBySkipped,
     validity: np.validity,
     epistemic: np.epistemic,
@@ -444,7 +461,7 @@ export function projectHealthFacts(
         np.categories.length > 0,
       );
       for (const { node, kind } of plan.entries) {
-        const metadata = base(provenance(np), np, node);
+        const metadata = base(provenance(np), np, node, options.owner);
         const fact = project(metadata, kind, node);
         if (fact) {
           view.facts.push(fact);
@@ -453,7 +470,8 @@ export function projectHealthFacts(
         if (tooLarge()) throw new HealthGraphError("too-large");
       }
       // At most one per envelope, so bounded by the nanopub cap.
-      if (plan.fallback) view.unrecognised.push(base(provenance(np), np, plan.fallback));
+      if (plan.fallback)
+        view.unrecognised.push(base(provenance(np), np, plan.fallback, options.owner));
       if (plan.excluded) view.excludedOtherSubjects += 1;
     }
     // Keyed by batch and IRI: another batch citing the same IRI adds its own record

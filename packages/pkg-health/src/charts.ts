@@ -106,12 +106,15 @@ export function healthTimeline(
         ...(fact.affectedBySkipped ? { affectedBySkipped: true as const } : {}),
         ...(fact.provenanceUnavailable ? { provenanceUnavailable: true as const } : {}),
         // An unreadable later update means the fact may have changed: never show it as active.
+        // Only a definite belief is active; "might" and "mentioned" stay neutral.
         tone:
           fact.belief === "past" || ended === true
             ? "past"
             : ended === undefined
               ? "neutral"
-              : fact.validity === "Current" && !fact.affectedBySkipped
+              : fact.belief === "definitely" &&
+                  fact.validity === "Current" &&
+                  !fact.affectedBySkipped
                 ? "active"
                 : "neutral",
         time: start === undefined ? undefined : lexicalTime(start),
