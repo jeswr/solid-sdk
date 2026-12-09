@@ -94,7 +94,9 @@ describe("Gmail full-resync sweep", () => {
     const requested: string[] = [];
     transport(async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
-      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
       requested.push(`${method} ${url}`);
       if (url === container && method === "GET")
         return new Response(`<${container}> <http://www.w3.org/ns/ldp#contains> <${foreign}> .`, {
@@ -152,8 +154,8 @@ describe("Gmail history pages with missing members", () => {
 });
 
 describe("Gmail full-sync journal validation", () => {
-  const ACCOUNT_SLUG = "mail/alex~40example.test/";
-  const JOURNAL = `${ROOT}${ACCOUNT_SLUG}_full-sync.ttl`;
+  const AccountSlug = "mail/alex~40example.test/";
+  const Journal = `${ROOT}${AccountSlug}_full-sync.ttl`;
   function context() {
     const pod = createMemoryPod();
     const writer = createFetchPodWriter({
@@ -171,43 +173,43 @@ describe("Gmail full-sync journal validation", () => {
     } as unknown as ImportContext;
     return { pod, ctx };
   }
-  const member = `${ACCOUNT_SLUG}messages/gmail-000001.ttl`;
+  const member = `${AccountSlug}messages/gmail-000001.ttl`;
 
   it("rejects a stored page token longer than Gmail issues", async () => {
     const { ctx } = context();
-    const journal = await FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000");
+    const journal = await FullSyncJournal.load(ctx, AccountSlug, "1000");
     journal.pageToken = "p".repeat(4097);
     await journal.save();
-    await expect(FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000")).rejects.toThrow(
+    await expect(FullSyncJournal.load(ctx, AccountSlug, "1000")).rejects.toThrow(
       "Invalid Gmail full-sync journal.",
     );
     journal.pageToken = "p".repeat(4096);
     await journal.save();
-    expect((await FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000")).pageToken).toHaveLength(4096);
+    expect((await FullSyncJournal.load(ctx, AccountSlug, "1000")).pageToken).toHaveLength(4096);
   });
 
   it("rejects a stored member outside the account root", async () => {
     const { pod, ctx } = context();
-    const journal = await FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000");
+    const journal = await FullSyncJournal.load(ctx, AccountSlug, "1000");
     journal.remember(member);
     await journal.save();
-    const stored = pod.get(JOURNAL) ?? "";
+    const stored = pod.get(Journal) ?? "";
     const tampered = stored.split("mail/alex~40example.test/messages/").join("other/messages/");
     expect(tampered).not.toBe(stored);
-    const put = await pod.fetch(JOURNAL, {
+    const put = await pod.fetch(Journal, {
       method: "PUT",
       headers: { "content-type": "text/turtle" },
       body: tampered,
     });
     expect(put.ok).toBe(true);
-    await expect(FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000")).rejects.toThrow(
+    await expect(FullSyncJournal.load(ctx, AccountSlug, "1000")).rejects.toThrow(
       "Invalid Gmail full-sync journal member.",
     );
   });
 
   it("refuses a member that alone exceeds the retained-byte bound", async () => {
     const { ctx } = context();
-    const journal = await FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000");
+    const journal = await FullSyncJournal.load(ctx, AccountSlug, "1000");
     journal.remember(member);
     const error = (() => {
       try {
@@ -223,7 +225,7 @@ describe("Gmail full-sync journal validation", () => {
 
   it("refuses more retained members than a run may count", { timeout: 120_000 }, async () => {
     const { ctx } = context();
-    const journal = await FullSyncJournal.load(ctx, ACCOUNT_SLUG, "1000");
+    const journal = await FullSyncJournal.load(ctx, AccountSlug, "1000");
     // Short unique names stay under the byte bound, so the member count is what trips.
     for (let i = 0; i < 2_000_000; i++) journal.remember(i.toString(36));
     expect(journal.seen.size).toBe(2_000_000);

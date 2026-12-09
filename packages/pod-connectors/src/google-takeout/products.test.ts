@@ -128,7 +128,9 @@ describe("Takeout Fit aggregate validation", () => {
 });
 
 it("rejects a Fit snapshot with neither rows nor a Date column, and accepts an empty dated one", () => {
-  expect(() => fitDocument("Step count\n", "fit.ttl", ctx)).toThrow("Invalid Takeout Fit snapshot.");
+  expect(() => fitDocument("Step count\n", "fit.ttl", ctx)).toThrow(
+    "Invalid Takeout Fit snapshot.",
+  );
   const empty = fitDocument("Date,Step count\n", "fit.ttl", ctx);
   expect(empty.skipped).toBe(0);
   expect(empty.doc.dataset.size).toBe(0);

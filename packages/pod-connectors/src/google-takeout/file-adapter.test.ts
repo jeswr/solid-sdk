@@ -1,9 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
+import { things } from "../../test/things.js";
 import { fileImport, memoryFile, TEST_POD_ROOT } from "../core/testing.js";
 import { CalendarEvent, CLASSES, TextDocument, WatchAction } from "../core/vocab.js";
-import { things } from "../../test/things.js";
 import { googleTakeoutFileAdapter, parseMyActivity } from "./file-adapter.js";
 
 const ROOT = `${TEST_POD_ROOT}integrations/google-takeout/`;
