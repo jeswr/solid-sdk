@@ -39,7 +39,7 @@ import type {
   FileImportOutcome,
   ImportFile,
 } from "../core/file-import.js";
-import { extractBlocks, firstTagText } from "../core/mini-xml.js";
+import { decodeXmlEntities, extractBlocks, firstTagText } from "../core/mini-xml.js";
 import { recordFragment } from "../core/slug.js";
 import type { IntegrationMetadata } from "../core/types.js";
 import { type ActionThing, CLASSES, ExerciseAction, TravelAction } from "../core/vocab.js";
@@ -254,27 +254,93 @@ function formatCalories(raw: string): string | undefined {
 // Shape 2a: a single-activity GPX export (track only — no summary fields)
 // ---------------------------------------------------------------------------
 
+/** Element paths (outermost first) under which a `<time>` is the file's own time. */
+const HEADER_TIME_PARENTS = new Set(["", "gpx", "gpx/metadata", "metadata"]);
+/** A start or end tag's name at the scan position: optional prefix, then the local name. */
+const TAG_NAME = /<(\/?)((?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*))/y;
+const QUOTE = 34;
+const APOSTROPHE = 39;
+
+/** Offset just past the next `close` at or after `from`, or the file length when there is none. */
+function after(xml: string, close: string, from: number): number {
+  const end = xml.indexOf(close, from);
+  return end < 0 ? xml.length : end + close.length;
+}
+
 /**
- * Offset of the first track, waypoint or route start tag, or the file length when there is
- * none. Comments and CDATA sections are skipped, names match in any case and with any
- * namespace prefix (`<gpx:trk>`), and `<trkpt>`/`<rtept>` are not `<trk>`/`<rte>`. One pass,
- * no nested quantifier. A `<metadata>` after the first track is not schema-valid GPX and is
- * deliberately not supported: its time is never used as a fallback.
+ * Offset just past the `>` that ends the tag or declaration scanned from `from`. A `>` inside
+ * a quoted value does not end it; in a declaration (DOCTYPE) neither does one inside the
+ * `[...]` internal subset or a comment there. The file length when it never ends.
  */
-function gpxBodyStart(xml: string): number {
-  const marker = /<!--|<!\[CDATA\[|<(?:[A-Za-z_][\w.-]*:)?(?:trk|wpt|rte)(?=[\s/>])/gi;
-  for (let m = marker.exec(xml); m; m = marker.exec(xml)) {
-    const close = m[0] === "<!--" ? "-->" : m[0].startsWith("<![") ? "]]>" : undefined;
-    if (!close) return m.index;
-    const end = xml.indexOf(close, m.index + m[0].length);
-    if (end < 0) break; // unterminated: the rest of the file is comment or CDATA
-    marker.lastIndex = end + close.length;
+function markupEnd(xml: string, from: number, declaration: boolean): number {
+  let quote = 0;
+  let depth = 0;
+  for (let i = from; i < xml.length; i++) {
+    const c = xml.charCodeAt(i);
+    if (quote) {
+      if (c === quote) quote = 0;
+    } else if (c === QUOTE || c === APOSTROPHE) quote = c;
+    else if (c === 62 /* > */) {
+      if (depth <= 0) return i + 1;
+    } else if (!declaration) continue;
+    else if (c === 91 /* [ */) depth++;
+    else if (c === 93 /* ] */) depth--;
+    else if (c === 60 /* < */ && xml.startsWith("<!--", i)) i = after(xml, "-->", i + 4) - 1;
   }
   return xml.length;
 }
 
+/**
+ * The file's own time: the text of the first `<time>` that is a child of `<gpx>` (GPX 1.0) or
+ * of `<metadata>` (GPX 1.1) and comes before the first track, waypoint or route. `undefined`
+ * when there is none, or when that element holds markup.
+ *
+ * The header is read as markup, in one pass with no nested quantifier. Comments, CDATA
+ * sections, processing instructions, declarations (DOCTYPE) and quoted attribute values are
+ * skipped, so text inside them is neither a time nor the end of the header. A `<time>` under
+ * any other element (a stray `<trkpt>`, `<extensions>`) is not the file's time. The header
+ * ends at the first `<trk>`, `<wpt>` or `<rte>` start tag, in any case and with any namespace
+ * prefix (`<gpx:trk>`); `<trkpt>`/`<rtept>` are not `<trk>`/`<rte>`. An end tag that does not
+ * close the open element makes the header unreadable: no time is taken from it. A
+ * `<metadata>` after the first track is not schema-valid GPX and is deliberately not
+ * supported.
+ */
+export function gpxHeaderTime(xml: string): string | undefined {
+  const open: string[] = [];
+  let at = xml.indexOf("<");
+  while (at >= 0) {
+    let next = at + 1; // a "<" that starts no markup is text
+    if (xml.startsWith("<!--", at)) next = after(xml, "-->", at + 4);
+    else if (xml.startsWith("<![CDATA[", at)) next = after(xml, "]]>", at + 9);
+    else if (xml.startsWith("<?", at)) next = after(xml, "?>", at + 2);
+    else if (xml.startsWith("<!", at)) next = markupEnd(xml, at + 2, true);
+    else {
+      TAG_NAME.lastIndex = at;
+      const tag = TAG_NAME.exec(xml);
+      if (tag) {
+        const [whole, closing, name, local] = tag as unknown as [string, string, string, string];
+        next = markupEnd(xml, at + whole.length, false);
+        if (closing) {
+          if (open.pop() !== name) return undefined;
+        } else if (/^(?:trk|wpt|rte)$/i.test(local)) return undefined;
+        else if (xml[next - 2] !== "/") {
+          // Only a short path can match: never join a deep (hostile) one.
+          if (name === "time" && open.length <= 2 && HEADER_TIME_PARENTS.has(open.join("/"))) {
+            const end = xml.indexOf("<", next);
+            if (end < 0 || !xml.startsWith("</time>", end)) return undefined;
+            return decodeXmlEntities(xml.slice(next, end)).trim();
+          }
+          open.push(name);
+        }
+      }
+    }
+    at = xml.indexOf("<", next);
+  }
+  return undefined;
+}
+
 function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
-  const header = xml.slice(0, gpxBodyStart(xml));
+  const headerTime = parseIsoDate(gpxHeaderTime(xml));
   for (const trk of extractBlocks(xml, "trk", 50)) {
     const name = firstTagText(trk.inner, "name") ?? "Garmin activity";
     const type = firstTagText(trk.inner, "type") ?? "";
@@ -307,7 +373,7 @@ function parseGpx(xml: string, maxPoints: number, sink: ActivitySink): void {
 
     // Metadata fallback: only the file header (GPX 1.1 <metadata><time>, GPX 1.0 top-level
     // <time>). A later track's point time is never this track's start.
-    const start = first ?? parseIsoDate(firstTagText(header, "time"));
+    const start = first ?? headerTime;
     const seconds = first && last ? (last.getTime() - first.getTime()) / 1000 : undefined;
     addActivity(
       {

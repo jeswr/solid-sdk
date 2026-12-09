@@ -1128,6 +1128,14 @@ are discarded and counted as skipped; no destructive reconciliation occurs.
 capped at 64 MiB despite ZIP's `streaming: true`. Tests use only synthetic archives;
 maintainer validation with real account exports remains necessary.
 
+A single GPX track without point times starts at the file's own time: the first `<time>`
+that is a child of `<gpx>` or of `<metadata>` and precedes the first `<trk>`, `<wpt>` or
+`<rte>`. The header is read as markup in one pass: text in comments, CDATA, processing
+instructions, a DOCTYPE or attribute values is neither a time nor the end of the header, a
+`<time>` under any other element (a stray `<trkpt>`, `<extensions>`) is never used, and a
+header with a mismatched end tag gives no time. Track extraction itself stays
+comment-blind.
+
 Maintenance constraints: read `src/garmin/archive.ts` and `health-vocab.ts`; reuse Takeout's
 ZIP validation and `core/file-json.ts`. Never recurse into Uploaded-Files FIT ZIPs, fetch
 source URLs or fall back to whole-archive text. Preserve the existing CSV/GPX/TCX units
